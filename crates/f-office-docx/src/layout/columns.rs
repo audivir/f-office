@@ -540,7 +540,7 @@ impl Layout<'_> {
             self.page_marks =
                 decisions::balanced_last_page(&self.context.quirks, PageMarks::default());
         }
-        self.plain_blocks(blocks, BlockStart::default(), kind);
+        let below_text = self.plain_blocks(blocks, BlockStart::default(), kind);
         let marks = self.page_marks.take();
         if count < 2 || (kind == BalanceKind::BeforeEndnotes && !self.has_pending_endnotes()) {
             return;
@@ -566,7 +566,7 @@ impl Layout<'_> {
         } else {
             (Length::ZERO, None)
         };
-        self.balance(&mark, (after, end_line), |layout| {
+        self.balance(&mark, (after, end_line, below_text), |layout| {
             layout.plain_blocks(blocks, start, kind);
         });
         self.finish_balanced_blocks(blocks, kind);
@@ -625,7 +625,7 @@ impl Layout<'_> {
                 None => return,
             }
         };
-        self.balance(&mark, (Length::ZERO, None), |layout| {
+        self.balance(&mark, (Length::ZERO, None, Length::ZERO), |layout| {
             layout.flow_endnotes_from(notes, start);
         });
         self.end_column();
@@ -638,16 +638,20 @@ impl Layout<'_> {
     /// Balances the columns on the current page from `mark` by growing the column height limit
     /// from the mean height by `limit_step`, or by `mean_line_step` where the target balances
     /// by the mean line, until `flow` fits within the page's columns. `after` is the space
-    /// after that the last column holds, and `end_line` the height of the line of the empty
-    /// paragraph that ends the section, when it shows nothing.
+    /// after that the last column holds, `end_line` the height of the line of the empty
+    /// paragraph that ends the section, when it shows nothing, and `below_text` the part of
+    /// the last column below the text of its last line that the mean leaves out.
     fn balance<F: FnMut(&mut Self)>(
         &mut self,
         mark: &Mark,
-        (after, end_line): (Length, Option<Length>),
+        (after, end_line, below_text): (Length, Option<Length>, Length),
         mut flow: F,
     ) {
         self.end_column();
         let top = self.column_top;
+        if let Some(end) = self.column_ends.get_mut(self.column_index) {
+            *end = (*end - below_text).max(top);
+        }
         let bottom = self.page_bottom();
         let rule = decisions::column_balance(&self.context.quirks, self.settings.mode_rules);
         let step = match rule {
@@ -718,7 +722,8 @@ impl Layout<'_> {
     /// divided by the width of all columns. For columns of one width, it is the height of
     /// the text divided by the number of columns.
     /// The area and the widths count in `i128`: the mean of columns of widths above zero lies
-    /// between their lowest and their highest height.
+    /// between their lowest and their highest height. It rounds up, so that columns of equal
+    /// lines that the cursor's rounding left a half-EMU apart hold as many lines each.
     fn mean_height(&self, top: Length) -> Length {
         let filled = self.columns.iter().zip(&self.column_ends);
         let area: i128 = filled
@@ -729,7 +734,8 @@ impl Layout<'_> {
             .iter()
             .map(|&(_, width)| i128::from(width.units()))
             .sum();
-        Length::from_units(f_office_units::saturated(area / widths.max(1)))
+        let widths = widths.max(1);
+        Length::from_units(f_office_units::saturated((area + widths - 1) / widths))
     }
 
     /// The step by which the limit of balanced columns grows: the smallest height among the
@@ -798,7 +804,9 @@ impl Layout<'_> {
     /// ends the section: with that space the column must end at the limit, and the mean counts
     /// it. A layout from a later paragraph than the section's first finds the columns' top
     /// placed.
-    fn plain_blocks(&mut self, blocks: &[Block], start: BlockStart, kind: BalanceKind) {
+    /// Gives the part of the last column below the text of its last line, which the limit
+    /// does not count ([`Self::below_last_text`]).
+    fn plain_blocks(&mut self, blocks: &[Block], start: BlockStart, kind: BalanceKind) -> Length {
         if start == BlockStart::default() {
             self.section_top = SectionTop::Pending;
         }
@@ -812,15 +820,34 @@ impl Layout<'_> {
             {
                 // The space after reaches no lower than the limit.
                 self.y = self.y.max((self.y + after).min(balance.limit));
-                return;
+                return Length::ZERO;
             }
+            let below_text = self.below_last_text(blocks);
             self.y += after;
             if let Some(balance) = self.balance.as_mut()
-                && self.y > balance.limit
+                && self.y - below_text > balance.limit
             {
                 balance.overflowed = true;
             }
+            return below_text;
         }
+        Length::ZERO
+    }
+
+    /// The part of the box of the last line of a section's `blocks` below the line's text,
+    /// where the target balances by the smallest step: there the last column ends where the
+    /// text of its last line ends, and the spacing that a line of multiple spacing has below
+    /// its text does not count. The last line is that of the paragraph before the empty one
+    /// that ends the section.
+    fn below_last_text(&self, blocks: &[Block]) -> Length {
+        let rule = decisions::column_balance(&self.context.quirks, self.settings.mode_rules);
+        if rule != decisions::ColumnBalance::SmallestStep {
+            return Length::ZERO;
+        }
+        let [.., Block::Paragraph(_), Block::Paragraph(_)] = blocks else {
+            return Length::ZERO;
+        };
+        (self.y - self.last_line_text_end).max(Length::ZERO)
     }
 
     /// Continues in the next column with a line whose paragraph has `before` of its own space

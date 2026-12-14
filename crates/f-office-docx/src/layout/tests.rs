@@ -5178,6 +5178,31 @@ fn a_line_on_a_document_grid_stays_on_its_page_while_its_text_ends_above_the_foo
 }
 
 #[test]
+fn balanced_columns_in_mode_15_leave_out_the_spacing_below_the_last_lines_text() {
+    use super::testing::{NORMAL, find, lay_out};
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="0" w:footer="0"/>"#;
+    let doc = |line: &str| {
+        let mut body = String::new();
+        for ch in "ABCDEFGHI".chars() {
+            body.push_str(r#"<w:p><w:pPr><w:spacing w:after="0"/></w:pPr><w:r><w:t>"#);
+            body.push(ch);
+            body.push_str("</w:t></w:r></w:p>");
+        }
+        format!(
+            r#"<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>{page}<w:cols w:num="1"/></w:sectPr></w:pPr></w:p>{body}<w:p><w:pPr><w:spacing w:after="0" w:line="{line}" w:lineRule="auto"/></w:pPr><w:r><w:t>J</w:t></w:r></w:p><w:p><w:pPr><w:sectPr><w:type w:val="continuous"/>{page}<w:cols w:num="2" w:space="720"/></w:sectPr></w:pPr></w:p><w:p><w:r><w:t>K</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/>{page}<w:cols w:num="1"/></w:sectPr>"#
+        )
+    };
+    for line in ["240", "480", "960"] {
+        let laid = lay_out(&doc(line), NORMAL, Some(15));
+        let left = find(&laid, 'A').1;
+        // Five lines in each column, whatever the spacing of the last line.
+        assert_eq!(find(&laid, 'E').1, left, "line {line}");
+        assert!(find(&laid, 'F').1 > left, "line {line}");
+        assert_eq!(find(&laid, 'F').2, find(&laid, 'A').2, "line {line}");
+    }
+}
+
+#[test]
 fn zero_at_least_line_spacing_leaves_paragraph_off_document_grid() {
     use super::testing::{NORMAL, find, lay_out};
     let make = |grid: &str, spacing: &str| {
