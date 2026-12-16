@@ -7860,7 +7860,7 @@ fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
     // Standalone line chart: c:idx (not XML position or c:order) picks color and marker symbol.
     let line = read_part(
         &format!(
-            r#"<c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:ser><c:idx val="1"/><c:order val="0"/>{vals}</c:ser><c:marker val="1"/><c:axId val="1"/><c:axId val="2"/></c:lineChart>"#
+            r#"<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:ser><c:idx val="1"/><c:order val="0"/>{vals}</c:ser><c:marker val="1"/><c:axId val="1"/><c:axId val="2"/></c:lineChart>"#
         ),
         cat_axes,
     );
@@ -7890,7 +7890,7 @@ fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
     // Standalone bar chart with idx=2 and idx=5 uses total = max(idx) + 1 = 6 (cycle 0 of 2: 76% shade).
     let bar = read_part(
         &format!(
-            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="2"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="2"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
         ),
         cat_axes,
     );
@@ -7902,7 +7902,7 @@ fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
     // Standalone area chart uses c:idx (idx=3, 4 -> total = 5, plain Accent4 and Accent5).
     let area = read_part(
         &format!(
-            r#"<c:areaChart><c:grouping val="standard"/><c:ser><c:idx val="3"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:areaChart>"#
+            r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:idx val="3"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:areaChart>"#
         ),
         cat_axes,
     );
@@ -7918,7 +7918,7 @@ fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
     let xy = r#"<c:xVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:yVal>"#;
     let scatter = read_part(
         &format!(
-            r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="2"/><c:order val="0"/>{xy}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{xy}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#
+            r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/><c:ser><c:idx val="2"/><c:order val="0"/>{xy}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{xy}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#
         ),
         val_axes,
     );
