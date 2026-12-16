@@ -2571,26 +2571,38 @@ mod tests {
             )
         };
         let dots = |count: i64| Device::per_inch(600).unwrap().dots(count);
-        // At 40.5 pt the edges, the axis of 96.41 dots plus or less half the thickness of 21.92,
-        // lie at 107.36 and 85.45 dots, on 107 and 85. At 40.56 pt, the size in whole dots, the
-        // axis is 96.55 dots, on 97, and the thickness 21.95, on 22: 11 dots on each side.
-        assert_eq!(edges(Nearest, 81), (dots(107), dots(85)));
-        assert_eq!(edges(WholeDotsUp, 81), (dots(108), dots(86)));
-        // At 42.5 pt the edges lie at 112.66 and 89.66 dots. At 42.6 pt the thickness is 23.05
-        // dots, on 23: 12 dots below the axis of 101.40 dots, on 101, and 11 above it.
-        assert_eq!(edges(Nearest, 85), (dots(113), dots(90)));
-        assert_eq!(edges(WholeDotsUp, 85), (dots(112), dots(89)));
-        // At 12 pt, 100 whole dots, the thickness is 6.494 dots: 416/64 of a dot, which takes 7
-        // dots, 4 below the axis of 28.56 dots, on 29, and 3 above it.
-        assert_eq!(edges(WholeDotsUp, 24), (dots(32), dots(25)));
-        // The device table of these edges adds a pixel to the axis at 71 pixels per em and none
-        // from 72 to 75. At 8.5 pt, 71 whole dots, the axis of 20.28 dots so lies on 21, with 3
-        // of the 5 dots of the bar below it. At 8 pt, 67 whole dots, outside the table, and at
-        // 9 pt, 75 whole dots, the axis lies on its nearest dot.
-        assert_eq!(edges(WholeDotsUp, 17), (dots(23), dots(18)));
-        assert_eq!(edges(Nearest, 17), (dots(23), dots(18)));
-        assert_eq!(edges(WholeDotsUp, 16), (dots(21), dots(17)));
-        assert_eq!(edges(WholeDotsUp, 18), (dots(23), dots(18)));
+        // The form, the size in half-points, and the top and bottom edge in dots.
+        let cases = [
+            // At 40.5 pt the edges, the axis of 96.41 dots plus or less half the thickness of
+            // 21.92, lie at 107.36 and 85.45 dots, on 107 and 85. At 40.56 pt, the size in whole
+            // dots, the axis is 96.55 dots, on 97, and the thickness 21.95, on 22: 11 dots on
+            // each side.
+            (Nearest, 81, 107, 85),
+            (WholeDotsUp, 81, 108, 86),
+            // At 42.5 pt the edges lie at 112.66 and 89.66 dots. At 42.6 pt the thickness is
+            // 23.05 dots, on 23: 12 dots below the axis of 101.40 dots, on 101, and 11 above it.
+            (Nearest, 85, 113, 90),
+            (WholeDotsUp, 85, 112, 89),
+            // At 12 pt, 100 whole dots, the thickness is 6.494 dots: 416/64 of a dot, which
+            // takes 7 dots, 4 below the axis of 28.56 dots, on 29, and 3 above it.
+            (WholeDotsUp, 24, 32, 25),
+            // The device table of these edges adds a pixel to the axis at 71 pixels per em and
+            // none from 72 to 75. At 8.5 pt, 71 whole dots, the axis of 20.28 dots so lies on
+            // 21, with 3 of the 5 dots of the bar below it. At 8 pt, 67 whole dots, outside the
+            // table, and at 9 pt, 75 whole dots, the axis lies on its nearest dot.
+            (WholeDotsUp, 17, 23, 18),
+            (Nearest, 17, 23, 18),
+            (WholeDotsUp, 16, 21, 17),
+            (WholeDotsUp, 18, 23, 18),
+        ];
+        for (variant, half_points, top, bottom) in cases {
+            let found = edges(variant, half_points);
+            assert_eq!(
+                found,
+                (dots(top), dots(bottom)),
+                "{variant:?} at {half_points} half-points"
+            );
+        }
     }
 
     #[test]
