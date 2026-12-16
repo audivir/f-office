@@ -1439,16 +1439,15 @@ impl Layout<'_> {
     }
 
     /// The ascent, the rise and the whole single line of a line of spacing `rule` with the
-    /// objects of its runs that are lowered or not raised, and how much the objects lift the
-    /// line: on a target whose variant is `ObjectAscent::Ascent`, where such an object's part
-    /// above the baseline, its height less the lowering, is taller than the line's `ascent` and
-    /// no taller than its single line, the ascent and `descent` of its text, it becomes the
-    /// ascent, and the difference comes on top of the line unscaled, as a list label's rise does.
-    /// A taller part grows the line as an object taller than the single line does
-    /// ([`Layout::object_excess`]). Only a line of automatic spacing at or above single spacing
-    /// takes the rule, and an object of a run that is not lowered only on a line that holds text:
-    /// a line of other spacing, such an object on a line of objects and white space alone, and a
-    /// target of `ObjectAscent::SingleLine`, keep theirs.
+    /// objects of its runs, and how much the objects lift the line: on a target whose variant is
+    /// `ObjectAscent::Ascent`, where an inline object's part above the baseline (`height + raised`)
+    /// is taller than the line's `ascent` and no taller than its single line (`ascent + descent`),
+    /// it becomes the ascent and the difference comes on top of the line unscaled, as a list
+    /// label's rise does. A taller part grows the line as an object taller than the single line
+    /// does ([`Layout::object_excess`]). Applies to automatic and `atLeast` spacing on any line
+    /// holding non-whitespace text (for lowered, unshifted, or raised objects), and to automatic
+    /// spacing for a lowered object alone on its line; exact spacing, unlowered objects alone on
+    /// their line, and `ObjectAscent::SingleLine` keep theirs.
     fn object_rise(
         &self,
         line: &Line,
@@ -1457,7 +1456,7 @@ impl Layout<'_> {
         (rise, whole_single): (Length, Option<i64>),
     ) -> (Length, Length, Option<i64>, Length) {
         let kept = (ascent, rise, whole_single, Length::ZERO);
-        if !matches!(rule, LineSpacing::Auto(n) if n >= LINE) {
+        if matches!(rule, LineSpacing::Exact(_)) {
             return kept;
         }
         let text = holds_glyph_besides_white_space(line);
@@ -1467,7 +1466,8 @@ impl Layout<'_> {
                 .iter()
                 .filter_map(|p| match p.piece {
                     Piece::Object { height, raised, .. }
-                        if raised < Length::ZERO || (text && raised == Length::ZERO) =>
+                        if text
+                            || (raised < Length::ZERO && matches!(rule, LineSpacing::Auto(_))) =>
                     {
                         Some(height + raised)
                     }
@@ -2046,7 +2046,7 @@ impl Layout<'_> {
         line: &Line,
         (rule, last): (LineSpacing, bool),
         (ascent, descent, excess, depth, lifted): (Length, Length, Length, Length, Length),
-        (mut height, baseline): (Length, Length),
+        (mut height, mut baseline): (Length, Length),
     ) -> (Length, Length) {
         let text = ascent + descent;
         if let LineSpacing::Auto(n) = rule
@@ -2056,13 +2056,23 @@ impl Layout<'_> {
             return self.short_multiple_object_box(line, rule, (text, descent), (excess, depth), n);
         }
         // Below a taller object on the baseline, the descent of the line's text stays in the
-        // line, and the part of a multiple spacing above single spacing comes below it. A line
-        // with no text but spaces keeps the object's height.
-        if let LineSpacing::Auto(n) = rule
-            && excess > Length::ZERO
-            && holds_glyph_besides_white_space(line)
-        {
-            height = height.max(text_below_object(n, (ascent, descent), baseline));
+        // line (with multiple spacing above single spacing below it for `Auto`, or at least the
+        // configured minimum for `AtLeast`). A line with no text but spaces keeps the object's
+        // height.
+        if excess > Length::ZERO && holds_glyph_besides_white_space(line) {
+            match rule {
+                LineSpacing::Auto(n) => {
+                    height = height.max(text_below_object(n, (ascent, descent), baseline));
+                }
+                LineSpacing::AtLeast(h) => {
+                    let grown = h.max(text + excess + descent);
+                    if grown > height {
+                        height = grown;
+                        baseline = height - descent;
+                    }
+                }
+                LineSpacing::Exact(_) => {}
+            }
         }
         // A line that holds a tall inline object alone keeps the room that Word reserves below
         // the object: the multiple-spacing room (scaled by the object run's line in mode 15+,

@@ -4669,6 +4669,127 @@ fn inline_rect_xml(cy: i64) -> String {
 }
 
 #[test]
+fn at_least_text_with_inline_object_keeps_descent_below_baseline() {
+    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    // Fake font at 10 pt has ascent 8 pt and descent 2 pt (1 pt = 4.1667 dots on the test device).
+    let at_least_para = |twips: u32, cy: i64, text: Option<char>| {
+        let after = text.map_or_else(String::new, |c| format!("<w:r><w:t>{c}</w:t></w:r>"));
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:line="{twips}" w:lineRule="atLeast"/></w:pPr><w:r>{}</w:r>{after}</w:p>"#,
+            inline_rect_xml(cy)
+        )
+    };
+    // Tall 20 pt (254_000 EMU) inline object + text under atLeast 10 pt (200) and 21 pt (420):
+    // line height is 20 + 2 = 22 pt (baseline 20 pt), while atLeast 25 pt (500) keeps 25 pt
+    // (baseline 23 pt, 3 pt = 12.5 dots deeper).
+    let (a10, b10) = ascent_baselines(
+        &format!("{}{}", at_least_para(200, 254_000, Some('a')), p("b")),
+        Ascent,
+    );
+    let (a21, b21) = ascent_baselines(
+        &format!("{}{}", at_least_para(420, 254_000, Some('a')), p("b")),
+        Ascent,
+    );
+    let (a25, b25) = ascent_baselines(
+        &format!("{}{}", at_least_para(500, 254_000, Some('a')), p("b")),
+        Ascent,
+    );
+    assert_eq!(
+        (a10, b10),
+        (a21, b21),
+        "atLeast 10 pt and 21 pt both grow to H + descent"
+    );
+    assert!(
+        (a25 - a10 - 12).abs() <= 1,
+        "atLeast 25 pt sits 3 pt deeper: {a10} -> {a25}"
+    );
+    assert!(
+        (b25 - b10 - 12).abs() <= 1,
+        "follower sits 3 pt deeper: {b10} -> {b25}"
+    );
+
+    // Alone without text under atLeast 21 pt (420): no text descent is added, so it is 1 pt
+    // shorter than the 22 pt text+object line.
+    let (_, b_alone) = ascent_baselines(
+        &format!("{}{}{}", p("a"), at_least_para(420, 254_000, None), p("b")),
+        Ascent,
+    );
+    let (_, b_with_text) = ascent_baselines(
+        &format!(
+            "{}{}{}",
+            p("a"),
+            at_least_para(420, 254_000, Some('x')),
+            p("b")
+        ),
+        Ascent,
+    );
+    assert!(
+        (b_with_text - b_alone - 4).abs() <= 1,
+        "text+object adds descent (22 pt) over object alone (21 pt): {b_alone} vs {b_with_text}"
+    );
+
+    // Intermediate 9.5 pt (120_650 EMU) object + text under atLeast 5 pt (100) and 11 pt (220):
+    // under ObjectAscent::Ascent the line grows to 9.5 + 2 = 11.5 pt.
+    for (twips, expected_dots) in [(100, 6), (220, 2)] {
+        let body = format!("{}{}", at_least_para(twips, 120_650, Some('a')), p("b"));
+        let (a_single, b_single) = ascent_baselines(&body, SingleLine);
+        let (a_ascent, b_ascent) = ascent_baselines(&body, Ascent);
+        assert!(
+            (a_ascent - a_single - expected_dots).abs() <= 1,
+            "{twips}: {a_single} -> {a_ascent}"
+        );
+        assert!(
+            (b_ascent - b_single - expected_dots).abs() <= 1,
+            "{twips}: {b_single} -> {b_ascent}"
+        );
+    }
+}
+
+#[test]
+fn sub_single_auto_and_raised_inline_object_above_ascent_rise_with_text_only() {
+    use crate::quirks::ObjectAscent::{Ascent, SingleLine};
+    // Sub-single multiple spacing (0.75x = 180) with a 9.5 pt object beside text:
+    // ObjectAscent::Ascent adds the 1.5 pt rise (~6 dots) unscaled.
+    let sub_single = format!(
+        "{}{}",
+        shape_paragraph(180, None, 120_650, Some('a')),
+        p("b")
+    );
+    let (a_s, b_s) = ascent_baselines(&sub_single, SingleLine);
+    let (a_a, b_a) = ascent_baselines(&sub_single, Ascent);
+    assert!((a_a - a_s - 6).abs() <= 1, "sub-single a: {a_s} -> {a_a}");
+    assert!((b_a - b_s - 6).abs() <= 1, "sub-single b: {b_s} -> {b_a}");
+
+    // Raised +1.5 pt (w:position 3) 8 pt object (top 9.5 pt > ascent 8 pt):
+    // rises with text, does not rise when alone on its line.
+    let raised_para = |text: Option<char>| {
+        let after = text.map_or_else(String::new, |c| format!("<w:r><w:t>{c}</w:t></w:r>"));
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:position w:val="3"/></w:rPr>{}</w:r>{after}</w:p>"#,
+            inline_rect_xml(101_600)
+        )
+    };
+    let with_text = format!("{}{}", raised_para(Some('a')), p("b"));
+    let (first_single, next_single) = ascent_baselines(&with_text, SingleLine);
+    let (first_ascent, next_ascent) = ascent_baselines(&with_text, Ascent);
+    assert!(
+        (first_ascent - first_single - 6).abs() <= 1,
+        "raised with text a: {first_single} -> {first_ascent}"
+    );
+    assert!(
+        (next_ascent - next_single - 6).abs() <= 1,
+        "raised with text b: {next_single} -> {next_ascent}"
+    );
+
+    let alone = format!("{}{}{}", p("a"), raised_para(None), p("b"));
+    assert_eq!(
+        ascent_baselines(&alone, SingleLine),
+        ascent_baselines(&alone, Ascent),
+        "raised object alone does not lift the line"
+    );
+}
+
+#[test]
 fn object_run_face_sizes_short_inline_objects_in_mode_15_only() {
     use crate::quirks::ObjectLineMultiple::{Mark, ObjectRun};
     let layout_baselines =
