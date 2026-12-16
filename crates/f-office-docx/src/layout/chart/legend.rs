@@ -24,8 +24,9 @@ use super::bars::{legend_order, reverses_line_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
-    Across, LabelLines, ValueAxis, layout_edges, legend_entry_props, line_commands, line_width,
-    marker_items, marker_size, path, pattern_item, push_box_border, push_box_fill, rect_commands,
+    Across, LabelLines, ValueAxis, commands_bounds, layout_edges, legend_entry_props,
+    line_commands, line_width, marker_items, marker_size, path, pattern_item, push_box_border,
+    push_box_fill, rect_commands,
 };
 use crate::chart::{
     BarPointFill, BarStacking, ChartGroup, Columns, LegendBox, LegendEntryStyle, LegendPlace,
@@ -570,11 +571,94 @@ impl Layout<'_> {
         center: Point,
         items: &mut Vec<Item>,
     ) -> Option<()> {
-        let KeyFill::Color(fill) = fill else {
-            return matches!(fill, KeyFill::None).then_some(());
-        };
-        items.extend(self.line_key(look, fill, (area, font_size), center)?);
+        match fill {
+            KeyFill::Color(fill) => {
+                items.extend(self.line_key(look, fill, (area, font_size), center)?);
+            }
+            KeyFill::Gradient(gradient) => {
+                items.extend(self.gradient_line_key(look, gradient, area, center)?);
+            }
+            KeyFill::None => {}
+            KeyFill::Pattern(_) => return None,
+        }
         Some(())
+    }
+
+    /// Computes the horizontal stroke outline commands for a line legend key centered at `center`,
+    /// returning `Ok(None)` when the series has no line and `Err(())` when dashes overflow.
+    fn line_key_commands(
+        &self,
+        look: &LineLook,
+        area: Length,
+        center: Point,
+    ) -> Result<Option<Vec<f_office_paint::PathCommand>>, ()> {
+        let theme = &self.shaper.theme().shapes;
+        let width = match look
+            .width
+            .map(|width| line_width(width, theme, CHART_STYLE_LINE_STYLES))
+        {
+            Some(None) => return Ok(None),
+            width => width.flatten(),
+        };
+        let Some(width) = width else {
+            return Ok(None);
+        };
+        let stroke = area
+            .units()
+            .checked_mul(CHART_LINE_KEY_STROKE.units())
+            .and_then(|v| v.checked_div(CHART_LINE_KEY_AREA.units()))
+            .ok_or(())?;
+        let half = Length::from_units(stroke).div_toward_zero(2);
+        let ends = [
+            Point {
+                x: center.x - half,
+                y: center.y,
+            },
+            Point {
+                x: center.x + half,
+                y: center.y,
+            },
+        ];
+        line_commands(&ends, width, look).map(Some).ok_or(())
+    }
+
+    /// Paints a gradient-stroked line series' legend key over its stroked path bounding box.
+    fn gradient_line_key(
+        &self,
+        look: &LineLook,
+        gradient: &LinearGradient,
+        area: Length,
+        center: Point,
+    ) -> Option<Vec<Item>> {
+        let Some(commands) = self.line_key_commands(look, area, center).ok()? else {
+            return Some(Vec::new());
+        };
+        let Some(bounds) = commands_bounds(&commands) else {
+            return Some(Vec::new());
+        };
+        let corners = (
+            Point {
+                x: bounds.left,
+                y: bounds.top,
+            },
+            Point {
+                x: bounds.right,
+                y: bounds.bottom,
+            },
+        );
+        let theme = &self.shaper.theme().shapes;
+        Some(
+            gradient
+                .fill_path(
+                    commands,
+                    f_office_paint::FillRule::NonZero,
+                    corners,
+                    &theme.colors,
+                )
+                .map(Item::Gradient)
+                .into_iter()
+                .collect(),
+        )
     }
 
     /// The items of a line key whose middle is `center`, in an area `area` wide of a legend
@@ -597,31 +681,9 @@ impl Layout<'_> {
             return Some(Vec::new());
         };
         let paint = decisions::translucent_paint(&self.context.quirks, color);
-        let width = match look
-            .width
-            .map(|width| line_width(width, theme, CHART_STYLE_LINE_STYLES))
-        {
-            Some(None) => return Some(Vec::new()),
-            width => width.flatten(),
-        };
         let mut items = Vec::new();
-        if let Some(width) = width {
-            let stroke = area
-                .units()
-                .checked_mul(CHART_LINE_KEY_STROKE.units())?
-                .checked_div(CHART_LINE_KEY_AREA.units())?;
-            let half = Length::from_units(stroke).div_toward_zero(2);
-            let ends = [
-                Point {
-                    x: center.x - half,
-                    y: center.y,
-                },
-                Point {
-                    x: center.x + half,
-                    y: center.y,
-                },
-            ];
-            items.push(paint.layered_item(path(line_commands(&ends, width, look)?, paint.color)));
+        if let Some(commands) = self.line_key_commands(look, area, center).ok()? {
+            items.push(paint.layered_item(path(commands, paint.color)));
         }
         let size_cap = key_marker_cap(size)?;
         if let Some(marker) = &look.marker

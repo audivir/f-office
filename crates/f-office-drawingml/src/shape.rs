@@ -16,8 +16,8 @@ use crate::custom::{self, CustomGeometry, OutOfRange, Place};
 use crate::dash::{DashStyle, LineDash, MAX_DASHES, ReadDash, read_cap, read_dash};
 use crate::effect::{Glow, InnerShadow, OuterShadow, Reflection};
 use crate::gradient::{
-    EffectGradientKind, PathGradientKind, ResolvedEffectGradient, ResolvedEffectGradientKind,
-    ShapeFillGradient, linear_axis,
+    EffectGradient, EffectGradientKind, PathGradientKind, ResolvedEffectGradient,
+    ResolvedEffectGradientKind, ShapeFillGradient, linear_axis,
 };
 use crate::line_end::{LineEnds, ReadEnds, read_ends, trim_polyline};
 use crate::pattern::PatternFill;
@@ -366,8 +366,12 @@ enum LineStyleColor {
 /// The line along the outline of a shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Stroke {
-    /// The line's color, the foreground of its pattern for a line with a pattern fill.
+    /// The line's color, the foreground of its pattern for a line with a pattern fill, or the
+    /// first stop of its gradient for a line with a gradient fill.
     color: DrawColor,
+    /// The line's own drawable gradient fill (`a:gradFill` of its `a:ln`), when it has no solid
+    /// fill.
+    gradient: Option<ShapeFillGradient>,
     /// The line's own pattern fill (`a:pattFill` of its `a:ln`), which paints the line.
     pattern: Option<PatternFill>,
     width: Width,
@@ -756,6 +760,7 @@ impl ShapeLook {
             fill_pattern: None,
             line: Some(Stroke {
                 color,
+                gradient: None,
                 pattern: None,
                 width: Width::Style(index),
                 in_style: LineStyleColor::Required(index),
@@ -787,6 +792,7 @@ impl ShapeLook {
             fill_pattern: None,
             line: line.map(|(rgb, width)| Stroke {
                 color: DrawColor::rgb(rgb),
+                gradient: None,
                 pattern: None,
                 width: Width::Exact(width),
                 in_style: LineStyleColor::Own,
@@ -1031,10 +1037,11 @@ impl ShapeLook {
     }
 
     /// The shape's own drawable gradient fill, or the gradient of its theme `a:fillRef` style
-    /// when resolved against `theme`.
+    /// when resolved against `theme`. For `Geometry::Line` (which has no area fill), returns the
+    /// stroke's own drawable gradient (`<a:ln><a:gradFill>`).
     fn resolve_gradient(&self, theme: Option<&ShapeTheme>) -> Option<ShapeFillGradient> {
         if self.geometry == Geometry::Line {
-            return None;
+            return self.line.as_ref()?.gradient.clone();
         }
         if let Some(gradient) = &self.fill_gradient {
             return Some(gradient.clone());
@@ -1048,7 +1055,8 @@ impl ShapeLook {
     /// Resolves a path (`circle`, `rect`, `shape`) or translucent linear gradient fill on this
     /// shape for `frame` against `theme`, returning `None` when the shape has no effect-picture
     /// gradient fill (including opaque linear gradients, which [`Self::items_with_theme`] paints
-    /// directly as vector `Item::Gradient`).
+    /// directly as vector `Item::Gradient`). For `Geometry::Line`, resolves the stroke's own
+    /// effect-picture gradient over `frame`.
     ///
     /// # Errors
     ///
@@ -1061,10 +1069,22 @@ impl ShapeLook {
         let Some(ShapeFillGradient::Effect(grad)) = self.resolve_gradient(Some(theme)) else {
             return Ok(None);
         };
+        let (grad_frame, shown, exact_quarters) = self.gradient_box(frame);
+        self.resolve_effect_gradient_in(&grad, theme, grad_frame, shown, exact_quarters)
+    }
+
+    /// Resolves `grad` against `theme` within `(grad_frame, shown, exact_quarters)`.
+    fn resolve_effect_gradient_in(
+        &self,
+        grad: &EffectGradient,
+        theme: &ShapeTheme,
+        grad_frame: Edges<Length>,
+        shown: Edges<Length>,
+        exact_quarters: Option<i64>,
+    ) -> Result<Option<ResolvedEffectGradient>, OutOfRange> {
         let Some(stops) = grad.resolve_stops(&theme.colors) else {
             return Ok(None);
         };
-        let (grad_frame, shown, exact_quarters) = self.gradient_box(frame);
         let kind = match grad.kind() {
             EffectGradientKind::Linear { angle, scaled } => {
                 let Some((start, end)) = self.linear_axis_in_page(
@@ -1323,6 +1343,9 @@ impl ShapeLook {
         theme: Option<&ShapeTheme>,
         frame: Edges<Length>,
     ) -> Result<Option<ResolvedGradient>, OutOfRange> {
+        if self.geometry == Geometry::Line {
+            return Ok(None);
+        }
         let Some(ShapeFillGradient::Linear(grad)) = self.resolve_gradient(theme) else {
             return Ok(None);
         };
@@ -1331,6 +1354,63 @@ impl ShapeLook {
             return Ok(None);
         };
         let (grad_frame, shown, exact_quarters) = self.gradient_box(frame);
+        Ok(self
+            .linear_axis_in_page(grad.linear_params(), grad_frame, shown, exact_quarters)?
+            .map(|axis| ResolvedGradient { axis, stops }))
+    }
+
+    /// Returns `(grad_frame, shown, exact_quarters)` for evaluating this shape's stroke gradient:
+    /// expands the unrotated shape frame by half the stroke width along each stroked side so the
+    /// gradient covers the full stroked outline box as Word for Windows evaluates it.
+    fn stroke_gradient_box(
+        &self,
+        frame: Edges<Length>,
+        width: Length,
+    ) -> (Edges<Length>, Edges<Length>, Option<i64>) {
+        let half = half_width(width);
+        let expanded = match self.geometry {
+            Geometry::Line if frame.top == frame.bottom => Edges {
+                left: frame.left,
+                top: frame.top - half,
+                right: frame.right,
+                bottom: frame.bottom + half,
+            },
+            Geometry::Line if frame.left == frame.right => Edges {
+                left: frame.left - half,
+                top: frame.top,
+                right: frame.right + half,
+                bottom: frame.bottom,
+            },
+            _ => Edges {
+                left: frame.left - half,
+                top: frame.top - half,
+                right: frame.right + half,
+                bottom: frame.bottom + half,
+            },
+        };
+        let exact_quarters = quarter_turns(self.rotation);
+        let shown = shown_box(expanded, exact_quarters.unwrap_or(0));
+        (expanded, shown, exact_quarters)
+    }
+
+    /// Resolves the opaque linear gradient stops and final-page axis for this shape's stroke
+    /// (`<a:ln><a:gradFill>`), or `Ok(None)` when the stroke has no opaque linear gradient.
+    fn resolved_line_gradient(
+        &self,
+        theme: Option<&ShapeTheme>,
+        frame: Edges<Length>,
+        width: Length,
+    ) -> Result<Option<ResolvedGradient>, OutOfRange> {
+        let Some(ShapeFillGradient::Linear(grad)) =
+            self.line.as_ref().and_then(|s| s.gradient.as_ref())
+        else {
+            return Ok(None);
+        };
+        let colors = theme.map_or_else(SchemeColors::default, |t| t.colors);
+        let Some(stops) = grad.resolve_stops(&colors) else {
+            return Ok(None);
+        };
+        let (grad_frame, shown, exact_quarters) = self.stroke_gradient_box(frame, width);
         Ok(self
             .linear_axis_in_page(grad.linear_params(), grad_frame, shown, exact_quarters)?
             .map(|axis| ResolvedGradient { axis, stops }))
@@ -1407,10 +1487,40 @@ impl ShapeLook {
                 stops,
             )));
         }
+        if let Some((_, width)) = line {
+            self.apply_line_gradient(theme, frame, width, &mut stroke_items)?;
+        }
         Ok(ShapeItems {
             fill: fill_item,
             line: stroke_items,
         })
+    }
+
+    /// Replaces stroked `Item::Path` entries with vector `Item::Gradient` items when the stroke
+    /// carries an opaque linear gradient.
+    fn apply_line_gradient(
+        &self,
+        theme: Option<&ShapeTheme>,
+        frame: Edges<Length>,
+        width: Length,
+        stroke_items: &mut [Item],
+    ) -> Result<(), OutOfRange> {
+        let Some(ResolvedGradient { axis, stops }) =
+            self.resolved_line_gradient(theme, frame, width)?
+        else {
+            return Ok(());
+        };
+        for item in stroke_items {
+            if let Item::Path(path_item) = item {
+                *item = Item::Gradient(GradientItem::new(
+                    std::mem::take(&mut path_item.commands),
+                    path_item.fill_rule,
+                    axis,
+                    stops.clone(),
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Strokes a closed preset shape (`Rect`, `RoundRect`, or `Ellipse`) solid or dashed,
@@ -2477,6 +2587,63 @@ fn color_holder(doc: &Document, node: NodeId) -> Option<(NodeId, Option<Feature>
 /// on an `open` outline, its ends where the line gives none. A gradient takes
 /// its first color, and a picture, pattern or group fill takes the color of the style, each
 /// with a warning in `warnings`, as are an unsupported dash and an unsupported end of a drawn line.
+/// Parsed base paint of an `<a:ln>` element before resolving width and decorations.
+struct LinePaint {
+    color: DrawColor,
+    gradient: Option<ShapeFillGradient>,
+    pattern: Option<PatternFill>,
+    style: Option<StyleReference>,
+}
+
+/// Reads the paint of a line (`<a:ln>`): its resolved base color, optional drawable gradient,
+/// optional preset pattern, and optional inherited style reference.
+fn read_line_paint(
+    doc: &Document,
+    own: Option<NodeId>,
+    reference: Option<(usize, NodeId)>,
+    warnings: &mut Warnings<Warning>,
+) -> Option<LinePaint> {
+    let own_solid = own.and_then(|ln| doc.child(ln, A, "solidFill"));
+    let gradient = own
+        .filter(|_| own_solid.is_none())
+        .and_then(|ln| doc.child(ln, A, "gradFill"))
+        .and_then(|grad| ShapeFillGradient::read_shape(doc, grad, warnings));
+    let own_holder = own_solid.map(|node| (node, None)).or_else(|| {
+        own.filter(|_| gradient.is_none())
+            .and_then(|ln| color_holder(doc, ln))
+    });
+    let pattern = own
+        .filter(|_| own_holder.is_none() && gradient.is_none())
+        .and_then(|ln| doc.child(ln, A, "pattFill"))
+        .and_then(|node| PatternFill::read(doc, node, warnings));
+    let feature = own_holder.and_then(|(_, f)| f).or_else(|| {
+        own.filter(|ln| gradient.is_none() && pattern.is_none() && other_fill(doc, *ln).is_some())
+            .map(|_| Feature::LineFill)
+    });
+    if let Some(feature) = feature {
+        warnings.push(Warning::FeatureNotSupported { feature });
+    }
+    let style = (own_holder.is_none() && gradient.is_none() && pattern.is_none())
+        .then(|| reference.map(|(index, _)| StyleReference::Line(index)))
+        .flatten();
+    let color = if let Some(grad) = &gradient {
+        grad.first_color()?
+    } else if let Some(pat) = &pattern {
+        pat.fg.clone()
+    } else {
+        let holder = own_holder
+            .map(|(node, _)| node)
+            .or_else(|| reference.map(|(_, node)| node))?;
+        DrawColor::read(doc, holder, warnings)?
+    };
+    Some(LinePaint {
+        color,
+        gradient,
+        pattern,
+        style,
+    })
+}
+
 fn line(
     doc: &Document,
     (props, reference): (Option<NodeId>, Option<(usize, NodeId)>),
@@ -2488,36 +2655,14 @@ fn line(
     if own.is_some_and(|ln| doc.child(ln, A, "noFill").is_some()) {
         return (None, [None; 3]);
     }
-    let own_holder = own.and_then(|ln| color_holder(doc, ln));
-    // The line's own pattern fill, when it reads, paints the line, which then takes no color
-    // of its style.
-    let pattern = own
-        .filter(|_| own_holder.is_none())
-        .and_then(|ln| doc.child(ln, A, "pattFill"))
-        .and_then(|node| PatternFill::read(doc, node, warnings));
-    let feature = match own_holder {
-        Some((_, feature)) => feature,
-        None => own
-            .filter(|ln| pattern.is_none() && other_fill(doc, *ln).is_some())
-            .map(|_| Feature::LineFill),
-    };
-    if let Some(feature) = feature {
-        warnings.push(Warning::FeatureNotSupported { feature });
-    }
-    let style = match (own_holder, &pattern) {
-        (None, None) => reference.map(|(index, _)| StyleReference::Line(index)),
-        _ => None,
-    };
-    let color = if let Some(pattern) = &pattern {
-        pattern.fg.clone()
-    } else {
-        let holder = own_holder
-            .map(|(node, _)| node)
-            .or_else(|| reference.map(|(_, node)| node));
-        let Some(color) = holder.and_then(|holder| DrawColor::read(doc, holder, warnings)) else {
-            return (None, [None; 3]);
-        };
-        color
+    let Some(LinePaint {
+        color,
+        gradient: line_gradient,
+        pattern,
+        style,
+    }) = read_line_paint(doc, own, reference, warnings)
+    else {
+        return (None, [None; 3]);
     };
     let index = reference.map(|(index, _)| index);
     let (dash, cap, ends, dash_style, ends_style) =
@@ -2537,6 +2682,7 @@ fn line(
     (
         Some(Stroke {
             color,
+            gradient: line_gradient,
             pattern,
             width,
             in_style,

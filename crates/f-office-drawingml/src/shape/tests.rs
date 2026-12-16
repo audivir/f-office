@@ -471,8 +471,11 @@ fn warns_of_each_fill_of_a_line_that_it_does_not_draw() {
             shape_warned(&format!("{RECT}<a:noFill/><a:ln>{element}</a:ln>"), STYLE);
         (look.line(&theme).map(|(rgb, _, _)| rgb), warnings)
     };
+    // A drawable linear gradient line reads with no unsupported-feature warning; an unsupported
+    // (flipped) gradient line falls back to its first stop with a warning.
+    assert_eq!(line(GRADIENT), (Some(rgb(0, 255, 0)), vec![]));
     assert_eq!(
-        line(GRADIENT),
+        line(FLIPPED_GRADIENT),
         (
             Some(rgb(0, 255, 0)),
             vec![("drawingml-gradient-fill-not-supported", 1)]
@@ -594,13 +597,15 @@ fn warns_of_unsupported_dashes_and_of_unsupported_line_ends_on_an_open_outline()
 
 #[test]
 fn reads_the_line_of_an_element_that_draws_only_a_line() {
-    let xml =
-        format!(r#"<a:spPr xmlns:a="{A}">{GRADIENT}<a:ln w="12700">{GRADIENT}</a:ln></a:spPr>"#);
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}">{FLIPPED_GRADIENT}<a:ln w="12700">{FLIPPED_GRADIENT}</a:ln></a:spPr>"#
+    );
     let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
     let mut warnings = Warnings::new();
     let look = ShapeLook::read_line(&doc, doc.root().ok(), &mut warnings);
     assert_eq!(look.geometry, Geometry::Line);
-    // The fill of its properties is not drawn and gives no warning; its line's does.
+    // The fill of its properties is not drawn and gives no warning; an unsupported gradient on its
+    // line does.
     let kinds: Vec<_> = warnings
         .iter()
         .map(|(w, count)| (w.kind(), count))
@@ -1535,4 +1540,47 @@ fn composes_outer_isometry_with_rotation_and_flips() {
             (210 * deg, [true, false], 210 * deg),
         ]
     );
+}
+
+#[test]
+fn draws_linear_gradient_stroke_over_expanded_stroke_box() {
+    let pt = |n: i64| Length::from_points(n).unwrap();
+    let rect_xml = format!(
+        r#"{RECT}<a:noFill/><a:ln w="76200"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="0" scaled="0"/></a:gradFill></a:ln>"#
+    );
+    let (look, theme, warnings) = shape_warned(&rect_xml, "");
+    assert_eq!(warnings, []);
+    let frame = Edges::placed(pt(72), pt(100), pt(300), pt(90)).unwrap();
+    let drawn = look
+        .drawn_with_theme(&theme, frame, None, Some((rgb(0, 0, 0), pt(6))), &[1])
+        .unwrap();
+    let [Item::Gradient(grad)] = drawn.line.as_slice() else {
+        panic!("expected vector gradient stroke, got {:?}", drawn.line);
+    };
+    // Expanded stroke box spans [72 - 3, 372 + 3] = [69, 375] pt.
+    assert_eq!((grad.start.x, grad.end.x), (pt(69), pt(375)));
+}
+
+#[test]
+fn resolves_translucent_unordered_gradient_stroke_over_expanded_stroke_box() {
+    let pt = |n: i64| Length::from_points(n).unwrap();
+    let expanded = Edges::placed(pt(69), pt(97), pt(306), pt(96)).unwrap();
+    let trans_xml = format!(
+        r#"{RECT}<a:noFill/><a:ln w="76200"><a:gradFill><a:gsLst><a:gs pos="100000"><a:srgbClr val="0000FF"><a:alpha val="40000"/></a:srgbClr></a:gs><a:gs pos="0"><a:srgbClr val="FF0000"><a:alpha val="60000"/></a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln>"#
+    );
+    let (mut look, theme, warnings) = shape_warned(&trans_xml, "");
+    assert_eq!(warnings, []);
+    look.geometry = Geometry::Line;
+    let eff = look
+        .resolve_effect_gradient(&theme, expanded)
+        .unwrap()
+        .expect("translucent linear gradient stroke should resolve");
+    assert_eq!(eff.stops.len(), 2);
+    assert_eq!(eff.stops[0], (0, [255, 0, 0, 153]));
+    assert_eq!(eff.stops[1], (1_000_000, [0, 0, 255, 102]));
+    let crate::gradient::ResolvedEffectGradientKind::Linear { start, end } = eff.kind else {
+        panic!("expected linear effect gradient");
+    };
+    // Expanded stroke box top/bottom spans [97, 193] pt.
+    assert_eq!((start.y, end.y), (pt(97), pt(193)));
 }

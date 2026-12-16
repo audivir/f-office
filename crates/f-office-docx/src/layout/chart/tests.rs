@@ -11129,3 +11129,74 @@ fn boxed_pie_best_fit_places_full_box_inward_relative_to_plain_label() {
     // (to the left) relative to bare line-span fitting.
     assert!(boxed_pos.0 < plain_pos.0);
 }
+
+#[test]
+fn paints_gradient_gridlines_box_border_and_line_series_over_combined_bounds() {
+    use f_office_drawingml::shape::ShapeLook;
+    use f_office_warnings::Warnings;
+    use f_office_xml::{Document, Limits};
+
+    let read_ln = |ang: u32, alpha: bool| {
+        let stops = if alpha {
+            r#"<a:gs pos="100000"><a:srgbClr val="0000FF"><a:alpha val="40000"/></a:srgbClr></a:gs><a:gs pos="0"><a:srgbClr val="FF0000"><a:alpha val="60000"/></a:srgbClr></a:gs>"#
+        } else {
+            r#"<a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs>"#
+        };
+        let xml = format!(
+            r#"<c:spPr xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:ln w="38100"><a:gradFill><a:gsLst>{stops}</a:gsLst><a:lin ang="{ang}" scaled="0"/></a:gradFill></a:ln></c:spPr>"#
+        );
+        let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+        ShapeLook::read_line(&doc, doc.root().ok(), &mut Warnings::new())
+    };
+
+    let mut chart = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    });
+    chart.gridlines = Some(read_ln(5_400_000, false));
+    chart.plot_area_look = Some(Box::new(read_ln(0, false)));
+    chart.axis = read_ln(0, false);
+
+    let (items, _) = font_line_items(&chart);
+    let grads = gradients_of(&items);
+    // 1 combined gridlines group gradient + 1 plot-area border ring gradient + 1 catAx gradient.
+    assert_eq!(grads.len(), 3);
+    // Combined vertical gridlines gradient spans multiple horizontal lines vertically.
+    assert!(grads[0].end.y > grads[0].start.y + points(40));
+    // Plot-area border gradient spans left-to-right across the plot box.
+    assert!(grads[1].end.x > grads[1].start.x + points(100));
+
+    // Translucent unordered-stop gridlines paint one effect-picture gradient image.
+    let mut trans_chart = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    });
+    trans_chart.gridlines = Some(read_ln(5_400_000, true));
+    let (trans_items, _) = font_line_items(&trans_chart);
+    let images: usize = trans_items
+        .iter()
+        .filter(|item| matches!(item, Item::Image(_)))
+        .count();
+    assert_eq!(images, 1);
+
+    // Gradient line-chart series paints both the stroked polyline and legend key as gradients.
+    let mut line_chart = three_reds(ChartGroup::Lines {
+        looks: vec![crate::chart::LineLook {
+            width: Some(crate::chart::StyleWidth::Set(points(4))),
+            compound: f_office_drawingml::shape::CompoundLine::Single,
+            dash: None,
+            marker: None,
+            form: crate::chart::LineForm::Straight,
+        }],
+        stacking: BarStacking::Clustered,
+        secondary: None,
+        extras: None,
+    });
+    line_chart.series.truncate(1);
+    line_chart.series[0].fill = SeriesFill::Gradient(upward_gradient());
+    let (line_items, _) = font_line_items(&line_chart);
+    let line_grads = gradients_of(&line_items);
+    assert_eq!(line_grads.len(), 2);
+}

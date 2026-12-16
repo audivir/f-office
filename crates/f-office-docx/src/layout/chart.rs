@@ -440,7 +440,7 @@ pub(super) const fn primary_value_at_right(chart: &Columns) -> bool {
 
 /// The direction in which a drawn chart's bars run from the category axis to their values.
 /// The categories' bands share the plot area's other side, their **run**, from its start.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum BarDirection {
     /// Up, as a column chart's bars stand: the value axis from the plot area's bottom up to
     /// its top, and the run from its left edge across to its right edge.
@@ -718,6 +718,109 @@ pub(super) fn push_box_fill(
     }
 }
 
+/// Paints a stroked `commands` path of `look` (`<a:ln><a:gradFill>`) inside `bounds` against
+/// `theme`: opaque linear gradients become vector `Item::Gradient`, while translucent linear or
+/// path gradients become `EffectPicture` images. Returns `None` when `look` carries no gradient
+/// stroke.
+pub(super) fn gradient_stroke_item(
+    look: &ShapeLook,
+    commands: Vec<PathCommand>,
+    fill_rule: FillRule,
+    bounds: Edges<Length>,
+    theme: &ShapeTheme,
+) -> Option<Item> {
+    let (_, _, width) = look.line(theme)?;
+    let half = width.div_round(2).max(Length::from_units(1));
+    let mut probe = look.clone();
+    probe.geometry = f_office_drawingml::shape::Geometry::Rect;
+    let inset = Edges {
+        left: bounds.left + half,
+        top: bounds.top + half,
+        right: bounds.right - half,
+        bottom: bounds.bottom - half,
+    };
+    if let Ok(drawn) = probe.drawn_with_theme(theme, inset, None, Some((Rgb::BLACK, width)), &[1])
+        && let Some(Item::Gradient(mut grad)) = drawn.line.into_iter().next()
+    {
+        grad.commands = commands;
+        grad.fill_rule = fill_rule;
+        return Some(Item::Gradient(grad));
+    }
+    probe.geometry = f_office_drawingml::shape::Geometry::Line;
+    let resolved = probe
+        .resolve_effect_gradient(theme, bounds)
+        .ok()
+        .flatten()?;
+    shadow::effect_gradient_item(
+        &resolved,
+        &PathItem {
+            commands,
+            fill_rule,
+            color: Rgb::BLACK,
+        },
+    )
+}
+
+/// Whether `look` carries a drawable gradient stroke (`<a:ln><a:gradFill>`) under `theme`.
+fn has_gradient_stroke(look: &ShapeLook, theme: &ShapeTheme) -> bool {
+    let Some((_, _, width)) = look.line(theme) else {
+        return false;
+    };
+    let side = width + width;
+    let sample = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: side,
+        bottom: side,
+    };
+    let mut probe = look.clone();
+    probe.geometry = f_office_drawingml::shape::Geometry::Rect;
+    if let Ok(drawn) = probe.drawn_with_theme(theme, sample, None, Some((Rgb::BLACK, width)), &[1])
+        && drawn.line.iter().any(|it| matches!(it, Item::Gradient(_)))
+    {
+        return true;
+    }
+    probe.geometry = f_office_drawingml::shape::Geometry::Line;
+    matches!(probe.resolve_effect_gradient(theme, sample), Ok(Some(_)))
+}
+
+/// Tight axis-aligned bounding box of all control/end points in `commands`, or `None` when empty.
+pub(super) fn commands_bounds(commands: &[PathCommand]) -> Option<Edges<Length>> {
+    let mut bounds: Option<Edges<Length>> = None;
+    let mut include = |pt: Point| {
+        bounds = Some(match bounds {
+            Some(b) => Edges {
+                left: b.left.min(pt.x),
+                top: b.top.min(pt.y),
+                right: b.right.max(pt.x),
+                bottom: b.bottom.max(pt.y),
+            },
+            None => Edges {
+                left: pt.x,
+                top: pt.y,
+                right: pt.x,
+                bottom: pt.y,
+            },
+        });
+    };
+    for cmd in commands {
+        match *cmd {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => include(p),
+            PathCommand::QuadTo(p1, p2) => {
+                include(p1);
+                include(p2);
+            }
+            PathCommand::CubicTo(p1, p2, p3) => {
+                include(p1);
+                include(p2);
+                include(p3);
+            }
+            PathCommand::Close => {}
+        }
+    }
+    bounds
+}
+
 /// Appends the centered perimeter stroke of `look` around `rect` when `look` carries a line, as
 /// the target paints it (`quirks`, [`decisions::translucent_paint`]).
 pub(super) fn push_box_border(
@@ -726,10 +829,50 @@ pub(super) fn push_box_border(
     (theme, quirks): (&ShapeTheme, &Quirks),
     items: &mut Vec<Item>,
 ) {
-    if let Some((rgb, opacity, width)) = look.line(theme) {
-        let paint = decisions::translucent_paint(quirks, (rgb, opacity));
-        push_rect_outline(rect, paint, width, items);
+    let Some((rgb, opacity, width)) = look.line(theme) else {
+        return;
+    };
+    if has_gradient_stroke(look, theme) {
+        let half = width.div_toward_zero(2);
+        let outer = Edges {
+            left: rect.left - half,
+            top: rect.top - half,
+            right: rect.right + half,
+            bottom: rect.bottom + half,
+        };
+        let outer_rect = Rect {
+            x: outer.left,
+            y: outer.top,
+            width: outer.right - outer.left,
+            height: outer.bottom - outer.top,
+            color: Rgb::BLACK,
+        };
+        let Some(mut ring) = rect_commands(&outer_rect) else {
+            return;
+        };
+        if rect.width() > width && rect.height() > width {
+            let inner = Rect {
+                x: rect.left + half,
+                y: rect.top + half,
+                width: rect.width() - width,
+                height: rect.height() - width,
+                color: Rgb::BLACK,
+            };
+            if let Some(hole) = rect_commands(&inner) {
+                ring.extend(hole);
+            }
+        }
+        items.extend(gradient_stroke_item(
+            look,
+            ring,
+            FillRule::EvenOdd,
+            outer,
+            theme,
+        ));
+        return;
     }
+    let paint = decisions::translucent_paint(quirks, (rgb, opacity));
+    push_rect_outline(rect, paint, width, items);
 }
 
 /// The path of `commands` filled with `pattern` as a shape's pattern fill is, with its colors
@@ -1199,6 +1342,66 @@ fn line_width(width: StyleWidth, theme: &ShapeTheme, styles: i64) -> Option<Leng
 /// The items of each contiguous run of two or more non-blank points of a series line in `look`,
 /// `width` wide, in `paint` and inside `clip` when there is one. An isolated point between blanks
 /// draws no line stroke. `None` when a run's outlines have none ([`line_commands`]).
+/// Paints all contiguous runs of a gradient-stroked line series (`<c:ser><c:spPr><a:ln><a:gradFill>`)
+/// with `gradient` evaluated over the tight bounding box of the series' combined stroked outline.
+fn gradient_line_runs_items(
+    look: &LineLook,
+    points: &[Option<(Point, Point)>],
+    empty_date_slots: Option<&[bool]>,
+    width: Option<Length>,
+    (gradient, theme, clip): (&LinearGradient, &ShapeTheme, Option<&GroupClip>),
+) -> Option<Vec<Item>> {
+    let Some(width) = width else {
+        return Some(Vec::new());
+    };
+    let filtered: Vec<Option<(Point, Point)>>;
+    let slice = if let Some(empty) = empty_date_slots {
+        filtered = points
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| !empty.get(*slot).copied().unwrap_or(false))
+            .map(|(_, &pt)| pt)
+            .collect();
+        filtered.as_slice()
+    } else {
+        points
+    };
+    let mut commands = Vec::new();
+    for run in slice.split(Option::is_none) {
+        let drawn: Vec<Point> = run
+            .iter()
+            .filter_map(|point| point.map(|(drawn, _)| drawn))
+            .collect();
+        if drawn.len() >= 2 {
+            let shaped = smooth::form_points(look.form, drawn);
+            commands.extend(line_commands(&shaped, width, look)?);
+        }
+    }
+    let Some(bounds) = commands_bounds(&commands) else {
+        return Some(Vec::new());
+    };
+    let corners = (
+        Point {
+            x: bounds.left,
+            y: bounds.top,
+        },
+        Point {
+            x: bounds.right,
+            y: bounds.bottom,
+        },
+    );
+    let Some(grad_item) = gradient
+        .fill_path(commands, FillRule::NonZero, corners, &theme.colors)
+        .map(Item::Gradient)
+    else {
+        return Some(Vec::new());
+    };
+    Some(vec![match clip {
+        Some(clip) => Item::Group(Group::of_page(vec![grad_item], clip.clone())),
+        None => grad_item,
+    }])
+}
+
 fn line_runs_items(
     look: &LineLook,
     points: &[Option<(Point, Point)>],
@@ -3244,13 +3447,6 @@ impl Layout<'_> {
         let offset = chart.bar_series().len();
         let mut items = Vec::new();
         for (index, (one, look)) in chart.line_series().iter().zip(looks).enumerate() {
-            // A line takes no gradient ([`SeriesFill`]).
-            let Some(fill) = one.fill.color() else {
-                continue;
-            };
-            let Some((rgb, alpha)) = fill.resolve(&theme.colors) else {
-                continue;
-            };
             let width = look
                 .width
                 .map(|width| line_width(width, theme, CHART_STYLE_LINE_STYLES));
@@ -3269,38 +3465,76 @@ impl Layout<'_> {
             ) else {
                 continue;
             };
-            let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-            items.extend(line_runs_items(
-                look,
-                &points,
-                chart
-                    .empty_date_slots
-                    .get(offset + index)
-                    .map(Vec::as_slice),
-                width.flatten(),
-                (paint, clip.as_ref()),
-            )?);
-            if let Some(marker) = &look.marker {
-                for (_, place) in points.into_iter().flatten() {
-                    if clip.is_some()
-                        && (place.x < plot.left
-                            || place.x > plot.right
-                            || place.y < plot.top
-                            || place.y > plot.bottom)
-                    {
-                        continue;
-                    }
-                    items.extend(marker_items(
-                        marker,
-                        place,
-                        (fill, paint),
-                        (theme, &self.context.quirks),
-                        &self.device,
-                    ));
+            let empty_slots = chart
+                .empty_date_slots
+                .get(offset + index)
+                .map(Vec::as_slice);
+            match &one.fill {
+                SeriesFill::Gradient(gradient) => {
+                    items.extend(gradient_line_runs_items(
+                        look,
+                        &points,
+                        empty_slots,
+                        width.flatten(),
+                        (gradient, theme, clip.as_ref()),
+                    )?);
                 }
+                SeriesFill::Color(fill) => {
+                    self.append_solid_line_series(
+                        (fill, look),
+                        &points,
+                        empty_slots,
+                        (width.flatten(), plot, clip.as_ref()),
+                        &mut items,
+                    )?;
+                }
+                _ => {}
             }
         }
         Some(items)
+    }
+
+    /// Appends the solid-colored line runs and optional markers of one line or scatter series.
+    fn append_solid_line_series(
+        &self,
+        (fill, look): (&DrawColor, &LineLook),
+        points: &[Option<(Point, Point)>],
+        empty_slots: Option<&[bool]>,
+        (width, plot, clip): (Option<Length>, Edges<Length>, Option<&GroupClip>),
+        items: &mut Vec<Item>,
+    ) -> Option<()> {
+        let theme = &self.shaper.theme().shapes;
+        let Some((rgb, alpha)) = fill.resolve(&theme.colors) else {
+            return Some(());
+        };
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        items.extend(line_runs_items(
+            look,
+            points,
+            empty_slots,
+            width,
+            (paint, clip),
+        )?);
+        let Some(marker) = &look.marker else {
+            return Some(());
+        };
+        for (_, place) in points.iter().copied().flatten() {
+            let outside = clip.is_some()
+                && (place.x < plot.left
+                    || place.x > plot.right
+                    || place.y < plot.top
+                    || place.y > plot.bottom);
+            if !outside {
+                items.extend(marker_items(
+                    marker,
+                    place,
+                    (fill, paint),
+                    (theme, &self.context.quirks),
+                    &self.device,
+                ));
+            }
+        }
+        Some(())
     }
 
     /// Vertical `(min_y, max_y, count)` span of all non-blank plotted line values at category `cat`
@@ -3516,11 +3750,17 @@ impl Layout<'_> {
         (axis, explicit_minor, direction): (&ValueAxis, Option<Decimal>, BarDirection),
         plot: Edges<Length>,
     ) -> Vec<Item> {
-        axis.minor_labels(explicit_minor)
+        let positions: Vec<Length> = axis
+            .minor_labels(explicit_minor)
             .into_iter()
             .filter_map(|value| self.place(axis, direction.values(plot), value))
-            .flat_map(|at| self.value_line(look, direction, direction.run_ends(plot), at))
-            .collect()
+            .collect();
+        self.gridline_set(
+            look,
+            direction == BarDirection::Up,
+            direction.run_ends(plot),
+            &positions,
+        )
     }
 
     /// The value axis' major gridlines in the plot area `plot` across its run, one at each
@@ -3578,7 +3818,7 @@ impl Layout<'_> {
         let run = direction.run(plot);
         let span = direction.value_ends(plot);
         let start = i64::from(axis_drawn);
-        (start..=steps)
+        let positions: Vec<Length> = (start..=steps)
             .filter_map(|edge| {
                 Some(direction.at_in(
                     plot,
@@ -3586,8 +3826,8 @@ impl Layout<'_> {
                     reversed,
                 ))
             })
-            .flat_map(|at| self.run_line(look, direction, span, at))
-            .collect()
+            .collect();
+        self.gridline_set(look, direction == BarDirection::Right, span, &positions)
     }
 
     /// Major gridlines of `axis` in `look`, running across `direction.run_ends(plot)` at each
@@ -3599,10 +3839,91 @@ impl Layout<'_> {
         (axis, direction): (&ValueAxis, BarDirection),
         plot: Edges<Length>,
     ) -> Vec<Item> {
-        axis.labels()
+        let positions: Vec<Length> = axis
+            .labels()
             .filter(|&value| !axis_drawn || value != axis.crossing)
             .filter_map(|value| self.place(axis, direction.values(plot), value))
-            .flat_map(|at| self.value_line(look, direction, direction.run_ends(plot), at))
+            .collect();
+        self.gridline_set(
+            look,
+            direction == BarDirection::Up,
+            direction.run_ends(plot),
+            &positions,
+        )
+    }
+
+    /// Draws a set of parallel chart gridlines in `look`: as individual solid rectangles when
+    /// solid, or as one compound path filled with `look`'s gradient across the tight bounding box
+    /// of all drawn gridlines in the group (matching Word for Windows).
+    fn gridline_set(
+        &self,
+        look: &ShapeLook,
+        horizontal: bool,
+        (from, to): (Length, Length),
+        positions: &[Length],
+    ) -> Vec<Item> {
+        let theme = &self.shaper.theme().shapes;
+        if !has_gradient_stroke(look, theme) {
+            return positions
+                .iter()
+                .flat_map(|&at| {
+                    if horizontal {
+                        self.chart_rule(look, (from, to), at)
+                    } else {
+                        self.chart_upright(look, (from, to), at)
+                    }
+                })
+                .collect();
+        }
+        let Some((_, _, width)) = look.line(theme) else {
+            return Vec::new();
+        };
+        let half = width.div_toward_zero(2);
+        let mut commands = Vec::new();
+        let mut bounds: Option<Edges<Length>> = None;
+        for &at in positions {
+            let rect = if horizontal {
+                Rect {
+                    x: from,
+                    y: at - half,
+                    width: to - from,
+                    height: width,
+                    color: Rgb::BLACK,
+                }
+            } else {
+                Rect {
+                    x: at - half,
+                    y: from,
+                    width,
+                    height: to - from,
+                    color: Rgb::BLACK,
+                }
+            };
+            let Some(cmds) = rect_commands(&rect) else {
+                continue;
+            };
+            commands.extend(cmds);
+            let edge = Edges {
+                left: rect.x,
+                top: rect.y,
+                right: rect.x + rect.width,
+                bottom: rect.y + rect.height,
+            };
+            bounds = Some(match bounds {
+                Some(b) => Edges {
+                    left: b.left.min(edge.left),
+                    top: b.top.min(edge.top),
+                    right: b.right.max(edge.right),
+                    bottom: b.bottom.max(edge.bottom),
+                },
+                None => edge,
+            });
+        }
+        let Some(bounds) = bounds else {
+            return Vec::new();
+        };
+        gradient_stroke_item(look, commands, FillRule::NonZero, bounds, theme)
+            .into_iter()
             .collect()
     }
 
@@ -3765,14 +4086,14 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
-        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-        vec![paint.layered_item(Item::Rect(Rect {
+        let rect = Rect {
             x: x - width.div_toward_zero(2),
             y: top,
             width,
             height: bottom - top,
-            color: paint.color,
-        }))]
+            color: Rgb::BLACK,
+        };
+        self.chart_rect_line(look, &rect, (rgb, alpha))
     }
 
     /// A line of a chart from `left` to `right` across, centered on `y`, in the color and the
@@ -3787,13 +4108,43 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
-        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-        vec![paint.layered_item(Item::Rect(Rect {
+        let rect = Rect {
             x: left,
             y: y - width.div_toward_zero(2),
             width: right - left,
             height: width,
+            color: Rgb::BLACK,
+        };
+        self.chart_rect_line(look, &rect, (rgb, alpha))
+    }
+
+    /// Paints a single axis-aligned chart line rectangle `rect` using `look`'s gradient stroke
+    /// when present, else solid `(rgb, alpha)`.
+    fn chart_rect_line(
+        &self,
+        look: &ShapeLook,
+        rect: &Rect,
+        (rgb, alpha): (Rgb, Opacity),
+    ) -> Vec<Item> {
+        let theme = &self.shaper.theme().shapes;
+        if has_gradient_stroke(look, theme) {
+            let Some(cmds) = rect_commands(rect) else {
+                return Vec::new();
+            };
+            let bounds = Edges {
+                left: rect.x,
+                top: rect.y,
+                right: rect.x + rect.width,
+                bottom: rect.y + rect.height,
+            };
+            return gradient_stroke_item(look, cmds, FillRule::NonZero, bounds, theme)
+                .into_iter()
+                .collect();
+        }
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        vec![paint.layered_item(Item::Rect(Rect {
             color: paint.color,
+            ..*rect
         }))]
     }
 

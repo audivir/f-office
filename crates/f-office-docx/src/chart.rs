@@ -3119,6 +3119,7 @@ pub enum SeriesFill {
 
 impl SeriesFill {
     /// Its color, or `None` for a gradient, pattern, no fill, or per-point fills.
+    #[cfg(test)]
     #[must_use]
     pub fn color(&self) -> Option<&DrawColor> {
         match self {
@@ -7455,7 +7456,7 @@ struct RawSeriesFill {
 /// Resolves the painted fill of one series (`ChartSeries`) in `group`.
 fn resolve_series_fill(
     raw: RawSeriesFill,
-    (is_bar, vary_by_category, single_series, count): (bool, bool, bool, usize),
+    (is_bar, is_line, vary_by_category, single_series, count): (bool, bool, bool, bool, usize),
     (rules, palette): (PlotRules, Option<StylePalette>),
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<SeriesFill, ChartReason> {
@@ -7497,7 +7498,7 @@ fn resolve_series_fill(
     warnings.extend(fill.warnings, std::convert::identity);
     match (fill.value, gradient, pattern) {
         (Some(color), _, _) => Ok(SeriesFill::Color(color)),
-        (None, Some(gradient), _) if is_bar => Ok(SeriesFill::Gradient(gradient)),
+        (None, Some(gradient), _) if is_bar || is_line => Ok(SeriesFill::Gradient(gradient)),
         (None, None, Some(pattern)) if is_bar => Ok(SeriesFill::Pattern(pattern)),
         (None, None, None) if styled && no_fill => Ok(SeriesFill::None),
         _ => Err(ChartReason::SeriesFill),
@@ -7552,6 +7553,11 @@ fn drawn_series_of(
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. } => false,
         };
+        let is_line = match group {
+            ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => true,
+            ChartGroup::Combo { bar_count, .. } => series_index >= *bar_count,
+            _ => false,
+        };
         let drawn_at = drawn_label_positions(group, is_bar);
         let labels = labels.drawn((drawn_at, false, is_bar, rules), text, warnings);
         let values = values.drawn((group.has_blank_points(), blanks), rules)?;
@@ -7566,6 +7572,7 @@ fn drawn_series_of(
             },
             (
                 is_bar,
+                is_line,
                 vary_by_category && series_index == 0,
                 single_series,
                 values.len(),
