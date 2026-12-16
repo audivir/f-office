@@ -1607,6 +1607,21 @@ impl MarkerPaint<'_> {
 /// (`quirks`, [`decisions::translucent_paint`]), on the dots of `device` as [`marker_span`]
 /// places each part. The x and the star are strokes of the outline without a fill, over a
 /// filled and outlined square box when the marker has a fill of its own.
+/// Resolves an explicit marker color or falls back to `automatic`.
+fn marker_paint(
+    color: Option<&DrawColor>,
+    automatic: SolidPaint,
+    theme: &ShapeTheme,
+    quirks: &Quirks,
+) -> Option<SolidPaint> {
+    match color {
+        Some(color) => color
+            .resolve(&theme.colors)
+            .map(|color| decisions::translucent_paint(quirks, color)),
+        None => Some(automatic),
+    }
+}
+
 fn marker_items(
     marker: &Marker,
     point: Point,
@@ -1614,12 +1629,15 @@ fn marker_items(
     (theme, quirks): (&ShapeTheme, &Quirks),
     device: &Device,
 ) -> Vec<Item> {
-    let resolved = |color: &Option<DrawColor>| match color {
-        Some(color) => color
-            .resolve(&theme.colors)
-            .map(|color| decisions::translucent_paint(quirks, color)),
-        None => Some(series.1),
-    };
+    let automatic = marker
+        .style_color
+        .as_ref()
+        .and_then(|color| color.resolve(&theme.colors))
+        .map_or(series.1, |color| {
+            decisions::translucent_paint(quirks, color)
+        });
+    let resolved =
+        |color: &Option<DrawColor>| marker_paint(color.as_ref(), automatic, theme, quirks);
     let outline = match &marker.outline {
         Some(outline) => match (
             resolved(&outline.color),

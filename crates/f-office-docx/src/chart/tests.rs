@@ -7945,3 +7945,114 @@ fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
         )
     );
 }
+
+fn partial_line_rules() -> (
+    crate::reader::settings::PlotRules,
+    crate::reader::settings::PlotRules,
+) {
+    use crate::quirks::{ChartLineStrokes, ChartMarkerLooks, ChartPlotArea, ChartStyleLook};
+    let full = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo)
+        .with_line_strokes(ChartLineStrokes::StyleRound)
+        .with_marker_looks(ChartMarkerLooks::StyleParts);
+    let strict = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo);
+    (full, strict)
+}
+
+fn read_chart_with_rules(
+    xml: &str,
+    rules: crate::reader::settings::PlotRules,
+) -> Result<super::Part, ChartReason> {
+    let doc = parse(xml);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+}
+
+const SERIES_0_EXPLICIT_LINE: &str = r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:schemeClr val="accent1"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker>"#;
+
+#[test]
+fn inherits_style_colors_on_partial_line_and_marker_sppr() {
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+
+    let (full_rules, strict_rules) = partial_line_rules();
+    let s1_old = SERIES_0_EXPLICIT_LINE.replace("accent1", "accent2");
+
+    // Partial <a:ln w="12700"><a:prstDash val="dash"/></a:ln> on both series and marker, plus empty
+    // <c:spPr><a:effectLst/></c:spPr>, inherit style colors under StyleRound + StyleParts.
+    let partial = line_chart()
+        .replace(
+            SERIES_0_EXPLICIT_LINE,
+            r#"<c:spPr><a:ln w="12700"><a:prstDash val="dash"/></a:ln></c:spPr><c:marker><c:spPr><a:ln w="12700"><a:prstDash val="dash"/></a:ln></c:spPr></c:marker>"#,
+        )
+        .replace(
+            &s1_old,
+            r#"<c:spPr><a:effectLst/></c:spPr><c:marker><c:symbol val="none"/></c:marker>"#,
+        );
+    let part = read_chart_with_rules(&partial, full_rules).unwrap();
+    assert_eq!(
+        (&part.columns.series[0].fill, &part.columns.series[1].fill),
+        (
+            &super::SeriesFill::Color(DrawColor::scheme(SchemeSlot::Accent1)),
+            &super::SeriesFill::Color(DrawColor::scheme(SchemeSlot::Accent2)),
+        )
+    );
+    let super::ChartGroup::Lines { looks, .. } = &part.columns.group else {
+        panic!("expected Lines");
+    };
+    let m0 = looks[0].marker.as_ref().unwrap();
+    assert_eq!(m0.symbol, MarkerSymbol::Diamond);
+    assert_eq!(
+        m0.outline.as_ref().map(|o| (&o.color, o.width)),
+        Some((
+            &None,
+            StyleWidth::Set(f_office_units::Length::from_emus(12_700).unwrap())
+        ))
+    );
+    assert_eq!(looks[1].width, Some(StyleWidth::Automatic));
+    assert!(read_chart_with_rules(&partial, strict_rules).is_err());
+}
+
+#[test]
+fn inherits_omitted_and_3d_markers_under_style_parts() {
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+
+    let (full_rules, strict_rules) = partial_line_rules();
+
+    // Explicit line color with omitted <c:marker> (even under <c:marker val="0"/>) draws automatic
+    // marker with style_color = Accent1 (independent of explicit #CC3300 line color).
+    let omit_mk = line_chart()
+        .replace(
+            SERIES_0_EXPLICIT_LINE,
+            r#"<c:spPr><a:ln w="19050"><a:solidFill><a:srgbClr val="CC3300"/></a:solidFill></a:ln></c:spPr>"#,
+        )
+        .replace("</c:lineChart>", r#"<c:marker val="0"/></c:lineChart>"#);
+    let part = read_chart_with_rules(&omit_mk, full_rules).unwrap();
+    let super::ChartGroup::Lines { looks, .. } = &part.columns.group else {
+        panic!("expected Lines");
+    };
+    let m0 = looks[0].marker.as_ref().unwrap();
+    assert_eq!(
+        (m0.symbol, &m0.style_color),
+        (
+            MarkerSymbol::Diamond,
+            &Some(DrawColor::scheme(SchemeSlot::Accent1))
+        )
+    );
+    assert_eq!(
+        read_chart_with_rules(&omit_mk, strict_rules).err(),
+        Some(ChartReason::LineLook)
+    );
+
+    // Marker <c:spPr> carrying <a:scene3d> and <a:sp3d> resolves under StyleParts and fails closed
+    // under Unknown.
+    let mk_3d = line_chart().replacen(
+        r#"<c:marker><c:symbol val="none"/></c:marker>"#,
+        r#"<c:marker><c:symbol val="circle"/><c:size val="12"/><c:spPr><a:solidFill><a:srgbClr val="CCFFCC"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="006600"/></a:solidFill></a:ln><a:scene3d><a:camera prst="orthographicFront"/></a:scene3d><a:sp3d><a:bevelB w="0" h="0" prst="convex"/></a:sp3d></c:spPr></c:marker>"#,
+        1,
+    );
+    assert!(read_chart_with_rules(&mk_3d, full_rules).is_ok());
+    assert_eq!(
+        read_chart_with_rules(&mk_3d, strict_rules).err(),
+        Some(ChartReason::LineMarkers)
+    );
+}

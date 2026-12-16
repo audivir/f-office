@@ -1097,6 +1097,10 @@ pub struct Marker {
     pub gradient: Option<LinearGradient>,
     /// Its outline, or `None` for a marker without one (an `a:ln` of `a:noFill`).
     pub outline: Option<MarkerOutline>,
+    /// The chart style's automatic color for this series (`style_color_for`), used for any
+    /// unwritten marker fill or outline color when the series writes a different explicit line
+    /// color, or `None` to fall back to the series' own color.
+    pub style_color: Option<DrawColor>,
 }
 
 /// The outline of a [`Marker`], with flat ends and round joins.
@@ -4617,6 +4621,8 @@ struct MarkerLook {
     gradient: Option<LinearGradient>,
     /// Its outline (`a:ln`).
     outline: WrittenOutline,
+    /// Whether `c:spPr` also carries `<a:scene3d>` or `<a:sp3d>`, drawn flat under `StyleParts`.
+    has_3d: bool,
 }
 
 /// A marker's outline as the `a:ln` of its `c:spPr` writes it.
@@ -4625,8 +4631,9 @@ enum WrittenOutline {
     Unwritten,
     /// An `a:ln` of `a:noFill`.
     Hidden,
-    /// An `a:ln` of a solid fill, with its width (`w`) or none.
-    Solid(DrawColor, Option<Length>),
+    /// An `a:ln` with an explicit solid fill (or `None` when the fill child is omitted so the
+    /// outline inherits the chart style's color) and its width (`w`) or none.
+    Solid(Option<DrawColor>, Option<Length>),
 }
 
 /// Resolved marker paint and outline returned by [`MarkerLook::parts`].
@@ -4643,18 +4650,18 @@ impl MarkerLook {
     /// each part that it leaves out, a linear gradient fill when written, and no outline for an
     /// outline of `a:noFill`. `None` when `fills` does not hold and the look is not whole.
     fn parts(&self, fills: bool) -> Option<MarkerParts> {
-        if self.gradient.is_some() && !fills {
+        if (self.gradient.is_some() || self.has_3d) && !fills {
             return None;
         }
         let outline = match &self.outline {
-            WrittenOutline::Solid(color, Some(width)) => Some(MarkerOutline {
+            WrittenOutline::Solid(Some(color), Some(width)) => Some(MarkerOutline {
                 color: Some(color.clone()),
                 width: StyleWidth::Set(*width),
             }),
             _ if !fills => return None,
-            WrittenOutline::Solid(color, None) => Some(MarkerOutline {
-                color: Some(color.clone()),
-                width: StyleWidth::Automatic,
+            WrittenOutline::Solid(color, width) => Some(MarkerOutline {
+                color: color.clone(),
+                width: width.map_or(StyleWidth::Automatic, StyleWidth::Set),
             }),
             WrittenOutline::Unwritten => Some(MarkerOutline::STYLE),
             WrittenOutline::Hidden => None,
@@ -5771,7 +5778,7 @@ impl SeriesLine {
             .and_then(|ln| doc.attribute(ln, None, "w"))
             .and_then(|w| w.parse::<i64>().ok())
             .and_then(Length::from_emus);
-        let ends = ln.map_or(LineEnds::Other, |ln| LineEnds::read(doc, ln));
+        let ends = ln.map_or(LineEnds::Unwritten, |ln| LineEnds::read(doc, ln));
         let dash = ln.map_or(SeriesDash::Solid, |ln| SeriesDash::read(doc, ln));
         let smooth = Flag::of(doc, ser, "smooth").reads_on(reader.missing_chart_flags(), false);
         Self {
@@ -5865,12 +5872,13 @@ impl SeriesMarker {
         };
         match self {
             Self::None => Ok(None),
-            Self::Styled if styled && shown => Ok(Some(Marker {
+            Self::Styled if (styled && shown) || fills => Ok(Some(Marker {
                 symbol: style_symbol()?,
                 size: None,
                 fill: None,
                 gradient: None,
                 outline: Some(MarkerOutline::STYLE),
+                style_color: None,
             })),
             Self::Drawn { symbol, size, look } => {
                 let symbol = match symbol {
@@ -5889,6 +5897,7 @@ impl SeriesMarker {
                     fill,
                     gradient,
                     outline,
+                    style_color: None,
                 }))
             }
             Self::Styled | Self::Other => Err(ChartReason::LineMarkers),
@@ -5934,9 +5943,11 @@ impl SeriesMarker {
             None => WrittenOutline::Unwritten,
             Some(ln) if doc.child(ln, A, "noFill").is_some() => WrittenOutline::Hidden,
             Some(ln) => {
-                let Some(color) = solid(doc, ln, &mut warnings) else {
+                let has_fill = FILLS.iter().any(|name| doc.child(ln, A, name).is_some());
+                let color = solid(doc, ln, &mut warnings);
+                if has_fill && color.is_none() {
                     return Self::Other;
-                };
+                }
                 let width = doc
                     .attribute(ln, None, "w")
                     .and_then(|w| w.parse::<i64>().ok())
@@ -5944,11 +5955,16 @@ impl SeriesMarker {
                 WrittenOutline::Solid(color, width)
             }
         };
-        // Only a solid or linear gradient fill and an outline: no effect, 3-D look or other fill.
+        let has_3d = doc
+            .child_elements(props)
+            .any(|child| doc.is(child, A, "scene3d") || doc.is(child, A, "sp3d"));
+        // Only a solid or linear gradient fill, an outline, an empty effectLst, or 3-D tags.
         let plain = doc.child_elements(props).all(|child| {
             doc.is(child, A, "solidFill")
                 || (doc.is(child, A, "gradFill") && gradient.is_some())
                 || doc.is(child, A, "ln")
+                || doc.is(child, A, "scene3d")
+                || doc.is(child, A, "sp3d")
                 || doc.is(child, A, "effectLst") && doc.child_elements(child).next().is_none()
         });
         if !plain || !warnings.is_empty() {
@@ -5961,6 +5977,7 @@ impl SeriesMarker {
                 fill,
                 gradient,
                 outline,
+                has_3d,
             }),
         }
     }
@@ -6027,20 +6044,14 @@ impl Lines {
         let mut looks = Vec::with_capacity(count);
         for (index, (line, series)) in self.settings.iter().zip(&mut self.series).enumerate() {
             let style_index = series.index.unwrap_or(offset + index);
-            let (width, dash) = if line.styled {
-                let palette = palette.ok_or(ChartReason::ChartStyle)?;
-                let color = style_color_for(palette, style_index, style_count)
-                    .ok_or(ChartReason::StyleColors)?;
-                series.fill = Warned::new(Some(color), Warnings::new());
-                (Some(StyleWidth::Automatic), None)
-            } else if line.hidden && hidden == HiddenLine::MarkersAlone {
-                (None, None)
-            } else {
-                let (width, dash) = line.stroke(rules)?;
-                (Some(width), dash)
-            };
+            let (width, dash) = resolve_line_stroke(
+                line,
+                series,
+                (palette, style_index, style_count),
+                (hidden, rules),
+            )?;
             let bare_hidden = line.hidden && hidden == HiddenLine::MarkersAlone;
-            let marker = line.marker.marker(
+            let mut marker = line.marker.marker(
                 style_index,
                 (
                     line.styled || (bare_hidden && rules.fills_marker_looks()),
@@ -6048,6 +6059,7 @@ impl Lines {
                 ),
                 rules.fills_marker_looks(),
             )?;
+            assign_marker_style_color(&mut marker, palette, (style_index, style_count), rules);
             if width.is_none() {
                 let mut fill = marker.as_ref().and_then(|marker| {
                     marker
@@ -6090,6 +6102,52 @@ impl Lines {
             extras,
             series: self.series,
         })
+    }
+}
+
+/// Resolves one line/scatter series' stroke width, dash, and automatic style color when bare or
+/// writing partial `<c:spPr><a:ln>` overrides without a fill child.
+fn resolve_line_stroke(
+    line: &SeriesLine,
+    series: &mut ChartSeries,
+    (palette, style_index, style_count): (Option<StylePalette>, usize, usize),
+    (hidden, rules): (HiddenLine, PlotRules),
+) -> Result<(Option<StyleWidth>, Option<LineDash>), ChartReason> {
+    if line.styled {
+        let palette = palette.ok_or(ChartReason::ChartStyle)?;
+        let color =
+            style_color_for(palette, style_index, style_count).ok_or(ChartReason::StyleColors)?;
+        series.fill = Warned::new(Some(color), Warnings::new());
+        return Ok((Some(StyleWidth::Automatic), None));
+    }
+    if line.hidden && hidden == HiddenLine::MarkersAlone {
+        return Ok((None, None));
+    }
+    let (width, dash) = line.stroke(rules)?;
+    if !series.fill_written && rules.fills_line_strokes() {
+        let palette = palette.ok_or(ChartReason::ChartStyle)?;
+        let color =
+            style_color_for(palette, style_index, style_count).ok_or(ChartReason::StyleColors)?;
+        series.fill = Warned::new(Some(color), Warnings::new());
+    }
+    Ok((Some(width), dash))
+}
+
+/// Records the chart style's automatic color on `marker` when it leaves its fill or outline color
+/// unwritten under `StyleParts`.
+fn assign_marker_style_color(
+    marker: &mut Option<Marker>,
+    palette: Option<StylePalette>,
+    (style_index, style_count): (usize, usize),
+    rules: PlotRules,
+) {
+    let Some(m) = marker.as_mut().filter(|_| rules.fills_marker_looks()) else {
+        return;
+    };
+    let needs_auto = (m.fill.is_none() && m.gradient.is_none())
+        || m.outline.as_ref().is_some_and(|o| o.color.is_none());
+    if needs_auto {
+        m.style_color = palette.and_then(|p| style_color_for(p, style_index, style_count));
     }
 }
 

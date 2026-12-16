@@ -815,6 +815,7 @@ fn gives_dashed_line_keys_a_wider_area_and_caps_a_keys_marker_below_the_legends_
             fill: None,
             gradient: None,
             outline: None,
+            style_color: None,
         }),
         ..plain_look()
     };
@@ -1406,6 +1407,7 @@ fn gives_the_style_lines_and_markers_their_widths_and_sizes_from_the_theme() {
         fill: None,
         gradient: None,
         outline: Some(MarkerOutline::STYLE),
+        style_color: None,
     };
     // Word's lines and markers under themes whose first line style is 0.25 to 2 pt.
     for (emus, line_emus, points) in [
@@ -4799,6 +4801,7 @@ fn skips_blank_points_in_lines_and_pies() {
                 fill: None,
                 gradient: None,
                 outline: None,
+                style_color: None,
             }),
             ..plain_look()
         }],
@@ -5172,6 +5175,7 @@ fn places_bar_inside_and_line_data_labels_with_marker_clearance() {
             fill: None,
             gradient: None,
             outline: None,
+            style_color: None,
         });
         let look = LineLook {
             width: None,
@@ -5230,6 +5234,7 @@ fn draws_scatter_legends_with_line_or_square_marker_keys_beside_twin_plot() {
             fill: Some(DrawColor::rgb(Rgb::BLACK)),
             gradient: None,
             outline: None,
+            style_color: None,
         }),
         form: LineForm::Straight,
         dash: None,
@@ -10599,6 +10604,7 @@ fn paints_gradient_pie_slices_3d_pies_and_line_markers() {
                 fill: None,
                 gradient: Some(grad),
                 outline: None,
+                style_color: None,
             }),
             ..plain_look()
         }],
@@ -11199,4 +11205,61 @@ fn paints_gradient_gridlines_box_border_and_line_series_over_combined_bounds() {
     let (line_items, _) = font_line_items(&line_chart);
     let line_grads = gradients_of(&line_items);
     assert_eq!(line_grads.len(), 2);
+}
+
+#[test]
+fn paints_unwritten_marker_parts_in_style_color_not_explicit_line_color() {
+    use crate::chart::{Marker, MarkerOutline, MarkerSymbol, StyleWidth};
+
+    let orange = Rgb {
+        r: 0xED,
+        g: 0x7D,
+        b: 0x31,
+    };
+    let green = Rgb {
+        r: 0x00,
+        g: 0x80,
+        b: 0x00,
+    };
+    let mut chart = three_reds(ChartGroup::Lines {
+        looks: vec![crate::chart::LineLook {
+            width: Some(StyleWidth::Set(points(2))),
+            compound: f_office_drawingml::shape::CompoundLine::Single,
+            dash: None,
+            marker: Some(Marker {
+                symbol: MarkerSymbol::Circle,
+                size: Some(points(8)),
+                fill: None,
+                gradient: None,
+                outline: Some(MarkerOutline {
+                    color: None,
+                    width: StyleWidth::Set(points(1)),
+                }),
+                style_color: Some(DrawColor::rgb(orange)),
+            }),
+            form: crate::chart::LineForm::Straight,
+        }],
+        stacking: BarStacking::Clustered,
+        secondary: None,
+        extras: None,
+    });
+    chart.series.truncate(1);
+    chart.series[0].fill = SeriesFill::Color(DrawColor::rgb(green));
+    let (items, _) = font_line_items(&chart);
+    let green_paths = items
+        .iter()
+        .filter(|it| matches!(it, Item::Path(p) if p.color == green))
+        .count();
+    let orange_paths = items
+        .iter()
+        .filter(|it| matches!(it, Item::Path(p) if p.color == orange))
+        .count();
+    assert!(
+        green_paths >= 2,
+        "line and legend key painted in explicit green, got {green_paths}"
+    );
+    assert!(
+        orange_paths >= 3,
+        "marker fill and outline painted in independent style color (#ED7D31), got {orange_paths}"
+    );
 }
