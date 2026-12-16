@@ -3168,7 +3168,7 @@ pub enum FractionBarEdges {
     /// the axis, and the top edge the thickness above the bottom edge.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     WholeDotsUp,
 }
 quirk!(FractionBarEdges: Nearest, WholeDotsUp);
