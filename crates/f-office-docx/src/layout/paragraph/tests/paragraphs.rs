@@ -2978,12 +2978,26 @@ fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
         formats.push(profile.quirks().computed_field_format);
         strokes.push(profile.quirks().check_box_strokes);
     }
-    assert!(strokes.contains(&CheckBoxStrokes::Outlines));
-    assert!(strokes.contains(&CheckBoxStrokes::MiddleLines));
-    assert!(sides.contains(&CheckBoxSide::ThreeStrokes));
-    assert!(sides.contains(&CheckBoxSide::ThreeStrokesAndDot));
-    assert!(formats.contains(&ComputedFieldFormat::CodeRun));
-    assert!(formats.contains(&ComputedFieldFormat::ResultRun));
+    assert_holds_each(
+        &strokes,
+        &[CheckBoxStrokes::Outlines, CheckBoxStrokes::MiddleLines],
+    );
+    assert_holds_each(
+        &sides,
+        &[CheckBoxSide::ThreeStrokes, CheckBoxSide::ThreeStrokesAndDot],
+    );
+    assert_holds_each(
+        &formats,
+        &[ComputedFieldFormat::CodeRun, ComputedFieldFormat::ResultRun],
+    );
+}
+
+/// Asserts that the values that the targets `held` hold each of `variants`, so that a test that
+/// runs on every target covers every variant.
+fn assert_holds_each<T: PartialEq + std::fmt::Debug>(held: &[T], variants: &[T]) {
+    for variant in variants {
+        assert!(held.contains(variant), "no target holds {variant:?}");
+    }
 }
 
 #[test]
