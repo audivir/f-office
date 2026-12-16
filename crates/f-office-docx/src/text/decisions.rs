@@ -250,26 +250,23 @@ impl ShaperSettings {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => base,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp
-            | crate::quirks::MathShiftSize::WholeDotsUpFarther => self
+            crate::quirks::MathShiftSize::WholeDotsUp => self
                 .dot
                 .dots(self.dot.count(base, crate::grid::Rounding::Up)),
         }
     }
 
     /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
-    /// by `by` away from its base or its bar, whose drawn lift is `reference`: the lift stays on
-    /// top of the move, or the part stands at the farther, in the move's direction, of its place
-    /// with its own lift (its lift less the reference's) and the place that the rule gives.
+    /// by `by` away from its base or its bar, whose drawn lift is `reference`: with whole dots,
+    /// the part stands at the farther, in the move's direction, of its place with its own lift
+    /// (its lift less the reference's) and the place that the rule gives.
     #[must_use]
     pub(crate) fn lift_after_gap_move(self, lift: Length, by: Length, reference: Length) -> Length {
         match self.quirks.math_shift_size {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
-            crate::quirks::MathShiftSize::Exact
+            crate::quirks::MathShiftSize::Exact => lift,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            | crate::quirks::MathShiftSize::WholeDotsUp => lift,
-            // quirk: MathShiftSize::WholeDotsUpFarther (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUpFarther => {
+            crate::quirks::MathShiftSize::WholeDotsUp => {
                 let own = lift - reference;
                 let farther = if by > Length::ZERO {
                     own.max(by)
@@ -292,8 +289,7 @@ impl ShaperSettings {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => shift,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp
-            | crate::quirks::MathShiftSize::WholeDotsUpFarther => self.dot.snap(shift),
+            crate::quirks::MathShiftSize::WholeDotsUp => self.dot.snap(shift),
         }
     }
 

@@ -4147,6 +4147,47 @@ fn parts_of_equations_are_drawn_at_each_step_in_whole_dots_at_the_rounded_size()
 }
 
 #[test]
+fn a_part_that_a_gap_rule_moves_stands_at_the_farther_of_its_drawn_place_and_the_gap_place() {
+    use crate::quirks::MathShiftSize;
+    let device = per_inch(600);
+    let dots = |count: i64| device.dots(count);
+    let half_dot = device.dots(1).div_toward_zero(2);
+    // The drawn lift of a part with the lift `lift`, moved by `by` from a base or bar whose
+    // drawn lift is `reference`, with the target's quirk `variant`.
+    let after = |variant, lift, by, reference| {
+        let settings = super::ShaperSettings {
+            dot: device,
+            ..super::ShaperSettings::base_with(|p| p.with_variant(variant))
+        };
+        settings.lift_after_gap_move(lift, by, reference)
+    };
+    let up = MathShiftSize::WholeDotsUp;
+    // A numerator drawn one dot up, which the gap rule moves two dots up, stands at the gap's
+    // place: the move uses up its lift.
+    assert_eq!(after(up, dots(1), dots(2), Length::ZERO), Length::ZERO);
+    // A denominator drawn one dot down and moved two dots down stands at the gap's place too.
+    assert_eq!(after(up, dots(-1), dots(-2), Length::ZERO), Length::ZERO);
+    // A move of half a dot leaves the part at its drawn place, one dot up: half a dot of lift
+    // stays on top of the move.
+    assert_eq!(
+        after(up, dots(1), half_dot, Length::ZERO),
+        dots(1) - half_dot
+    );
+    // A part drawn up and moved down stands at the gap's place.
+    assert_eq!(after(up, dots(1), dots(-2), Length::ZERO), Length::ZERO);
+    // A part that is not moved keeps its lift.
+    assert_eq!(after(up, dots(1), Length::ZERO, Length::ZERO), dots(1));
+    // Against a bar drawn one dot up, the part keeps the bar's lift: it stands at the gap's
+    // place from the bar's drawn place.
+    assert_eq!(after(up, dots(1), dots(2), dots(1)), dots(1));
+    // At the exact size the lift stays as it is.
+    assert_eq!(
+        after(MathShiftSize::Exact, Length::ZERO, dots(2), Length::ZERO),
+        Length::ZERO
+    );
+}
+
+#[test]
 fn parts_of_fractions_take_the_math_font_sizes_and_shifts() {
     use crate::props::MathScript;
     let pt = |hundredths: i64| Length::from_units(hundredths * Length::UNITS_PER_POINT / 100);

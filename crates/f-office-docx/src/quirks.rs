@@ -3136,20 +3136,15 @@ pub enum MathShiftSize {
     Exact,
     /// The part is drawn at the shifts at the base's size rounded up to whole dots, each step's
     /// shift rounded to whole dots on its own, so that each part stands at whole dots from its
-    /// base's drawn place.
+    /// base's drawn place. Where a gap rule moves the part away from its base or its bar, the
+    /// part stands at the farther, in the move's direction, of its place at the rounded shifts
+    /// and the place that the rule gives.
     ///
     /// - class: undocumented
     /// - status: measured
     WholeDotsUp,
-    /// As `WholeDotsUp`, where a gap rule that moves the part away from its base or its bar uses
-    /// up its own drawn lift: the part stands at the farther of its place at the rounded shifts
-    /// and the place that the rule gives.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    WholeDotsUpFarther,
 }
-quirk!(MathShiftSize: Exact, WholeDotsUp, WholeDotsUpFarther);
+quirk!(MathShiftSize: Exact, WholeDotsUp);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
