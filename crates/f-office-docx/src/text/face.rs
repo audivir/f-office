@@ -451,6 +451,20 @@ impl Face {
         self.single_line.east_asian_room(&self.metrics)
     }
 
+    /// The room that a font made for East Asian text gets below a line of `line` whole pixels,
+    /// in whole pixels: [`crate::params::EAST_ASIAN_LINE_EXTRA`] of the line, rounded to the
+    /// nearest pixel; 0 for another font.
+    #[must_use]
+    pub(crate) fn east_asian_pixel_room(&self, line: i64) -> i64 {
+        if self.east_asian_extra() == 0 {
+            return 0;
+        }
+        div_round(
+            line * crate::params::EAST_ASIAN_LINE_EXTRA,
+            f_office_units::scale::PERCENT,
+        )
+    }
+
     /// The face's win line at its size: the top of the font without a line gap
     /// ([`FaceMetrics::script_top`](crate::FaceMetrics::script_top)) and its descent, which
     /// is `usWinAscent` plus `usWinDescent` for a font that does not set `USE_TYPO_METRICS`.

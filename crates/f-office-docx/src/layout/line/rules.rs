@@ -217,11 +217,12 @@ impl Layout<'_> {
         // never negative.
         let margin = self.device.floor((cell - side).div_toward_zero(2));
         let left = self.device.snap(x) + margin;
-        // The face's depth in whole pixels at the device's pixels per em of its size.
+        // The face's depth in whole pixels at the device's pixels per em of its size, with the
+        // room that a font made for East Asian text gets below that line, in whole pixels too.
         let depth = u16::try_from(self.device.count(face.size, Rounding::HalfUp))
             .ok()
             .and_then(|pels| self.shaper.whole_pixel_heights(index, pels))
-            .map(|(_, depth)| depth);
+            .map(|(height, depth)| depth + face.east_asian_pixel_room(height + depth));
         let cell_top = decisions::check_box_top(
             &self.context.quirks,
             &self.device,

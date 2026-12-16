@@ -8120,7 +8120,9 @@ pub enum CheckBoxTop {
     /// The cell's bottom lies the face's depth in whole pixels below the baseline's dot, at the
     /// device's pixels per em of the face's size: the depth of its `VDMX` table at that size
     /// where the table lists it, and else its `usWinDescent` at that size, rounded to the
-    /// nearest pixel. The cell's top lies its height above that.
+    /// nearest pixel. A font made for East Asian text adds its room below the line, 0.15 of
+    /// its line in whole pixels (its height and depth there), rounded to the nearest pixel.
+    /// The cell's top lies its height above that.
     ///
     /// - class: undocumented
     /// - status: measured

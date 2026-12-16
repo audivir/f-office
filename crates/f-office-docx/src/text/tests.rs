@@ -5117,6 +5117,35 @@ fn leaves_out_the_line_gap_of_a_font_made_for_east_asian_text() {
 }
 
 #[test]
+fn gives_a_font_made_for_east_asian_text_its_room_below_a_line_of_whole_pixels() {
+    // SimSun's metrics, as above: its room is 0.15 of a line, so a line of 97 whole pixels gets
+    // 15 below it (14.55 rounded), one of 58 gets 9 (8.7) and one of 70 gets 11 (10.5 rounded
+    // up). A font that is not made for East Asian text gets none.
+    let metrics = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        hhea_line_gap: 36,
+        descent: 36,
+        line_top: 256,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_units(256 * 100);
+    let face = plain_face(metrics, size, LineHeight::TakesHheaLine);
+    for (line, room) in [(97, 15), (58, 9), (70, 11)] {
+        assert_eq!(face.east_asian_pixel_room(line), room, "{line}");
+    }
+    let latin = crate::FaceMetrics {
+        east_asian: false,
+        ..metrics
+    };
+    let latin = plain_face(latin, size, LineHeight::TakesHheaLine);
+    assert_eq!(latin.east_asian_pixel_room(97), 0);
+}
+
+#[test]
 fn takes_the_win_line_of_an_east_asian_font_whose_hhea_line_is_taller_where_the_target_does() {
     // STFangsong's metrics in thousandths of the em: a hhea line of 986 and 315 without a gap
     // over a win line of 860 and 260. The taller line is the hhea line, 1301 units with a
