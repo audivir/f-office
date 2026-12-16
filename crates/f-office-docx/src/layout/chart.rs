@@ -3995,15 +3995,18 @@ fn layout_corner(frame: Edges<Length>, corner: LayoutCorner) -> Option<(Length, 
     ))
 }
 
-/// The run properties of the legend's names: the chart's text at the legend's size, bold or
-/// italic as the legend's text properties say ([`crate::chart::LegendText`]).
+/// The run properties of the legend's names: the chart's text at the legend's size, bold,
+/// italic and in capitals as the legend's text properties say ([`crate::chart::LegendText`]).
 fn legend_props(chart: &Columns) -> RunProps {
+    let (caps, small_caps) = chart.legend_text.caps.run_caps();
     RunProps {
         font_ascii: Some(chart.legend_font.clone()),
         font_hansi: Some(chart.legend_font.clone()),
         font_cs: chart.legend_complex_font.clone().map(Box::new),
         bold: chart.legend_text.bold.then_some(true),
         italic: chart.legend_text.italic.then_some(true),
+        caps,
+        small_caps,
         ..chart_props(chart, chart.legend_size)
     }
 }
@@ -4026,6 +4029,9 @@ pub(super) fn legend_entry_props(
     }
     if let Some(italic) = style.italic {
         props.italic = italic.then_some(true);
+    }
+    if let Some(caps) = style.caps {
+        (props.caps, props.small_caps) = caps.run_caps();
     }
     if let Some(font) = &style.font {
         props.font_ascii = Some(font.clone());
@@ -4217,18 +4223,21 @@ fn written_looks(
     }
 }
 
-/// Run properties with `font`, `size` half-points, and axis emphasis `style`.
+/// Run properties with `font`, `size` half-points, and axis emphasis and capitals `style`.
 fn styled_props(
     font: &crate::props::FontRef,
     size: i64,
     style: crate::chart::AxisTextStyle,
 ) -> RunProps {
+    let (caps, small_caps) = style.caps.run_caps();
     RunProps {
         font_ascii: Some(font.clone()),
         font_hansi: Some(font.clone()),
         size: Some(size),
         bold: style.bold.then_some(true),
         italic: style.italic.then_some(true),
+        caps,
+        small_caps,
         ..RunProps::default()
     }
 }

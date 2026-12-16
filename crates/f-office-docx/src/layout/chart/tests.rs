@@ -1532,6 +1532,7 @@ fn labelled_columns(first: Decimal, (top, bottom): (Length, Length)) -> Columns 
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             insets: Edges {
                 left: Length::ZERO,
@@ -1693,6 +1694,7 @@ fn centers_each_line_of_a_title_and_steps_its_baselines_by_the_single_line() {
         complex: crate::chart::ComplexText::default(),
         bold: false,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
         styled_lines: None,
     };
@@ -1789,6 +1791,37 @@ fn chart_text_draws_right_to_left_words_joined_in_the_chart_text_order() {
             );
             // Latin text keeps its order.
             assert_eq!(drawn(layout, "Total 15").0, "Total 15");
+        },
+    );
+}
+
+#[test]
+fn draws_chart_text_in_its_capitals() {
+    use crate::chart::TextCaps;
+    let mut chart = columns(219, -27);
+    chart.axis_styles.category.caps = TextCaps::All;
+    chart.legend_text.caps = TextCaps::All;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            // Each run kerns, and the fake faces kern only "V" before "A", so the capitals of
+            // the text below are narrower than its letters.
+            let mut drawn = |props: &crate::props::RunProps, text: &str| {
+                let props = crate::props::RunProps {
+                    kern: Some(1),
+                    ..props.clone()
+                };
+                let shaped = layout.chart_text(&props, text).unwrap();
+                (shaped.plain_text(), shaped.width())
+            };
+            let (capitals, kerned) = drawn(&super::category_props(&chart, 20), "Nova 15");
+            assert_eq!(capitals, "NOVA 15");
+            // The value axis' labels keep their letters, and capitals take their own room.
+            let (letters, unkerned) = drawn(&super::chart_props(&chart, 20), "Nova 15");
+            assert_eq!(letters, "Nova 15");
+            assert_eq!(drawn(&super::chart_props(&chart, 20), "NOVA 15").1, kerned);
+            assert_ne!(kerned, unkerned);
+            assert_eq!(drawn(&legend_props(&chart), "Sales").0, "SALES");
         },
     );
 }
@@ -1931,6 +1964,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             },
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         }),
@@ -2043,6 +2077,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
             complex: crate::chart::ComplexText::default(),
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         }),
@@ -2112,6 +2147,7 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
             complex: crate::chart::ComplexText::default(),
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         }),
@@ -2196,6 +2232,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
             complex: crate::chart::ComplexText::default(),
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         }),
@@ -2292,6 +2329,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         complex: crate::chart::ComplexText::default(),
         bold,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
     };
     let para = |runs: Vec<TitleRun>, default_size: i64| TitleParagraph {
@@ -2306,6 +2344,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         complex: crate::chart::ComplexText::default(),
         bold: true,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
         styled_lines: Some(styled),
     };
@@ -3126,6 +3165,7 @@ fn centers_the_data_labels_of_horizontal_bars_on_their_bars_and_keeps_the_gap_be
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             insets,
             format: LabelFormat::all_digits(),
@@ -4446,6 +4486,7 @@ fn axis_title_charts() -> (Columns, Columns, Columns) {
                 complex: crate::chart::ComplexText::default(),
                 bold: false,
                 italic: false,
+                caps: crate::chart::TextCaps::None,
                 fill: None,
                 styled_lines: None,
             },
@@ -4625,6 +4666,7 @@ fn draws_multiline_and_trailing_empty_axis_titles() {
                 complex: crate::chart::ComplexText::default(),
                 bold: false,
                 italic: false,
+                caps: crate::chart::TextCaps::None,
                 fill: None,
                 styled_lines: None,
             },
@@ -4897,6 +4939,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
                 complex: crate::chart::ComplexText::default(),
                 bold: false,
                 italic: false,
+                caps: crate::chart::TextCaps::None,
                 fill: None,
                 styled_lines: None,
             },
@@ -5059,6 +5102,7 @@ fn places_bar_inside_and_line_data_labels_with_marker_clearance() {
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             insets: Edges {
                 left: Length::from_emus(38_100).unwrap(),
@@ -5328,6 +5372,7 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             insets: Edges {
                 left: Length::from_emus(38_100).unwrap(),
@@ -5376,6 +5421,7 @@ fn outside_end_values_text() -> DataLabelText {
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
         insets: Edges {
             left: Length::from_emus(38_100).unwrap(),
@@ -5519,6 +5565,7 @@ fn lays_out_and_paints_chart_data_table_borders_keys_and_cells() {
             text_fill: None,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
         }));
         chart
     };
@@ -5613,6 +5660,7 @@ fn places_manual_inner_data_table_and_clamps_narrow_left_margin() {
             text_fill: None,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
         }));
         chart
     };
@@ -6114,6 +6162,7 @@ fn skips_room_for_overlay_chart_and_axis_titles_while_drawing_them() {
         complex: crate::chart::ComplexText::default(),
         bold: true,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
         styled_lines: None,
     };
@@ -6687,6 +6736,7 @@ fn pie_value_label(position: crate::chart::DataLabelPosition) -> DataLabelText {
         font: FontRef::MinorLatin,
         bold: false,
         italic: false,
+        caps: crate::chart::TextCaps::None,
         fill: None,
         insets: Edges {
             left: side_ins,
@@ -7446,6 +7496,7 @@ fn applies_per_entry_legend_txpr_color_and_max_size_scaling() {
                     size: Some(24),
                     bold: Some(true),
                     italic: None,
+                    caps: None,
                     fill: Some(red.clone()),
                     font: None,
                 }),
@@ -7620,6 +7671,7 @@ fn secondary_title(
                 complex: crate::chart::ComplexText::default(),
                 bold: false,
                 italic: false,
+                caps: crate::chart::TextCaps::None,
                 fill: None,
                 styled_lines: None,
             },
@@ -7770,6 +7822,7 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
             complex: crate::chart::ComplexText::default(),
             bold: true,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         }),
@@ -8591,6 +8644,7 @@ fn draws_stacked_and_percent_area_charts_with_data_labels() {
             font: FontRef::MinorLatin,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             insets: Edges {
                 left: Length::ZERO,
@@ -9229,6 +9283,7 @@ fn places_left_axis_title_after_non_overlay_left_legend() {
                     complex: crate::chart::ComplexText::default(),
                     bold: false,
                     italic: false,
+                    caps: crate::chart::TextCaps::None,
                     fill: None,
                     styled_lines: None,
                 },
@@ -9320,6 +9375,7 @@ fn paints_3d_column_data_table_on_front_and_reverses_stacked_rows() {
             text_fill: None,
             bold: false,
             italic: false,
+            caps: crate::chart::TextCaps::None,
         }));
         chart
     };
@@ -9708,6 +9764,7 @@ fn draws_coexisting_primary_and_secondary_display_unit_labels() {
                 complex: crate::chart::ComplexText::default(),
                 bold: false,
                 italic: false,
+                caps: crate::chart::TextCaps::None,
                 fill: None,
                 styled_lines: None,
             },
@@ -9799,6 +9856,7 @@ fn wrapped_data_table_items(group: ChartGroup, categories: Vec<String>) -> Vec<I
         text_fill: None,
         bold: false,
         italic: false,
+        caps: crate::chart::TextCaps::None,
     }));
     chart.plot_place = PlotPlace::Automatic;
     let mut out = None;

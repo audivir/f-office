@@ -423,6 +423,8 @@ pub struct DataTable {
     pub bold: bool,
     /// Whether table text is italic (`i` of `c:txPr`'s `a:defRPr`).
     pub italic: bool,
+    /// The capitals of table text (`cap` of `c:txPr`'s `a:defRPr`, else of the chart text's).
+    pub caps: TextCaps,
 }
 
 /// Secondary right value axis of a combination chart (`c:valAx` at `axPos="r"`).
@@ -1176,6 +1178,8 @@ pub struct LegendEntryStyle {
     pub bold: Option<bool>,
     /// Italic flag (`a:defRPr/@i`), if explicitly set.
     pub italic: Option<bool>,
+    /// Capitals (`a:defRPr/@cap`), if explicitly set.
+    pub caps: Option<TextCaps>,
     /// Solid text fill (`a:defRPr/a:solidFill`), if explicitly set.
     pub fill: Option<DrawColor>,
     /// Font reference (`a:defRPr/a:latin`), if explicitly set.
@@ -1194,14 +1198,16 @@ pub struct LegendEntry {
 }
 
 /// What a chart's legend sets of its names beyond their font, size and fill.
-/// Bold and italic emphasis of one chart axis' labels (`b` and `i` of its `a:defRPr`, with
-/// `b` inheriting from `<c:chartSpace><c:txPr>` when omitted).
+/// Bold and italic emphasis and the capitals of one chart axis' labels (`b`, `i` and `cap` of
+/// its `a:defRPr`, with `b` and `cap` inheriting from `<c:chartSpace><c:txPr>` when omitted).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AxisTextStyle {
     /// Whether the axis' labels are bold.
     pub bold: bool,
     /// Whether the axis' labels are italic.
     pub italic: bool,
+    /// The capitals of the axis' labels.
+    pub caps: TextCaps,
 }
 
 /// Emphasis of a chart's category (or scatter x) axis and primary value axis labels.
@@ -1219,6 +1225,8 @@ pub struct LegendText {
     pub bold: bool,
     /// Whether its names are italic (`i` of the legend's `a:defRPr`).
     pub italic: bool,
+    /// The capitals of its names: `cap` of the legend's `a:defRPr`, else of the chart text's.
+    pub caps: TextCaps,
     /// Parsed `<c:legendEntry>` overrides (deletion and/or per-entry `c:txPr`).
     pub entries: Vec<LegendEntry>,
     /// Whether any `<c:legendEntry>` carries a form F-Office does not draw (missing/invalid
@@ -1249,6 +1257,8 @@ impl LegendText {
         Self {
             bold: on("b"),
             italic: on("i"),
+            // The chart text's capitals take part, so `drawn_legend` sets them.
+            caps: TextCaps::None,
             entries,
             unsupported_entries,
         }
@@ -1280,6 +1290,7 @@ fn read_legend_entry(reader: &mut PartReader, node: NodeId) -> Option<LegendEntr
             size: text_size(reader, node),
             bold: run_flag(doc, run, "b"),
             italic: run_flag(doc, run, "i"),
+            caps: run.and_then(|run| TextCaps::read(doc, run)),
             fill: text_fill(doc, node).value,
             font: text_font(doc, node),
         }
@@ -1721,25 +1732,69 @@ struct MarkupPointSpec {
     box_look: Option<DataLabelBox>,
 }
 
-/// Whether a chart element's text is bold and italic (`b` and `i` of its `a:defRPr`), each
-/// where it says so.
+/// The **capitals** of a chart text: how it draws its letters, as `cap` of its run properties
+/// (`a:defRPr` or `a:rPr`) writes it (`ST_TextCapsType`, ECMA-376 Part 1, 20.1.10.64).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextCaps {
+    /// Each letter as written (`none`), the default.
+    #[default]
+    None,
+    /// Each small letter as its capital (`all`).
+    All,
+    /// Each small letter as a small capital (`small`).
+    Small,
+}
+
+impl TextCaps {
+    /// What the run properties `props` write of `cap`, or `None` when they write no value that
+    /// reads.
+    fn read(doc: &Document, props: NodeId) -> Option<Self> {
+        match doc.attribute(props, None, "cap")? {
+            "none" => Some(Self::None),
+            "all" => Some(Self::All),
+            "small" => Some(Self::Small),
+            _ => None,
+        }
+    }
+
+    /// The capitals of a text whose own places write `own`, else of the chart text that
+    /// writes `chart`, else [`Self::None`].
+    fn drawn(own: Option<Self>, chart: Option<Self>) -> Self {
+        own.or(chart).unwrap_or_default()
+    }
+
+    /// Whether a run in these capitals draws its small letters as capitals and as small
+    /// capitals: `(caps, small_caps)` of its run properties.
+    pub(crate) const fn run_caps(self) -> (Option<bool>, Option<bool>) {
+        match self {
+            Self::None => (None, None),
+            Self::All => (Some(true), None),
+            Self::Small => (None, Some(true)),
+        }
+    }
+}
+
+/// Whether a chart element's text is bold and italic (`b` and `i` of its `a:defRPr`), and its
+/// capitals (`cap`), each where it says so.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Emphasis {
     bold: Option<bool>,
     italic: Option<bool>,
+    caps: Option<TextCaps>,
 }
 
 impl Emphasis {
     /// What the text properties of the chart element `node` write.
     fn read(doc: &Document, node: NodeId) -> Self {
+        let run = default_run(doc, node);
         let flag = |name| {
-            default_run(doc, node)
-                .and_then(|run| doc.attribute(run, None, name))
+            run.and_then(|run| doc.attribute(run, None, name))
                 .map(f_office_drawingml::boolean)
         };
         Self {
             bold: flag("b"),
             italic: flag("i"),
+            caps: run.and_then(|run| TextCaps::read(doc, run)),
         }
     }
 
@@ -1754,7 +1809,17 @@ impl Emphasis {
                 Some(italic) => Some(italic),
                 None => other.italic,
             },
+            caps: match self.caps {
+                Some(caps) => Some(caps),
+                None => other.caps,
+            },
         }
+    }
+
+    /// The capitals of the text, with the chart text's `chart` where it says nothing of its
+    /// own ([`TextCaps::drawn`]).
+    fn capitals(self, chart: Option<TextCaps>) -> TextCaps {
+        TextCaps::drawn(self.caps, chart)
     }
 
     /// Whether the text is bold and italic, with the chart text's bold `chart_bold` where it
@@ -1908,6 +1973,7 @@ impl LabelMarkup {
                     font: text.font(font),
                     bold,
                     italic,
+                    caps: emphasis.capitals(text.caps),
                     fill: fill.value,
                     insets: *insets,
                     format: val_format,
@@ -2083,6 +2149,7 @@ fn resolve_point_overrides(
                             font: text.font(spec.font),
                             bold,
                             italic,
+                            caps: spec.emphasis.capitals(text.caps),
                             fill: fill.value,
                             insets: spec.insets,
                             format: val_format,
@@ -2869,6 +2936,8 @@ pub struct TitleText {
     pub bold: bool,
     /// Whether its default face is italic.
     pub italic: bool,
+    /// Its default capitals.
+    pub caps: TextCaps,
     /// Its default fill, or `None` when it sets none.
     pub fill: Option<DrawColor>,
     /// The smallest size at which its characters are kerned, in half-points: the `kern` of the
@@ -2920,6 +2989,8 @@ pub(crate) struct TitleRun {
     pub(crate) bold: bool,
     /// Whether the run is italic.
     pub(crate) italic: bool,
+    /// The run's capitals.
+    pub(crate) caps: TextCaps,
     /// The run's fill, or `None` when it sets none.
     pub(crate) fill: Option<DrawColor>,
     /// The smallest size at which the run's characters are kerned, in half-points; 0 kerns no
@@ -3323,6 +3394,8 @@ pub struct DataLabelText {
     pub bold: bool,
     /// Whether their text is italic: `i` of their own `a:defRPr`.
     pub italic: bool,
+    /// Their capitals: `cap` of their own `a:defRPr`, else of the chart text's.
+    pub caps: TextCaps,
     /// The fill of their text, or `None` for the automatic color.
     pub fill: Option<DrawColor>,
     /// The insets of each label's text box (`a:bodyPr` of their `c:txPr`), each missing one
@@ -3637,6 +3710,8 @@ struct ChartText {
     complex_font: Option<FontRef>,
     /// Whether it is bold (`b` of its `a:defRPr`), when it says so.
     bold: Option<bool>,
+    /// Its capitals (`cap` of its `a:defRPr`), when it says so.
+    caps: Option<TextCaps>,
     /// The smallest kerned size of its `a:defRPr`, as [`PartReader::kerned_size`] reads it.
     kern: Option<KernedSize>,
     /// Whether the part names its chart style in Word's form: `c14:style` in its
@@ -3909,6 +3984,7 @@ fn resolve_styled_lines(
                 },
                 bold: run.props.bold.unwrap_or(default_bold),
                 italic: run.props.italic.unwrap_or(false),
+                caps: TextCaps::drawn(run.props.caps, text.caps),
                 fill: run.props.fill,
                 kern: text.title_kern(run.props.kern),
             });
@@ -3941,6 +4017,8 @@ struct TitleProps {
     bold: Option<bool>,
     /// Whether it is italic (`i`).
     italic: Option<bool>,
+    /// Its capitals (`cap`).
+    caps: Option<TextCaps>,
     /// The font (`a:latin`).
     font: Option<FontRef>,
     /// The face of complex script text (`a:cs`).
@@ -3971,6 +4049,7 @@ impl TitleProps {
                 .map(|hundredths| hundredths * HALF_POINTS_PER_POINT / PERCENT),
             bold: flag("b"),
             italic: flag("i"),
+            caps: TextCaps::read(doc, props),
             font: doc
                 .child(props, A, "latin")
                 .and_then(|latin| doc.attribute(latin, None, "typeface"))
@@ -3993,6 +4072,7 @@ impl TitleProps {
             size: self.size.or(fallback.size),
             bold: self.bold.or(fallback.bold),
             italic: self.italic.or(fallback.italic),
+            caps: self.caps.or(fallback.caps),
             font: self.font.or_else(|| fallback.font.clone()),
             complex_font: self.complex_font.or_else(|| fallback.complex_font.clone()),
             lang: self.lang.or_else(|| fallback.lang.clone()),
@@ -4060,6 +4140,7 @@ impl OwnTitle {
                 font,
                 bold,
                 italic: italic.unwrap_or(false),
+                caps: TextCaps::drawn(places.iter().find_map(|place| place.caps), text.caps),
                 fill,
                 kern: text.title_kern(places.iter().find_map(|place| place.kern)),
                 styled_lines,
@@ -4121,6 +4202,7 @@ impl OwnTitle {
                     .iter()
                     .find_map(|place| place.italic)
                     .unwrap_or(false),
+                caps: TextCaps::drawn(places.iter().find_map(|place| place.caps), text.caps),
                 fill: places.iter().find_map(|place| place.fill.clone()),
                 kern: text.title_kern(places.iter().find_map(|place| place.kern)),
                 styled_lines,
@@ -5121,6 +5203,7 @@ struct DataTableMarkup {
     fill: Look<Option<DrawColor>>,
     bold: Option<bool>,
     italic: Option<bool>,
+    caps: Option<TextCaps>,
 }
 
 impl DataTableMarkup {
@@ -5143,6 +5226,7 @@ impl DataTableMarkup {
             fill: text_fill(doc, node),
             bold: run_flag(doc, run, "b"),
             italic: run_flag(doc, run, "i"),
+            caps: run.and_then(|run| TextCaps::read(doc, run)),
         }
     }
 
@@ -5164,6 +5248,7 @@ impl DataTableMarkup {
             text_fill: self.fill.value,
             bold: self.bold.unwrap_or_else(|| text.bold.unwrap_or(false)),
             italic: self.italic.unwrap_or(false),
+            caps: TextCaps::drawn(self.caps, text.caps),
         }
     }
 }
@@ -5182,6 +5267,8 @@ struct Legend {
     fill: Look<Option<DrawColor>>,
     /// What else its text sets.
     text: LegendText,
+    /// The capitals of its entries (`cap` of its `a:defRPr`), when it writes them.
+    caps: Option<TextCaps>,
     /// Its manual layout (`c:layout`), when it has one.
     layout: Option<ManualLayout>,
     /// Whether `<c:overlay>` lays the legend over the plot area without reserving plot room.
@@ -5308,6 +5395,7 @@ impl ChartModel {
                 bold: default_run(doc, space)
                     .and_then(|run| doc.attribute(run, None, "b"))
                     .map(f_office_drawingml::boolean),
+                caps: default_run(doc, space).and_then(|run| TextCaps::read(doc, run)),
                 kern: default_run(doc, space).and_then(|run| reader.kerned_size(run)),
                 styled: style_nodes(doc, space).any(|node| !doc.is(node, C, "style")),
             },
@@ -5347,6 +5435,7 @@ fn read_legend_markup(reader: &mut PartReader, legend: NodeId) -> Legend {
         complex_font: text_complex_font(doc, legend),
         fill: text_fill(doc, legend),
         text: LegendText::read(reader, legend),
+        caps: default_run(doc, legend).and_then(|run| TextCaps::read(doc, run)),
         layout: doc
             .child(legend, C, "layout")
             .and_then(|layout| doc.child(layout, C, "manualLayout"))
@@ -7511,7 +7600,10 @@ fn drawn_legend(legend: Option<Legend>, text: &ChartText) -> DrawnLegend {
         font: text.font(legend.font),
         complex_font: text.complex_font(legend.complex_font),
         fill: legend.fill,
-        text: legend.text,
+        text: LegendText {
+            caps: TextCaps::drawn(legend.caps, text.caps),
+            ..legend.text
+        },
         layout: legend
             .layout
             .as_ref()
@@ -7607,6 +7699,7 @@ fn drawn_axes(
     let category_style = AxisTextStyle {
         bold: cat_bold,
         italic: cat_italic,
+        caps: category_axis.label_emphasis.capitals(text.caps),
     };
     // A deleted value axis draws no labels, so that its text sets nothing. Labels set to none
     // keep their text, whose line counts the axis' units.
@@ -7620,6 +7713,7 @@ fn drawn_axes(
             AxisTextStyle {
                 bold: val_bold,
                 italic: val_italic,
+                caps: value_axis.label_emphasis.capitals(text.caps),
             },
         )
     };
@@ -7803,7 +7897,11 @@ fn build_secondary_axis(
         format,
         label_size: text.size(sec.label_size),
         font: text.font(sec.label_font),
-        style: AxisTextStyle { bold, italic },
+        style: AxisTextStyle {
+            bold,
+            italic,
+            caps: sec.label_emphasis.capitals(text.caps),
+        },
         label_fill: sec.label_fill.value,
         line,
         ticks: axis_lines && sec_ticks == Some(TickMark::Outside),

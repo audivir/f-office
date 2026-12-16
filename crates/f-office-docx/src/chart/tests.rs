@@ -464,6 +464,7 @@ fn reads_whether_a_legend_is_bold_italic_or_has_entries_of_its_own() {
         LegendText {
             bold: true,
             italic: true,
+            caps: super::TextCaps::None,
             entries: Vec::new(),
             unsupported_entries: false,
         }
@@ -523,6 +524,7 @@ fn reads_legend_entry_txpr_and_delete_overrides() {
                     size: Some(24),
                     bold: Some(true),
                     italic: Some(false),
+                    caps: None,
                     fill: Some(f_office_drawingml::color::DrawColor::rgb(
                         f_office_paint::Rgb { r: 192, g: 0, b: 0 }
                     )),
@@ -726,6 +728,7 @@ fn shown(lines: &[&str], bold: bool) -> super::TitleText {
         complex: super::ComplexText::default(),
         bold,
         italic: false,
+        caps: super::TextCaps::None,
         fill: None,
         kern: crate::params::CHART_TITLE_KERN,
         styled_lines: None,
@@ -6910,10 +6913,12 @@ fn reads_axis_bold_italic_and_chart_space_inheritance() {
             category: AxisTextStyle {
                 bold: true,
                 italic: false,
+                caps: super::TextCaps::None,
             },
             value: AxisTextStyle {
                 bold: false,
                 italic: true,
+                caps: super::TextCaps::None,
             },
         }
     );
@@ -6923,13 +6928,110 @@ fn reads_axis_bold_italic_and_chart_space_inheritance() {
             category: AxisTextStyle {
                 bold: true,
                 italic: false,
+                caps: super::TextCaps::None,
             },
             value: AxisTextStyle {
                 bold: false,
                 italic: false,
+                caps: super::TextCaps::None,
             },
         }
     );
+}
+
+#[test]
+fn reads_the_capitals_of_axis_labels_with_the_chart_spaces() {
+    use super::TextCaps;
+    let read_caps = |space_rpr: &str, cat_attr: &str, val_attr: &str| {
+        let styles = read_axis_text_columns(
+            space_rpr,
+            &format!(r#"<a:defRPr sz="900"{cat_attr}/>"#),
+            &format!(r#"<a:defRPr sz="900"{val_attr}/>"#),
+            "0",
+        )
+        .axis_styles;
+        (styles.category.caps, styles.value.caps)
+    };
+    assert_eq!(read_caps("", "", ""), (TextCaps::None, TextCaps::None));
+    assert_eq!(
+        read_caps("", r#" cap="all""#, ""),
+        (TextCaps::All, TextCaps::None)
+    );
+    assert_eq!(
+        read_caps("", r#" cap="small""#, r#" cap="all""#),
+        (TextCaps::Small, TextCaps::All)
+    );
+    // The chart space's capitals reach the labels that write none, and the labels' own
+    // `none` keeps their letters.
+    assert_eq!(
+        read_caps(r#" cap="all""#, "", r#" cap="none""#),
+        (TextCaps::All, TextCaps::None)
+    );
+    // A value that does not read writes nothing.
+    assert_eq!(
+        read_caps(r#" cap="small""#, r#" cap="ALL""#, ""),
+        (TextCaps::Small, TextCaps::Small)
+    );
+}
+
+#[test]
+fn reads_the_capitals_of_titles_and_legends() {
+    use super::TextCaps;
+    use crate::quirks::ChartTitleText;
+    let caps = |xml: &str| {
+        read_title(xml, ChartTitleText::Drawn)
+            .ok()
+            .flatten()
+            .and_then(|title| title.text)
+            .map(|text| text.caps)
+    };
+    // The run's capitals come before the paragraph's default.
+    let run = rich_title("", r#" cap="all""#, r#" cap="none""#, &["A"]);
+    assert_eq!(caps(&run), Some(TextCaps::None));
+    let default = rich_title("", r#" cap="all""#, "", &["A"]);
+    assert_eq!(caps(&default), Some(TextCaps::All));
+    assert_eq!(caps(&rich_title("", "", "", &["A"])), Some(TextCaps::None));
+    // The chart space's capitals reach a title, a legend and axis labels that write none.
+    let spaced = |chart: &str, space: &str| {
+        chart.replacen(
+            "</c:chart>",
+            &format!(
+                r#"</c:chart><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr{space}/></a:pPr></a:p></c:txPr>"#
+            ),
+            1,
+        )
+    };
+    let chart = default_chart("b", &rich_title("", "", "", &["A"]));
+    let doc = parse(&spaced(&chart, r#" cap="all""#));
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_title_text(ChartTitleText::Drawn);
+    let columns = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns;
+    assert_eq!(
+        columns
+            .title
+            .and_then(|title| title.text)
+            .map(|text| text.caps),
+        Some(TextCaps::All)
+    );
+    assert_eq!(columns.legend_text.caps, TextCaps::All);
+    assert_eq!(columns.axis_styles.category.caps, TextCaps::All);
+    // The legend's own capitals come before the chart space's.
+    let own = spaced(
+        &chart.replacen(
+            r#"<c:legendPos val="b"/><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="900""#,
+            r#"<c:legendPos val="b"/><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="900" cap="small""#,
+            1,
+        ),
+        r#" cap="all""#,
+    );
+    let doc = parse(&own);
+    let legend = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+        .legend_text;
+    assert_eq!(legend.caps, TextCaps::Small);
 }
 
 #[test]

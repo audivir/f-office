@@ -305,6 +305,7 @@ fn unit_label() -> Box<crate::chart::AxisTitle> {
             complex: crate::chart::ComplexText::default(),
             bold: true,
             italic: false,
+            caps: crate::chart::TextCaps::None,
             fill: None,
             styled_lines: None,
         },

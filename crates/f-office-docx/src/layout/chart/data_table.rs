@@ -496,12 +496,15 @@ pub(super) fn data_table_looks(
 
 /// Run properties of text inside `table`.
 fn data_table_props(table: &DataTable) -> RunProps {
+    let (caps, small_caps) = table.caps.run_caps();
     RunProps {
         font_ascii: Some(table.text_font.clone()),
         font_hansi: Some(table.text_font.clone()),
         size: Some(table.text_size),
         bold: table.bold.then_some(true),
         italic: table.italic.then_some(true),
+        caps,
+        small_caps,
         ..RunProps::default()
     }
 }

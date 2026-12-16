@@ -1868,15 +1868,18 @@ pub(super) fn complex_face(
     .to_owned()
 }
 
-/// The run properties of the data labels `labels`: their font at their size, bold and italic as
-/// their text says.
+/// The run properties of the data labels `labels`: their font at their size, bold, italic and
+/// in capitals as their text says.
 pub(super) fn data_label_props(labels: &DataLabelText) -> RunProps {
+    let (caps, small_caps) = labels.caps.run_caps();
     RunProps {
         font_ascii: Some(labels.font.clone()),
         font_hansi: Some(labels.font.clone()),
         size: Some(labels.size),
         bold: labels.bold.then_some(true),
         italic: labels.italic.then_some(true),
+        caps,
+        small_caps,
         ..RunProps::default()
     }
 }
