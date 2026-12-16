@@ -1895,6 +1895,11 @@ value = "PixelDescent"
 [quirks.CheckBoxCross]
 value = "Diagonals"
 
+# The writer places the middle lines of a check box's strokes, the corners of its square and the
+# ends of its cross, each at its own place, and then strokes them, the square with round corners.
+[quirks.CheckBoxStrokes]
+value = "MiddleLines"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

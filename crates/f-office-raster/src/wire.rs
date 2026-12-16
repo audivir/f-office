@@ -841,6 +841,7 @@ impl Wire for GroupPlaces {
             Self::Points => put_kind::<u8>(out, 3, &[]),
             Self::Stroked { width } => put_kind(out, 4, &[width]),
             Self::Dashes { across } => put_kind(out, 5, &[across]),
+            Self::MiddleLines { width } => put_kind(out, 6, &[width]),
         }
     }
 
@@ -855,6 +856,9 @@ impl Wire for GroupPlaces {
             },
             5 => Self::Dashes {
                 across: Wire::take(input)?,
+            },
+            6 => Self::MiddleLines {
+                width: Wire::take(input)?,
             },
             kind => return kind_error("group's places", kind),
         })

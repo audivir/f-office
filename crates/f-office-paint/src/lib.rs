@@ -254,6 +254,17 @@ pub enum GroupPlaces {
         /// The width of the outline around each rectangle.
         width: Length,
     },
+    /// The middle lines of strokes that the writer strokes and does not fill, such as the
+    /// square and the cross of a check box: rectangles, each stroked around its edges with round
+    /// corners, and straight lines, each a path of one move and one line, stroked with butt
+    /// ends. The writer places each edge of a rectangle at its own place and holds it on steps,
+    /// as for [`Self::Stroked`], and each end of a line as a point of [`Self::Points`], and then
+    /// draws the filled outline of each stroke around the placed middle line, as a PDF strokes
+    /// the path. The group holds such rectangles and lines only.
+    MiddleLines {
+        /// The width of each stroke.
+        width: Length,
+    },
     /// The dashes of one straight line of a dash style, such as a dotted border: filled
     /// rectangles laid along the line from where its pattern starts and on past its end, under
     /// the clip of the line's box, which cuts them at the line's ends ([`Group::of_dashes`]).
@@ -329,7 +340,8 @@ impl Group {
             GroupPlaces::Page
             | GroupPlaces::Cell
             | GroupPlaces::Points
-            | GroupPlaces::Stroked { .. } => &mut self.items,
+            | GroupPlaces::Stroked { .. }
+            | GroupPlaces::MiddleLines { .. } => &mut self.items,
             GroupPlaces::Own | GroupPlaces::Dashes { .. } => &mut [],
         }
     }
@@ -2679,8 +2691,10 @@ impl Writer {
     /// Moves the filled rectangles of a page by the writer's horizontal and vertical offsets,
     /// its glyphs' baselines by the vertical one, and the points of a table cell's clip
     /// ([`GroupPlaces::Cell`]) and the points and the upright pictures' edges of a group whose
-    /// every point the writer places ([`GroupPlaces::Points`]) as a rectangle's edges, and each
-    /// edge of a stroked rectangle ([`GroupPlaces::Stroked`]) at its own place.
+    /// every point the writer places ([`GroupPlaces::Points`]) as a rectangle's edges, each
+    /// edge of a stroked rectangle ([`GroupPlaces::Stroked`]) at its own place, and the edges and
+    /// the ends of the middle lines of strokes ([`GroupPlaces::MiddleLines`]), each edge at its
+    /// own place and each end as a point.
     fn offset_items(&self, page: &mut Page) {
         let (width, height) = (page.width, page.height);
         let (across, down_offset) = self.page_offsets(width, height, page.orientation);
@@ -2714,6 +2728,10 @@ impl Writer {
             }
             Item::Group(group) if matches!(group.places, GroupPlaces::Stroked { .. }) => {
                 place_edges(&mut group.items, (across, down_offset), (width, height));
+            }
+            Item::Group(group) if matches!(group.places, GroupPlaces::MiddleLines { .. }) => {
+                place_edges(&mut group.items, (across, down_offset), (width, height));
+                group.points_mut().for_each(place);
             }
             Item::Path(_)
             | Item::Gradient(_)
@@ -2784,7 +2802,10 @@ impl Writer {
                     self.written_rect(height, digits, (rect.x, rect.y, rect.width, rect.height));
             }
             Item::Group(group) => {
-                if group.places == GroupPlaces::Points {
+                if matches!(
+                    group.places,
+                    GroupPlaces::Points | GroupPlaces::MiddleLines { .. }
+                ) {
                     for point in group.points_mut() {
                         *point = written_point(height, *point, digits);
                     }
@@ -2822,12 +2843,15 @@ fn place_page_pictures(height: Length, digits: (u32, u32), items: &mut [Item]) {
 }
 
 /// Runs `place` on each of `items` and on each item of a group of the page's items in them,
-/// but for the rectangles of a stroked group ([`GroupPlaces::Stroked`]), which `place` places
-/// with their group.
+/// but for the rectangles of a stroked group ([`GroupPlaces::Stroked`]) and the middle lines of
+/// strokes ([`GroupPlaces::MiddleLines`]), which `place` places with their group.
 fn offset_all(items: &mut [Item], place: &dyn Fn(&mut Item)) {
     for item in items {
         if let Item::Group(group) = item
-            && !matches!(group.places, GroupPlaces::Stroked { .. })
+            && !matches!(
+                group.places,
+                GroupPlaces::Stroked { .. } | GroupPlaces::MiddleLines { .. }
+            )
         {
             offset_all(group.placed_items(), place);
         }
@@ -2963,26 +2987,64 @@ fn moved_along(dash: Box4, placed: Box4, shift: Length, across: bool) -> Box4 {
 
 /// Draws each rectangle of a stroked group in `items` ([`GroupPlaces::Stroked`]), at any depth,
 /// as a PDF fills and then strokes it: the rectangle, then the filled outline of its stroke
-/// ([`stroke_outline`]) in its color.
+/// ([`stroke_outline`]) in its color; and each middle line of a group of strokes
+/// ([`GroupPlaces::MiddleLines`]) as a PDF strokes it ([`middle_line_stroke`]).
 fn stroke_items(items: &mut [Item]) {
     for item in items {
         let Item::Group(group) = item else {
             continue;
         };
-        if let GroupPlaces::Stroked { width } = group.places {
-            let half = Length::from_units(div_round(width.units(), 2));
-            group.items = std::mem::take(&mut group.items)
-                .into_iter()
-                .flat_map(|item| match item {
-                    Item::Rect(rect) => {
-                        let outline = stroke_outline(&rect, half);
-                        vec![Item::Rect(rect), Item::Path(outline)]
-                    }
-                    other => vec![other],
-                })
-                .collect();
+        match group.places {
+            GroupPlaces::Stroked { width } => {
+                let half = Length::from_units(div_round(width.units(), 2));
+                group.items = std::mem::take(&mut group.items)
+                    .into_iter()
+                    .flat_map(|item| match item {
+                        Item::Rect(rect) => {
+                            let outline = stroke_outline(&rect, half);
+                            vec![Item::Rect(rect), Item::Path(outline)]
+                        }
+                        other => vec![other],
+                    })
+                    .collect();
+            }
+            GroupPlaces::MiddleLines { width } => {
+                let half = Length::from_units(div_round(width.units(), 2));
+                group.items = std::mem::take(&mut group.items)
+                    .into_iter()
+                    .filter_map(|item| middle_line_stroke(item, half))
+                    .collect();
+            }
+            GroupPlaces::Own
+            | GroupPlaces::Page
+            | GroupPlaces::Cell
+            | GroupPlaces::Points
+            | GroupPlaces::Dashes { .. } => {}
         }
         stroke_items(&mut group.items);
+    }
+}
+
+/// The filled outline of the stroke of one middle line of a group of strokes
+/// ([`GroupPlaces::MiddleLines`]), `half` its width on each side, in the line's color: around a
+/// rectangle's edges with round corners ([`stroke_outline`]), and along a straight line with
+/// butt ends ([`stroke::band`]); a line without length draws nothing, as in a PDF. Any other item
+/// stays as it is.
+fn middle_line_stroke(item: Item, half: Length) -> Option<Item> {
+    match item {
+        Item::Rect(rect) => Some(Item::Path(stroke_outline(&rect, half))),
+        Item::Path(path) => match path.commands.as_slice() {
+            [PathCommand::MoveTo(from), PathCommand::LineTo(to)] => stroke::band(*from, *to, half)
+                .map(|commands| {
+                    Item::Path(PathItem {
+                        commands: commands.to_vec(),
+                        color: path.color,
+                        fill_rule: FillRule::NonZero,
+                    })
+                }),
+            _ => Some(Item::Path(path)),
+        },
+        other => Some(other),
     }
 }
 
@@ -5269,6 +5331,91 @@ mod tests {
             PathCommand::LineTo(at(right, bottom - u(1_778)))
         );
         assert_eq!(outline.commands.len(), 20);
+    }
+
+    #[test]
+    fn strokes_the_middle_line_of_a_rectangle_without_filling_it() {
+        use super::{GroupPlaces, Item};
+        // The rectangles of a group of strokes take the edges of a stroked group's, and draw the
+        // outlines of their strokes alone.
+        let u = Length::from_units;
+        let stroked = drawn_rectangles(GroupPlaces::Stroked { width: u(3_556) });
+        let outlines: Vec<Item> = stroked
+            .into_iter()
+            .filter(|item| matches!(item, Item::Path(_)))
+            .collect();
+        assert_eq!(outlines.len(), 2);
+        assert_eq!(
+            drawn_rectangles(GroupPlaces::MiddleLines { width: u(3_556) }),
+            outlines
+        );
+    }
+
+    #[test]
+    fn strokes_a_line_around_its_ends_placed_as_points() {
+        use super::{Group, GroupPlaces, Item, PathCommand, PathItem, Point, stroke};
+        // A line whose ends lie 0.04 dot past dots 4,700 and 4,720 across a Letter page: its
+        // ends take the offsets of a group of points, and its stroke's outline lies 0.07 pt on
+        // each side of the placed line, with butt ends. A line without length draws nothing.
+        let u = Length::from_units;
+        let writer = Writer::new(u(1))
+            .unwrap()
+            .with_horizontal_offset(WriterOffset::EveryPage(LETTER_ACROSS));
+        let at = |x, y| Point { x: u(x), y: u(y) };
+        let line = |to: Point| {
+            Item::Path(PathItem {
+                commands: vec![
+                    PathCommand::MoveTo(at(4_700 * 3_048 + 122, 9_000_000)),
+                    PathCommand::LineTo(to),
+                ],
+                color: Rgb::BLACK,
+                fill_rule: FillRule::NonZero,
+            })
+        };
+        let lines = vec![
+            line(at(4_720 * 3_048 + 122, 9_060_000)),
+            line(at(4_700 * 3_048 + 122, 9_000_000)),
+        ];
+        let group = |places| {
+            Item::Group(Group {
+                items: lines.clone(),
+                clip: None,
+                places,
+                opacity: Opacity::FULL,
+            })
+        };
+        let mut list = DisplayList {
+            pages: vec![Page {
+                width: u(612 * 25_400),
+                height: u(792 * 25_400),
+                items: vec![
+                    group(GroupPlaces::MiddleLines { width: u(3_556) }),
+                    group(GroupPlaces::Points),
+                ],
+                ..sample_page()
+            }],
+        };
+        writer.finish(&mut list);
+        let [Item::Group(strokes), Item::Group(points)] = list.pages[0].items.as_slice() else {
+            unreachable!("the page holds two groups")
+        };
+        let Some(Item::Path(placed)) = points.items.first() else {
+            unreachable!("a group of points keeps its lines")
+        };
+        let [PathCommand::MoveTo(from), PathCommand::LineTo(to)] = placed.commands.as_slice()
+        else {
+            unreachable!("a line of two points")
+        };
+        assert_ne!(*from, at(4_700 * 3_048 + 122, 9_000_000));
+        let outline = stroke::band(*from, *to, u(1_778)).map(|commands| commands.to_vec());
+        let [Item::Path(drawn)] = strokes.items.as_slice() else {
+            unreachable!("one outline, and none for the line without length")
+        };
+        assert_eq!(Some(drawn.commands.clone()), outline);
+        assert_eq!(
+            (drawn.color, drawn.fill_rule),
+            (Rgb::BLACK, FillRule::NonZero)
+        );
     }
 
     #[test]

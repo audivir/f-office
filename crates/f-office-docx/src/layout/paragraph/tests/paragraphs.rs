@@ -2876,30 +2876,56 @@ fn draws_a_check_box_field_as_a_square_as_wide_as_its_line() {
     assert_eq!(bars(&sized), [(3, 71), (3, 71), (77, 3), (77, 3)]);
 }
 
+/// The rectangles that a list's first page draws, as the left edge, the width and the height of
+/// each, in units: each filled rectangle as it stands, and each rectangle of a group of middle
+/// lines of strokes (`GroupPlaces::MiddleLines`) grown by half the group's stroke width on every
+/// side, to the outer edges of its strokes.
+fn drawn_rects(list: &DisplayList) -> Vec<(i64, i64, i64)> {
+    use f_office_paint::{GroupPlaces, Item};
+    let mut rects = Vec::new();
+    for item in list.pages()[0].items() {
+        match item {
+            Item::Rect(r) => rects.push((r.x.units(), r.width.units(), r.height.units())),
+            Item::Group(group) => {
+                let GroupPlaces::MiddleLines { width } = group.places else {
+                    continue;
+                };
+                let half = width.units() / 2;
+                rects.extend(group.items.iter().filter_map(|item| match item {
+                    Item::Rect(r) => Some((
+                        r.x.units() - half,
+                        r.width.units() + width.units(),
+                        r.height.units() + width.units(),
+                    )),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    rects
+}
+
 /// The widths and heights of the rectangles of a list's first page, in units, in order.
 fn rect_sizes(list: &DisplayList) -> Vec<(i64, i64)> {
-    let mut sizes: Vec<(i64, i64)> = list.pages()[0]
-        .items()
-        .iter()
-        .filter_map(|item| match item {
-            f_office_paint::Item::Rect(r) => Some((r.width.units(), r.height.units())),
-            f_office_paint::Item::Glyphs(_)
-            | f_office_paint::Item::Path(_)
-            | f_office_paint::Item::Gradient(_)
-            | f_office_paint::Item::Tiling(_)
-            | f_office_paint::Item::Image(_)
-            | f_office_paint::Item::Group(_) => None,
-        })
+    let mut sizes: Vec<(i64, i64)> = drawn_rects(list)
+        .into_iter()
+        .map(|(_, width, height)| (width, height))
         .collect();
     sizes.sort_unstable();
     sizes
 }
 
-/// The widths and heights of the four bars of a check box square on a target's `device` with
+/// The widths and heights of the rectangles of a check box square on a target's `device` with
 /// its `quirks`, in units, in order, for a field that starts in a run of 10 pt and whose code
-/// run sets 20 pt, in the fake font, whose single line is its size.
-fn check_box_bars(device: &crate::grid::Device, quirks: &crate::quirks::Quirks) -> [(i64, i64); 4] {
-    use crate::quirks::{CheckBoxSide, ComputedFieldFormat};
+/// run sets 20 pt, in the fake font, whose single line is its size: four bars where the target
+/// fills them, and one square to the outer edges of its strokes where the target strokes the
+/// square's middle lines.
+fn check_box_rects(
+    device: &crate::grid::Device,
+    quirks: &crate::quirks::Quirks,
+) -> Vec<(i64, i64)> {
+    use crate::quirks::{CheckBoxSide, CheckBoxStrokes, ComputedFieldFormat};
     let point = Length::from_points(1).unwrap();
     let cell = device.snap(match quirks.computed_field_format {
         ComputedFieldFormat::CodeRun => point * 20,
@@ -2913,17 +2939,20 @@ fn check_box_bars(device: &crate::grid::Device, quirks: &crate::quirks::Quirks) 
     };
     let (across, down) = ((side + stroke).units(), (side - stroke).units());
     let stroke = stroke.units();
-    [
-        (stroke, down),
-        (stroke, down),
-        (across, stroke),
-        (across, stroke),
-    ]
+    match quirks.check_box_strokes {
+        CheckBoxStrokes::Outlines => vec![
+            (stroke, down),
+            (stroke, down),
+            (across, stroke),
+            (across, stroke),
+        ],
+        CheckBoxStrokes::MiddleLines => vec![(across, across)],
+    }
 }
 
 #[test]
 fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
-    use crate::quirks::{CheckBoxSide, ComputedFieldFormat};
+    use crate::quirks::{CheckBoxSide, CheckBoxStrokes, ComputedFieldFormat};
     // The field starts in a run of 10 pt, and the run of its code sets 20 pt.
     let body = concat!(
         r#"<w:p><w:r><w:rPr><w:sz w:val="20"/></w:rPr><w:fldChar w:fldCharType="begin"><w:ffData><w:checkBox><w:sizeAuto/></w:checkBox></w:ffData></w:fldChar></w:r>"#,
@@ -2933,7 +2962,7 @@ fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
     let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/>"#;
     let bytes = crate::tests::package(body, "", page);
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    let (mut sides, mut formats) = (Vec::new(), Vec::new());
+    let (mut sides, mut formats, mut strokes) = (Vec::new(), Vec::new(), Vec::new());
     for target in crate::Target::all() {
         let profile = crate::profile::Profile::of(target).unwrap();
         let options = crate::Options {
@@ -2943,11 +2972,14 @@ fn draws_a_check_box_with_the_stroke_side_and_sizing_run_of_each_target() {
         let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
             .unwrap()
             .value;
-        let expected = check_box_bars(&profile.device(), &profile.quirks());
+        let expected = check_box_rects(&profile.device(), &profile.quirks());
         assert_eq!(rect_sizes(&list), expected, "{target}");
         sides.push(profile.quirks().check_box_side);
         formats.push(profile.quirks().computed_field_format);
+        strokes.push(profile.quirks().check_box_strokes);
     }
+    assert!(strokes.contains(&CheckBoxStrokes::Outlines));
+    assert!(strokes.contains(&CheckBoxStrokes::MiddleLines));
     assert!(sides.contains(&CheckBoxSide::ThreeStrokes));
     assert!(sides.contains(&CheckBoxSide::ThreeStrokesAndDot));
     assert!(formats.contains(&ComputedFieldFormat::CodeRun));
@@ -2992,14 +3024,11 @@ fn draws_a_check_box_of_a_right_to_left_paragraph_where_each_target_puts_it() {
             CheckBoxSide::ThreeStrokes => cell - stroke * 3,
             CheckBoxSide::ThreeStrokesAndDot => cell - stroke * 3 - device.dots(1),
         };
-        let lefts = list.pages()[0]
-            .items()
-            .iter()
-            .filter_map(|item| match item {
-                f_office_paint::Item::Rect(r) => Some(r.x),
-                _ => None,
-            });
-        let left = lefts.min().unwrap();
+        let left = drawn_rects(&list)
+            .into_iter()
+            .map(|(x, _, _)| Length::from_units(x))
+            .min()
+            .unwrap();
         match quirks.right_to_left_check_box_place {
             // The square stands in its room, which ends at the line's end.
             RightToLeftCheckBoxPlace::InRoom => {

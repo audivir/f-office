@@ -193,9 +193,13 @@ fn groups() -> Item {
         places: GroupPlaces::Stroked { width: pt(1) },
         opacity: Opacity::clamped(30_000),
     };
+    let middle_lines = Group {
+        places: GroupPlaces::MiddleLines { width: pt(1) },
+        ..Group::new(vec![rect()])
+    };
     let points = Group {
         places: GroupPlaces::Points,
-        ..Group::new(vec![Item::Group(stroked)])
+        ..Group::new(vec![Item::Group(stroked), Item::Group(middle_lines)])
     };
     let clip = GroupClip::rect(pt(380), pt(480), pt(200), pt(100));
     let cell = Group::of_cell(vec![Item::Group(points)], clip.clone());

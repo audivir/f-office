@@ -873,7 +873,10 @@ fn page_images(items: &mut [Item]) -> Vec<&mut ImageItem> {
                     found.extend(page_images(&mut group.items));
                 }
                 GroupPlaces::Own => found.extend(own_bmp_images(&mut group.items)),
-                GroupPlaces::Points | GroupPlaces::Stroked { .. } | GroupPlaces::Dashes { .. } => {}
+                GroupPlaces::Points
+                | GroupPlaces::Stroked { .. }
+                | GroupPlaces::MiddleLines { .. }
+                | GroupPlaces::Dashes { .. } => {}
             },
             Item::Glyphs(_)
             | Item::Rect(_)

@@ -2,9 +2,9 @@
 
 use super::{
     ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_cross, check_box_top, end_space_fit, grid_single_parts,
-    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf,
-    play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
+    chart_units, check_box_cross, check_box_strokes, check_box_top, end_space_fit,
+    grid_single_parts, inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share,
+    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
     single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
     vml_metafile_shift,
 };
@@ -19,9 +19,9 @@ use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
     AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
-    LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
-    RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
+    CheckBoxStrokes, CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding,
+    PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
 };
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
@@ -251,6 +251,19 @@ fn crosses_a_checked_check_box_from_one_dot_past_its_corners_where_the_target_do
         Some([(at(99, 199), at(187, 287)), (at(187, 199), at(99, 287))])
     );
     assert_eq!(check_box_cross(&omitted, &device, (corner, side)), None);
+}
+
+#[test]
+fn hands_a_check_box_its_strokes_middle_lines_where_the_target_strokes_them() {
+    let base = Profile::base();
+    let lines = base.with_variant(CheckBoxStrokes::MiddleLines).quirks();
+    let outlines = base.with_variant(CheckBoxStrokes::Outlines).quirks();
+    let width = Length::from_units(18_288);
+    assert_eq!(
+        check_box_strokes(&lines, width),
+        Some(GroupPlaces::MiddleLines { width })
+    );
+    assert_eq!(check_box_strokes(&outlines, width), None);
 }
 
 #[test]

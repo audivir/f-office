@@ -211,6 +211,42 @@ impl Layout<'_> {
             depth,
         );
         let top = cell_top + margin;
+        let square = Rect {
+            x: left,
+            y: top,
+            width: side,
+            height: side,
+            color: face.color,
+        };
+        self.check_box_square(square, stroke);
+        if checked {
+            self.check_box_cross(Point { x: left, y: top }, side, face.color);
+        }
+    }
+
+    /// Draws the square of a check box whose strokes, each `stroke` wide, have `square` as
+    /// their middle lines. Where the target strokes the middle lines
+    /// (`decisions::check_box_strokes`), the square is one rectangle in a group whose places
+    /// say that the writer places its edges and then strokes it, with round corners. Else it is
+    /// four filled bars: the two across the top and the bottom over the whole side and both
+    /// strokes, and the two down the sides between them.
+    fn check_box_square(&mut self, square: Rect, stroke: Length) {
+        if let Some(places) = decisions::check_box_strokes(&self.context.quirks, stroke) {
+            self.items.push(Item::Group(Group {
+                items: vec![Item::Rect(square)],
+                clip: None,
+                places,
+                opacity: Opacity::FULL,
+            }));
+            return;
+        }
+        let Rect {
+            x: left,
+            y: top,
+            width: side,
+            color,
+            ..
+        } = square;
         let half = stroke.div_toward_zero(2);
         let bars = [
             (left - half, top - half, side + stroke, stroke),
@@ -218,26 +254,27 @@ impl Layout<'_> {
             (left - half, top + half, stroke, side - stroke),
             (left + side - half, top + half, stroke, side - stroke),
         ];
-        for (x, y, width, height) in bars {
-            self.items.push(Item::Rect(Rect {
-                x,
-                y,
-                width,
-                height,
-                color: face.color,
+        self.items
+            .extend(bars.into_iter().map(|(x, y, width, height)| {
+                Item::Rect(Rect {
+                    x,
+                    y,
+                    width,
+                    height,
+                    color,
+                })
             }));
-        }
-        if checked {
-            self.check_box_cross(Point { x: left, y: top }, side, face.color);
-        }
     }
 
     /// Draws the cross of a checked check box, whose square's strokes have their middles' top
     /// left corner at `corner` and the side `side`, where the target draws one: each of its
     /// strokes `params::CHECK_BOX_CROSS_STROKE` wide, to the nearest device dot, with butt
-    /// ends, in `color`. The strokes lie in a group whose every point the writer places
-    /// ([`GroupPlaces::Points`]), so that its page offsets move them as they move the square's
-    /// bars.
+    /// ends, in `color`. Where the target strokes the middle lines
+    /// (`decisions::check_box_strokes`), each stroke is its middle line, a path from one end to
+    /// the other, in a group whose places say that the writer places its ends and then strokes
+    /// it. Else each stroke is its filled outline, in a group whose every point the writer
+    /// places ([`GroupPlaces::Points`]). Either way the page offsets move the cross as they move
+    /// the square.
     fn check_box_cross(&mut self, corner: Point, side: Length, color: Rgb) {
         let Some(strokes) =
             decisions::check_box_cross(&self.context.quirks, &self.device, (corner, side))
@@ -245,22 +282,38 @@ impl Layout<'_> {
             return;
         };
         let thick = self.device.snap(params::CHECK_BOX_CROSS_STROKE);
-        let items: Vec<Item> = strokes
-            .into_iter()
-            .filter_map(|ends| stroke_outline(ends, thick))
-            .map(|commands| {
-                Item::Path(PathItem {
-                    commands,
-                    color,
-                    fill_rule: FillRule::NonZero,
-                })
+        let filled = |commands| {
+            Item::Path(PathItem {
+                commands,
+                color,
+                fill_rule: FillRule::NonZero,
             })
-            .collect();
+        };
+        let (items, places): (Vec<Item>, GroupPlaces) =
+            match decisions::check_box_strokes(&self.context.quirks, thick) {
+                Some(places) => (
+                    strokes
+                        .into_iter()
+                        .map(|(from, to)| {
+                            filled(vec![PathCommand::MoveTo(from), PathCommand::LineTo(to)])
+                        })
+                        .collect(),
+                    places,
+                ),
+                None => (
+                    strokes
+                        .into_iter()
+                        .filter_map(|ends| stroke_outline(ends, thick))
+                        .map(filled)
+                        .collect(),
+                    GroupPlaces::Points,
+                ),
+            };
         if !items.is_empty() {
             self.items.push(Item::Group(Group {
                 items,
                 clip: None,
-                places: GroupPlaces::Points,
+                places,
                 opacity: Opacity::FULL,
             }));
         }

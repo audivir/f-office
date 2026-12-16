@@ -260,6 +260,10 @@ fn hash_group(hasher: &mut impl ContentHasher, group: &Group) {
             hasher.update(&(width.units()).to_le_bytes());
         }
         GroupPlaces::Dashes { across } => hasher.update(&[5, u8::from(*across)]),
+        GroupPlaces::MiddleLines { width } => {
+            hasher.update(&[6]);
+            hasher.update(&(width.units()).to_le_bytes());
+        }
     }
     match clip {
         Some(GroupClip {

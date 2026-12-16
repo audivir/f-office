@@ -8177,6 +8177,30 @@ pub enum CheckBoxCross {
 }
 quirk!(CheckBoxCross: Omitted, Diagonals);
 
+/// How the strokes of a check box form field's square and cross reach the writer, which moves
+/// what it is given by its offsets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckBoxStrokes {
+    /// As filled shapes: the square as four bars, one along each side, and each stroke of the
+    /// cross as the filled outline that it covers, whose edges and corners the writer moves each
+    /// at its own place. This keeps F-Office's drawing before the rule, rather than asserting a
+    /// behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Outlines,
+    /// As the middle lines of strokes: the square as one rectangle through the middles of its
+    /// strokes, stroked with round corners, and each stroke of the cross as one straight line,
+    /// stroked with butt ends. The writer places the rectangle's edges and the lines' ends by its
+    /// offsets, each at its own place, and then draws each stroke around its placed middle line,
+    /// as a PDF strokes the paths that the target's writer writes.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    MiddleLines,
+}
+quirk!(CheckBoxStrokes: Outlines, MiddleLines);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9950,6 +9974,8 @@ pub struct Quirks {
     pub(crate) check_box_top: CheckBoxTop,
     /// See [`CheckBoxCross`].
     pub(crate) check_box_cross: CheckBoxCross,
+    /// See [`CheckBoxStrokes`].
+    pub(crate) check_box_strokes: CheckBoxStrokes,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -10486,6 +10512,7 @@ pub const NAMES: &[&str] = &[
     CheckBoxSide::NAME,
     CheckBoxTop::NAME,
     CheckBoxCross::NAME,
+    CheckBoxStrokes::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -10928,6 +10955,7 @@ impl Quirks {
             check_box_side: one(variant)?,
             check_box_top: one(variant)?,
             check_box_cross: one(variant)?,
+            check_box_strokes: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -11338,6 +11366,7 @@ impl Quirks {
             chosen(self.check_box_side),
             chosen(self.check_box_top),
             chosen(self.check_box_cross),
+            chosen(self.check_box_strokes),
             chosen(self.right_to_left_check_box_place),
             chosen(self.list_level_reading),
             chosen(self.repeated_note_id),

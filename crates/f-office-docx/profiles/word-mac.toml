@@ -1579,6 +1579,11 @@ value = "Ascent"
 [quirks.CheckBoxCross]
 value = "Omitted"
 
+# A check box's square is four filled bars, whose edges the writer places, as F-Office drew it
+# before the rule.
+[quirks.CheckBoxStrokes]
+value = "Outlines"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"

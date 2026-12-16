@@ -42,6 +42,7 @@ use super::output::BodyArea;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
 use crate::quirks::CheckBoxCross;
+use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
@@ -1159,6 +1160,18 @@ pub(in crate::layout) fn check_box_cross(
                 (at(far, near), at(near, far)),
             ])
         }
+    }
+}
+
+/// How the strokes `width` wide of a check box's square or cross reach the writer: as filled
+/// bars and outlines, `None`, on a target of `CheckBoxStrokes::Outlines`; as their middle lines
+/// in a group whose places say that the writer places and then strokes them, on a target of
+/// `CheckBoxStrokes::MiddleLines`.
+pub(in crate::layout) fn check_box_strokes(quirks: &Quirks, width: Length) -> Option<GroupPlaces> {
+    match quirks.check_box_strokes {
+        CheckBoxStrokes::Outlines => None,
+        // quirk: CheckBoxStrokes::MiddleLines (src/quirks.rs)
+        CheckBoxStrokes::MiddleLines => Some(GroupPlaces::MiddleLines { width }),
     }
 }
 
