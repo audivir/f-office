@@ -238,6 +238,21 @@ pub(crate) struct PlacedGlyph {
     pub(crate) size: Length,
 }
 
+/// The top and the bottom edge of the bar of a stacked fraction of the size `size` above the
+/// fraction's baseline, before any rounding to dots: its middle lies at the math axis `axis` and
+/// it is the rule thickness `thickness` thick, each in font units over units per em, with half
+/// the thickness, toward zero, on each side of the axis.
+#[must_use]
+pub(crate) fn exact_fraction_bar_edges(
+    size: Length,
+    axis: (i64, i64),
+    thickness: (i64, i64),
+) -> (Length, Length) {
+    let at = |(units, em): (i64, i64)| (size * units).div_round(em);
+    let (axis, half) = (at(axis), at(thickness).div_toward_zero(2));
+    (axis + half, axis - half)
+}
+
 /// `length` scaled by `to` over `from`, in whole half-EMUs toward zero; `length` itself when
 /// `from` is zero or the scaled length is out of range.
 fn scaled(length: Length, (to, from): (Length, Length)) -> Length {
@@ -336,9 +351,8 @@ impl Device {
         match self.quirks.fraction_bar_edges {
             // quirk: FractionBarEdges::Nearest (src/quirks.rs)
             crate::quirks::FractionBarEdges::Nearest => {
-                let at = |(units, em): (i64, i64)| (size * units).div_round(em);
-                let (axis, half) = (at(axis), at(thickness).div_toward_zero(2));
-                (self.snap(axis + half), self.snap(axis - half))
+                let (top, bottom) = exact_fraction_bar_edges(size, axis, thickness);
+                (self.snap(top), self.snap(bottom))
             }
             // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
             crate::quirks::FractionBarEdges::WholeDotsUp => {

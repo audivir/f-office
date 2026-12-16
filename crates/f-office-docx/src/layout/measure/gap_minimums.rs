@@ -27,13 +27,11 @@ pub(in crate::layout) fn bar_edges(device: &Device, size: Length) -> (Length, Le
 /// The top and the bottom edge of the bar of a fraction of this size, above the fraction's own
 /// baseline, before the rounding to dots.
 fn exact_bar_edges(size: Length) -> (Length, Length) {
-    let at = |(units, em): (i64, i64)| (size * units).div_round(em);
-    let (axis, thickness) = (
-        at(params::MATH_AXIS_HEIGHT),
-        at(params::MATH_FRACTION_RULE_THICKNESS),
-    );
-    let half = thickness.div_toward_zero(2);
-    (axis + half, axis - half)
+    crate::grid::exact_fraction_bar_edges(
+        size,
+        params::MATH_AXIS_HEIGHT,
+        params::MATH_FRACTION_RULE_THICKNESS,
+    )
 }
 
 /// A fraction whose parts are measured: the index of its bar among a paragraph's pieces, the
