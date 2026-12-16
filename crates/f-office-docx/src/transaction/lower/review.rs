@@ -183,9 +183,7 @@ fn walk_comment_refs(
         }
     }
     for child in part.element_children(node) {
-        walk_comment_refs(
-            part, child, targets, accept, drops_here, removed, surviving,
-        );
+        walk_comment_refs(part, child, targets, accept, drops_here, removed, surviving);
     }
 }
 
@@ -197,12 +195,7 @@ fn local_name(part: &XmlPart, node: NodeKey) -> &str {
     part.name(node).map_or("", |name| name.local)
 }
 
-fn node_drops_content(
-    part: &XmlPart,
-    node: NodeKey,
-    targets: Targets<'_>,
-    accept: bool,
-) -> bool {
+fn node_drops_content(part: &XmlPart, node: NodeKey, targets: Targets<'_>, accept: bool) -> bool {
     if part.is(node, W, "tr") && row_is_removed(part, node, targets, accept) {
         return true;
     }
@@ -373,12 +366,7 @@ pub(crate) const fn removing_marks(accept: bool) -> [&'static str; 2] {
 
 /// Whether the element `holder` has a child that removes what it marks under the review and
 /// matches `targets`.
-fn has_removing_mark(
-    part: &XmlPart,
-    holder: NodeKey,
-    targets: Targets<'_>,
-    accept: bool,
-) -> bool {
+fn has_removing_mark(part: &XmlPart, holder: NodeKey, targets: Targets<'_>, accept: bool) -> bool {
     let locals = removing_marks(accept);
     part.element_children(holder).any(|mark| {
         locals.iter().any(|local| part.is(mark, W, local)) && matches_target(part, mark, targets)

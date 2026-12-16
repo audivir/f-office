@@ -204,7 +204,10 @@ fn a_tracked_text_edit_writes_the_same_parts_by_list_and_by_source() {
 fn the_review_of_a_whole_tracked_change_writes_the_same_parts_by_list_and_by_source() {
     let original = document(INSERTED, None);
     for (accept, written) in [
-        (true, r#"<w:t xml:space="preserve"> world</w:t></w:r></w:p>"#),
+        (
+            true,
+            r#"<w:t xml:space="preserve"> world</w:t></w:r></w:p>"#,
+        ),
         (false, "<w:t>Hello</w:t></w:r></w:p>"),
     ] {
         let mut operation = Operation::new(if accept { Verb::Accept } else { Verb::Reject });

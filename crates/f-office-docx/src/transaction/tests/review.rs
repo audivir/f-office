@@ -205,7 +205,10 @@ fn a_range_past_a_deleted_mark_accepts_it_and_joins_the_paragraphs() {
 fn a_range_within_a_paragraph_leaves_the_change_of_its_mark() {
     let applied = reviewed(&marked("ins"), false, (0, 1), (0, 2));
     let body = body(&applied.source);
-    assert!(body.contains(r#"<w:ins w:id="1" w:author="Bob"/>"#), "{body}");
+    assert!(
+        body.contains(r#"<w:ins w:id="1" w:author="Bob"/>"#),
+        "{body}"
+    );
     assert_eq!(texts(&applied), ["one", "two"]);
 }
 
@@ -248,7 +251,10 @@ fn a_caret_in_a_paragraph_takes_the_change_of_its_properties() {
     );
     let applied = reviewed(changed, false, (0, 1), (0, 1));
     let body = body(&applied.source);
-    assert!(!body.contains("pPrChange") && !body.contains("w:jc"), "{body}");
+    assert!(
+        !body.contains("pPrChange") && !body.contains("w:jc"),
+        "{body}"
+    );
 }
 
 #[test]

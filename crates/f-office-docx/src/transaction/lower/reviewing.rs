@@ -242,8 +242,8 @@ impl Work<'_> {
         accept: bool,
     ) -> Result<EditRange, Refusal> {
         let paragraphs = self.reviewed_paragraphs(range)?;
-        let caret = range.start.paragraph == range.end.paragraph
-            && range.start.offset == range.end.offset;
+        let caret =
+            range.start.paragraph == range.end.paragraph && range.start.offset == range.end.offset;
         if !caret {
             self.split_changes_at(range.start)?;
             self.split_changes_at(range.end)?;
@@ -431,9 +431,7 @@ impl Work<'_> {
     /// Whether `node` holds a story or an object, where the walk up from a paragraph stops.
     fn is_story_edge(&self, node: NodeKey) -> bool {
         is_other_story(&self.part, node)
-            || STORY_ROOTS
-                .iter()
-                .any(|local| self.part.is(node, W, local))
+            || STORY_ROOTS.iter().any(|local| self.part.is(node, W, local))
     }
 
     /// The paragraphs among `paragraphs` whose marks the review removes, in order: the marks
@@ -486,7 +484,10 @@ impl Work<'_> {
         let group = paragraphs
             .iter()
             .map(|paragraph| {
-                let text = self.text_map(*paragraph).ok().map(|map| map.text().to_owned());
+                let text = self
+                    .text_map(*paragraph)
+                    .ok()
+                    .map(|map| map.text().to_owned());
                 (*paragraph, text)
             })
             .collect();
@@ -588,7 +589,11 @@ impl Work<'_> {
     }
 
     /// The paragraphs within `rows` that `paragraphs` lacks, each with the bytes of its text.
-    fn removed_paragraphs(&self, rows: &[NodeKey], paragraphs: &[NodeKey]) -> Vec<(NodeKey, usize)> {
+    fn removed_paragraphs(
+        &self,
+        rows: &[NodeKey],
+        paragraphs: &[NodeKey],
+    ) -> Vec<(NodeKey, usize)> {
         rows.iter()
             .flat_map(|row| self.paragraphs_within(*row))
             .filter(|paragraph| !paragraphs.contains(paragraph))
@@ -670,7 +675,10 @@ impl Work<'_> {
             .part
             .element_children(paragraph)
             .all(|child| self.part.is(child, W, "pPr"));
-        let parent = self.part.parent(paragraph).ok_or(Refusal::NoSuchParagraph)?;
+        let parent = self
+            .part
+            .parent(paragraph)
+            .ok_or(Refusal::NoSuchParagraph)?;
         let in_cell = self.part.is(parent, W, "tc");
         let after_paragraph = self
             .part
@@ -730,8 +738,12 @@ impl Work<'_> {
         let lengths = |paragraph: &NodeKey, text: &str| (*paragraph, text.len());
         let first = new.first().map(|(paragraph, _)| *paragraph);
         step.regrouped(
-            old.iter().map(|(paragraph, text)| lengths(paragraph, text)).collect(),
-            new.iter().map(|(paragraph, text)| lengths(paragraph, text)).collect(),
+            old.iter()
+                .map(|(paragraph, text)| lengths(paragraph, text))
+                .collect(),
+            new.iter()
+                .map(|(paragraph, text)| lengths(paragraph, text))
+                .collect(),
             kept,
         );
         if let Some(first) = first {
