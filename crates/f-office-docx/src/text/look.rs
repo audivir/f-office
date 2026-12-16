@@ -292,8 +292,8 @@ impl MathStyle {
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
-/// and the drawn lift: the sum with the shifts that `shift_size` gives for the parts of a fraction
-/// or a stack, to the nearest dot, less the sum's nearest dot.
+/// and the drawn lift: the sum with each step's shift at the size that `shift_size` gives for its
+/// base, to the nearest dot, less the sum's nearest dot.
 pub(super) fn math_size_and_rise(
     props: &RunProps,
     script: MathScript,
@@ -331,14 +331,8 @@ pub(super) fn math_size_and_rise(
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
         let limit_shift = limit(step, base);
         rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
-        let shift_base = match step {
-            MathStep::Numerator
-            | MathStep::Denominator
-            | MathStep::StackTop
-            | MathStep::StackBottom => shift_size(base),
-            _ => base,
-        };
-        drawn_rise += limit_shift.unwrap_or_else(|| (shift_base * units).div_round(em) * sign);
+        drawn_rise +=
+            limit_shift.unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }

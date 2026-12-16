@@ -250,8 +250,34 @@ impl ShaperSettings {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => base,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp => {
+            crate::quirks::MathShiftSize::WholeDotsUp
+            | crate::quirks::MathShiftSize::WholeDotsUpOverMoves => {
                 self.dot.dots(self.dot.count(base, crate::grid::Rounding::Up))
+            }
+        }
+    }
+
+    /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
+    /// by `by` away from its base or its bar, whose drawn lift is `reference`: the move uses up
+    /// the part's own lift, its lift less the reference's, as far as the two go the same way, so
+    /// that the part stands at the farther of its place at the rounded shift and the place that
+    /// the rule gives; or the lift stays on top of the move.
+    #[must_use]
+    pub(crate) fn lift_after_gap_move(self, lift: Length, by: Length, reference: Length) -> Length {
+        match self.quirks.math_shift_size {
+            crate::quirks::MathShiftSize::Exact
+            | crate::quirks::MathShiftSize::WholeDotsUpOverMoves => lift,
+            // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
+            crate::quirks::MathShiftSize::WholeDotsUp => {
+                let own = lift - reference;
+                let used = if own > Length::ZERO && by > Length::ZERO {
+                    by.min(own)
+                } else if own < Length::ZERO && by < Length::ZERO {
+                    by.max(own)
+                } else {
+                    Length::ZERO
+                };
+                lift - used
             }
         }
     }

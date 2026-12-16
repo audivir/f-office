@@ -299,11 +299,11 @@ pub struct MathFace {
     /// place of its own in whole dots has none.
     pub shift_rest: Length,
     /// The whole dots by which the device draws the run's glyphs, and the bars and lines that
-    /// stand on them, above the place that the layout gives them: where a fraction's or a
-    /// stack's parts take their shift at their base's size rounded up to whole dots
-    /// (`MathShiftSize::WholeDotsUp`), that sum of shifts less the exact sum, each to the
-    /// nearest dot, and none elsewhere. The room of the line and every measure of the layout
-    /// keep the run's own rise.
+    /// stand on them, above the place that the layout gives them: where the parts of an equation
+    /// take their shift at their base's size rounded up to whole dots (`MathShiftSize`), that
+    /// sum of shifts less the exact sum, each to the nearest dot, less what a gap rule's move
+    /// uses up, and none elsewhere. The room of the line and every measure of the layout keep
+    /// the run's own rise.
     pub drawn_lift: Length,
 }
 

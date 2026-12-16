@@ -3121,24 +3121,33 @@ pub enum ScriptMoveRest {
 }
 quirk!(ScriptMoveRest: Kept, Exact);
 
-/// The size at which a part of an equation takes the shift of its step (a numerator, a
-/// denominator, a superscript, a subscript or a part of a stack) from its base: the base's size
-/// itself, or that size rounded up to whole dots of the layout device, the size in whole pixels
-/// at which the device draws the base's font.
+/// The size at which a part of an equation (a numerator, a denominator, a part of a stack, a
+/// superscript or a subscript) takes the shift of its step from its base for the place where the
+/// device draws it: the base's size itself, or that size rounded up to whole dots of the layout
+/// device, the size in whole pixels at which the device draws the base's font. The line, the room
+/// of the part's ink, the gap rules and the needs of delimiters keep the exact shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathShiftSize {
-    /// The shift scales with the base's exact size.
+    /// The part is drawn at the shift at the base's exact size.
     ///
     /// - class: undocumented
     /// - status: derived
     Exact,
-    /// The shift scales with the base's size rounded up to whole dots of the layout device.
+    /// The part is drawn at the shift at the base's size rounded up to whole dots, and a gap rule
+    /// that moves it away from its base or its bar uses up its own drawn lift: the part stands
+    /// at the farther of the two places.
     ///
     /// - class: undocumented
     /// - status: unknown
     WholeDotsUp,
+    /// The part is drawn at the shift at the base's size rounded up to whole dots, and its drawn
+    /// lift stays on top of a gap rule's move.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    WholeDotsUpOverMoves,
 }
-quirk!(MathShiftSize: Exact, WholeDotsUp);
+quirk!(MathShiftSize: Exact, WholeDotsUp, WholeDotsUpOverMoves);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
