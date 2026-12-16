@@ -288,6 +288,7 @@ fn move_part_exactly(
     if by == Length::ZERO && rest == Length::ZERO {
         return;
     }
+    let change = lift_change(shaper, pieces, by, reference);
     let mut faces = HashMap::new();
     for piece in pieces {
         let face = match piece {
@@ -300,8 +301,45 @@ fn move_part_exactly(
         };
         *face = *faces
             .entry(*face)
-            .or_insert_with(|| shaper.moved_by_gap(*face, (by, rest), reference));
+            .or_insert_with(|| shaper.moved_by_gap(*face, (by, rest), change));
     }
+}
+
+/// The face of a piece among `pieces` that draws something: a glyph, a bar of a fraction or a
+/// radical, or a strut.
+fn face_of(piece: &Piece) -> Option<FaceIndex> {
+    match piece {
+        Piece::Glyph(glyph) => Some(glyph.face),
+        Piece::Bar { face, .. }
+        | Piece::Vinculum { face, .. }
+        | Piece::Diagonal { face, .. }
+        | Piece::Strut(face) => Some(*face),
+        _ => None,
+    }
+}
+
+/// How much the drawn lift of each run of the part `pieces` changes when a gap rule moves it by
+/// `by` (whole dots) away from its base or its bar, whose drawn lift is `reference`, taken at
+/// the part's own row: its first face of the lowest script level, below the scripts and the
+/// parts of fractions that the part holds.
+fn lift_change(shaper: &Shaper, pieces: &[Piece], by: Length, reference: Length) -> Length {
+    let level = |face: FaceIndex| {
+        shaper
+            .faces()
+            .get(face)
+            .map_or(0, |found| match found.math.script_level {
+                None => 0,
+                Some(f_office_fonts::ScriptLevel::Script) => 1,
+                Some(f_office_fonts::ScriptLevel::ScriptOfScript) => 2,
+            })
+    };
+    pieces
+        .iter()
+        .filter_map(face_of)
+        .min_by_key(|face| level(*face))
+        .map_or(Length::ZERO, |main| {
+            shaper.gap_lift_change(main, by, reference)
+        })
 }
 
 /// Raises the script `pieces` by `by`, or lowers it when it is negative, to the nearest dot, as
@@ -320,6 +358,7 @@ pub(super) fn move_script(
     if by == Length::ZERO && exact == Length::ZERO {
         return;
     }
+    let change = lift_change(shaper, pieces, by, reference);
     let mut faces = HashMap::new();
     for piece in pieces {
         let face = match piece {
@@ -336,7 +375,7 @@ pub(super) fn move_script(
                 .get(*face)
                 .map_or(Length::ZERO, |moved| moved.math.shift_rest);
             let kept = device.script_move_rest(rest, (by, exact));
-            shaper.moved_by_gap(*face, (by, kept - rest), reference)
+            shaper.moved_by_gap(*face, (by, kept - rest), change)
         });
     }
 }

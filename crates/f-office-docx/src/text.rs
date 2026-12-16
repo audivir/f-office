@@ -2318,19 +2318,27 @@ impl<'a> Shaper<'a> {
         self.moved_with_lift(face, (by, rest), |lift| lift)
     }
 
-    /// The face `face` moved as [`Self::moved_exactly`] moves it, by a gap rule that keeps a part
-    /// away from its base or its bar, whose drawn lift is `reference`: the part's drawn lift
-    /// takes the move as the target says (`ShaperSettings::lift_after_gap_move`).
+    /// How much the drawn lift of each run of a part changes when a gap rule moves the part by
+    /// `by` away from its base or its bar, whose drawn lift is `reference`, where `main` is the
+    /// face of the part's own row: what the target gives that row's lift
+    /// (`ShaperSettings::lift_after_gap_move`) less its lift.
+    #[must_use]
+    pub fn gap_lift_change(&self, main: FaceIndex, by: Length, reference: Length) -> Length {
+        self.faces().get(main).map_or(Length::ZERO, |face| {
+            let lift = face.math.drawn_lift;
+            self.settings.lift_after_gap_move(lift, by, reference) - lift
+        })
+    }
+
+    /// The face `face` moved as [`Self::moved_exactly`] moves it, by a gap rule, with its drawn
+    /// lift changed by `change` ([`Self::gap_lift_change`]).
     pub fn moved_by_gap(
         &mut self,
         face: FaceIndex,
         (by, rest): (Length, Length),
-        reference: Length,
+        change: Length,
     ) -> FaceIndex {
-        let settings = self.settings;
-        self.moved_with_lift(face, (by, rest), |lift| {
-            settings.lift_after_gap_move(lift, by, reference)
-        })
+        self.moved_with_lift(face, (by, rest), |lift| lift + change)
     }
 
     /// The face `face` moved by `by` with its shift rest grown by `rest` and its drawn lift as
