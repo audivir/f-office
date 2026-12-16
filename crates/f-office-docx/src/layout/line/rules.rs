@@ -905,12 +905,20 @@ fn stroke_outline((from, to): (Point, Point), thick: Length) -> Option<Vec<PathC
         Length::from_units(i64::try_from(rounded).unwrap_or(0))
     };
     let (nx, ny) = (scale(-dy), scale(dx));
-    let pt = |x, y| Point { x, y };
+    // Each end moved half the width to one side of the stroke, and to the other.
+    let left = |end: Point| Point {
+        x: end.x + nx,
+        y: end.y + ny,
+    };
+    let right = |end: Point| Point {
+        x: end.x - nx,
+        y: end.y - ny,
+    };
     Some(vec![
-        PathCommand::MoveTo(pt(from.x + nx, from.y + ny)),
-        PathCommand::LineTo(pt(to.x + nx, to.y + ny)),
-        PathCommand::LineTo(pt(to.x - nx, to.y - ny)),
-        PathCommand::LineTo(pt(from.x - nx, from.y - ny)),
+        PathCommand::MoveTo(left(from)),
+        PathCommand::LineTo(left(to)),
+        PathCommand::LineTo(right(to)),
+        PathCommand::LineTo(right(from)),
         PathCommand::Close,
     ])
 }
