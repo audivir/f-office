@@ -1906,6 +1906,12 @@ value = "Diagonals"
 [quirks.CheckBoxStrokes]
 value = "MiddleLines"
 
+# The outer edge of a check box square's top stroke lies no higher than the face's line top in
+# whole pixels with its external leading, so that the square is less high than wide in a face
+# whose whole pixels fall short of its line.
+[quirks.CheckBoxHeight]
+value = "PixelLineTop"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

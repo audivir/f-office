@@ -42,6 +42,7 @@ use super::output::BodyArea;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
 use crate::quirks::CheckBoxCross;
+use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
@@ -1135,29 +1136,29 @@ pub(in crate::layout) fn check_box_top(
 }
 
 /// The ends of the strokes of the cross in the square of a checked check box, whose strokes'
-/// middles have their top left corner at `corner` and the side `side`: none on a target of
-/// `CheckBoxCross::Omitted`; on a target of `CheckBoxCross::Diagonals`, the square's two
-/// diagonals, the first from the top left down to the bottom right and the second from the top
-/// right down to the bottom left, each from one device dot past its first corner, across and
-/// down, to one device dot past its last.
+/// middles have their top left corner at `corner`, the width `width` and the height `height`:
+/// none on a target of `CheckBoxCross::Omitted`; on a target of `CheckBoxCross::Diagonals`, the
+/// square's two diagonals, the first from the top left down to the bottom right and the second
+/// from the top right down to the bottom left, each from one device dot past its first corner,
+/// across and down, to one device dot past its last.
 pub(in crate::layout) fn check_box_cross(
     quirks: &Quirks,
     device: &Device,
-    (corner, side): (Point, Length),
+    (corner, (width, height)): (Point, (Length, Length)),
 ) -> Option<[(Point, Point); 2]> {
     match quirks.check_box_cross {
         CheckBoxCross::Omitted => None,
         // quirk: CheckBoxCross::Diagonals (src/quirks.rs)
         CheckBoxCross::Diagonals => {
             let dot = device.dots(1);
-            let (near, far) = (-dot, side + dot);
+            let (near, right, bottom) = (-dot, width + dot, height + dot);
             let at = |across: Length, down: Length| Point {
                 x: corner.x + across,
                 y: corner.y + down,
             };
             Some([
-                (at(near, near), at(far, far)),
-                (at(far, near), at(near, far)),
+                (at(near, near), at(right, bottom)),
+                (at(right, near), at(near, bottom)),
             ])
         }
     }
@@ -1172,6 +1173,28 @@ pub(in crate::layout) fn check_box_strokes(quirks: &Quirks, width: Length) -> Op
         CheckBoxStrokes::Outlines => None,
         // quirk: CheckBoxStrokes::MiddleLines (src/quirks.rs)
         CheckBoxStrokes::MiddleLines => Some(GroupPlaces::MiddleLines { width }),
+    }
+}
+
+/// The top of the middle of the top stroke of a check box's square, whose strokes are `stroke`
+/// wide and whose side puts that middle at `top`, on a line whose baseline lies at `baseline`:
+/// `top` on a target of `CheckBoxHeight::Side`; on a target of `CheckBoxHeight::PixelLineTop`,
+/// no higher than half a stroke below the face's line top in whole pixels, `line_top` above the
+/// baseline's dot, where the face gives one. The square's bottom stays, so a lower top makes it
+/// less high than wide.
+pub(in crate::layout) fn check_box_square_top(
+    quirks: &Quirks,
+    device: &Device,
+    (baseline, top, stroke): (Length, Length, Length),
+    line_top: Option<i64>,
+) -> Length {
+    match quirks.check_box_height {
+        CheckBoxHeight::Side => top,
+        // quirk: CheckBoxHeight::PixelLineTop (src/quirks.rs)
+        CheckBoxHeight::PixelLineTop => line_top.map_or(top, |pixels| {
+            let limit = device.snap(baseline) - device.dots(pixels) + stroke.div_toward_zero(2);
+            top.max(limit)
+        }),
     }
 }
 

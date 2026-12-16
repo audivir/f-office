@@ -2,11 +2,11 @@
 
 use super::{
     ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_cross, check_box_strokes, check_box_top, end_space_fit,
-    grid_single_parts, inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share,
-    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
-    vml_metafile_shift,
+    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
+    end_space_fit, grid_single_parts, inline_picture_cut, kept_end_spaces, lowered_picture_ascent,
+    own_size_share, play_emf, play_wmf, property_date, screen_form_share, share_size,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
+    vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -19,9 +19,10 @@ use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
     AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxStrokes, CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
-    InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding,
-    PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
+    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine,
+    GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
+    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
+    VmlPictureRoom, WmfForm,
 };
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
@@ -247,10 +248,50 @@ fn crosses_a_checked_check_box_from_one_dot_past_its_corners_where_the_target_do
         y: dot * y,
     };
     assert_eq!(
-        check_box_cross(&diagonals, &device, (corner, side)),
+        check_box_cross(&diagonals, &device, (corner, (side, side))),
         Some([(at(99, 199), at(187, 287)), (at(187, 199), at(99, 287))])
     );
-    assert_eq!(check_box_cross(&omitted, &device, (corner, side)), None);
+    assert_eq!(
+        check_box_cross(&omitted, &device, (corner, (side, side))),
+        None
+    );
+    // A square 80 dots high joins its own corners.
+    assert_eq!(
+        check_box_cross(&diagonals, &device, (corner, (side, dot * 80))),
+        Some([(at(99, 199), at(187, 281)), (at(187, 199), at(99, 281))])
+    );
+}
+
+#[test]
+fn lowers_a_check_box_square_s_top_to_the_face_s_pixel_line_top_where_the_target_does() {
+    let base = Profile::base();
+    let line_top = base.with_variant(CheckBoxHeight::PixelLineTop).quirks();
+    let side = base.with_variant(CheckBoxHeight::Side).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // A baseline at dot 300, strokes 6 dots wide, and a side whose top stroke's middle lies at
+    // dot 210.
+    let (baseline, top, stroke) = (dot * 300, dot * 210, dot * 6);
+    // A line top of 87 pixels puts the outer edge of the top stroke at dot 213 at the highest,
+    // its middle at dot 216.
+    assert_eq!(
+        check_box_square_top(&line_top, &device, (baseline, top, stroke), Some(87)),
+        dot * 216
+    );
+    // A line top of 95 pixels leaves the side's top, which lies lower.
+    assert_eq!(
+        check_box_square_top(&line_top, &device, (baseline, top, stroke), Some(95)),
+        top
+    );
+    // A face without pixel heights, and a target that keeps the side, leave it too.
+    assert_eq!(
+        check_box_square_top(&line_top, &device, (baseline, top, stroke), None),
+        top
+    );
+    assert_eq!(
+        check_box_square_top(&side, &device, (baseline, top, stroke), Some(87)),
+        top
+    );
 }
 
 #[test]

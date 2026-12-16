@@ -200,8 +200,8 @@ impl Layout<'_> {
         let left = self.device.snap(x) + margin;
         // The face's depth in whole pixels at the device's pixels per em of its size, with the
         // room that a font made for East Asian text gets below that line, in whole pixels too.
-        let depth = u16::try_from(self.device.count(face.size, Rounding::HalfUp))
-            .ok()
+        let pels = u16::try_from(self.device.count(face.size, Rounding::HalfUp)).ok();
+        let depth = pels
             .and_then(|pels| self.shaper.whole_pixel_heights(index, pels))
             .map(|(height, depth)| depth + face.east_asian_pixel_room(height + depth));
         let cell_top = decisions::check_box_top(
@@ -211,16 +211,27 @@ impl Layout<'_> {
             depth,
         );
         let top = cell_top + margin;
+        // The face's height in whole pixels with its external leading, which the target may
+        // keep the square's top below.
+        let line_top = pels
+            .and_then(|pels| self.shaper.leaded_pixel_heights(index, pels))
+            .map(|(height, _)| height);
+        let drawn_top = decisions::check_box_square_top(
+            &self.context.quirks,
+            &self.device,
+            (baseline, top, stroke),
+            line_top,
+        );
         let square = Rect {
             x: left,
-            y: top,
+            y: drawn_top,
             width: side,
-            height: side,
+            height: top + side - drawn_top,
             color: face.color,
         };
-        self.check_box_square(square, stroke);
+        self.check_box_square(square.clone(), stroke);
         if checked {
-            self.check_box_cross(Point { x: left, y: top }, side, face.color);
+            self.check_box_cross(&square);
         }
     }
 
@@ -228,7 +239,7 @@ impl Layout<'_> {
     /// their middle lines. Where the target strokes the middle lines
     /// (`decisions::check_box_strokes`), the square is one rectangle in a group whose places
     /// say that the writer places its edges and then strokes it, with round corners. Else it is
-    /// four filled bars: the two across the top and the bottom over the whole side and both
+    /// four filled bars: the two across the top and the bottom over the whole width and both
     /// strokes, and the two down the sides between them.
     fn check_box_square(&mut self, square: Rect, stroke: Length) {
         if let Some(places) = decisions::check_box_strokes(&self.context.quirks, stroke) {
@@ -243,16 +254,16 @@ impl Layout<'_> {
         let Rect {
             x: left,
             y: top,
-            width: side,
+            width,
+            height,
             color,
-            ..
         } = square;
         let half = stroke.div_toward_zero(2);
         let bars = [
-            (left - half, top - half, side + stroke, stroke),
-            (left - half, top + side - half, side + stroke, stroke),
-            (left - half, top + half, stroke, side - stroke),
-            (left + side - half, top + half, stroke, side - stroke),
+            (left - half, top - half, width + stroke, stroke),
+            (left - half, top + height - half, width + stroke, stroke),
+            (left - half, top + half, stroke, height - stroke),
+            (left + width - half, top + half, stroke, height - stroke),
         ];
         self.items
             .extend(bars.into_iter().map(|(x, y, width, height)| {
@@ -266,21 +277,28 @@ impl Layout<'_> {
             }));
     }
 
-    /// Draws the cross of a checked check box, whose square's strokes have their middles' top
-    /// left corner at `corner` and the side `side`, where the target draws one: each of its
-    /// strokes `params::CHECK_BOX_CROSS_STROKE` wide, to the nearest device dot, with butt
-    /// ends, in `color`. Where the target strokes the middle lines
+    /// Draws the cross of a checked check box, whose square's strokes have `square` as their
+    /// middle lines, where the target draws one: each of its strokes
+    /// `params::CHECK_BOX_CROSS_STROKE` wide, to the nearest device dot, with butt ends, in the
+    /// square's color. Where the target strokes the middle lines
     /// (`decisions::check_box_strokes`), each stroke is its middle line, a path from one end to
     /// the other, in a group whose places say that the writer places its ends and then strokes
     /// it. Else each stroke is its filled outline, in a group whose every point the writer
     /// places ([`GroupPlaces::Points`]). Either way the page offsets move the cross as they move
     /// the square.
-    fn check_box_cross(&mut self, corner: Point, side: Length, color: Rgb) {
-        let Some(strokes) =
-            decisions::check_box_cross(&self.context.quirks, &self.device, (corner, side))
-        else {
+    fn check_box_cross(&mut self, square: &Rect) {
+        let corner = Point {
+            x: square.x,
+            y: square.y,
+        };
+        let Some(strokes) = decisions::check_box_cross(
+            &self.context.quirks,
+            &self.device,
+            (corner, (square.width, square.height)),
+        ) else {
             return;
         };
+        let color = square.color;
         let thick = self.device.snap(params::CHECK_BOX_CROSS_STROKE);
         let filled = |commands| {
             Item::Path(PathItem {

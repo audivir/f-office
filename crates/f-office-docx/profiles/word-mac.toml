@@ -1588,6 +1588,10 @@ value = "Omitted"
 [quirks.CheckBoxStrokes]
 value = "Outlines"
 
+# A check box's square is as high as its side, as F-Office drew it before the rule.
+[quirks.CheckBoxHeight]
+value = "Side"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"
