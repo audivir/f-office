@@ -329,8 +329,14 @@ pub(super) fn math_size_and_rise(
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
         let limit_shift = limit(step, base);
         rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
-        drawn_rise +=
-            limit_shift.unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
+        let shift_base = match step {
+            MathStep::Numerator
+            | MathStep::Denominator
+            | MathStep::StackTop
+            | MathStep::StackBottom => shift_size(base),
+            _ => base,
+        };
+        drawn_rise += limit_shift.unwrap_or_else(|| (shift_base * units).div_round(em) * sign);
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }
