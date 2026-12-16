@@ -1,5 +1,12 @@
 @theme inline {
-  --font-sans: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: var(
+    --f-office-font-sans,
+    "Arimo CF",
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    sans-serif
+  );
   --radius-sm: calc(var(--f-office-radius) - 4px);
   --radius-md: calc(var(--f-office-radius) - 2px);
   --radius-lg: var(--f-office-radius);

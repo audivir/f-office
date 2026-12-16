@@ -24,6 +24,9 @@ export function mountShadow(
   return { root, area, body };
 }
 
+const VIEWER_FONT =
+  'var(--f-office-viewer-font, "Arimo CF", system-ui, -apple-system, "Segoe UI", sans-serif)';
+
 export const STYLES = `
 :host {
   --f-office-viewer-back: light-dark(#f7f8fc, #141416);
@@ -48,7 +51,7 @@ export const STYLES = `
   container-type: inline-size;
   color: var(--f-office-viewer-ink);
   background: var(--f-office-viewer-back);
-  font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/1.4 ${VIEWER_FONT};
 }
 header {
   display: flex;
@@ -220,7 +223,7 @@ nav button[aria-current="true"] {
   .print { display: block; }
   .sheet { display: block; max-width: 100%; max-height: 100vh; object-fit: contain; object-position: top left; margin: 0; break-after: page; }
   .sheet:last-child { break-after: auto; }
-  p.sheet { padding: 1in; font: 12pt system-ui, sans-serif; color: #000; }
+  p.sheet { padding: 1in; font: 12pt ${VIEWER_FONT}; color: #000; }
 }
 .reading section { position: absolute; }
 .reading .text { position: absolute; inset: 0; overflow: hidden; clip-path: inset(50%); white-space: pre-wrap; }
@@ -229,7 +232,7 @@ nav button[aria-current="true"] {
 .reading .link:focus-visible span { outline: 2px solid var(--f-office-viewer-accent); outline-offset: 1px; }
 .marks { position: absolute; inset: 0; z-index: 1; pointer-events: none; mix-blend-mode: multiply; }
 .mark { position: absolute; }
-.empty-document { position: absolute; z-index: 1; box-sizing: border-box; padding: calc(72 * var(--f-office-pt, 1px)); pointer-events: none; color: #80868b; font: calc(11 * var(--f-office-pt, 1px)) / 1.5 system-ui, sans-serif; }
+.empty-document { position: absolute; z-index: 1; box-sizing: border-box; padding: calc(72 * var(--f-office-pt, 1px)); pointer-events: none; color: #80868b; font: calc(11 * var(--f-office-pt, 1px)) / 1.5 ${VIEWER_FONT}; }
 .empty-document[hidden] { display: none; }
 .mark.selection { background: var(--f-office-viewer-selection); }
 .mark.match { background: var(--f-office-viewer-match); }
