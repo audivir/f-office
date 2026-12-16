@@ -2236,9 +2236,24 @@ fn breaks_a_title_wider_than_its_share_of_the_frame_at_its_spaces() {
     );
 }
 
+/// A title text of `lines` in the theme's minor Latin font, neither bold nor italic, as written,
+/// without kerning, fill or styled lines.
+fn plain_title_text(lines: &[&str]) -> crate::chart::TitleText {
+    crate::chart::TitleText {
+        kern: 0,
+        lines: lines.iter().map(|s| (*s).to_owned()).collect(),
+        font: FontRef::MinorLatin,
+        complex: crate::chart::ComplexText::default(),
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+        fill: None,
+        styled_lines: None,
+    }
+}
+
 #[test]
 fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
-    use crate::chart::TitleText;
     use crate::params::{CHART_TITLE_LINE_INSET, CHART_TITLE_LINE_SHARE};
 
     fn glyph_runs(items: Vec<Item>) -> Vec<f_office_paint::GlyphRun> {
@@ -2256,17 +2271,7 @@ fn keeps_leading_and_double_spaces_and_trims_trailing_in_chart_titles() {
         size: 28,
         exact_size: None,
         font: FontRef::MinorLatin,
-        text: Some(TitleText {
-            kern: 0,
-            lines: lines.iter().map(|s| (*s).to_owned()).collect(),
-            font: FontRef::MinorLatin,
-            complex: crate::chart::ComplexText::default(),
-            bold: false,
-            italic: false,
-            caps: crate::chart::TextCaps::None,
-            fill: None,
-            styled_lines: None,
-        }),
+        text: Some(plain_title_text(lines)),
         corner: None,
         overlay: false,
     };
@@ -2369,15 +2374,9 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         default_exact_size: None,
     };
     let text = |lines: &[&str], styled: Vec<TitleParagraph>| TitleText {
-        kern: 0,
-        lines: lines.iter().map(|s| (*s).to_owned()).collect(),
-        font: FontRef::MinorLatin,
-        complex: crate::chart::ComplexText::default(),
         bold: true,
-        italic: false,
-        caps: crate::chart::TextCaps::None,
-        fill: None,
         styled_lines: Some(styled),
+        ..plain_title_text(lines)
     };
     let styled_title = Title {
         lines: 2,

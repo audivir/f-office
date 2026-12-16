@@ -6996,7 +6996,7 @@ fn reads_the_capitals_of_titles_and_legends() {
         chart.replacen(
             "</c:chart>",
             &format!(
-                r#"</c:chart><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr{space}/></a:pPr></a:p></c:txPr>"#
+                r"</c:chart><c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr{space}/></a:pPr></a:p></c:txPr>"
             ),
             1,
         )
