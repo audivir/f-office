@@ -2710,7 +2710,8 @@ impl<'a> Shaper<'a> {
         let (size, rise, in_fraction, shift_rest) = if let Some(script) = props.math_script {
             let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
             let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
-            math_size_and_rise(props, script, dot, &limit, &axis)
+            let shift_size = |base| self.settings.math_shift_size(base);
+            math_size_and_rise(props, script, dot, &shift_size, &limit, &axis)
         } else {
             let scale = self
                 .settings

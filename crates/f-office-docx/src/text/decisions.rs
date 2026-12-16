@@ -241,6 +241,21 @@ impl ShaperSettings {
         }
     }
 
+    /// The size at which a part of an equation takes the shift of its step from a base of the
+    /// size `base`: the base's size itself, or that size rounded up to whole dots of the layout
+    /// device, the size in whole pixels at which the device draws the base's font.
+    #[must_use]
+    pub(super) fn math_shift_size(self, base: Length) -> Length {
+        match self.quirks.math_shift_size {
+            // quirk: MathShiftSize::Exact (src/quirks.rs)
+            crate::quirks::MathShiftSize::Exact => base,
+            // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
+            crate::quirks::MathShiftSize::WholeDotsUp => {
+                self.dot.dots(self.dot.count(base, crate::grid::Rounding::Up))
+            }
+        }
+    }
+
     /// The least height that the vertical variant of a growing n-ary operator must reach for an
     /// element whose need about the math axis is `need`, or none where the variant covers the
     /// element's ink instead (`NaryGrowth::Cover`).

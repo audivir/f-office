@@ -3121,6 +3121,25 @@ pub enum ScriptMoveRest {
 }
 quirk!(ScriptMoveRest: Kept, Exact);
 
+/// The size at which a part of an equation takes the shift of its step (a numerator, a
+/// denominator, a superscript, a subscript or a part of a stack) from its base: the base's size
+/// itself, or that size rounded up to whole dots of the layout device, the size in whole pixels
+/// at which the device draws the base's font.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MathShiftSize {
+    /// The shift scales with the base's exact size.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// The shift scales with the base's size rounded up to whole dots of the layout device.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    WholeDotsUp,
+}
+quirk!(MathShiftSize: Exact, WholeDotsUp);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9517,6 +9536,8 @@ pub struct Quirks {
     pub(crate) ink_room_shift: InkRoomShift,
     /// See [`ScriptMoveRest`].
     pub(crate) script_move_rest: ScriptMoveRest,
+    /// See [`MathShiftSize`].
+    pub(crate) math_shift_size: MathShiftSize,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`NaryGrowth`].
@@ -10242,6 +10263,7 @@ pub const NAMES: &[&str] = &[
     DisplayFractionRoom::NAME,
     InkRoomShift::NAME,
     ScriptMoveRest::NAME,
+    MathShiftSize::NAME,
     GrownDelimiters::NAME,
     NaryGrowth::NAME,
     ScriptRoom::NAME,
@@ -10682,6 +10704,7 @@ impl Quirks {
             display_fraction_room: one(variant)?,
             ink_room_shift: one(variant)?,
             script_move_rest: one(variant)?,
+            math_shift_size: one(variant)?,
             grown_delimiters: one(variant)?,
             nary_growth: one(variant)?,
             script_room: one(variant)?,
@@ -11090,6 +11113,7 @@ impl Quirks {
             chosen(self.display_fraction_room),
             chosen(self.ink_room_shift),
             chosen(self.script_move_rest),
+            chosen(self.math_shift_size),
             chosen(self.grown_delimiters),
             chosen(self.nary_growth),
             chosen(self.script_room),

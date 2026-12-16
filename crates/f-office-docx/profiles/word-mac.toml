@@ -385,6 +385,10 @@ value = "Drawn"
 [quirks.ScriptMoveRest]
 value = "Kept"
 
+# A part of an equation takes the shift of its step at its base's exact size.
+[quirks.MathShiftSize]
+value = "Exact"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

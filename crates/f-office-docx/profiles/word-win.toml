@@ -1236,6 +1236,11 @@ value = "Exact"
 [quirks.ScriptMoveRest]
 value = "Exact"
 
+# A part of an equation takes the shift of its step at its base's size rounded up to whole dots of
+# the layout device.
+[quirks.MathShiftSize]
+value = "WholeDotsUp"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]

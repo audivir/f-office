@@ -280,8 +280,8 @@ impl MathStyle {
 /// The size and rise of a run of an equation in the parts `script`, with the layout device's dot
 /// `dot`, and whether the run lies in a part of a fraction. Each part has the size of its style.
 /// Each superscript and numerator rises, and each subscript and denominator drops, by its shift at
-/// the size of its base, which is the part one step out; a fraction's parts shift further in a
-/// display. A limit over or under an n-ary operator moves by the shift that `limit` gives for it at
+/// the size that `shift_size` gives for the size of its base, which is the part one step out; a
+/// fraction's parts shift further in a display. A limit over or under an n-ary operator moves by the shift that `limit` gives for it at
 /// the size of its base, from the operator's glyph and the math font, or else as a superscript or a
 /// subscript. The size of a step's base comes from the size of its structure's control properties
 /// when they give one, and else from the run's own size. A superscript in a fraction's denominator,
@@ -296,6 +296,7 @@ pub(super) fn math_size_and_rise(
     props: &RunProps,
     script: MathScript,
     dot: Dot,
+    shift_size: &dyn Fn(Length) -> Length,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
     axis: &dyn Fn(char, Length) -> Option<Length>,
 ) -> (Length, Length, bool, Length) {
@@ -325,7 +326,7 @@ pub(super) fn math_size_and_rise(
             .unwrap_or(full);
         let base = style.size(structure);
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
-        rise += limit(step, base).unwrap_or_else(|| (base * units).div_round(em) * sign);
+        rise += limit(step, base).unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }
