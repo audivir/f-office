@@ -2707,7 +2707,9 @@ impl<'a> Shaper<'a> {
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
-        let (size, rise, in_fraction, shift_rest) = if let Some(script) = props.math_script {
+        let (size, rise, in_fraction, (shift_rest, drawn_lift)) = if let Some(script) =
+            props.math_script
+        {
             let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
             let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
             let shift_size = |base| self.settings.math_shift_size(base);
@@ -2717,7 +2719,7 @@ impl<'a> Shaper<'a> {
                 .settings
                 .script_scale(|| ScriptScale::of_face(&chosen.metrics, props.vertical));
             let (size, rise) = size_and_rise(props, how, scale);
-            (size, rise, false, Length::ZERO)
+            (size, rise, false, (Length::ZERO, Length::ZERO))
         };
         let (line_size, raised) = if in_fraction {
             (size, rise)
@@ -2748,6 +2750,7 @@ impl<'a> Shaper<'a> {
             raised,
             math: face::MathFace {
                 shift_rest,
+                drawn_lift,
                 ..self.math_face(props, in_fraction, math_font, math_em)
             },
             outline: None,
@@ -5116,6 +5119,7 @@ impl<'a> Shaper<'a> {
                 crate::props::MathScript::delimiter_role,
             ),
             shift_rest: Length::ZERO,
+            drawn_lift: Length::ZERO,
         }
     }
 

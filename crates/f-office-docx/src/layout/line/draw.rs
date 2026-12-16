@@ -1603,7 +1603,7 @@ impl Layout<'_> {
                 span,
                 baseline: origin.baseline,
                 single,
-                rise: self.device.shift_dots(face.rise),
+                rise: self.device.shift_dots(face.drawn_rise()),
             });
         }
     }
@@ -2076,7 +2076,7 @@ impl Layout<'_> {
         }
         let single = self.single_underline(run.face, face);
         let color = face.underline_color();
-        let rise = self.device.shift_dots(face.rise);
+        let rise = self.device.shift_dots(face.drawn_rise());
         if kind == crate::props::Underline::Words {
             record_word_underlines(run, (color, baseline, single, rise), marks);
         } else {
@@ -2101,7 +2101,7 @@ impl Layout<'_> {
     ) {
         let glyphs = (self.shaper.fonts(), face, size, turn);
         if let Some(reflection) = face.reflection {
-            let y = baseline - self.device.shift_dots(face.rise);
+            let y = baseline - self.device.shift_dots(face.drawn_rise());
             self.items
                 .extend(shadow_path::reflection_item(glyphs, reflection, y, places));
         }
@@ -2938,7 +2938,7 @@ impl RunBuilder {
     /// `baseline` with its rise and its own move down, as [`Self::finish`] places the glyphs
     /// but without the PDF writer's moves.
     fn device_places(&self, device: &Device, face: &Face, baseline: Length) -> Vec<DevicePlace> {
-        let y = baseline - device.shift_dots(face.rise);
+        let y = baseline - device.shift_dots(face.drawn_rise());
         (self.glyphs.iter().zip(&self.device_xs).zip(&self.rights))
             .map(|((glyph, &x), &right)| DevicePlace {
                 glyph: glyph.id,
@@ -2949,7 +2949,7 @@ impl RunBuilder {
     }
 
     fn finish(mut self, device: &Device, face: &Face, baseline: Length, filled: bool) -> GlyphRun {
-        self.settle(baseline - device.shift_dots(face.rise));
+        self.settle(baseline - device.shift_dots(face.drawn_rise()));
         let size = device.snap(face.size);
         // A bold that Word makes itself strokes the glyphs' outlines in the text color, with
         // pointed corners, unless the run has an outline of its own.

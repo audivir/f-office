@@ -29,7 +29,7 @@ fn math_size_and_rise(
     script: MathScript,
     dot: crate::grid::Dot,
 ) -> (Length, Length, bool) {
-    let (size, rise, in_fraction, _) =
+    let (size, rise, in_fraction, _rests) =
         super::math_size_and_rise(props, script, dot, &|base| base, &|_, _| None, &|_, _| None);
     (size, rise, in_fraction)
 }

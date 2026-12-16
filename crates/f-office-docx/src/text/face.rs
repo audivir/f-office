@@ -298,6 +298,13 @@ pub struct MathFace {
     /// sets it to the part's exact place less its drawn place, and a glyph that stands at a
     /// place of its own in whole dots has none.
     pub shift_rest: Length,
+    /// The whole dots by which the device draws the run's glyphs, and the bars and lines that
+    /// stand on them, above the place that the layout gives them: where a fraction's or a
+    /// stack's parts take their shift at their base's size rounded up to whole dots
+    /// (`MathShiftSize::WholeDotsUp`), that sum of shifts less the exact sum, each to the
+    /// nearest dot, and none elsewhere. The room of the line and every measure of the layout
+    /// keep the run's own rise.
+    pub drawn_lift: Length,
 }
 
 impl MathFace {
@@ -376,6 +383,12 @@ pub struct RunLines {
 }
 
 impl Face {
+    /// The rise at which the device draws the run's glyphs: its rise and its drawn lift.
+    #[must_use]
+    pub fn drawn_rise(&self) -> Length {
+        self.rise + self.math.drawn_lift
+    }
+
     /// The color in which this face's underline paints: its explicit underline color when set,
     /// else its text color.
     #[must_use]
