@@ -1845,6 +1845,20 @@ impl<'a> Shaper<'a> {
         ))
     }
 
+    /// The face `face`'s height above the baseline and depth below it in whole pixels at `pels`
+    /// pixels per em ([`Self::whole_pixel_heights`]), with its external leading in whole pixels
+    /// above: what its `hhea` line holds beyond its win line, its line top above its win top,
+    /// at that size, rounded to the nearest pixel. `None` for an unknown face.
+    pub(crate) fn leaded_pixel_heights(&self, face: FaceIndex, pels: u16) -> Option<(i64, i64)> {
+        let (height, depth) = self.whole_pixel_heights(face, pels)?;
+        let metrics = self.faces().get(face)?.metrics;
+        let leading = f_office_units::div_round(
+            i64::from(metrics.line_top.saturating_sub(metrics.script_top)) * i64::from(pels),
+            i64::from(metrics.units_per_em.max(1)),
+        );
+        Some((height + leading, depth))
+    }
+
     /// The target's device width of the glyph `glyph` of the face `face` at `per_em` device
     /// dots per em, in dots, with the glyph's advance at the size `size` in half-EMUs: for the
     /// target's own face, the width that the face's instructions give in the interpreter's

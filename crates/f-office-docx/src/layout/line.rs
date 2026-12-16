@@ -1470,14 +1470,7 @@ impl Layout<'_> {
             .filter_map(|index| {
                 let face = shaper.faces().get(index)?;
                 let pels = self.device.count(face.size, crate::grid::Rounding::HalfUp);
-                let (ascent, descent) =
-                    shaper.whole_pixel_heights(index, u16::try_from(pels).ok()?)?;
-                let metrics = face.metrics;
-                let leading = f_office_units::div_round(
-                    i64::from(metrics.line_top.saturating_sub(metrics.script_top)) * pels,
-                    i64::from(metrics.units_per_em.max(1)),
-                );
-                Some((ascent + leading, descent))
+                shaper.leaded_pixel_heights(index, u16::try_from(pels).ok()?)
             })
             .reduce(|(a, d), (other_a, other_d)| (a.max(other_a), d.max(other_d)))?;
         Some((self.device.dots(ascent), self.device.dots(descent)))
