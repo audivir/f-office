@@ -1162,7 +1162,7 @@ pub(super) fn axis_title_looks(title: &AxisTitle, visit: &mut dyn FnMut(&RunProp
 
 /// Converts a [`TitleRun`] into [`RunProps`] for shaping.
 fn styled_run_props(run: &TitleRun) -> RunProps {
-    let (caps, small_caps, small_caps_size) = run.caps.run_caps();
+    let (caps, small_caps, small_caps_form) = run.caps.run_caps();
     RunProps {
         font_ascii: Some(run.font.clone()),
         font_hansi: Some(run.font.clone()),
@@ -1174,7 +1174,7 @@ fn styled_run_props(run: &TitleRun) -> RunProps {
         italic: run.italic.then_some(true),
         caps,
         small_caps,
-        small_caps_size,
+        small_caps_form,
         kern: Some(run.kern),
         ..RunProps::default()
     }
@@ -1221,7 +1221,7 @@ fn axis_title_props(title: &AxisTitle) -> RunProps {
 /// The run properties of a title's text `text` at `size` half-points (or `exact_size` when finer
 /// than half-points): its font, bold, italic and capitals as it says.
 fn title_props(size: i64, exact_size: Option<Length>, text: &TitleText) -> RunProps {
-    let (caps, small_caps, small_caps_size) = text.caps.run_caps();
+    let (caps, small_caps, small_caps_form) = text.caps.run_caps();
     RunProps {
         font_ascii: Some(text.font.clone()),
         font_hansi: Some(text.font.clone()),
@@ -1233,7 +1233,7 @@ fn title_props(size: i64, exact_size: Option<Length>, text: &TitleText) -> RunPr
         italic: text.italic.then_some(true),
         caps,
         small_caps,
-        small_caps_size,
+        small_caps_form,
         kern: Some(text.kern),
         ..RunProps::default()
     }

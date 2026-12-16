@@ -44,7 +44,7 @@ pub use run::{
 };
 #[cfg(test)]
 pub use run::{BidiScript, TextEffect, UnsupportedProperty};
-pub(crate) use run::{SmallCapsSize, SmallFractions, UNDERLINE};
+pub(crate) use run::{SmallCapsForm, SmallFractions, UNDERLINE};
 
 /// The value of a property with the name of the part that sets it: the part of the layer of
 /// the cascade where the reader read it, such as the main document for a paragraph's own

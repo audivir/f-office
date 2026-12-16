@@ -1827,22 +1827,23 @@ fn draws_chart_text_in_its_capitals() {
 }
 
 #[test]
-fn draws_chart_small_capitals_at_four_fifths_of_the_size() {
+fn draws_chart_small_capitals_at_four_fifths_of_the_size_with_full_spaces() {
     use crate::chart::TextCaps;
     let mut chart = columns(219, -27);
     chart.axis_styles.category.caps = TextCaps::Small;
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
-            // The fake faces' glyphs are half an em wide. At 9 pt the capital takes 4.5 pt and
-            // the small capital 3.6 pt, half of 4/5 of 9 pt, where body text rounds 7.2 pt to 7.
+            // The fake faces' glyphs are half an em wide. At 9 pt, a chart's capital and space
+            // take 4.5 pt each and its small capital 3.6 pt, half of 4/5 of 9 pt, where a
+            // document's text draws the space small too and rounds 7.2 pt to 7.
             let mut width = |props: &crate::props::RunProps| {
-                layout.chart_text(props, "Ab").map(|text| text.width())
+                layout.chart_text(props, "A b").map(|text| text.width())
             };
             let small = width(&super::category_props(&chart, 18));
             assert_eq!(
                 small,
-                Some(Length::from_units(81 * Length::UNITS_PER_POINT / 10))
+                Some(Length::from_units(126 * Length::UNITS_PER_POINT / 10))
             );
             let body = crate::props::RunProps {
                 small_caps: Some(true),
@@ -1850,7 +1851,7 @@ fn draws_chart_small_capitals_at_four_fifths_of_the_size() {
             };
             assert_eq!(
                 width(&body),
-                Some(Length::from_units(8 * Length::UNITS_PER_POINT))
+                Some(Length::from_units(115 * Length::UNITS_PER_POINT / 10))
             );
         },
     );

@@ -10,7 +10,7 @@ use f_office_units::Length;
 
 use crate::character_class::{CharacterClass, in_code_page_1252};
 use crate::props::{
-    BidiLanguageClass, EastAsianScript, FontRef, Highlight, RunProps, SmallCapsSize, Strike,
+    BidiLanguageClass, EastAsianScript, FontRef, Highlight, RunProps, SmallCapsForm, Strike,
     Underline,
 };
 use crate::styles::{
@@ -524,17 +524,27 @@ enum OthersFamily {
     Letters,
 }
 
-/// The size of the small capitals of a run at `size`: 4/5 of it, rounded as `rounding` says.
-fn small_caps_size(size: Length, rounding: SmallCapsSize) -> Length {
+/// The size of the small capitals of a run at `size` in the form `form`: 4/5 of it, to the
+/// nearest whole half-point in a document's text and exactly in a chart's.
+fn small_caps_size(size: Length, form: SmallCapsForm) -> Length {
     let (part, whole) = crate::params::SMALL_CAPS_SCALE;
-    match rounding {
-        SmallCapsSize::HalfPoint => {
+    match form {
+        SmallCapsForm::Document => {
             let step = whole * Length::UNITS_PER_HALF_POINT;
             let halves = (size.units() * part + step / 2) / step;
             Length::from_units(halves * Length::UNITS_PER_HALF_POINT)
         }
-        SmallCapsSize::Exact => Length::from_units((size.units() * part + whole / 2) / whole),
+        SmallCapsForm::Chart => Length::from_units((size.units() * part + whole / 2) / whole),
     }
+}
+
+/// Whether a run in small capitals of the form `form` draws `ch` small: lower-case letters, and
+/// in a document's text the breaking spaces U+0020, U+2005 and U+3000. Capitals, digits,
+/// punctuation and the other spaces (such as U+00A0, U+2002, U+2003 and U+2009) keep the full
+/// size.
+fn small_in_caps(ch: char, form: SmallCapsForm) -> bool {
+    ch.is_lowercase()
+        || (form == SmallCapsForm::Document && matches!(ch, ' ' | '\u{2005}' | '\u{3000}'))
 }
 
 /// The properties in which the layout looks for the face of the other characters of the complex
@@ -2699,7 +2709,7 @@ impl<'a> Shaper<'a> {
             (full_size(props), props.position.unwrap_or(Length::ZERO))
         };
         let size = if small {
-            small_caps_size(size, props.small_caps_size.unwrap_or_default())
+            small_caps_size(size, props.small_caps_form.unwrap_or_default())
         } else {
             size
         };
@@ -3100,11 +3110,8 @@ impl<'a> Shaper<'a> {
                 continue;
             }
             let numeric = numeric_at(&chars, index);
-            // Lower-case letters and breaking spaces (U+0020, U+2005, U+3000) are small;
-            // capitals, digits, punctuation, and other Unicode spaces (such as U+00A0, U+2002,
-            // U+2003, U+2009) keep the full size.
-            let small = small_caps
-                && (original.is_lowercase() || matches!(original, ' ' | '\u{2005}' | '\u{3000}'));
+            let small =
+                small_caps && small_in_caps(original, props.small_caps_form.unwrap_or_default());
             for ch in upper(original, caps || small) {
                 self.emit_unshaped_char(
                     &faces,
