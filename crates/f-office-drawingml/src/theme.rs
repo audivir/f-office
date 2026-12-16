@@ -95,20 +95,52 @@ impl ShapeTheme {
     #[must_use]
     pub fn read(doc: &Document, theme: NodeId, warnings: &mut Warnings<Warning>) -> Self {
         let elements = doc.child(theme, A, "themeElements");
-        let colors = elements
-            .and_then(|node| doc.child(node, A, "clrScheme"))
-            .map_or_default(|scheme| SchemeColors::read(doc, scheme, warnings));
-        let scheme = elements.and_then(|node| doc.child(node, A, "fmtScheme"));
+        let mut out = Self::default();
+        if let Some(clr) = elements.and_then(|node| doc.child(node, A, "clrScheme")) {
+            out.colors = SchemeColors::read(doc, clr, warnings);
+        }
+        if let Some(fmt) = elements.and_then(|node| doc.child(node, A, "fmtScheme")) {
+            out.apply_format_scheme(doc, fmt, warnings);
+        }
+        out
+    }
+
+    /// Merges an `<a:themeOverride>` element (`CT_BaseStylesOverride`, ECMA-376 Part 1, 20.1.6.12)
+    /// over `self`: an `<a:clrScheme>` child replaces [`Self::colors`], and an `<a:fmtScheme>`
+    /// child replaces the format scheme's fill, line, and effect styles; omitted children keep
+    /// `self`'s values.
+    #[must_use]
+    pub fn with_override(
+        &self,
+        doc: &Document,
+        theme_override: NodeId,
+        warnings: &mut Warnings<Warning>,
+    ) -> Self {
+        let mut merged = self.clone();
+        if let Some(clr) = doc.child(theme_override, A, "clrScheme") {
+            merged.colors = SchemeColors::read(doc, clr, warnings);
+        }
+        if let Some(fmt) = doc.child(theme_override, A, "fmtScheme") {
+            merged.apply_format_scheme(doc, fmt, warnings);
+        }
+        merged
+    }
+
+    /// Replaces the format-scheme fields of `self` with those read from `<a:fmtScheme>` `scheme`.
+    fn apply_format_scheme(
+        &mut self,
+        doc: &Document,
+        scheme: NodeId,
+        warnings: &mut Warnings<Warning>,
+    ) {
         // The styles of the list `list`, each an element `style`, or each element for a list
         // of fills.
         let styles = |list: &str, style: Option<&str>| -> Vec<NodeId> {
-            scheme
-                .and_then(|node| doc.child(node, A, list))
-                .map_or_default(|list| {
-                    doc.child_elements(list)
-                        .filter(|node| style.is_none_or(|name| doc.is(*node, A, name)))
-                        .collect()
-                })
+            doc.child(scheme, A, list).map_or_default(|list| {
+                doc.child_elements(list)
+                    .filter(|node| style.is_none_or(|name| doc.is(*node, A, name)))
+                    .collect()
+            })
         };
         let lines = styles("lnStyleLst", Some("ln"));
         let effect_styles = styles("effectStyleLst", Some("effectStyle"));
@@ -156,31 +188,28 @@ impl ShapeTheme {
                 ReadEnds::Omitted | ReadEnds::Present(_) | ReadEnds::Unsupported => None,
             }
         });
-        Self {
-            colors,
-            fill_colors,
-            fill_gradients,
-            bg_fill_colors,
-            bg_fill_gradients,
-            line_widths,
-            line_colors,
-            line_dashes,
-            line_caps,
-            line_ends,
-            effect_shadows: [shadow0, shadow1, shadow2],
-            left_out: LeftOut {
-                fills: fills_left_out,
-                background_fills: bg_fills_left_out,
-                lines: lines_left_out,
-                dashed_lines: first_three(&lines, |doc, line| {
-                    read_dash(doc, line) == ReadDash::Unsupported
-                }),
-                ended_lines: first_three(&lines, |doc, line| {
-                    read_ends(doc, line) == ReadEnds::Unsupported
-                }),
-                effects: [left0, left1, left2],
-            },
-        }
+        self.fill_colors = fill_colors;
+        self.fill_gradients = fill_gradients;
+        self.bg_fill_colors = bg_fill_colors;
+        self.bg_fill_gradients = bg_fill_gradients;
+        self.line_widths = line_widths;
+        self.line_colors = line_colors;
+        self.line_dashes = line_dashes;
+        self.line_caps = line_caps;
+        self.line_ends = line_ends;
+        self.effect_shadows = [shadow0, shadow1, shadow2];
+        self.left_out = LeftOut {
+            fills: fills_left_out,
+            background_fills: bg_fills_left_out,
+            lines: lines_left_out,
+            dashed_lines: first_three(&lines, |doc, line| {
+                read_dash(doc, line) == ReadDash::Unsupported
+            }),
+            ended_lines: first_three(&lines, |doc, line| {
+                read_ends(doc, line) == ReadEnds::Unsupported
+            }),
+            effects: [left0, left1, left2],
+        };
     }
 
     /// Applies the placeholder-color modifiers of the solid fill style named by `a:fillRef`
@@ -493,5 +522,69 @@ mod tests {
         // A hue factor is a modifier that F-Office does not apply.
         assert_eq!(drawn(3), None);
         assert_eq!((drawn(0), drawn(4)), (None, None));
+    }
+
+    #[test]
+    fn merges_theme_override_schemes_independently_over_base_theme() {
+        use crate::color::{DrawColor, SchemeSlot};
+        let base_xml = format!(
+            r#"<a:theme xmlns:a="{A}"><a:themeElements>
+                <a:clrScheme>
+                    <a:dk1><a:srgbClr val="000000"/></a:dk1>
+                    <a:accent1><a:srgbClr val="5B9BD5"/></a:accent1>
+                    <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+                </a:clrScheme>
+                <a:fmtScheme>
+                    <a:lnStyleLst>
+                        <a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln>
+                    </a:lnStyleLst>
+                </a:fmtScheme>
+            </a:themeElements></a:theme>"#
+        );
+        let base_doc = Document::parse(base_xml.as_bytes(), &Limits::default()).unwrap();
+        let base = ShapeTheme::read(&base_doc, base_doc.root().unwrap(), &mut Warnings::new());
+
+        let apply = |body: &str| {
+            let xml = format!(r#"<a:themeOverride xmlns:a="{A}">{body}</a:themeOverride>"#);
+            let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+            base.with_override(&doc, doc.root().unwrap(), &mut Warnings::new())
+        };
+        let hex = |theme: &ShapeTheme, slot: SchemeSlot| {
+            let (rgb, _) = DrawColor::scheme(slot).resolve(&theme.colors).unwrap();
+            format!("{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b)
+        };
+
+        // Empty override leaves base untouched.
+        assert_eq!(apply(""), base);
+
+        // Color-only override replaces clrScheme while preserving fmtScheme.
+        let clr_only = apply(
+            r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="C0504D"/></a:accent1></a:clrScheme>"#,
+        );
+        assert_eq!(hex(&clr_only, SchemeSlot::Accent1), "C0504D");
+        assert_eq!(clr_only.line_width(1), Length::from_emus(6_350));
+
+        // Format-only override replaces fmtScheme while preserving clrScheme.
+        let fmt_only = apply(
+            r#"<a:fmtScheme><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"><a:shade val="95000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
+        );
+        assert_eq!(hex(&fmt_only, SchemeSlot::Accent1), "5B9BD5");
+        assert_eq!(fmt_only.line_width(1), Length::from_emus(9_525));
+        let (tinted_color, width) = fmt_only
+            .line_style(1, DrawColor::scheme(SchemeSlot::Dark1).tinted(75_000))
+            .unwrap();
+        let (rgb, _) = tinted_color.resolve(&fmt_only.colors).unwrap();
+        assert_eq!(
+            (format!("{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b), width),
+            ("868686".to_owned(), Length::from_emus(9_525).unwrap())
+        );
+
+        // Full override replaces both.
+        let full = apply(concat!(
+            r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="8064A2"/></a:accent1></a:clrScheme>"#,
+            r#"<a:fmtScheme><a:lnStyleLst><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
+        ));
+        assert_eq!(hex(&full, SchemeSlot::Accent1), "8064A2");
+        assert_eq!(full.line_width(1), Length::from_emus(12_700));
     }
 }

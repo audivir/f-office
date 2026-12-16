@@ -1524,6 +1524,9 @@ type FindKey = (Option<String>, FaceStyle, Script);
 pub struct Shaper<'a> {
     fonts: &'a dyn Fonts,
     theme: &'a Theme,
+    /// Temporary per-chart theme override (`word/theme/themeOverride*.xml`), active while laying
+    /// out a chart and its `c:userShapes`.
+    theme_override: Option<Box<Theme>>,
     table: &'a FontTable,
     /// Every face used so far, which only [`Self::intern`] adds to.
     faces: Vec<Face>,
@@ -1602,6 +1605,7 @@ impl<'a> Shaper<'a> {
         Self {
             fonts,
             theme,
+            theme_override: None,
             table,
             faces: state.faces,
             face_indices: state.face_indices,
@@ -1782,6 +1786,7 @@ impl<'a> Shaper<'a> {
         Self {
             fonts,
             theme,
+            theme_override: None,
             table,
             faces: Vec::new(),
             face_indices: std::collections::HashMap::new(),
@@ -2217,6 +2222,7 @@ impl<'a> Shaper<'a> {
     #[must_use]
     pub fn fork(&self) -> Self {
         let mut forked = Self::new(self.fonts, self.theme, self.table, &self.settings);
+        forked.theme_override = self.theme_override.clone();
         forked.east_asian_default = self.east_asian_default;
         forked
     }
@@ -2378,10 +2384,19 @@ impl<'a> Shaper<'a> {
         self.scale_glyphs(std::slice::from_mut(glyph), Some(percent));
     }
 
-    /// The document's theme.
+    /// The active theme: the current chart's theme override when one is installed, else the
+    /// document's theme.
     #[must_use]
-    pub fn theme(&self) -> &'a Theme {
-        self.theme
+    pub fn theme(&self) -> &Theme {
+        self.theme_override.as_deref().unwrap_or(self.theme)
+    }
+
+    /// Replaces the active theme override and returns the previous one.
+    pub(crate) fn replace_theme_override(
+        &mut self,
+        override_theme: Option<Box<Theme>>,
+    ) -> Option<Box<Theme>> {
+        std::mem::replace(&mut self.theme_override, override_theme)
     }
 
     /// The interned linear gradient text fill at `index`, if any.
@@ -2418,7 +2433,7 @@ impl<'a> Shaper<'a> {
         match props.text_fill.as_ref() {
             Some(crate::props::TextFill::None) => (color(props), DrawnTextFill::None),
             Some(crate::props::TextFill::Solid(draw_color)) => {
-                match draw_color.resolve(&self.theme.shapes.colors) {
+                match draw_color.resolve(&self.theme().shapes.colors) {
                     Some((rgb, opacity)) if opacity == f_office_paint::Opacity::FULL => {
                         (rgb, DrawnTextFill::Solid)
                     }
@@ -2552,7 +2567,7 @@ impl<'a> Shaper<'a> {
         };
         let family = FamilyName::new(name);
         if family.as_str().encode_utf16().count() > crate::params::LONGEST_READ_FONT_NAME {
-            let themed = self.theme.latin.minor.is_some();
+            let themed = self.theme().latin.minor.is_some();
             let unread = || (FontEntry::Absent, None, None);
             OthersFamily::Named(self.settings.missing_font_fallback(themed, &family, unread))
         } else if label && self.table.names_no_latin_code_page(&family) {
@@ -4138,7 +4153,7 @@ impl<'a> Shaper<'a> {
             .font_hansi
             .as_ref()
             .or(props.font_ascii.as_ref())
-            .and_then(|f| self.theme.family(f))
+            .and_then(|f| self.theme().family(f))
             .and_then(SymbolFont::of)
     }
 
@@ -5575,7 +5590,7 @@ impl<'a> Shaper<'a> {
         run: Option<EastAsianScript>,
     ) -> Option<&'s str> {
         match slot {
-            FontRef::MinorLatin | FontRef::MajorLatin => self.theme.family(slot),
+            FontRef::MinorLatin | FontRef::MajorLatin => self.theme().family(slot),
             _ => self.theme_family(slot, run),
         }
     }
@@ -5730,7 +5745,7 @@ impl<'a> Shaper<'a> {
         font: &'s FontRef,
         run: Option<EastAsianScript>,
     ) -> Option<&'s str> {
-        requested_family(self.theme, &self.settings, font, run)
+        requested_family(self.theme(), &self.settings, font, run)
     }
 
     /// The face of a run's text of `script`, from the first of its [face sources] that the
@@ -5828,7 +5843,7 @@ impl<'a> Shaper<'a> {
         // entry for it or its entry's font class is roman, and to Calibri otherwise. When even
         // that font is missing, Word's own default keeps the text visible.
         let fallback = family.map_or(LAST_RESORT, |family| {
-            let themed = self.theme.latin.minor.is_some();
+            let themed = self.theme().latin.minor.is_some();
             self.settings.missing_font_fallback(themed, family, || {
                 let read =
                     family.as_str().encode_utf16().count() <= crate::params::LONGEST_READ_FONT_NAME;

@@ -1364,7 +1364,12 @@ impl Layout<'_> {
             .and_then(|chart| chart.columns.as_deref())
             .filter(|_| drawing.parts.is_empty())?;
         let frame = Edges::placed(x, y, size.width, size.height)?;
-        let theme = &self.shaper.theme().shapes;
+        let theme = &drawing
+            .chart
+            .as_ref()
+            .and_then(|chart| chart.theme.as_deref())
+            .unwrap_or_else(|| self.shaper.theme())
+            .shapes;
         let line = drawing
             .look
             .as_ref()
@@ -1389,10 +1394,20 @@ impl Layout<'_> {
         (x, y): (Length, Length),
         in_group: bool,
     ) -> Vec<Item> {
+        let chart_override = drawing
+            .chart
+            .as_ref()
+            .and_then(|chart| chart.theme.as_deref())
+            .map(|theme| Box::new(theme.clone()));
+        let saved_theme = chart_override
+            .map(|override_theme| self.shaper.replace_theme_override(Some(override_theme)));
         let mut items = self.draw_own((drawing, size), (x, y), in_group);
         for &(left, top, ref shape) in drawing.chart.iter().flat_map(|chart| &chart.shapes) {
             let size = self.fitted(shape, Size::of(shape));
             items.extend(self.draw_placed((shape, size), (x + left, y + top), true));
+        }
+        if let Some(previous) = saved_theme {
+            self.shaper.replace_theme_override(previous);
         }
         items
     }

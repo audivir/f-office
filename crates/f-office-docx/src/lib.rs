@@ -1803,7 +1803,7 @@ fn attach_parts(
         }
     }
     {
-        let mut find = charts(package, part, (&theme.shapes, image_loader), reading);
+        let mut find = charts(package, part, (theme, image_loader), reading);
         for blocks in stories.iter_mut() {
             chart::attach_charts(blocks, &mut find);
         }
@@ -1960,15 +1960,16 @@ fn diagrams<'a>(
 fn charts<'a>(
     package: &'a Package,
     part: (&'a str, &'a [Relationship]),
-    (theme, image_loader): (
-        &'a f_office_drawingml::theme::ShapeTheme,
-        &'a Arc<PackageImageLoader>,
-    ),
+    (theme, image_loader): (&'a styles::Theme, &'a Arc<PackageImageLoader>),
     reading: &'a mut Reading<'_>,
 ) -> impl FnMut(&str, (Length, Length)) -> chart::Found + 'a {
     let rules = reading.settings.plot_rules();
     move |id, frame| match related_xml(package, part, id, reading.warnings) {
         Ok((name, doc, root)) => {
+            let override_theme = chart_theme_override(package, &name, theme, reading);
+            let saved_colors = override_theme
+                .as_ref()
+                .map(|ovr| std::mem::replace(&mut reading.colors, ovr.shapes.colors.clone()));
             let chart = parts::read_with(&doc, (&name, root), reading, |reader, space| {
                 chart::read(reader, space, rules)
             });
@@ -1981,20 +1982,30 @@ fn charts<'a>(
                     ));
                 })
                 .ok();
+            let shape_theme = override_theme
+                .as_ref()
+                .map_or(&theme.shapes, |ovr| &ovr.shapes);
             let shapes = if rules.draws_style_look() {
                 chart::user_shapes::drawing_id(&doc, root).map_or_else(Vec::new, |drawing| {
                     chart_shapes(
                         package,
                         image_loader,
                         (&name, drawing),
-                        (frame, theme),
+                        (frame, shape_theme),
                         reading,
                     )
                 })
             } else {
                 Vec::new()
             };
-            chart::Found { part, shapes }
+            if let Some(colors) = saved_colors {
+                reading.colors = colors;
+            }
+            chart::Found {
+                part,
+                shapes,
+                theme: override_theme.map(Box::new),
+            }
         }
         Err((name, reason)) => {
             reading
@@ -2003,6 +2014,32 @@ fn charts<'a>(
             chart::Found::default()
         }
     }
+}
+
+/// Reads a chart part's `themeOverride` relationship (`word/theme/themeOverride*.xml`,
+/// ECMA-376 Part 1, 14.2.8) and merges it over the document's `theme`, or returns `None` when
+/// the chart part has no valid theme override relationship.
+fn chart_theme_override(
+    package: &Package,
+    chart: &str,
+    theme: &styles::Theme,
+    reading: &mut Reading<'_>,
+) -> Option<styles::Theme> {
+    let relationships = parts::relationships(package, chart, reading.warnings).ok()?;
+    let rel = relationships
+        .iter()
+        .find(|rel| !rel.external && rel.rel_type.ends_with(ns::REL_THEME_OVERRIDE))?;
+    let (name, doc, root) =
+        related_xml(package, (chart, relationships), &rel.id, reading.warnings).ok()?;
+    if !doc.is(root, ns::A, "themeOverride") {
+        return None;
+    }
+    Some(parts::read_with(
+        &doc,
+        (&name, root),
+        reading,
+        |reader, root| theme.with_override(reader, root),
+    ))
 }
 
 /// The shapes over the chart of the chart part `chart`, from the drawing part that its

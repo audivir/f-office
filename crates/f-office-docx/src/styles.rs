@@ -960,32 +960,58 @@ impl Theme {
     /// Reads `word/theme/theme1.xml`.
     pub(crate) fn read(reader: &mut PartReader, root: NodeId) -> Self {
         let doc = reader.doc;
-        let scheme = doc
+        let mut out = Self {
+            shapes: ShapeTheme::read(doc, root, reader.drawing_warnings()),
+            ..Self::default()
+        };
+        if let Some(scheme) = doc
             .child(root, A, "themeElements")
-            .and_then(|node| doc.child(node, A, "fontScheme"));
+            .and_then(|node| doc.child(node, A, "fontScheme"))
+        {
+            out.apply_font_scheme(doc, scheme);
+        }
+        out
+    }
+
+    /// Merges an `<a:themeOverride>` part (`CT_BaseStylesOverride`, ECMA-376 Part 1, 14.2.8 and
+    /// 20.1.6.12) over `self`: each present `<a:clrScheme>`, `<a:fontScheme>`, or `<a:fmtScheme>`
+    /// child replaces the corresponding scheme, while omitted children inherit from `self`.
+    pub(crate) fn with_override(&self, reader: &mut PartReader, root: NodeId) -> Self {
+        let doc = reader.doc;
+        let mut merged = self.clone();
+        if let Some(scheme) = doc.child(root, A, "fontScheme") {
+            merged.apply_font_scheme(doc, scheme);
+        }
+        merged.shapes = self
+            .shapes
+            .with_override(doc, root, reader.drawing_warnings());
+        merged
+    }
+
+    /// Replaces `self`'s font-scheme fields with those read from `<a:fontScheme>` `scheme`.
+    fn apply_font_scheme(&mut self, doc: &Document, scheme: NodeId) {
         let latin = |kind: &str| {
-            scheme
-                .and_then(|node| doc.child(node, A, kind))
+            doc.child(scheme, A, kind)
                 .and_then(|node| doc.child(node, A, "latin"))
                 .and_then(|node| doc.attribute(node, None, "typeface"))
                 .map(str::to_owned)
         };
         let bidi = |kind: &str| {
-            let font = scheme.and_then(|node| doc.child(node, A, kind))?;
+            let font = doc.child(scheme, A, kind)?;
             doc.child(font, A, "cs")
                 .and_then(|node| doc.attribute(node, None, "typeface"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
         };
         let east_asian = |kind: &str| {
-            let font = scheme.and_then(|node| doc.child(node, A, kind))?;
+            let font = doc.child(scheme, A, kind)?;
             doc.child(font, A, "ea")
                 .and_then(|node| doc.attribute(node, None, "typeface"))
                 .filter(|name| !name.is_empty())
                 .map(str::to_owned)
         };
         let scripts = |kind: &str| -> Vec<(String, String)> {
-            let Some(font) = scheme.and_then(|node| doc.child(node, A, kind)) else {
+            let Some(font) = doc.child(scheme, A, kind) else {
                 return Vec::new();
             };
             doc.child_elements(font)
@@ -997,14 +1023,10 @@ impl Theme {
                 })
                 .collect()
         };
-        Self {
-            latin: MinorMajor::read(latin),
-            bidi: MinorMajor::read(bidi),
-            east_asian: MinorMajor::read(east_asian),
-            scripts: MinorMajor::read(scripts),
-            shapes: ShapeTheme::read(doc, root, reader.drawing_warnings()),
-            template: MinorMajor::default(),
-        }
+        self.latin = MinorMajor::read(latin);
+        self.bidi = MinorMajor::read(bidi);
+        self.east_asian = MinorMajor::read(east_asian);
+        self.scripts = MinorMajor::read(scripts);
     }
 
     /// The non-empty typeface of `a:font` for `name` in `scripts`, if any.

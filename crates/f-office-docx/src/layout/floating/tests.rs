@@ -868,6 +868,7 @@ fn chart_without_series() -> Chart {
             }),
         ))),
         shapes: Vec::new(),
+        theme: None,
     }
 }
 

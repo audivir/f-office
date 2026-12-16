@@ -135,6 +135,10 @@ pub struct Chart {
     /// The shapes over the chart (`c:userShapes`), each with its offset from the top left
     /// corner of the chart's frame, in the order that they are drawn after the chart.
     pub shapes: Parts,
+    /// Effective theme merged with this chart part's `themeOverride` relationship
+    /// (`word/theme/themeOverride*.xml`, ECMA-376 Part 1, 14.2.8), or `None` when the chart
+    /// uses the document's theme unchanged.
+    pub theme: Option<Box<crate::styles::Theme>>,
 }
 
 /// A clustered column chart (`c:barChart` with `c:barDir val="col"`) with both axes shown, or
@@ -3582,6 +3586,7 @@ pub fn reference(doc: &Document, graphic_data: NodeId) -> Option<Chart> {
         id: doc.attribute(chart, Some(R), "id")?.to_owned(),
         columns: None,
         shapes: Vec::new(),
+        theme: None,
     })
 }
 
@@ -3604,6 +3609,7 @@ fn attach(floating: &mut Floating, find: &mut dyn FnMut(&str, (Length, Length)) 
     };
     let found = find(&chart.id, frame);
     chart.shapes = found.shapes;
+    chart.theme = found.theme;
     let Some(columns) = found.part else {
         return;
     };
@@ -3620,6 +3626,8 @@ pub struct Found {
     pub part: Option<Part>,
     /// The shapes over the chart, each with its offset from the top left corner of the frame.
     pub shapes: Parts,
+    /// Effective theme merged with the chart part's `themeOverride` relationship, if any.
+    pub theme: Option<Box<crate::styles::Theme>>,
 }
 
 /// A chart part's clustered column chart with the fill and line of its chart area.

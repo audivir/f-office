@@ -160,6 +160,10 @@ pub const REL_STYLES: &str = "/styles";
 /// Relationship type of the theme part.
 pub const REL_THEME: &str = "/theme";
 
+/// Relationship type of a theme override part (`word/theme/themeOverride*.xml`,
+/// ECMA-376 Part 1, 14.2.8).
+pub const REL_THEME_OVERRIDE: &str = "/themeOverride";
+
 /// Relationship type of the settings part.
 pub const REL_SETTINGS: &str = "/settings";
 
