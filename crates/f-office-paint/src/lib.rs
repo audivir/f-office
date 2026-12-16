@@ -2718,26 +2718,10 @@ impl Writer {
                     glyph.y = down(glyph.y);
                 }
             }
-            Item::Group(group) if group.places == GroupPlaces::Cell => {
-                let clip = group.clip.iter_mut().flat_map(|clip| &mut clip.commands);
-                clip.flat_map(PathCommand::points_mut).for_each(place);
+            Item::Group(group) => {
+                offset_group(group, (across, down_offset), (width, height), &place);
             }
-            Item::Group(group) if group.places == GroupPlaces::Points => {
-                group.points_mut().for_each(place);
-                place_pictures(&mut group.items, (across, down_offset), (width, height));
-            }
-            Item::Group(group) if matches!(group.places, GroupPlaces::Stroked { .. }) => {
-                place_edges(&mut group.items, (across, down_offset), (width, height));
-            }
-            Item::Group(group) if matches!(group.places, GroupPlaces::MiddleLines { .. }) => {
-                place_edges(&mut group.items, (across, down_offset), (width, height));
-                group.points_mut().for_each(place);
-            }
-            Item::Path(_)
-            | Item::Gradient(_)
-            | Item::Tiling(_)
-            | Item::Image(_)
-            | Item::Group(_) => {}
+            Item::Path(_) | Item::Gradient(_) | Item::Tiling(_) | Item::Image(_) => {}
         });
     }
 
@@ -2856,6 +2840,37 @@ fn offset_all(items: &mut [Item], place: &dyn Fn(&mut Item)) {
             offset_all(group.placed_items(), place);
         }
         place(item);
+    }
+}
+
+/// Moves what the writer places of `group` by its offsets across and down, `offsets`, on a page
+/// of the size `page`, with `place`, which moves one point by them: the points of a table
+/// cell's clip ([`GroupPlaces::Cell`]); every point and the upright pictures' edges of a group
+/// whose every point the writer places ([`GroupPlaces::Points`]); each edge of a stroked
+/// rectangle at its own place ([`GroupPlaces::Stroked`]); and the edges and the ends of the
+/// middle lines of strokes ([`GroupPlaces::MiddleLines`]). The writer moves nothing of the other
+/// groups themselves.
+fn offset_group(
+    group: &mut Group,
+    offsets: (Offset, Offset),
+    page: (Length, Length),
+    place: &dyn Fn(&mut Point),
+) {
+    match group.places {
+        GroupPlaces::Cell => {
+            let clip = group.clip.iter_mut().flat_map(|clip| &mut clip.commands);
+            clip.flat_map(PathCommand::points_mut).for_each(place);
+        }
+        GroupPlaces::Points => {
+            group.points_mut().for_each(place);
+            place_pictures(&mut group.items, offsets, page);
+        }
+        GroupPlaces::Stroked { .. } => place_edges(&mut group.items, offsets, page),
+        GroupPlaces::MiddleLines { .. } => {
+            place_edges(&mut group.items, offsets, page);
+            group.points_mut().for_each(place);
+        }
+        GroupPlaces::Own | GroupPlaces::Page | GroupPlaces::Dashes { .. } => {}
     }
 }
 
