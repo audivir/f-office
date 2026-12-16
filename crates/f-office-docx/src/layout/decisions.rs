@@ -5,7 +5,7 @@
 use f_office_drawingml::color::on_white;
 use f_office_drawingml::shape::CompoundLine;
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_paint::{Group, GroupPlaces, Item, Opacity, Rgb};
+use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
@@ -41,6 +41,7 @@ use super::line::height::WholeDots;
 use super::output::BodyArea;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
+use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
@@ -1129,6 +1130,35 @@ pub(in crate::layout) fn check_box_top(
         CheckBoxTop::PixelDescent => pixel_depth.map_or(hung, |depth| {
             device.snap(baseline) + device.dots(depth) - cell
         }),
+    }
+}
+
+/// The ends of the strokes of the cross in the square of a checked check box, whose strokes'
+/// middles have their top left corner at `corner` and the side `side`: none on a target of
+/// `CheckBoxCross::Omitted`; on a target of `CheckBoxCross::Diagonals`, the square's two
+/// diagonals, the first from the top left down to the bottom right and the second from the top
+/// right down to the bottom left, each from one device dot past its first corner, across and
+/// down, to one device dot past its last.
+pub(in crate::layout) fn check_box_cross(
+    quirks: &Quirks,
+    device: &Device,
+    (corner, side): (Point, Length),
+) -> Option<[(Point, Point); 2]> {
+    match quirks.check_box_cross {
+        CheckBoxCross::Omitted => None,
+        // quirk: CheckBoxCross::Diagonals (src/quirks.rs)
+        CheckBoxCross::Diagonals => {
+            let dot = device.dots(1);
+            let (near, far) = (-dot, side + dot);
+            let at = |across: Length, down: Length| Point {
+                x: corner.x + across,
+                y: corner.y + down,
+            };
+            Some([
+                (at(near, near), at(far, far)),
+                (at(far, near), at(near, far)),
+            ])
+        }
     }
 }
 

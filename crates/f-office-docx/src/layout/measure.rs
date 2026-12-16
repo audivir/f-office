@@ -4203,7 +4203,11 @@ impl Layout<'_> {
                 .faces()
                 .get(face)
                 .map_or(Length::ZERO, crate::text::Face::line_height);
-            pieces.push(Piece::CheckBox { face, width });
+            pieces.push(Piece::CheckBox {
+                face,
+                width,
+                checked: check_box.checked,
+            });
         }
     }
 

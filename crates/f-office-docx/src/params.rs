@@ -4245,6 +4245,13 @@ pub const CHANGE_BAR_INSET: Length = points(36);
 /// - status: fitted
 pub const CHECK_BOX_STROKE: Length = point_parts(72, PERCENT);
 
+/// The width of each stroke of the cross in the square of a checked check box form field,
+/// before it is rounded to whole device dots: 4 dots at 600 dots per inch.
+///
+/// - unit: pt
+/// - status: measured
+pub const CHECK_BOX_CROSS_STROKE: Length = point_parts(48, PERCENT);
+
 /// The width of the bar that marks a tracked change.
 ///
 /// - unit: device dots

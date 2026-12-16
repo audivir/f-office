@@ -1575,6 +1575,10 @@ value = "ThreeStrokes"
 [quirks.CheckBoxTop]
 value = "Ascent"
 
+# A checked check box's square shows nothing inside it, as F-Office drew it before the rule.
+[quirks.CheckBoxCross]
+value = "Omitted"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"

@@ -85,6 +85,8 @@ pub enum Piece {
         face: FaceIndex,
         /// Its advance: the single line height of the face.
         width: Length,
+        /// Whether the box is checked, which shows a cross in it on a target that draws one.
+        checked: bool,
     },
     /// Horizontal padding (`border_width + space`) emitted at the start or end of a contiguous
     /// inline character border span on a line.

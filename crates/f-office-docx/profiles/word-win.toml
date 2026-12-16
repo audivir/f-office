@@ -1890,6 +1890,11 @@ value = "ThreeStrokesAndDot"
 [quirks.CheckBoxTop]
 value = "PixelDescent"
 
+# A checked check box shows a cross: the two diagonals of its square, from one device dot past
+# each corner of the strokes' middles.
+[quirks.CheckBoxCross]
+value = "Diagonals"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

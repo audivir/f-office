@@ -1,7 +1,9 @@
 //! The lines that a line draws of its own: a note separator's rule, a horizontal rule, the bars
 //! of fractions and radicals, a check box, and a tab's fill, underline and line through.
 
-use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rect, Rgb};
+use f_office_paint::{
+    FillRule, Group, GroupPlaces, Item, Opacity, PathCommand, PathItem, Point, Rect, Rgb,
+};
 use f_office_units::{Length, div_round_i128, saturated};
 
 use crate::body::{HorizontalRule, InlineDrawing};
@@ -67,7 +69,7 @@ impl Layout<'_> {
                 thickness,
                 rising,
             } => self.diagonal(face, (x, width), (bottom, top, thickness, rising), baseline),
-            Piece::CheckBox { face, .. } => self.check_box(face, x, baseline),
+            Piece::CheckBox { face, checked, .. } => self.check_box(face, x, baseline, checked),
             _ => {}
         }
     }
@@ -146,35 +148,14 @@ impl Layout<'_> {
             (own - top, own - bottom)
         };
         let (x0, x1) = (x, x + width);
-        let dx = i128::from((x1 - x0).units());
-        let dy = i128::from((y1 - y0).units());
-        let len = i128::try_from((dx * dx + dy * dy).unsigned_abs().isqrt()).unwrap_or(0);
-        if len <= 0 {
-            return;
+        let ends = (Point { x: x0, y: y0 }, Point { x: x1, y: y1 });
+        if let Some(commands) = stroke_outline(ends, thick) {
+            self.items.push(Item::Path(PathItem {
+                commands,
+                color: face.color,
+                fill_rule: FillRule::NonZero,
+            }));
         }
-        let half = i128::from(thick.div_toward_zero(2).units());
-        let scale = |v: i128| {
-            let num = v * half;
-            let rounded = if num >= 0 {
-                (num + len / 2) / len
-            } else {
-                (num - len / 2) / len
-            };
-            Length::from_units(i64::try_from(rounded).unwrap_or(0))
-        };
-        let (nx, ny) = (scale(-dy), scale(dx));
-        let pt = |px, py| Point { x: px, y: py };
-        self.items.push(Item::Path(PathItem {
-            commands: vec![
-                PathCommand::MoveTo(pt(x0 + nx, y0 + ny)),
-                PathCommand::LineTo(pt(x1 + nx, y1 + ny)),
-                PathCommand::LineTo(pt(x1 - nx, y1 - ny)),
-                PathCommand::LineTo(pt(x0 - nx, y0 - ny)),
-                PathCommand::Close,
-            ],
-            color: face.color,
-            fill_rule: FillRule::NonZero,
-        }));
     }
 
     /// Draws the rule of a note separator from `x` with its width, at the strikeout position
@@ -201,8 +182,8 @@ impl Layout<'_> {
     /// nearest device dot. Its side between the middles of the strokes is the cell less three
     /// strokes, and one dot less on a target with `CheckBoxSide::ThreeStrokesAndDot`, and the
     /// square stands in the middle of the cell, with the middles of its strokes on whole device
-    /// dots.
-    fn check_box(&mut self, index: FaceIndex, x: Length, baseline: Length) {
+    /// dots. A checked box also shows the cross that its target draws in it.
+    fn check_box(&mut self, index: FaceIndex, x: Length, baseline: Length, checked: bool) {
         let Some(face) = self.shaper.faces().get(index).copied() else {
             return;
         };
@@ -244,6 +225,43 @@ impl Layout<'_> {
                 width,
                 height,
                 color: face.color,
+            }));
+        }
+        if checked {
+            self.check_box_cross(Point { x: left, y: top }, side, face.color);
+        }
+    }
+
+    /// Draws the cross of a checked check box, whose square's strokes have their middles' top
+    /// left corner at `corner` and the side `side`, where the target draws one: each of its
+    /// strokes `params::CHECK_BOX_CROSS_STROKE` wide, to the nearest device dot, with butt
+    /// ends, in `color`. The strokes lie in a group whose every point the writer places
+    /// ([`GroupPlaces::Points`]), so that its page offsets move them as they move the square's
+    /// bars.
+    fn check_box_cross(&mut self, corner: Point, side: Length, color: Rgb) {
+        let Some(strokes) =
+            decisions::check_box_cross(&self.context.quirks, &self.device, (corner, side))
+        else {
+            return;
+        };
+        let thick = self.device.snap(params::CHECK_BOX_CROSS_STROKE);
+        let items: Vec<Item> = strokes
+            .into_iter()
+            .filter_map(|ends| stroke_outline(ends, thick))
+            .map(|commands| {
+                Item::Path(PathItem {
+                    commands,
+                    color,
+                    fill_rule: FillRule::NonZero,
+                })
+            })
+            .collect();
+        if !items.is_empty() {
+            self.items.push(Item::Group(Group {
+                items,
+                clip: None,
+                places: GroupPlaces::Points,
+                opacity: Opacity::FULL,
             }));
         }
     }
@@ -864,6 +882,37 @@ fn engraved_edge(
             color,
         })
     })
+}
+
+/// The outline of a straight stroke `thick` wide with butt ends between the two `ends`: the
+/// rectangle whose middle line joins them, its corners to the nearest unit. A stroke without
+/// length has none.
+fn stroke_outline((from, to): (Point, Point), thick: Length) -> Option<Vec<PathCommand>> {
+    let dx = i128::from((to.x - from.x).units());
+    let dy = i128::from((to.y - from.y).units());
+    let len = i128::try_from((dx * dx + dy * dy).unsigned_abs().isqrt()).unwrap_or(0);
+    if len <= 0 {
+        return None;
+    }
+    let half = i128::from(thick.div_toward_zero(2).units());
+    let scale = |v: i128| {
+        let num = v * half;
+        let rounded = if num >= 0 {
+            (num + len / 2) / len
+        } else {
+            (num - len / 2) / len
+        };
+        Length::from_units(i64::try_from(rounded).unwrap_or(0))
+    };
+    let (nx, ny) = (scale(-dy), scale(dx));
+    let pt = |x, y| Point { x, y };
+    Some(vec![
+        PathCommand::MoveTo(pt(from.x + nx, from.y + ny)),
+        PathCommand::LineTo(pt(to.x + nx, to.y + ny)),
+        PathCommand::LineTo(pt(to.x - nx, to.y - ny)),
+        PathCommand::LineTo(pt(from.x - nx, from.y - ny)),
+        PathCommand::Close,
+    ])
 }
 
 #[cfg(test)]

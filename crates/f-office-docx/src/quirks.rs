@@ -8155,6 +8155,28 @@ pub enum CheckBoxTop {
 }
 quirk!(CheckBoxTop: Ascent, PixelDescent);
 
+/// What the square of a checked check box form field (`w:checked`, else `w:default`) shows
+/// inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckBoxCross {
+    /// Nothing: the square of a checked box looks as that of an empty one. This keeps
+    /// F-Office's drawing before the rule, rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Omitted,
+    /// A cross: the two diagonals of the square, each a stroke of
+    /// `params::CHECK_BOX_CROSS_STROKE` with butt ends, rounded to the nearest device dot, from
+    /// one device dot past a corner of the square's stroke middles, across and down, to one
+    /// device dot past the opposite corner, in the square's color.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Diagonals,
+}
+quirk!(CheckBoxCross: Omitted, Diagonals);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9926,6 +9948,8 @@ pub struct Quirks {
     pub(crate) check_box_side: CheckBoxSide,
     /// See [`CheckBoxTop`].
     pub(crate) check_box_top: CheckBoxTop,
+    /// See [`CheckBoxCross`].
+    pub(crate) check_box_cross: CheckBoxCross,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -10461,6 +10485,7 @@ pub const NAMES: &[&str] = &[
     CellEndListSpace::NAME,
     CheckBoxSide::NAME,
     CheckBoxTop::NAME,
+    CheckBoxCross::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -10902,6 +10927,7 @@ impl Quirks {
             cell_end_list_space: one(variant)?,
             check_box_side: one(variant)?,
             check_box_top: one(variant)?,
+            check_box_cross: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -11311,6 +11337,7 @@ impl Quirks {
             chosen(self.cell_end_list_space),
             chosen(self.check_box_side),
             chosen(self.check_box_top),
+            chosen(self.check_box_cross),
             chosen(self.right_to_left_check_box_place),
             chosen(self.list_level_reading),
             chosen(self.repeated_note_id),

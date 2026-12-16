@@ -2,10 +2,11 @@
 
 use super::{
     ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_top, end_space_fit, grid_single_parts, inline_picture_cut,
-    kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf, play_wmf, property_date,
-    screen_form_share, share_size, shrinks_marks_of_every_line, single_underline, slice_stroke,
-    top_band_rows, translucent_paint, vinculum_rounding, vml_metafile_shift,
+    chart_units, check_box_cross, check_box_top, end_space_fit, grid_single_parts,
+    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf,
+    play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
+    vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -17,14 +18,14 @@ use crate::lines::{EndSpaceFit, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxTop,
-    EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
+    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
+    CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
     LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
     RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
 };
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_paint::{Group, GroupPlaces, Item, Opacity, Rgb};
+use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::Length;
 
 /// A red outline of one point's width with the join `join`, dashed or not.
@@ -226,6 +227,30 @@ fn places_an_east_asian_underline_from_the_pixel_depth_where_the_target_does() {
         single_underline(&pixels, &device, (size, true), from_post, |_| None),
         from_post()
     );
+}
+
+#[test]
+fn crosses_a_checked_check_box_from_one_dot_past_its_corners_where_the_target_does() {
+    let base = Profile::base();
+    let diagonals = base.with_variant(CheckBoxCross::Diagonals).quirks();
+    let omitted = base.with_variant(CheckBoxCross::Omitted).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // The strokes' middles of a square of 86 dots with its top left corner at dots 100 and 200.
+    let corner = Point {
+        x: dot * 100,
+        y: dot * 200,
+    };
+    let side = dot * 86;
+    let at = |x: i64, y: i64| Point {
+        x: dot * x,
+        y: dot * y,
+    };
+    assert_eq!(
+        check_box_cross(&diagonals, &device, (corner, side)),
+        Some([(at(99, 199), at(187, 287)), (at(187, 199), at(99, 287))])
+    );
+    assert_eq!(check_box_cross(&omitted, &device, (corner, side)), None);
 }
 
 #[test]
