@@ -1,6 +1,7 @@
 //! Where each place of the text of a version lies after a transaction (**Position map**): the
-//! steps of the transaction in order, each a replacement of text in a paragraph or a move of
-//! the text of a paragraph from a byte on into another paragraph.
+//! steps of the transaction in order, each a replacement of text in a paragraph, a move of the
+//! text of a paragraph from a byte on into another paragraph, or a change of the text of a
+//! group of paragraphs read as one text.
 
 use f_office_xml::NodeKey;
 
@@ -34,6 +35,14 @@ enum Step {
         to: NodeKey,
         at: usize,
         keeps_before: bool,
+    },
+    /// The text of the paragraphs `old`, each with the bytes of its text, read one after the
+    /// other, gave way to the text of the paragraphs `new` read so; the first `kept.0` bytes
+    /// and the last `kept.1` bytes of that text stayed.
+    Group {
+        old: Vec<(NodeKey, usize)>,
+        new: Vec<(NodeKey, usize)>,
+        kept: (usize, usize),
     },
 }
 
@@ -90,6 +99,18 @@ impl PositionMap {
         });
     }
 
+    /// Records that the text of the paragraphs `old`, each with the bytes of its text, read one
+    /// after the other, gave way to the text of the paragraphs `new` read so, of which the
+    /// first `kept.0` bytes and the last `kept.1` bytes stayed. A paragraph may be in both.
+    pub(super) fn regrouped(
+        &mut self,
+        old: Vec<(NodeKey, usize)>,
+        new: Vec<(NodeKey, usize)>,
+        kept: (usize, usize),
+    ) {
+        self.steps.push(Step::Group { old, new, kept });
+    }
+
     /// Adds the steps of `later`, a transaction after this one.
     pub(super) fn then(&mut self, later: &Self) {
         self.steps.extend(later.steps.iter().cloned());
@@ -130,6 +151,11 @@ impl Step {
                     ..position
                 }
             }
+            Self::Group {
+                ref old,
+                ref new,
+                kept,
+            } => grouped_place(position, (old, new), kept),
             Self::Text { .. } | Self::Move { .. } => position,
         }
     }
@@ -160,8 +186,69 @@ impl Step {
                 at: from,
                 keeps_before: !keeps_before,
             },
+            Self::Group {
+                ref old,
+                ref new,
+                kept,
+            } => Self::Group {
+                old: new.clone(),
+                new: old.clone(),
+                kept,
+            },
         }
     }
+}
+
+/// Where the place `position` lies once the text of the paragraphs `old`, read as one text,
+/// gave way to the text of the paragraphs `new` with its first and last bytes `kept`: a place
+/// in no paragraph of `old` stays, and another goes to the same place of that text, in the
+/// paragraph of `new` that holds it on the side of its affinity.
+fn grouped_place(
+    position: EditPosition,
+    (old, new): (&[(NodeKey, usize)], &[(NodeKey, usize)]),
+    (prefix, suffix): (usize, usize),
+) -> EditPosition {
+    let Some(start) = group_start(old, position.paragraph) else {
+        return position;
+    };
+    let length: usize = old.iter().map(|(_, length)| length).sum();
+    let new_length: usize = new.iter().map(|(_, length)| length).sum();
+    let read = EditPosition {
+        offset: start + position.offset,
+        ..position
+    };
+    let changed = prefix..length.saturating_sub(suffix).max(prefix);
+    let inserted = new_length.saturating_sub(prefix + suffix);
+    let offset = replaced_offset(read, changed, inserted);
+    group_place(new, offset, position.affinity).unwrap_or(position)
+}
+
+/// Where the text of the paragraph `paragraph` starts in the text of the paragraphs `group`
+/// read one after the other; `None` when the group lacks it.
+fn group_start(group: &[(NodeKey, usize)], paragraph: NodeKey) -> Option<usize> {
+    let index = group.iter().position(|(key, _)| *key == paragraph)?;
+    Some(group.iter().take(index).map(|(_, length)| length).sum())
+}
+
+/// The place at the byte `offset` of the text of the paragraphs `group` read one after the
+/// other: in the first paragraph that holds it for the affinity before, else in the last.
+fn group_place(
+    group: &[(NodeKey, usize)],
+    offset: usize,
+    affinity: Affinity,
+) -> Option<EditPosition> {
+    let mut start = 0;
+    let mut found = None;
+    for (paragraph, length) in group {
+        if start <= offset && offset <= start + length {
+            found = Some(EditPosition::new(*paragraph, offset - start, affinity));
+            if affinity == Affinity::Before {
+                break;
+            }
+        }
+        start += length;
+    }
+    found
 }
 
 /// The byte where the place `position` lies once the bytes `range` gave way to `inserted`

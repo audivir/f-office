@@ -1,6 +1,6 @@
-//! Accepting and rejecting tracked changes on one revision, by its ID, or on every revision of
-//! an editable XML part: each smallest element that holds a matching revision written again,
-//! with every other byte as the part holds it.
+//! Accepting and rejecting tracked changes on one revision, by its ID, on a set of revision
+//! elements or on every revision of an editable XML part: each smallest element that holds a
+//! matching revision written again, with every other byte as the part holds it.
 
 use std::collections::BTreeSet;
 
@@ -14,7 +14,7 @@ use crate::transaction::markup::w_child;
 
 /// Range-marker elements associated with moves or custom XML revisions, removed when accepting
 /// or rejecting all revisions.
-const RANGE_MARKERS: [&str; 8] = [
+pub(crate) const RANGE_MARKERS: [&str; 8] = [
     "moveFromRangeStart",
     "moveFromRangeEnd",
     "moveToRangeStart",
@@ -82,11 +82,22 @@ pub(crate) enum ReviewFault {
     NoRevision(String),
 }
 
-/// What one review takes: the revision it acts on (all when none), whether it accepts or
-/// rejects, and the comments whose references it drops.
+/// The tracked changes that a review acts on.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Targets<'a> {
+    /// Every tracked change of the part.
+    All,
+    /// The tracked changes whose `w:id` is the ID.
+    Id(&'a str),
+    /// The revision elements that the set holds.
+    Nodes(&'a BTreeSet<NodeKey>),
+}
+
+/// What one review takes: the revisions it acts on, whether it accepts or rejects, and the
+/// comments whose references it drops.
 #[derive(Clone, Copy)]
 struct ReviewCtx<'a> {
-    target_id: Option<&'a str>,
+    targets: Targets<'a>,
     accept: bool,
     dropped_comments: &'a BTreeSet<String>,
 }
@@ -100,20 +111,33 @@ pub(crate) fn review(
     accept: bool,
 ) -> Result<Vec<Rewrite>, ReviewFault> {
     let root = part.root_element().map_err(ReviewFault::NoRoot)?;
-    if let Some(id) = target_id
-        && !has_revision_id(part, root, id)
-    {
+    let Some(id) = target_id else {
+        return Ok(review_of(part, edit, Targets::All, accept, root));
+    };
+    if !has_revision_id(part, root, id) {
         return Err(ReviewFault::NoRevision(id.to_owned()));
     }
-    let dropped_comments = collect_dropped_comment_ids(part, root, target_id, accept);
+    Ok(review_of(part, edit, Targets::Id(id), accept, root))
+}
+
+/// The rewrites of the operation `edit` that accept (`accept`) or reject the tracked changes
+/// `targets` of `part` below the element `root`.
+pub(crate) fn review_of(
+    part: &XmlPart,
+    edit: usize,
+    targets: Targets<'_>,
+    accept: bool,
+    root: NodeKey,
+) -> Vec<Rewrite> {
+    let dropped_comments = collect_dropped_comment_ids(part, root, targets, accept);
     let ctx = ReviewCtx {
-        target_id,
+        targets,
         accept,
         dropped_comments: &dropped_comments,
     };
     let mut rewrites = Vec::new();
     collect_rewrites(part, edit, root, ctx, &mut rewrites);
-    Ok(rewrites)
+    rewrites
 }
 
 /// Collects comment IDs whose `<w:commentReference>` lies strictly inside revisions/rows/tables
@@ -122,7 +146,7 @@ pub(crate) fn review(
 fn collect_dropped_comment_ids(
     part: &XmlPart,
     root: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
 ) -> BTreeSet<String> {
     let mut removed = BTreeSet::new();
@@ -130,7 +154,7 @@ fn collect_dropped_comment_ids(
     walk_comment_refs(
         part,
         root,
-        target_id,
+        targets,
         accept,
         false,
         &mut removed,
@@ -142,13 +166,13 @@ fn collect_dropped_comment_ids(
 fn walk_comment_refs(
     part: &XmlPart,
     node: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
     in_removed: bool,
     removed: &mut BTreeSet<String>,
     surviving: &mut BTreeSet<String>,
 ) {
-    let drops_here = in_removed || node_drops_content(part, node, target_id, accept);
+    let drops_here = in_removed || node_drops_content(part, node, targets, accept);
     if part.is(node, W, "commentReference")
         && let Some(id) = part.attribute(node, Some(W), "id")
     {
@@ -160,7 +184,7 @@ fn walk_comment_refs(
     }
     for child in part.element_children(node) {
         walk_comment_refs(
-            part, child, target_id, accept, drops_here, removed, surviving,
+            part, child, targets, accept, drops_here, removed, surviving,
         );
     }
 }
@@ -176,16 +200,16 @@ fn local_name(part: &XmlPart, node: NodeKey) -> &str {
 fn node_drops_content(
     part: &XmlPart,
     node: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
 ) -> bool {
-    if part.is(node, W, "tr") && row_is_removed(part, node, target_id, accept) {
+    if part.is(node, W, "tr") && row_is_removed(part, node, targets, accept) {
         return true;
     }
-    if part.is(node, W, "tbl") && table_is_removed(part, node, target_id, accept) {
+    if part.is(node, W, "tbl") && table_is_removed(part, node, targets, accept) {
         return true;
     }
-    if is_revision_element(part, node) && matches_target(part, node, target_id) {
+    if is_revision_element(part, node) && matches_target(part, node, targets) {
         let local = local_name(part, node);
         let is_ins = crate::revisions::is_insertion_element(local);
         let is_del = is_deletion_element(local);
@@ -217,19 +241,20 @@ fn is_revision_element(part: &XmlPart, node: NodeKey) -> bool {
     REVISION_LOCALS.iter().any(|local| part.is(node, W, local))
 }
 
-fn matches_target(part: &XmlPart, node: NodeKey, target_id: Option<&str>) -> bool {
-    match target_id {
-        None => true,
-        Some(id) => part.attribute(node, Some(W), "id") == Some(id),
+fn matches_target(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
+    match targets {
+        Targets::All => true,
+        Targets::Id(id) => part.attribute(node, Some(W), "id") == Some(id),
+        Targets::Nodes(nodes) => nodes.contains(&node),
     }
 }
 
-/// Whether the subtree rooted at `node` contains any revision matching `ctx.target_id` or an
+/// Whether the subtree rooted at `node` contains any revision matching `ctx.targets` or an
 /// orphaned comment anchor whose reference is dropped.
 fn subtree_matches(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> bool {
     let mut stack = vec![node];
     while let Some(cur) = stack.pop() {
-        if (is_revision_element(part, cur) && matches_target(part, cur, ctx.target_id))
+        if (is_revision_element(part, cur) && matches_target(part, cur, ctx.targets))
             || is_dropped_comment_anchor(part, cur, ctx)
         {
             return true;
@@ -287,7 +312,7 @@ fn collect_rewrites(
         return;
     }
     if is_block_container(part, node)
-        && has_merging_paragraph_mark(part, node, ctx.target_id, ctx.accept)
+        && has_merging_paragraph_mark(part, node, ctx.targets, ctx.accept)
     {
         out.push(Rewrite::node(
             edit,
@@ -296,8 +321,8 @@ fn collect_rewrites(
         ));
         return;
     }
-    if (part.is(node, W, "tr") && row_is_removed(part, node, ctx.target_id, ctx.accept))
-        || (part.is(node, W, "tbl") && table_is_removed(part, node, ctx.target_id, ctx.accept))
+    if (part.is(node, W, "tr") && row_is_removed(part, node, ctx.targets, ctx.accept))
+        || (part.is(node, W, "tbl") && table_is_removed(part, node, ctx.targets, ctx.accept))
     {
         out.push(Rewrite::node(edit, node, String::new()));
         return;
@@ -312,10 +337,10 @@ fn collect_rewrites(
 }
 
 fn try_rewrite_node(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> Option<String> {
-    if is_pr_with_matching_change(part, node, ctx.target_id) {
+    if is_pr_with_matching_change(part, node, ctx.targets) {
         return Some(rewrite_element(part, node, ctx));
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.target_id) {
+    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
         return Some(rewrite_revision(part, node, ctx));
     }
     if (part.is(node, W, "ins") || part.is(node, W, "moveTo")) && subtree_matches(part, node, ctx) {
@@ -325,20 +350,20 @@ fn try_rewrite_node(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> Option
 }
 
 /// Whether `container` directly contains a paragraph whose mark deletion (on accept) or mark
-/// insertion (on reject) matches `target_id`.
+/// insertion (on reject) matches `targets`.
 fn has_merging_paragraph_mark(
     part: &XmlPart,
     container: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
 ) -> bool {
     part.element_children(container)
-        .any(|child| part.is(child, W, "p") && para_mark_dissolves(part, child, target_id, accept))
+        .any(|child| part.is(child, W, "p") && para_mark_dissolves(part, child, targets, accept))
 }
 
 /// The local names of the marks that remove what they mark: deletions on accept, insertions
 /// on reject.
-const fn removing_marks(accept: bool) -> [&'static str; 2] {
+pub(crate) const fn removing_marks(accept: bool) -> [&'static str; 2] {
     if accept {
         ["del", "moveFrom"]
     } else {
@@ -347,40 +372,40 @@ const fn removing_marks(accept: bool) -> [&'static str; 2] {
 }
 
 /// Whether the element `holder` has a child that removes what it marks under the review and
-/// matches `target_id`.
+/// matches `targets`.
 fn has_removing_mark(
     part: &XmlPart,
     holder: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
 ) -> bool {
     let locals = removing_marks(accept);
     part.element_children(holder).any(|mark| {
-        locals.iter().any(|local| part.is(mark, W, local)) && matches_target(part, mark, target_id)
+        locals.iter().any(|local| part.is(mark, W, local)) && matches_target(part, mark, targets)
     })
 }
 
 fn para_mark_dissolves(
     part: &XmlPart,
     paragraph: NodeKey,
-    target_id: Option<&str>,
+    targets: Targets<'_>,
     accept: bool,
 ) -> bool {
     w_child(part, paragraph, "pPr")
         .and_then(|ppr| w_child(part, ppr, "rPr"))
-        .is_some_and(|rpr| has_removing_mark(part, rpr, target_id, accept))
+        .is_some_and(|rpr| has_removing_mark(part, rpr, targets, accept))
 }
 
-fn row_is_removed(part: &XmlPart, row: NodeKey, target_id: Option<&str>, accept: bool) -> bool {
-    w_child(part, row, "trPr").is_some_and(|trpr| has_removing_mark(part, trpr, target_id, accept))
+fn row_is_removed(part: &XmlPart, row: NodeKey, targets: Targets<'_>, accept: bool) -> bool {
+    w_child(part, row, "trPr").is_some_and(|trpr| has_removing_mark(part, trpr, targets, accept))
 }
 
-fn table_is_removed(part: &XmlPart, tbl: NodeKey, target_id: Option<&str>, accept: bool) -> bool {
+fn table_is_removed(part: &XmlPart, tbl: NodeKey, targets: Targets<'_>, accept: bool) -> bool {
     let mut has_row = false;
     for child in part.element_children(tbl) {
         if part.is(child, W, "tr") {
             has_row = true;
-            if !row_is_removed(part, child, target_id, accept) {
+            if !row_is_removed(part, child, targets, accept) {
                 return false;
             }
         }
@@ -388,11 +413,11 @@ fn table_is_removed(part: &XmlPart, tbl: NodeKey, target_id: Option<&str>, accep
     has_row
 }
 
-fn is_pr_with_matching_change(part: &XmlPart, node: NodeKey, target_id: Option<&str>) -> bool {
+fn is_pr_with_matching_change(part: &XmlPart, node: NodeKey, targets: Targets<'_>) -> bool {
     PR_CHANGES.iter().any(|&(change_local, parent_local)| {
         part.is(node, W, parent_local)
             && w_child(part, node, change_local)
-                .is_some_and(|change| matches_target(part, change, target_id))
+                .is_some_and(|change| matches_target(part, change, targets))
     })
 }
 
@@ -428,10 +453,10 @@ fn build_block_entries(part: &XmlPart, container: NodeKey, ctx: ReviewCtx<'_>) -
     for child in part.element_children(container) {
         let is_p = part.is(child, W, "p");
         let is_tbl = !is_p && part.is(child, W, "tbl");
-        if is_tbl && table_is_removed(part, child, ctx.target_id, ctx.accept) {
+        if is_tbl && table_is_removed(part, child, ctx.targets, ctx.accept) {
             continue;
         }
-        let dissolves = is_p && para_mark_dissolves(part, child, ctx.target_id, ctx.accept);
+        let dissolves = is_p && para_mark_dissolves(part, child, ctx.targets, ctx.accept);
         let xml = rewrite_element(part, child, ctx);
         let inner_without_ppr = if dissolves {
             rewrite_paragraph_content_only(part, child, ctx)
@@ -634,19 +659,19 @@ fn rewrite_element(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> String 
         return String::new();
     }
     if is_block_container(part, node)
-        && has_merging_paragraph_mark(part, node, ctx.target_id, ctx.accept)
+        && has_merging_paragraph_mark(part, node, ctx.targets, ctx.accept)
     {
         return rewrite_block_container(part, node, ctx);
     }
-    if (part.is(node, W, "tr") && row_is_removed(part, node, ctx.target_id, ctx.accept))
-        || (part.is(node, W, "tbl") && table_is_removed(part, node, ctx.target_id, ctx.accept))
+    if (part.is(node, W, "tr") && row_is_removed(part, node, ctx.targets, ctx.accept))
+        || (part.is(node, W, "tbl") && table_is_removed(part, node, ctx.targets, ctx.accept))
     {
         return String::new();
     }
-    if is_pr_with_matching_change(part, node, ctx.target_id) {
+    if is_pr_with_matching_change(part, node, ctx.targets) {
         return rewrite_pr_element(part, node, ctx);
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.target_id) {
+    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
         return rewrite_revision(part, node, ctx);
     }
     // Recurse into children while preserving exact surrounding tags.
@@ -663,7 +688,7 @@ fn rewrite_element(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> String 
     format!("{open_tag}{inner}{close_tag}")
 }
 
-/// Rewrites a `<w:*Pr>` element whose `<w:*PrChange>` child matches `ctx.target_id`.
+/// Rewrites a `<w:*Pr>` element whose `<w:*PrChange>` child matches `ctx.targets`.
 fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> String {
     let local = part.name(pr_node).map_or("pPr", |name| name.local);
     let change_local = PR_CHANGES
@@ -675,7 +700,7 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
     if ctx.accept {
         let mut inner = String::new();
         for child in part.element_children(pr_node) {
-            if part.is(child, W, change_local) && matches_target(part, child, ctx.target_id) {
+            if part.is(child, W, change_local) && matches_target(part, child, ctx.targets) {
                 continue;
             }
             inner.push_str(&rewrite_element(part, child, ctx));
@@ -685,7 +710,7 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
 
     // Reject: restore the saved `<w:*Pr>` snapshot from inside `<w:*PrChange>`.
     let Some(change_node) = w_child(part, pr_node, change_local)
-        .filter(|&change| matches_target(part, change, ctx.target_id))
+        .filter(|&change| matches_target(part, change, ctx.targets))
     else {
         return markup(part, pr_node);
     };
@@ -744,7 +769,7 @@ fn unwrap_deleted_child(part: &XmlPart, node: NodeKey, ctx: ReviewCtx<'_>) -> St
             return rename_element_tags(&bytes, &(0..bytes.len()), from, to);
         }
     }
-    if is_revision_element(part, node) && matches_target(part, node, ctx.target_id) {
+    if is_revision_element(part, node) && matches_target(part, node, ctx.targets) {
         return rewrite_revision(
             part,
             node,

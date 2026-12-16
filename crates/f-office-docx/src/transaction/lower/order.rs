@@ -198,7 +198,7 @@ pub(super) const ROW_PROPERTIES: &[&str] = &[
 ];
 
 /// The elements that hold a story, at which the walk of a range's paragraphs stops.
-const STORY_ROOTS: [&str; 7] = [
+pub(super) const STORY_ROOTS: [&str; 7] = [
     "body",
     "txbxContent",
     "hdr",
@@ -416,7 +416,7 @@ impl Work<'_> {
     }
 
     /// The next paragraph after `paragraph` in the order of its story.
-    fn next_paragraph(&self, paragraph: NodeKey) -> Option<NodeKey> {
+    pub(super) fn next_paragraph(&self, paragraph: NodeKey) -> Option<NodeKey> {
         let mut node = paragraph;
         loop {
             let parent = self.part.parent(node)?;

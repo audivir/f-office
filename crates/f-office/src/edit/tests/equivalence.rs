@@ -1,7 +1,7 @@
 //! Tests that the two frontends of editing write the same XML: an edit list through
 //! [`super::super::apply`] and the edits of the source of the document ([`SourceDocument`]) give
 //! the same main document part, the same relationships of it and the same content types, for a
-//! text edit, a picture, a hyperlink and a tracked text edit.
+//! text edit, a picture, a hyperlink, a tracked text edit and the review of a tracked change.
 
 use std::ops::Range;
 
@@ -9,7 +9,7 @@ use f_office_docx::testing::{self, WordParts as _};
 use f_office_opc::Limits;
 
 use super::super::{
-    EditLimits, EditOptions, Inline, Operation, Payload, Position, TrackChanges, Verb,
+    At, EditLimits, EditOptions, Inline, Operation, Payload, Position, TrackChanges, Verb,
 };
 use super::{blocks_of, part, png_file, replace_text, target};
 use crate::transaction::{Affinity, Edit, EditPosition, EditRange, HistoryMode, NodeKey};
@@ -31,10 +31,22 @@ const AUTHOR: &str = "Alice";
 /// The content types part of the test document.
 const TYPES: &str = r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/></Types>"#;
 
+/// A paragraph whose text ` world` is an insertion of the revision author.
+const INSERTED: &str = concat!(
+    r#"<w:p><w:r><w:t>Hello</w:t></w:r><w:ins w:id="1" w:author="Alice">"#,
+    r#"<w:r><w:t xml:space="preserve"> world</w:t></w:r></w:ins></w:p>"#
+);
+
 /// The test document: [`PARAGRAPH`] with a content types part and a styles part, and a settings
 /// part that holds `settings` when it is given.
 fn original(settings: Option<&str>) -> Vec<u8> {
-    let builder = testing::docx(PARAGRAPH)
+    document(PARAGRAPH, settings)
+}
+
+/// The test document whose body is `paragraph`, with a content types part and a styles part,
+/// and a settings part that holds `settings` when it is given.
+fn document(paragraph: &str, settings: Option<&str>) -> Vec<u8> {
+    let builder = testing::docx(paragraph)
         .plain_styles()
         .part("[Content_Types].xml", TYPES);
     let builder = match settings {
@@ -186,4 +198,26 @@ fn a_tracked_text_edit_writes_the_same_parts_by_list_and_by_source() {
         }]
     });
     assert_same_parts(&listed, &edited, "<w:delText>world</w:delText>");
+}
+
+#[test]
+fn the_review_of_a_whole_tracked_change_writes_the_same_parts_by_list_and_by_source() {
+    let original = document(INSERTED, None);
+    for (accept, written) in [
+        (true, r#"<w:t xml:space="preserve"> world</w:t></w:r></w:p>"#),
+        (false, "<w:t>Hello</w:t></w:r></w:p>"),
+    ] {
+        let mut operation = Operation::new(if accept { Verb::Accept } else { Verb::Reject });
+        operation.at = Some(At::Revision("1".to_owned()));
+        let listed = by_list(&original, &[operation], &EditOptions::default());
+        let edited = by_source(&original, None, |paragraph| {
+            let range = range(paragraph, 0..11);
+            vec![if accept {
+                Edit::AcceptRevisions { range }
+            } else {
+                Edit::RejectRevisions { range }
+            }]
+        });
+        assert_same_parts(&listed, &edited, written);
+    }
 }

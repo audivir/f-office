@@ -11,6 +11,7 @@ mod lists;
 mod navigation;
 mod package;
 mod query;
+mod review;
 mod rich;
 mod staged;
 mod tables;

@@ -422,6 +422,21 @@ pub enum Edit {
         /// Whether the document tracks its changes.
         on: bool,
     },
+    /// Accepts the tracked changes that `range` meets, as Word's Accept command does on a
+    /// selection: the part of a change that the range holds, the mark of each paragraph whose
+    /// end the range passes, the changes of the properties of its paragraphs, and of the cells,
+    /// rows and tables that hold them. A caret accepts the changes that touch its place. The
+    /// edit is no tracked change, also while the document tracks its changes.
+    AcceptRevisions {
+        /// The text whose tracked changes are accepted.
+        range: EditRange,
+    },
+    /// Rejects the tracked changes that `range` meets, as Word's Reject command does on a
+    /// selection, with the changes that [`Edit::AcceptRevisions`] takes.
+    RejectRevisions {
+        /// The text whose tracked changes are rejected.
+        range: EditRange,
+    },
 }
 
 /// A version of a document's source (**Source version**): each transaction makes a new one,

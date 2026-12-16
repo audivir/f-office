@@ -12,6 +12,7 @@ pub(super) mod lists;
 pub(crate) mod numbers;
 pub(crate) mod order;
 pub(crate) mod review;
+mod reviewing;
 pub(crate) mod revisions;
 pub(crate) mod rewrite;
 pub(super) mod rich;
@@ -66,11 +67,17 @@ pub(super) struct Done {
     pub(super) tracking: bool,
 }
 
-/// Whether the edit `edit` changes the content of the document, which a document that tracks
-/// its changes records as a tracked change: every edit but the definition of a style and the
-/// switch of tracked changes.
-const fn changes_content(edit: &Edit) -> bool {
-    !matches!(edit, Edit::AddStyle { .. } | Edit::SetTrackRevisions { .. })
+/// Whether the edit `edit` is one that a document that tracks its changes records as a tracked
+/// change: every edit but the definition of a style, the switch of tracked changes and the
+/// review of tracked changes.
+const fn is_tracked(edit: &Edit) -> bool {
+    !matches!(
+        edit,
+        Edit::AddStyle { .. }
+            | Edit::SetTrackRevisions { .. }
+            | Edit::AcceptRevisions { .. }
+            | Edit::RejectRevisions { .. }
+    )
 }
 
 /// Whether the edit `edit` has a tracked form, which it takes while the document tracks its
@@ -384,7 +391,7 @@ impl<'d> Work<'d> {
     /// not: an edit of the content of a version that tracks its changes needs a revision
     /// author, and a tracked form.
     fn check_tracking(&self, edit: &Edit) -> Result<(), Refusal> {
-        if !self.tracking || !changes_content(edit) {
+        if !self.tracking || !is_tracked(edit) {
             return Ok(());
         }
         self.revision_author()?;
@@ -473,6 +480,14 @@ impl<'d> Work<'d> {
                 self.paste(range, fragment, *text_only).map(Some)
             }
             Edit::SetTrackRevisions { on } => self.set_track_revisions(*on).map(|()| None),
+            Edit::AcceptRevisions { range } => {
+                let range = self.positions.map_range(*range);
+                self.review_range(range, true).map(Some)
+            }
+            Edit::RejectRevisions { range } => {
+                let range = self.positions.map_range(*range);
+                self.review_range(range, false).map(Some)
+            }
         }
     }
 
@@ -1212,13 +1227,11 @@ impl<'d> Work<'d> {
             .filter(|child| self.part.name(*child).is_some())
             .collect();
         for (place, property) in properties.into_iter().enumerate() {
-            self.part.copy_node(property, true, copy, place)?;
+            let copied = self.part.copy_node(property, true, copy, place)?;
+            self.renumber_within(copied)?;
         }
         if self.part.attribute(element, Some(W), "id").is_some() {
-            let number = (self.numbers.take_annotation())
-                .ok_or(Refusal::NoFreeNumber)?
-                .to_string();
-            self.part.set_attribute(copy, Some(W), "id", &number)?;
+            self.renumber(copy)?;
         }
         let moving: Vec<NodeKey> = self.part.children(element).skip(index).collect();
         for child in moving {
@@ -1226,6 +1239,35 @@ impl<'d> Work<'d> {
             self.part.move_node(child, copy, count)?;
         }
         Ok(())
+    }
+
+    /// Gives the element `node` a new annotation number (`w:id`).
+    fn renumber(&mut self, node: NodeKey) -> Result<(), Refusal> {
+        let number = (self.numbers.take_annotation())
+            .ok_or(Refusal::NoFreeNumber)?
+            .to_string();
+        self.part.set_attribute(node, Some(W), "id", &number)?;
+        Ok(())
+    }
+
+    /// Gives each element within `node`, itself among them, that has an annotation number,
+    /// such as the record of a change of properties in a copy of the properties, a new one.
+    fn renumber_within(&mut self, node: NodeKey) -> Result<(), Refusal> {
+        let mut numbered = Vec::new();
+        let mut stack = vec![node];
+        while let Some(at) = stack.pop() {
+            if self.part.attribute(at, Some(W), "id").is_some() {
+                numbered.push(at);
+            }
+            stack.extend(
+                self.part
+                    .children(at)
+                    .filter(|child| self.part.name(*child).is_some()),
+            );
+        }
+        numbered
+            .into_iter()
+            .try_for_each(|element| self.renumber(element))
     }
 
     /// Adds a paragraph after `paragraph` with its attributes, its properties without their
