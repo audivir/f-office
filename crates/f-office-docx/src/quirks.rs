@@ -3151,7 +3151,7 @@ quirk!(MathShiftSize: Exact, WholeDotsUp);
 /// axis and the fraction rule thickness thick, at the fraction's size, each edge on the nearest
 /// dot, or at that size rounded up to whole dots of the layout device, the size in whole pixels
 /// at which the device draws the fraction's font, with the axis and the thickness each in whole
-/// dots.
+/// dots and the axis's delta of the math font's device table at that size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FractionBarEdges {
     /// Each edge, the axis plus or less half the thickness at the fraction's size, lies on the
@@ -3160,11 +3160,12 @@ pub enum FractionBarEdges {
     /// - class: undocumented
     /// - status: derived
     Nearest,
-    /// At the fraction's size rounded up to whole dots, the axis rounds to the nearest dot and the
-    /// thickness to the nearest 1/64 of a dot and then to the nearest dot, as the bar of a
-    /// radical takes its thickness under `MathBarDots::SixtyFourths`; the bottom edge lies the
-    /// larger half of the thickness below the axis, and the top edge the thickness above the
-    /// bottom edge.
+    /// At the fraction's size rounded up to whole dots, the device's size in pixels per em, the
+    /// axis rounds to the nearest dot and takes the delta in pixels of the math font's device
+    /// table of `AxisHeight` at that size, and the thickness rounds to the nearest 1/64 of a dot
+    /// and then to the nearest dot, as the bar of a radical takes its thickness under
+    /// `MathBarDots::SixtyFourths`; the bottom edge lies the larger half of the thickness below
+    /// the axis, and the top edge the thickness above the bottom edge.
     ///
     /// - class: undocumented
     /// - status: unknown

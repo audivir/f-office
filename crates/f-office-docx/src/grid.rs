@@ -321,13 +321,16 @@ impl Device {
     /// fraction's baseline, whose middle lies at the math axis `axis` and which is the rule
     /// thickness `thickness` thick, each in font units over units per em, by the device's
     /// `FractionBarEdges`: at the size, each edge on the nearest dot; or at the size rounded up
-    /// to whole dots, with the axis on the nearest dot, the thickness to the nearest 1/64 of a
-    /// dot and then to the dot, and the larger half of the thickness below the axis.
+    /// to whole dots, the size in pixels per em of the device, with the axis on the nearest dot
+    /// plus the delta of the axis's device table `axis_device` at that size, the thickness to the
+    /// nearest 1/64 of a dot and then to the dot, and the larger half of the thickness below the
+    /// axis. The device table is its first size in pixels per em and the delta in pixels at each
+    /// size from it on.
     #[must_use]
     pub fn fraction_bar_edges(
         self,
         size: Length,
-        axis: (i64, i64),
+        (axis, axis_device): ((i64, i64), (i64, &[i64])),
         thickness: (i64, i64),
     ) -> (Length, Length) {
         match self.quirks.fraction_bar_edges {
@@ -339,9 +342,16 @@ impl Device {
             }
             // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
             crate::quirks::FractionBarEdges::WholeDotsUp => {
-                let up = self.dots(self.count(size, Rounding::Up));
+                let pixels = self.count(size, Rounding::Up);
+                let up = self.dots(pixels);
                 let at = |(units, em): (i64, i64)| (up * units).div_round(em);
-                let axis = self.count(at(axis), Rounding::HalfUp);
+                let (first, deltas) = axis_device;
+                let delta = usize::try_from(pixels - first)
+                    .ok()
+                    .and_then(|index| deltas.get(index))
+                    .copied()
+                    .unwrap_or(0);
+                let axis = self.count(at(axis), Rounding::HalfUp) + delta;
                 let thickness = self.count(
                     self.line_thickness(at(thickness), LineRounding::SixtyFourths),
                     Rounding::HalfUp,
@@ -2556,7 +2566,7 @@ mod tests {
             let size = Length::from_half_points(half_points).unwrap();
             Device::per_inch_with(600, |p| p.with_variant(variant)).fraction_bar_edges(
                 size,
-                (585, 2_048),
+                ((585, 2_048), (71, &[1, 0, 0, 0, 0])),
                 (133, 2_048),
             )
         };
@@ -2573,6 +2583,14 @@ mod tests {
         // At 12 pt, 100 whole dots, the thickness is 6.494 dots: 416/64 of a dot, which takes 7
         // dots, 4 below the axis of 28.56 dots, on 29, and 3 above it.
         assert_eq!(edges(WholeDotsUp, 24), (dots(32), dots(25)));
+        // The device table of these edges adds a pixel to the axis at 71 pixels per em and none
+        // from 72 to 75. At 8.5 pt, 71 whole dots, the axis of 20.28 dots so lies on 21, with 3
+        // of the 5 dots of the bar below it. At 8 pt, 67 whole dots, outside the table, and at
+        // 9 pt, 75 whole dots, the axis lies on its nearest dot.
+        assert_eq!(edges(WholeDotsUp, 17), (dots(23), dots(18)));
+        assert_eq!(edges(Nearest, 17), (dots(23), dots(18)));
+        assert_eq!(edges(WholeDotsUp, 16), (dots(21), dots(17)));
+        assert_eq!(edges(WholeDotsUp, 18), (dots(23), dots(18)));
     }
 
     #[test]

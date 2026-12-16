@@ -4531,6 +4531,24 @@ pub const MATH_ASSEMBLY_REPEATS: usize = 64;
 /// - status: derived
 pub const MATH_AXIS_HEIGHT: (i64, i64) = (585, 2048);
 
+/// The whole pixels that the device table of Cambria Math's `AxisHeight` adds to the axis at
+/// each size in pixels per em: the first size that the table holds, and the delta at each size
+/// from it on, one for each whole pixel per em, up to its last size of 109. At a size outside
+/// the table the axis takes no delta.
+///
+/// - unit: pixels at each size in pixels per em
+/// - status: derived
+pub const MATH_AXIS_HEIGHT_DEVICE: (i64, &[i64]) = (
+    10,
+    &[
+        1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, //
+        0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, //
+        1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, -1, //
+        1, 1, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, //
+        1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0, 1, //
+    ],
+);
+
 /// How far short of its content's need a growing delimiter may fall: a delimiter of `m:d` that
 /// grows around content that is not line high draws the first vertical variant of its glyph
 /// whose height reaches twice the larger of the content's ink above and below the math axis,

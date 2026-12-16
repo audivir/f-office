@@ -1242,7 +1242,8 @@ value = "Exact"
 value = "WholeDotsUp"
 
 # The bar of a stacked fraction lies at the fraction's size rounded up to whole dots of the layout
-# device, with the math axis and the rule thickness each in whole dots.
+# device, with the math axis and the rule thickness each in whole dots and the axis's delta of the
+# math font's device table at that size.
 [quirks.FractionBarEdges]
 value = "WholeDotsUp"
 

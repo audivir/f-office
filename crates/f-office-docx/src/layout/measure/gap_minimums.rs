@@ -19,7 +19,7 @@ use crate::text::{FaceIndex, Shaper};
 pub(in crate::layout) fn bar_edges(device: &Device, size: Length) -> (Length, Length) {
     device.fraction_bar_edges(
         size,
-        params::MATH_AXIS_HEIGHT,
+        (params::MATH_AXIS_HEIGHT, params::MATH_AXIS_HEIGHT_DEVICE),
         params::MATH_FRACTION_RULE_THICKNESS,
     )
 }
