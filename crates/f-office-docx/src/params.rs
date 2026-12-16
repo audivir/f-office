@@ -2341,7 +2341,8 @@ pub const PANOSE_LATIN_PICTORIAL: u8 = 5;
 
 // Text.
 
-/// The size of small capitals: 4/5 of the run's size, to the nearest whole half-point.
+/// The size of small capitals: 4/5 of the run's size, to the nearest whole half-point in a
+/// document's text and exactly in a chart's text.
 ///
 /// - unit: share of the font size
 /// - status: measured

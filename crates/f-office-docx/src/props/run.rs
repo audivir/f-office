@@ -52,6 +52,16 @@ impl FontRef {
     }
 }
 
+/// How a run rounds the size of its small capitals, 4/5 of its own size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SmallCapsSize {
+    /// To the nearest whole half-point, the unit of a run's size in WordprocessingML.
+    #[default]
+    HalfPoint,
+    /// Not at all, as a chart's text draws them.
+    Exact,
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -88,6 +98,9 @@ pub struct RunProps {
     pub caps: Option<bool>,
     /// Show lower-case letters as smaller capitals.
     pub small_caps: Option<bool>,
+    /// How the size of the run's small capitals rounds; without it, as
+    /// [`SmallCapsSize::HalfPoint`].
+    pub(crate) small_caps_size: Option<SmallCapsSize>,
     /// Superscript or subscript.
     pub vertical: Option<VerticalAlign>,
     /// The scripts of an equation that the run of the equation is in, which set its size and
@@ -1447,6 +1460,7 @@ impl RunProps {
             highlight,
             caps,
             small_caps,
+            small_caps_size,
             vertical,
             math_script,
             math,

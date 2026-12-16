@@ -10,7 +10,8 @@ use f_office_units::Length;
 
 use crate::character_class::{CharacterClass, in_code_page_1252};
 use crate::props::{
-    BidiLanguageClass, EastAsianScript, FontRef, Highlight, RunProps, Strike, Underline,
+    BidiLanguageClass, EastAsianScript, FontRef, Highlight, RunProps, SmallCapsSize, Strike,
+    Underline,
 };
 use crate::styles::{
     EastAsianCharset, EntryScript, EntrySet, FontClass, FontEntry, FontTable, SetSource,
@@ -521,6 +522,19 @@ enum OthersFamily {
     /// the script of the run's bidi language, outside a list label whose entry lacks the code page
     /// 1252. The line's fit still counts them with the face of the font's Latin text.
     Letters,
+}
+
+/// The size of the small capitals of a run at `size`: 4/5 of it, rounded as `rounding` says.
+fn small_caps_size(size: Length, rounding: SmallCapsSize) -> Length {
+    let (part, whole) = crate::params::SMALL_CAPS_SCALE;
+    match rounding {
+        SmallCapsSize::HalfPoint => {
+            let step = whole * Length::UNITS_PER_HALF_POINT;
+            let halves = (size.units() * part + step / 2) / step;
+            Length::from_units(halves * Length::UNITS_PER_HALF_POINT)
+        }
+        SmallCapsSize::Exact => Length::from_units((size.units() * part + whole / 2) / whole),
+    }
 }
 
 /// The properties in which the layout looks for the face of the other characters of the complex
@@ -2685,11 +2699,7 @@ impl<'a> Shaper<'a> {
             (full_size(props), props.position.unwrap_or(Length::ZERO))
         };
         let size = if small {
-            // 4/5 of the size, to the nearest whole half-point.
-            let (part, whole) = crate::params::SMALL_CAPS_SCALE;
-            let step = whole * Length::UNITS_PER_HALF_POINT;
-            let halves = (size.units() * part + step / 2) / step;
-            Length::from_units(halves * Length::UNITS_PER_HALF_POINT)
+            small_caps_size(size, props.small_caps_size.unwrap_or_default())
         } else {
             size
         };

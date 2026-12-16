@@ -26,7 +26,7 @@ use crate::params::{
     CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE, CHART_TITLE_KERN,
     CHART_TITLE_TEXT_SCALE, MAX_CHART_POINTS,
 };
-use crate::props::FontRef;
+use crate::props::{FontRef, SmallCapsSize};
 use crate::reader::settings::PlotRules;
 use crate::reader::{PartReader, picture_fill_warning};
 use crate::smartart::Parts;
@@ -1732,6 +1732,9 @@ struct MarkupPointSpec {
     box_look: Option<DataLabelBox>,
 }
 
+/// The capitals of a run's properties: `(caps, small_caps, small_caps_size)`.
+pub(crate) type RunCaps = (Option<bool>, Option<bool>, Option<SmallCapsSize>);
+
 /// The **capitals** of a chart text: how it draws its letters, as `cap` of its run properties
 /// (`a:defRPr` or `a:rPr`) writes it (`ST_TextCapsType`, ECMA-376 Part 1, 20.1.10.64).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1764,12 +1767,14 @@ impl TextCaps {
     }
 
     /// Whether a run in these capitals draws its small letters as capitals and as small
-    /// capitals: `(caps, small_caps)` of its run properties.
-    pub(crate) const fn run_caps(self) -> (Option<bool>, Option<bool>) {
+    /// capitals, and how the size of its small capitals rounds: `(caps, small_caps,
+    /// small_caps_size)` of its run properties. A chart's small capitals take 4/5 of the text's
+    /// size exactly.
+    pub(crate) const fn run_caps(self) -> RunCaps {
         match self {
-            Self::None => (None, None),
-            Self::All => (Some(true), None),
-            Self::Small => (None, Some(true)),
+            Self::None => (None, None, None),
+            Self::All => (Some(true), None, None),
+            Self::Small => (None, Some(true), Some(SmallCapsSize::Exact)),
         }
     }
 }
