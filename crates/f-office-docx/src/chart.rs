@@ -340,6 +340,15 @@ impl Columns {
         true
     }
 
+    /// How category positions align with the plot area's start and end edges
+    /// (`<c:valAx><c:crossBetween>`).
+    pub(crate) const fn category_cross(&self) -> CategoryCross {
+        match self.group {
+            ChartGroup::Areas { mid_cat, .. } => CategoryCross::symmetric(mid_cat),
+            _ => self.axis_forms.category_cross,
+        }
+    }
+
     /// The same chart in the display units of its value axes: the values of each series divided
     /// by the unit of the axis that it stands on (the secondary axis for the line series of a
     /// combination chart that has one), each axis' set scale divided by its unit, and a crossing
@@ -496,6 +505,61 @@ pub enum CategoryOrder {
     Reversed,
 }
 
+/// Where the first and last categories sit relative to the plot area edges
+/// (`<c:valAx><c:crossBetween>`, ECMA-376 Part 1, 21.2.2.38): `false` leaves a half-band margin
+/// (`between`), while `true` places that end's category directly on the plot edge (`midCat`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CategoryCross {
+    /// Whether the first category sits on the starting plot edge (`midCat`).
+    pub start_mid: bool,
+    /// Whether the last category sits on the ending plot edge (`midCat`). Equals `start_mid`
+    /// when there is no secondary value axis.
+    pub end_mid: bool,
+}
+
+impl CategoryCross {
+    /// Symmetric `midCat` (`true`) or `between` (`false`) on both ends.
+    #[must_use]
+    pub(crate) const fn symmetric(mid_cat: bool) -> Self {
+        Self {
+            start_mid: mid_cat,
+            end_mid: mid_cat,
+        }
+    }
+
+    /// Whether either end sits at category midpoints (`midCat`).
+    #[must_use]
+    pub(crate) const fn any_mid(self) -> bool {
+        self.start_mid || self.end_mid
+    }
+
+    /// Whether both ends sit at category midpoints (`midCat`).
+    #[must_use]
+    pub(crate) const fn both_mid(self) -> bool {
+        self.start_mid && self.end_mid
+    }
+
+    /// Whether the category drawn at `plot.left` sits directly on `plot.left`.
+    #[must_use]
+    pub(crate) const fn left_mid(self, reversed: bool) -> bool {
+        if reversed {
+            self.end_mid
+        } else {
+            self.start_mid
+        }
+    }
+
+    /// Whether the category drawn at `plot.right` sits directly on `plot.right`.
+    #[must_use]
+    pub(crate) const fn right_mid(self, reversed: bool) -> bool {
+        if reversed {
+            self.start_mid
+        } else {
+            self.end_mid
+        }
+    }
+}
+
 /// The forms of a drawn chart's axes besides both axes shown with their labels next to them,
 /// each on a target that draws it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -519,6 +583,8 @@ pub struct AxisForms {
     pub category_rotation: CategoryRotation,
     /// Category axis ordering (`Normal` for `minMax`, `Reversed` for `maxMin`).
     pub category_order: CategoryOrder,
+    /// Category alignment at the plot area's start and end edges (`<c:valAx><c:crossBetween>`).
+    pub category_cross: CategoryCross,
 }
 
 /// What a drawn chart's value axis shows of its labels, on a target that draws a value axis
@@ -899,11 +965,6 @@ impl ChartGroup {
             | Self::Pie { .. }
             | Self::Doughnut { .. } => None,
         }
-    }
-
-    /// Whether category points lie at tick edges (`midCat`) rather than band centers (`between`).
-    pub(crate) const fn is_mid_cat(&self) -> bool {
-        matches!(*self, Self::Areas { mid_cat: true, .. })
     }
 
     /// Whether this group draws horizontal bars (`ChartGroup::Bars` or horizontal `Columns3D`)
@@ -7780,7 +7841,11 @@ fn drawn_axes(
         // Pies and doughnuts have no axes and their own drawn cases.
         ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } => return Err(ChartReason::Axes),
     };
-    let forms = axis_forms((&category_axis, &value_axis), group, rules)?;
+    let forms = axis_forms(
+        (&category_axis, &value_axis, secondary_axis.as_ref()),
+        group,
+        rules,
+    )?;
     check_value_scale(&value_axis)?;
     if let Some(sec) = &secondary_axis {
         check_value_scale(sec)?;
@@ -8017,13 +8082,38 @@ fn shown_axis_line(
     }
 }
 
+/// Resolves how a chart's value axis (and optional secondary value axis) sets
+/// `<c:crossBetween>` at the category axis' start and end edges.
+fn category_cross(
+    group: &ChartGroup,
+    value: &Axis,
+    secondary: Option<&Axis>,
+    rules: PlotRules,
+) -> CategoryCross {
+    if !rules.draws_style_look() {
+        return CategoryCross::default();
+    }
+    let default_mid = match group {
+        ChartGroup::Areas { .. } => true,
+        ChartGroup::Lines { .. } | ChartGroup::Columns { .. } | ChartGroup::Combo { .. } => false,
+        ChartGroup::Bars { .. }
+        | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scatter { .. }
+        | ChartGroup::Pie { .. }
+        | ChartGroup::Doughnut { .. } => return CategoryCross::default(),
+    };
+    let start_mid = value.cross_between.unwrap_or(default_mid);
+    let end_mid = secondary.map_or(start_mid, |sec| sec.cross_between.unwrap_or(default_mid));
+    CategoryCross { start_mid, end_mid }
+}
+
 /// The forms of a drawn case's axes `category` and `value` in its group `group` under the plot
 /// rules `rules`, or [`ChartReason::AxisNotShown`] for an axis that is deleted or whose labels
 /// stand elsewhere than next to it, besides deleted or `none`-labeled axes under
 /// [`PlotRules::draws_deleted_axis`] and `low` category labels under
 /// [`PlotRules::draws_low_labels`].
 fn axis_forms(
-    (category, value): (&Axis, &Axis),
+    (category, value, secondary): (&Axis, &Axis, Option<&Axis>),
     group: &ChartGroup,
     rules: PlotRules,
 ) -> Result<AxisForms, ChartReason> {
@@ -8061,6 +8151,7 @@ fn axis_forms(
         } else {
             CategoryOrder::Normal
         },
+        category_cross: category_cross(group, value, secondary, rules),
     };
     let category_shown = forms.category_hidden
         || (!category.deleted && (category.labels == LabelPosition::NextTo || forms.low_labels));

@@ -1828,8 +1828,11 @@ struct Clusters {
     gap: i64,
     /// The file's overlap of two neighbouring bars, a percentage of a bar's thickness.
     overlap: i64,
-    /// The count of categories, each a band.
-    categories: i64,
+    /// The number of category intervals along `span` (`categories` for `between`, `categories - 1`
+    /// for `midCat` when `categories > 1`).
+    slots: i64,
+    /// Whether categories sit at tick edges (`midCat`) so outer bars overhang `plot` and clip.
+    mid_cat: bool,
     /// The run's length.
     span: Length,
     /// The run's parts.
@@ -1845,14 +1848,17 @@ impl Clusters {
     fn of(chart: &Columns, (gap, overlap): (i64, i64), span: Length) -> Option<Self> {
         let series = i64::try_from(chart.bar_series().len()).ok()?;
         let categories = i64::try_from(chart.categories).ok()?;
+        let mid_cat = chart.category_cross().both_mid() && categories > 1;
+        let slots = if mid_cat { categories - 1 } else { categories };
         let overlaps = (series - 1).checked_mul(overlap)?;
         let band = (PERCENT * series).checked_sub(overlaps)?.checked_add(gap)?;
-        let parts = categories.checked_mul(band).filter(|&parts| parts > 0)?;
+        let parts = slots.checked_mul(band).filter(|&parts| parts > 0)?;
         let thickness = span.checked_mul(PERCENT)?.div_toward_zero(parts);
         Some(Self {
             gap,
             overlap,
-            categories,
+            slots,
+            mid_cat,
             span,
             parts,
             thickness,
@@ -1863,10 +1869,13 @@ impl Clusters {
     /// start. `None` when a product with the file's gap, overlap or counts does not fit in a
     /// length.
     fn start(&self, (category, index): (i64, i64)) -> Option<Length> {
-        let band = self
-            .span
-            .checked_mul(category)?
-            .div_toward_zero(self.categories);
+        let band = if self.mid_cat {
+            self.span
+                .checked_mul(category.checked_mul(2)?.checked_sub(1)?)?
+                .div_toward_zero(self.slots.checked_mul(2)?)
+        } else {
+            self.span.checked_mul(category)?.div_toward_zero(self.slots)
+        };
         let gap = self
             .span
             .checked_mul(self.gap)?
@@ -2846,35 +2855,53 @@ impl Layout<'_> {
             (None, _) | (_, BelowLines::One | BelowLines::Absent) => Length::ZERO,
         };
         let room = categories::multi_level_bottom_extra(chart, inner_room, below)?;
-        let reach = layout
-            .as_ref()
-            .and_then(|layout| layout.left_reach(right - frame.left));
-        let left = reach.map_or(left, |reach| {
+        let (left, right) = self.below_horizontal_edges(
+            chart,
+            (left, right, has_right_axis),
+            frame,
+            (layout.as_ref(), below),
+        );
+        Some((left, right, self.below_base_of(chart, below)? + room))
+    }
+
+    /// Adjusts automatic `(plot_left, plot_right)` for category label overhang below the plot:
+    /// 45-degree left reach, `midCat` left/right label half-width overhangs, and skipped-label
+    /// right overhang.
+    fn below_horizontal_edges(
+        &mut self,
+        chart: &Columns,
+        (left, right, has_right_axis): (Length, Length, bool),
+        frame: Edges<Length>,
+        (layout, below): (Option<&categories::CategoryLayout>, LabelLines),
+    ) -> (Length, Length) {
+        let cross = chart.category_cross();
+        let reversed = chart.axis_forms.is_reversed();
+        let cat_count = chart.category_names.as_ref().map_or(0, Vec::len);
+        let reach = layout.and_then(|layout| layout.left_reach(right - frame.left, cross));
+        let mut left = reach.map_or(left, |reach| {
             left.max(frame.left + CHART_TURNED_LABEL_LEFT + reach)
         });
+        if cross.left_mid(reversed) && cat_count > 0 {
+            let left_idx = if reversed { cat_count - 1 } else { 0 };
+            let overhang = self
+                .mid_cat_edge_overhang(chart, layout, below, left_idx, false)
+                .unwrap_or(Length::ZERO);
+            left = left.max(frame.left + CHART_PLOT_RIGHT + overhang);
+        }
         let right_shrink = if has_right_axis {
             Length::ZERO
-        } else if chart.group.is_mid_cat() {
-            self.mid_cat_right_overhang(chart, layout.as_ref(), below)
+        } else if cross.right_mid(reversed) && cat_count > 0 {
+            let right_idx = if reversed { 0 } else { cat_count - 1 };
+            self.mid_cat_edge_overhang(chart, layout, below, right_idx, true)
                 .unwrap_or(Length::ZERO)
         } else {
-            let count = chart
-                .category_names
-                .as_ref()
-                .and_then(|names| i64::try_from(names.len()).ok())
-                .unwrap_or(1)
-                .max(1);
+            let count = i64::try_from(cat_count).unwrap_or(1).max(1);
             let cat_width = (right - left).div_toward_zero(count);
             layout
-                .as_ref()
                 .and_then(|layout| layout.right_overhang(cat_width, below))
                 .unwrap_or(Length::ZERO)
         };
-        Some((
-            left,
-            right - right_shrink,
-            self.below_base_of(chart, below)? + room,
-        ))
+        (left, right - right_shrink)
     }
 
     /// The distance from the plot area's bottom to the frame's bottom with one upright line of
@@ -3252,7 +3279,7 @@ impl Layout<'_> {
                 }));
             }
         }
-        if any_outlined {
+        if any_outlined || clusters.mid_cat {
             drawn.push(Item::Group(Group {
                 clip: Some(self.lines_clip(plot)),
                 items,
@@ -3675,18 +3702,14 @@ impl Layout<'_> {
     ) -> Option<(Length, Length)> {
         match across {
             Across::Bands => {
-                let bands = i64::try_from(chart.categories)
-                    .ok()?
-                    .checked_mul(2)
-                    .filter(|&bands| bands > 0)?;
-                let middle = (plot.right - plot.left)
-                    .checked_mul(point.checked_mul(2)?.checked_add(1)?)?
-                    .div_toward_zero(bands);
-                let exact = if chart.axis_forms.is_reversed() {
-                    plot.right - middle
-                } else {
-                    plot.left + middle
-                };
+                let count = i64::try_from(chart.categories).ok()?;
+                let exact = areas::category_x(
+                    plot,
+                    count,
+                    point,
+                    chart.category_cross(),
+                    chart.axis_forms.is_reversed(),
+                )?;
                 Some((self.device.snap(exact), exact))
             }
             Across::Values(x_axis, x_values) => {
@@ -3823,28 +3846,35 @@ impl Layout<'_> {
         let Ok(count) = i64::try_from(chart.categories) else {
             return Vec::new();
         };
-        let steps = if chart.group.is_mid_cat() {
-            count - 1
-        } else {
-            count
-        };
-        if steps <= 0 {
-            return Vec::new();
-        }
+        let cross = chart.category_cross();
         let reversed = chart.axis_forms.is_reversed();
         let axis_drawn = chart.value_axis.line(&self.shaper.theme().shapes).is_some();
         let run = direction.run(plot);
         let span = direction.value_ends(plot);
-        let start = i64::from(axis_drawn);
-        let positions: Vec<Length> = (start..=steps)
-            .filter_map(|edge| {
-                Some(direction.at_in(
-                    plot,
-                    run.checked_mul(edge)?.div_toward_zero(steps),
-                    reversed,
-                ))
-            })
-            .collect();
+        let positions: Vec<Length> = if cross.start_mid == cross.end_mid {
+            let steps = if cross.both_mid() { count - 1 } else { count };
+            if steps <= 0 {
+                return Vec::new();
+            }
+            let start = i64::from(axis_drawn);
+            (start..=steps)
+                .filter_map(|edge| {
+                    Some(direction.at_in(
+                        plot,
+                        run.checked_mul(edge)?.div_toward_zero(steps),
+                        reversed,
+                    ))
+                })
+                .collect()
+        } else {
+            let start = i64::from(axis_drawn && cross.start_mid);
+            (start..count)
+                .filter_map(|edge| {
+                    let offset = areas::category_offset(run, count, edge, cross)?;
+                    Some(direction.at_in(plot, offset, reversed))
+                })
+                .collect()
+        };
         self.gridline_set(look, direction == BarDirection::Right, span, &positions)
     }
 
@@ -4045,17 +4075,27 @@ impl Layout<'_> {
         if count == 0 {
             return Vec::new();
         }
+        let cross = chart.category_cross();
         let reversed = chart.axis_forms.is_reversed();
         let run = direction.run(plot);
         let ticks = direction.below(crossing, length);
-        (0..=count)
-            .filter_map(|edge| {
-                Some(direction.at_in(
-                    plot,
-                    run.checked_mul(edge)?.div_toward_zero(count),
-                    reversed,
-                ))
-            })
+        let offsets: Vec<Length> = if cross.start_mid == cross.end_mid {
+            let steps = if cross.both_mid() {
+                (count - 1).max(1)
+            } else {
+                count
+            };
+            (0..=steps)
+                .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
+                .collect()
+        } else {
+            (0..count)
+                .filter_map(|edge| areas::category_offset(run, count, edge, cross))
+                .collect()
+        };
+        offsets
+            .into_iter()
+            .map(|offset| direction.at_in(plot, offset, reversed))
             .flat_map(|at| self.run_line(&chart.axis, direction, ticks, at))
             .collect()
     }

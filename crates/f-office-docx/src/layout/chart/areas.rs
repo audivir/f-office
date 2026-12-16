@@ -11,7 +11,7 @@ use super::bars::stacked_line_values;
 use super::labels::{LabelPoint, category_name_at, centered_label_place, resolve_point_label};
 use super::legend::KeyFill;
 use super::{BarDirection, BarPaint, ValueAxis, bar_paint, pattern_item};
-use crate::chart::{BarStacking, Columns, Decimal, SeriesFill, SeriesLabels};
+use crate::chart::{BarStacking, CategoryCross, Columns, Decimal, SeriesFill, SeriesLabels};
 use crate::layout::Layout;
 use crate::layout::decisions;
 use crate::quirks::Quirks;
@@ -20,34 +20,47 @@ use crate::quirks::Quirks;
 /// paints a translucent one ([`decisions::translucent_paint`]).
 type Looks<'a> = (&'a ShapeTheme, &'a Quirks);
 
-/// Horizontal position of category `index` of `count` across `plot`: at tick edges
-/// (`index * span / (count - 1)`) when `mid_cat` is true, or at category band centers
-/// (`(2 * index + 1) * span / (2 * count)`) when false, mirrored from `plot.right` when
-/// `reversed` is true.
-pub(super) fn category_x(
-    plot: Edges<Length>,
+/// Distance from the category axis' starting plot edge to category `index` of `count` along a
+/// plot span `span` under `cross` (`<c:valAx><c:crossBetween>`).
+///
+/// Each `between` end contributes one half-band margin and each `midCat` end contributes zero,
+/// giving `2 * (count - 1) + start_pad + end_pad` half-bands across `span`.
+pub(super) fn category_offset(
+    span: Length,
     count: i64,
     index: i64,
-    mid_cat: bool,
-    reversed: bool,
+    cross: CategoryCross,
 ) -> Option<Length> {
     if count <= 0 {
         return None;
     }
-    let idx = if reversed { count - 1 - index } else { index };
-    let span = plot.right - plot.left;
-    let offset = if mid_cat {
-        if count == 1 {
-            Length::ZERO
-        } else {
-            span.checked_mul(idx)?.div_toward_zero(count - 1)
-        }
+    let start_pad = i64::from(!cross.start_mid);
+    let end_pad = i64::from(!cross.end_mid);
+    let halves = (count - 1)
+        .checked_mul(2)?
+        .checked_add(start_pad + end_pad)?;
+    if halves == 0 {
+        return Some(Length::ZERO);
+    }
+    let num = index.checked_mul(2)?.checked_add(start_pad)?;
+    Some(span.checked_mul(num)?.div_toward_zero(halves))
+}
+
+/// Horizontal position of category `index` of `count` across `plot` under `cross`, mirrored from
+/// `plot.right` when `reversed` is true.
+pub(super) fn category_x(
+    plot: Edges<Length>,
+    count: i64,
+    index: i64,
+    cross: CategoryCross,
+    reversed: bool,
+) -> Option<Length> {
+    let offset = category_offset(plot.right - plot.left, count, index, cross)?;
+    Some(if reversed {
+        plot.right - offset
     } else {
-        let bands = count.checked_mul(2)?;
-        span.checked_mul(idx.checked_mul(2)?.checked_add(1)?)?
-            .div_toward_zero(bands)
-    };
-    Some(plot.left + offset)
+        plot.left + offset
+    })
 }
 
 /// Builds closed-polygon [`PathCommand`]s from `vertices` (returns empty if fewer than three).
@@ -189,8 +202,9 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let count = i64::try_from(chart.categories).ok()?;
         let reversed = chart.axis_forms.is_reversed();
+        let cross = CategoryCross::symmetric(mid_cat);
         let xs: Vec<Length> = (0..count)
-            .map(|i| category_x(plot, count, i, mid_cat, reversed))
+            .map(|i| category_x(plot, count, i, cross, reversed))
             .collect::<Option<_>>()?;
         let mut items = Vec::new();
         let theme = &self.shaper.theme().shapes;
@@ -425,7 +439,7 @@ impl Layout<'_> {
                     plot,
                     count,
                     i64::try_from(cat).ok()?,
-                    mid_cat,
+                    CategoryCross::symmetric(mid_cat),
                     chart.axis_forms.is_reversed(),
                 )?;
                 let point = LabelPoint {

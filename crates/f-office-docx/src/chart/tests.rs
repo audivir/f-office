@@ -7202,32 +7202,36 @@ fn reads_series_error_bars_under_style_two() {
     assert_eq!(unstyled.columns.series_error_bars, Vec::new());
 }
 
-#[test]
-fn reads_dual_axis_line_charts_primary_before_secondary() {
-    use crate::quirks::ChartStyleLook;
-
+fn dual_line_xml(pri_val_extra: &str, sec_val_extra: &str) -> String {
     let ser = |idx: usize, name: &str, v0: &str, v1: &str| {
         format!(
             r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:tx><c:v>{name}</c:v></c:tx><c:marker><c:symbol val="none"/></c:marker><c:val><c:numRef><c:f>S!B2:B3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>{v0}</c:v></c:pt><c:pt idx="1"><c:v>{v1}</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
         )
     };
-    let ax = |tag: &str, id: u8, del: u8, pos: &str, cross: u8, mode: &str| {
+    let ax = |tag: &str, id: u8, del: u8, pos: &str, cross: u8, mode: &str, extra: &str| {
         format!(
-            r#"<c:{tag}><c:axId val="{id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="{del}"/><c:axPos val="{pos}"/><c:tickLblPos val="nextTo"/><c:crossAx val="{cross}"/><c:crosses val="{mode}"/></c:{tag}>"#
+            r#"<c:{tag}><c:axId val="{id}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="{del}"/><c:axPos val="{pos}"/><c:tickLblPos val="nextTo"/><c:crossAx val="{cross}"/><c:crosses val="{mode}"/>{extra}</c:{tag}>"#
         )
     };
     let pri_ser = ser(0, "Pri", "10", "20");
     let sec_ser = ser(1, "Sec", "100", "200");
     let axes = [
-        ax("catAx", 1, 0, "b", 2, "autoZero"),
-        ax("valAx", 2, 0, "l", 1, "autoZero"),
-        ax("catAx", 3, 1, "b", 4, "autoZero"),
-        ax("valAx", 4, 0, "r", 3, "max"),
+        ax("catAx", 1, 0, "b", 2, "autoZero", ""),
+        ax("valAx", 2, 0, "l", 1, "autoZero", pri_val_extra),
+        ax("catAx", 3, 1, "b", 4, "autoZero", ""),
+        ax("valAx", 4, 0, "r", 3, "max", sec_val_extra),
     ]
     .concat();
-    let xml = format!(
+    format!(
         r#"<c:chartSpace xmlns:c="{C}" xmlns:a="{A}"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{sec_ser}<c:axId val="3"/><c:axId val="4"/></c:lineChart><c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>{pri_ser}<c:axId val="1"/><c:axId val="2"/></c:lineChart>{axes}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#
-    );
+    )
+}
+
+#[test]
+fn reads_dual_axis_line_charts_primary_before_secondary() {
+    use crate::quirks::ChartStyleLook;
+
+    let xml = dual_line_xml("", "");
     let doc = parse(&xml);
     let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_style_look(ChartStyleLook::StyleTwo);
@@ -8054,5 +8058,43 @@ fn inherits_omitted_and_3d_markers_under_style_parts() {
     assert_eq!(
         read_chart_with_rules(&mk_3d, strict_rules).err(),
         Some(ChartReason::LineMarkers)
+    );
+}
+
+#[test]
+fn reads_cross_between_for_lines_columns_and_dual_axis() {
+    use super::CategoryCross;
+
+    let (full_rules, _) = partial_line_rules();
+    let default_rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines);
+    let cross_of = |xml: &str, rules| {
+        read_chart_with_rules(xml, rules)
+            .unwrap()
+            .columns
+            .category_cross()
+    };
+
+    let omitted = line_chart();
+    let mid_cat = line_chart().replace("</c:valAx>", r#"<c:crossBetween val="midCat"/></c:valAx>"#);
+    let bar_mid = bare_chart().replace("</c:valAx>", r#"<c:crossBetween val="midCat"/></c:valAx>"#);
+    let dual_xml = dual_line_xml(
+        r#"<c:crossBetween val="midCat"/>"#,
+        r#"<c:crossBetween val="between"/>"#,
+    );
+
+    for (xml, rules, expected) in [
+        (&omitted, full_rules, CategoryCross::symmetric(false)),
+        (&mid_cat, full_rules, CategoryCross::symmetric(true)),
+        (&mid_cat, default_rules, CategoryCross::symmetric(false)),
+        (&bar_mid, full_rules, CategoryCross::symmetric(true)),
+    ] {
+        assert_eq!(cross_of(xml, rules), expected);
+    }
+    assert_eq!(
+        cross_of(&dual_xml, full_rules),
+        CategoryCross {
+            start_mid: true,
+            end_mid: false,
+        }
     );
 }

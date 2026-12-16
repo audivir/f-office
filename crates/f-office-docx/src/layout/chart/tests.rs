@@ -11263,3 +11263,156 @@ fn paints_unwritten_marker_parts_in_style_color_not_explicit_line_color() {
         "marker fill and outline painted in independent style color (#ED7D31), got {orange_paths}"
     );
 }
+
+fn mid_cat_test_line() -> Columns {
+    use crate::chart::{LineForm, LineLook, OutsideTicks, StyleWidth};
+
+    let mut chart = three_reds(ChartGroup::Lines {
+        looks: vec![LineLook {
+            width: Some(StyleWidth::Set(points(2))),
+            compound: f_office_drawingml::shape::CompoundLine::Single,
+            dash: None,
+            marker: None,
+            form: LineForm::Straight,
+        }],
+        stacking: BarStacking::Clustered,
+        secondary: None,
+        extras: None,
+    });
+    chart.series.truncate(1);
+    chart.categories = 3;
+    chart.series[0].values = vec![
+        Some(decimal("10")),
+        Some(decimal("30")),
+        Some(decimal("20")),
+    ];
+    chart.axis = f_office_drawingml::shape::ShapeLook::plain(
+        f_office_drawingml::shape::Geometry::Line,
+        None,
+        Some((
+            Rgb {
+                r: 0x89,
+                g: 0x89,
+                b: 0x89,
+            },
+            points(1),
+        )),
+    );
+    chart.ticks = OutsideTicks {
+        category: true,
+        value: false,
+    };
+    chart.category_names = Some(vec!["Q1".into(), "Q2".into(), "Q3".into()]);
+    chart
+}
+
+fn category_tick_xs(items: &[Item]) -> Vec<Length> {
+    let mut xs: Vec<Length> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.width < r.height && r.height > points(1) && r.height < points(8) => {
+                Some(r.x)
+            }
+            _ => None,
+        })
+        .collect();
+    xs.sort();
+    xs
+}
+
+fn first_line_x_span(items: &[Item], color: Rgb) -> (Length, Length) {
+    use f_office_paint::PathCommand;
+
+    let cmds = items
+        .iter()
+        .find_map(|it| match it {
+            Item::Path(p) if p.color == color => Some(&p.commands),
+            _ => None,
+        })
+        .unwrap();
+    let xs = cmds.iter().filter_map(|cmd| match *cmd {
+        PathCommand::MoveTo(pt) | PathCommand::LineTo(pt) => Some(pt.x),
+        _ => None,
+    });
+    (xs.clone().min().unwrap(), xs.max().unwrap())
+}
+
+#[test]
+fn places_mid_cat_lines_ticks_and_overhangs() {
+    use crate::chart::CategoryCross;
+
+    let color = Rgb { r: 1, g: 0, b: 0 };
+    let line_between = mid_cat_test_line();
+    let mut line_mid = line_between.clone();
+    line_mid.axis_forms.category_cross = CategoryCross::symmetric(true);
+    let mut line_mid_long = line_mid.clone();
+    line_mid_long.category_names = Some(vec!["Q1".into(), "Q2".into(), "LongFinalCat".into()]);
+
+    let (between_items, _) = font_line_items(&line_between);
+    let (mid_items, _) = font_line_items(&line_mid);
+    let (long_items, _) = font_line_items(&line_mid_long);
+    assert_eq!(category_tick_xs(&between_items).len(), 4);
+    assert_eq!(category_tick_xs(&mid_items).len(), 3);
+    let (between_min, between_max) = first_line_x_span(&between_items, color);
+    let (mid_min, mid_max) = first_line_x_span(&mid_items, color);
+    let (_, long_max) = first_line_x_span(&long_items, color);
+    assert!(mid_min < between_min);
+    assert!(mid_max > between_max);
+    assert!(long_max < mid_max);
+
+    let mut single = line_mid;
+    single.categories = 1;
+    single.category_names = Some(vec!["VeryLongSingleCategoryName".into()]);
+    single.series[0].values.truncate(1);
+    let (single_items, _) = font_line_items(&single);
+    let single_ticks = category_tick_xs(&single_items);
+    assert_eq!(single_ticks.len(), 2);
+    single.category_names = Some(vec!["A".into()]);
+    let (short_items, _) = font_line_items(&single);
+    assert!(single_ticks[0] > category_tick_xs(&short_items)[0]);
+}
+
+#[test]
+fn places_mixed_dual_axis_cross_between_and_clips_mid_cat_columns() {
+    use crate::chart::CategoryCross;
+
+    let color = Rgb { r: 1, g: 0, b: 0 };
+    let base = mid_cat_test_line();
+    let mut sym_mid = base.clone();
+    sym_mid.axis_forms.category_cross = CategoryCross::symmetric(true);
+    let mut mixed = base.clone();
+    mixed.axis_forms.category_cross = CategoryCross {
+        start_mid: true,
+        end_mid: false,
+    };
+
+    let (base_items, _) = font_line_items(&base);
+    let (sym_items, _) = font_line_items(&sym_mid);
+    let (mixed_items, _) = font_line_items(&mixed);
+    let ticks = category_tick_xs(&mixed_items);
+    assert_eq!(ticks.len(), 3);
+    assert!(
+        ((ticks[1] - ticks[0]) - (ticks[2] - ticks[1]))
+            .units()
+            .abs()
+            <= points(1).units()
+    );
+    let (base_min, _) = first_line_x_span(&base_items, color);
+    let (_, sym_max) = first_line_x_span(&sym_items, color);
+    let (mixed_min, mixed_max) = first_line_x_span(&mixed_items, color);
+    assert!(mixed_min < base_min);
+    assert!(mixed_max < sym_max);
+
+    let mut cols = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    });
+    cols.axis_forms.category_cross = CategoryCross::symmetric(true);
+    let (col_items, _) = font_line_items(&cols);
+    assert!(
+        col_items
+            .iter()
+            .any(|it| matches!(it, Item::Group(g) if g.clip.is_some()))
+    );
+}

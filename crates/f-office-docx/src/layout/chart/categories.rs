@@ -18,7 +18,9 @@ use super::wrap::{
     trailing_space_shift, truncate_with_ellipsis, wrap_spaced_paragraphs, wrap_text,
 };
 use super::{LabelLines, category_props, layout_edges};
-use crate::chart::{CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace};
+use crate::chart::{
+    CategoryCross, CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace,
+};
 use crate::layout::Layout;
 use crate::params::{CHART_LINES_OUTER_GAP, CHART_MULTI_LEVEL_PAD, CHART_TURNED_LABEL_CUT_SHARE};
 
@@ -45,8 +47,8 @@ impl CategoryLayout {
     }
 
     /// Left reach of drawn 45-degree labels past `frame.left`.
-    pub(super) fn left_reach(&self, span: Length) -> Option<Length> {
-        self.form.left_reach_with_skip(span, self.skip)
+    pub(super) fn left_reach(&self, span: Length, cross: CategoryCross) -> Option<Length> {
+        self.form.left_reach_with_skip(span, self.skip, cross)
     }
 
     /// Right overhang past `plot.right` on an automatic plot area when `skip > 1`: half the
@@ -118,13 +120,18 @@ impl CategoryForm {
     /// edge. `None` for labels of another form.
     #[cfg(test)]
     pub(super) fn left_reach(&self, span: Length) -> Option<Length> {
-        self.left_reach_with_skip(span, 1)
+        self.left_reach_with_skip(span, 1, CategoryCross::default())
     }
 
     /// How far drawn labels (`idx % skip == 0`) turned 45 degrees reach left of the frame's left
     /// edge, with the categories of a plot area `span` wide that starts there. `None` for labels
     /// of another form.
-    pub(super) fn left_reach_with_skip(&self, span: Length, skip: usize) -> Option<Length> {
+    pub(super) fn left_reach_with_skip(
+        &self,
+        span: Length,
+        skip: usize,
+        cross: CategoryCross,
+    ) -> Option<Length> {
         let Self::Diagonal(widths) = self else {
             return None;
         };
@@ -136,9 +143,7 @@ impl CategoryForm {
                 continue;
             }
             let index = i64::try_from(idx).ok()?;
-            let middle = span
-                .checked_mul(index.checked_mul(2)? + 1)?
-                .div_toward_zero(count.checked_mul(2)?);
+            let middle = super::areas::category_offset(span, count, index, cross)?;
             let past = diagonal(*width)? - middle;
             reach = Some(reach.map_or(past, |reach| reach.max(past)));
         }
@@ -195,35 +200,38 @@ enum VerticalCap {
 }
 
 impl Layout<'_> {
-    /// Right overhang past `plot.right` for a `midCat` axis (such as `ChartGroup::Areas`) where
-    /// the last category label is centered on `plot.right`: half of the last drawn upright label's
-    /// widest wrapped line, or `diagonal(lines.line)` for diagonal labels.
-    pub(super) fn mid_cat_right_overhang(
+    /// Overhang past `plot.left` or `plot.right` for a `midCat` axis edge where category
+    /// `edge_idx` is centered directly on that plot edge: half of its widest wrapped upright
+    /// line, half of `lines.line` for vertical labels, or `diagonal(lines.line)` on the right
+    /// edge for diagonal labels (diagonal left reach is handled by `CategoryLayout::left_reach`).
+    pub(super) fn mid_cat_edge_overhang(
         &mut self,
         chart: &Columns,
         layout: Option<&CategoryLayout>,
         lines: LabelLines,
+        edge_idx: usize,
+        is_right: bool,
     ) -> Option<Length> {
         let layout = layout?;
         let names = chart.category_names.as_ref()?;
-        if names.is_empty() {
+        if edge_idx >= names.len() {
             return Some(Length::ZERO);
         }
-        let last_idx = names.len() - 1;
-        if last_idx % layout.skip.max(1) != 0 {
+        if !edge_idx.is_multiple_of(layout.skip.max(1)) {
             return Some(Length::ZERO);
         }
         match &layout.form {
             CategoryForm::Upright(rows) => {
-                let last_rows = rows.get(last_idx)?;
+                let edge_rows = rows.get(edge_idx)?;
                 let props = category_props(chart, chart.label_size);
                 let mut widest = Length::ZERO;
-                for row in last_rows {
+                for row in edge_rows {
                     widest = widest.max(self.chart_text(&props, row)?.width());
                 }
                 Some(widest.div_toward_zero(2))
             }
-            CategoryForm::Diagonal(_) => diagonal(lines.line),
+            CategoryForm::Diagonal(_) if is_right => diagonal(lines.line),
+            CategoryForm::Diagonal(_) => Some(Length::ZERO),
             CategoryForm::Vertical(_) | CategoryForm::VerticalWrapped(..) => {
                 Some(lines.line.div_toward_zero(2))
             }
@@ -270,12 +278,16 @@ impl Layout<'_> {
             return None;
         };
         let lines = self.label_lines(chart)?;
-        let slots = if chart.group.is_mid_cat() && names.len() > 1 {
-            i64::try_from(names.len() - 1).ok()?.max(1)
+        let cross = chart.category_cross();
+        let count = i64::try_from(names.len()).ok()?.max(1);
+        let width = if cross.any_mid() && count > 1 {
+            let halves = (count - 1)
+                .checked_mul(2)?
+                .checked_add(i64::from(!cross.start_mid) + i64::from(!cross.end_mid))?;
+            span.checked_mul(2)?.div_toward_zero(halves)
         } else {
-            i64::try_from(names.len()).ok()?.max(1)
+            span.div_toward_zero(count)
         };
-        let width = span.div_toward_zero(slots);
         let layout = self.category_form(chart, width, lines.line)?;
         if matches!(layout.form, CategoryForm::Upright(_)) {
             return Some(layout);
@@ -737,7 +749,7 @@ impl Layout<'_> {
                 plot,
                 count,
                 index,
-                chart.group.is_mid_cat(),
+                chart.category_cross(),
                 chart.axis_forms.is_reversed(),
             )?;
             let shift = layout
