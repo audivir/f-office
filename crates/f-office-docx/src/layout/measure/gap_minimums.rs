@@ -13,11 +13,15 @@ use crate::params;
 use crate::text::{FaceIndex, Shaper};
 
 /// The top and the bottom edge of the bar of a fraction of this size, above the fraction's own
-/// baseline: its middle lies at the math axis and it is the fraction rule thickness thick, and
-/// each edge lies on the nearest dot.
+/// baseline, on dots of the device: its middle lies at the math axis and it is the fraction rule
+/// thickness thick, at the size or at the size rounded up to whole dots, as the device places a
+/// fraction's bar ([`Device::fraction_bar_edges`]).
 pub(in crate::layout) fn bar_edges(device: &Device, size: Length) -> (Length, Length) {
-    let (top, bottom) = exact_bar_edges(size);
-    (device.snap(top), device.snap(bottom))
+    device.fraction_bar_edges(
+        size,
+        params::MATH_AXIS_HEIGHT,
+        params::MATH_FRACTION_RULE_THICKNESS,
+    )
 }
 
 /// The top and the bottom edge of the bar of a fraction of this size, above the fraction's own

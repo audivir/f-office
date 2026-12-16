@@ -389,6 +389,10 @@ value = "Kept"
 [quirks.MathShiftSize]
 value = "Exact"
 
+# Each edge of the bar of a stacked fraction lies on the nearest dot.
+[quirks.FractionBarEdges]
+value = "Nearest"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

@@ -317,6 +317,41 @@ impl Device {
         }
     }
 
+    /// The top and the bottom edge of the bar of a stacked fraction of the size `size` above the
+    /// fraction's baseline, whose middle lies at the math axis `axis` and which is the rule
+    /// thickness `thickness` thick, each in font units over units per em, by the device's
+    /// `FractionBarEdges`: at the size, each edge on the nearest dot; or at the size rounded up
+    /// to whole dots, with the axis on the nearest dot, the thickness to the nearest 1/64 of a
+    /// dot and then to the dot, and the larger half of the thickness below the axis.
+    #[must_use]
+    pub fn fraction_bar_edges(
+        self,
+        size: Length,
+        axis: (i64, i64),
+        thickness: (i64, i64),
+    ) -> (Length, Length) {
+        match self.quirks.fraction_bar_edges {
+            // quirk: FractionBarEdges::Nearest (src/quirks.rs)
+            crate::quirks::FractionBarEdges::Nearest => {
+                let at = |(units, em): (i64, i64)| (size * units).div_round(em);
+                let (axis, half) = (at(axis), at(thickness).div_toward_zero(2));
+                (self.snap(axis + half), self.snap(axis - half))
+            }
+            // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
+            crate::quirks::FractionBarEdges::WholeDotsUp => {
+                let up = self.dots(self.count(size, Rounding::Up));
+                let at = |(units, em): (i64, i64)| (up * units).div_round(em);
+                let axis = self.count(at(axis), Rounding::HalfUp);
+                let thickness = self.count(
+                    self.line_thickness(at(thickness), LineRounding::SixtyFourths),
+                    Rounding::HalfUp,
+                );
+                let bottom = axis - (thickness + 1).div_euclid(2);
+                (self.dots(bottom + thickness), self.dots(bottom))
+            }
+        }
+    }
+
     /// How the edge check of the glyph steps counts a glyph's exact right edge: the variant of
     /// the quirk `GlyphEdgeCheck` that the device carries ([`EdgeSteps`]).
     #[must_use]
@@ -2512,6 +2547,32 @@ mod tests {
         assert_eq!(device.snap(Length::from_units(DOT / 2)), dots(1));
         assert_eq!(device.snap(Length::from_units(-DOT / 2)), Length::ZERO);
         assert_eq!(device.floor(dots(3) - Length::from_units(1)), dots(2));
+    }
+
+    #[test]
+    fn places_a_fraction_bar_at_whole_dots_of_its_size_rounded_up() {
+        use crate::quirks::FractionBarEdges::{Nearest, WholeDotsUp};
+        let edges = |variant, half_points: i64| {
+            let size = Length::from_half_points(half_points).unwrap();
+            Device::per_inch_with(600, |p| p.with_variant(variant)).fraction_bar_edges(
+                size,
+                (585, 2_048),
+                (133, 2_048),
+            )
+        };
+        let dots = |count: i64| Device::per_inch(600).unwrap().dots(count);
+        // At 40.5 pt the edges, the axis of 96.41 dots plus or less half the thickness of 21.92,
+        // lie at 107.36 and 85.45 dots, on 107 and 85. At 40.56 pt, the size in whole dots, the
+        // axis is 96.55 dots, on 97, and the thickness 21.95, on 22: 11 dots on each side.
+        assert_eq!(edges(Nearest, 81), (dots(107), dots(85)));
+        assert_eq!(edges(WholeDotsUp, 81), (dots(108), dots(86)));
+        // At 42.5 pt the edges lie at 112.66 and 89.66 dots. At 42.6 pt the thickness is 23.05
+        // dots, on 23: 12 dots below the axis of 101.40 dots, on 101, and 11 above it.
+        assert_eq!(edges(Nearest, 85), (dots(113), dots(90)));
+        assert_eq!(edges(WholeDotsUp, 85), (dots(112), dots(89)));
+        // At 12 pt, 100 whole dots, the thickness is 6.494 dots: 416/64 of a dot, which takes 7
+        // dots, 4 below the axis of 28.56 dots, on 29, and 3 above it.
+        assert_eq!(edges(WholeDotsUp, 24), (dots(32), dots(25)));
     }
 
     #[test]

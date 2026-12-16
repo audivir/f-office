@@ -3146,6 +3146,32 @@ pub enum MathShiftSize {
 }
 quirk!(MathShiftSize: Exact, WholeDotsUp);
 
+/// Where the device draws the bar of a stacked fraction (`m:f`) above the fraction's baseline,
+/// and where the gap rules of the fraction's parts take the bar's edges: its middle at the math
+/// axis and the fraction rule thickness thick, at the fraction's size, each edge on the nearest
+/// dot, or at that size rounded up to whole dots of the layout device, the size in whole pixels
+/// at which the device draws the fraction's font, with the axis and the thickness each in whole
+/// dots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FractionBarEdges {
+    /// Each edge, the axis plus or less half the thickness at the fraction's size, lies on the
+    /// nearest dot.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Nearest,
+    /// At the fraction's size rounded up to whole dots, the axis rounds to the nearest dot and the
+    /// thickness to the nearest 1/64 of a dot and then to the nearest dot, as the bar of a
+    /// radical takes its thickness under `MathBarDots::SixtyFourths`; the bottom edge lies the
+    /// larger half of the thickness below the axis, and the top edge the thickness above the
+    /// bottom edge.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    WholeDotsUp,
+}
+quirk!(FractionBarEdges: Nearest, WholeDotsUp);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9590,6 +9616,8 @@ pub struct Quirks {
     pub(crate) script_move_rest: ScriptMoveRest,
     /// See [`MathShiftSize`].
     pub(crate) math_shift_size: MathShiftSize,
+    /// See [`FractionBarEdges`].
+    pub(crate) fraction_bar_edges: FractionBarEdges,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`NaryGrowth`].
@@ -10320,6 +10348,7 @@ pub const NAMES: &[&str] = &[
     InkRoomShift::NAME,
     ScriptMoveRest::NAME,
     MathShiftSize::NAME,
+    FractionBarEdges::NAME,
     GrownDelimiters::NAME,
     NaryGrowth::NAME,
     ScriptRoom::NAME,
@@ -10763,6 +10792,7 @@ impl Quirks {
             ink_room_shift: one(variant)?,
             script_move_rest: one(variant)?,
             math_shift_size: one(variant)?,
+            fraction_bar_edges: one(variant)?,
             grown_delimiters: one(variant)?,
             nary_growth: one(variant)?,
             script_room: one(variant)?,
@@ -11174,6 +11204,7 @@ impl Quirks {
             chosen(self.ink_room_shift),
             chosen(self.script_move_rest),
             chosen(self.math_shift_size),
+            chosen(self.fraction_bar_edges),
             chosen(self.grown_delimiters),
             chosen(self.nary_growth),
             chosen(self.script_room),

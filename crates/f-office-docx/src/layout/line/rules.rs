@@ -76,9 +76,9 @@ impl Layout<'_> {
 
     /// Draws the bar of a stacked fraction from `x` with its width. Its middle lies at the
     /// math axis above the fraction's own baseline and it has the math font's fraction rule
-    /// thickness, both at the size of the fraction's face; its top and its bottom each lie on
-    /// the nearest dot, and it is at least one dot thick, as every line of the text layout
-    /// whose thickness comes from a font is. The fraction's baseline is the line's, raised or
+    /// thickness, both at the size of the fraction's face; its top and its bottom lie on dots as
+    /// the device places a fraction's bar (`gap_minimums::bar_edges`), and it is at least one
+    /// dot thick, as every line of the text layout whose thickness comes from a font is. The fraction's baseline is the line's, raised or
     /// lowered as its face's glyphs are, so the bar of a fraction inside a part or a script
     /// stands on that part.
     fn fraction_bar(&mut self, face: FaceIndex, (x, width): (Length, Length), baseline: Length) {
