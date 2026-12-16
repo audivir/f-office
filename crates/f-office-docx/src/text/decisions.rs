@@ -250,9 +250,9 @@ impl ShaperSettings {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => base,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp => {
-                self.dot.dots(self.dot.count(base, crate::grid::Rounding::Up))
-            }
+            crate::quirks::MathShiftSize::WholeDotsUp => self
+                .dot
+                .dots(self.dot.count(base, crate::grid::Rounding::Up)),
         }
     }
 
