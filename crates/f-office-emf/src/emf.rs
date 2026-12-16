@@ -13,14 +13,14 @@ use crate::character_set::CharacterSet;
 use crate::codes;
 use crate::command::{
     ArcDirection, ArcKind, BoxFill, ClipChange, Combine, Command, Decoded, Draw, Font,
-    GradientMesh, GradientVertex, GraphicsMode, Object, ObjectChange, Pen, PenEnds, Raster,
-    Restore, Scale, Shape, TextClip, TextLine, TextUnits, WorldChange, bk_mode, brush, fill_mode,
-    honour, kept, map_mode, mix_mode, pen, pen_cap, pen_join, pen_style, plain_brush, sourceless,
-    supported_pen_style, text_align, text_background, window_extent,
+    GradientMesh, GradientVertex, GraphicsMode, Object, ObjectChange, Pen, PenEnds, PenKind,
+    Raster, Restore, Scale, Shape, TextClip, TextLine, TextUnits, WorldChange, bk_mode, brush,
+    fill_mode, honour, kept, map_mode, mix_mode, pen, pen_cap, pen_join, pen_style, plain_brush,
+    sourceless, supported_pen_style, text_align, text_background, window_extent,
 };
 use crate::geometry::{Part, Point, Rectangle, Size};
 use crate::map::{Affine, Header, Mapping};
-use crate::player::Player;
+use crate::player::{Player, Strokes};
 use crate::read::{Record, color, records};
 use crate::{Drawing, Frame, Warned, Warning, Warnings};
 
@@ -150,20 +150,22 @@ pub fn play_with_span(file: &[u8], frame: Frame, span: FrameSpan) -> Option<Warn
     let mut list = records(file);
     let first = list.next()?;
     let mut header = header(&first)?;
-    match span {
+    let strokes = match span {
         FrameSpan::InclusivePlain if is_plain_gdi(file) => {
             header.frame.right += 1.0;
             header.frame.bottom += 1.0;
+            Strokes::Plain
         }
         FrameSpan::WholePixels | FrameSpan::InclusivePlain
             if !crate::emfplus::gdi_stands_in(file) =>
         {
             fill_whole_pixels(&first, &mut header);
+            Strokes::Direct
         }
         // The span alone, also for GDI records that stand in for EMF+ records that draw.
-        FrameSpan::Frame | FrameSpan::WholePixels | FrameSpan::InclusivePlain => {}
-    }
-    let mut player = Player::new(header, frame, Mapping::default());
+        FrameSpan::Frame | FrameSpan::WholePixels | FrameSpan::InclusivePlain => Strokes::Plain,
+    };
+    let mut player = Player::with_strokes(header, frame, Mapping::default(), strokes);
     // A device without a size in millimeters counts one pixel to a millimeter.
     let millimeters = first.size(80)?;
     let honoured = millimeters.width > 0.0 && millimeters.height > 0.0;
@@ -587,8 +589,17 @@ fn create_ext_pen(record: &Record<'_>, warnings: &mut Warnings) -> Option<Comman
     let pen = Pen {
         color: drawn.then(|| color(record.u32(40).unwrap_or(0))),
         width: (geometric && width > 0).then(|| f64::from(width)),
+        kind: if geometric {
+            PenKind::Geometric
+        } else {
+            PenKind::Cosmetic
+        },
         style: pen_style(style, user_entries),
-        ends: PenEnds::Stated(pen_cap(style)),
+        ends: if geometric {
+            PenEnds::Stated(pen_cap(style))
+        } else {
+            PenEnds::Unstated
+        },
         join: pen_join(style),
     };
     honour(

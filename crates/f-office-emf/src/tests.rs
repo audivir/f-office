@@ -1294,3 +1294,245 @@ fn emf_strokes_join_each_corner_by_the_pen_and_cut_a_long_miter() {
     let cut = top_of_stroke(ext(codes::PS_JOIN_MITER, 4), sharp);
     assert!(near(cut, 10.0), "{cut}");
 }
+
+/// The `(left, top, right, bottom)` bounds in points of the first path drawn by `records` in a
+/// 100 by 100 pt box on a 100 by 100 pixel device (1 device pixel = 1 pt) under `span`.
+fn stroke_box(records: &[Vec<u8>], span: crate::FrameSpan) -> Option<(f64, f64, f64, f64)> {
+    let bytes = file_with_frame(1000, 1000, records);
+    let box_100 = Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: pt(100),
+        height: pt(100),
+    };
+    let drawings = crate::play_with_span(&bytes, box_100, span)?.value;
+    let path = drawings.into_iter().find_map(|d| match d {
+        Drawing::Item(Item::Path(p)) => Some(p),
+        _ => None,
+    })?;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+    for cmd in path.commands {
+        let pts = match cmd {
+            PathCommand::MoveTo(p) | PathCommand::LineTo(p) => vec![p],
+            PathCommand::CubicTo(a, b, c) => vec![a, b, c],
+            PathCommand::QuadTo(a, b) => vec![a, b],
+            PathCommand::Close => vec![],
+        };
+        for p in pts {
+            min_x = min_x.min(p.x.units());
+            min_y = min_y.min(p.y.units());
+            max_x = max_x.max(p.x.units());
+            max_y = max_y.max(p.y.units());
+        }
+    }
+    let to_pt =
+        |u: i64| crate::map::units_f64(Length::from_units(u)) / crate::map::units_f64(pt(1));
+    Some((to_pt(min_x), to_pt(min_y), to_pt(max_x), to_pt(max_y)))
+}
+
+fn assert_box_close(got: (f64, f64, f64, f64), exp: (f64, f64, f64, f64)) {
+    assert!(
+        (got.0 - exp.0).abs() < 0.01
+            && (got.1 - exp.1).abs() < 0.01
+            && (got.2 - exp.2).abs() < 0.01
+            && (got.3 - exp.3).abs() < 0.01,
+        "got {got:?}, expected {exp:?}"
+    );
+}
+
+fn line_to_records(a: (i32, i32), b: (i32, i32)) -> Vec<Vec<u8>> {
+    vec![
+        record(codes::EMR_MOVETOEX, &le(&[a.0, a.1])),
+        record(codes::EMR_LINETO, &le(&[b.0, b.1])),
+    ]
+}
+
+fn create_pen_records(width: i32) -> Vec<Vec<u8>> {
+    vec![
+        record(codes::EMR_CREATEPEN, &le(&[1, 0, width, 0, 0])),
+        record(codes::EMR_SELECTOBJECT, &le(&[1])),
+    ]
+}
+
+#[test]
+fn direct_gdi_emf_draws_basic_thin_open_lines_over_pixel_centers() {
+    // CreatePen(0), CreatePen(1), and stock BLACK_PEN all draw [6, 26) x [8, 9] under WholePixels.
+    for pen in [create_pen_records(0), create_pen_records(1), Vec::new()] {
+        let mut recs = pen;
+        recs.extend(line_to_records((6, 8), (26, 8)));
+        assert_box_close(
+            stroke_box(&recs, crate::FrameSpan::WholePixels).unwrap(),
+            (6.0, 8.0, 26.0, 9.0),
+        );
+    }
+
+    // 1-step LineTo((6, 14) -> (7, 14)) collapses to a 1x1 square dot [6, 7] x [14, 15].
+    let mut one_step = create_pen_records(1);
+    one_step.extend(line_to_records((6, 14), (7, 14)));
+    assert_box_close(
+        stroke_box(&one_step, crate::FrameSpan::WholePixels).unwrap(),
+        (6.0, 14.0, 7.0, 15.0),
+    );
+
+    // Reverse LineTo((26, 20) -> (6, 20)) excludes pixel 6 and covers [7, 27] x [20, 21].
+    let mut reverse = create_pen_records(1);
+    reverse.extend(line_to_records((26, 20), (6, 20)));
+    assert_box_close(
+        stroke_box(&reverse, crate::FrameSpan::WholePixels).unwrap(),
+        (7.0, 20.0, 27.0, 21.0),
+    );
+
+    // Polyline keeps flat ends at pixel centers without last-pixel exclusion: [6.5, 26.5] x [20, 21].
+    let mut poly = create_pen_records(1);
+    poly.push(poly_record(codes::EMR_POLYLINE, &[(6, 20), (26, 20)]));
+    assert_box_close(
+        stroke_box(&poly, crate::FrameSpan::WholePixels).unwrap(),
+        (6.5, 20.0, 26.5, 21.0),
+    );
+
+    // Under MM_ANISOTROPIC 0.5x (win 200x200 -> vp 100x100), CreatePen(1) still draws pixel lines
+    // with width 0.5 device pixels and stops 1 logical unit (0.5 px) before end:
+    // start center (6.5, 8.5) - half 0.25 = 6.25; end center (26.0, 8.5) + half 0.25 = 26.25.
+    let mut aniso_half = vec![
+        record(
+            codes::EMR_SETMAPMODE,
+            &le(&[codes::MM_ANISOTROPIC.cast_signed()]),
+        ),
+        record(codes::EMR_SETWINDOWEXTEX, &le(&[200, 200])),
+        record(codes::EMR_SETVIEWPORTEXTEX, &le(&[100, 100])),
+    ];
+    aniso_half.extend(create_pen_records(1));
+    aniso_half.extend(line_to_records((12, 16), (52, 16)));
+    assert_box_close(
+        stroke_box(&aniso_half, crate::FrameSpan::WholePixels).unwrap(),
+        (6.25, 8.25, 26.25, 8.75),
+    );
+}
+
+#[test]
+fn direct_gdi_emf_skips_pixel_lines_for_thick_extended_and_path_strokes() {
+    // CreatePen(2) does NOT draw pixel lines: flat ends at (6, 8)..(26, 8), width 2 -> [6, 26] x [7, 9].
+    let mut w2 = create_pen_records(2);
+    w2.extend(line_to_records((6, 8), (26, 8)));
+    assert_box_close(
+        stroke_box(&w2, crate::FrameSpan::WholePixels).unwrap(),
+        (6.0, 7.0, 26.0, 9.0),
+    );
+
+    // ExtCreatePen(PS_GEOMETRIC, w=1, FLAT) does NOT draw pixel lines: [6, 26] x [7.5, 8.5].
+    let style = (codes::PS_GEOMETRIC | codes::PS_ENDCAP_FLAT).cast_signed();
+    let mut geom = vec![
+        record(
+            codes::EMR_EXTCREATEPEN,
+            &le(&[1, 0, 0, 0, 0, style, 1, 0, 0, 0, 0]),
+        ),
+        record(codes::EMR_SELECTOBJECT, &le(&[1])),
+    ];
+    geom.extend(line_to_records((6, 8), (26, 8)));
+    assert_box_close(
+        stroke_box(&geom, crate::FrameSpan::WholePixels).unwrap(),
+        (6.0, 7.5, 26.0, 8.5),
+    );
+
+    // ExtCreatePen(PS_COSMETIC, w=1) does NOT draw pixel lines and uses flat ends + 0.14 pt hairline.
+    let mut cosm = vec![
+        record(
+            codes::EMR_EXTCREATEPEN,
+            &le(&[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]),
+        ),
+        record(codes::EMR_SELECTOBJECT, &le(&[1])),
+    ];
+    cosm.extend(line_to_records((6, 8), (26, 8)));
+    let cosm_box = stroke_box(&cosm, crate::FrameSpan::WholePixels).unwrap();
+    assert!((cosm_box.0 - 6.0).abs() < 0.01 && (cosm_box.2 - 26.0).abs() < 0.01);
+    assert!(
+        (cosm_box.3 - cosm_box.1) < 0.5,
+        "expected hairline, got {cosm_box:?}"
+    );
+
+    // BeginPath / LineTo / StrokePath with CreatePen(1) does NOT shift to pixel centers.
+    let mut path = create_pen_records(1);
+    path.push(record(codes::EMR_BEGINPATH, &[]));
+    path.extend(line_to_records((6, 8), (26, 8)));
+    path.push(record(codes::EMR_ENDPATH, &[]));
+    path.push(record(codes::EMR_STROKEPATH, &le(&[0, 0, 100, 100])));
+    assert_box_close(
+        stroke_box(&path, crate::FrameSpan::WholePixels).unwrap(),
+        (6.0, 7.5, 26.0, 8.5),
+    );
+
+    // Under FrameSpan::Frame, CreatePen(1) keeps round caps at (6, 8)..(26, 8).
+    let mut frame_line = create_pen_records(1);
+    frame_line.extend(line_to_records((6, 8), (26, 8)));
+    assert_box_close(
+        stroke_box(&frame_line, crate::FrameSpan::Frame).unwrap(),
+        (5.5, 7.5, 26.5, 8.5),
+    );
+}
+
+#[test]
+fn direct_gdi_emf_ta_center_truncates_half_logical_advance() {
+    let make_text = |adv: i32| {
+        let mut body = le(&[
+            0, 0, 100, 100, // bounds
+            1,   // GM_COMPATIBLE
+            100, 100, // exScale, eyScale (unused)
+            50, 50, // reference point
+            1,  // nChars
+            76, // offString (header 8 + 68)
+            0,  // fOptions
+            0, 0, 0, 0,  // rcl
+            80, // offDx (76 + 2 bytes UTF-16 + 2 pad)
+        ]);
+        body.extend_from_slice(&(u16::from(b'7')).to_le_bytes());
+        body.extend_from_slice(&[0, 0]);
+        body.extend_from_slice(&adv.to_le_bytes());
+        record(codes::EMR_EXTTEXTOUTW, &body)
+    };
+    let run = |adv: i32, span: crate::FrameSpan| -> f64 {
+        let mut font_fields = vec![1, -12, 0, 0, 0, 0, 400];
+        let mut font = le(&font_fields);
+        font.extend_from_slice(&[0; 8]);
+        let mut face = [0u16; 32];
+        for (i, ch) in "Arial".encode_utf16().enumerate() {
+            face[i] = ch;
+        }
+        for u in face {
+            font.extend_from_slice(&u.to_le_bytes());
+        }
+        font.extend_from_slice(&[0; 256]);
+        let _ = &mut font_fields;
+        let recs = vec![
+            record(codes::EMR_EXTCREATEFONTINDIRECTW, &font),
+            record(codes::EMR_SELECTOBJECT, &le(&[1])),
+            record(
+                codes::EMR_SETTEXTALIGN,
+                &le(&[(codes::TA_CENTER | codes::TA_BASELINE).cast_signed()]),
+            ),
+            make_text(adv),
+        ];
+        let bytes = file_with_frame(1000, 1000, &recs);
+        let box_100 = Frame {
+            x: Length::ZERO,
+            y: Length::ZERO,
+            width: pt(100),
+            height: pt(100),
+        };
+        let drawings = crate::play_with_span(&bytes, box_100, span).unwrap().value;
+        let t = drawings
+            .into_iter()
+            .find_map(|d| match d {
+                Drawing::Text(t) => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        crate::map::units_f64(Length::from_units(t.x)) / crate::map::units_f64(pt(1))
+    };
+
+    // Odd logical advance 7: Direct GDI adds +0.5 so downstream `x - 7/2` lands at `50 - 3 = 47`.
+    assert!((run(7, crate::FrameSpan::WholePixels) - 50.5).abs() < 0.001);
+    // Even logical advance 8: no half-unit adjustment (`50 - 4 = 46`).
+    assert!((run(8, crate::FrameSpan::WholePixels) - 50.0).abs() < 0.001);
+    // FrameSpan::Frame leaves the reference point unadjusted.
+    assert!((run(7, crate::FrameSpan::Frame) - 50.0).abs() < 0.001);
+}

@@ -505,12 +505,24 @@ pub(crate) enum PenStyle {
     UserStyle(Vec<f64>),
 }
 
+/// Which GDI pen family created a [`Pen`], deciding how direct GDI strokes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PenKind {
+    /// A pen of `EMR_CREATEPEN`, `META_CREATEPENINDIRECT`, or a stock pen.
+    Basic,
+    /// A cosmetic pen of `EMR_EXTCREATEPEN` (`PS_COSMETIC`).
+    Cosmetic,
+    /// A geometric pen of `EMR_EXTCREATEPEN` (`PS_GEOMETRIC`).
+    Geometric,
+}
+
 /// A pen. A pen without a color draws nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Pen {
     pub(crate) color: Option<Rgb>,
     /// The width in logical units, or `None` for one device pixel.
     pub(crate) width: Option<f64>,
+    pub(crate) kind: PenKind,
     pub(crate) style: PenStyle,
     pub(crate) ends: PenEnds,
     pub(crate) join: PenJoin,
@@ -542,6 +554,7 @@ impl Pen {
         Self {
             color,
             width,
+            kind: PenKind::Basic,
             style: PenStyle::Solid,
             ends: PenEnds::Unstated,
             join: PenJoin::Unstated,
@@ -696,6 +709,7 @@ pub(crate) fn pen(
     Pen {
         color: drawn.then(|| read::color(value.unwrap_or(0))),
         width: (width > 0.0).then_some(width),
+        kind: PenKind::Basic,
         style: pen_style(style, None),
         ends: PenEnds::Unstated,
         join: PenJoin::Unstated,

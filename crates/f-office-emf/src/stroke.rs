@@ -59,9 +59,26 @@ pub(crate) fn line(
     let half_len = Length::from_units(units(half)?);
     let pieces = pieces_of(&ends);
     let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
-        // A line without length is a dot under round caps, and nothing otherwise.
-        let dot = ends.first().filter(|_| !closed && cap == StrokeCap::Round);
-        return Some(dot.map_or_else(Vec::new, |at| stroke::disc(*at, half_len).to_vec()));
+        // A line without length is a dot under round or square caps, and nothing otherwise.
+        if closed {
+            return Some(Vec::new());
+        }
+        let Some(&at) = ends.first() else {
+            return Some(Vec::new());
+        };
+        return match cap {
+            StrokeCap::Round => Some(stroke::disc(at, half_len).to_vec()),
+            StrokeCap::Square if ends.len() > 1 && half > 0.0 => {
+                let (x, y) = (units_f64(at.x), units_f64(at.y));
+                outline(&[
+                    (x - half, y - half),
+                    (x + half, y - half),
+                    (x + half, y + half),
+                    (x - half, y + half),
+                ])
+            }
+            StrokeCap::Flat | StrokeCap::Square => Some(Vec::new()),
+        };
     };
     let mut out = bands(
         &pieces,

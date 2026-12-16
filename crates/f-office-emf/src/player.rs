@@ -13,8 +13,8 @@ use crate::character_set::Loss;
 use crate::codes;
 use crate::command::{
     ArcDirection, Bitmap, BkMode, BoxFill, Brush, Command, Decoded, Draw, Font, GraphicsMode,
-    MixMode, Object, Pen, PenEnds, PenJoin, PenStyle, Raster, Restore, Shape, TextAlignment,
-    TextClip, TextLine, TextUnits, WorldChange,
+    MixMode, Object, Pen, PenEnds, PenJoin, PenKind, PenStyle, Raster, Restore, Shape,
+    TextAlignment, TextClip, TextLine, TextUnits, WorldChange,
 };
 use crate::geometry::{Part, Point, Rectangle, Size};
 use crate::map::{Affine, Header, Mapping, device_place, units, units_f64};
@@ -108,6 +108,15 @@ pub(crate) enum Strokes {
     /// natural size, scaled with the picture, which is also the least width of a pen, and a pen
     /// that states no end style draws round ends.
     Plain,
+    /// The GDI records of an EMF file that Word plays directly through GDI rather than GDI+ (a
+    /// VML picture, or a DrawingML picture with text, a palette or an `EMF+` comment that does
+    /// not stand in for drawing `EMF+` records): a pen that states no end style draws flat ends
+    /// and round joins; a `CreatePen` or stock pen of logical width at most one draws one logical
+    /// unit wide and strokes open lines outside a path through device pixel centers (with square
+    /// ends and last-logical-unit exclusion on single-segment `LineTo`, and flat ends on
+    /// polylines); and `TA_CENTER` with explicit logical advances truncates the half-advance to
+    /// whole logical units.
+    Direct,
     /// The GDI records of an EMF+ file, which draw on its canvas: every stroke is drawn where a
     /// pixel of the canvas is square and then stretched with the canvas onto its box, so that a
     /// pen without a width draws one pixel of the canvas on each axis, which is also the least
@@ -420,43 +429,78 @@ impl Player {
         self.draw_open(through)
     }
 
-    /// Whether an open line draws over the device pixels that GDI lights: under
-    /// [`Strokes::Section`], with a pen without a width, outside a path.
+    /// Whether an open line draws over the device pixels that GDI lights: outside a path, under
+    /// [`Strokes::Section`] with a pen without a width, or under [`Strokes::Direct`] with a
+    /// `CreatePen` or stock pen of logical width at most one.
     fn draws_pixel_lines(&self) -> bool {
-        matches!(self.strokes, Strokes::Section { .. })
-            && self.dc.pen.width.is_none()
-            && self.path.is_none()
+        self.path.is_none()
+            && match self.strokes {
+                Strokes::Plain => false,
+                Strokes::Direct => {
+                    self.dc.pen.kind == PenKind::Basic && self.dc.pen.width.is_none_or(|w| w <= 1.0)
+                }
+                Strokes::Section { .. } => self.dc.pen.width.is_none(),
+            }
     }
 
     /// An open line through `logical` points as Word draws it when
     /// [`Player::draws_pixel_lines`]: through the centers of the device pixels of its points, in
-    /// display list units. A line of one `segment`, which GDI draws without the pixel of its last
-    /// point, ends at the center of the pixel before that one along the line, and has no points
-    /// when its two points share a pixel.
+    /// display list units. A line of one `segment`, which GDI draws without the last unit/pixel,
+    /// stops one step short along the line (collapsing a 1-step line to a zero-length square-cap
+    /// dot at the first point, and returning no points when the two points coincide).
     fn pixel_line(&self, logical: &[Point], segment: bool) -> Vec<Point> {
         let device = self.dc.mapping.device_transform(&self.header);
-        let mut centers: Vec<Point> = logical
-            .iter()
-            .map(|&p| {
-                let Point { x, y } = device.apply(p);
-                Point {
-                    x: x.round() + 0.5,
-                    y: y.round() + 0.5,
+        let centers: Vec<Point> = match self.strokes {
+            Strokes::Direct => {
+                let mut pts = logical.to_vec();
+                if segment && let [from, to] = pts.as_mut_slice() {
+                    let (dx, dy) = (to.x - from.x, to.y - from.y);
+                    let steps = dx.abs().max(dy.abs());
+                    if steps == 0.0 {
+                        return Vec::new();
+                    }
+                    let share = (steps - 1.0).max(0.0) / steps;
+                    *to = Point {
+                        x: (from.x + dx * share).round(),
+                        y: (from.y + dy * share).round(),
+                    };
                 }
-            })
-            .collect();
-        if segment && let [from, to] = centers.as_mut_slice() {
-            let (dx, dy) = (to.x - from.x, to.y - from.y);
-            let steps = dx.abs().max(dy.abs());
-            if steps == 0.0 {
-                return Vec::new();
+                pts.into_iter()
+                    .map(|p| {
+                        let Point { x, y } = device.apply(p);
+                        Point {
+                            x: x + 0.5,
+                            y: y + 0.5,
+                        }
+                    })
+                    .collect()
             }
-            let share = (steps - 1.0) / steps;
-            *to = Point {
-                x: from.x + dx * share,
-                y: from.y + dy * share,
-            };
-        }
+            Strokes::Plain | Strokes::Section { .. } => {
+                let mut centers: Vec<Point> = logical
+                    .iter()
+                    .map(|&p| {
+                        let Point { x, y } = device.apply(p);
+                        Point {
+                            x: x.round() + 0.5,
+                            y: y.round() + 0.5,
+                        }
+                    })
+                    .collect();
+                if segment && let [from, to] = centers.as_mut_slice() {
+                    let (dx, dy) = (to.x - from.x, to.y - from.y);
+                    let steps = dx.abs().max(dy.abs());
+                    if steps == 0.0 {
+                        return Vec::new();
+                    }
+                    let share = (steps - 1.0) / steps;
+                    *to = Point {
+                        x: from.x + dx * share,
+                        y: from.y + dy * share,
+                    };
+                }
+                centers
+            }
+        };
         let place = device_place(&self.header, self.frame);
         centers.into_iter().map(|p| place.apply(p)).collect()
     }
@@ -594,24 +638,24 @@ impl Player {
     }
 
     /// The ends of the pen's open lines: its stated end style, else round under
-    /// [`Strokes::Plain`], as GDI draws them, and flat under [`Strokes::Section`], as Word draws
-    /// the records of an EMF+ file.
+    /// [`Strokes::Plain`], as GDI+ draws them, and flat under [`Strokes::Direct`] and
+    /// [`Strokes::Section`], as Word draws direct GDI records.
     fn ends(&self) -> StrokeCap {
         match (self.dc.pen.ends, self.strokes) {
             (PenEnds::Stated(ends), _) => ends,
             (PenEnds::Unstated, Strokes::Plain) => StrokeCap::Round,
-            (PenEnds::Unstated, Strokes::Section { .. }) => StrokeCap::Flat,
+            (PenEnds::Unstated, Strokes::Direct | Strokes::Section { .. }) => StrokeCap::Flat,
         }
     }
 
     /// The join of the pen's corners: its stated join, else a miter under [`Strokes::Plain`], as
-    /// Word draws the lines of a plain EMF or WMF file, and round under [`Strokes::Section`], as
-    /// Word draws the records of an EMF+ file.
+    /// Word draws the lines of a GDI+ plain EMF or WMF file, and round under [`Strokes::Direct`]
+    /// and [`Strokes::Section`], as Word draws direct GDI records.
     fn join(&self) -> Join {
         match (self.dc.pen.join, self.strokes) {
             (PenJoin::Stated(join), _) => join,
             (PenJoin::Unstated, Strokes::Plain) => Join::Miter,
-            (PenJoin::Unstated, Strokes::Section { .. }) => Join::Round,
+            (PenJoin::Unstated, Strokes::Direct | Strokes::Section { .. }) => Join::Round,
         }
     }
 
@@ -622,6 +666,18 @@ impl Player {
             Strokes::Section { across, down } if across > 0.0 && down > 0.0 => down / across,
             _ => 1.0,
         }
+    }
+
+    /// Width of the current pen in display list units (at least `hairline`).
+    fn pen_width(&self, scale: f64, hairline: f64) -> f64 {
+        let width = match (self.dc.pen.width, self.strokes, self.dc.pen.kind) {
+            (Some(width), _, _) => width * scale,
+            // Under `Strokes::Direct`, `CreatePen(0)` and stock pens draw one logical unit wide,
+            // while `ExtCreatePen(PS_COSMETIC)` keeps the natural 0.14 pt hairline.
+            (None, Strokes::Direct, PenKind::Basic) => scale,
+            (None, _, _) => hairline,
+        };
+        width.max(hairline)
     }
 
     /// The stroke of figures with the pen, its open ends and its corners joined as `shape` says:
@@ -637,8 +693,7 @@ impl Player {
         let hairline = self.hairline();
         let transform = self.transform();
         let scale = f64::midpoint(transform.scale_x(), transform.scale_y() / stretch);
-        let width = self.dc.pen.width.map_or(hairline, |width| width * scale);
-        let w = width.max(hairline);
+        let w = self.pen_width(scale, hairline);
         let half = w / 2.0;
         let pattern = dash_pattern(&self.dc.pen.style, w, scale);
         let mut commands = Vec::new();
@@ -866,6 +921,31 @@ impl Player {
         Some(decoded.text)
     }
 
+    /// Adjusts `reference` under [`Strokes::Direct`] when `TA_CENTER` carries explicit logical
+    /// advances: GDI truncates the half-advance to whole logical units (`total / 2`), so adding
+    /// the fractional half-unit makes downstream `x - total / 2` centering land on that integer.
+    fn centered_reference(
+        &self,
+        reference: Point,
+        direction: (f64, f64),
+        text: &str,
+        advances: Option<&[f64]>,
+    ) -> Point {
+        if self.strokes == Strokes::Direct
+            && self.dc.text_align.align.horizontal == Horizontal::Center
+            && let Some(list) = advances
+            && list.len() >= text.chars().count()
+        {
+            let total: f64 = list.iter().take(text.chars().count()).sum();
+            let correction = total / 2.0 - (total / 2.0).trunc();
+            return Point {
+                x: reference.x + direction.0 * correction,
+                y: reference.y + direction.1 * correction,
+            };
+        }
+        reference
+    }
+
     /// A line of text of a record of the type `record` at the reference point in logical
     /// units, or at the current position with `TA_UPDATECP`, with the selected font, turned by
     /// its escapement. A font without a height is left out. In `GM_COMPATIBLE` a turned or
@@ -891,9 +971,11 @@ impl Player {
         } else {
             reference
         };
+        let direction = baseline_direction(font.escapement);
+        let reference = self.centered_reference(reference, direction, &text, advances.as_deref());
         let transform = self.transform();
         let Point { x, y } = transform.apply(reference);
-        let ((em, scale), turn) = self.line_scales(baseline_direction(font.escapement), mode)?;
+        let ((em, scale), turn) = self.line_scales(direction, mode)?;
         let exact = ExactLine {
             height: f64::from(font.height.unsigned_abs()) * em,
             at: (x, y),
