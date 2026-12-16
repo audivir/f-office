@@ -6,9 +6,11 @@ use f_office_paint::ImageFormat;
 use f_office_units::Length;
 
 use super::super::{
-    At, Comment, ImageFile, Inline, NewRelationship, Operation, PatchFault, Payload, Position,
-    TextFault, TrackChanges, Verb, WholePartFault,
+    At, Comment, NewRelationship, Operation, PatchFault, Payload, Position, TextFault,
+    TrackChanges, Verb, WholePartFault,
 };
+use crate::transaction::{ImageFile, Inline};
+
 use super::{
     CONTENT_TYPES, File, add_xml, address, at, has_part, p, part_text, path, remove_node,
     replace_node, replace_text, texts, with_value,

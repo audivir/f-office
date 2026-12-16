@@ -13,13 +13,12 @@ use super::super::markup::{check_unlocked, index_in_parent, w_child, w_name};
 use super::super::query::section_of;
 use super::super::{BlockChange, Edit, EditPosition, EditRange, Refusal};
 use super::order::{RUN, SECTION, w_prefix};
+use super::picture::{self, Drawing, DrawingNamespaces, Inline};
 use super::{MARK_ONLY, Work, check_range, first_key, piece_of};
 use crate::LinkTarget;
 use crate::body::{ParagraphIds, first_column_width};
 use crate::ns::{A, PIC, R, W, WP};
 use crate::params;
-use crate::patch::Inline;
-use crate::patch::image::{self, Drawing, DrawingNamespaces};
 use crate::reader::PartReader;
 use crate::text::OBJECT_REPLACEMENT;
 use crate::text_source::{Affinity, SourcePosition, TextSourceMap};
@@ -287,8 +286,8 @@ impl Work<'_> {
             return Err(Refusal::InvalidValue);
         }
         let column = self.first_column_width(at.paragraph);
-        let size = image::drawn_size(&picture.file, (picture.cx, picture.cy), column)
-            .map_err(|_| Refusal::InvalidValue)?;
+        let size = picture::drawn_size(&picture.file, (picture.cx, picture.cy), column)
+            .ok_or(Refusal::InvalidValue)?;
         let map = self.text_map(at.paragraph)?;
         check_range(&map, &(at.offset..at.offset))?;
         let id = self.numbers.take_drawing().ok_or(Refusal::NoFreeNumber)?;
@@ -318,7 +317,7 @@ impl Work<'_> {
             size,
         };
         let run = self.insert_own_run(at, &|w| {
-            image::drawing(w.trim_end_matches(':'), &namespaces, &drawing)
+            picture::drawing(w.trim_end_matches(':'), &namespaces, &drawing)
         })?;
         let properties = self.run_properties(run)?;
         self.set_child(properties, RUN, "noProof", &[])?;

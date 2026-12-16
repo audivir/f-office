@@ -1526,10 +1526,11 @@ fn an_inserted_picture_draws_and_its_undo_and_redo_lay_out_their_versions() {
         f_office_units::Length::from_points(36).unwrap(),
     );
     let file =
-        crate::patch::ImageFile::new(f_office_paint::ImageFormat::Png, PNG.to_vec(), size).unwrap();
+        crate::transaction::ImageFile::new(f_office_paint::ImageFormat::Png, PNG.to_vec(), size)
+            .unwrap();
     let inserted = Edit::InsertPicture {
         at: at(key, 1),
-        picture: crate::patch::Inline::new(file, "A square".to_owned()),
+        picture: crate::transaction::Inline::new(file, "A square".to_owned()),
     };
     let (commit, _) = engine
         .edit(&[inserted], (None, HistoryMode::New), fonts)

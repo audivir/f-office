@@ -18,13 +18,11 @@ mod build;
 mod comment;
 mod comments_ops;
 mod expected;
-pub(crate) mod image;
 mod names;
 mod node;
 mod parts;
 mod path;
 mod revisions;
-mod styles;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -37,7 +35,6 @@ pub use crate::transaction::lower::toc::{
     TocLayout, TocRefreshPlan, has_unlocked_toc, plan_toc_refresh,
 };
 pub use expected::{ExpectedBlocks, Mismatch};
-pub use image::ImageFile;
 pub use names::ElementPaths;
 pub use path::{Path, PathError};
 
@@ -47,7 +44,6 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use f_office_opc::{Limits, Package, PartChange};
-use f_office_units::Length;
 use f_office_xml::{Document, Error as XmlError, Limits as XmlLimits, NodeId, XmlPart};
 
 use crate::body::{ParagraphIds, first_column_width};
@@ -57,15 +53,15 @@ use crate::part_names::key;
 use crate::reader::PartReader;
 use crate::table::cell_nodes;
 use crate::text_blocks::{Address, PICTURE_MARKER, TextBlock, TextBlockKind};
+use crate::transaction::lower::picture::{self, Drawing, DrawingNamespaces};
 use crate::transaction::lower::review::{self, ReviewFault};
 use crate::transaction::lower::revisions::{RevisionStamp, TrackFault, track_attrs};
 use crate::transaction::lower::rewrite::{self, Place, Rewrite, Side};
 use crate::transaction::staged::{self, StagedPartChange};
+use crate::transaction::{EditDefinitions, Inline};
 use expected::Outcome;
-use image::{Drawing, DrawingNamespaces};
 use parts::Additions;
 use path::Selected;
-use styles::Styles;
 use tree::{Target, Tree};
 
 /// One patch operation of an edit list: its verb, its target (`part`, `at`, `text`, `pos`) and
@@ -327,36 +323,6 @@ impl Comment {
             initials: None,
             date: None,
             value,
-        }
-    }
-}
-
-/// The typed payload `inline`: one picture in line with the text (ECMA-376 Part 1, 20.4.2.8),
-/// with its image part.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Inline {
-    /// The image.
-    pub file: ImageFile,
-    /// The text that describes the image (`wp:docPr/@descr`), not empty.
-    pub descr: String,
-    /// The drawing's width (`wp:extent/@cx`); with one of the width and the height, the other
-    /// follows the image's aspect, and with neither, the image has its own size, made no wider
-    /// than the first text column of its section.
-    pub cx: Option<Length>,
-    /// The drawing's height (`wp:extent/@cy`).
-    pub cy: Option<Length>,
-}
-
-impl Inline {
-    /// A picture of `file` described by `descr`, at its own size.
-    #[must_use]
-    pub const fn new(file: ImageFile, descr: String) -> Self {
-        Self {
-            file,
-            descr,
-            cx: None,
-            cy: None,
         }
     }
 }
@@ -1525,7 +1491,7 @@ struct Planner<'p, 'o> {
     /// The trees of the other parts that the list names, by their names as the package holds
     /// them, or why one does not parse.
     trees: &'p BTreeMap<String, Result<Tree<'p>, PatchFault>>,
-    styles: Option<Styles>,
+    styles: Option<EditDefinitions>,
     /// What comments, pictures and new parts add to other parts.
     additions: Additions<'p>,
     /// The rewrites of the parts, each with its part's name as the package holds it.
@@ -2010,7 +1976,8 @@ impl<'p, 'o> Planner<'p, 'o> {
                 .as_mut()
                 .and_then(|reader| first_column_width(reader, section))
         });
-        let size = image::drawn_size(&inline.file, (inline.cx, inline.cy), column)?;
+        let size = picture::drawn_size(&inline.file, (inline.cx, inline.cy), column)
+            .ok_or(PatchFault::ImageSize)?;
         let (relationship, svg_relationship, id, file) =
             self.additions.picture(index, main.part, &inline.file)?;
         let namespaces = DrawingNamespaces {
@@ -2027,7 +1994,7 @@ impl<'p, 'o> Planner<'p, 'o> {
             alt: &inline.descr,
             size,
         };
-        let picture = |w: &str| image::drawing(w, &namespaces, &drawing);
+        let picture = |w: &str| picture::drawing(w, &namespaces, &drawing);
         let address = self.block_address(self.main_name, node);
         if matches!(pos, Position::Prepend | Position::Append) {
             self.picture_run(index, node, pos, &picture)?;
@@ -2139,7 +2106,11 @@ impl<'p, 'o> Planner<'p, 'o> {
     ) -> Result<Option<String>, PatchFault> {
         let main = self.main()?;
         if self.styles.is_none() {
-            self.styles = Some(Styles::of(self.package, self.main_name, self.limits));
+            self.styles = Some(crate::transaction::styles::of_package(
+                self.package,
+                self.main_name,
+                self.limits,
+            ));
         }
         let styles = self.styles.as_ref().ok_or(PatchFault::NoPrefix)?;
         let built = build::paragraph(main, styles, (node, main.doc.is(node, W, "p")), picture)?;

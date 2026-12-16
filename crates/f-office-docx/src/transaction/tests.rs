@@ -385,10 +385,31 @@ fn the_styles_part_gives_the_following_and_the_default_paragraph_style() {
         ),
     );
     let styles = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
-    let definitions = super::styles::read(&styles);
+    let definitions = super::styles::read(&styles, "word/styles.xml");
     assert_eq!(definitions.default_paragraph.as_deref(), Some("Normal"));
     assert_eq!(definitions.following.len(), 1);
     assert_eq!(definitions.following["Heading1"], "Normal");
+}
+
+/// The edits read the styles as the layout reads them: a style without a kind is a paragraph
+/// style, the last paragraph style that says that it is the default one is, `w:default` says so
+/// only by `1` or `true`, and the next style of a style of another kind is not taken.
+#[test]
+fn the_styles_part_reads_as_the_layout_reads_it() {
+    let xml = testing::word(
+        "styles",
+        concat!(
+            r#"<w:style w:type="paragraph" w:default="1" w:styleId="First"/>"#,
+            r#"<w:style w:default="true" w:styleId="Untyped"><w:next w:val="First"/></w:style>"#,
+            r#"<w:style w:type="paragraph" w:default="on" w:styleId="On"/>"#,
+            r#"<w:style w:type="character" w:styleId="Strong"><w:next w:val="First"/></w:style>"#,
+        ),
+    );
+    let styles = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let definitions = super::styles::read(&styles, "word/styles.xml");
+    assert_eq!(definitions.default_paragraph.as_deref(), Some("Untyped"));
+    assert_eq!(definitions.following.len(), 1);
+    assert_eq!(definitions.following["Untyped"], "First");
 }
 
 #[test]

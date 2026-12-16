@@ -8,10 +8,11 @@ use std::fmt::Write as _;
 use f_office_xml::NodeId;
 
 use super::PatchFault;
-use super::build::{check_fragment, content_after, prefix, text_element};
+use super::build::{check_fragment, content_after, prefix};
 use super::text::{MatchEnd, match_ends};
 use super::tree::Tree;
 use crate::ns::W;
+use crate::transaction::lower::revisions::text_tag;
 use crate::transaction::lower::rewrite::{Place, Rewrite};
 
 /// Where a mark falls in its run.
@@ -147,7 +148,7 @@ fn in_run(
         for (end, xml) in here {
             let piece = text.get(cursor..end.offset).unwrap_or_default();
             if !piece.is_empty() {
-                current.push_str(&text_element(&w, piece));
+                current.push_str(&text_tag(&w, "t", piece));
             }
             flush(&mut out, &mut current);
             out.push_str(xml);
@@ -155,7 +156,7 @@ fn in_run(
         }
         let rest = text.get(cursor..).unwrap_or_default();
         if !rest.is_empty() {
-            current.push_str(&text_element(&w, rest));
+            current.push_str(&text_tag(&w, "t", rest));
         }
     }
     flush(&mut out, &mut current);

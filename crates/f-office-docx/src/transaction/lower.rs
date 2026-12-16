@@ -11,6 +11,7 @@ pub(super) mod format;
 pub(super) mod lists;
 pub(crate) mod numbers;
 pub(crate) mod order;
+pub(crate) mod picture;
 pub(crate) mod review;
 mod reviewing;
 pub(crate) mod revisions;

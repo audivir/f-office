@@ -14,8 +14,8 @@ use super::package::{
 };
 use super::{at, paragraphs, source, texts};
 use crate::LinkTarget;
-use crate::patch::{ImageFile, Inline};
 use crate::text_source::Affinity;
+use crate::transaction::{ImageFile, Inline};
 
 /// Minimal valid 1x1 PNG bytes for picture clipboard round-trip tests.
 fn sample_png() -> Vec<u8> {

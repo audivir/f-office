@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use f_office_docx::patch::ImageFile;
+use f_office_docx::transaction::ImageFile;
 use f_office_paint::ImageFormat;
 use f_office_units::scale::{EMUS_PER_INCH, TENTHS_OF_MM_PER_CM, TENTHS_OF_MM_PER_INCH};
 use f_office_units::{Length, div_round_i128};

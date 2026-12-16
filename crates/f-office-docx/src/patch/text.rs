@@ -5,10 +5,11 @@ use std::ops::Range;
 
 use f_office_xml::{Document, NodeId};
 
-use super::build::{prefix, text_element};
+use super::build::prefix;
 use super::tree::Tree;
 use super::{PatchError, PatchFault, TextFault, TextShape};
 use crate::text_source::{Changes, PlacedCut, element_name};
+use crate::transaction::lower::revisions::text_tag;
 use crate::transaction::lower::rewrite::Rewrite;
 
 /// The text of a paragraph of the part as read, as the replaces see it.
@@ -250,7 +251,7 @@ pub(super) fn rewrites(
         rewrites.push(Rewrite::node(
             first.edit,
             main.key(piece.node),
-            text_element(&w, &text),
+            text_tag(&w, "t", &text),
         ));
     }
     Ok(rewrites)

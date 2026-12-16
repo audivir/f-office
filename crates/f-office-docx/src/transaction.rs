@@ -27,7 +27,6 @@ use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::patch::Inline;
 use crate::revisions::MarkupMode;
 use crate::sources::StoryKey;
 use crate::{BorderLine, LinkTarget};
@@ -39,6 +38,7 @@ pub use lower::clipboard::Fragment;
 pub use lower::definitions::BuiltInStyle;
 pub use lower::format::{FirstLine, FontSlot, ParagraphProperty, RunProperty, TabStopKind};
 pub use lower::lists::{LevelDefinition, ListDefinition, ListPlace};
+pub use lower::picture::{ImageFile, Inline};
 pub use lower::rich::{BreakKind, PageOrientation, SectionProperty, SectionStart};
 pub use lower::table::{CellAlignment, CellBorderSides, CellProperty, NewTable};
 pub use parts::ChangedPart;
@@ -1346,10 +1346,7 @@ impl SourceDocument {
                     .any(|part| part.eq_ignore_ascii_case(name))
             });
         styles_changed.then(|| {
-            let definitions = self
-                .parts
-                .styles()
-                .map_or_else(EditDefinitions::default, |styles| styles::read(&styles));
+            let definitions = self.parts.definitions();
             std::mem::replace(&mut self.definitions, definitions)
         })
     }

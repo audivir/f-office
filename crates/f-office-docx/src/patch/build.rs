@@ -6,11 +6,12 @@ use std::ops::Range;
 use f_office_xml::{Document, Error as XmlError, Fragment, Limits as XmlLimits, NodeId, escaped};
 
 use super::PatchFault;
-use super::styles::Styles;
 use super::tree::Tree;
 use crate::ns::{self, W};
 use crate::text_source::is_other_story;
+use crate::transaction::EditDefinitions;
 use crate::transaction::lower::order::RUN;
+use crate::transaction::lower::revisions::text_tag;
 use crate::transaction::lower::tags::{end_tag_start, start_tag_end};
 
 /// A new paragraph and the style that it names, if any.
@@ -27,7 +28,7 @@ pub(super) struct Built {
 /// whose properties are those of a picture's run: no run when the content is empty.
 pub(super) fn paragraph(
     main: &Tree<'_>,
-    styles: &Styles,
+    styles: &EditDefinitions,
     (node, paragraph): (NodeId, bool),
     content: &dyn Fn(&str) -> String,
 ) -> Result<Built, PatchFault> {
@@ -40,17 +41,17 @@ pub(super) fn paragraph(
         .map(str::to_owned)
         .or_else(|| {
             paragraph
-                .then(|| styles.default_paragraph().map(str::to_owned))
+                .then(|| styles.default_paragraph.clone())
                 .flatten()
         });
     let followed = own
         .as_deref()
-        .and_then(|own| styles.next(own))
-        .map(str::to_owned)
+        .and_then(|own| styles.following.get(own))
+        .cloned()
         .or_else(|| own.clone());
     let style = followed;
     let kept = paragraph && style == own;
-    let written = style.filter(|id| Some(id.as_str()) != styles.default_paragraph());
+    let written = style.filter(|id| Some(id) != styles.default_paragraph.as_ref());
     let reference = written
         .as_deref()
         .map(|id| format!(r#"<{w}:pStyle {w}:val="{}"/>"#, escaped(id)));
@@ -93,27 +94,11 @@ pub(super) fn run_text(w: &str, text: &str) -> String {
             if piece.is_empty() {
                 String::new()
             } else {
-                text_element(w, piece)
+                text_tag(w, "t", piece)
             }
         })
         .collect::<Vec<String>>()
         .join(&format!("<{w}:tab/>"))
-}
-
-/// A `w:t` element with `text`, which keeps its white space at its ends.
-pub(super) fn text_element(w: &str, text: &str) -> String {
-    if text.is_empty() {
-        return format!("<{w}:t/>");
-    }
-    let space = if text.starts_with(char::is_whitespace)
-        || text.ends_with(char::is_whitespace)
-        || text.contains('\t')
-    {
-        r#" xml:space="preserve""#
-    } else {
-        ""
-    };
-    format!("<{w}:t{space}>{}</{w}:t>", escaped(text))
 }
 
 /// The run properties (`w:rPr`) of the first run of the paragraph `node`, if it has them.

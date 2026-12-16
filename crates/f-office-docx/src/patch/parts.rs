@@ -17,15 +17,15 @@ use f_office_opc::{CONTENT_TYPES_PART, Package, Relationship, relationships_part
 use f_office_xml::{Document, Limits as XmlLimits, NodeId, XmlPart};
 
 use super::comments_ops::{self, CommentExSpec};
-use super::{Comment, ImageFile, NewRelationship, PatchError, PatchFault, WholePartFault};
+use super::{Comment, NewRelationship, PatchError, PatchFault, WholePartFault};
 use crate::kinds::Kind;
 use crate::ns::{self, MC, W, W14, W15};
 use crate::part_names::{first_free, is_xml_name, key};
-use crate::transaction::Refusal;
 use crate::transaction::lower::numbers::NextNumbers;
 use crate::transaction::lower::rewrite::{Place, Rewrite};
 use crate::transaction::lower::settings::{set_track_revisions, tracks_revisions};
 use crate::transaction::staged::{StagedPackage, StagedPartChange};
+use crate::transaction::{ImageFile, Refusal};
 
 /// The content type of a comments part (ECMA-376 Part 1, 11.3.2).
 const COMMENTS_TYPE: &str =

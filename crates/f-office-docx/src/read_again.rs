@@ -192,19 +192,7 @@ impl ParsedDocx {
     /// What the edits of the document take from its styles part: none when the part is missing
     /// or does not read, as the reader skips such a part.
     fn edit_definitions(&self, package: &Package) -> EditDefinitions {
-        let styles = package
-            .relationships(&self.main)
-            .ok()
-            .and_then(|read| Relationship::by_type(&read.relationships, ns::REL_STYLES))
-            .map(|relationship| relationship.target.clone());
-        let bytes = styles.and_then(|name| package.read_part(&name).ok().flatten());
-        bytes
-            .and_then(|bytes| {
-                Document::parse_with_aliases(&bytes, &package.limits().xml, ns::STRICT_ALIASES).ok()
-            })
-            .map_or_else(EditDefinitions::default, |styles| {
-                crate::transaction::styles::read(&styles)
-            })
+        crate::transaction::styles::of_package(package, &self.main, &package.limits().xml)
     }
 
     /// The blocks of `children`, each a child of the body of a version of the main part as a

@@ -14,9 +14,9 @@ use super::super::{
 };
 use super::package::{all_paragraphs, apply_checked, body, part_text, section, word_package};
 use crate::LinkTarget;
-use crate::patch::{ImageFile, Inline};
 use crate::testing::DOCUMENT;
 use crate::text_source::Affinity;
+use crate::transaction::{ImageFile, Inline};
 use f_office_paint::ImageFormat;
 
 #[test]

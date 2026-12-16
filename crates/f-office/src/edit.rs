@@ -18,10 +18,11 @@ mod json;
 mod tests;
 
 pub use f_office_docx::patch::{
-    At, Comment, EditLimits, EditOptions, ExpectedBlocks, FieldRefreshReport, ImageFile, Inline,
-    Mismatch, NewRelationship, NodeText, Operation, PatchFault, Path, PathError, Payload, Position,
+    At, Comment, EditLimits, EditOptions, ExpectedBlocks, FieldRefreshReport, Mismatch,
+    NewRelationship, NodeText, Operation, PatchFault, Path, PathError, Payload, Position,
     ShapeFault, TextFault, TrackChanges, Verb, WholePartFault,
 };
+pub use f_office_docx::transaction::{ImageFile, Inline};
 pub use image::{ImageError, image_file};
 #[cfg(feature = "json")]
 pub use json::{EntryFault, ListContext, ListError, ParsedList, list_files, list_schema, parse};

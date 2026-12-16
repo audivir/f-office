@@ -1,14 +1,13 @@
-//! The image of the typed payload `inline`: the file, the size of its drawing, and the drawing of one inline
-//! picture (ECMA-376 Part 1, 20.4.2.8 `inline`, and 20.2.2.5 `pic`).
+//! The picture that an edit inserts, which both frontends write alike: the image file, the size
+//! of its drawing, and the drawing of one inline picture (ECMA-376 Part 1, 20.4.2.8 `inline`,
+//! and 20.2.2.5 `pic`).
 
 use f_office_paint::ImageFormat;
 use f_office_units::{Length, div_round_i128};
 use f_office_xml::escaped;
 
-use super::PatchFault;
-
-/// A PNG, JPEG, GIF, WebP, or dual-form SVG+PNG file that the typed payload `inline` inserts,
-/// with its size at its own resolution.
+/// A PNG, JPEG, GIF, WebP, or dual-form SVG+PNG file that a picture inserts, with its size at
+/// its own resolution.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageFile {
     format: PictureFormat,
@@ -17,7 +16,7 @@ pub struct ImageFile {
     size: (Length, Length),
 }
 
-/// The formats of the files that `inline` inserts.
+/// The formats of the files that a picture inserts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PictureFormat {
     Png,
@@ -117,6 +116,36 @@ impl ImageFile {
     }
 }
 
+/// One picture in line with the text (ECMA-376 Part 1, 20.4.2.8) with its image part: the edit
+/// that inserts a picture, and the typed payload `inline` of an edit list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Inline {
+    /// The image.
+    pub file: ImageFile,
+    /// The text that describes the image (`wp:docPr/@descr`), not empty.
+    pub descr: String,
+    /// The drawing's width (`wp:extent/@cx`); with one of the width and the height, the other
+    /// follows the image's aspect, and with neither, the image has its own size, made no wider
+    /// than the first text column of its section.
+    pub cx: Option<Length>,
+    /// The drawing's height (`wp:extent/@cy`).
+    pub cy: Option<Length>,
+}
+
+impl Inline {
+    /// A picture of `file` described by `descr`, at its own size.
+    #[must_use]
+    pub const fn new(file: ImageFile, descr: String) -> Self {
+        Self {
+            file,
+            descr,
+            cx: None,
+            cy: None,
+        }
+    }
+}
+
 /// Whether `length` is more than zero and at most the largest length of a file.
 fn in_file(length: Length) -> bool {
     length > Length::ZERO && length.units() <= Length::FILE_LIMIT
@@ -124,12 +153,13 @@ fn in_file(length: Length) -> bool {
 
 /// The size of the drawing of `image`: `width` and `height` when the edit gives both, one of
 /// them with the other in the image's aspect, or else the image's own size, made smaller in its
-/// aspect to the width `column` when it is wider.
+/// aspect to the width `column` when it is wider; none when a side is not more than zero or lies
+/// beyond the largest length of a file.
 pub(crate) fn drawn_size(
     image: &ImageFile,
     (width, height): (Option<Length>, Option<Length>),
     column: Option<Length>,
-) -> Result<(Length, Length), PatchFault> {
+) -> Option<(Length, Length)> {
     let (own_width, own_height) = image.size;
     let size = match (width, height) {
         (Some(width), Some(height)) => (width, height),
@@ -140,11 +170,7 @@ pub(crate) fn drawn_size(
             _ => image.size,
         },
     };
-    if in_file(size.0) && in_file(size.1) {
-        Ok(size)
-    } else {
-        Err(PatchFault::ImageSize)
-    }
+    (in_file(size.0) && in_file(size.1)).then_some(size)
 }
 
 /// `length` times `numerator` over `denominator`, which is more than zero, rounded to the

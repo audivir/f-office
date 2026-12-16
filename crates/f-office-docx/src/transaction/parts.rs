@@ -12,8 +12,8 @@ use std::sync::Arc;
 use f_office_opc::Package;
 use f_office_xml::{Limits, XmlPart};
 
-use super::Refusal;
 use super::staged::{StagedPackage, StagedPartChange};
+use super::{EditDefinitions, Refusal};
 use crate::part_names::key;
 
 /// The parts of a document's source beside its main part, in one version.
@@ -83,16 +83,24 @@ impl SourceParts {
         self.staged.xml_parts()
     }
 
-    /// The current version of the main part's styles part as a document of its own: none when
+    /// What the edits take from the current version of the main part's styles part: none when
     /// the source has no styles part or its bytes do not read.
-    pub(crate) fn styles(&self) -> Option<f_office_xml::Document> {
-        let part = self.xml(&self.part_by_type(crate::ns::REL_STYLES)?)?;
-        f_office_xml::Document::parse_with_aliases(
-            &part.to_bytes(),
-            self.limits(),
-            crate::ns::STRICT_ALIASES,
-        )
-        .ok()
+    pub(crate) fn definitions(&self) -> EditDefinitions {
+        let Some(name) = self.part_by_type(crate::ns::REL_STYLES) else {
+            return EditDefinitions::default();
+        };
+        self.xml(&name)
+            .and_then(|part| {
+                f_office_xml::Document::parse_with_aliases(
+                    &part.to_bytes(),
+                    self.limits(),
+                    crate::ns::STRICT_ALIASES,
+                )
+                .ok()
+            })
+            .map_or_else(EditDefinitions::default, |styles| {
+                super::styles::read(&styles, &name)
+            })
     }
 
     /// The name of the main part, without a leading `/`.
