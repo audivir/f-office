@@ -199,13 +199,16 @@ impl Step {
     }
 }
 
+/// The paragraphs of a group, each with the bytes of its text, in the order of the text.
+type Group = [(NodeKey, usize)];
+
 /// Where the place `position` lies once the text of the paragraphs `old`, read as one text,
 /// gave way to the text of the paragraphs `new` with its first and last bytes `kept`: a place
 /// in no paragraph of `old` stays, and another goes to the same place of that text, in the
 /// paragraph of `new` that holds it on the side of its affinity.
 fn grouped_place(
     position: EditPosition,
-    (old, new): (&[(NodeKey, usize)], &[(NodeKey, usize)]),
+    (old, new): (&Group, &Group),
     (prefix, suffix): (usize, usize),
 ) -> EditPosition {
     let Some(start) = group_start(old, position.paragraph) else {
@@ -225,18 +228,14 @@ fn grouped_place(
 
 /// Where the text of the paragraph `paragraph` starts in the text of the paragraphs `group`
 /// read one after the other; `None` when the group lacks it.
-fn group_start(group: &[(NodeKey, usize)], paragraph: NodeKey) -> Option<usize> {
+fn group_start(group: &Group, paragraph: NodeKey) -> Option<usize> {
     let index = group.iter().position(|(key, _)| *key == paragraph)?;
     Some(group.iter().take(index).map(|(_, length)| length).sum())
 }
 
 /// The place at the byte `offset` of the text of the paragraphs `group` read one after the
 /// other: in the first paragraph that holds it for the affinity before, else in the last.
-fn group_place(
-    group: &[(NodeKey, usize)],
-    offset: usize,
-    affinity: Affinity,
-) -> Option<EditPosition> {
+fn group_place(group: &Group, offset: usize, affinity: Affinity) -> Option<EditPosition> {
     let mut start = 0;
     let mut found = None;
     for (paragraph, length) in group {

@@ -248,7 +248,7 @@ impl Work<'_> {
             self.split_changes_at(range.start)?;
             self.split_changes_at(range.end)?;
         }
-        let (mut found, touched) = self.met_changes(range, &paragraphs, caret)?;
+        let (mut found, touched) = self.met_changes(range, &paragraphs, caret);
         for node in &found {
             check_unlocked(&self.part, *node)?;
         }
@@ -353,7 +353,7 @@ impl Work<'_> {
         range: EditRange,
         paragraphs: &[NodeKey],
         caret: bool,
-    ) -> Result<(BTreeSet<NodeKey>, Vec<NodeKey>), Refusal> {
+    ) -> (BTreeSet<NodeKey>, Vec<NodeKey>) {
         let mut found = BTreeSet::new();
         let mut touched = Vec::new();
         for paragraph in paragraphs {
@@ -379,7 +379,7 @@ impl Work<'_> {
         for paragraph in &touched {
             found.extend(self.table_changes(*paragraph));
         }
-        Ok((found, touched))
+        (found, touched)
     }
 
     /// Adds the revision elements of the paragraph `paragraph`, of the text of `map`, that
@@ -651,12 +651,11 @@ impl Work<'_> {
             .element_children(paragraph)
             .filter(|child| !self.part.is(*child, W, "pPr"))
             .collect();
-        let mut index = w_child(&self.part, next, "pPr")
+        let first = w_child(&self.part, next, "pPr")
             .and_then(|properties| index_in_parent(&self.part, properties))
             .map_or(0, |at| at + 1);
-        for child in content {
+        for (index, child) in (first..).zip(content) {
             self.part.move_node(child, next, index)?;
-            index += 1;
         }
         self.remove(paragraph)
     }
