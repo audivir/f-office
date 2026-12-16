@@ -2,12 +2,12 @@
 
 use f_office_drawingml::color::{LightnessStep, SchemeSlot};
 use f_office_paint::Rgb;
-use f_office_units::scale::PERCENT;
+use f_office_units::scale::THOUSANDTHS;
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::ns::W;
-use crate::params::{HIGHLIGHT_COLORS, SHADING_PERCENTS};
+use crate::params::{HIGHLIGHT_COLORS, SHADING_SHARES};
 use crate::reader::PartReader;
 
 /// A text color.
@@ -41,7 +41,8 @@ impl Color {
 /// White, as the red, green and blue of a [`Color::Rgb`].
 pub const WHITE: [u8; 3] = [u8::MAX; 3];
 
-/// A pattern of shading: none, or the share in percent of the foreground color over the fill.
+/// A pattern of shading: none, or the share in thousandths of the foreground color over the
+/// fill.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pattern {
     /// No shading (`nil`).
@@ -50,74 +51,35 @@ pub(super) enum Pattern {
     Share(i64),
 }
 
-/// `ST_Shd`: the percent patterns as their share in [`SHADING_PERCENTS`], and the stripes and
+/// `ST_Shd`: the percent patterns as their share in [`SHADING_SHARES`], and the stripes and
 /// crosses as the fill alone. A missing pattern is `clear`.
 pub(super) const SHADING: &Values<Pattern> = &Values::new(&[
     own("nil", Pattern::Nil),
     own("clear", Pattern::Share(0)),
-    own("solid", Pattern::Share(PERCENT)),
-    own(SHADING_PERCENTS[0].0, Pattern::Share(SHADING_PERCENTS[0].1)),
-    own(SHADING_PERCENTS[1].0, Pattern::Share(SHADING_PERCENTS[1].1)),
-    own(SHADING_PERCENTS[2].0, Pattern::Share(SHADING_PERCENTS[2].1)),
-    own(SHADING_PERCENTS[3].0, Pattern::Share(SHADING_PERCENTS[3].1)),
-    own(SHADING_PERCENTS[4].0, Pattern::Share(SHADING_PERCENTS[4].1)),
-    own(SHADING_PERCENTS[5].0, Pattern::Share(SHADING_PERCENTS[5].1)),
-    own(SHADING_PERCENTS[6].0, Pattern::Share(SHADING_PERCENTS[6].1)),
-    own(SHADING_PERCENTS[7].0, Pattern::Share(SHADING_PERCENTS[7].1)),
-    own(SHADING_PERCENTS[8].0, Pattern::Share(SHADING_PERCENTS[8].1)),
-    own(SHADING_PERCENTS[9].0, Pattern::Share(SHADING_PERCENTS[9].1)),
-    own(
-        SHADING_PERCENTS[10].0,
-        Pattern::Share(SHADING_PERCENTS[10].1),
-    ),
-    own(
-        SHADING_PERCENTS[11].0,
-        Pattern::Share(SHADING_PERCENTS[11].1),
-    ),
-    own(
-        SHADING_PERCENTS[12].0,
-        Pattern::Share(SHADING_PERCENTS[12].1),
-    ),
-    own(
-        SHADING_PERCENTS[13].0,
-        Pattern::Share(SHADING_PERCENTS[13].1),
-    ),
-    own(
-        SHADING_PERCENTS[14].0,
-        Pattern::Share(SHADING_PERCENTS[14].1),
-    ),
-    own(
-        SHADING_PERCENTS[15].0,
-        Pattern::Share(SHADING_PERCENTS[15].1),
-    ),
-    own(
-        SHADING_PERCENTS[16].0,
-        Pattern::Share(SHADING_PERCENTS[16].1),
-    ),
-    own(
-        SHADING_PERCENTS[17].0,
-        Pattern::Share(SHADING_PERCENTS[17].1),
-    ),
-    own(
-        SHADING_PERCENTS[18].0,
-        Pattern::Share(SHADING_PERCENTS[18].1),
-    ),
-    own(
-        SHADING_PERCENTS[19].0,
-        Pattern::Share(SHADING_PERCENTS[19].1),
-    ),
-    own(
-        SHADING_PERCENTS[20].0,
-        Pattern::Share(SHADING_PERCENTS[20].1),
-    ),
-    own(
-        SHADING_PERCENTS[21].0,
-        Pattern::Share(SHADING_PERCENTS[21].1),
-    ),
-    own(
-        SHADING_PERCENTS[22].0,
-        Pattern::Share(SHADING_PERCENTS[22].1),
-    ),
+    own("solid", Pattern::Share(THOUSANDTHS)),
+    own(SHADING_SHARES[0].0, Pattern::Share(SHADING_SHARES[0].1)),
+    own(SHADING_SHARES[1].0, Pattern::Share(SHADING_SHARES[1].1)),
+    own(SHADING_SHARES[2].0, Pattern::Share(SHADING_SHARES[2].1)),
+    own(SHADING_SHARES[3].0, Pattern::Share(SHADING_SHARES[3].1)),
+    own(SHADING_SHARES[4].0, Pattern::Share(SHADING_SHARES[4].1)),
+    own(SHADING_SHARES[5].0, Pattern::Share(SHADING_SHARES[5].1)),
+    own(SHADING_SHARES[6].0, Pattern::Share(SHADING_SHARES[6].1)),
+    own(SHADING_SHARES[7].0, Pattern::Share(SHADING_SHARES[7].1)),
+    own(SHADING_SHARES[8].0, Pattern::Share(SHADING_SHARES[8].1)),
+    own(SHADING_SHARES[9].0, Pattern::Share(SHADING_SHARES[9].1)),
+    own(SHADING_SHARES[10].0, Pattern::Share(SHADING_SHARES[10].1)),
+    own(SHADING_SHARES[11].0, Pattern::Share(SHADING_SHARES[11].1)),
+    own(SHADING_SHARES[12].0, Pattern::Share(SHADING_SHARES[12].1)),
+    own(SHADING_SHARES[13].0, Pattern::Share(SHADING_SHARES[13].1)),
+    own(SHADING_SHARES[14].0, Pattern::Share(SHADING_SHARES[14].1)),
+    own(SHADING_SHARES[15].0, Pattern::Share(SHADING_SHARES[15].1)),
+    own(SHADING_SHARES[16].0, Pattern::Share(SHADING_SHARES[16].1)),
+    own(SHADING_SHARES[17].0, Pattern::Share(SHADING_SHARES[17].1)),
+    own(SHADING_SHARES[18].0, Pattern::Share(SHADING_SHARES[18].1)),
+    own(SHADING_SHARES[19].0, Pattern::Share(SHADING_SHARES[19].1)),
+    own(SHADING_SHARES[20].0, Pattern::Share(SHADING_SHARES[20].1)),
+    own(SHADING_SHARES[21].0, Pattern::Share(SHADING_SHARES[21].1)),
+    own(SHADING_SHARES[22].0, Pattern::Share(SHADING_SHARES[22].1)),
     another("horzStripe", Pattern::Share(0)),
     another("vertStripe", Pattern::Share(0)),
     another("reverseDiagStripe", Pattern::Share(0)),
@@ -133,8 +95,9 @@ pub(super) const SHADING: &Values<Pattern> = &Values::new(&[
 ]);
 
 /// Reads the fill of a shading element (`w:shd`): its background `w:fill`, with the share of
-/// its foreground `w:color` that the pattern `w:val` gives, such as 20% for `pct20` and all of
-/// it for `solid`. No fill, or a clear one, gives `None`, and so does `w:val="nil"`.
+/// its foreground `w:color` that the pattern `w:val` gives, such as 20% for `pct20`, 12.5% for
+/// `pct12` and all of it for `solid`. No fill, or a clear one, gives `None`, and so does
+/// `w:val="nil"`.
 pub(crate) fn read_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
     let pattern = reader.enumeration(node, "val", SHADING);
     shading_fill(reader.doc, node, pattern)
@@ -156,19 +119,25 @@ fn shading_fill(doc: &Document, node: NodeId, pattern: Option<Pattern>) -> Optio
     if share == 0 {
         return fill.map(Color::Rgb);
     }
-    // An automatic foreground is black, and an automatic background white.
+    // An automatic foreground is black, also over a dark background, and an automatic
+    // background white.
     let front = color("color").unwrap_or([0; 3]);
     let back = fill.unwrap_or(WHITE);
-    let mix = |f: u8, b: u8| {
-        let (f, b) = (i64::from(f), i64::from(b));
-        let mixed = (f * share + b * (PERCENT - share) + PERCENT / 2) / PERCENT;
-        u8::try_from(mixed).unwrap_or(u8::MAX)
-    };
     Some(Color::Rgb([
-        mix(front[0], back[0]),
-        mix(front[1], back[1]),
-        mix(front[2], back[2]),
+        mix(front[0], back[0], share),
+        mix(front[1], back[1], share),
+        mix(front[2], back[2], share),
     ]))
+}
+
+/// One channel of a shading's fill: the background `back` moved toward the foreground `front`
+/// by `share` thousandths of their difference, to the nearest level, a half toward the
+/// foreground.
+fn mix(front: u8, back: u8, share: i64) -> u8 {
+    let step = (i64::from(front) - i64::from(back)) * share;
+    let levels = (step.abs() + THOUSANDTHS / 2) / THOUSANDTHS;
+    let mixed = i64::from(back) + levels * step.signum();
+    u8::try_from(mixed).unwrap_or(u8::MAX)
 }
 
 /// The shading that a table cell gives itself (`w:tcPr/w:shd`). The fill of its table style

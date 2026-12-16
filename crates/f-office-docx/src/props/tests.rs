@@ -361,14 +361,82 @@ fn reads_shading_with_its_pattern() {
         shading(r#"w:val="pct20" w:color="auto" w:fill="FFFFFF""#),
         fill(204, 204, 204)
     );
+    // Half of the way from white to red is 127.5 levels, which rounds toward the red.
     assert_eq!(
         shading(r#"w:val="pct50" w:color="FF0000""#),
-        fill(255, 128, 128)
+        fill(255, 127, 127)
     );
     assert_eq!(
         shading(r#"w:val="horzStripe" w:fill="00FF00""#),
         fill(0, 255, 0)
     );
+}
+
+#[test]
+fn mixes_percent_patterns_toward_the_foreground_on_a_half() {
+    let shading = |attributes: &str| {
+        let doc = parse(&format!("<w:shd {attributes}/>"));
+        let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
+        super::read_shading(&mut PartReader::new(&doc), shd)
+    };
+    let cases = [
+        // 10% of black over white is 25.5 levels below white, and of white over black 25.5
+        // levels above black: each half goes toward the foreground.
+        (
+            r#"w:val="pct10" w:color="auto" w:fill="auto""#,
+            [229, 229, 229],
+        ),
+        (
+            r#"w:val="pct10" w:color="FFFFFF" w:fill="000000""#,
+            [26, 26, 26],
+        ),
+        (
+            r#"w:val="pct50" w:color="auto" w:fill="auto""#,
+            [127, 127, 127],
+        ),
+        (
+            r#"w:val="pct50" w:color="FFFFFF" w:fill="000000""#,
+            [128, 128, 128],
+        ),
+        // The patterns of an eighth take their true share: 12.5% of 255 is 31.875 levels.
+        (
+            r#"w:val="pct12" w:color="auto" w:fill="auto""#,
+            [223, 223, 223],
+        ),
+        (
+            r#"w:val="pct37" w:color="FFFFFF" w:fill="000000""#,
+            [96, 96, 96],
+        ),
+        (
+            r#"w:val="pct87" w:color="auto" w:fill="auto""#,
+            [32, 32, 32],
+        ),
+        // Each channel on its own: the blue moves 10.5 levels down from 153 by 37.5% of 28.
+        (
+            r#"w:val="pct37" w:color="1F497D" w:fill="FFFF99""#,
+            [171, 187, 142],
+        ),
+        (
+            r#"w:val="pct62" w:color="C0504D" w:fill="4F81BD""#,
+            [150, 98, 119],
+        ),
+        (
+            r#"w:val="pct25" w:color="7030A0" w:fill="92D050""#,
+            [137, 168, 100],
+        ),
+        // An automatic foreground stays black over a dark background.
+        (
+            r#"w:val="pct50" w:color="auto" w:fill="1F3864""#,
+            [15, 28, 50],
+        ),
+        (
+            r#"w:val="pct87" w:color="auto" w:fill="1F3864""#,
+            [4, 7, 12],
+        ),
+    ];
+    for (attributes, rgb) in cases {
+        assert_eq!(shading(attributes), Some(Color::Rgb(rgb)), "{attributes}");
+    }
 }
 
 #[test]

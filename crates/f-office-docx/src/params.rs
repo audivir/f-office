@@ -2803,36 +2803,37 @@ pub const SIX_WEB_HIGHLIGHT_COLORS: [(&str, [u8; 3]); 16] = [
     ("lightGray", [211, 211, 211]),
 ];
 
-/// The share in percent of the foreground color in each percent pattern of shading (`ST_Shd`,
-/// ECMA-376 Part 1): the number in the pattern's name, which rounds down the patterns of an
-/// eighth, such as `pct12` for 12.5%.
+/// The share in thousandths of the foreground color in each percent pattern of shading
+/// (`ST_Shd`, ECMA-376 Part 1): ten times the number in the pattern's name, and for the
+/// patterns of an eighth, whose names round their share down, the eighth itself, such as 125
+/// for `pct12`.
 ///
-/// - unit: percent
+/// - unit: thousandths
 /// - status: specified
-pub const SHADING_PERCENTS: [(&str, i64); 23] = [
-    ("pct5", 5),
-    ("pct10", 10),
-    ("pct12", 12),
-    ("pct15", 15),
-    ("pct20", 20),
-    ("pct25", 25),
-    ("pct30", 30),
-    ("pct35", 35),
-    ("pct37", 37),
-    ("pct40", 40),
-    ("pct45", 45),
-    ("pct50", 50),
-    ("pct55", 55),
-    ("pct60", 60),
-    ("pct62", 62),
-    ("pct65", 65),
-    ("pct70", 70),
-    ("pct75", 75),
-    ("pct80", 80),
-    ("pct85", 85),
-    ("pct87", 87),
-    ("pct90", 90),
-    ("pct95", 95),
+pub const SHADING_SHARES: [(&str, i64); 23] = [
+    ("pct5", 50),
+    ("pct10", 100),
+    ("pct12", 125),
+    ("pct15", 150),
+    ("pct20", 200),
+    ("pct25", 250),
+    ("pct30", 300),
+    ("pct35", 350),
+    ("pct37", 375),
+    ("pct40", 400),
+    ("pct45", 450),
+    ("pct50", 500),
+    ("pct55", 550),
+    ("pct60", 600),
+    ("pct62", 625),
+    ("pct65", 650),
+    ("pct70", 700),
+    ("pct75", 750),
+    ("pct80", 800),
+    ("pct85", 850),
+    ("pct87", 875),
+    ("pct90", 900),
+    ("pct95", 950),
 ];
 
 // The calendar of `DATE` and `TIME` fields.
