@@ -543,48 +543,44 @@ mod tests {
         );
         let base_doc = Document::parse(base_xml.as_bytes(), &Limits::default()).unwrap();
         let base = ShapeTheme::read(&base_doc, base_doc.root().unwrap(), &mut Warnings::new());
-
         let apply = |body: &str| {
             let xml = format!(r#"<a:themeOverride xmlns:a="{A}">{body}</a:themeOverride>"#);
             let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
             base.with_override(&doc, doc.root().unwrap(), &mut Warnings::new())
         };
-        let hex = |theme: &ShapeTheme, slot: SchemeSlot| {
-            let (rgb, _) = DrawColor::scheme(slot).resolve(&theme.colors).unwrap();
-            format!("{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b)
+        let summary = |theme: &ShapeTheme| {
+            let (rgb, _) = DrawColor::scheme(SchemeSlot::Accent1)
+                .resolve(&theme.colors)
+                .unwrap();
+            let (line_rgb, width) = theme
+                .line_style(1, DrawColor::scheme(SchemeSlot::Dark1).tinted(75_000))
+                .map(|(color, w)| {
+                    let (c, _) = color.resolve(&theme.colors).unwrap();
+                    (format!("{:02X}{:02X}{:02X}", c.r, c.g, c.b), w)
+                })
+                .unwrap();
+            (
+                format!("{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b),
+                line_rgb,
+                width,
+            )
         };
 
-        // Empty override leaves base untouched.
         assert_eq!(apply(""), base);
-
-        // Color-only override replaces clrScheme while preserving fmtScheme.
-        let clr_only = apply(
-            r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="C0504D"/></a:accent1></a:clrScheme>"#,
-        );
-        assert_eq!(hex(&clr_only, SchemeSlot::Accent1), "C0504D");
-        assert_eq!(clr_only.line_width(1), Length::from_emus(6_350));
-
-        // Format-only override replaces fmtScheme while preserving clrScheme.
-        let fmt_only = apply(
-            r#"<a:fmtScheme><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"><a:shade val="95000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
-        );
-        assert_eq!(hex(&fmt_only, SchemeSlot::Accent1), "5B9BD5");
-        assert_eq!(fmt_only.line_width(1), Length::from_emus(9_525));
-        let (tinted_color, width) = fmt_only
-            .line_style(1, DrawColor::scheme(SchemeSlot::Dark1).tinted(75_000))
-            .unwrap();
-        let (rgb, _) = tinted_color.resolve(&fmt_only.colors).unwrap();
+        let clr = r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="C0504D"/></a:accent1></a:clrScheme>"#;
+        let fmt = r#"<a:fmtScheme><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"><a:shade val="95000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#;
+        let emu = |n| Length::from_emus(n).unwrap();
         assert_eq!(
-            (format!("{:02X}{:02X}{:02X}", rgb.r, rgb.g, rgb.b), width),
-            ("868686".to_owned(), Length::from_emus(9_525).unwrap())
+            summary(&apply(clr)),
+            ("C0504D".to_owned(), "898989".to_owned(), emu(6_350))
         );
-
-        // Full override replaces both.
-        let full = apply(concat!(
-            r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="8064A2"/></a:accent1></a:clrScheme>"#,
-            r#"<a:fmtScheme><a:lnStyleLst><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
-        ));
-        assert_eq!(hex(&full, SchemeSlot::Accent1), "8064A2");
-        assert_eq!(full.line_width(1), Length::from_emus(12_700));
+        assert_eq!(
+            summary(&apply(fmt)),
+            ("5B9BD5".to_owned(), "868686".to_owned(), emu(9_525))
+        );
+        assert_eq!(
+            summary(&apply(&format!("{clr}{fmt}"))),
+            ("C0504D".to_owned(), "868686".to_owned(), emu(9_525))
+        );
     }
 }

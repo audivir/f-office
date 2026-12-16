@@ -1969,7 +1969,7 @@ fn charts<'a>(
             let override_theme = chart_theme_override(package, &name, theme, reading);
             let saved_colors = override_theme
                 .as_ref()
-                .map(|ovr| std::mem::replace(&mut reading.colors, ovr.shapes.colors.clone()));
+                .map(|ovr| std::mem::replace(&mut reading.colors, ovr.shapes.colors));
             let chart = parts::read_with(&doc, (&name, root), reading, |reader, space| {
                 chart::read(reader, space, rules)
             });

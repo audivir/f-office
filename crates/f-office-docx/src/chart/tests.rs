@@ -7734,13 +7734,10 @@ fn point_label_sppr_replaces_series_box_wholesale() {
     assert_eq!(point_box(2), None);
 }
 
-#[test]
-fn attaches_chart_theme_override_and_merges_partial_schemes() {
-    use crate::props::FontRef;
+fn read_chart_theme_override(
+    override_body: Option<&str>,
+) -> (crate::styles::Theme, Option<Box<crate::styles::Theme>>) {
     use crate::testing::{self, DOCUMENT, WordParts as _};
-    use f_office_drawingml::color::{DrawColor, SchemeSlot};
-    use f_office_units::Length;
-
     let base_theme = concat!(
         r#"<?xml version="1.0" encoding="UTF-8"?>"#,
         r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements>"#,
@@ -7749,80 +7746,90 @@ fn attaches_chart_theme_override_and_merges_partial_schemes() {
         r#"<a:fmtScheme><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
         r#"</a:themeElements></a:theme>"#,
     );
+    let mut builder = testing::docx(&format!("{}<w:sectPr/>", chart_paragraph("c1")))
+        .relationship(DOCUMENT, "t1", "theme", "theme/theme1.xml")
+        .part("word/theme/theme1.xml", base_theme)
+        .relationship(DOCUMENT, "c1", "chart", "charts/chart1.xml")
+        .part("word/charts/chart1.xml", default_chart("b", TITLE))
+        .plain_styles();
+    if let Some(body) = override_body {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{body}</a:themeOverride>"#
+        );
+        builder = builder
+            .relationship(
+                "word/charts/chart1.xml",
+                "to1",
+                "themeOverride",
+                "../theme/themeOverride1.xml",
+            )
+            .part("word/theme/themeOverride1.xml", xml);
+    }
+    let bytes = builder.zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options::default();
+    let profile = options.profile().unwrap();
+    let parsed = crate::ParsedDocx::parse(&package, &options, &profile).unwrap();
+    let chart = chart_of(&parsed.body.blocks[0]);
+    (parsed.theme, chart.theme.clone())
+}
 
-    let read_chart_theme = |override_body: Option<&str>| {
-        let mut builder = testing::docx(&format!("{}<w:sectPr/>", chart_paragraph("c1")))
-            .relationship(DOCUMENT, "t1", "theme", "theme/theme1.xml")
-            .part("word/theme/theme1.xml", base_theme)
-            .relationship(DOCUMENT, "c1", "chart", "charts/chart1.xml")
-            .part("word/charts/chart1.xml", default_chart("b", TITLE))
-            .plain_styles();
-        if let Some(body) = override_body {
-            let xml = format!(
-                r#"<?xml version="1.0" encoding="UTF-8"?><a:themeOverride xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{body}</a:themeOverride>"#
-            );
-            builder = builder
-                .relationship(
-                    "word/charts/chart1.xml",
-                    "to1",
-                    "themeOverride",
-                    "../theme/themeOverride1.xml",
-                )
-                .part("word/theme/themeOverride1.xml", xml);
-        }
-        let bytes = builder.zip().unwrap();
-        let package =
-            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        let options = crate::Options::default();
-        let profile = options.profile().unwrap();
-        let parsed = crate::ParsedDocx::parse(&package, &options, &profile).unwrap();
-        let chart = chart_of(&parsed.body.blocks[0]);
-        (parsed.theme, chart.theme.clone())
+#[test]
+fn attaches_chart_theme_override_and_merges_partial_schemes() {
+    use crate::props::FontRef;
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+    use f_office_units::Length;
+
+    let summary = |theme: &crate::styles::Theme| {
+        let (a1, _) = DrawColor::scheme(SchemeSlot::Accent1)
+            .resolve(&theme.shapes.colors)
+            .unwrap();
+        (
+            format!("{:02X}{:02X}{:02X}", a1.r, a1.g, a1.b),
+            theme.family(&FontRef::MajorLatin).map(str::to_owned),
+            theme.family(&FontRef::MinorLatin).map(str::to_owned),
+            theme.shapes.line_width(1),
+        )
     };
+    let base_expected = (
+        "5B9BD5".to_owned(),
+        Some("Cambria".to_owned()),
+        Some("Calibri".to_owned()),
+        Length::from_emus(6_350),
+    );
 
-    // Without a themeOverride relationship, chart.theme is None and the document theme is untouched.
-    let (doc_theme, none_ovr) = read_chart_theme(None);
-    assert_eq!(none_ovr, None);
-    assert_eq!(doc_theme.family(&FontRef::MinorLatin), Some("Calibri"));
-    assert_eq!(doc_theme.shapes.line_width(1), Length::from_emus(6_350));
+    let (doc_theme, none_ovr) = read_chart_theme_override(None);
+    assert_eq!(
+        (none_ovr, summary(&doc_theme)),
+        (None, base_expected.clone())
+    );
 
-    // Full override updates colors, fonts, and format scheme without mutating document theme.
-    let (doc_theme, full_ovr) = read_chart_theme(Some(concat!(
+    let (doc_theme, full_ovr) = read_chart_theme_override(Some(concat!(
         r#"<a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:accent1><a:srgbClr val="C0504D"/></a:accent1></a:clrScheme>"#,
         r#"<a:fontScheme><a:majorFont><a:latin typeface="Arial"/></a:majorFont><a:minorFont><a:latin typeface="Times New Roman"/></a:minorFont></a:fontScheme>"#,
         r#"<a:fmtScheme><a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"><a:shade val="95000"/></a:schemeClr></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>"#,
     )));
-    let ovr = full_ovr.expect("full override");
-    let (doc_a1, _) = DrawColor::scheme(SchemeSlot::Accent1)
-        .resolve(&doc_theme.shapes.colors)
-        .unwrap();
-    let (ovr_a1, _) = DrawColor::scheme(SchemeSlot::Accent1)
-        .resolve(&ovr.shapes.colors)
-        .unwrap();
+    assert_eq!(summary(&doc_theme), base_expected);
     assert_eq!(
-        format!("{:02X}{:02X}{:02X}", doc_a1.r, doc_a1.g, doc_a1.b),
-        "5B9BD5"
+        summary(full_ovr.as_deref().unwrap()),
+        (
+            "C0504D".to_owned(),
+            Some("Arial".to_owned()),
+            Some("Times New Roman".to_owned()),
+            Length::from_emus(9_525),
+        )
     );
-    assert_eq!(
-        format!("{:02X}{:02X}{:02X}", ovr_a1.r, ovr_a1.g, ovr_a1.b),
-        "C0504D"
-    );
-    assert_eq!(ovr.family(&FontRef::MajorLatin), Some("Arial"));
-    assert_eq!(ovr.family(&FontRef::MinorLatin), Some("Times New Roman"));
-    assert_eq!(ovr.shapes.line_width(1), Length::from_emus(9_525));
 
-    // Font-only override preserves base colors and format scheme.
-    let (_, font_only) = read_chart_theme(Some(
+    let (_, font_only) = read_chart_theme_override(Some(
         r#"<a:fontScheme><a:majorFont><a:latin typeface="Courier New"/></a:majorFont><a:minorFont><a:latin typeface="Georgia"/></a:minorFont></a:fontScheme>"#,
     ));
-    let font_only = font_only.expect("font-only override");
-    let (fo_a1, _) = DrawColor::scheme(SchemeSlot::Accent1)
-        .resolve(&font_only.shapes.colors)
-        .unwrap();
     assert_eq!(
-        format!("{:02X}{:02X}{:02X}", fo_a1.r, fo_a1.g, fo_a1.b),
-        "5B9BD5"
+        summary(font_only.as_deref().unwrap()),
+        (
+            "5B9BD5".to_owned(),
+            Some("Courier New".to_owned()),
+            Some("Georgia".to_owned()),
+            Length::from_emus(6_350),
+        )
     );
-    assert_eq!(font_only.family(&FontRef::MinorLatin), Some("Georgia"));
-    assert_eq!(font_only.shapes.line_width(1), Length::from_emus(6_350));
 }

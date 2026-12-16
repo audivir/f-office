@@ -2222,7 +2222,7 @@ impl<'a> Shaper<'a> {
     #[must_use]
     pub fn fork(&self) -> Self {
         let mut forked = Self::new(self.fonts, self.theme, self.table, &self.settings);
-        forked.theme_override = self.theme_override.clone();
+        forked.theme_override.clone_from(&self.theme_override);
         forked.east_asian_default = self.east_asian_default;
         forked
     }
