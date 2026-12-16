@@ -550,7 +550,6 @@ fn keep_apart(
     );
     let baseline = device.shift_dots(base.rise);
     let exact_baseline = base.rise + base.math.shift_rest;
-    let reference = base.math.drawn_lift;
     let part = |range: &Range<usize>| pieces.get(range.clone()).unwrap_or(&[]);
     let (Some((_, top)), Some((bottom, _)), Some((_, exact_top)), Some((exact_bottom, _))) = (
         gap_minimums::ink(shaper, &device, part(&subscript)),
@@ -574,10 +573,10 @@ fn keep_apart(
         exact_baseline,
     ));
     if let Some(part) = pieces.get_mut(subscript) {
-        gap_minimums::move_script((shaper, device), part, (drop, exact_drop), reference);
+        gap_minimums::move_script((shaper, device), part, (drop, exact_drop));
     }
     if let Some(part) = pieces.get_mut(superscript) {
-        gap_minimums::move_script((shaper, device), part, (rise, exact_rise), reference);
+        gap_minimums::move_script((shaper, device), part, (rise, exact_rise));
     }
 }
 
@@ -603,7 +602,6 @@ fn keep_above(
     let bottom_min = (base.size * units).div_round(em);
     let baseline = device.shift_dots(base.rise);
     let exact_baseline = base.rise + base.math.shift_rest;
-    let reference = base.math.drawn_lift;
     let Some(part) = pieces.get_mut(superscript) else {
         return;
     };
@@ -615,7 +613,7 @@ fn keep_above(
     };
     let rise = (bottom_min - (bottom - baseline)).max(Length::ZERO);
     let exact_rise = (bottom_min - (exact_bottom - exact_baseline)).max(Length::ZERO);
-    gap_minimums::move_script((shaper, device), part, (rise, exact_rise), reference);
+    gap_minimums::move_script((shaper, device), part, (rise, exact_rise));
 }
 
 /// Drops the subscript `subscript` of a base without a superscript, a range of `pieces`, until
@@ -640,7 +638,6 @@ fn keep_below(
     let top_max = (base.size * units).div_round(em);
     let baseline = device.shift_dots(base.rise);
     let exact_baseline = base.rise + base.math.shift_rest;
-    let reference = base.math.drawn_lift;
     let Some(part) = pieces.get_mut(subscript) else {
         return;
     };
@@ -652,7 +649,7 @@ fn keep_below(
     };
     let drop = (top_max - (top - baseline)).min(Length::ZERO);
     let exact_drop = (top_max - (exact_top - exact_baseline)).min(Length::ZERO);
-    gap_minimums::move_script((shaper, device), part, (drop, exact_drop), reference);
+    gap_minimums::move_script((shaper, device), part, (drop, exact_drop));
 }
 
 /// Moves a limit of an integral inside a line, the pieces of `pieces` from `start` on, on the

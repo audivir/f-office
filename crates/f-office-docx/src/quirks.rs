@@ -3121,33 +3121,34 @@ pub enum ScriptMoveRest {
 }
 quirk!(ScriptMoveRest: Kept, Exact);
 
-/// The size at which a part of an equation (a numerator, a denominator, a part of a stack, a
-/// superscript or a subscript) takes the shift of its step from its base for the place where the
-/// device draws it: the base's size itself, or that size rounded up to whole dots of the layout
-/// device, the size in whole pixels at which the device draws the base's font. The line, the room
-/// of the part's ink, the gap rules and the needs of delimiters keep the exact shift.
+/// How the device draws a part of an equation (a numerator, a denominator, a part of a stack, a
+/// superscript or a subscript) from its base: at the shift of each step at the base's size
+/// itself, or at that size rounded up to whole dots of the layout device, the size in whole pixels
+/// at which the device draws the base's font, with each step's shift rounded to whole dots or
+/// only their sum. The line, the room of the part's ink, the gap rules and the needs of
+/// delimiters keep the exact shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathShiftSize {
-    /// The part is drawn at the shift at the base's exact size.
+    /// The part is drawn at the shifts at the base's exact size.
     ///
     /// - class: undocumented
     /// - status: derived
     Exact,
-    /// The part is drawn at the shift at the base's size rounded up to whole dots, and a gap rule
-    /// that moves it away from its base or its bar uses up its own drawn lift: the part stands
-    /// at the farther of the two places.
+    /// The part is drawn at the shifts at the base's size rounded up to whole dots, each step's
+    /// shift rounded to whole dots on its own, so that each part stands at whole dots from its
+    /// base's drawn place.
     ///
     /// - class: undocumented
     /// - status: unknown
     WholeDotsUp,
-    /// The part is drawn at the shift at the base's size rounded up to whole dots, and its drawn
-    /// lift stays on top of a gap rule's move.
+    /// The part is drawn at the shifts at the base's size rounded up to whole dots, with only
+    /// their sum rounded to whole dots.
     ///
     /// - class: undocumented
     /// - status: unknown
-    WholeDotsUpOverMoves,
+    WholeDotsUpRoundedSum,
 }
-quirk!(MathShiftSize: Exact, WholeDotsUp, WholeDotsUpOverMoves);
+quirk!(MathShiftSize: Exact, WholeDotsUp, WholeDotsUpRoundedSum);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.

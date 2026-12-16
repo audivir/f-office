@@ -300,10 +300,10 @@ pub struct MathFace {
     pub shift_rest: Length,
     /// The whole dots by which the device draws the run's glyphs, and the bars and lines that
     /// stand on them, above the place that the layout gives them: where the parts of an equation
-    /// take their shift at their base's size rounded up to whole dots (`MathShiftSize`), that
-    /// sum of shifts less the exact sum, each to the nearest dot, less what a gap rule's move
-    /// uses up, and none elsewhere. The room of the line and every measure of the layout keep
-    /// the run's own rise.
+    /// take their shift at their base's size rounded up to whole dots (`MathShiftSize`), the sum
+    /// of those shifts, as the target rounds them, less the exact sum to the nearest dot, and
+    /// none elsewhere. A gap rule's move keeps it. The room of the line and every measure of the
+    /// layout keep the run's own rise.
     pub drawn_lift: Length,
 }
 

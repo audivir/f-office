@@ -2315,38 +2315,11 @@ impl<'a> Shaper<'a> {
     /// The face `face` moved as [`Self::moved`] moves it by `by`, with its shift rest grown by
     /// `rest`: a part whose exact place moves by more or less than its drawn place.
     pub fn moved_exactly(&mut self, face: FaceIndex, (by, rest): (Length, Length)) -> FaceIndex {
-        self.moved_with_lift(face, (by, rest), |lift| lift)
-    }
-
-    /// The face `face` moved as [`Self::moved_exactly`] moves it, by a gap rule that keeps a part
-    /// away from its base or its bar, whose drawn lift is `reference`: the part's drawn lift
-    /// takes the move as the target says (`ShaperSettings::lift_after_gap_move`).
-    pub fn moved_by_gap(
-        &mut self,
-        face: FaceIndex,
-        (by, rest): (Length, Length),
-        reference: Length,
-    ) -> FaceIndex {
-        let settings = self.settings;
-        self.moved_with_lift(face, (by, rest), |lift| {
-            settings.lift_after_gap_move(lift, by, reference)
-        })
-    }
-
-    /// The face `face` moved by `by` with its shift rest grown by `rest` and its drawn lift as
-    /// `lift` gives it from the face's own.
-    fn moved_with_lift(
-        &mut self,
-        face: FaceIndex,
-        (by, rest): (Length, Length),
-        lift: impl Fn(Length) -> Length,
-    ) -> FaceIndex {
         let Some(mut moved) = self.faces().get(face).copied() else {
             return face;
         };
         moved.rise += by;
         moved.math.shift_rest += rest;
-        moved.math.drawn_lift = lift(moved.math.drawn_lift);
         if moved.math.in_fraction || matches!(moved.math.room, MathRoom::Ink { .. }) {
             moved.raised += by;
         }
@@ -2734,25 +2707,24 @@ impl<'a> Shaper<'a> {
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
-        let (size, rise, in_fraction, (shift_rest, drawn_lift)) = if let Some(script) =
-            props.math_script
-        {
-            let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
-            let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
-            let size = |base| self.settings.math_shift_size(base);
-            let round = |shift| self.settings.math_drawn_step(shift);
-            let drawn = look::DrawnSteps {
-                size: &size,
-                round: &round,
+        let (size, rise, in_fraction, (shift_rest, drawn_lift)) =
+            if let Some(script) = props.math_script {
+                let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
+                let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
+                let size = |base| self.settings.math_shift_size(base);
+                let round = |shift| self.settings.math_drawn_step(shift);
+                let drawn = look::DrawnSteps {
+                    size: &size,
+                    round: &round,
+                };
+                math_size_and_rise(props, script, dot, drawn, &limit, &axis)
+            } else {
+                let scale = self
+                    .settings
+                    .script_scale(|| ScriptScale::of_face(&chosen.metrics, props.vertical));
+                let (size, rise) = size_and_rise(props, how, scale);
+                (size, rise, false, (Length::ZERO, Length::ZERO))
             };
-            math_size_and_rise(props, script, dot, drawn, &limit, &axis)
-        } else {
-            let scale = self
-                .settings
-                .script_scale(|| ScriptScale::of_face(&chosen.metrics, props.vertical));
-            let (size, rise) = size_and_rise(props, how, scale);
-            (size, rise, false, (Length::ZERO, Length::ZERO))
-        };
         let (line_size, raised) = if in_fraction {
             (size, rise)
         } else {
