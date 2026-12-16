@@ -211,11 +211,14 @@ impl Layout<'_> {
             depth,
         );
         let top = cell_top + margin;
-        // The face's height in whole pixels with its external leading, which the target may
-        // keep the square's top below.
-        let line_top = pels
-            .and_then(|pels| self.shaper.leaded_pixel_heights(index, pels))
-            .map(|(height, _)| height);
+        // The face's height in whole pixels with its external leading and the room that a font
+        // made for East Asian text gets above that line, which the target may keep the
+        // square's top below.
+        let line_top = pels.and_then(|pels| {
+            let (height, depth) = self.shaper.whole_pixel_heights(index, pels)?;
+            let (leaded, _) = self.shaper.leaded_pixel_heights(index, pels)?;
+            Some(leaded + face.east_asian_pixel_room(height + depth))
+        });
         let drawn_top = decisions::check_box_square_top(
             &self.context.quirks,
             &self.device,

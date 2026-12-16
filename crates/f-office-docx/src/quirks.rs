@@ -8239,9 +8239,10 @@ pub enum CheckBoxHeight {
     Side,
     /// As high as its side, but with the outer edge of its top stroke no higher than the face's
     /// line top in whole pixels above the baseline's dot: the face's height in whole pixels at
-    /// the device's pixels per em of its size and its external leading there, what its `hhea`
-    /// line holds beyond its win line, rounded to the nearest pixel. Where the side reaches
-    /// higher, the square is less high than wide.
+    /// the device's pixels per em of its size, its external leading there, what its `hhea` line
+    /// holds beyond its win line, rounded to the nearest pixel, and for a font made for East
+    /// Asian text the room that its line gets above that height in whole pixels. Where the side
+    /// reaches higher, the square is less high than wide.
     ///
     /// - class: undocumented
     /// - status: measured
