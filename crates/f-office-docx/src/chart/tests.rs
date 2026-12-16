@@ -7833,3 +7833,115 @@ fn attaches_chart_theme_override_and_merges_partial_schemes() {
         )
     );
 }
+
+#[test]
+fn indexes_standalone_line_bar_area_and_scatter_styles_by_series_idx() {
+    use crate::quirks::{ChartMarkerLooks, ChartScatter, ChartStyleLook};
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo)
+        .with_marker_looks(ChartMarkerLooks::StyleParts)
+        .with_scatter(ChartScatter::Drawn);
+
+    let read_part = |plot: &str, axes: &str| {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C}" xmlns:a="{A}"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{plot}{axes}</c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let doc = parse(&xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap()
+    };
+    let solid = |color: DrawColor| super::SeriesFill::Color(color);
+    let styled = |idx, total| super::SeriesFill::Color(super::style_color(idx, total).unwrap());
+    let cat_axes = r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>"#;
+    let val_axes = r#"<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="b"/><c:crossAx val="2"/></c:valAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>"#;
+    let vals = r#"<c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val>"#;
+
+    // Standalone line chart: c:idx (not XML position or c:order) picks color and marker symbol.
+    let line = read_part(
+        &format!(
+            r#"<c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:ser><c:idx val="1"/><c:order val="0"/>{vals}</c:ser><c:marker val="1"/><c:axId val="1"/><c:axId val="2"/></c:lineChart>"#
+        ),
+        cat_axes,
+    );
+    let markers = match &line.columns.group {
+        super::ChartGroup::Lines { looks, .. } => looks
+            .iter()
+            .map(|l| l.marker.as_ref().map(|m| m.symbol))
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        (
+            &line.columns.series[0].fill,
+            &line.columns.series[1].fill,
+            markers
+        ),
+        (
+            &solid(DrawColor::scheme(SchemeSlot::Accent5)),
+            &solid(DrawColor::scheme(SchemeSlot::Accent2)),
+            vec![
+                Some(super::MarkerSymbol::Star),
+                Some(super::MarkerSymbol::Square)
+            ]
+        )
+    );
+
+    // Standalone bar chart with idx=2 and idx=5 uses total = max(idx) + 1 = 6 (cycle 0 of 2: 76% shade).
+    let bar = read_part(
+        &format!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="2"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+        ),
+        cat_axes,
+    );
+    assert_eq!(
+        (&bar.columns.series[0].fill, &bar.columns.series[1].fill),
+        (&styled(2, 6), &styled(5, 6))
+    );
+
+    // Standalone area chart uses c:idx (idx=3, 4 -> total = 5, plain Accent4 and Accent5).
+    let area = read_part(
+        &format!(
+            r#"<c:areaChart><c:grouping val="standard"/><c:ser><c:idx val="3"/><c:order val="0"/>{vals}</c:ser><c:ser><c:idx val="4"/><c:order val="1"/>{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:areaChart>"#
+        ),
+        cat_axes,
+    );
+    assert_eq!(
+        (&area.columns.series[0].fill, &area.columns.series[1].fill),
+        (
+            &solid(DrawColor::scheme(SchemeSlot::Accent4)),
+            &solid(DrawColor::scheme(SchemeSlot::Accent5)),
+        )
+    );
+
+    // Scatter chart uses c:idx for both color (total = 6 -> 76% shade) and automatic marker symbol.
+    let xy = r#"<c:xVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:yVal>"#;
+    let scatter = read_part(
+        &format!(
+            r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="2"/><c:order val="0"/>{xy}</c:ser><c:ser><c:idx val="5"/><c:order val="1"/>{xy}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#
+        ),
+        val_axes,
+    );
+    let scatter_markers = match &scatter.columns.group {
+        super::ChartGroup::Scatter { looks, .. } => looks
+            .iter()
+            .map(|l| l.marker.as_ref().map(|m| m.symbol))
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        (
+            &scatter.columns.series[0].fill,
+            &scatter.columns.series[1].fill,
+            scatter_markers
+        ),
+        (
+            &styled(2, 6),
+            &styled(5, 6),
+            vec![
+                Some(super::MarkerSymbol::Triangle),
+                Some(super::MarkerSymbol::Circle)
+            ]
+        )
+    );
+}

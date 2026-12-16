@@ -6019,12 +6019,13 @@ impl Lines {
             return Err(ChartReason::SmoothLines);
         }
         let count = self.series.len();
+        let (offset, style_count) = match combo_colors {
+            Some((offset, total)) => (offset, total),
+            None => (0, style_slot_count(&self.series, 0)),
+        };
         let mut looks = Vec::with_capacity(count);
         for (index, (line, series)) in self.settings.iter().zip(&mut self.series).enumerate() {
-            let (style_index, style_count) = match combo_colors {
-                Some((offset, total)) => (series.index.unwrap_or(offset + index), total),
-                None => (index, count),
-            };
+            let style_index = series.index.unwrap_or(offset + index);
             let (width, dash) = if line.styled {
                 let palette = palette.ok_or(ChartReason::ChartStyle)?;
                 let color = style_color_for(palette, style_index, style_count)
@@ -6148,6 +6149,18 @@ fn style_ramp_step(index: usize, count: usize) -> Option<i64> {
     let total = i64::try_from(count).ok()?;
     let span = 2 * (PERCENT - CHART_STYLE_SHADE_FLOOR);
     Some(CHART_STYLE_SHADE_FLOOR + span.checked_mul(idx + 1)? / (total + 1))
+}
+
+/// Effective series color/marker slot count for `series`: the maximum `slot + 1` across all
+/// series (using XML position + `offset` when `<c:idx>` is omitted). Word uses this slot ceiling
+/// to determine the lightness cycle count of automatic style colors.
+fn style_slot_count(series: &[ChartSeries], offset: usize) -> usize {
+    series
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| s.index.unwrap_or(offset + i).checked_add(1))
+        .max()
+        .unwrap_or(offset + series.len())
 }
 
 /// The color that `palette` gives item `index` of a group of `count` items (series or slices).
@@ -7088,10 +7101,11 @@ fn drawn_group(
     let vary_by_category = if let Some(palette) = style_palette {
         match rules.bar_color_mode(bars.uniform_colors, series.len()) {
             BarColorMode::BySeries => {
-                let count = series.len();
+                let total = style_slot_count(&series, 0);
                 for (index, one) in series.iter_mut().enumerate() {
                     if !one.fill_written {
-                        let color = style_color_for(palette, index, count)
+                        let slot = one.index.unwrap_or(index);
+                        let color = style_color_for(palette, slot, total)
                             .ok_or(ChartReason::StyleColors)?;
                         one.fill = Warned::new(Some(color), Warnings::new());
                     }
@@ -7176,11 +7190,12 @@ fn drawn_areas(
     let stacking = rules.bar_stacking(areas.grouping)?;
     let mut series = areas.series;
     if let Some(palette) = style_palette {
-        let count = series.len();
+        let total = style_slot_count(&series, 0);
         for (index, one) in series.iter_mut().enumerate() {
             if !one.fill_written {
+                let slot = one.index.unwrap_or(index);
                 let color =
-                    style_color_for(palette, index, count).ok_or(ChartReason::StyleColors)?;
+                    style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
                 one.fill = Warned::new(Some(color), Warnings::new());
             }
         }
@@ -7247,7 +7262,7 @@ fn drawn_combo(
         }
     })?;
     let bar_count = bars.series.len();
-    let total = bar_count + lines.series.len();
+    let total = style_slot_count(&bars.series, 0).max(style_slot_count(&lines.series, bar_count));
     if bar_count == 0 {
         return Err(ChartReason::NoSeries);
     }
