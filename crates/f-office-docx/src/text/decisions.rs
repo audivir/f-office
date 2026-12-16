@@ -268,12 +268,10 @@ impl ShaperSettings {
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
             crate::quirks::MathShiftSize::WholeDotsUp => {
                 let own = lift - reference;
-                let farther = if by > Length::ZERO {
-                    own.max(by)
-                } else if by < Length::ZERO {
-                    own.min(by)
-                } else {
-                    return lift;
+                let farther = match by.cmp(&Length::ZERO) {
+                    std::cmp::Ordering::Greater => own.max(by),
+                    std::cmp::Ordering::Less => own.min(by),
+                    std::cmp::Ordering::Equal => return lift,
                 };
                 reference + farther - by
             }
