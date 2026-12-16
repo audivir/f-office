@@ -63,6 +63,7 @@ pub(in crate::layout) fn keep(
     };
     let base = device.shift_dots(bar.rise);
     let exact_base = bar.rise + bar.math.shift_rest;
+    let reference = bar.math.drawn_lift;
     let (top, bottom) = bar_edges(&device, bar.size);
     let (exact_top, exact_bottom) = exact_bar_edges(bar.size);
     let (units, em) = match stacked.minimum {
@@ -79,7 +80,7 @@ pub(in crate::layout) fn keep(
         let short = (minimum - (low - base - top)).max(Length::ZERO);
         let exact = (minimum - (exact_low - exact_base - exact_top)).max(Length::ZERO);
         if let Some(part) = pieces.get_mut(numerator) {
-            move_part_exactly((shaper, device), part, (short, exact));
+            move_part_exactly((shaper, device), part, (short, exact), reference);
         }
     }
     let denominator = stacked.denominator.clone();
@@ -91,7 +92,7 @@ pub(in crate::layout) fn keep(
         let short = (minimum - (base + bottom - high)).max(Length::ZERO);
         let exact = (minimum - (exact_base + exact_bottom - exact_high)).max(Length::ZERO);
         if let Some(part) = pieces.get_mut(denominator) {
-            move_part_exactly((shaper, device), part, (-short, -exact));
+            move_part_exactly((shaper, device), part, (-short, -exact), reference);
         }
     }
 }
@@ -273,12 +274,14 @@ pub(super) fn lift_part_with_leading(
 }
 
 /// Raises `pieces` by `by`, or lowers them when it is negative, to the nearest dot, where their
-/// exact places move by `exact`: each glyph, bar of a fraction or a radical and strut among them
-/// takes its face moved by the dots, and its shift rest grows by `exact` less them.
+/// exact places move by `exact`, away from a bar whose drawn lift is `reference`: each glyph, bar
+/// of a fraction or a radical and strut among them takes its face moved by the dots, and its
+/// shift rest grows by `exact` less them ([`Shaper::moved_by_gap`]).
 fn move_part_exactly(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     (by, exact): (Length, Length),
+    reference: Length,
 ) {
     let by = device.snap(by);
     let rest = exact - by;
@@ -297,18 +300,21 @@ fn move_part_exactly(
         };
         *face = *faces
             .entry(*face)
-            .or_insert_with(|| shaper.moved_exactly(*face, (by, rest)));
+            .or_insert_with(|| shaper.moved_by_gap(*face, (by, rest), reference));
     }
 }
 
 /// Raises the script `pieces` by `by`, or lowers it when it is negative, to the nearest dot, as
-/// a gap rule of scripts moves it, where the rule moves its exact place by `exact`: each glyph,
-/// bar of a fraction or a radical and strut among them takes its face moved by the dots, with
-/// the shift rest that the device gives a moved script ([`Device::script_move_rest`]).
+/// a gap rule of scripts moves it away from a base whose drawn lift is `reference`, where the
+/// rule moves its exact place by `exact`: each glyph, bar of a fraction or a radical and strut
+/// among them takes its face moved by the dots, with the shift rest that the device gives a
+/// moved script ([`Device::script_move_rest`]) and the drawn lift that the move leaves it
+/// ([`Shaper::moved_by_gap`]).
 pub(super) fn move_script(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
     (by, exact): (Length, Length),
+    reference: Length,
 ) {
     let by = device.snap(by);
     if by == Length::ZERO && exact == Length::ZERO {
@@ -330,7 +336,7 @@ pub(super) fn move_script(
                 .get(*face)
                 .map_or(Length::ZERO, |moved| moved.math.shift_rest);
             let kept = device.script_move_rest(rest, (by, exact));
-            shaper.moved_exactly(*face, (by, kept - rest))
+            shaper.moved_by_gap(*face, (by, kept - rest), reference)
         });
     }
 }

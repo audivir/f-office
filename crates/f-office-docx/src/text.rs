@@ -2315,11 +2315,38 @@ impl<'a> Shaper<'a> {
     /// The face `face` moved as [`Self::moved`] moves it by `by`, with its shift rest grown by
     /// `rest`: a part whose exact place moves by more or less than its drawn place.
     pub fn moved_exactly(&mut self, face: FaceIndex, (by, rest): (Length, Length)) -> FaceIndex {
+        self.moved_with_lift(face, (by, rest), |lift| lift)
+    }
+
+    /// The face `face` moved as [`Self::moved_exactly`] moves it, by a gap rule that keeps a part
+    /// away from its base or its bar, whose drawn lift is `reference`: the part's drawn lift
+    /// takes the move as the target says (`ShaperSettings::lift_after_gap_move`).
+    pub fn moved_by_gap(
+        &mut self,
+        face: FaceIndex,
+        (by, rest): (Length, Length),
+        reference: Length,
+    ) -> FaceIndex {
+        let settings = self.settings;
+        self.moved_with_lift(face, (by, rest), |lift| {
+            settings.lift_after_gap_move(lift, by, reference)
+        })
+    }
+
+    /// The face `face` moved by `by` with its shift rest grown by `rest` and its drawn lift as
+    /// `lift` gives it from the face's own.
+    fn moved_with_lift(
+        &mut self,
+        face: FaceIndex,
+        (by, rest): (Length, Length),
+        lift: impl Fn(Length) -> Length,
+    ) -> FaceIndex {
         let Some(mut moved) = self.faces().get(face).copied() else {
             return face;
         };
         moved.rise += by;
         moved.math.shift_rest += rest;
+        moved.math.drawn_lift = lift(moved.math.drawn_lift);
         if moved.math.in_fraction || matches!(moved.math.room, MathRoom::Ink { .. }) {
             moved.raised += by;
         }
