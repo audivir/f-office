@@ -1880,6 +1880,11 @@ value = "Kept"
 [quirks.CheckBoxSide]
 value = "ThreeStrokesAndDot"
 
+# The cell of a check box's square stands on the face's depth in whole pixels at the device's
+# size below the baseline: its `VDMX` depth there, or else `usWinDescent` rounded to the pixel.
+[quirks.CheckBoxTop]
+value = "PixelDescent"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

@@ -41,6 +41,7 @@ use super::line::height::WholeDots;
 use super::output::BodyArea;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
+use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
@@ -1107,6 +1108,30 @@ pub(in crate::layout) const fn vinculum_rounding(quirks: &Quirks, of: VinculumOf
         (VinculumOf::Radical | VinculumOf::Bar, MathBarDots::SixtyFourths) => {
             LineRounding::SixtyFourths
         }
+    }
+}
+
+/// The top of the cell, `cell` high, of a drawn check box whose face of size `size` has the
+/// ascent `ascent`, on a line whose baseline lies at `baseline`: the ascent above the baseline,
+/// on the device's dots; or, on a target of `CheckBoxTop::PixelDescent`, the cell's height above
+/// the face's depth in whole pixels at the device's pixels per em of the size (`pixel_descent`)
+/// below the baseline's dot, where the face gives one.
+pub(in crate::layout) fn check_box_top(
+    quirks: &Quirks,
+    device: &Device,
+    (baseline, ascent, size, cell): (Length, Length, Length, Length),
+    pixel_descent: impl FnOnce(u16) -> Option<i64>,
+) -> Length {
+    let hung = device.snap(baseline - ascent);
+    match quirks.check_box_top {
+        CheckBoxTop::Ascent => hung,
+        // quirk: CheckBoxTop::PixelDescent (src/quirks.rs)
+        CheckBoxTop::PixelDescent => u16::try_from(device.count(size, Rounding::HalfUp))
+            .ok()
+            .and_then(pixel_descent)
+            .map_or(hung, |depth| {
+                device.snap(baseline) + device.dots(depth) - cell
+            }),
     }
 }
 

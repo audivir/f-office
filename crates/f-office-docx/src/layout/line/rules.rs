@@ -195,14 +195,15 @@ impl Layout<'_> {
     }
 
     /// Draws the square of a check box form field. Its cell is as wide and as high as the
-    /// single line of its face, from the top of that line above the baseline, with the cell's
-    /// height in whole device units. Its strokes are `params::CHECK_BOX_STROKE` wide, to the
+    /// single line of its face, with the cell's height in whole device units, and its top where
+    /// the target's `CheckBoxTop` puts it: the face's ascent above the baseline, or the cell's
+    /// height above the face's pixel depth below the baseline. Its strokes are `params::CHECK_BOX_STROKE` wide, to the
     /// nearest device dot. Its side between the middles of the strokes is the cell less three
     /// strokes, and one dot less on a target with `CheckBoxSide::ThreeStrokesAndDot`, and the
     /// square stands in the middle of the cell, with the middles of its strokes on whole device
     /// dots.
-    fn check_box(&mut self, face: FaceIndex, x: Length, baseline: Length) {
-        let Some(face) = self.shaper.faces().get(face).copied() else {
+    fn check_box(&mut self, index: FaceIndex, x: Length, baseline: Length) {
+        let Some(face) = self.shaper.faces().get(index).copied() else {
             return;
         };
         let stroke = self.device.snap(params::CHECK_BOX_STROKE);
@@ -216,7 +217,17 @@ impl Layout<'_> {
         // never negative.
         let margin = self.device.floor((cell - side).div_toward_zero(2));
         let left = self.device.snap(x) + margin;
-        let top = self.device.snap(baseline - face.ascent()) + margin;
+        let cell_top = decisions::check_box_top(
+            &self.context.quirks,
+            &self.device,
+            (baseline, face.ascent(), face.size, cell),
+            |pels| {
+                self.shaper
+                    .whole_pixel_heights(index, pels)
+                    .map(|(_, depth)| depth)
+            },
+        );
+        let top = cell_top + margin;
         let half = stroke.div_toward_zero(2);
         let bars = [
             (left - half, top - half, side + stroke, stroke),

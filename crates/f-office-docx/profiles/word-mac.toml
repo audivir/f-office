@@ -1567,6 +1567,10 @@ value = "Dropped"
 [quirks.CheckBoxSide]
 value = "ThreeStrokes"
 
+# The cell of a check box's square hangs from the face's ascent above the baseline.
+[quirks.CheckBoxTop]
+value = "Ascent"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"
