@@ -4,6 +4,8 @@
 
 use std::ops::Range;
 
+pub(crate) use crate::source_tree::slice_str;
+
 /// The index of the `<` that starts the end tag of the element whose span in `bytes` is
 /// `span`, which has one: the last `</` of the span, since no text holds a bare `<`.
 pub(crate) fn end_tag_start(bytes: &[u8], span: &Range<usize>) -> usize {
@@ -93,12 +95,4 @@ fn replace_tag_local(tag: &str, from: &str, to: &str) -> String {
     };
     let lead = tag.get(..prefix_len).unwrap_or("<");
     format!("{lead}{new_qname}{tail}")
-}
-
-/// The bytes of `range` of `bytes` as text; empty when they are no UTF-8 text.
-pub(crate) fn slice_str(bytes: &[u8], range: Range<usize>) -> &str {
-    bytes
-        .get(range)
-        .and_then(|s| std::str::from_utf8(s).ok())
-        .unwrap_or_default()
 }

@@ -3,10 +3,9 @@
 //! edits of `foffice` on the part as read and the edits of the editor on its current version.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use f_office_xml::{Document, NodeId, NodeKey, XmlPart};
-
-use crate::transaction::lower::tags::slice_str;
 
 /// An XML tree that a walk of a paragraph's source reads: its elements by name, their element
 /// children and attributes, the namespaces of the prefixes in scope, and the text below a node.
@@ -192,4 +191,12 @@ pub(crate) fn text_nodes(part: &XmlPart, node: NodeKey) -> Vec<NodeKey> {
         stack.extend(children.into_iter().rev());
     }
     found
+}
+
+/// The bytes of `range` of `bytes` as text; empty when they are no UTF-8 text.
+pub(crate) fn slice_str(bytes: &[u8], range: Range<usize>) -> &str {
+    bytes
+        .get(range)
+        .and_then(|s| std::str::from_utf8(s).ok())
+        .unwrap_or_default()
 }
