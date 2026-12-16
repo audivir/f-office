@@ -303,6 +303,7 @@ pub(super) fn math_size_and_rise(
     let full = full_size(props);
     let mut style = script.outermost_style();
     let mut rise = Length::ZERO;
+    let mut drawn_rise = Length::ZERO;
     let mut in_fraction = false;
     // A fraction's denominator, and every part inside it, is cramped, and so is the element
     // of a radical.
@@ -326,7 +327,10 @@ pub(super) fn math_size_and_rise(
             .unwrap_or(full);
         let base = style.size(structure);
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
-        rise += limit(step, base).unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
+        let limit_shift = limit(step, base);
+        rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
+        drawn_rise +=
+            limit_shift.unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }
@@ -336,12 +340,14 @@ pub(super) fn math_size_and_rise(
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
     // glyph's ink on the math axis.
-    rise += script
+    let axis_shift = script
         .axis_character()
         .and_then(|ch| axis(ch, size))
         .unwrap_or(Length::ZERO);
+    rise += axis_shift;
+    drawn_rise += axis_shift;
     let position = props.position.unwrap_or(Length::ZERO);
-    let drawn = dot.snap(rise);
+    let drawn = dot.snap(drawn_rise);
     (size, drawn + position, in_fraction, rise - drawn)
 }
 
