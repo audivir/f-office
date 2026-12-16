@@ -2,11 +2,10 @@
 
 use super::{
     ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_height, check_box_top, end_space_fit, grid_single_parts,
-    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf,
-    play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
-    vml_metafile_shift,
+    chart_units, check_box_top, end_space_fit, grid_single_parts, inline_picture_cut,
+    kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf, play_wmf, property_date,
+    screen_form_share, share_size, shrinks_marks_of_every_line, single_underline, slice_stroke,
+    top_band_rows, translucent_paint, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -18,8 +17,8 @@ use crate::lines::{EndSpaceFit, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxHeight,
-    CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
+    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxTop,
+    EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
     LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
     RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
 };
@@ -261,41 +260,6 @@ fn stands_a_check_box_cell_on_the_pixel_depth_where_the_target_does() {
     assert_eq!(
         check_box_top(&descent, &device, (baseline, lower, cell), None),
         device.snap(baseline - lower)
-    );
-}
-
-#[test]
-fn shortens_a_check_box_square_from_the_top_at_the_pixel_top_where_the_target_does() {
-    let base = Profile::base();
-    let pixel_top = base.with_variant(CheckBoxHeight::PixelTop).quirks();
-    let side_only = base.with_variant(CheckBoxHeight::Side).quirks();
-    let device = Device::per_inch(600).unwrap();
-    let dot = device.dots(1);
-    let baseline = dot * 700 + Length::from_units(dot.units() * 2 / 5);
-    let half = dot * 3;
-    // A square 71 dots wide whose bottom stroke's middle lies at dot 702 and its top stroke's
-    // middle at dot 631.
-    let square = (baseline, dot * 631, dot * 71, half);
-    // A face's top of 59 pixels puts the highest outer edge at dot 641, so the top stroke's
-    // middle at dot 644: the square is 13 dots less high than the face's 59 and 12 pixels, and
-    // its bottom stays.
-    assert_eq!(
-        check_box_height(&pixel_top, &device, square, Some(59)),
-        (dot * 644, dot * 58)
-    );
-    // A face's top of 80 pixels lies above the square, which keeps its side.
-    assert_eq!(
-        check_box_height(&pixel_top, &device, square, Some(80)),
-        (dot * 631, dot * 71)
-    );
-    // Without the rule, or without a top, the square keeps its side.
-    assert_eq!(
-        check_box_height(&side_only, &device, square, Some(59)),
-        (dot * 631, dot * 71)
-    );
-    assert_eq!(
-        check_box_height(&pixel_top, &device, square, None),
-        (dot * 631, dot * 71)
     );
 }
 

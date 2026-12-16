@@ -1571,10 +1571,6 @@ value = "ThreeStrokes"
 [quirks.CheckBoxTop]
 value = "Ascent"
 
-# A check box's square is as high as its side.
-[quirks.CheckBoxHeight]
-value = "Side"
-
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"
