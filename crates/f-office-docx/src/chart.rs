@@ -1798,6 +1798,8 @@ struct MarkupPointSpec {
     emphasis: Emphasis,
     rich_lines: Option<Vec<RichLabelParagraph>>,
     layout: PointLabelLayout,
+    manual_size: Option<PointLabelSize>,
+    text_align: DataLabelTextAlign,
     box_look: Option<DataLabelBox>,
 }
 
@@ -1946,6 +1948,8 @@ enum LabelMarkup {
         leader_lines: Option<Box<Look<LeaderLines>>>,
         /// Optional shape box (`c:spPr`: fill, border, outer shadow) painted behind each label.
         box_look: Option<Box<DataLabelBox>>,
+        /// Vertical anchor, horizontal alignment, and `anchorCtr` of the label's text body.
+        text_align: DataLabelTextAlign,
     },
     /// Another form ([`SeriesLabels::Other`]).
     Other,
@@ -1994,6 +1998,7 @@ impl LabelMarkup {
                 point_overrides,
                 leader_lines,
                 box_look,
+                text_align,
             } => {
                 if show_default && !drawn_at.contains(&position) {
                     return SeriesLabels::Other;
@@ -2063,6 +2068,8 @@ impl LabelMarkup {
                     point_overrides: resolved_points,
                     leader_lines,
                     box_look: box_look.filter(|_| rules.draws_style_look()),
+                    text_align,
+                    manual_size: None,
                 }))
             }
         }
@@ -2242,6 +2249,8 @@ fn resolve_point_overrides(
                                 .box_look
                                 .filter(|_| rules.draws_style_look())
                                 .map(Box::new),
+                            text_align: spec.text_align,
+                            manual_size: spec.manual_size,
                         },
                         rich_lines: spec.rich_lines,
                         layout: spec.layout,
@@ -2320,6 +2329,43 @@ fn own_num_fmt(doc: &Document, node: NodeId) -> Option<FormatCode> {
                     .to_owned(),
             )
         })
+}
+
+/// Result of reading `<c15:layout><c:manualLayout>` on a per-point `<c:dLbl>`.
+enum ManualSizeRead {
+    /// No `<c15:layout><c:manualLayout>` size written.
+    Absent,
+    /// Positive `(w, h)` fractions of the chart frame.
+    Size(PointLabelSize),
+    /// A `c15:layout` size was written with a missing or non-positive width or height, which
+    /// collapses the label box to zero area in Word.
+    Empty,
+}
+
+/// Reads `<c15:layout><c:manualLayout><c:w>/<c:h>` inside `<c:dLbl><c:extLst><c:ext>`.
+fn read_point_manual_size(reader: &mut PartReader, point: NodeId) -> ManualSizeRead {
+    let doc = reader.doc;
+    let Some(extensions) = doc.child(point, C, "extLst") else {
+        return ManualSizeRead::Absent;
+    };
+    let Some(manual) = doc
+        .child_elements(extensions)
+        .filter(|&ext| doc.is(ext, C, "ext"))
+        .find_map(|ext| {
+            let layout = doc.child(ext, C15, "layout")?;
+            doc.child(layout, C, "manualLayout")
+        })
+    else {
+        return ManualSizeRead::Absent;
+    };
+    let parsed = ManualLayout::read(reader, manual);
+    match parsed.edges {
+        [_, _, None, None] => ManualSizeRead::Absent,
+        [_, _, Some(width), Some(height)] if width > Decimal::ZERO && height > Decimal::ZERO => {
+            ManualSizeRead::Size(PointLabelSize { width, height })
+        }
+        _ => ManualSizeRead::Empty,
+    }
 }
 
 /// Reads `<c:layout>` on a per-point `<c:dLbl>` into [`PointLabelLayout`], or `None` if an
@@ -2438,6 +2484,7 @@ struct SeriesLabelDefaults<'a> {
     font: Option<&'a FontRef>,
     insets: Edges<Length>,
     box_look: Option<&'a DataLabelBox>,
+    text_align: DataLabelTextAlign,
     node: NodeId,
 }
 
@@ -2468,6 +2515,33 @@ fn point_box_look(
     }
 }
 
+/// Resolves a per-point `<c:dLbl>`'s `(own_format, effective_format, source_format)`.
+fn point_label_formats(
+    doc: &Document,
+    point: NodeId,
+    idx: usize,
+    series: &SeriesLabelDefaults<'_>,
+) -> (Option<FormatCode>, FormatCode, FormatCode) {
+    let own_format = own_num_fmt(doc, point);
+    let explicitly_linked = doc.child(point, C, "numFmt").is_some_and(|n| {
+        doc.attribute(n, None, "sourceLinked")
+            .is_some_and(f_office_drawingml::boolean)
+    });
+    let pt_source = series
+        .point_formats
+        .iter()
+        .find(|(i, _)| *i == idx)
+        .map_or(series.source_format, |(_, code)| code);
+    let format = own_format.clone().unwrap_or_else(|| {
+        if explicitly_linked || series.own_format.is_none() {
+            pt_source.clone()
+        } else {
+            series.format.clone()
+        }
+    });
+    (own_format, format, pt_source.clone())
+}
+
 fn read_point_label(
     reader: &mut PartReader,
     point: NodeId,
@@ -2489,6 +2563,11 @@ fn read_point_label(
         return None;
     }
     let layout = read_point_layout(reader, point)?;
+    let manual_size = match read_point_manual_size(reader, point) {
+        ManualSizeRead::Absent => None,
+        ManualSizeRead::Size(size) => Some(size),
+        ManualSizeRead::Empty => return Some((idx, MarkupPointLabel::Deleted)),
+    };
     let rich_lines = match read_point_rich_lines(doc, point) {
         RichTextRead::Absent => None,
         RichTextRead::Lines(lines) => Some(lines),
@@ -2505,23 +2584,7 @@ fn read_point_label(
     if rich_lines.is_none() && !any_part {
         return Some((idx, MarkupPointLabel::Deleted));
     }
-    let own_format = own_num_fmt(doc, point);
-    let explicitly_linked = doc.child(point, C, "numFmt").is_some_and(|n| {
-        doc.attribute(n, None, "sourceLinked")
-            .is_some_and(f_office_drawingml::boolean)
-    });
-    let pt_source = series
-        .point_formats
-        .iter()
-        .find(|(i, _)| *i == idx)
-        .map_or(series.source_format, |(_, code)| code);
-    let format = own_format.clone().unwrap_or_else(|| {
-        if explicitly_linked || series.own_format.is_none() {
-            pt_source.clone()
-        } else {
-            series.format.clone()
-        }
-    });
+    let (own_format, format, source_format) = point_label_formats(doc, point, idx, series);
     let separator = doc
         .child(point, C, "separator")
         .map(|sep| doc.text_content(sep))
@@ -2530,11 +2593,9 @@ fn read_point_label(
         .child(point, C, "txPr")
         .and_then(|text| doc.child(text, A, "bodyPr"));
     let turn = DataLabelTurn::of_point(doc, point, body, series.turn);
-    let insets = if body.is_some() {
+    let insets = body.map_or(series.insets, |_| {
         body_insets(reader, body, CHART_DATA_LABEL_INSETS)
-    } else {
-        series.insets
-    };
+    });
     let own_fill = text_fill(doc, point);
     let fill = if own_fill.value.is_some() {
         own_fill
@@ -2542,6 +2603,7 @@ fn read_point_label(
         text_fill(doc, series.node)
     };
     let box_look = point_box_look(doc, point, series.box_look);
+    let text_align = DataLabelTextAlign::of_point(doc, point, series.text_align);
     Some((
         idx,
         MarkupPointLabel::Custom(Box::new(MarkupPointSpec {
@@ -2552,7 +2614,7 @@ fn read_point_label(
             fill: Box::new(fill),
             insets,
             format,
-            source_format: pt_source.clone(),
+            source_format,
             parts: MarkupLabelParts {
                 legend_key,
                 show_ser_name,
@@ -2571,6 +2633,8 @@ fn read_point_label(
             emphasis: Emphasis::read(doc, point).or(series.emphasis),
             rich_lines,
             layout,
+            manual_size,
+            text_align,
             box_look,
         })),
     ))
@@ -2657,6 +2721,11 @@ fn label_markup(
     let box_look = doc
         .child(labels, C, "spPr")
         .and_then(|s| read_label_box(doc, s));
+    let text_align = DataLabelTextAlign::of_container(
+        doc,
+        doc.child(labels, C, "txPr"),
+        DataLabelTextAlign::default(),
+    );
     let defaults = SeriesLabelDefaults {
         format: &format,
         source_format: source,
@@ -2669,6 +2738,7 @@ fn label_markup(
         font: font.as_ref(),
         insets,
         box_look: box_look.as_ref(),
+        text_align,
         node: labels,
     };
     let Some(point_overrides) = points
@@ -2700,6 +2770,7 @@ fn label_markup(
         point_overrides,
         leader_lines: extension_leader_lines(reader, labels).map(Box::new),
         box_look: box_look.map(Box::new),
+        text_align,
     }
 }
 
@@ -3314,6 +3385,113 @@ impl DataLabelParts {
     }
 }
 
+/// Explicit box size of one point's data label (`c:dLbl/c:extLst/c:ext/c15:layout/c:manualLayout`)
+/// in fractions of the chart frame's width and height.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PointLabelSize {
+    /// Box width fraction of the chart frame's width (`c:w`).
+    pub width: Decimal,
+    /// Box height fraction of the chart frame's height (`c:h`).
+    pub height: Decimal,
+}
+
+/// Vertical text anchoring inside a data label's box (`a:bodyPr/@anchor`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DataLabelAnchor {
+    /// Top of the box's inner height (`t`).
+    Top,
+    /// Vertically centered in the box's inner height (`ctr`), the default.
+    #[default]
+    Center,
+    /// Bottom of the box's inner height (`b`).
+    Bottom,
+}
+
+/// Horizontal paragraph alignment inside a data label's text block or box (`a:pPr/@algn`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DataLabelAlign {
+    /// Left-aligned (`l`).
+    Left,
+    /// Horizontally centered (`ctr`), the default.
+    #[default]
+    Center,
+    /// Right-aligned (`r`).
+    Right,
+}
+
+/// Text anchoring and paragraph alignment of a chart data label (`a:bodyPr` and `a:pPr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DataLabelTextAlign {
+    /// Vertical anchor (`a:bodyPr/@anchor`).
+    pub vertical: DataLabelAnchor,
+    /// Horizontal paragraph alignment (`a:pPr/@algn`).
+    pub horizontal: DataLabelAlign,
+    /// Whether the text block as a whole is centered horizontally inside the inner box
+    /// (`a:bodyPr/@anchorCtr`, default `true` on chart data labels).
+    pub anchor_center: bool,
+}
+
+impl Default for DataLabelTextAlign {
+    fn default() -> Self {
+        Self {
+            vertical: DataLabelAnchor::Center,
+            horizontal: DataLabelAlign::Center,
+            anchor_center: true,
+        }
+    }
+}
+
+impl DataLabelTextAlign {
+    /// Reads vertical anchor, `anchorCtr`, and horizontal paragraph alignment from a text
+    /// container (`c:txPr` or `c:tx/c:rich`), inheriting `fallback` for any omitted attribute.
+    fn of_container(doc: &Document, container: Option<NodeId>, fallback: Self) -> Self {
+        let Some(container) = container else {
+            return fallback;
+        };
+        let body = doc.child(container, A, "bodyPr");
+        let vertical = body
+            .and_then(|b| doc.attribute(b, None, "anchor"))
+            .and_then(|v| match v {
+                "t" => Some(DataLabelAnchor::Top),
+                "ctr" => Some(DataLabelAnchor::Center),
+                "b" => Some(DataLabelAnchor::Bottom),
+                _ => None,
+            })
+            .unwrap_or(fallback.vertical);
+        let anchor_center = body
+            .and_then(|b| doc.attribute(b, None, "anchorCtr"))
+            .map_or(fallback.anchor_center, f_office_drawingml::boolean);
+        let horizontal = doc
+            .child(container, A, "p")
+            .and_then(|p| doc.child(p, A, "pPr"))
+            .and_then(|ppr| doc.attribute(ppr, None, "algn"))
+            .and_then(|v| match v {
+                "l" => Some(DataLabelAlign::Left),
+                "ctr" => Some(DataLabelAlign::Center),
+                "r" => Some(DataLabelAlign::Right),
+                _ => None,
+            })
+            .unwrap_or(fallback.horizontal);
+        Self {
+            vertical,
+            horizontal,
+            anchor_center,
+        }
+    }
+
+    /// Reads text alignment on a per-point `<c:dLbl>` from its `<c:txPr>` and `<c:tx><c:rich>`,
+    /// inheriting `fallback` from the series `<c:dLbls>`.
+    fn of_point(doc: &Document, point: NodeId, fallback: Self) -> Self {
+        let from_rich = Self::of_container(
+            doc,
+            doc.child(point, C, "tx")
+                .and_then(|tx| doc.child(tx, C, "rich")),
+            fallback,
+        );
+        Self::of_container(doc, doc.child(point, C, "txPr"), from_rich)
+    }
+}
+
 /// Manual placement of one point's data label (`c:dLbl/c:layout/c:manualLayout`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PointLabelLayout {
@@ -3492,6 +3670,10 @@ pub struct DataLabelText {
     pub leader_lines: Option<LeaderLines>,
     /// Optional visible shape box (`c:spPr`: fill, border, outer shadow) painted behind each label.
     pub box_look: Option<Box<DataLabelBox>>,
+    /// Text anchoring and paragraph alignment (`a:bodyPr/@anchor`, `anchorCtr`, `a:pPr/@algn`).
+    pub text_align: DataLabelTextAlign,
+    /// Optional explicit manual box size (`c15:layout/c:manualLayout/c:w,c:h`), per-point only.
+    pub manual_size: Option<PointLabelSize>,
 }
 
 impl DataLabelText {

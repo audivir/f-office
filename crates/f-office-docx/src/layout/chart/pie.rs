@@ -23,7 +23,7 @@ use f_office_units::{Edges, Length, div_round_i128};
 use super::bars::{SHARE_EXPONENT, SHARE_SCALE};
 use super::best_fit::{FitText, best_fit, on_frame_pixels};
 use super::labels::{
-    LabelPoint, LineSpan, apply_point_layout, category_name_at, label_box_size,
+    LabelPoint, LineSpan, ShapedLabel, apply_point_layout, category_name_at, label_box_size,
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
 };
 use super::legend::KeyFill;
@@ -403,59 +403,20 @@ impl Layout<'_> {
                 rich_lines,
             };
             let key_fill = slices.fills.key_at(idx);
-            let label =
-                self.shaped_label((labels, &point), (frame.right - frame.left, key_fill))?;
-            let lines = label.lines;
-            let width = label.width();
+            let label = self.shaped_label((labels, &point), (frame, key_fill))?;
             let spans = label.line_spans();
-            let label_room = LabelRoom::of(
-                (width, &spans),
-                (insets, lines),
-                (labels.turn, labels.box_look.is_some()),
+            let place = place_pie_point_label(
+                (&label, &spans, labels, layout),
+                (frame, series_place, (start + swing / 2, swing), pull),
+                &box_center,
             )?;
-            let (room, height) = label_room.size;
-            let eff = pie_place_of(labels.position).unwrap_or(series_place);
-            let moved_best_fit =
-                eff == PieLabelPlace::BestFit && layout != PointLabelLayout::Automatic;
-            let anchor = if moved_best_fit {
-                PieLabelPlace::OuterEnd
-            } else {
-                eff
-            };
-            let middle = box_center((start + swing / 2, swing), pull, &label_room, anchor)?;
-            let auto_place = turned_box_origin(
-                (
-                    middle.x - room.div_toward_zero(2),
-                    middle.y - height.div_toward_zero(2),
-                ),
-                (room, height),
-                (width, insets, lines),
-                labels.turn,
-            );
-            let placed = apply_point_layout(
-                auto_place,
-                layout,
-                frame,
-                (width, label.line_count, labels.turn),
-                (insets, lines),
-            )?;
-            let place = if moved_best_fit {
-                clamp_label_to_frame(
-                    placed,
-                    (room, height),
-                    frame,
-                    (width, insets, lines),
-                    labels.turn,
-                )
-            } else {
-                placed
-            };
+            let text_dy = label.vertical_text_offset()?;
             items.extend(self.label_leader(
                 leaders,
                 (&layout, labels.turn),
                 (start + swing / 2, pull),
-                (place, width),
-                (lines, &spans, insets),
+                ((place.0, place.1 + text_dy), label.width()),
+                (label.lines, &spans, insets),
             ));
             if let Some(box_look) = labels.box_look.as_deref()
                 && let Some(rect) = label.label_box_rect(place, insets)
@@ -499,6 +460,66 @@ impl Layout<'_> {
     }
 }
 
+/// Computes the final text origin of one pie/doughnut point's shaped data label, applying
+/// `box_center`, per-point manual layout, and frame clamping for moved `BestFit` labels.
+fn place_pie_point_label(
+    (label, spans, labels, layout): (
+        &ShapedLabel<'_>,
+        &[LineSpan],
+        &DataLabelText,
+        PointLabelLayout,
+    ),
+    (frame, series_place, slice, pull): (Edges<Length>, PieLabelPlace, (i64, i64), u32),
+    box_center: &impl Fn((i64, i64), u32, &LabelRoom, PieLabelPlace) -> Option<Point>,
+) -> Option<(Length, Length)> {
+    let insets = labels.insets;
+    let lines = label.lines;
+    let width = label.width();
+    let label_room = LabelRoom::of(
+        (width, spans),
+        (insets, lines),
+        (labels.turn, labels.box_look.is_some()),
+        label.manual_outer_size(),
+    )?;
+    let (room, height) = label_room.size;
+    let eff = pie_place_of(labels.position).unwrap_or(series_place);
+    let moved_best_fit = eff == PieLabelPlace::BestFit && layout != PointLabelLayout::Automatic;
+    let anchor = if moved_best_fit {
+        PieLabelPlace::OuterEnd
+    } else {
+        eff
+    };
+    let middle = box_center(slice, pull, &label_room, anchor)?;
+    let auto_place = turned_box_origin(
+        (
+            middle.x - room.div_toward_zero(2),
+            middle.y - height.div_toward_zero(2),
+        ),
+        (room, height),
+        (width, insets, lines),
+        labels.turn,
+    );
+    let placed = apply_point_layout(
+        auto_place,
+        layout,
+        frame,
+        (width, label.line_count, labels.turn),
+        (insets, lines),
+        label.manual_height(),
+    )?;
+    Some(if moved_best_fit {
+        clamp_label_to_frame(
+            placed,
+            (room, height),
+            frame,
+            (width, insets, lines),
+            labels.turn,
+        )
+    } else {
+        placed
+    })
+}
+
 /// The leader lines of a 2-D pie's moved data labels: their look, and the pie's circle, whose
 /// center each pulled-out slice moves along its bisector.
 #[derive(Clone, Copy)]
@@ -539,10 +560,22 @@ impl PieLeaders<'_> {
         let circle = (slice_center(center, radius, bisector, pull)?, radius);
         let top = place.1 - lines.single_top;
         let count = i64::try_from(spans.len()).ok()?;
+        let min_left = spans
+            .iter()
+            .flatten()
+            .map(|(l, _)| *l)
+            .min()
+            .unwrap_or(Length::ZERO);
+        let max_right = spans
+            .iter()
+            .flatten()
+            .map(|(_, r)| *r)
+            .max()
+            .unwrap_or(width);
         let text = Edges {
-            left: place.0,
+            left: place.0 + min_left,
             top,
-            right: place.0 + width,
+            right: place.0 + max_right,
             bottom: top + lines.single_line.checked_mul(count)?,
         };
         let text_box = Edges {
@@ -786,9 +819,13 @@ impl LabelRoom {
         (width, spans): (Length, &[LineSpan]),
         (insets, lines): (Edges<Length>, LabelLines),
         (turn, has_box): (DataLabelTurn, bool),
+        manual_outer_size: Option<(Length, Length)>,
     ) -> Option<Self> {
         let line_count = i64::try_from(spans.len()).ok()?;
-        let size = label_box_size((width, line_count), (insets, lines), turn)?;
+        let size = match manual_outer_size {
+            Some(manual) => manual,
+            None => label_box_size((width, line_count), (insets, lines), turn)?,
+        };
         let win_lines = LabelLines {
             single_line: lines.line,
             ..lines
@@ -814,12 +851,13 @@ impl LabelRoom {
                 bottom: top.checked_add(lines.line)?,
             });
         }
-        let (text, win_size, shift, hang) = Self::fit_geometry(
+        let (text, auto_win_size, shift, hang) = Self::fit_geometry(
             (width, height, turned_height),
             (size, turned_size, insets),
             line_boxes,
-            (turn, has_box),
+            (turn, has_box && manual_outer_size.is_none()),
         );
+        let win_size = manual_outer_size.unwrap_or(auto_win_size);
         Some(Self {
             size,
             text,
@@ -1920,6 +1958,7 @@ mod tests {
             (points(2_000), &spans),
             (insets, lines),
             (DataLabelTurn::None, false),
+            None,
         );
         let text = Point {
             x: points(10_020),

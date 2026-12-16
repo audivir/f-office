@@ -1549,6 +1549,8 @@ fn labelled_columns(first: Decimal, (top, bottom): (Length, Length)) -> Columns 
             point_overrides: Vec::new(),
             leader_lines: None,
             box_look: None,
+            text_align: crate::chart::DataLabelTextAlign::default(),
+            manual_size: None,
         }));
     }
     chart
@@ -3207,6 +3209,8 @@ fn centers_the_data_labels_of_horizontal_bars_on_their_bars_and_keeps_the_gap_be
             point_overrides: Vec::new(),
             leader_lines: None,
             box_look: None,
+            text_align: crate::chart::DataLabelTextAlign::default(),
+            manual_size: None,
         }));
         let (runs, all) = data_label_runs(&chart, ChartDataLabels::OuterEnd, "1");
         assert_eq!(all, Some(true));
@@ -5150,6 +5154,8 @@ fn places_bar_inside_and_line_data_labels_with_marker_clearance() {
             point_overrides: Vec::new(),
             leader_lines: None,
             box_look: None,
+            text_align: crate::chart::DataLabelTextAlign::default(),
+            manual_size: None,
         }))
     };
     // Clustered column inEnd < ctr < inBase vertically (increasing y downward).
@@ -5429,6 +5435,8 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
             point_overrides: Vec::new(),
             leader_lines: None,
             box_look: None,
+            text_align: crate::chart::DataLabelTextAlign::default(),
+            manual_size: None,
         })),
     }];
     let (items, _) = font_line_items(&chart);
@@ -5478,6 +5486,8 @@ fn outside_end_values_text() -> DataLabelText {
         point_overrides: Vec::new(),
         leader_lines: None,
         box_look: None,
+        text_align: crate::chart::DataLabelTextAlign::default(),
+        manual_size: None,
     }
 }
 
@@ -6641,8 +6651,9 @@ fn label_rows_of(name: &str, wrap: crate::quirks::ChartLabelWrap) -> Vec<(String
     with_layout_on(
         |p| p.with_variant(wrap),
         |layout| {
+            let line_metrics = layout.lines_of(&props).unwrap();
             let lines = layout
-                .data_label_lines(&props, labels, &point, points(432))
+                .data_label_lines(&props, labels, &point, (points(432), None, line_metrics))
                 .unwrap();
             for (text, _) in lines.into_iter().flatten() {
                 rows.push((text.plain_text(), text.width()));
@@ -6793,6 +6804,8 @@ fn pie_value_label(position: crate::chart::DataLabelPosition) -> DataLabelText {
         point_overrides: Vec::new(),
         leader_lines: None,
         box_look: None,
+        text_align: crate::chart::DataLabelTextAlign::default(),
+        manual_size: None,
     }
 }
 
@@ -8694,6 +8707,8 @@ fn draws_stacked_and_percent_area_charts_with_data_labels() {
             point_overrides: Vec::new(),
             leader_lines: None,
             box_look: None,
+            text_align: crate::chart::DataLabelTextAlign::default(),
+            manual_size: None,
         }));
     }
     let mut stacked_items = Vec::new();
@@ -11414,5 +11429,118 @@ fn places_mixed_dual_axis_cross_between_and_clips_mid_cat_columns() {
         col_items
             .iter()
             .any(|it| matches!(it, Item::Group(g) if g.clip.is_some()))
+    );
+}
+
+fn sized_pie_override(
+    label: &DataLabelText,
+    x: &str,
+    y: &str,
+    (w, h): (&str, &str),
+    text_align: crate::chart::DataLabelTextAlign,
+) -> crate::chart::PointLabelOverride {
+    use crate::chart::{PointLabelLayout, PointLabelOverride, PointLabelSize, PointLabelSpec};
+
+    let mut own = label.clone();
+    own.text_align = text_align;
+    own.manual_size = Some(PointLabelSize {
+        width: decimal(w),
+        height: decimal(h),
+    });
+    PointLabelOverride::Custom(Box::new(PointLabelSpec {
+        label: own,
+        rich_lines: None,
+        layout: PointLabelLayout::Edge {
+            x: decimal(x),
+            y: decimal(y),
+        },
+    }))
+}
+
+#[test]
+fn wraps_aligns_and_truncates_c15_manually_sized_data_labels() {
+    use crate::chart::{
+        DataLabelAlign, DataLabelAnchor, DataLabelPosition, DataLabelTextAlign, PieLabelPlace,
+    };
+
+    let mut base = pie_value_label(DataLabelPosition::BestFit);
+    base.parts.show_cat_name = true;
+    base.parts.show_val = false;
+    base.parts.percent = crate::chart::PercentMode::Integer;
+    let align = |vertical, horizontal, anchor_center| DataLabelTextAlign {
+        vertical,
+        horizontal,
+        anchor_center,
+    };
+    base.point_overrides = vec![
+        (
+            0,
+            sized_pie_override(
+                &base,
+                "0.04",
+                "0.06",
+                ("0.28", "0.22"),
+                align(DataLabelAnchor::Top, DataLabelAlign::Left, false),
+            ),
+        ),
+        (
+            1,
+            sized_pie_override(
+                &base,
+                "0.68",
+                "0.06",
+                ("0.28", "0.22"),
+                align(DataLabelAnchor::Center, DataLabelAlign::Center, true),
+            ),
+        ),
+        (
+            2,
+            sized_pie_override(
+                &base,
+                "0.68",
+                "0.55",
+                ("0.28", "0.22"),
+                align(DataLabelAnchor::Bottom, DataLabelAlign::Right, false),
+            ),
+        ),
+        (
+            3,
+            sized_pie_override(
+                &base,
+                "0.04",
+                "0.55",
+                ("0.12", "0.06"),
+                align(DataLabelAnchor::Center, DataLabelAlign::Center, true),
+            ),
+        ),
+    ];
+    let mut chart = pie_columns(&[25, 25, 25, 25], base, PieLabelPlace::BestFit, None);
+    chart.category_names = Some(vec![
+        "Top Left Sector".into(),
+        "Center Mid Sector".into(),
+        "Bottom Right Sector".into(),
+        "Very Short Box Sector".into(),
+    ]);
+
+    let (items, _) = font_line_items(&chart);
+    let runs = runs_of(&items);
+    let at = |prefix: &str| {
+        runs.iter()
+            .find(|(t, _, _)| t.starts_with(prefix))
+            .copied()
+            .unwrap_or_else(|| panic!("missing run starting with {prefix:?} in {runs:?}"))
+    };
+    let (_, x_top, y_top) = at("Top Left");
+    let (_, x_ctr, y_ctr) = at("Center Mid");
+    let (_, x_bot, y_bot) = at("Bottom Right");
+    let (trunc_text, _, _) = at("Very");
+
+    assert!(y_top < y_ctr);
+    assert!(y_bot > y_ctr);
+    assert!(x_top < x_ctr);
+    assert!(x_bot > x_ctr);
+    assert!(
+        trunc_text.ends_with('\u{2026}'),
+        "expected ellipsis truncation, got {trunc_text:?}"
     );
 }

@@ -454,10 +454,10 @@ impl Layout<'_> {
                     &mut items,
                     (labels, &point, key_fill),
                     (layout, frame, None),
-                    |width, line_count, lines| {
+                    |extent, lines| {
                         centered_label_place(
                             (x, mid_y),
-                            (width, line_count, labels.turn),
+                            (extent, labels.turn),
                             (labels.insets, lines),
                         )
                     },

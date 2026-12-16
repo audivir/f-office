@@ -8098,3 +8098,79 @@ fn reads_cross_between_for_lines_columns_and_dual_axis() {
         }
     );
 }
+
+#[test]
+fn reads_c15_point_manual_size_and_text_alignment() {
+    use super::{
+        DataLabelAlign, DataLabelAnchor, DataLabelTextAlign, PointLabelOverride, PointLabelSize,
+    };
+    use crate::quirks::ChartStyleLook;
+
+    const C15: &str = r#"uri="{CE6537A1-D6FC-4f65-9D91-7224C49458BB}" xmlns:c15="http://schemas.microsoft.com/office/drawing/2012/chart""#;
+    const FLAGS: &str = r#"<c:showLegendKey val="0"/><c:showVal val="1"/><c:showCatName val="1"/><c:showSerName val="0"/><c:showPercent val="0"/><c:showBubbleSize val="0"/>"#;
+    let dlbls = format!(
+        concat!(
+            r#"<c:dLbl><c:idx val="0"/>"#,
+            r#"<c:txPr><a:bodyPr anchor="t" anchorCtr="0"/><a:p><a:pPr algn="l"><a:defRPr/></a:pPr></a:p></c:txPr>"#,
+            r#"{flags}"#,
+            r#"<c:extLst><c:ext {c15}><c15:layout><c:manualLayout><c:w val="0.24"/><c:h val="0.22"/></c:manualLayout></c15:layout></c:ext></c:extLst></c:dLbl>"#,
+            r#"<c:dLbl><c:idx val="1"/>"#,
+            r#"<c:txPr><a:bodyPr anchor="b"/><a:p><a:pPr algn="r"><a:defRPr/></a:pPr></a:p></c:txPr>"#,
+            r#"{flags}"#,
+            r#"<c:extLst><c:ext {c15}><c15:layout><c:manualLayout><c:w val="0.18"/><c:h val="0.16"/></c:manualLayout></c15:layout></c:ext></c:extLst></c:dLbl>"#,
+            r#"<c:dLbl><c:idx val="2"/>{flags}"#,
+            r#"<c:extLst><c:ext {c15}><c15:layout><c:manualLayout><c:w val="0.14"/></c:manualLayout></c15:layout></c:ext></c:extLst></c:dLbl>"#,
+        ),
+        c15 = C15,
+        flags = FLAGS
+    );
+    let labels = read_series_label_box(&dlbls, ChartStyleLook::StyleTwo);
+    assert_eq!(labels.text_align, DataLabelTextAlign::default());
+    assert_eq!(labels.manual_size, None);
+
+    let custom = |idx| match &labels
+        .point_overrides
+        .iter()
+        .find(|(i, _)| *i == idx)
+        .unwrap()
+        .1
+    {
+        PointLabelOverride::Custom(spec) => &spec.label,
+        PointLabelOverride::Deleted => panic!("expected custom override at {idx}"),
+    };
+    let p0 = custom(0);
+    assert_eq!(
+        p0.manual_size,
+        Some(PointLabelSize {
+            width: Decimal {
+                digits: 24,
+                exponent: -2,
+            },
+            height: Decimal {
+                digits: 22,
+                exponent: -2,
+            },
+        })
+    );
+    assert_eq!(
+        p0.text_align,
+        DataLabelTextAlign {
+            vertical: DataLabelAnchor::Top,
+            horizontal: DataLabelAlign::Left,
+            anchor_center: false,
+        }
+    );
+    let p1 = custom(1);
+    assert_eq!(
+        p1.text_align,
+        DataLabelTextAlign {
+            vertical: DataLabelAnchor::Bottom,
+            horizontal: DataLabelAlign::Right,
+            anchor_center: true,
+        }
+    );
+    assert!(matches!(
+        labels.point_overrides.iter().find(|(i, _)| *i == 2),
+        Some((_, PointLabelOverride::Deleted))
+    ));
+}

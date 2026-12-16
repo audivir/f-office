@@ -35,7 +35,8 @@ use f_office_units::{Edges, Length};
 
 use super::bars::BarSpans;
 use super::labels::{
-    LabelPoint, category_name_at, centered_data_label_place, data_label_place, resolve_point_label,
+    LabelExtent, LabelPoint, category_name_at, centered_data_label_place, data_label_place,
+    resolve_point_label,
 };
 use super::leaders::LabelLeader;
 use super::legend::KeyFill;
@@ -354,11 +355,11 @@ impl Layout<'_> {
                 items,
                 (labels, &point, key_fill),
                 (layout, frame, leader),
-                |max_width, line_count, lines| {
+                |extent, lines| {
                     place_3d_data_label(
                         (bar_dir, stacked),
                         (band_anchor, val_anchor_pt, frame),
-                        (max_width, line_count, labels.turn),
+                        (extent, labels.turn),
                         (labels.insets, lines),
                     )
                 },
@@ -895,7 +896,7 @@ fn column_3d_front_box(
 fn place_3d_data_label(
     (bar_dir, stacked): (BarDirection, bool),
     (band_anchor, val_anchor, frame): (Length, Length, Edges<Length>),
-    box_dims: (Length, i64, crate::chart::DataLabelTurn),
+    box_dims: (LabelExtent, crate::chart::DataLabelTurn),
     box_look: (Edges<Length>, super::LabelLines),
 ) -> Option<(Length, Length)> {
     if stacked {
