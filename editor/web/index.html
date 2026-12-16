@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>F-Office editor</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #E8EAED;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #page-header {
+      display: none;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 2;
+      height: 64px;
+      box-sizing: border-box;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 6px 16px 0;
+      /* The header lies over the editor and lets every click outside its controls through. */
+      pointer-events: none;
+      cursor: default;
+    }
+    #page-header button {
+      pointer-events: auto;
+    }
+    body.embedded #page-header {
+      display: flex;
+    }
+    body.embedded #editor-host {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+    }
+  </style>
+</head>
+<body>
+  <!--
+    The test page of the editor in the browser. It starts the editor on a new document with a
+    host that offers every host action, and records each action that the editor hands it in
+    window.__foffice_host_actions, the count of the document's changes in
+    window.__foffice_document_changes, each save in window.__foffice_saves and the first drawn
+    page in window.__foffice_first_frame, where the smoke test reads them. A real page, such as
+    the React app, opens its panels for the actions instead, saves the file that onSave gets, and
+    asks for the edited file (document_docx) when it shares or uploads it.
+    The page keeps the measurement unit that the person chooses as a real page does: it gives the
+    unit kept in localStorage as unit, so that the editor otherwise starts in the unit of the
+    browser's language, and keeps each unit that onUnitChange gets, which it also records in
+    window.__foffice_unit_changes.
+
+    With ?embed, the page embeds the editor as f-office.org's /docs does: the container fills the
+    page, the editor draws in it without a header of its own and keeps the header's top row and
+    the mark's place free, and the page's own 64-pixel header lies over it with no background,
+    taking only the clicks on its controls.
+    The page then also records each formatting that onFormatChange gets in
+    window.__foffice_formats and the clicks on its own header button in
+    window.__foffice_page_clicks, adds its own menu item, and sets the theme.
+
+    With ?bench, the page loads the bundle with the editor's benchmark hooks from bench/pkg/
+    (?bench=baseline: the baseline's bundle from bench/baseline/pkg/), which
+    `--features bench` makes, and exposes the latency benchmark hooks
+    as window.__foffice_latency: report() (the input ledger's report and the editor's memory),
+    reset() and injectRasterFaults(delayMs, suppress, inFrameDrawing).
+    With ?doc=NAME, the editor opens documents/NAME in place of a new document; each ?font=NAME adds the
+    font file documents/NAME to the fonts that the editor starts with, such as the font that the
+    kitchen-sink document is laid out with in the engine's tests.
+  -->
+  <header id="page-header">
+    <strong>Page header</strong>
+    <button id="page-button" type="button">Page button</button>
+  </header>
+  <div id="editor-host"></div>
+  <script type="module">
+    const bootStart = performance.now();
+    const params = new URLSearchParams(location.search);
+    const embedded = params.has("embed");
+    const bench = params.has("bench") ? (params.get("bench") === "baseline" ? "baseline" : "head") : null;
+    const docName = params.get("doc");
+    const docFonts = params.getAll("font");
+    document.body.classList.toggle("embedded", embedded);
+    const errors = [];
+    const actions = [];
+    window.__foffice_formats = [];
+    window.__foffice_page_clicks = 0;
+    document.getElementById("page-button").addEventListener("click", () => {
+      window.__foffice_page_clicks += 1;
+    });
+    window.__foffice_editor_errors = errors;
+    window.__foffice_host_actions = actions;
+    window.__foffice_document_changes = 0;
+    window.__foffice_saves = [];
+    window.__foffice_first_frame = false;
+    window.__foffice_unit_changes = [];
+    const UNIT_KEY = "f-office-editor-unit";
+    window.__foffice_editor_boot = {
+      crossOriginIsolated: Boolean(window.crossOriginIsolated),
+      hasSharedArrayBuffer: typeof SharedArrayBuffer !== "undefined",
+      hasWebGPU: Boolean(navigator.gpu),
+      wasmInitMs: null,
+      editorStartMs: null,
+      build: bench ?? "shipped",
+      document: docName ?? "new",
+      documentFonts: docFonts,
+      ready: false,
+    };
+
+    window.addEventListener("error", (ev) => {
+      errors.push(`error: ${ev.message}`);
+    });
+    window.addEventListener("unhandledrejection", (ev) => {
+      errors.push(`rejection: ${String(ev.reason)}`);
+    });
+
+    try {
+      const pkg = { head: "./bench/pkg", baseline: "./bench/baseline/pkg" }[bench] ?? "./pkg";
+      const mod = await import(`${pkg}/f_office_editor.js`);
+      await mod.default();
+      window.__foffice_editor_boot.wasmInitMs = +(performance.now() - bootStart).toFixed(1);
+      if (bench) {
+        window.__foffice_latency = {
+          report: () => JSON.parse(mod.latency_report()),
+          reset: () => mod.latency_reset(),
+          injectRasterFaults: (delayMs, suppress, inFrameDrawing) =>
+            mod.inject_raster_faults(delayMs, suppress, inFrameDrawing),
+        };
+      }
+      let docx;
+      if (docName) {
+        const resp = await fetch(`./documents/${encodeURIComponent(docName)}`);
+        if (!resp.ok) {
+          throw new Error(`the document ${docName} did not load: ${resp.status}`);
+        }
+        docx = new Uint8Array(await resp.arrayBuffer());
+        window.__foffice_editor_boot.documentBytes = docx.length;
+      }
+      window.__foffice_set_host_state = mod.set_host_state;
+      window.__foffice_document_docx = mod.document_docx;
+      window.__foffice_load_document = mod.load_document;
+      window.__foffice_new_document_docx = mod.new_document_docx;
+      window.__foffice_run_command = mod.run_command;
+      window.__foffice_focus_editor = mod.focus_editor;
+      window.__foffice_page_state = mod.page_state;
+      window.__foffice_go_to_page = mod.go_to_page;
+
+      // The editor holds no font: it fetches these when it starts, and draws its controls in the
+      // family that uiFont names. When /fonts/manifest.json is served, it
+      // supplies the auto-detected Latin UI font and Japanese font for the host OS.
+      let uiFont = "Liberation Sans";
+      let fontUrls = [
+        "/fonts/LiberationSans-Regular.ttf",
+        "/fonts/LiberationSans-Bold.ttf",
+      ];
+      try {
+        const resp = await fetch("/fonts/manifest.json");
+        if (resp.ok) {
+          const manifest = await resp.json();
+          if (typeof manifest.uiFont === "string" && Array.isArray(manifest.fonts) && manifest.fonts.length > 0) {
+            uiFont = manifest.uiFont;
+            fontUrls = manifest.fonts;
+          }
+        }
+      } catch {}
+      fontUrls = [...fontUrls, ...docFonts.map((name) => `./documents/${encodeURIComponent(name)}`)];
+      const host = {
+        uiFont,
+        title: "Document1",
+        sync: "saved",
+        agents: 0,
+        capabilities: {
+          share: true,
+          connectAgent: true,
+          openDocumentList: true,
+          print: true,
+          moveToTrash: true,
+        },
+        onAction(action) {
+          // The bytes of a download stay out of the record; their count is enough.
+          const { bytes, ...fields } = action;
+          actions.push(bytes ? { ...fields, byteCount: bytes.length } : fields);
+        },
+        onDocumentChange() {
+          window.__foffice_document_changes += 1;
+        },
+        onSave(file) {
+          window.__foffice_saves.push({ fileName: file.fileName, byteCount: file.bytes.length });
+        },
+        onFirstFrame() {
+          window.__foffice_first_frame = true;
+          window.__foffice_editor_boot.firstFrameMs = +(performance.now() - bootStart).toFixed(1);
+        },
+        onUnitChange({ unit }) {
+          window.__foffice_unit_changes.push(unit);
+          localStorage.setItem(UNIT_KEY, unit);
+        },
+      };
+      // The person's own choice of unit, if any; without it the editor takes the browser's.
+      const unit = localStorage.getItem(UNIT_KEY);
+      if (["in", "cm", "mm"].includes(unit)) {
+        host.unit = unit;
+      }
+      if (embedded) {
+        Object.assign(host, {
+          container: document.getElementById("editor-host"),
+          theme: "light",
+          chrome: {
+            header: false,
+            customItems: [
+              { id: "insertSignature", menu: "insert", label: "Signature", shortcut: "secondary-shift-g" },
+            ],
+          },
+          onFormatChange(format) {
+            window.__foffice_formats.push(format);
+          },
+        });
+      }
+      window.__foffice_editor_boot.documentFetchedMs = +(performance.now() - bootStart).toFixed(1);
+      await mod.start_editor(fontUrls, host, docx);
+      window.__foffice_editor_boot.editorStartMs = +(performance.now() - bootStart).toFixed(1);
+      // From the navigation's start, the time origin of performance.now().
+      window.__foffice_editor_boot.appReadyMs = +performance.now().toFixed(1);
+      window.__foffice_editor_boot.ready = true;
+    } catch (err) {
+      errors.push(`boot-exception: ${String(err)}`);
+      console.error("F-Office editor boot failed:", err);
+    }
+  </script>
+</body>
+</html>

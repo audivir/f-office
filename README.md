@@ -6,7 +6,7 @@
 <p align="center">
   A drop-in replacement for Microsoft Word, for the agentic era.
   <br />
-  <a href="https://docx.run">Live demo</a>
+  <a href="https://f-office.org/docs">Live demo</a>
   ·
   <a href="docs/index.md">Docs</a>
   ·
@@ -26,8 +26,6 @@
   ·
   <a href="CHANGELOG.md">Changelog</a>
 </p>
-
-https://github.com/user-attachments/assets/37910f02-7dcd-437e-a6c6-e4a17e92b864
 
 F-Office is a Rust layout, rendering, and editing engine for DOCX documents, built for AI agents and applications that need every page to break the way Microsoft Word breaks it.
 

@@ -1,0 +1,9 @@
+# The editor's interaction latency budgets, in milliseconds.
+# Read by `tests/latency_faults.rs` and browser performance runs.
+# Columns: metric, statistic, milliseconds.
+native-command	p95	8
+browser-local-layout	p50	10
+typing-to-visible-frame	p50	25
+typing-to-visible-frame	p95	50
+structural-edit-to-visible-frame	p95	80
+whole-document-to-first-viewport	p95	150

@@ -1,0 +1,3 @@
+[env]
+# Load libfontconfig.so.1 at runtime on Linux without requiring libfontconfig-dev pkg-config files.
+RUST_FONTCONFIG_DLOPEN = "1"

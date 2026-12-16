@@ -1,0 +1,169 @@
+[workspace]
+members = ["."]
+resolver = "3"
+
+[package]
+name = "f-office-editor"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "f-office-editor"
+path = "src/main.rs"
+
+# The work of an edit in the view, which only a build with the work counters counts.
+[[test]]
+name = "view_latency"
+required-features = ["work-counters"]
+
+[features]
+# `--screenshot`: draws the desktop window headlessly, with GPUI's headless app of its test support.
+screenshot = ["gpui/test-support", "gpui_platform/test-support"]
+# The benchmark hooks of the controlled browser runs: the input ledger's full report, the
+# retained memory, the live heap of a counting allocator, and the raster faults that prove the
+# measurement. No shipped build has them.
+bench = ["dep:stats_alloc"]
+# The work counters of the engine (layout, packages and XML) and of the view and its saves, for
+# the tests that bound the work of an edit in the view (`tests/view_latency.rs`). No shipped
+# build has them.
+work-counters = ["f-office-docx/work-counters", "f-office-opc/work-counters"]
+
+[dependencies]
+anyhow = "1.0"
+# Zero-bake rule: default-features = false keeps extended hyphenation, SEA LSTM
+# models, and embedded Compatifont packs out of the editor binary and WASM.
+f-office = { path = "../crates/f-office", default-features = false }
+# The viewer core: page places, zoom, the drawings to make and drop, the pointer's selection and
+# the search, shared with the Tier 1 viewer. No default features: no embedded hyphenation patterns.
+f-office-docs = { path = "../crates/f-office-docs", default-features = false }
+f-office-docx = { path = "../crates/f-office-docx", default-features = false }
+f-office-fonts = { path = "../crates/f-office-fonts", default-features = false }
+f-office-opc = { path = "../crates/f-office-opc" }
+f-office-paint = { path = "../crates/f-office-paint", features = ["decode"] }
+f-office-raster = { path = "../crates/f-office-raster" }
+f-office-units = { path = "../crates/f-office-units" }
+
+# The answers of the export lanes' jobs (`futures::channel::oneshot`).
+futures = { version = "0.3", default-features = false, features = ["alloc", "std"] }
+
+gpui = { version = "=0.3.0", default-features = false }
+gpui_platform = { version = "=0.3.0", default-features = false }
+# Temporary fork pin for runtime-OS Kbd formatting on wasm32 (switch back to
+# longbridge/gpui-kit once https://github.com/longbridge/gpui-kit/pull/4781 merges).
+# The pin also joins the parts of a Mac shortcut with a space (⌘ O, ⇧ ⌘ Z), which
+# that pull request does not carry.
+gpui-base = { git = "https://github.com/osolmaz/gpui-kit", rev = "682fedee0511d82684e0fb3ea8f1875c511373bb", default-features = false, features = ["gpui-pre"] }
+gpui-component = { git = "https://github.com/osolmaz/gpui-kit", rev = "682fedee0511d82684e0fb3ea8f1875c511373bb", default-features = false, features = ["gpui-pre"] }
+
+# PNG and GIF files, which the tests of the pictures that the editor inserts encode; the
+# picture decode of `f-office-paint` already turns on both.
+image = { version = "0.25", default-features = false, features = ["gif", "png"] }
+smallvec = "1.15"
+# The counting allocator of the `bench` build, which gives the live heap apart from the module's
+# linear memory (MIT).
+stats_alloc = { version = "0.1.10", optional = true }
+web-time = "1.1"
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "headless-renderer"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "text-system", "headless-renderer"] }
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# The engine's builders of small DOCX packages, for the interaction tests' documents.
+f-office-docx = { path = "../crates/f-office-docx", default-features = false, features = ["testing"] }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "test-support"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "text-system", "headless-renderer", "test-support"] }
+# The export tests wait for the answers of the export lanes.
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+# The kitchen-sink documents of the tests that bound the work of an edit in the view.
+f-office-kitchen-sink = { path = "kitchen-sink" }
+# The visual tests' comparison of a scene with its golden image (SSIM, MIT).
+image-compare = "0.5"
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+console_error_panic_hook = "0.1.7"
+js-sys = "0.3"
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = [
+    "console",
+    "Blob",
+    "BlobPropertyBag",
+    "Clipboard",
+    "ClipboardEvent",
+    "ClipboardItem",
+    "DataTransfer",
+    "Document",
+    "DragEvent",
+    "Element",
+    "ErrorEvent",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "Headers",
+    "HtmlCanvasElement",
+    "HtmlCollection",
+    "HtmlDocument",
+    "HtmlElement",
+    "HtmlInputElement",
+    "KeyboardEvent",
+    "MessageEvent",
+    "MouseEvent",
+    "Navigator",
+    "Node",
+    "Performance",
+    "Request",
+    "RequestInit",
+    "RequestMode",
+    "Response",
+    "Url",
+    "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+] }
+
+[profile.dev]
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = false
+
+[patch.crates-io]
+# Match root Cargo.toml fearless_simd pin for deterministic f-office-raster output.
+fearless_simd = { git = "https://github.com/osolmaz/fearless_simd", rev = "4213335f57ff19541d8bd167ee5e10b6e5332e6a" }
+# Pin the official zed-industries/gpui workspace to one matching revision across
+# gpui, gpui_platform (with headless-renderer + text-system + single-threaded
+# gpui_platform_web), and gpui-base / gpui-component (eb183b773d).
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui-macros = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_http_client = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_apple = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_ios = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_linux = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_macos = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_web = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_platform_windows = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_refineable = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_derive_refineable = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_renderer_d3d11 = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_renderer_wgpu = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_scheduler = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_shared_string = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_sum_tree = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
+gpui_util = { git = "https://github.com/zed-industries/gpui", rev = "fec8316f3b2a38c5b6b5c75c4b19c287a7114b04" }
