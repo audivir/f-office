@@ -277,10 +277,19 @@ impl MathStyle {
     }
 }
 
+/// How the drawn place of a part of an equation takes the shift of each step: `size` gives the
+/// size at which a step takes its shift from its base's size, and `round` gives the step's drawn
+/// shift from that shift.
+#[derive(Clone, Copy)]
+pub(super) struct DrawnSteps<'a> {
+    pub(super) size: &'a dyn Fn(Length) -> Length,
+    pub(super) round: &'a dyn Fn(Length) -> Length,
+}
+
 /// The size and rise of a run of an equation in the parts `script`, with the layout device's dot
 /// `dot`, and whether the run lies in a part of a fraction. Each part has the size of its style.
 /// Each superscript and numerator rises, and each subscript and denominator drops, by its shift at
-/// the size that `shift_size` gives for the size of its base, which is the part one step out; a
+/// the size that `drawn` gives for the size of its base, which is the part one step out; a
 /// fraction's parts shift further in a display. A limit over or under an n-ary operator moves by the shift that `limit` gives for it at
 /// the size of its base, from the operator's glyph and the math font, or else as a superscript or a
 /// subscript. The size of a step's base comes from the size of its structure's control properties
@@ -292,13 +301,14 @@ impl MathStyle {
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
-/// and the drawn lift: the sum with each step's shift at the size that `shift_size` gives for its
-/// base, to the nearest dot, less the sum's nearest dot.
+/// and the drawn lift: the sum with each step's shift at the size that `drawn` gives for its
+/// base, each step's shift rounded as `drawn` rounds it, to the nearest dot, less the sum's nearest
+/// dot.
 pub(super) fn math_size_and_rise(
     props: &RunProps,
     script: MathScript,
     dot: Dot,
-    shift_size: &dyn Fn(Length) -> Length,
+    drawn: DrawnSteps<'_>,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
     axis: &dyn Fn(char, Length) -> Option<Length>,
 ) -> (Length, Length, bool, (Length, Length)) {
@@ -331,8 +341,10 @@ pub(super) fn math_size_and_rise(
         let ((units, em), sign) = step_shift(step, style == MathStyle::Display, cramped);
         let limit_shift = limit(step, base);
         rise += limit_shift.unwrap_or_else(|| (base * units).div_round(em) * sign);
-        drawn_rise +=
-            limit_shift.unwrap_or_else(|| (shift_size(base) * units).div_round(em) * sign);
+        drawn_rise += limit_shift.map_or_else(
+            || (drawn.round)(((drawn.size)(base) * units).div_round(em)) * sign,
+            drawn.round,
+        );
         cramped |= matches!(
             step,
             MathStep::Denominator | MathStep::StackBottom | MathStep::Limit { lower: true }

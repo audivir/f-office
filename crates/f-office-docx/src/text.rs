@@ -2739,8 +2739,13 @@ impl<'a> Shaper<'a> {
         {
             let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
             let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
-            let shift_size = |base| self.settings.math_shift_size(base);
-            math_size_and_rise(props, script, dot, &shift_size, &limit, &axis)
+            let size = |base| self.settings.math_shift_size(base);
+            let round = |shift| self.settings.math_drawn_step(shift);
+            let drawn = look::DrawnSteps {
+                size: &size,
+                round: &round,
+            };
+            math_size_and_rise(props, script, dot, drawn, &limit, &axis)
         } else {
             let scale = self
                 .settings

@@ -257,6 +257,20 @@ impl ShaperSettings {
         }
     }
 
+    /// The drawn shift of one step of a part of an equation whose shift is `shift`: the shift
+    /// itself, or the shift to the nearest dot of the layout device, so that each part stands at
+    /// whole dots from its base's drawn place.
+    #[must_use]
+    pub(super) fn math_drawn_step(self, shift: Length) -> Length {
+        match self.quirks.math_shift_size {
+            // quirk: MathShiftSize::Exact (src/quirks.rs)
+            crate::quirks::MathShiftSize::Exact => shift,
+            // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
+            crate::quirks::MathShiftSize::WholeDotsUp
+            | crate::quirks::MathShiftSize::WholeDotsUpOverMoves => self.dot.snap(shift),
+        }
+    }
+
     /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
     /// by `by` away from its base or its bar, whose drawn lift is `reference`: the move uses up
     /// the part's own lift, its lift less the reference's, as far as the two go the same way, so
