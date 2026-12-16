@@ -21,6 +21,7 @@ const docsMod = await import(path.join(pkgDir, "dist", "index.js"));
 const chromeMod = await import(path.join(pkgDir, "dist", "chrome.js"));
 const hostMod = await import(path.join(pkgDir, "dist", "viewer", "host.js"));
 const copyMod = await import(path.join(pkgDir, "dist", "viewer", "print-copies.js"));
+const stylesMod = await import(path.join(pkgDir, "dist", "viewer", "styles.js"));
 const coreMod = await import(path.join(repoDir, "packages", "core", "dist", "node.js"));
 
 const {
@@ -83,6 +84,22 @@ const defaultDictUrl = chromeMod.defaultDictionariesUrl();
 assert.ok(
   defaultDictUrl.endsWith("/dictionaries.postcard"),
   `unexpected default dictionaries URL: ${defaultDictUrl}`,
+);
+const expectedViewerFont =
+  'var(--f-office-viewer-font, "Arimo CF", system-ui, -apple-system, "Segoe UI", sans-serif)';
+assert.ok(
+  stylesMod.STYLES.includes(`font: 14px/1.4 ${expectedViewerFont};`),
+  "expected :host viewer UI font stack to lead with Arimo CF",
+);
+assert.ok(
+  stylesMod.STYLES.includes(`font: 12pt ${expectedViewerFont};`),
+  "expected print p.sheet font stack to lead with Arimo CF",
+);
+assert.ok(
+  stylesMod.STYLES.includes(
+    `font: calc(11 * var(--f-office-pt, 1px)) / 1.5 ${expectedViewerFont};`,
+  ),
+  "expected .empty-document font stack to lead with Arimo CF",
 );
 
 function crc32(buf) {
