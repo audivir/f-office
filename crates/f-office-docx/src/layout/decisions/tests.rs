@@ -2,10 +2,11 @@
 
 use super::{
     ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_top, end_space_fit, grid_single_parts, inline_picture_cut,
-    kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf, play_wmf, property_date,
-    screen_form_share, share_size, shrinks_marks_of_every_line, single_underline, slice_stroke,
-    top_band_rows, translucent_paint, vinculum_rounding, vml_metafile_shift,
+    chart_units, check_box_height, check_box_top, end_space_fit, grid_single_parts,
+    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf,
+    play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
+    vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -17,8 +18,8 @@ use crate::lines::{EndSpaceFit, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxTop,
-    EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
+    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxHeight,
+    CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
     LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
     RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
 };
@@ -235,39 +236,66 @@ fn stands_a_check_box_cell_on_the_pixel_depth_where_the_target_does() {
     let ascent = base.with_variant(CheckBoxTop::Ascent).quirks();
     let device = Device::per_inch(600).unwrap();
     let dot = device.dots(1);
-    // A baseline 0.4 dots below dot 700, a face of 11 pt with an ascent of 85.3 dots, and a
-    // cell of 105 dots.
+    // A baseline 0.4 dots below dot 700, a face with an ascent of 85.3 dots, and a cell of 105
+    // dots.
     let baseline = dot * 700 + Length::from_units(dot.units() * 2 / 5);
-    let size = Length::from_half_points(22).unwrap();
     let face_ascent = Length::from_units(dot.units() * 853 / 10);
     let cell = dot * 105;
-    // 11 pt is 91.67 pixels at 600 dpi, 92 rounded; the face's depth there is 20 pixels.
-    let depth = |pels: u16| (pels == 92).then_some(20);
-    // The cell ends 20 dots below the baseline's dot 700 and is 105 dots high: its top is dot
-    // 615.
+    // The cell ends the face's depth of 20 pixels below the baseline's dot 700 and is 105 dots
+    // high: its top is dot 615.
     assert_eq!(
-        check_box_top(
-            &descent,
-            &device,
-            (baseline, face_ascent, size, cell),
-            depth
-        ),
+        check_box_top(&descent, &device, (baseline, face_ascent, cell), Some(20)),
         dot * 615
     );
-    // The ascent hangs the cell from 614.7 dots, dot 615 too; a smaller ascent moves it.
+    // The ascent hangs the cell from 615.1 dots, dot 615 too; a smaller ascent moves it.
     let lower = Length::from_units(dot.units() * 80);
     assert_eq!(
-        check_box_top(&ascent, &device, (baseline, lower, size, cell), depth),
+        check_box_top(&ascent, &device, (baseline, lower, cell), Some(20)),
         device.snap(baseline - lower)
     );
     assert_eq!(
-        check_box_top(&descent, &device, (baseline, lower, size, cell), depth),
+        check_box_top(&descent, &device, (baseline, lower, cell), Some(20)),
         dot * 615
     );
-    // A size whose depth the face does not give keeps the ascent.
+    // A face that gives no depth keeps the ascent.
     assert_eq!(
-        check_box_top(&descent, &device, (baseline, lower, size, cell), |_| None),
+        check_box_top(&descent, &device, (baseline, lower, cell), None),
         device.snap(baseline - lower)
+    );
+}
+
+#[test]
+fn shortens_a_check_box_square_from_the_top_at_the_pixel_top_where_the_target_does() {
+    let base = Profile::base();
+    let pixel_top = base.with_variant(CheckBoxHeight::PixelTop).quirks();
+    let side_only = base.with_variant(CheckBoxHeight::Side).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    let baseline = dot * 700 + Length::from_units(dot.units() * 2 / 5);
+    let half = dot * 3;
+    // A square 71 dots wide whose bottom stroke's middle lies at dot 702 and its top stroke's
+    // middle at dot 631.
+    let square = (baseline, dot * 631, dot * 71, half);
+    // A face's top of 59 pixels puts the highest outer edge at dot 641, so the top stroke's
+    // middle at dot 644: the square is 13 dots less high than the face's 59 and 12 pixels, and
+    // its bottom stays.
+    assert_eq!(
+        check_box_height(&pixel_top, &device, square, Some(59)),
+        (dot * 644, dot * 58)
+    );
+    // A face's top of 80 pixels lies above the square, which keeps its side.
+    assert_eq!(
+        check_box_height(&pixel_top, &device, square, Some(80)),
+        (dot * 631, dot * 71)
+    );
+    // Without the rule, or without a top, the square keeps its side.
+    assert_eq!(
+        check_box_height(&side_only, &device, square, Some(59)),
+        (dot * 631, dot * 71)
+    );
+    assert_eq!(
+        check_box_height(&pixel_top, &device, square, None),
+        (dot * 631, dot * 71)
     );
 }
 

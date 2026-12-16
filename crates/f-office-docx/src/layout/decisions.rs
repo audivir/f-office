@@ -41,6 +41,7 @@ use super::line::height::WholeDots;
 use super::output::BodyArea;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
+use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
@@ -1111,27 +1112,48 @@ pub(in crate::layout) const fn vinculum_rounding(quirks: &Quirks, of: VinculumOf
     }
 }
 
-/// The top of the cell, `cell` high, of a drawn check box whose face of size `size` has the
-/// ascent `ascent`, on a line whose baseline lies at `baseline`: the ascent above the baseline,
-/// on the device's dots; or, on a target of `CheckBoxTop::PixelDescent`, the cell's height above
-/// the face's depth in whole pixels at the device's pixels per em of the size (`pixel_descent`)
-/// below the baseline's dot, where the face gives one.
+/// The top of the cell, `cell` high, of a drawn check box whose face has the ascent `ascent`,
+/// on a line whose baseline lies at `baseline`: the ascent above the baseline, on the device's
+/// dots; or, on a target of `CheckBoxTop::PixelDescent`, the cell's height above the face's
+/// depth in whole pixels at the device's pixels per em of its size (`pixel_depth`) below the
+/// baseline's dot, where the face gives one.
 pub(in crate::layout) fn check_box_top(
     quirks: &Quirks,
     device: &Device,
-    (baseline, ascent, size, cell): (Length, Length, Length, Length),
-    pixel_descent: impl FnOnce(u16) -> Option<i64>,
+    (baseline, ascent, cell): (Length, Length, Length),
+    pixel_depth: Option<i64>,
 ) -> Length {
     let hung = device.snap(baseline - ascent);
     match quirks.check_box_top {
         CheckBoxTop::Ascent => hung,
         // quirk: CheckBoxTop::PixelDescent (src/quirks.rs)
-        CheckBoxTop::PixelDescent => u16::try_from(device.count(size, Rounding::HalfUp))
-            .ok()
-            .and_then(pixel_descent)
-            .map_or(hung, |depth| {
-                device.snap(baseline) + device.dots(depth) - cell
-            }),
+        CheckBoxTop::PixelDescent => pixel_depth.map_or(hung, |depth| {
+            device.snap(baseline) + device.dots(depth) - cell
+        }),
+    }
+}
+
+/// The middle of the top stroke and the height between the middles of the top and bottom
+/// strokes of a drawn check box's square, whose top stroke's middle lies at `top`, `half` a
+/// stroke below its outer edge, and whose side is `side`, on a line whose baseline lies at
+/// `baseline`: the side, or, on a target of `CheckBoxHeight::PixelTop`, the square shortened
+/// from the top so that the top stroke's outer edge lies no higher than the face's top in whole
+/// pixels at the device's pixels per em of its size (`pixel_top`) above the baseline's dot. The
+/// bottom stays, and the top never passes it.
+pub(in crate::layout) fn check_box_height(
+    quirks: &Quirks,
+    device: &Device,
+    (baseline, top, side, half): (Length, Length, Length, Length),
+    pixel_top: Option<i64>,
+) -> (Length, Length) {
+    match (quirks.check_box_height, pixel_top) {
+        (CheckBoxHeight::Side, _) | (CheckBoxHeight::PixelTop, None) => (top, side),
+        // quirk: CheckBoxHeight::PixelTop (src/quirks.rs)
+        (CheckBoxHeight::PixelTop, Some(pixel_top)) => {
+            let highest = device.snap(baseline) - device.dots(pixel_top) + half;
+            let shortened = top.max(highest).min(top + side);
+            (shortened, top + side - shortened)
+        }
     }
 }
 

@@ -1885,6 +1885,11 @@ value = "ThreeStrokesAndDot"
 [quirks.CheckBoxTop]
 value = "PixelDescent"
 
+# A check box's square is shortened from the top where its top stroke's outer edge would lie
+# higher than the face's top in whole pixels at the device's size above the baseline.
+[quirks.CheckBoxHeight]
+value = "PixelTop"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

@@ -217,23 +217,28 @@ impl Layout<'_> {
         // never negative.
         let margin = self.device.floor((cell - side).div_toward_zero(2));
         let left = self.device.snap(x) + margin;
+        // The face's top and depth in whole pixels at the device's pixels per em of its size.
+        let pixels = u16::try_from(self.device.count(face.size, Rounding::HalfUp))
+            .ok()
+            .and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
         let cell_top = decisions::check_box_top(
             &self.context.quirks,
             &self.device,
-            (baseline, face.ascent(), face.size, cell),
-            |pels| {
-                self.shaper
-                    .whole_pixel_heights(index, pels)
-                    .map(|(_, depth)| depth)
-            },
+            (baseline, face.ascent(), cell),
+            pixels.map(|(_, depth)| depth),
         );
-        let top = cell_top + margin;
         let half = stroke.div_toward_zero(2);
+        let (top, height) = decisions::check_box_height(
+            &self.context.quirks,
+            &self.device,
+            (baseline, cell_top + margin, side, half),
+            pixels.map(|(top, _)| top),
+        );
         let bars = [
             (left - half, top - half, side + stroke, stroke),
-            (left - half, top + side - half, side + stroke, stroke),
-            (left - half, top + half, stroke, side - stroke),
-            (left + side - half, top + half, stroke, side - stroke),
+            (left - half, top + height - half, side + stroke, stroke),
+            (left - half, top + half, stroke, height - stroke),
+            (left + side - half, top + half, stroke, height - stroke),
         ];
         for (x, y, width, height) in bars {
             self.items.push(Item::Rect(Rect {
