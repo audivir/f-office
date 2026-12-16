@@ -4086,6 +4086,67 @@ fn scripts_of_equations_take_the_math_font_sizes_and_shifts() {
 }
 
 #[test]
+fn parts_of_equations_are_drawn_at_each_step_in_whole_dots_at_the_rounded_size() {
+    use crate::props::MathScript;
+    use crate::quirks::MathShiftSize;
+    // A device of 600 dots per inch, whose dot is 0.12 pt.
+    let device = per_inch(600);
+    let dots = |count: i64| device.dots(count);
+    // The rise that the layout gives a run of `half_points` in the parts `script`, and the
+    // drawn lift, with the target's quirk `variant`.
+    let rise_and_lift = |half_points, script, variant| {
+        let settings = super::ShaperSettings {
+            dot: device,
+            ..super::ShaperSettings::base_with(|p| p.with_variant(variant))
+        };
+        let size = |base| settings.math_shift_size(base);
+        let round = |shift| settings.math_drawn_step(shift);
+        let drawn = super::look::DrawnSteps {
+            size: &size,
+            round: &round,
+        };
+        let run = RunProps {
+            size: Some(half_points),
+            ..RunProps::default()
+        };
+        let (_, rise, _, (_, lift)) =
+            super::math_size_and_rise(&run, script, device, drawn, &|_, _| None, &|_, _| None);
+        (rise, lift)
+    };
+    let sup = MathScript::default().inside(MathStep::Superscript, None);
+    let sub = MathScript::default().inside(MathStep::Subscript, None);
+    let (up, down) = (
+        sup.inside(MathStep::Superscript, None),
+        sub.inside(MathStep::Subscript, None),
+    );
+    // At 10 pt, the superscript rises 750/2048 of 10 pt and its superscript at 7 pt (73%,
+    // 7.3 pt, to whole half-points) 750/2048 of 7 pt: 51.88 dots, so the layout puts the run 52
+    // dots up. Drawn, the steps take 10.08 pt (83.3 dots, so 84) and 7.08 pt (58.3 dots, so
+    // 59): 30.76 dots, so 31, and 21.61, so 22. The run is drawn 53 dots up, one dot above its
+    // place; the sum of the unrounded steps, 52.37 dots, would round to 52.
+    assert_eq!(
+        rise_and_lift(20, up, MathShiftSize::WholeDotsUp),
+        (dots(52), dots(1))
+    );
+    // At 11 pt, the subscript of a subscript at 8 pt drops 418/2048 of each: 32.32 dots, so 32.
+    // Drawn at 11.04 pt and 8.04 pt, the steps drop 18.78 dots, so 19, and 13.67, so 14: 33
+    // dots, one dot below its place; the unrounded steps, 32.45 dots, would round to 32.
+    assert_eq!(
+        rise_and_lift(22, down, MathShiftSize::WholeDotsUp),
+        (dots(-32), dots(-1))
+    );
+    // At the exact size, the run is drawn at its place.
+    assert_eq!(
+        rise_and_lift(20, up, MathShiftSize::Exact),
+        (dots(52), Length::ZERO)
+    );
+    assert_eq!(
+        rise_and_lift(22, down, MathShiftSize::Exact),
+        (dots(-32), Length::ZERO)
+    );
+}
+
+#[test]
 fn parts_of_fractions_take_the_math_font_sizes_and_shifts() {
     use crate::props::MathScript;
     let pt = |hundredths: i64| Length::from_units(hundredths * Length::UNITS_PER_POINT / 100);

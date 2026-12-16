@@ -250,10 +250,9 @@ impl ShaperSettings {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
             crate::quirks::MathShiftSize::Exact => base,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
-            crate::quirks::MathShiftSize::WholeDotsUp
-            | crate::quirks::MathShiftSize::WholeDotsUpRoundedSum => self
-                .dot
-                .dots(self.dot.count(base, crate::grid::Rounding::Up)),
+            crate::quirks::MathShiftSize::WholeDotsUp => {
+                self.dot.dots(self.dot.count(base, crate::grid::Rounding::Up))
+            }
         }
     }
 
@@ -264,8 +263,7 @@ impl ShaperSettings {
     pub(super) fn math_drawn_step(self, shift: Length) -> Length {
         match self.quirks.math_shift_size {
             // quirk: MathShiftSize::Exact (src/quirks.rs)
-            crate::quirks::MathShiftSize::Exact
-            | crate::quirks::MathShiftSize::WholeDotsUpRoundedSum => shift,
+            crate::quirks::MathShiftSize::Exact => shift,
             // quirk: MathShiftSize::WholeDotsUp (src/quirks.rs)
             crate::quirks::MathShiftSize::WholeDotsUp => self.dot.snap(shift),
         }

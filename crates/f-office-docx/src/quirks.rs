@@ -3124,9 +3124,9 @@ quirk!(ScriptMoveRest: Kept, Exact);
 /// How the device draws a part of an equation (a numerator, a denominator, a part of a stack, a
 /// superscript or a subscript) from its base: at the shift of each step at the base's size
 /// itself, or at that size rounded up to whole dots of the layout device, the size in whole pixels
-/// at which the device draws the base's font, with each step's shift rounded to whole dots or
-/// only their sum. The line, the room of the part's ink, the gap rules and the needs of
-/// delimiters keep the exact shift.
+/// at which the device draws the base's font, with each step's shift rounded to whole dots. The
+/// line, the room of the part's ink, the gap rules and the needs of delimiters keep the exact
+/// shift.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathShiftSize {
     /// The part is drawn at the shifts at the base's exact size.
@@ -3139,16 +3139,10 @@ pub enum MathShiftSize {
     /// base's drawn place.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     WholeDotsUp,
-    /// The part is drawn at the shifts at the base's size rounded up to whole dots, with only
-    /// their sum rounded to whole dots.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    WholeDotsUpRoundedSum,
 }
-quirk!(MathShiftSize: Exact, WholeDotsUp, WholeDotsUpRoundedSum);
+quirk!(MathShiftSize: Exact, WholeDotsUp);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
