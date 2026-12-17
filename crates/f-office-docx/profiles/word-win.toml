@@ -1364,11 +1364,6 @@ value = "Exact"
 [quirks.SingleBoxRoom]
 value = "RoomBelow"
 
-# A limit of a growing n-ary operator, moved by whole dots to its place around the grown variant,
-# keeps that place before the rounding as its exact place, for the room of its line.
-[quirks.GrownLimitRest]
-value = "Exact"
-
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]
