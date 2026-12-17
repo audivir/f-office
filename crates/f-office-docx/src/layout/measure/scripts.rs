@@ -168,11 +168,11 @@ fn end_pre(
     let Some(scripts) = open.pop() else {
         return;
     };
-    let Some((base_start, boxes)) = scripts.pre_base else {
+    let Some((base_start, marked)) = scripts.pre_base else {
         return;
     };
     let base = pieces.get(base_start..).unwrap_or(&[]);
-    let boxed = boxes
+    let is_boxed = marked
         .kinds()
         .filter_map(|kind| shaper.settings().pre_base_box(kind))
         .any(|kind| {
@@ -188,7 +188,7 @@ fn end_pre(
             };
             is_box(shaper, kind, glyph)
         });
-    if !boxed {
+    if !is_boxed {
         return;
     }
     let drops = shaper
