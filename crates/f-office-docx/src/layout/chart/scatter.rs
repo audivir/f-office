@@ -37,19 +37,15 @@ impl Layout<'_> {
         let zero = self.chart_text(&props, "0")?.width();
         let manual_inner = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
         let most = if manual_inner {
-            x_units(plot.right - plot.left, zero)
+            x_units_in_span(plot.right - plot.left, zero)
         } else {
             x_units(frame.right - frame.left, zero)
         };
-        let mut axis = ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?;
-        if let Some(scale) = bubble_scale {
-            super::bubble::extend_bubble_axis(
-                &mut axis,
-                x_values.iter().flatten().copied(),
-                x_scale,
-                scale,
-            );
-        }
+        let mut axis = if let Some(scale) = bubble_scale {
+            ValueAxis::over_bubble(x_values.iter().flatten().copied(), x_scale, most, scale)?
+        } else {
+            ValueAxis::over_xy(x_values.iter().flatten().copied(), x_scale, most)?
+        };
         if chart.scatter_cross_between.y_between && axis.low.digits.is_negative() {
             let half_neg = Decimal {
                 digits: -(TENTHS / 2),

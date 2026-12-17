@@ -279,9 +279,10 @@ impl ValueAxis {
                 &chart.series_trendlines,
             ));
             if let ChartGroup::Bubble(b) = &chart.group {
-                let mut axis = Self::over(all.iter().copied(), chart.scale, most)?;
-                bubble::extend_bubble_axis(&mut axis, all.into_iter(), chart.scale, b.bubble_scale);
-                return Some(axis);
+                return Self::over_bubble(all.into_iter(), chart.scale, most, b.bubble_scale);
+            }
+            if matches!(chart.group, ChartGroup::Scatter { .. }) {
+                return Self::over_xy(all.into_iter(), chart.scale, most);
             }
             return Self::over(all.into_iter(), chart.scale, most);
         }
@@ -337,6 +338,34 @@ impl ValueAxis {
         Self::over_with(values, set, most, (false, true))
     }
 
+    /// The value axis of a scatter chart (`valAx × valAx`), allowing zero-straddling automatic
+    /// axes whose needed span fits in `most` units to snap outward to `most + 1` whole steps.
+    pub(super) fn over_xy(
+        values: impl Iterator<Item = Decimal> + Clone,
+        set: SetScale,
+        most: i64,
+    ) -> Option<Self> {
+        let needs = AxisNeeds::of(values, set, (false, true, true))?;
+        Self::of_needs_with(&needs, most, true)
+    }
+
+    /// The value axis of a bubble chart whose values are padded outward by half the bubble
+    /// diameter share (`(3 / 20) * (bubble_scale / 100) * (max(0, max) - min(0, min))`) without
+    /// extra percentage headroom, choosing the smallest unit whose needed span fits in `most`.
+    pub(super) fn over_bubble(
+        values: impl Iterator<Item = Decimal> + Clone,
+        set: SetScale,
+        most: i64,
+        bubble_scale: u32,
+    ) -> Option<Self> {
+        let padded = bubble::bubble_padded_bounds(values.clone(), bubble_scale);
+        let needs = match padded {
+            Some(bounds) => AxisNeeds::of(bounds.into_iter(), set, (false, false, false))?,
+            None => AxisNeeds::of(values, set, (false, false, false))?,
+        };
+        Self::of_needs_with(&needs, most, true)
+    }
+
     /// The axis of [`Self::over`], clamping automatic headroom to `[-1, 1]` when `clamp_unit`
     /// is set (100%-stacked charts), and allowing a non-zero automatic inner bound when
     /// `allow_nonzero` is set (unstacked charts).
@@ -367,7 +396,14 @@ impl ValueAxis {
 
     /// The axis that `needs` ask for, whose automatic major unit takes at most `most` units.
     fn of_needs(needs: &AxisNeeds, most: i64) -> Option<Self> {
-        let (unit, (low, high, units)) = needs.unit_and_ends(most)?;
+        Self::of_needs_with(needs, most, false)
+    }
+
+    /// The axis that `needs` ask for; when `span_fit` holds and an automatic axis straddles zero,
+    /// accepts a unit whenever the needed span fits in `most` units even if snapping both ends
+    /// outward adds one interval.
+    fn of_needs_with(needs: &AxisNeeds, most: i64, span_fit: bool) -> Option<Self> {
+        let (unit, (low, high, units)) = needs.unit_and_ends(most, span_fit)?;
         if units > i128::from(CHART_AXIS_STEP_LIMIT) {
             return None;
         }
@@ -1091,10 +1127,16 @@ impl AxisNeeds {
     /// The major unit, and the axis' lowest and highest values and the units between them at
     /// it: the set unit, or the smallest automatic one at which the axis takes at most `most`
     /// units.
-    fn unit_and_ends(&self, most: i64) -> Option<(i128, (i128, i128, i128))> {
+    fn unit_and_ends(&self, most: i64, span_fit: bool) -> Option<(i128, (i128, i128, i128))> {
         if let [_, _, Some(unit)] = self.set {
             return Some((unit, self.ends(unit)?));
         }
+        let straddles_zero = span_fit
+            && self.set[0].is_none()
+            && self.set[1].is_none()
+            && self.low < 0
+            && self.high > 0;
+        let need_span = self.high.checked_sub(self.low)?;
         (0_u32..)
             .map_while(|power| i128::from(TENTHS).checked_pow(power))
             .flat_map(|power| {
@@ -1103,7 +1145,12 @@ impl AxisNeeds {
             .map_while(std::convert::identity)
             .find_map(|unit| {
                 let ends = self.ends(unit)?;
-                (ends.2 <= i128::from(most)).then_some((unit, ends))
+                let fits = if straddles_zero {
+                    need_span <= unit.checked_mul(i128::from(most))?
+                } else {
+                    ends.2 <= i128::from(most)
+                };
+                fits.then_some((unit, ends))
             })
     }
 

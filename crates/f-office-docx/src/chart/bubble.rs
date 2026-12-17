@@ -93,7 +93,7 @@ impl Bubble {
             Some("w") => BubbleSizeRepresents::Width,
             _ => BubbleSizeRepresents::Area,
         };
-        let show_neg_bubbles = Flag::of(doc, node, "showNegBubbles").is_on();
+        let show_neg_bubbles = Flag::of(doc, node, "showNegBubbles").reads_on(missing, true);
         let uniform_colors = !Flag::of(doc, node, "varyColors").reads_on(missing, true);
         let x_formats = series_nodes
             .iter()

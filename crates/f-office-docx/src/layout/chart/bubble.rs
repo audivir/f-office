@@ -3,17 +3,17 @@
 //! circle painting for positive and hollow negative bubbles, and bubble data labels.
 
 use f_office_drawingml::shape::ShapeLook;
-use f_office_paint::{Item, Point, Rgb};
+use f_office_paint::{Group, Item, Point, Rgb};
 use f_office_units::scale::PERCENT;
 use f_office_units::{Edges, Length};
 
-use super::labels::{LabelPoint, line_data_label_place, resolve_point_label};
-use super::leaders::LabelLeader;
+use super::labels::{LabelPoint, kept_in_frame, line_data_label_place, resolve_point_label};
+use super::leaders::{LabelLeader, label_text_box};
 use super::trendline_math::Fixed;
 use super::{MarkerPaint, ValueAxis, circle_items, pattern_item};
 use crate::chart::{
-    BarPointFill, BubbleGroup, BubbleSizeRepresents, Columns, Decimal, LegendPlace, SeriesFill,
-    SeriesLabels, all_digits,
+    BarPointFill, BubbleGroup, BubbleSizeRepresents, Columns, DataLabelTurn, Decimal, LegendPlace,
+    SeriesFill, SeriesLabels, all_digits,
 };
 use crate::fields_eval::mul_div_u128_round_half_away;
 use crate::layout::Layout;
@@ -23,57 +23,23 @@ use crate::params::{
     CHART_DATA_LABEL_GAP, CHART_LINE_DATA_LABEL_MARKER_MIN, CHART_PLOT_RIGHT,
 };
 
-/// Pads bubble axis bounds `(axis.low, axis.high)` outward in whole `axis.unit` steps (without
-/// changing `axis.unit`) so `[low, high]` covers `[min - pad, max + pad]` where
-/// `pad = (3 / 20) * (bubble_scale / 100) * (max(0, max) - min(0, min))`, respecting explicit
-/// `set.min` and `set.max`.
-pub(super) fn extend_bubble_axis(
-    axis: &mut ValueAxis,
+/// Returns `[min - pad, max + pad]` for a bubble chart's axis values where
+/// `pad = (3 / 20) * (bubble_scale / 100) * (max(0, max) - min(0, min))`.
+pub(super) fn bubble_padded_bounds(
     values: impl Iterator<Item = Decimal>,
-    set: crate::chart::SetScale,
     bubble_scale: u32,
-) {
-    let Some((lo, hi)) = values.filter_map(Fixed::from_decimal).fold(
-        None,
-        |acc: Option<(Fixed, Fixed)>, v| match acc {
-            Some((a, b)) => Some((a.min(v), b.max(v))),
-            None => Some((v, v)),
-        },
-    ) else {
-        return;
-    };
-    let Some(pad) = bubble_axis_pad(lo, hi, bubble_scale) else {
-        return;
-    };
-    let need_low = lo.sub(pad).and_then(Fixed::to_decimal);
-    let need_high = hi.add(pad).and_then(Fixed::to_decimal);
-    let neg_unit = Decimal {
-        digits: -axis.unit.digits,
-        exponent: axis.unit.exponent,
-    };
-    if set.min.is_none()
-        && let Some(target_low) = need_low
-    {
-        while axis.low > target_low && axis.steps < crate::params::CHART_AXIS_STEP_LIMIT {
-            let Some(next) = super::sum(axis.low, neg_unit) else {
-                break;
-            };
-            axis.low = next;
-            axis.steps += 1;
-        }
-    }
-    if set.max.is_none()
-        && let Some(target_high) = need_high
-    {
-        while axis.high < target_high && axis.steps < crate::params::CHART_AXIS_STEP_LIMIT {
-            let Some(next) = super::sum(axis.high, axis.unit) else {
-                break;
-            };
-            axis.high = next;
-            axis.steps += 1;
-        }
-    }
-    axis.crossing = Decimal::ZERO.clamp(axis.low, axis.high);
+) -> Option<[Decimal; 2]> {
+    let (lo, hi) =
+        values
+            .filter_map(Fixed::from_decimal)
+            .fold(None, |acc: Option<(Fixed, Fixed)>, v| match acc {
+                Some((a, b)) => Some((a.min(v), b.max(v))),
+                None => Some((v, v)),
+            })?;
+    let pad = bubble_axis_pad(lo, hi, bubble_scale).unwrap_or(Fixed::ZERO);
+    let need_low = lo.sub(pad)?.to_decimal()?;
+    let need_high = hi.add(pad)?.to_decimal()?;
+    Some([need_low, need_high])
 }
 
 fn bubble_axis_pad(lo: Fixed, hi: Fixed, bubble_scale: u32) -> Option<Fixed> {
@@ -270,7 +236,13 @@ impl Layout<'_> {
                 }
             }
         }
-        Some(items)
+        if items.is_empty() {
+            return Some(items);
+        }
+        Some(vec![Item::Group(Group::of_page(
+            items,
+            self.lines_clip(plot),
+        ))])
     }
 
     /// Data labels for a 2-D bubble chart (`ChartGroup::Bubble`).
@@ -342,12 +314,23 @@ impl Layout<'_> {
                     (labels, &point, None),
                     (layout, frame, leader),
                     |extent, lines| {
-                        line_data_label_place(
+                        let place = line_data_label_place(
                             (cx, cy),
                             (labels.position, labels.turn, clearance),
                             extent,
                             (labels.insets, lines),
-                        )
+                        )?;
+                        if labels.turn == DataLabelTurn::None {
+                            let text_box = label_text_box(
+                                place,
+                                (extent.width, extent.line_count),
+                                (labels.insets, lines),
+                            )?;
+                            let (_, (dx, dy)) = kept_in_frame(text_box, frame);
+                            Some((place.0 + dx, place.1 + dy))
+                        } else {
+                            Some(place)
+                        }
                     },
                 )?;
             }
