@@ -347,8 +347,8 @@ value = "Nearest"
 [quirks.PageBorderCorners]
 value = "Crossed"
 
-# A page border measured from the text lies at the margins, whatever the settings say about the
-# header and the footer, as F-Office laid it out before the rule.
+# A page border measured from the text lies at the margins, whatever the settings and the
+# distances of the header and the footer say, as F-Office laid it out before the rule.
 [quirks.PageBorderSurround]
 value = "Margins"
 

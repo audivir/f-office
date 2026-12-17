@@ -316,7 +316,10 @@ impl<'a> Layout<'a> {
                 quirks,
                 self.settings.outside_page_border,
                 (section.top, section.height - section.bottom),
-                (body.top, body.end),
+                (
+                    (section.header, section.height - section.footer),
+                    (body.top, body.end),
+                ),
             );
             let text = Edges {
                 left: section.left,
@@ -1307,8 +1310,8 @@ type UndrawnSides = (Vec<(ArtStyle, u32)>, Vec<(PieceStyle, u32)>);
 
 /// The lines of a section's page borders, as filled rectangles. A line's outer edge lies its
 /// space from the page edge, or, measured from the text, its space and width outside the
-/// text's edges `text`, which are the margins unless the header or the footer lies outside the
-/// border ([`decisions::page_border_text_edges`]). The top and bottom lines run across the whole box, and the side lines down it.
+/// text's edges `text`: the margins, or where the target surrounds the header and the footer, their
+/// edges or those of the page's body ([`decisions::page_border_text_edges`]). The top and bottom lines run across the whole box, and the side lines down it.
 /// Word puts each outer edge on a device dot as the quirk `PageBorderEdges` says
 /// ([`Device::page_border_edges`]), and each line on the device as the quirk `PageBorderLines`
 /// says ([`Device::page_border_lines`]).
@@ -1346,7 +1349,7 @@ fn page_borders(
             if b.touches() {
                 b.touching_lines(thick)
             } else {
-                device.page_border_lines(b, thick(b.width), outer_first)
+                device.page_border_lines(b, device.page_border_width(b), outer_first)
             }
         })
     };
@@ -1358,13 +1361,13 @@ fn page_borders(
     };
     let width = Edges {
         left: art_width((arts.left, pieces.left))
-            .unwrap_or_else(|| side_width(sides.left, &drawn.left, thick)),
+            .unwrap_or_else(|| side_width(sides.left, &drawn.left, device)),
         top: art_width((arts.top, pieces.top))
-            .unwrap_or_else(|| side_width(sides.top, &drawn.top, thick)),
+            .unwrap_or_else(|| side_width(sides.top, &drawn.top, device)),
         right: art_width((arts.right, pieces.right))
-            .unwrap_or_else(|| side_width(sides.right, &drawn.right, thick)),
+            .unwrap_or_else(|| side_width(sides.right, &drawn.right, device)),
         bottom: art_width((arts.bottom, pieces.bottom))
-            .unwrap_or_else(|| side_width(sides.bottom, &drawn.bottom, thick)),
+            .unwrap_or_else(|| side_width(sides.bottom, &drawn.bottom, device)),
     };
     let Edges {
         left,
@@ -1888,17 +1891,14 @@ fn side_parts_rects(
 }
 
 /// How wide a page border's side `side` is on the device, whose lines are `lines`: a side of
-/// a 3-D style as wide as its bands as drawn, and any other its width rounded by `thick`.
-fn side_width(
-    side: Option<Border>,
-    lines: &[(Length, Length)],
-    thick: impl Fn(Length) -> Length,
-) -> Length {
+/// a 3-D style as wide as its bands as drawn, and any other as wide as `device` makes it
+/// ([`Device::page_border_width`]).
+fn side_width(side: Option<Border>, lines: &[(Length, Length)], device: &Device) -> Length {
     side.map_or(Length::ZERO, |b| {
         if b.touches() {
             lines.iter().map(|(_, thickness)| *thickness).sum()
         } else {
-            thick(b.width)
+            device.page_border_width(b)
         }
     })
 }

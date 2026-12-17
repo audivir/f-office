@@ -675,6 +675,102 @@ fn stacks_the_parts_of_a_page_border_in_whole_dots_from_its_outer_edges() {
 }
 
 #[test]
+fn lays_a_side_of_several_lines_measured_from_the_text_out_from_its_inner_dot() {
+    // Where page border lines round down, `thickThinSmallGap` at 1.5 pt draws a line, a gap and a
+    // line of 0.72, 0.72 and 1.44 pt, 2.88 pt in all, against a whole width of 3 pt. Measured from
+    // the text, the side is as wide as its parts, so that its inner edge lies on the same dot as
+    // that of a single line the same space from the text.
+    let down = target_where(|quirks| {
+        quirks.page_border_lines == crate::quirks::PageBorderLines::Down
+            && quirks.page_border_edges == crate::quirks::PageBorderEdges::FloorAndFixedPoint
+    });
+    let inner = |style: &str, eighths: u32| {
+        let top =
+            format!(r#"<w:top w:val="{style}" w:sz="{eighths}" w:space="4" w:color="000000"/>"#);
+        border_rects_in(([1440; 4], "text"), &top, down)
+            .iter()
+            .filter(|(rect, red)| *red == 0 && rect[2] > 28200)
+            .map(|(rect, _)| rect[1] + rect[3])
+            .max()
+            .unwrap()
+    };
+    assert_eq!(inner("thickThinSmallGap", 12), inner("single", 8));
+}
+
+/// The top of the page border's top side and the bottom of its bottom side, in hundredths of a
+/// point, on the first page of a Letter document with margins of one inch whose header and
+/// footer, each two lines exactly 20 pt high, lie 0.5 inch from the page's edges, with a border
+/// of single lines of 1 pt 4 pt from the text and the settings `settings`, laid out with the
+/// quirk `PageBorderSurround` `variant`.
+fn surround_sides(settings: &str, variant: &str) -> (i64, i64) {
+    let lines = |label: &str| {
+        let line = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>{label}</w:t></w:r></w:p>"#
+        );
+        line.repeat(2)
+    };
+    let side =
+        |name: &str| format!(r#"<w:{name} w:val="single" w:sz="8" w:space="4" w:color="000000"/>"#);
+    let section = format!(
+        r#"<w:sectPr>{HEADER_REFERENCE}<w:footerReference w:type="default" r:id="f1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:pgBorders>{}{}</w:pgBorders></w:sectPr>"#,
+        side("top"),
+        side("bottom")
+    );
+    let bytes = docx(&(p("a") + &section))
+        .plain_styles()
+        .word_part("h1", "header", "h1.xml", "hdr", &lines("h"))
+        .word_part("f1", "footer", "f1.xml", "ftr", &lines("f"))
+        .word_part("s0", "settings", "settings.xml", "settings", settings)
+        .zip()
+        .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let options = crate::Options {
+        overrides: crate::profile::Overrides::default().with_quirk("PageBorderSurround", variant),
+        ..crate::Options::base()
+    };
+    let list = crate::layout(&package, (&Fake, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let hundredths = |length: f_office_units::Length| {
+        length.units() * 100 / f_office_units::Length::UNITS_PER_POINT
+    };
+    let across: Vec<(i64, i64)> = crate::layout::testing::drawn_items(&list.pages()[0])
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Rect(r) if hundredths(r.width) > 28200 => {
+                Some((hundredths(r.y), hundredths(r.y + r.height)))
+            }
+            _ => None,
+        })
+        .collect();
+    (
+        across.iter().map(|rect| rect.0).min().unwrap(),
+        across.iter().map(|rect| rect.1).max().unwrap(),
+    )
+}
+
+#[test]
+fn surrounds_the_header_and_the_footer_unless_the_settings_put_them_outside_the_border() {
+    let near = |(top, bottom): (i64, i64), (want_top, want_bottom): (i64, i64)| {
+        assert!(
+            (top - want_top).abs() <= 12 && (bottom - want_bottom).abs() <= 12,
+            "{top} {bottom} against {want_top} {want_bottom}"
+        );
+    };
+    let none = "";
+    let header = "<w:bordersDoNotSurroundHeader/>";
+    let both = "<w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter/>";
+    // At the margins: 5 pt above 72 pt and below 720 pt, whatever the settings say.
+    near(surround_sides(both, "Margins"), (6700, 72500));
+    // Around the header and the footer: 5 pt above 36 pt and below 756 pt.
+    near(surround_sides(none, "Surrounds"), (3100, 76100));
+    // Outside the border, the header moves the top side to 5 pt above the body's top at 76 pt,
+    // and the footer the bottom side to 5 pt below the body's end at 716 pt.
+    near(surround_sides(header, "Surrounds"), (7100, 76100));
+    near(surround_sides(both, "Surrounds"), (7100, 72100));
+}
+
+#[test]
 fn paints_the_gaps_of_a_page_border_white_from_the_outer_edge_in() {
     // `thinThickThinMediumGap` at 3 pt in whole dots: lines and gaps of 1.44 pt and the middle
     // line of 3 pt. Where the gaps are white, each side is drawn part by part from its outer

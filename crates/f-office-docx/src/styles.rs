@@ -2483,7 +2483,7 @@ fn math_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, Styles, TemplateStyles, Theme};
+    use super::{OutsidePageBorder, Settings, Styles, TemplateStyles, Theme};
     use crate::mode::{CompatibilityMode, ModeRules};
     use crate::ns::{A, M, W};
     use crate::numbering::Format;

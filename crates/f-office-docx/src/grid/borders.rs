@@ -182,6 +182,30 @@ impl Device {
         self.line_thickness(width, rounding)
     }
 
+    /// The width on the device of a page border's side `border`: under `PageBorderLines::Nearest`
+    /// its whole width as [`Self::page_border_line`] draws it; under `Down` the sum of its parts,
+    /// each line and each gap rounded down to whole dots, at least one, as
+    /// [`Self::page_border_lines`] stacks them.
+    #[must_use]
+    pub fn page_border_width(self, border: Border) -> Length {
+        match self.quirks.page_border_lines {
+            PageBorderLines::Nearest => self.page_border_line(border.width),
+            // quirk: PageBorderLines::Down (src/quirks.rs)
+            PageBorderLines::Down => self.stacked_parts(border).iter().copied().sum(),
+        }
+    }
+
+    /// The parts of a page border's side `border`, each line and each gap from its outer edge,
+    /// rounded down to whole dots, at least one.
+    fn stacked_parts(self, border: Border) -> Vec<Length> {
+        border
+            .parts
+            .sizes()
+            .iter()
+            .map(|size| self.line_thickness(*size, LineRounding::Down))
+            .collect()
+    }
+
     /// The lines of a page border's side `border` on the device, each as its offset from the
     /// side's top or left edge and its thickness, for a side `width` wide on the device whose
     /// outer edge is its top or left when `outer_first`. Under `PageBorderLines::Nearest` each
@@ -204,12 +228,7 @@ impl Device {
                 .collect(),
             // quirk: PageBorderLines::Down (src/quirks.rs)
             PageBorderLines::Down => {
-                let parts: Vec<Length> = border
-                    .parts
-                    .sizes()
-                    .iter()
-                    .map(|size| self.line_thickness(*size, LineRounding::Down))
-                    .collect();
+                let parts = self.stacked_parts(border);
                 let stacked: Length = parts.iter().copied().sum();
                 let start = if outer_first {
                     Length::ZERO

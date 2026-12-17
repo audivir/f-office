@@ -2182,27 +2182,30 @@ pub enum PageBorderCorners {
 }
 quirk!(PageBorderCorners: Crossed, Nested);
 
-/// Where a page border measured from the text lies when the document's settings say that page
-/// borders do not surround the header (`w:bordersDoNotSurroundHeader`) or the footer
-/// (`w:bordersDoNotSurroundFooter`).
+/// Where the top and the bottom side of a page border measured from the text lie: around the
+/// header and the footer, or, where the document's settings say that page borders do not
+/// surround the header (`w:bordersDoNotSurroundHeader`) or the footer
+/// (`w:bordersDoNotSurroundFooter`), around the page's body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PageBorderSurround {
-    /// At the margins, whatever the settings say. This is F-Office's layout before the rule of
-    /// the other variant.
+    /// At the margins, whatever the settings and the distances of the header and the footer
+    /// say. This is F-Office's layout before the rule of the other variant.
     ///
     /// - class: undocumented
     /// - status: derived
     Margins,
-    /// A top side that does not surround the header counts its space from the top of the page's
-    /// body, which a header that reaches past the top margin pushes down, and a bottom side
-    /// that does not surround the footer from the end of the body, which a footer that reaches
-    /// past the bottom margin pushes up; the other sides keep the margins.
+    /// A top side counts its space from the header distance where it is smaller than the top
+    /// margin, so that the border surrounds the header, and a bottom side from the footer
+    /// distance where it is smaller than the bottom margin. Where the settings put the header
+    /// or the footer outside the border, the side counts from the top or the end of the page's
+    /// body instead, which a header or a footer that reaches past its margin moves. The left
+    /// and the right side keep the margins.
     ///
     /// - class: undocumented
     /// - status: derived
-    BodyArea,
+    Surrounds,
 }
-quirk!(PageBorderSurround: Margins, BodyArea);
+quirk!(PageBorderSurround: Margins, Surrounds);
 
 /// How Word paints the gaps between the lines of a page border's side of more than one line.
 /// A paragraph border's gaps stay empty on every target.
