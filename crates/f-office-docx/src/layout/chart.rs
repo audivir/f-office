@@ -2733,10 +2733,10 @@ impl Layout<'_> {
             Some(widest) => Some(widest + sides.left_gap()?),
             None => None,
         };
-        // The unit of a deleted value axis comes from the automatic plot area of the frame, also
-        // where the plot area has a manual inner box.
+        // The unit of a value axis comes from the automatic plot area of the frame, also where
+        // the plot area has a manual inner box.
         if let PlotPlace::Manual(layout) = chart.plot_place
-            && (below != BelowLines::Absent || !layout.inner)
+            && (below == BelowLines::Drawn || !layout.inner)
         {
             let left_labels = labels;
             let labels = left_labels.or_else(|| layout.inner.then_some(Length::ZERO))?;
@@ -4698,5 +4698,6 @@ mod smooth;
 #[cfg(test)]
 mod tests;
 mod title;
+mod trendline_math;
 mod trendlines;
 mod wrap;

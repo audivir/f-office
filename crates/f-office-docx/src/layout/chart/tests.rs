@@ -11544,3 +11544,161 @@ fn wraps_aligns_and_truncates_c15_manually_sized_data_labels() {
         "expected ellipsis truncation, got {trunc_text:?}"
     );
 }
+
+#[test]
+fn scales_auto_axis_for_polynomial_trendline_and_places_auto_and_manual_labels() {
+    use crate::chart::{Trendline, TrendlineLabel, TrendlineLabelLayout, TrendlineType};
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+
+    let make_tl = |manual_layout| Trendline {
+        kind: TrendlineType::Poly { order: 4 },
+        display_name: "Poly. (S1)".into(),
+        look: Some(ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((Rgb::BLACK, points(1))),
+        )),
+        forward: decimal("0"),
+        backward: decimal("0"),
+        intercept: None,
+        disp_eq: true,
+        disp_rsqr: true,
+        label: Some(TrendlineLabel {
+            rich_lines: None,
+            size: 18,
+            font: FontRef::MinorLatin,
+            bold: false,
+            italic: false,
+            fill: None,
+            box_look: None,
+            manual_layout,
+        }),
+    };
+
+    let mut chart = Columns::plain(
+        vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::BLACK)),
+            values: [0, 1, 0, 0, 0, 1, 2, 0, 0, 0]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Hidden,
+        }],
+        10,
+        ChartGroup::Columns {
+            gap: 150,
+            overlap: 0,
+            stacking: crate::chart::BarStacking::Clustered,
+        },
+        None,
+    );
+    chart.category_names = Some((1..=10).map(|i| format!("C{i}")).collect());
+    chart.legend = Some(LegendPlace::Bottom);
+    chart.series_trendlines = vec![vec![make_tl(None)]];
+
+    // The degree-4 polynomial dips below 0 between categories 3 and 4, extending the automatic
+    // axis below 0 even though all data values are positive.
+    let axis = super::ValueAxis::of(&chart).unwrap();
+    assert!(
+        axis.low < decimal("0"),
+        "expected negative axis low from poly dip, got {:?}",
+        axis.low
+    );
+    assert!(matches!(
+        super::legend::Keys::of(&chart),
+        super::legend::Keys::Lines(_)
+    ));
+
+    let (auto_items, _) = font_line_items(&chart);
+    let auto_runs = runs_of(&auto_items);
+    let auto_r2 = auto_runs
+        .iter()
+        .find(|(t, _, _)| t.contains("R\u{00B2}"))
+        .copied()
+        .expect("auto R² label should be painted");
+    assert!(
+        auto_runs.iter().any(|(t, _, _)| *t == "Poly. (S1)"),
+        "legend should include trendline entry"
+    );
+
+    // Negative factor x shifts the label left by 0.2 * frame width (432 pt -> 86.4 pt).
+    chart.series_trendlines = vec![vec![make_tl(Some(TrendlineLabelLayout {
+        x: decimal("-0.2"),
+        y: decimal("0"),
+        x_edge: false,
+        y_edge: false,
+    }))]];
+    let (shifted_items, _) = font_line_items(&chart);
+    let shifted_r2 = runs_of(&shifted_items)
+        .into_iter()
+        .find(|(t, _, _)| t.contains("R\u{00B2}"))
+        .expect("shifted R² label should be painted");
+    assert!(shifted_r2.1 < auto_r2.1 - points(50));
+}
+
+#[test]
+fn uses_automatic_plot_height_for_manual_inner_value_axis_room_units() {
+    use crate::chart::{PlotLayout, PlotPlace};
+
+    // Short manual inner plot box (`h = 0.28`) inside a tall chart frame: Word picks value-axis
+    // `room_units` from the automatic plot height rather than the shrunk manual inner box height.
+    let mut manual_inner = Columns::plain(
+        vec![Series {
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::BLACK)),
+            values: [12, 20, 5, 3, 25]
+                .map(|v| Some(decimal(&v.to_string())))
+                .to_vec(),
+            name: Some("S1".into()),
+            labels: SeriesLabels::Hidden,
+        }],
+        5,
+        ChartGroup::Columns {
+            gap: 150,
+            overlap: 0,
+            stacking: crate::chart::BarStacking::Clustered,
+        },
+        None,
+    );
+    manual_inner.category_names = Some(vec![
+        "A".into(),
+        "B".into(),
+        "C".into(),
+        "D".into(),
+        "E".into(),
+    ]);
+    manual_inner.legend = None;
+    manual_inner.title = None;
+
+    let mut auto_chart = manual_inner.clone();
+    manual_inner.plot_place = PlotPlace::Manual(PlotLayout {
+        inner: true,
+        edges: LayoutBox {
+            x: decimal("0.12"),
+            y: decimal("0.30"),
+            w: decimal("0.80"),
+            h: decimal("0.28"),
+        },
+    });
+    auto_chart.plot_place = PlotPlace::Automatic;
+
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(288),
+    };
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartAxisRoom::LabelLines)
+        },
+        |layout| {
+            let (auto_axis, _, _) = layout.font_line_axes_and_plot(&auto_chart, frame).unwrap();
+            let (inner_axis, _, _) = layout
+                .font_line_axes_and_plot(&manual_inner, frame)
+                .unwrap();
+            assert_eq!(inner_axis.unit, auto_axis.unit);
+            assert_eq!(inner_axis.high, auto_axis.high);
+        },
+    );
+}

@@ -461,7 +461,7 @@ fn signed_from_mag(mag: u128, neg: bool) -> Result<i128, ArithmeticError> {
 }
 
 /// Computes `round_half_away(lhs * rhs / denom)` using exact 256-bit widening integer arithmetic.
-fn mul_div_u128_round_half_away(lhs: u128, rhs: u128, denom: u128) -> Option<u128> {
+pub(crate) fn mul_div_u128_round_half_away(lhs: u128, rhs: u128, denom: u128) -> Option<u128> {
     if denom == 0 {
         return None;
     }

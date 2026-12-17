@@ -2232,7 +2232,7 @@ fn leaves_out_a_scatter_chart_of_a_form_that_its_rules_do_not_draw() {
         ),
         (
             "</c:yVal>",
-            r#"</c:yVal><c:trendline><c:trendlineType val="linear"/></c:trendline>"#.to_owned(),
+            r#"</c:yVal><c:errBars><c:errBarType val="both"/><c:errValType val="fixedVal"/><c:val val="1"/></c:errBars>"#.to_owned(),
             ChartReason::SeriesExtras,
         ),
         (
@@ -8173,4 +8173,133 @@ fn reads_c15_point_manual_size_and_text_alignment() {
         labels.point_overrides.iter().find(|(i, _)| *i == 2),
         Some((_, PointLabelOverride::Deleted))
     ));
+}
+
+#[test]
+fn reads_trendline_types_defaults_labels_and_dark_row_five_style() {
+    use super::TrendlineType;
+    use crate::quirks::{ChartPlotArea, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+
+    // Omitted dispEq and dispRSqr default to true (`1`); forward adds empty category slots;
+    // style 47 resolves Row 5 dark-chart defaults (black area, white text).
+    let bar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+        xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+      <c:style val="47"/>
+      <c:chart><c:autoTitleDeleted val="1"/><c:plotArea>
+        <c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>
+          <c:ser><c:idx val="0"/><c:order val="0"/>
+            <c:tx><c:v>S1</c:v></c:tx>
+            <c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr>
+            <c:trendline>
+              <c:trendlineType val="poly"/><c:order val="4"/>
+              <c:forward val="1.5"/><c:backward val="0.5"/>
+              <c:trendlineLbl><c:layout><c:manualLayout>
+                <c:xMode val="factor"/><c:yMode val="factor"/>
+                <c:x val="-0.15"/><c:y val="0.05"/>
+              </c:manualLayout></c:layout></c:trendlineLbl>
+            </c:trendline>
+            <c:trendline>
+              <c:trendlineType val="linear"/>
+              <c:spPr><a:ln><a:noFill/></a:ln></c:spPr>
+              <c:dispRSqr val="0"/><c:dispEq val="0"/>
+            </c:trendline>
+            <c:cat><c:strLit><c:ptCount val="3"/>
+              <c:pt idx="0"><c:v>A</c:v></c:pt>
+              <c:pt idx="1"><c:v>B</c:v></c:pt>
+              <c:pt idx="2"><c:v>C</c:v></c:pt>
+            </c:strLit></c:cat>
+            <c:val><c:numLit><c:ptCount val="3"/>
+              <c:pt idx="0"><c:v>10</c:v></c:pt>
+              <c:pt idx="1"><c:v>20</c:v></c:pt>
+              <c:pt idx="2"><c:v>15</c:v></c:pt>
+            </c:numLit></c:val>
+          </c:ser>
+          <c:axId val="10"/><c:axId val="20"/>
+        </c:barChart>
+        <c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/></c:catAx>
+        <c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/></c:valAx>
+      </c:plotArea></c:chart>
+    </c:chartSpace>"#;
+    let bar_doc = parse(bar_xml);
+    let cols = super::read(
+        &mut PartReader::new(&bar_doc),
+        bar_doc.root().unwrap(),
+        PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo),
+    )
+    .unwrap()
+    .columns;
+    let poly = &cols.series_trendlines[0][0];
+    let lbl = poly.label.as_ref().unwrap();
+    let hidden = &cols.series_trendlines[0][1];
+    assert_eq!(
+        (
+            cols.categories,
+            cols.series_trendlines[0].len(),
+            poly.kind,
+            poly.display_name.as_str(),
+            poly.disp_eq,
+            poly.disp_rsqr,
+            poly.look.is_some(),
+            lbl.fill.clone(),
+            lbl.manual_layout.unwrap().x,
+        ),
+        (
+            5,
+            2,
+            TrendlineType::Poly { order: 4 },
+            "Poly. (S1)",
+            true,
+            true,
+            true,
+            Some(DrawColor::scheme(SchemeSlot::Light1)),
+            Decimal::parse("-0.15").unwrap(),
+        )
+    );
+    assert_eq!(
+        (
+            hidden.look.is_none(),
+            hidden.disp_eq,
+            hidden.disp_rsqr,
+            hidden.label.is_none(),
+        ),
+        (true, false, false, true)
+    );
+}
+
+#[test]
+fn reads_scatter_marker_trendlines() {
+    use super::TrendlineType;
+    use crate::quirks::{ChartPlotArea, ChartScatter, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let scatter_with_tl = scatter_chart()
+        .replacen(
+            r#"<c:scatterStyle val="lineMarker"/>"#,
+            r#"<c:scatterStyle val="marker"/>"#,
+            1,
+        )
+        .replacen(
+            "</c:yVal>",
+            r#"</c:yVal><c:trendline><c:trendlineType val="linear"/></c:trendline>"#,
+            1,
+        );
+    let sc_doc = parse(&scatter_with_tl);
+    let sc = super::read(
+        &mut PartReader::new(&sc_doc),
+        sc_doc.root().unwrap(),
+        PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_scatter(ChartScatter::Drawn)
+            .with_style_look(ChartStyleLook::StyleTwo),
+    )
+    .unwrap();
+    assert_eq!(
+        (
+            sc.columns.series_trendlines.len(),
+            sc.columns.series_trendlines[0].len(),
+            sc.columns.series_trendlines[0][0].kind,
+        ),
+        (2, 1, TrendlineType::Linear)
+    );
 }

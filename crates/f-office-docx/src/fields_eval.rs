@@ -4,6 +4,7 @@
 //! module provides deterministic, pure-Rust, fixed-point evaluation for edit-time field refresh.
 
 mod decimal;
+pub(crate) use decimal::mul_div_u128_round_half_away;
 mod formula;
 mod picture;
 mod seq;

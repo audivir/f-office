@@ -371,24 +371,31 @@ impl Columns {
             self.series.len()
         };
         let mut chart = self.clone();
-        for (index, series) in chart.series.iter_mut().enumerate() {
+        for index in 0..chart.series.len() {
             let unit = if index < first_secondary {
                 primary
             } else {
                 secondary
             };
-            series.divide_by(unit)?;
-            if let Some(Some(eb)) = chart.series_error_bars.get_mut(index) {
-                eb.divide_by(unit)?;
+            if let Some(series) = chart.series.get_mut(index) {
+                series.divide_by(unit)?;
             }
-            if let Some(tls) = chart.series_trendlines.get_mut(index) {
-                for tl in tls {
-                    tl.divide_by(unit)?;
-                }
-            }
+            chart.divide_series_extras(index, unit)?;
         }
         chart.divide_axes_by(primary, secondary)?;
         Some(chart)
+    }
+
+    fn divide_series_extras(&mut self, index: usize, unit: Option<Decimal>) -> Option<()> {
+        if let Some(Some(eb)) = self.series_error_bars.get_mut(index) {
+            eb.divide_by(unit)?;
+        }
+        if let Some(tls) = self.series_trendlines.get_mut(index) {
+            for tl in tls {
+                tl.divide_by(unit)?;
+            }
+        }
+        Some(())
     }
 
     /// Divides the set scale of the value axis and a crossing of the category axis at a value by
@@ -9336,6 +9343,8 @@ pub(crate) mod user_shapes;
 pub(crate) use columns_3d::{BarShape, ColumnView, WallLook};
 pub use error_bars::{ErrorBarType, ErrorBarValue, ErrorBars};
 pub(crate) use pie::PieView;
+#[cfg(test)]
+pub(crate) use trendlines::TrendlineLabelLayout;
 pub(crate) use trendlines::{Trendline, TrendlineLabel, TrendlineRichRun, TrendlineType};
 
 pub(crate) use label_format::all_digits;

@@ -3,7 +3,7 @@
 
 use f_office_drawingml::color::{DrawColor, SchemeSlot};
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT};
+use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, TENTHS, THOUSANDTHS_DIGITS};
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
@@ -158,7 +158,7 @@ const TRENDLINE_TYPES: &Values<RawTrendlineType> = &Values::new(&[
 enum StrokeMarkup {
     Default,
     Hidden,
-    Explicit(ElementLook),
+    Explicit(Box<ElementLook>),
 }
 
 struct TrendlineLabelMarkup {
@@ -190,7 +190,8 @@ const ZERO_DEC: Decimal = Decimal {
     exponent: 0,
 };
 const MIN_POLY_ORDER: u8 = 2;
-const MAX_POLY_ORDER: u8 = 6;
+/// ECMA-376 `ST_Order` maximum polynomial degree (`6`).
+const MAX_POLY_ORDER: usize = 2 * THOUSANDTHS_DIGITS;
 const MIN_MA_PERIOD: u32 = 2;
 
 impl TrendlineMarkup {
@@ -203,19 +204,20 @@ impl TrendlineMarkup {
             .collect();
         nodes
             .into_iter()
-            .filter_map(|node| Self::read_one(reader, node))
+            .map(|node| Self::read_one(reader, node))
             .collect()
     }
 
-    fn read_one(reader: &mut PartReader, node: NodeId) -> Option<Self> {
+    fn read_one(reader: &mut PartReader, node: NodeId) -> Self {
         let raw_kind = val_case(reader, node, "trendlineType", TRENDLINE_TYPES)
             .unwrap_or(RawTrendlineType::Linear);
         let kind = match raw_kind {
             RawTrendlineType::Linear => TrendlineType::Linear,
             RawTrendlineType::Poly => {
+                let max_order = u8::try_from(MAX_POLY_ORDER).unwrap_or(MIN_POLY_ORDER);
                 let order = read_value(reader, node, "order", |s| s.parse::<u8>().ok())
                     .unwrap_or(MIN_POLY_ORDER)
-                    .clamp(MIN_POLY_ORDER, MAX_POLY_ORDER);
+                    .clamp(MIN_POLY_ORDER, max_order);
                 TrendlineType::Poly { order }
             }
             RawTrendlineType::Exp => TrendlineType::Exp,
@@ -247,7 +249,7 @@ impl TrendlineMarkup {
         let label = doc
             .child(node, C, "trendlineLbl")
             .map(|lbl| read_label_markup(reader, lbl));
-        Some(Self {
+        Self {
             kind,
             name,
             stroke,
@@ -257,7 +259,7 @@ impl TrendlineMarkup {
             disp_eq,
             disp_rsqr,
             label,
-        })
+        }
     }
 
     fn resolve(
@@ -333,7 +335,7 @@ fn read_trendline_stroke(doc: &Document, node: NodeId) -> StrokeMarkup {
         return StrokeMarkup::Hidden;
     }
     let look = line_look(doc, node);
-    StrokeMarkup::Explicit(look)
+    StrokeMarkup::Explicit(Box::new(look))
 }
 
 fn read_label_markup(reader: &mut PartReader, lbl: NodeId) -> TrendlineLabelMarkup {
@@ -509,14 +511,33 @@ pub(super) fn extra_forward_categories(group: &ChartGroup, trendlines: &[Vec<Tre
     trendlines
         .iter()
         .flatten()
-        .map(|tl| {
-            let v = (tl.forward.digits as f64) * 10_f64.powi(tl.forward.exponent);
-            if v.is_finite() && v > 0.0 {
-                v.ceil() as usize
-            } else {
-                0
-            }
-        })
+        .map(|tl| decimal_ceil_usize(tl.forward))
         .max()
         .unwrap_or(0)
+}
+
+fn decimal_ceil_usize(d: Decimal) -> usize {
+    if d.digits <= 0 {
+        return 0;
+    }
+    let digits = i128::from(d.digits);
+    let ten = i128::from(TENTHS);
+    let whole = if d.exponent >= 0 {
+        let Some(pow) = u32::try_from(d.exponent)
+            .ok()
+            .and_then(|e| ten.checked_pow(e))
+        else {
+            return 0;
+        };
+        digits.saturating_mul(pow)
+    } else {
+        let Some(pow) = u32::try_from(-d.exponent)
+            .ok()
+            .and_then(|e| ten.checked_pow(e))
+        else {
+            return 1;
+        };
+        (digits + pow - 1) / pow
+    };
+    usize::try_from(whole).unwrap_or(0)
 }
