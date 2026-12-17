@@ -3543,7 +3543,7 @@ pub enum PreScriptBox {
     /// font without a `MATH` table, whatever its last run is.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     FirstRunNormalText,
 }
 quirk!(PreScriptBox: StructureOrDelimiters, FirstRunNormalText);
