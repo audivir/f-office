@@ -2538,10 +2538,14 @@ fn maps_letters_to_their_alphabet() {
     assert_eq!(in_alphabet("sans-serif", Some("i"), "a"), "\u{1D622}");
     assert_eq!(in_alphabet("sans-serif", Some("bi"), "a\u{03B1}"), "\u{1D656}\u{1D7AA}");
     assert_eq!(in_alphabet("sans-serif", Some("b"), "1\u{0391}"), "\u{1D7ED}\u{1D756}");
-    // Where the alphabet has no form of a character, the roman form in the style stands.
-    assert_eq!(in_alphabet("script", Some("i"), "\u{03B1}1"), "\u{1D6FC}1");
-    assert_eq!(in_alphabet("fraktur", Some("b"), "1"), "\u{1D7CF}");
-    assert_eq!(in_alphabet("sans-serif", Some("i"), "\u{03B1}"), "\u{1D6FC}");
+    // Where the alphabet has no form of a character in the style or its fallbacks, the
+    // character stays as it is.
+    assert_eq!(in_alphabet("script", Some("i"), "\u{03B1}1"), "\u{03B1}1");
+    assert_eq!(in_alphabet("fraktur", Some("b"), "1\u{0391}"), "1\u{0391}");
+    assert_eq!(in_alphabet("sans-serif", Some("i"), "\u{03B1}"), "\u{03B1}");
+    // The plain script small l is the letterlike script small l; the bold one stays in the block.
+    assert_eq!(in_alphabet("script", Some("p"), "l"), "\u{2113}");
+    assert_eq!(in_alphabet("script", Some("b"), "l"), "\u{1D4F5}");
     // The roman alphabet keeps the letters of a run without m:scr.
     assert_eq!(in_alphabet("roman", None, "h"), "\u{210E}");
 }

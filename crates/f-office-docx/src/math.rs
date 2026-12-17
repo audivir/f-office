@@ -1722,22 +1722,18 @@ fn shown(ch: char) -> char {
 
 /// A Latin letter, digit or Greek letter of a math run in the run's alphabet (`m:scr`) and
 /// style (`m:sty`): its character of the Mathematical Alphanumeric Symbols block, or of the
-/// Letterlike Symbols block where that block holds it, such as the italic small h or the
+/// Letterlike Symbols block where Word draws that one, such as the italic small h or the
 /// double-struck capital R. An alphabet without the style's form of the character takes the
 /// form of the first of the style's fallbacks ([`LetterStyle::fallbacks`]) that it has, such as
-/// the script letters for italic script letters; an alphabet without any form of it, such as
-/// the script alphabet for digits, gives the roman form in the same way. Plain roman letters
-/// are the characters themselves.
+/// the script letters for italic script letters; where it has none of them, such as the script
+/// alphabet for digits and Greek letters, the character stays as it is. Plain roman letters are
+/// the characters themselves.
 fn letter(ch: char, letters: Letters) -> char {
-    [letters.alphabet, MathAlphabet::Roman]
-        .into_iter()
-        .find_map(|alphabet| {
-            letters
-                .style
-                .fallbacks()
-                .iter()
-                .find_map(|&style| alphabet_form(ch, alphabet, style))
-        })
+    letters
+        .style
+        .fallbacks()
+        .iter()
+        .find_map(|&style| alphabet_form(ch, letters.alphabet, style))
         .unwrap_or(ch)
 }
 
@@ -1871,9 +1867,11 @@ const ALPHABET_FORMS: [AlphabetForms; 13] = [
 ];
 
 /// The places of Latin letters that the Mathematical Alphanumeric Symbols block leaves free,
-/// each with the letter of the Letterlike Symbols block that stands for it.
-const LETTERLIKE: [(char, char); 24] = [
+/// each with the letter of the Letterlike Symbols block that stands for it, and the script small
+/// l, which Word draws as the letterlike script small l.
+const LETTERLIKE: [(char, char); 25] = [
     ('\u{1D455}', '\u{210E}'),
+    ('\u{1D4C1}', '\u{2113}'),
     ('\u{1D49D}', '\u{212C}'),
     ('\u{1D4A0}', '\u{2130}'),
     ('\u{1D4A1}', '\u{2131}'),
