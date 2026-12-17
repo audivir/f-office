@@ -1073,7 +1073,7 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
     let step = steps_in(reader, props, script);
     let (lower_script, upper_script) = nary_limit_scripts(
         &step,
-        &operator,
+        (&operator, grows),
         (
             outermost,
             und_ovr,
@@ -1134,13 +1134,14 @@ fn parse_part_after(
 
 fn nary_limit_scripts(
     step: &impl Fn(MathStep) -> MathScript,
-    operator: &str,
+    (operator, grows): (&str, bool),
     (outermost, und_ovr, stacked): (bool, bool, bool),
 ) -> (MathScript, MathScript) {
     if und_ovr {
         let limit = Limit {
             operator: operator.chars().next().unwrap_or('\u{2211}'),
             beside: false,
+            grows,
         };
         (
             step(MathStep::LowerLimit(limit)),
@@ -1150,6 +1151,7 @@ fn nary_limit_scripts(
         let limit = Limit {
             operator: operator.chars().next().unwrap_or('\u{222B}'),
             beside: true,
+            grows,
         };
         (
             step(MathStep::LowerLimit(limit)),
