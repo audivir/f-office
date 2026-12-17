@@ -804,6 +804,7 @@ impl Layout<'_> {
         let table_height = self.measure_table_for_wraps(shape, whole);
         let body_end =
             (self.column.cell.is_none() && self.page_has_no_line()).then(|| self.body_end());
+        let inside_limit = (whole && table_height > Length::ZERO).then(|| self.row_limit(shape, 0));
         let resolved = resolve_table_wraps(
             TableWrapQuery {
                 start_y,
@@ -813,7 +814,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift: true,
                 whole_height: whole,
-                inside_end: whole.then(|| self.body_end()),
+                inside_limit,
             },
             &self.bands,
             &self.squares,
@@ -881,8 +882,8 @@ impl Layout<'_> {
     }
 
     /// Measures the combined height of rows `from_index..` of `shape`, stopping once `height`
-    /// reaches `need`, for testing whether a continuation inline table clears a floating-table
-    /// wrap starting below the current vertical position.
+    /// reaches `need`, for testing whether a continuation inline table clears a wrap starting
+    /// below the current vertical position.
     fn measure_remaining_rows(
         &mut self,
         shape: &mut Shape,
@@ -931,6 +932,13 @@ impl Layout<'_> {
         already + self.measure_remaining_rows(shape, from_index, need)
     }
 
+    /// The lowest top at which row `index` of `shape`'s table still fits above the body's end:
+    /// that end less the row's height and the line below it.
+    fn row_limit(&mut self, shape: &mut Shape, index: usize) -> Length {
+        let height = self.measure_remaining_rows(shape, index, Length::from_units(1));
+        self.body_end() - height - shape.foot_border(index)
+    }
+
     /// Realigns `shape` to the new column/page and clears any floating wraps (such as header
     /// drawings or page-anchored floating tables) overlapping the continuation table at the top
     /// of the page, or inside its `table_height` where the whole table moves for such wraps
@@ -940,7 +948,7 @@ impl Layout<'_> {
     fn realign_and_clear_continuation(
         &mut self,
         shape: &mut Shape,
-        table_height: Length,
+        (index, table_height): (usize, Length),
     ) -> Length {
         let (col_left, col_width) = self.page_column();
         let mut dx = self.realign_table_to(shape, col_left, col_width, true);
@@ -956,6 +964,8 @@ impl Layout<'_> {
         };
         let start_y = self.y;
         let whole_height = self.wraps_inside(shape) == WrapsInsideTable::Table;
+        let inside_limit =
+            (whole_height && table_height > Length::ZERO).then(|| self.row_limit(shape, index));
         let resolved = resolve_table_wraps(
             TableWrapQuery {
                 start_y,
@@ -965,7 +975,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift: !self.uses_modern_floating_layout(),
                 whole_height,
-                inside_end: whole_height.then(|| self.body_end()),
+                inside_limit,
             },
             &self.bands,
             &self.squares,
@@ -1049,7 +1059,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift,
                 whole_height: false,
-                inside_end: None,
+                inside_limit: None,
             },
             &bands,
             &squares,
@@ -1467,21 +1477,22 @@ struct TableWrapQuery {
     /// Whether a square or top and bottom wrap but a tight or through one meets the table where
     /// it overlaps any part of its height, rather than only where it reaches the table's top.
     whole_height: bool,
-    /// Where the body ends for wraps that start below the table's top: such wraps leave the
-    /// table where it lies when the place below them reaches that end.
-    inside_end: Option<Length>,
+    /// The lowest top at which the table's first row still fits above the body's end, for
+    /// wraps that start below the table's top: such wraps leave the table where it lies when
+    /// the place below them is lower, and the rows that they meet move one by one.
+    inside_limit: Option<Length>,
 }
 
 impl TableWrapQuery {
     /// Where the table stays, rather than move down to `below` from `y`: at `start_y` on an empty
     /// page whose body ends at or above `below` (`body_end`), and at `y` where every wrap that
-    /// moves it starts below `y` (`inside`) and the body ends at or above `below`
-    /// (`inside_end`).
+    /// moves it starts below `y` (`inside`) and its first row does not fit at `below`
+    /// (`inside_limit`).
     fn stays(&self, y: Length, below: Length, inside: bool) -> Option<Length> {
         if self.body_end.is_some_and(|end| below >= end) {
             return Some(self.start_y);
         }
-        (inside && self.inside_end.is_some_and(|end| below >= end)).then_some(y)
+        (inside && self.inside_limit.is_some_and(|limit| below > limit)).then_some(y)
     }
 }
 

@@ -612,7 +612,7 @@ impl Layout<'_> {
         let cont_height = self.continuation_floating_height(shape, index, Length::ZERO);
         let dx = self
             .device
-            .snap(self.realign_and_clear_continuation(shape, cont_height));
+            .snap(self.realign_and_clear_continuation(shape, (index, cont_height)));
         self.headers(shape, index);
         // The content that the open regions carry goes on at the top of the row's part on the
         // new page.

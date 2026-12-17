@@ -1,10 +1,12 @@
-//! The rows of an inline table of the body before compatibility mode 15, which the wraps that
-//! they meet move one by one: the wraps of the drawings that the cells anchor but lay out
+//! The rows of an inline table of the body, which the wraps that they meet move one by one:
+//! before compatibility mode 15, the wraps of the drawings that the cells anchor but lay out
 //! outside them, on a target that lays such a drawing out in the flow that holds the table, and
 //! the body's own square and top and bottom wraps that start inside the table's height, on a
-//! target where those move the rows. It says where a drawing outside its cell counts its place
-//! down from, how a wrap moves the rows that it meets, and how the wraps of the drawings outside
-//! their cells keep the flow after the table out.
+//! target where those move the rows; from mode 15, on such a target, the body's wraps that the
+//! whole table stays above because its first row does not fit below them. It says where a
+//! drawing outside its cell counts its place down from, how a wrap moves the rows that it
+//! meets, and how the wraps of the drawings outside their cells keep the flow after the table
+//! out.
 
 use f_office_units::Length;
 
@@ -13,12 +15,12 @@ use crate::layout::decisions::WrapsInsideTable;
 use crate::layout::floating::{Square, SquareKind};
 use crate::layout::{Band, Layout, UpwardShape, decisions};
 
-/// The rows of an inline table of the body before compatibility mode 15 while they are laid
-/// out, where the target moves them one by one for the wraps that they meet.
+/// The rows of an inline table of the body while they are laid out, where the target moves them
+/// one by one for the wraps that they meet.
 #[derive(Clone, Debug, Default)]
 pub(in crate::layout) struct RowFlow {
     /// Whether the rows keep the square and top and bottom wraps of the drawings that the
-    /// cells anchor but lay out outside them.
+    /// cells anchor but lay out outside them, before compatibility mode 15.
     outside_cells: bool,
     /// Whether the body's own square and top and bottom wraps on the page, but those of
     /// floating tables, move the rows that they meet.
@@ -72,19 +74,20 @@ impl RowFlow {
 
 impl Layout<'_> {
     /// The row flow of `shape`'s table: of an inline table of the body before compatibility mode
-    /// 15, where the target lays a drawing anchored in a cell but outside it out in the flow
-    /// that holds the table, or moves the rows that the body's wraps meet inside the table's
-    /// height. `None` for any other table, whose drawings outside their cells stay in the
-    /// cells' flow.
+    /// 15 where the target lays a drawing anchored in a cell but outside it out in the flow
+    /// that holds the table, and of an inline table of the body where the body's wraps inside
+    /// its height move it: before mode 15 its rows, and from mode 15 the rows that meet a wrap
+    /// that the whole table stays above. `None` for any other table, whose drawings outside
+    /// their cells stay in the cells' flow.
     pub(super) fn row_flow_of(&self, shape: &Shape) -> Option<RowFlow> {
         let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
         let legacy = body && shape.follows_column() && !self.uses_modern_floating_layout();
         let flow = RowFlow {
-            outside_cells: decisions::row_wrap(&self.context.quirks, ()).is_some(),
-            body: self.wraps_inside(shape) == WrapsInsideTable::Rows,
+            outside_cells: legacy && decisions::row_wrap(&self.context.quirks, ()).is_some(),
+            body: self.wraps_inside(shape) != WrapsInsideTable::Nothing,
             ..RowFlow::default()
         };
-        (legacy && (flow.outside_cells || flow.body)).then_some(flow)
+        (flow.outside_cells || flow.body).then_some(flow)
     }
 
     /// Ends the row flow of a table after its rows and puts `outer`, the row flow of the flow
@@ -117,7 +120,11 @@ impl Layout<'_> {
     /// from where it follows its paragraph: the top where its row first lies, as the target
     /// rounds it, in the row's part on its first page. `None` outside such a row.
     pub(in crate::layout) fn outside_cell_origin(&self) -> Option<Length> {
-        let top = self.row_flow.as_ref()?.top?;
+        let top = self
+            .row_flow
+            .as_ref()
+            .filter(|flow| flow.outside_cells)?
+            .top?;
         if self.filled_part().is_some_and(|part| part > 0) {
             return None;
         }
@@ -197,7 +204,7 @@ impl Layout<'_> {
                 table_height: height,
                 allow_side_shift: true,
                 whole_height: true,
-                inside_end: None,
+                inside_limit: None,
             },
             &bands,
             &squares,

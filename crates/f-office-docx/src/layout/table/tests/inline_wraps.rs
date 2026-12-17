@@ -3,8 +3,9 @@
 //! (`InlineTableWraps::InsideHeight`), a square or top and bottom wrap moves, before
 //! compatibility mode 15, each row that it meets across into a gap beside it or below it, and a
 //! tight wrap nothing; from mode 15 any wrap moves the whole table, and on each page where the
-//! table goes on, the table's part there. Elsewhere (`InlineTableWraps::AtTop`) the table lies
-//! over it.
+//! table goes on, the table's part there, but where the table's first row does not fit below
+//! the wrap, the table stays and the rows that the wrap meets move. Elsewhere
+//! (`InlineTableWraps::AtTop`) the table lies over it.
 
 use f_office_paint::DisplayList;
 use f_office_units::Length;
@@ -215,12 +216,21 @@ fn keeps_the_widths_of_a_table_that_a_wrap_moves_into_a_gap_where_the_target_doe
     assert!(narrowed < alone, "{narrowed} {alone}");
 }
 
-#[test]
-fn leaves_the_table_where_no_room_is_left_below_a_wrap_inside_it_from_mode_15() {
-    // The header's rectangle from 700 to 730 pt lies across the bottom of the body at 720 pt.
-    // A table of 20 rows of at least half an inch keeps its first 17 rows on the first page,
-    // above the rectangle, as it does where the wrap does not move it.
-    let header = format!("<w:p><w:r>{}</w:r></w:p>", rectangle(150, 700, SQUARE_WRAP));
+/// The page of each row of a table of 20 rows of at least half an inch, holding "a" to "t",
+/// after the body line "z", in mode 15 under a header that anchors a rectangle of 100 pt across,
+/// 150 pt right of the column, from `down` points down the page and `height` points tall, where
+/// the wraps inside an inline table's height move it as `wraps` says.
+fn long_pages((down, height): (i64, i64), wraps: InlineTableWraps) -> Vec<usize> {
+    let drawing = AnchoredShape {
+        across: ("column", 150 * PT),
+        down: ("page", down * PT),
+        size: (100 * PT, height * PT),
+        wrap: SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let header = format!("<w:p><w:r>{drawing}</w:r></w:p>");
     let letters: Vec<String> = ('a'..='t').map(|ch| p(&ch.to_string())).collect();
     let cells: Vec<&str> = letters.iter().map(String::as_str).collect();
     let row = r#"<w:trHeight w:val="720" w:hRule="atLeast"/>"#;
@@ -230,13 +240,41 @@ fn leaves_the_table_where_no_room_is_left_below_a_wrap_inside_it_from_mode_15() 
         .collect();
     let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
     let body = p("z") + &table("", &[6000], &rows) + page;
-    let pages = |wraps| {
-        let list = laid_with_header(&body, Some(&header), 15, wraps);
-        ('a'..='t')
-            .map(|ch| find_all(&list, ch)[0].0)
-            .collect::<Vec<_>>()
-    };
-    let inside = pages(InlineTableWraps::InsideHeight);
+    let list = laid_with_header(&body, Some(&header), 15, wraps);
+    ('a'..='t').map(|ch| find_all(&list, ch)[0].0).collect()
+}
+
+#[test]
+fn leaves_the_table_where_no_room_is_left_below_a_wrap_inside_it_from_mode_15() {
+    // The rectangle from 700 to 730 pt lies across the bottom of the body at 720 pt. The table
+    // keeps its first 17 rows on the first page, above the rectangle, as it does where the wrap
+    // does not move it.
+    let inside = long_pages((700, 30), InlineTableWraps::InsideHeight);
     assert_eq!(inside[0], 0);
-    assert_eq!(inside, pages(InlineTableWraps::AtTop));
+    assert_eq!(inside, long_pages((700, 30), InlineTableWraps::AtTop));
+}
+
+#[test]
+fn leaves_the_table_where_its_first_row_does_not_fit_below_a_wrap_from_mode_15() {
+    // The rectangle from 708 to 718 pt lies below the 17 rows of the first page, and less room
+    // than a row is left below it. The table stays where it lies, with no row below the body.
+    let inside = long_pages((708, 10), InlineTableWraps::InsideHeight);
+    assert_eq!(inside[0], 0);
+    assert_eq!(inside, long_pages((708, 10), InlineTableWraps::AtTop));
+}
+
+#[test]
+fn moves_the_row_that_a_wrap_meets_where_the_table_stays_from_mode_15() {
+    // The rectangle from 690 to 720 pt meets the last of the rows that fit on the first page.
+    // The table stays where it lies, and that row moves to the second page.
+    let at_top = long_pages((690, 30), InlineTableWraps::AtTop);
+    let last = at_top.iter().filter(|&&page| page == 0).count();
+    let mut expected = at_top.clone();
+    if let Some(page) = expected.get_mut(last - 1) {
+        *page = 1;
+    }
+    assert_eq!(
+        long_pages((690, 30), InlineTableWraps::InsideHeight),
+        expected
+    );
 }

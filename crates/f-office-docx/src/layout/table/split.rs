@@ -507,7 +507,7 @@ impl Layout<'_> {
         self.end_turned_regions(shape, merges, end);
         self.move_to(end);
         self.next_column();
-        self.realign_and_clear_continuation(shape, cont_height);
+        self.realign_and_clear_continuation(shape, (index, cont_height));
         let dx = self.device.snap(shape.grid.left_edge() - start_left);
         move_items_by(carried, dx, Length::ZERO);
         self.place_split_records(rows, cells, dx);
@@ -1058,7 +1058,7 @@ impl Layout<'_> {
             }
             self.move_to(end);
             self.next_column();
-            self.realign_and_clear_continuation(shape, Length::ZERO);
+            self.realign_and_clear_continuation(shape, (index, Length::ZERO));
             let dx = self.device.snap(shape.grid.left_edge() - start_left);
             self.headers(shape, index);
             top = self.y;
