@@ -11,6 +11,8 @@
 //! lines when the box is narrower than its widest entry, and leaves the plot area where it is
 //! without the layout.
 
+use std::borrow::Cow;
+
 use f_office_drawingml::color::DrawColor;
 use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::pattern::PatternFill;
@@ -30,7 +32,7 @@ use super::{
 };
 use crate::chart::{
     BarPointFill, BarStacking, ChartGroup, Columns, LayoutBox, LegendBox, LegendEntryStyle,
-    LegendPlace, LineLook, Marker, SeriesFill, SliceFill,
+    LegendPlace, LineLook, Marker, SeriesFill, SliceFill, all_digits,
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
@@ -411,7 +413,7 @@ impl Layout<'_> {
             .into_iter()
             .map(|entry| {
                 let props = legend_entry_props(chart, entry.style);
-                match entry.name? {
+                match entry.name.as_deref()? {
                     // A category without a name lists its key alone.
                     "" if categories => self.chart_text(&props, "0").map(ChartText::without_glyphs),
                     name => self.chart_text(&props, name),
@@ -519,9 +521,14 @@ impl Layout<'_> {
         let theme = &self.shaper.theme().shapes;
         let top = middle - side.div_toward_zero(2);
         if let Some(KeyEntry::Line(look)) = line_key_entry(chart, index) {
+            let point_color = chart
+                .vary_points
+                .as_ref()
+                .and_then(|v| v.colors.get(index));
             return self.push_line_key_items(
                 look,
                 fill,
+                point_color,
                 (side, font_size),
                 Point {
                     x: left + side.div_toward_zero(2),
@@ -563,16 +570,23 @@ impl Layout<'_> {
         let top = middle - side.div_toward_zero(2);
         let center = left - side.div_toward_zero(2) + area.div_toward_zero(2);
         match line_key_entry(chart, index)? {
-            KeyEntry::Line(look) => self.push_line_key_items(
-                look,
-                fill,
-                (area, font_size),
-                Point {
-                    x: center,
-                    y: middle,
-                },
-                items,
-            ),
+            KeyEntry::Line(look) => {
+                let point_color = chart
+                    .vary_points
+                    .as_ref()
+                    .and_then(|v| v.colors.get(index));
+                self.push_line_key_items(
+                    look,
+                    fill,
+                    point_color,
+                    (area, font_size),
+                    Point {
+                        x: center,
+                        y: middle,
+                    },
+                    items,
+                )
+            }
             KeyEntry::Trendline(look) => {
                 if let Some(look) = look {
                     self.push_trendline_key(look, (center, middle), area, items);
@@ -649,13 +663,14 @@ impl Layout<'_> {
         &self,
         look: &LineLook,
         fill: KeyFill<'_>,
+        point_color: Option<&DrawColor>,
         (area, font_size): (Length, Length),
         center: Point,
         items: &mut Vec<Item>,
     ) -> Option<()> {
         match fill {
             KeyFill::Color(fill) => {
-                items.extend(self.line_key(look, fill, (area, font_size), center)?);
+                items.extend(self.line_key(look, fill, point_color, (area, font_size), center)?);
             }
             KeyFill::Gradient(gradient) => {
                 items.extend(self.gradient_line_key(look, gradient, area, center)?);
@@ -755,6 +770,7 @@ impl Layout<'_> {
         &self,
         look: &LineLook,
         fill: &DrawColor,
+        point_color: Option<&DrawColor>,
         (area, size): (Length, Length),
         center: Point,
     ) -> Option<Vec<Item>> {
@@ -773,6 +789,7 @@ impl Layout<'_> {
         {
             let key_marker = Marker {
                 size: Some(own.min(size_cap)),
+                style_color: point_color.cloned().or_else(|| marker.style_color.clone()),
                 ..marker.clone()
             };
             items.extend(marker_items(
@@ -885,6 +902,14 @@ enum KeyEntry<'a> {
 /// Resolves the key entry at legend position `index` for a line, scatter, combination, or
 /// trendlined chart.
 fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
+    if chart.vary_points.is_some() && chart.series.len() == 1 {
+        match &chart.group {
+            ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => {
+                return looks.first().map(KeyEntry::Line);
+            }
+            _ => {}
+        }
+    }
     let series_count = chart.series.len();
     if index >= series_count {
         let tl = chart
@@ -1063,33 +1088,49 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         | ChartGroup::Combo { .. } => {}
     }
     match chart.series.as_slice() {
-        [one] => match &one.fill {
-            SeriesFill::Points(fills) => Some(fills.iter().map(KeyFill::Color).collect()),
-            SeriesFill::BarPoints {
-                points,
-                vary_legend: true,
-                ..
-            } => Some(points.iter().map(KeyFill::of_bar_point).collect()),
-            SeriesFill::Color(_)
-            | SeriesFill::Gradient(_)
-            | SeriesFill::Pattern(_)
-            | SeriesFill::None
-            | SeriesFill::BarPoints {
-                vary_legend: false, ..
-            } => None,
-        },
+        [one] => {
+            if let Some(vary) = &chart.vary_points {
+                let count = match &chart.group {
+                    ChartGroup::Scatter { x_values, .. } => x_values.first()?.len(),
+                    _ => chart.categories,
+                };
+                if vary.vary_line && !vary.colors.is_empty() {
+                    return Some(vary.colors.iter().take(count).map(KeyFill::Color).collect());
+                }
+                return Some(
+                    (0..count)
+                        .filter_map(|index| KeyFill::of_point(&one.fill, index))
+                        .collect(),
+                );
+            }
+            match &one.fill {
+                SeriesFill::Points(fills) => Some(fills.iter().map(KeyFill::Color).collect()),
+                SeriesFill::BarPoints {
+                    points,
+                    vary_legend: true,
+                    ..
+                } => Some(points.iter().map(KeyFill::of_bar_point).collect()),
+                SeriesFill::Color(_)
+                | SeriesFill::Gradient(_)
+                | SeriesFill::Pattern(_)
+                | SeriesFill::None
+                | SeriesFill::BarPoints {
+                    vary_legend: false, ..
+                } => None,
+            }
+        }
         _ => None,
     }
 }
 
 /// One surviving entry of a chart's legend after applying `<c:legendEntry>` deletions and
 /// `<c:txPr>` style overrides.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct ShownLegendEntry<'a> {
     /// 0-based index in the unfiltered legend display order (used for `line_key_entry`).
     pub(super) raw_index: usize,
     /// Display name of the series or category.
-    pub(super) name: Option<&'a str>,
+    pub(super) name: Option<Cow<'a, str>>,
     /// Key swatch/marker fill.
     pub(super) fill: KeyFill<'a>,
     /// Per-entry `<c:txPr>` override, if any.
@@ -1097,25 +1138,44 @@ pub(super) struct ShownLegendEntry<'a> {
 }
 
 /// The surviving entries of the chart's legend, in its display order: a pie's points or a varied
-/// single-series bar chart's categories named by their categories in their fills, and every other
-/// chart's series in the legend's order ([`legend_order`]), with `<c:legendEntry>` deletions
-/// removed and per-entry `<c:txPr>` style overrides attached.
+/// single-series chart's categories/points in their fills, and every other chart's series in the
+/// legend's order ([`legend_order`]), with `<c:legendEntry>` deletions removed and per-entry
+/// `<c:txPr>` style overrides attached.
 pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
-    let mut raw: Vec<(Option<&str>, KeyFill<'_>)> =
+    let mut raw: Vec<(Option<Cow<'_, str>>, KeyFill<'_>)> =
         if let Some(fills) = category_legend_fills(chart) {
             let names = chart.category_names.as_deref().unwrap_or_default();
             (0..fills.len())
                 .zip(fills)
-                .map(|(index, fill)| (names.get(index).map(String::as_str), fill))
+                .map(|(index, fill)| {
+                    let name = match &chart.group {
+                        ChartGroup::Scatter { x_values, .. } => x_values
+                            .first()
+                            .and_then(|xs| xs.get(index))
+                            .map(|&v| Cow::Owned(all_digits(v))),
+                        _ => match &chart.category_levels {
+                            Some(levels) => {
+                                Some(Cow::Owned(levels.flattened_name(index, chart.categories)))
+                            }
+                            None => names.get(index).map(|s| Cow::Borrowed(s.as_str())),
+                        },
+                    };
+                    (name, fill)
+                })
                 .collect()
         } else {
             legend_order(chart)
                 .into_iter()
-                .filter_map(|series| Some((series.name.as_deref(), KeyFill::of(&series.fill)?)))
+                .filter_map(|series| {
+                    Some((
+                        series.name.as_deref().map(Cow::Borrowed),
+                        KeyFill::of(&series.fill)?,
+                    ))
+                })
                 .collect()
         };
     for tl in chart.series_trendlines.iter().flatten() {
-        raw.push((Some(tl.display_name.as_str()), KeyFill::None));
+        raw.push((Some(Cow::Borrowed(tl.display_name.as_str())), KeyFill::None));
     }
     raw.into_iter()
         .enumerate()

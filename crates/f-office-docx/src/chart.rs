@@ -123,6 +123,46 @@ impl CategoryLevels {
             })
             .collect()
     }
+
+    /// Single-line legend label for category `index` across `count` categories: joins each active
+    /// level's non-empty label from outermost to innermost with ASCII spaces (e.g. `"2025 Q1"`).
+    #[must_use]
+    pub fn flattened_name(&self, index: usize, count: usize) -> String {
+        let mut parts: Vec<&str> = Vec::with_capacity(self.levels.len());
+        for level in (0..self.levels.len()).rev() {
+            if level == 0 {
+                if let Some(text) = self
+                    .levels
+                    .first()
+                    .and_then(|entries| entries.get(index))
+                    .and_then(Option::as_deref)
+                    .filter(|s| !s.is_empty())
+                {
+                    parts.push(text);
+                }
+            } else if let Some((_, _, text)) = self
+                .spans(level, count)
+                .into_iter()
+                .find(|&(start, end, _)| index >= start && index < end)
+            {
+                parts.push(text);
+            }
+        }
+        parts.join(" ")
+    }
+}
+
+/// Per-point variation of a single-series bar, 3-D column, line, or scatter chart whose
+/// `<c:varyColors>` is on or omitted (ECMA-376 default `true`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VaryPoints {
+    /// Style-palette color of each point index (`0..N`) for varying line/scatter markers (and
+    /// bare line/scatter segments); empty for bar/column charts whose bar fills live in
+    /// [`SeriesFill`].
+    pub colors: Vec<DrawColor>,
+    /// Whether a bare single-series line or scatter chart also strokes each line segment
+    /// `(prev -> k)` and legend line key `k` in `colors[k]`.
+    pub vary_line: bool,
 }
 
 /// The chart of a drawing: the relationship ID of its part (`r:id` of `c:chart`) and, once the
@@ -281,6 +321,9 @@ pub struct Columns {
     /// used so line series connect across calendar gaps while still breaking on explicit blank
     /// values. Empty for non-date axes.
     pub empty_date_slots: Vec<Vec<bool>>,
+    /// Per-point variation of a single-series bar, 3-D column, line, or scatter chart whose
+    /// `<c:varyColors>` is on or omitted (ECMA-376 default `true`).
+    pub vary_points: Option<VaryPoints>,
 }
 
 impl Columns {
@@ -1536,16 +1579,20 @@ impl Columns {
         }
         let missing_legend_name = match self.series.as_slice() {
             [one]
-                if matches!(
-                    one.fill,
-                    SeriesFill::Points(_)
-                        | SeriesFill::BarPoints {
-                            vary_legend: true,
-                            ..
-                        }
-                ) =>
+                if self.vary_points.is_some()
+                    || matches!(
+                        one.fill,
+                        SeriesFill::Points(_)
+                            | SeriesFill::BarPoints {
+                                vary_legend: true,
+                                ..
+                            }
+                    ) =>
             {
-                self.category_names.is_none()
+                match &self.group {
+                    ChartGroup::Scatter { x_values, .. } => x_values.first().is_none(),
+                    _ => self.category_names.is_none(),
+                }
             }
             _ => self.series.iter().any(|s| s.name.is_none()),
         };
@@ -4862,6 +4909,9 @@ struct Lines {
     /// Whether the group shows the chart style's markers on the series that set none
     /// (`c:marker val="1"` of the `c:lineChart`).
     shows_markers: bool,
+    /// Whether the group writes that the colors of its points do not vary (`c:varyColors` of
+    /// `0` or `false`), so that each series has one color.
+    uniform_colors: bool,
     /// The series (`c:ser`), in their order, each with its line's color as its fill.
     series: Vec<ChartSeries>,
     /// What each series sets of its line and its points, in the same order.
@@ -6023,6 +6073,8 @@ impl Group {
             let extras = LineExtrasMarkup::read(doc, node);
             let shows_markers =
                 Flag::of(doc, node, "marker").reads_on(reader.missing_chart_flags(), false);
+            let uniform_colors =
+                !Flag::of(doc, node, "varyColors").reads_on(reader.missing_chart_flags(), true);
             let settings = series
                 .iter()
                 .map(|&ser| SeriesLine::read(reader, ser))
@@ -6035,6 +6087,7 @@ impl Group {
                 grouping,
                 extras,
                 shows_markers,
+                uniform_colors,
                 series,
                 settings,
                 ax_ids: axis_ids_of(doc, node),
@@ -6137,15 +6190,17 @@ impl Scatter {
             .into_iter()
             .map(|ser| ChartSeries::read(reader, (ser, group_labels), line_of, "yVal"))
             .collect();
+        let uniform_colors = !Flag::of(reader.doc, node, "varyColors")
+            .reads_on(reader.missing_chart_flags(), true);
         Self {
             style: val_case(reader, node, "scatterStyle", SCATTER_STYLE),
-            uniform_colors: !Flag::of(reader.doc, node, "varyColors")
-                .reads_on(reader.missing_chart_flags(), true),
+            uniform_colors,
             extras,
             lines: Lines {
                 grouping: Some(BarStacking::Clustered),
                 extras: LineExtrasMarkup::default(),
                 shows_markers: true,
+                uniform_colors,
                 series,
                 settings,
                 ax_ids: Vec::new(),
@@ -6167,7 +6222,7 @@ impl Scatter {
         doc: &Document,
         palette: Option<StylePalette>,
         rules: PlotRules,
-    ) -> Result<(ChartGroup, Vec<ChartSeries>, FormatCode), ChartReason> {
+    ) -> Result<(ChartGroup, Vec<ChartSeries>, FormatCode, bool, bool), ChartReason> {
         meets([
             (
                 match self.style {
@@ -6178,7 +6233,11 @@ impl Scatter {
                 },
                 ChartReason::ScatterStyle,
             ),
-            (self.uniform_colors, ChartReason::VariedColors),
+            (
+                rules.bar_color_mode(self.uniform_colors, self.lines.series.len())
+                    != BarColorMode::None,
+                ChartReason::VariedColors,
+            ),
             (!self.extras, ChartReason::SeriesExtras),
         ])?;
         let x_values: Vec<Vec<Decimal>> = self
@@ -6208,9 +6267,15 @@ impl Scatter {
             .find(|format| !format.is_general())
             .unwrap_or_else(FormatCode::general);
         let mut unused = Warnings::new();
-        let ResolvedLines { looks, series, .. } =
-            self.lines
-                .drawn(doc, palette, HiddenLine::MarkersAlone, rules, &mut unused)?;
+        let ResolvedLines {
+            looks,
+            series,
+            vary_by_category,
+            vary_line,
+            ..
+        } = self
+            .lines
+            .drawn(doc, palette, HiddenLine::MarkersAlone, rules, &mut unused)?;
         Ok((
             ChartGroup::Scatter {
                 looks,
@@ -6219,6 +6284,8 @@ impl Scatter {
             },
             series,
             x_format,
+            vary_by_category,
+            vary_line,
         ))
     }
 }
@@ -6529,6 +6596,8 @@ struct ResolvedLines {
     stacking: BarStacking,
     extras: Option<Box<LineExtras>>,
     series: Vec<ChartSeries>,
+    vary_by_category: bool,
+    vary_line: bool,
 }
 
 impl Lines {
@@ -6581,6 +6650,11 @@ impl Lines {
             return Err(ChartReason::SmoothLines);
         }
         let count = self.series.len();
+        let vary_by_category = combo_colors.is_none()
+            && palette.is_some()
+            && rules.bar_color_mode(self.uniform_colors, count) == BarColorMode::ByCategory
+            && self.series[0].trendlines.is_empty();
+        let mut vary_line = false;
         let (offset, style_count) = match combo_colors {
             Some((offset, total)) => (offset, total),
             None => (0, style_slot_count(&self.series, 0)),
@@ -6594,6 +6668,10 @@ impl Lines {
                 (palette, style_index, style_count),
                 (hidden, rules),
             )?;
+            if vary_by_category && index == 0 {
+                vary_line =
+                    line.styled || (!series.fill_written && !series.no_fill && width.is_some());
+            }
             let bare_hidden = line.hidden && hidden == HiddenLine::MarkersAlone;
             let mut marker = line.marker.marker(
                 style_index,
@@ -6645,6 +6723,8 @@ impl Lines {
             stacking,
             extras,
             series: self.series,
+            vary_by_category,
+            vary_line,
         })
     }
 }
@@ -7157,7 +7237,11 @@ impl Part {
         );
         let resolved = resolve_series_table(
             doc,
-            (resolved.series, resolved.vary_by_category),
+            (
+                resolved.series,
+                resolved.vary_by_category,
+                resolved.vary_line,
+            ),
             date_ctx,
             (
                 rules,
@@ -7281,6 +7365,7 @@ impl Part {
                 series_error_bars: resolved.series_error_bars,
                 series_trendlines: resolved.series_trendlines,
                 empty_date_slots: resolved.empty_date_slots,
+                vary_points: resolved.vary_points,
             },
         };
         if dark_style {
@@ -7304,12 +7389,13 @@ struct ResolvedSeries {
     category_levels: Option<CategoryLevels>,
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
+    vary_points: Option<VaryPoints>,
 }
 
 /// Resolves drawn series, bar outlines, category labels, and optional data table for a chart part.
 fn resolve_series_table(
     doc: &Document,
-    (mut drawn_series, vary_by_category): (Vec<ChartSeries>, bool),
+    (mut drawn_series, vary_by_category, vary_line): (Vec<ChartSeries>, bool, bool),
     (group, category_axis, blanks, data_table_markup, date_1904): (
         &ChartGroup,
         &Axis,
@@ -7393,6 +7479,7 @@ fn resolve_series_table(
             ser.values.resize(categories, None);
         }
     }
+    let is_date_expanded = date_expanded.is_some();
     let (category_names, category_levels, date_label_skip, empty_date_slots) =
         if let Some(expanded) = date_expanded {
             (
@@ -7407,6 +7494,40 @@ fn resolve_series_table(
             (names, levels, None, Vec::new())
         };
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
+    let vary_points = if vary_by_category
+        && series.len() == 1
+        && !is_date_expanded
+        && series_trendlines.iter().all(Vec::is_empty)
+    {
+        match group {
+            ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
+                let point_count = match group {
+                    ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
+                    _ => categories,
+                };
+                let colors = style_palette
+                    .and_then(|palette| {
+                        (0..point_count)
+                            .map(|k| style_color_for(palette, k, point_count))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .unwrap_or_default();
+                Some(VaryPoints { colors, vary_line })
+            }
+            ChartGroup::Columns { .. }
+            | ChartGroup::Bars { .. }
+            | ChartGroup::Columns3D { .. } => Some(VaryPoints {
+                colors: Vec::new(),
+                vary_line: false,
+            }),
+            ChartGroup::Areas { .. }
+            | ChartGroup::Combo { .. }
+            | ChartGroup::Pie { .. }
+            | ChartGroup::Doughnut { .. } => None,
+        }
+    } else {
+        None
+    };
     Ok(ResolvedSeries {
         series,
         other_labels,
@@ -7420,6 +7541,7 @@ fn resolve_series_table(
         category_levels,
         date_label_skip,
         empty_date_slots,
+        vary_points,
     })
 }
 
@@ -7850,10 +7972,11 @@ struct DrawnGroup {
     group: ChartGroup,
     /// The series, in their order.
     series: Vec<ChartSeries>,
-    /// Per-point own fills for a single-series bar/column chart whose colors vary by category.
-    /// Whether a single-series bar/column chart varies its bar colors by category from the style
-    /// palette (`BarColorMode::ByCategory`).
+    /// Whether a single-series bar, 3-D column, line, or scatter chart varies by category/point
+    /// (`BarColorMode::ByCategory`).
     vary_by_category: bool,
+    /// Whether a bare single-series line or scatter chart also varies its line stroke per segment.
+    vary_line: bool,
     /// The format code of the series' cached x values of a scatter group, General only when
     /// every series' is; `None` for another group.
     x_format: Option<FormatCode>,
@@ -7882,6 +8005,8 @@ fn drawn_single_lines(
         stacking,
         extras,
         series,
+        vary_by_category,
+        vary_line,
     } = lines.drawn(doc, line_palette, hidden_line, rules, warnings)?;
     Ok(DrawnGroup {
         group: ChartGroup::Lines {
@@ -7891,7 +8016,8 @@ fn drawn_single_lines(
             secondary: None,
         },
         series,
-        vary_by_category: false,
+        vary_by_category,
+        vary_line,
         x_format: None,
         line_ax_ids: Vec::new(),
     })
@@ -7930,11 +8056,13 @@ fn drawn_group(
             if !rules.draws_scatter() {
                 return Err(ChartReason::Scatter);
             }
-            let (group, series, x_format) = scatter.drawn(doc, line_palette, rules)?;
+            let (group, series, x_format, vary_by_category, vary_line) =
+                scatter.drawn(doc, line_palette, rules)?;
             return Ok(DrawnGroup {
                 group,
                 series,
-                vary_by_category: false,
+                vary_by_category,
+                vary_line,
                 x_format: Some(x_format),
                 line_ax_ids: Vec::new(),
             });
@@ -7983,8 +8111,13 @@ fn drawn_group(
     let mut series = bars.series;
     // In the style look, a series without a fill of its own takes the chart style's color of
     // its place (or per-category colors for a single-series bar chart whose colors vary).
+    let has_trendline = series.len() == 1 && !series[0].trendlines.is_empty();
     let vary_by_category = if let Some(palette) = style_palette {
-        match rules.bar_color_mode(bars.uniform_colors, series.len()) {
+        let mode = match rules.bar_color_mode(bars.uniform_colors, series.len()) {
+            BarColorMode::ByCategory if has_trendline => BarColorMode::BySeries,
+            mode => mode,
+        };
+        match mode {
             BarColorMode::BySeries => {
                 let total = style_slot_count(&series, 0);
                 for (index, one) in series.iter_mut().enumerate() {
@@ -8007,6 +8140,7 @@ fn drawn_group(
         group,
         series,
         vary_by_category,
+        vary_line: false,
         x_format: None,
         line_ax_ids: Vec::new(),
     })
@@ -8124,6 +8258,7 @@ fn drawn_areas(
         },
         series,
         vary_by_category: false,
+        vary_line: false,
         x_format: None,
         line_ax_ids: Vec::new(),
     })
@@ -8214,6 +8349,7 @@ fn drawn_combo(
         group,
         series,
         vary_by_category: false,
+        vary_line: false,
         x_format: None,
         line_ax_ids,
     })
@@ -8272,6 +8408,7 @@ fn drawn_dual_lines(
         },
         series,
         vary_by_category: false,
+        vary_line: false,
         x_format: None,
         line_ax_ids,
     })
@@ -8376,7 +8513,8 @@ fn resolve_series_fill(
         no_fill,
         point_fills,
     } = raw;
-    if vary_by_category
+    if is_bar
+        && vary_by_category
         && !fill_written
         && let Some(palette) = palette
     {
@@ -9893,6 +10031,7 @@ impl Columns {
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
+            vary_points: None,
         }
     }
 }

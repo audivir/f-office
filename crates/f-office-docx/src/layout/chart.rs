@@ -3101,7 +3101,7 @@ impl Layout<'_> {
         let mut widest: Option<Length> = None;
         for entry in entries {
             let props = legend_entry_props(chart, entry.style);
-            let width = self.text_width(&props, entry.name?);
+            let width = self.text_width(&props, entry.name.as_deref()?);
             widest = Some(widest.map_or(width, |best| best.max(width)));
         }
         Some(widest? + CHART_LINES_LEGEND_PAD + legend::Keys::of(chart).side_room(lines)?)
@@ -3560,8 +3560,11 @@ impl Layout<'_> {
                     )?);
                 }
                 SeriesFill::Color(fill) => {
+                    let vary = (offset + index == 0)
+                        .then_some(chart.vary_points.as_ref())
+                        .flatten();
                     self.append_solid_line_series(
-                        (fill, look),
+                        (fill, look, vary),
                         &points,
                         empty_slots,
                         (width.flatten(), plot, clip.as_ref()),
@@ -3577,7 +3580,7 @@ impl Layout<'_> {
     /// Appends the solid-colored line runs and optional markers of one line or scatter series.
     fn append_solid_line_series(
         &self,
-        (fill, look): (&DrawColor, &LineLook),
+        (fill, look, vary): (&DrawColor, &LineLook, Option<&crate::chart::VaryPoints>),
         points: &[Option<(Point, Point)>],
         empty_slots: Option<&[bool]>,
         (width, plot, clip): (Option<Length>, Edges<Length>, Option<&GroupClip>),
@@ -3588,33 +3591,99 @@ impl Layout<'_> {
             return Some(());
         };
         let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-        items.extend(line_runs_items(
-            look,
-            points,
-            empty_slots,
-            width,
-            (paint, clip),
-        )?);
+        if let Some(vary) = vary.filter(|v| v.vary_line && !v.colors.is_empty()) {
+            items.extend(self.varied_line_runs_items(
+                look,
+                points,
+                empty_slots,
+                (&vary.colors, width, clip),
+            )?);
+        } else {
+            items.extend(line_runs_items(
+                look,
+                points,
+                empty_slots,
+                width,
+                (paint, clip),
+            )?);
+        }
         let Some(marker) = &look.marker else {
             return Some(());
         };
-        for (_, place) in points.iter().copied().flatten() {
+        for (point_index, item) in points.iter().copied().enumerate() {
+            let Some((_, place)) = item else {
+                continue;
+            };
             let outside = clip.is_some()
                 && (place.x < plot.left
                     || place.x > plot.right
                     || place.y < plot.top
                     || place.y > plot.bottom);
             if !outside {
-                items.extend(marker_items(
-                    marker,
-                    place,
-                    (fill, paint),
-                    (theme, &self.context.quirks),
-                    &self.device,
-                ));
+                if let Some(point_color) = vary.and_then(|v| v.colors.get(point_index)) {
+                    let point_marker = Marker {
+                        style_color: Some(point_color.clone()),
+                        ..marker.clone()
+                    };
+                    items.extend(marker_items(
+                        &point_marker,
+                        place,
+                        (fill, paint),
+                        (theme, &self.context.quirks),
+                        &self.device,
+                    ));
+                } else {
+                    items.extend(marker_items(
+                        marker,
+                        place,
+                        (fill, paint),
+                        (theme, &self.context.quirks),
+                        &self.device,
+                    ));
+                }
             }
         }
         Some(())
+    }
+
+    /// Strokes each consecutive segment `(prev -> idx)` of a bare single-series varied line or
+    /// scatter chart in destination point `idx`'s style palette color (`colors[idx]`).
+    fn varied_line_runs_items(
+        &self,
+        look: &LineLook,
+        points: &[Option<(Point, Point)>],
+        empty_date_slots: Option<&[bool]>,
+        (colors, width, clip): (&[DrawColor], Option<Length>, Option<&GroupClip>),
+    ) -> Option<Vec<Item>> {
+        let Some(width) = width else {
+            return Some(Vec::new());
+        };
+        let theme = &self.shaper.theme().shapes;
+        let indexed: Vec<Option<(usize, Point)>> = points
+            .iter()
+            .enumerate()
+            .filter(|(slot, _)| {
+                !empty_date_slots
+                    .and_then(|empty| empty.get(*slot).copied())
+                    .unwrap_or(false)
+            })
+            .map(|(slot, pt)| pt.map(|(drawn, _)| (slot, drawn)))
+            .collect();
+        let mut items = Vec::new();
+        for run in indexed.split(Option::is_none) {
+            let mut prev: Option<Point> = None;
+            for &(idx, drawn) in run.iter().flatten() {
+                if let Some(from) = prev {
+                    if let Some(seg_color) = colors.get(idx).and_then(|c| c.resolve(&theme.colors))
+                    {
+                        let paint = decisions::translucent_paint(&self.context.quirks, seg_color);
+                        items.extend(line_item(look, vec![from, drawn], Some(width), (paint, clip))?);
+                    }
+                }
+                prev = Some(drawn);
+            }
+        }
+        Some(items)
     }
 
     /// Vertical `(min_y, max_y, count)` span of all non-blank plotted line values at category `cat`
@@ -4849,7 +4918,7 @@ fn legend_looks(chart: &Columns, each: &mut dyn FnMut(&RunProps, Option<&str>)) 
     }
     each(&legend_props(chart), None);
     for entry in legend::legend_entries(chart) {
-        let name = entry.name.filter(|name| !name.is_empty());
+        let name = entry.name.as_deref().filter(|name| !name.is_empty());
         each(
             &legend_entry_props(chart, entry.style),
             Some(name.unwrap_or("0")),

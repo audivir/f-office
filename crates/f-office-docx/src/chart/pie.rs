@@ -963,6 +963,7 @@ fn radial_part(
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
+            vary_points: None,
         },
     };
     if line_mode.is_dark() {

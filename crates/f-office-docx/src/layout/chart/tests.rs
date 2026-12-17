@@ -4035,10 +4035,8 @@ fn lists_categories_in_forward_order_for_varied_single_series_bar_legend() {
     chart.category_names = Some(vec!["Cat 1".to_owned(), "Cat 2".to_owned()]);
     chart.series.truncate(1);
     chart.series[0].fill = SeriesFill::Points(fills);
-    let names: Vec<_> = super::legend::legend_entries(&chart)
-        .into_iter()
-        .map(|entry| entry.name)
-        .collect();
+    let entries = super::legend::legend_entries(&chart);
+    let names: Vec<_> = entries.iter().map(|entry| entry.name.as_deref()).collect();
     assert_eq!(names, vec![Some("Cat 1"), Some("Cat 2")]);
 }
 

@@ -126,7 +126,7 @@ impl Layout<'_> {
             let props = legend_entry_props(chart, entry.style);
             let mut measure = |text: &str| Some(self.chart_text(&props, text)?.width());
             let (texts, cut) = cut_lines(
-                name_lines(entry.name?, room, &mut measure)?,
+                name_lines(entry.name.as_deref()?, room, &mut measure)?,
                 most,
                 room,
                 &mut measure,
