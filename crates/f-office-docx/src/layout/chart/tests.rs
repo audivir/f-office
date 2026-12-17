@@ -8,12 +8,12 @@ use f_office_xml::{Document, Limits};
 
 use super::{
     BelowLines, Clusters, LabelLines, MarkerPart, Scale, SideLines, ValueAxis, deleted_room_units,
-    layout_edges, legend_props, manual_plot, marker_span, room_units,
+    layout_edges, legend_props, marker_span, room_units,
 };
 use crate::chart::{
     AxisForms, ChartGroup, Columns, DataLabelText, Decimal, LabelFormat, LayoutBox, LegendBox,
-    LegendPlace, LegendText, LineForm, LineLook, PlotLayout, PlotPlace, Series, SeriesFill,
-    SeriesLabels, SetScale, StyleWidth, Title, ValueLabels, all_digits,
+    LegendLayout, LegendPlace, LegendText, LineForm, LineLook, PlotLayout, PlotPlace, Series,
+    SeriesFill, SeriesLabels, SetScale, StyleWidth, Title, ValueLabels, all_digits,
 };
 use crate::chart::{BarStacking, DisplayUnits, SecondaryValueAxis};
 use crate::layout::testing::with_layout_on;
@@ -127,12 +127,12 @@ fn decimal(text: &str) -> Decimal {
 
 /// The box of the manual layouts of the plot area in these tests.
 fn plot_box() -> LayoutBox {
-    LayoutBox {
-        x: decimal("0.1"),
-        y: decimal("0.15"),
-        w: decimal("0.8"),
-        h: decimal("0.6"),
-    }
+    LayoutBox::edge(
+        decimal("0.1"),
+        decimal("0.15"),
+        decimal("0.8"),
+        decimal("0.6"),
+    )
 }
 
 /// The lowest and highest values, the major unit and the crossing of the value axis of
@@ -259,15 +259,24 @@ fn places_the_plot_area_of_a_manual_layout_in_the_frame() {
         left: Some(lines),
         below: lines,
     };
-    assert_eq!(
-        manual_plot(layout(true), frame, points(20), sides),
-        Some(edges([140, 230, 460, 350]))
+    let chart = named_columns();
+    let mut got = None;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |l| {
+            got = Some((
+                l.manual_plot(&chart, layout(true), frame, points(20), sides),
+                l.manual_plot(&chart, layout(false), frame, points(20), sides),
+            ));
+        },
     );
+    let (inner_got, outer_got) = got.unwrap();
+    assert_eq!(inner_got, Some(edges([140, 230, 460, 350])));
     // The outer box holds the gap and the value labels' region at its left, half a line at
     // its top, and the gap, a band and a part of the top below.
     let outer = edges([160, 236, 460, 332]);
     assert_eq!(
-        manual_plot(layout(false), frame, points(20), sides),
+        outer_got,
         Some(Edges {
             left: outer.left + CHART_LINES_OUTER_GAP,
             bottom: outer.bottom - CHART_LINES_OUTER_GAP,
@@ -1091,12 +1100,12 @@ fn a_deleted_value_axis_takes_its_units_from_the_chart_text() {
     let low_box = Columns {
         plot_place: PlotPlace::Manual(PlotLayout {
             inner: true,
-            edges: LayoutBox {
-                x: decimal("0.08"),
-                y: decimal("0.3"),
-                w: decimal("0.86"),
-                h: decimal("0.35"),
-            },
+            edges: LayoutBox::edge(
+                decimal("0.08"),
+                decimal("0.3"),
+                decimal("0.86"),
+                decimal("0.35"),
+            ),
         }),
         ..deleted.clone()
     };
@@ -2116,10 +2125,7 @@ fn puts_a_title_at_the_corner_of_its_manual_layout_centered_on_its_widest_line()
             fill: None,
             styled_lines: None,
         }),
-        corner: Some(LayoutCorner {
-            x: part(x),
-            y: part(5),
-        }),
+        corner: Some(LayoutCorner::edge(part(x), part(5))),
         overlay: false,
     };
     let frame = Edges {
@@ -3292,12 +3298,7 @@ fn places_manual_inner_horizontal_bars_in_their_box_with_span_ticks_and_automati
         plot_place: PlotPlace::Manual(PlotLayout { inner, edges }),
         ..three_reds(group.clone())
     };
-    let box_of = |x, y, w, h| LayoutBox {
-        x: decimal(x),
-        y: decimal(y),
-        w: decimal(w),
-        h: decimal(h),
-    };
+    let box_of = |x, y, w, h| LayoutBox::edge(decimal(x), decimal(y), decimal(w), decimal(h));
     // Manual inner box [0.20..0.92] × [0.16..0.78] on 432 × 252 pt => x = 86.4..397.44 pt.
     let standard = box_of("0.2", "0.16", "0.72", "0.62");
     let shown = manual(true, standard);
@@ -3337,21 +3338,22 @@ fn places_manual_inner_horizontal_bars_in_their_box_with_span_ticks_and_automati
             .collect::<Vec<_>>()
     };
     assert_eq!(legend_keys_x(&manual_right), legend_keys_x(&auto_right));
-    // Outer manual layout fails closed.
+    // Outer manual layout draws horizontal bars inside the outer box (reserving left category and
+    // bottom value label rooms).
     let frame = Edges {
         left: Length::ZERO,
         top: Length::ZERO,
         right: points(432),
         bottom: points(252),
     };
-    let mut outer_res = Some(());
+    let mut outer_res = None;
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
         |layout| {
             outer_res = layout.columns(&manual(false, standard), frame).map(|_| ());
         },
     );
-    assert_eq!(outer_res, None);
+    assert_eq!(outer_res, Some(()));
 }
 
 #[test]
@@ -3402,12 +3404,12 @@ fn wraps_long_left_category_labels_of_horizontal_bars_at_spaces_and_hyphens() {
     let mut manual = bars.clone();
     manual.plot_place = PlotPlace::Manual(PlotLayout {
         inner: true,
-        edges: LayoutBox {
-            x: decimal("0.35"),
-            y: decimal("0.14"),
-            w: decimal("0.60"),
-            h: decimal("0.70"),
-        },
+        edges: LayoutBox::edge(
+            decimal("0.35"),
+            decimal("0.14"),
+            decimal("0.60"),
+            decimal("0.70"),
+        ),
     });
     let (manual_items, _) = font_line_items(&manual);
     assert!(runs_of(&manual_items).iter().any(|(t, _, _)| *t == "Short"));
@@ -4122,7 +4124,10 @@ fn boxed_chart(place: LegendPlace, edges: [i64; 4]) -> Columns {
     Columns {
         title: None,
         legend: Some(place),
-        legend_box: LegendBox::Manual(LayoutBox { x, y, w, h }),
+        legend_box: LegendBox::Manual(LegendLayout {
+            edges: LayoutBox::edge(x, y, w, h),
+            has_target: false,
+        }),
         ..named_columns()
     }
 }
@@ -4150,7 +4155,7 @@ fn boxed_keys_of(chart: &Columns, edges: [i64; 4]) -> BoxedKeys {
     });
     BoxedKeys {
         keys: keys_of(&items, side),
-        edges: layout_edges(frame, LayoutBox { x, y, w, h }).unwrap(),
+        edges: layout_edges(frame, LayoutBox::edge(x, y, w, h)).unwrap(),
         drawn,
         side,
     }
@@ -4967,10 +4972,7 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
     use crate::chart::{AxisTitle, AxisTitles, LayoutCorner, PlotLayout, PlotPlace, TitleText};
     use crate::layout::testing::Fake;
     use crate::params::{CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP};
-    let corner = |x, y| LayoutCorner {
-        x: decimal(x),
-        y: decimal(y),
-    };
+    let corner = |x, y| LayoutCorner::edge(decimal(x), decimal(y));
     let mk = |text: &str, c| {
         Some(Box::new(AxisTitle {
             size: 20,
@@ -5681,12 +5683,12 @@ fn places_manual_inner_data_table_and_clamps_narrow_left_margin() {
         chart.series[1].name = Some("Beta".into());
         chart.plot_place = PlotPlace::Manual(PlotLayout {
             inner: true,
-            edges: LayoutBox {
-                x: decimal(x),
-                y: decimal("0.05"),
-                w: decimal("0.70"),
-                h: decimal("0.65"),
-            },
+            edges: LayoutBox::edge(
+                decimal(x),
+                decimal("0.05"),
+                decimal("0.70"),
+                decimal("0.65"),
+            ),
         });
         chart.data_table = Some(Box::new(DataTable {
             borders: DataTableBorders {
@@ -5815,12 +5817,7 @@ fn places_manual_3d_columns_in_their_layout_box_with_automatic_right_legend() {
     let manual = |inner, x, y, w, h| Columns {
         plot_place: PlotPlace::Manual(PlotLayout {
             inner,
-            edges: LayoutBox {
-                x: decimal(x),
-                y: decimal(y),
-                w: decimal(w),
-                h: decimal(h),
-            },
+            edges: LayoutBox::edge(decimal(x), decimal(y), decimal(w), decimal(h)),
         }),
         ..three_reds(group.clone())
     };
@@ -5884,12 +5881,12 @@ fn manual_category_columns(inner: bool, h: &str, cats: &[&str]) -> Columns {
         label_size: 18,
         plot_place: PlotPlace::Manual(PlotLayout {
             inner,
-            edges: LayoutBox {
-                x: decimal("0.12"),
-                y: decimal("0.14"),
-                w: decimal("0.80"),
-                h: decimal(h),
-            },
+            edges: LayoutBox::edge(
+                decimal("0.12"),
+                decimal("0.14"),
+                decimal("0.80"),
+                decimal(h),
+            ),
         }),
         category_names: Some(cats.iter().map(|s| (*s).to_owned()).collect()),
         ..named_columns()
@@ -6052,12 +6049,12 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
     let manual_box = |y: &str, h: &str| {
         PlotPlace::Manual(PlotLayout {
             inner: true,
-            edges: LayoutBox {
-                x: decimal("0.12"),
-                y: decimal(y),
-                w: decimal("0.80"),
-                h: decimal(h),
-            },
+            edges: LayoutBox::edge(
+                decimal("0.12"),
+                decimal(y),
+                decimal("0.80"),
+                decimal(h),
+            ),
         })
     };
     let high = manual_box("0.04", "0.26");
@@ -8013,10 +8010,7 @@ fn keeps_right_legend_outside_secondary_axis_title_and_places_manual_corner() {
         Some(secondary_title(
             &["Rate"],
             true,
-            Some(LayoutCorner {
-                x: decimal("0.88"),
-                y: decimal("0.25"),
-            }),
+            Some(LayoutCorner::edge(decimal("0.88"), decimal("0.25"))),
         )),
     );
 
@@ -9414,11 +9408,8 @@ fn clamps_manual_inner_plot_area_into_frame_preserving_span_until_collision() {
         right: points(504),
         bottom: points(337),
     };
-    let box_of = |x: &str, y: &str, w: &str, h: &str| LayoutBox {
-        x: decimal(x),
-        y: decimal(y),
-        w: decimal(w),
-        h: decimal(h),
+    let box_of = |x: &str, y: &str, w: &str, h: &str| {
+        LayoutBox::edge(decimal(x), decimal(y), decimal(w), decimal(h))
     };
 
     let ctrl_box = box_of("0.15", "0.10", "0.75", "0.70");
@@ -11887,12 +11878,12 @@ fn uses_automatic_plot_height_for_manual_inner_value_axis_room_units() {
     let mut auto_chart = manual_inner.clone();
     manual_inner.plot_place = PlotPlace::Manual(PlotLayout {
         inner: true,
-        edges: LayoutBox {
-            x: decimal("0.12"),
-            y: decimal("0.30"),
-            w: decimal("0.80"),
-            h: decimal("0.28"),
-        },
+        edges: LayoutBox::edge(
+            decimal("0.12"),
+            decimal("0.30"),
+            decimal("0.80"),
+            decimal("0.28"),
+        ),
     });
     auto_chart.plot_place = PlotPlace::Automatic;
 

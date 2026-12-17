@@ -20,10 +20,10 @@ use super::floating::compound_parts;
 use super::{Layout, shadow};
 use crate::chart::{
     AxisForms, AxisTitles, BarPointFill, BarStacking, CategoryCrossing, ChartGroup, Columns,
-    DataLabelBox, Decimal, LabelFormat, LabelPiece, LayoutBox, LayoutCorner, LegendPlace, LineDash,
-    LineExtras, LineLook, Marker, MarkerSymbol, PlotLayout, PlotPlace, PlotRule,
-    SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark, ValueLabels,
-    WrittenLabel,
+    DataLabelBox, Decimal, LabelFormat, LabelPiece, LayoutBox, LayoutCorner, LayoutMode,
+    LegendPlace, LineDash, LineExtras, LineLook, Marker, MarkerSymbol, PlotLayout, PlotPlace,
+    PlotRule, SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark,
+    ValueLabels, WrittenLabel,
 };
 use crate::grid::{Device, Rounding};
 use crate::params::{
@@ -2165,7 +2165,7 @@ impl Layout<'_> {
             // quirk: ChartPlotArea::FontLines (src/quirks.rs)
             PlotRule::FontLines => self.font_line_axes_and_plot(chart, frame)?,
         };
-        let legend_plot = self.legend_plot_for(chart, (&axis, secondary.as_ref()), plot)?;
+        let legend_plot = self.legend_plot_for(chart, (&axis, secondary.as_ref()), plot, frame)?;
         let across = self.axis_across(chart, frame, &mut plot)?;
         if plot.right <= plot.left
             || plot.bottom <= plot.top
@@ -2614,7 +2614,19 @@ impl Layout<'_> {
         chart: &Columns,
         (axis, secondary): (&ValueAxis, Option<&ValueAxis>),
         mut plot: Edges<Length>,
+        frame: Edges<Length>,
     ) -> Option<Edges<Length>> {
+        if chart.plot_place != PlotPlace::Automatic
+            && chart.legend_reserves_room()
+            && matches!(
+                chart.legend,
+                Some(LegendPlace::Right | LegendPlace::TopRight)
+            )
+        {
+            let legend = self.legend_lines(chart)?;
+            plot.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
+            return Some(plot);
+        }
         if let RightLabels::Shown(right_room) = self.right_labels_room(chart, secondary)? {
             plot.right = plot.right + right_room + CHART_LINES_LABEL_START - CHART_PLOT_RIGHT;
         } else if primary_value_at_right(chart) && !chart.axis_forms.value_labels.absent() {
@@ -2734,7 +2746,7 @@ impl Layout<'_> {
         {
             let left_labels = labels;
             let labels = left_labels.or_else(|| layout.inner.then_some(Length::ZERO))?;
-            let plot = manual_plot(layout, frame, labels, sides)?;
+            let plot = self.manual_plot(chart, layout, frame, labels, sides)?;
             return self.clamp_manual_inner(
                 chart,
                 layout.inner,
@@ -2953,7 +2965,7 @@ impl Layout<'_> {
         let mut top = self.title_room(chart, sides, frame)?;
         let (_, category_title) = self.axis_title_rooms(chart)?;
         let mut bottom = sides.untitled_edge() + category_title;
-        if let Some(place) = chart.legend.filter(|_| !chart.legend_overlay) {
+        if let Some(place) = chart.legend.filter(|_| chart.legend_reserves_room()) {
             let legend = self.legend_lines(chart)?;
             match place {
                 LegendPlace::Top => top += self.horizontal_legend_room(chart, legend, frame)?,
@@ -3005,7 +3017,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Edges<Length>> {
         plot.bottom -= self.legend_bottom(chart, lines, frame)?;
-        if chart.legend_overlay {
+        if !chart.legend_reserves_room() {
             return Some(plot);
         }
         let legend = match chart.legend {
@@ -3040,7 +3052,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
     ) -> Option<Length> {
         let room = lines.legend_room()?;
-        if !chart.legend_overlay && chart.legend == Some(LegendPlace::Bottom) {
+        if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Bottom) {
             let legend = self.legend_lines(chart)?;
             Some(self.horizontal_legend_room(chart, legend, frame)? - room)
         } else {
@@ -4464,29 +4476,74 @@ fn clamp_span(
     (end > start).then_some((start, end))
 }
 
-/// The plot area of a manual layout in the edge mode: its box as parts of the frame's width
-/// and height from its top left corner (ECMA-376 Part 1, 21.2.2.95), which is the plot area
-/// itself when the layout is `inner`. When it is `outer`, the box holds the plot area
-/// and its labels: [`CHART_LINES_OUTER_GAP`] and the value labels' region
-/// (`labels`) at its left, half a line for the highest value label at its top, and
-/// [`CHART_LINES_OUTER_GAP`], a band of category labels and a part of the top at its bottom.
-fn manual_plot(
-    layout: PlotLayout,
-    frame: Edges<Length>,
-    labels: Length,
-    sides: SideLines,
-) -> Option<Edges<Length>> {
-    let layout_box = layout_edges(frame, layout.edges)?;
-    if layout.inner {
-        return Some(layout_box);
+impl Layout<'_> {
+    /// Resolves a manual [`LayoutBox`] of `c:plotArea` in `frame`. Axes with `xMode`/`yMode = edge`
+    /// measure directly from `frame`'s edges; axes with `factor` offset the box's center relative
+    /// to the midpoint of the available chart region (frame less title and legend room).
+    pub(super) fn resolve_plot_box(
+        &mut self,
+        chart: &Columns,
+        layout: LayoutBox,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        if !layout.has_factor_pos() {
+            return layout_edges(frame, layout);
+        }
+        let available = self.automatic_pie_plot(chart, frame)?;
+        let auto_cx = (available.left + available.right).div_toward_zero(2);
+        let auto_cy = (available.top + available.bottom).div_toward_zero(2);
+        resolve_layout_box(frame, (auto_cx, auto_cy), layout)
     }
-    let below = sides.below;
-    Some(Edges {
-        left: layout_box.left + CHART_LINES_OUTER_GAP + labels,
-        top: layout_box.top + sides.left_half_line(),
-        right: layout_box.right,
-        bottom: layout_box.bottom - (CHART_LINES_OUTER_GAP + below.band() + below.top_part()),
-    })
+
+    /// The plot area of a manual layout: its resolved box is the plot area itself when `inner`.
+    /// When `outer`, the box holds the plot area and its labels (or data table): at the left,
+    /// [`CHART_LINES_OUTER_GAP`] plus the value labels' region (or `CHART_DATA_TABLE_MANUAL_LEFT`
+    /// plus the data table's capped stub when wider); at the top, half a line for the highest
+    /// value label; at the bottom, either the data table's total height or
+    /// [`CHART_LINES_OUTER_GAP`] plus the category label band.
+    fn manual_plot(
+        &mut self,
+        chart: &Columns,
+        layout: PlotLayout,
+        frame: Edges<Length>,
+        labels: Length,
+        sides: SideLines,
+    ) -> Option<Edges<Length>> {
+        let layout_box = self.resolve_plot_box(chart, layout.edges, frame)?;
+        if layout.inner {
+            return Some(layout_box);
+        }
+        if let Some(table) = chart.data_table.as_deref() {
+            let stub_cap = (layout_box.left - frame.left).max(Length::ZERO);
+            let base = self.data_table_metrics_capped(chart, table, None, Some(stub_cap))?;
+            let left = (layout_box.left + CHART_LINES_OUTER_GAP + labels)
+                .max(layout_box.left + CHART_DATA_TABLE_MANUAL_LEFT + base.stub_width);
+            let metrics = self.data_table_metrics_capped(
+                chart,
+                table,
+                Some((left, layout_box.right)),
+                Some(stub_cap),
+            )?;
+            return Some(Edges {
+                left,
+                top: layout_box.top + sides.left_half_line(),
+                right: layout_box.right,
+                bottom: layout_box.bottom - metrics.total_height,
+            });
+        }
+        let top = if chart.group.is_horizontal_bars() {
+            layout_box.top
+        } else {
+            layout_box.top + sides.left_half_line()
+        };
+        let below = sides.below;
+        Some(Edges {
+            left: layout_box.left + CHART_LINES_OUTER_GAP + labels,
+            top,
+            right: layout_box.right,
+            bottom: layout_box.bottom - (CHART_LINES_OUTER_GAP + below.band() + below.top_part()),
+        })
+    }
 }
 
 /// One, the whole of a frame's width or height in a manual layout.
@@ -4495,18 +4552,76 @@ pub(super) const ONE: Decimal = Decimal {
     exponent: 0,
 };
 
-/// The box of a manual layout in the edge mode in the frame `frame`: its left edge, top edge,
-/// width and height are `x`, `y`, `w` and `h` parts of the frame's width and height from its
-/// top left corner (ECMA-376 Part 1, 21.2.2.95).
-fn layout_edges(frame: Edges<Length>, layout: LayoutBox) -> Option<Edges<Length>> {
-    let LayoutBox { x, y, w, h } = layout;
-    let (left, top) = layout_corner(frame, LayoutCorner { x, y })?;
+/// Resolves one axis (`(start, end)`) of a manual layout given the frame span
+/// `(frame_start, frame_len)`, the element's automatic center `auto_center`, and the axis's
+/// position and size values and modes.
+pub(super) fn resolve_axis_span(
+    (frame_start, frame_len): (Length, Length),
+    auto_center: Length,
+    (pos, pos_mode): (Decimal, LayoutMode),
+    (size, size_mode): (Decimal, LayoutMode),
+) -> Option<(Length, Length)> {
+    match (pos_mode, size_mode) {
+        (LayoutMode::Edge, LayoutMode::Factor) => {
+            let start = frame_start + share(frame_len, pos, ONE)?;
+            Some((start, start + share(frame_len, size, ONE)?))
+        }
+        (LayoutMode::Edge, LayoutMode::Edge) => {
+            let start = frame_start + share(frame_len, pos, ONE)?;
+            let end = frame_start + share(frame_len, size, ONE)?;
+            (end > start).then_some((start, end))
+        }
+        (LayoutMode::Factor, LayoutMode::Factor) => {
+            let center = auto_center + share(frame_len, pos, ONE)?;
+            let span = share(frame_len, size, ONE)?;
+            let start = center - span.div_toward_zero(2);
+            let end = start + span;
+            (end > start).then_some((start, end))
+        }
+        (LayoutMode::Factor, LayoutMode::Edge) => {
+            let center = auto_center + share(frame_len, pos, ONE)?;
+            let end = frame_start + share(frame_len, size, ONE)?;
+            let start = center.checked_mul(2)? - end;
+            (end > start).then_some((start, end))
+        }
+    }
+}
+
+/// Resolves a manual [`LayoutBox`] in `frame` using `auto_center` for any axis in `factor`
+/// position mode.
+pub(super) fn resolve_layout_box(
+    frame: Edges<Length>,
+    (auto_cx, auto_cy): (Length, Length),
+    layout: LayoutBox,
+) -> Option<Edges<Length>> {
+    let (left, right) = resolve_axis_span(
+        (frame.left, frame.right - frame.left),
+        auto_cx,
+        (layout.x, layout.modes[0]),
+        (layout.w, layout.size_modes[0]),
+    )?;
+    let (top, bottom) = resolve_axis_span(
+        (frame.top, frame.bottom - frame.top),
+        auto_cy,
+        (layout.y, layout.modes[1]),
+        (layout.h, layout.size_modes[1]),
+    )?;
     Some(Edges {
         left,
         top,
-        right: left + share(frame.right - frame.left, w, ONE)?,
-        bottom: top + share(frame.bottom - frame.top, h, ONE)?,
+        right,
+        bottom,
     })
+}
+
+/// The box of a manual layout whose `x` and `y` are in `edge` mode (with either `factor` or
+/// `edge` size modes) in `frame`.
+fn layout_edges(frame: Edges<Length>, layout: LayoutBox) -> Option<Edges<Length>> {
+    let center = (
+        (frame.left + frame.right).div_toward_zero(2),
+        (frame.top + frame.bottom).div_toward_zero(2),
+    );
+    resolve_layout_box(frame, center, layout)
 }
 
 /// The corner of a manual layout in the edge mode in the frame `frame`: its left and its top

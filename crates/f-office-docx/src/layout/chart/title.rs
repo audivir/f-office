@@ -13,8 +13,8 @@ use f_office_units::scale::THOUSANDTHS;
 use f_office_units::{Edges, Length};
 
 use crate::chart::{
-    AxisTitle, Columns, LayoutCorner, LegendPlace, PlotPlace, Title, TitleAlong, TitleParagraph,
-    TitleRun, TitleText,
+    AxisTitle, Columns, LayoutCorner, LayoutMode, LegendPlace, PlotPlace, Title, TitleAlong,
+    TitleParagraph, TitleRun, TitleText,
 };
 use crate::layout::Layout;
 use crate::params::{
@@ -27,7 +27,7 @@ use crate::props::RunProps;
 use super::categories::{DOWNWARD, UPWARD};
 use super::labels::ChartText;
 use super::wrap::wrap_word_spans;
-use super::{LabelLines, RightLabels, ValueAxis, layout_corner};
+use super::{LabelLines, ONE, RightLabels, ValueAxis, layout_corner, share};
 
 impl Layout<'_> {
     /// The lines of the chart's title `title` in the frame `frame`, or `None` when F-Office does
@@ -248,7 +248,7 @@ impl Layout<'_> {
         }
         let box_right = match chart.plot_place {
             PlotPlace::Automatic => {
-                let right_legend = if !chart.legend_overlay
+                let right_legend = if chart.legend_reserves_room()
                     && matches!(
                         chart.legend,
                         Some(LegendPlace::Right | LegendPlace::TopRight)
@@ -450,7 +450,7 @@ impl Layout<'_> {
         let box_left = match chart.plot_place {
             PlotPlace::Automatic => {
                 let left_legend =
-                    if !chart.legend_overlay && chart.legend == Some(LegendPlace::Left) {
+                    if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
                         let leg_lines = self.legend_lines(chart)?;
                         self.side_legend(chart, leg_lines)?
                     } else {
@@ -557,7 +557,7 @@ impl Layout<'_> {
         }
         let box_bottom = match chart.plot_place {
             PlotPlace::Automatic => {
-                let legend = if !chart.legend_overlay && chart.legend == Some(LegendPlace::Bottom) {
+                let legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Bottom) {
                     let leg_lines = self.legend_lines(chart)?;
                     self.horizontal_legend_room(chart, leg_lines, frame)?
                 } else {
@@ -967,18 +967,32 @@ fn corner_place(
     corner_place_width(frame, corner, widest)
 }
 
-/// Manual corner `(middle_x, top_y)` for a title whose widest line has advance `widest`.
+/// Manual corner or factor-offset `(middle_x, top_y)` for a title whose widest line has advance
+/// `widest`.
 fn corner_place_width(
     frame: Edges<Length>,
     corner: LayoutCorner,
     widest: Length,
 ) -> Option<(Length, Length)> {
-    let (left, top) = layout_corner(frame, corner)?;
-    let start = left.min(frame.right - widest - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT);
-    Some((
-        start + CHART_TITLE_CORNER_LEFT + widest.div_toward_zero(2),
-        top + CHART_TITLE_CORNER_TOP,
-    ))
+    let half_w = widest.div_toward_zero(2);
+    let max_start = frame.right - widest - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT;
+    let dx = share(frame.right - frame.left, corner.x, ONE)?;
+    let middle = match corner.modes[0] {
+        LayoutMode::Edge => {
+            let start = (frame.left + dx).min(max_start);
+            start + CHART_TITLE_CORNER_LEFT + half_w
+        }
+        LayoutMode::Factor => {
+            let auto_mid = (frame.left + frame.right).div_toward_zero(2);
+            (auto_mid + dx).min(max_start + CHART_TITLE_CORNER_LEFT + half_w)
+        }
+    };
+    let dy = share(frame.bottom - frame.top, corner.y, ONE)?;
+    let top = match corner.modes[1] {
+        LayoutMode::Edge => frame.top + dy + CHART_TITLE_CORNER_TOP,
+        LayoutMode::Factor => frame.top + CHART_TITLE_LINE_TOP + dy,
+    };
+    Some((middle, top))
 }
 
 /// One shaped run within a [`StyledTitleLine`].

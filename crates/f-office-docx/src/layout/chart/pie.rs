@@ -29,7 +29,7 @@ use super::labels::{
 };
 use super::legend::KeyFill;
 use super::{
-    DrawnParts, LabelLines, UnitParts, decimal_top_power, layout_edges, path, scale_decimal_to,
+    DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to,
 };
 use crate::chart::{
     Columns, DataLabelPosition, DataLabelText, DataLabelTurn, Decimal, LabelFormat, LeaderLines,
@@ -2034,7 +2034,7 @@ impl Layout<'_> {
         let automatic = self.automatic_pie_plot(chart, frame)?;
         let plot = match chart.plot_place {
             PlotPlace::Automatic => automatic,
-            PlotPlace::Manual(layout) => layout_edges(frame, layout.edges)?,
+            PlotPlace::Manual(layout) => self.resolve_plot_box(chart, layout.edges, frame)?,
             PlotPlace::Other => return None,
         };
         Some((plot, automatic))
@@ -2045,7 +2045,7 @@ impl Layout<'_> {
     /// top and the bottom, less a title's room at the top ([`Self::pie_title_room`]) and the
     /// legend's room on its side, as a column chart's legend takes it. A pie has no axis labels,
     /// so no label's line widens these edges.
-    fn automatic_pie_plot(
+    pub(super) fn automatic_pie_plot(
         &mut self,
         chart: &Columns,
         frame: Edges<Length>,
@@ -2063,7 +2063,7 @@ impl Layout<'_> {
         let Some(place) = chart.legend else {
             return Some(plot);
         };
-        if chart.legend_overlay {
+        if !chart.legend_reserves_room() {
             return Some(plot);
         }
         let lines = self.legend_lines(chart)?;

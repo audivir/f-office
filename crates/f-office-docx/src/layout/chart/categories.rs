@@ -17,7 +17,7 @@ use super::wrap::{
     Overwide, SpacedWrap, WrapOutcome, WrapRules, WrappedLines, cut_with_ellipsis,
     trailing_space_shift, truncate_with_ellipsis, wrap_spaced_paragraphs, wrap_text,
 };
-use super::{LabelLines, category_props, layout_edges};
+use super::{LabelLines, category_props};
 use crate::chart::{
     CategoryCross, CategoryLevels, CategoryRotation, ChartGroup, Columns, PlotPlace,
 };
@@ -323,7 +323,7 @@ impl Layout<'_> {
                 square_diagonal(half)? - lines.line
             }
             PlotPlace::Manual(ml) if ml.inner => {
-                let manual_bottom = layout_edges(frame, ml.edges)?.bottom;
+                let manual_bottom = self.resolve_plot_box(chart, ml.edges, frame)?.bottom;
                 let (part, whole) = CHART_TURNED_LABEL_CUT_SHARE;
                 let half_frame = (frame.bottom - frame.top)
                     .checked_mul(part)?
@@ -424,7 +424,7 @@ impl Layout<'_> {
             PlotPlace::Manual(ml) if ml.inner => {
                 let top_anchor = match anchor {
                     Some(y) => y,
-                    None => layout_edges(frame, ml.edges)?.bottom,
+                    None => self.resolve_plot_box(chart, ml.edges, frame)?.bottom,
                 };
                 let cap = frame.bottom
                     - top_anchor
@@ -474,7 +474,7 @@ impl Layout<'_> {
     ) -> Option<Length> {
         let sides = self.plot_side_lines(chart, lines)?;
         let mut plot_top = frame.top + self.title_room(chart, sides, frame)?;
-        if !chart.legend_overlay && chart.legend == Some(crate::chart::LegendPlace::Top) {
+        if chart.legend_reserves_room() && chart.legend == Some(crate::chart::LegendPlace::Top) {
             let legend = self.legend_lines(chart)?;
             plot_top += self.horizontal_legend_room(chart, legend, frame)?;
         }

@@ -892,16 +892,16 @@ fn reads_the_corner_of_a_titles_manual_layout_in_the_edge_mode() {
             ),
         )
     };
-    let corner = super::LayoutCorner {
-        x: super::Decimal {
+    let corner = super::LayoutCorner::edge(
+        super::Decimal {
             digits: 25,
             exponent: -2,
         },
-        y: super::Decimal {
+        super::Decimal {
             digits: 5,
             exponent: -2,
         },
-    };
+    );
     let read = |xml: &str| {
         read_title(xml, ChartTitleText::Drawn).map(|t| t.map(|t| (t.corner, t.text.is_some())))
     };
@@ -909,10 +909,18 @@ fn reads_the_corner_of_a_titles_manual_layout_in_the_edge_mode() {
         read(&layout(r#"<c:x val="0.25"/><c:y val="0.05"/>"#)),
         Ok(Some((Some(corner), true)))
     );
-    // A layout that also sets a size, or lacks a corner, keeps the room and draws no text.
+    // Word ignores `w`/`h` on a manual title corner and draws the title at `(x, y)`.
+    assert_eq!(
+        read(&layout(
+            r#"<c:x val="0.25"/><c:y val="0.05"/><c:w val="0.5"/><c:h val="0.1"/>"#
+        )),
+        Ok(Some((Some(corner), true)))
+    );
+    // A layout missing a corner coordinate, or carrying an explicit `layoutTarget`, keeps the room
+    // and draws no text.
     for values in [
-        r#"<c:x val="0.25"/><c:y val="0.05"/><c:w val="0.5"/><c:h val="0.1"/>"#,
         r#"<c:x val="0.25"/>"#,
+        r#"<c:layoutTarget val="outer"/><c:x val="0.25"/><c:y val="0.05"/>"#,
     ] {
         assert_eq!(read(&layout(values)), Ok(Some((None, false))), "{values}");
     }
@@ -922,22 +930,35 @@ fn reads_the_corner_of_a_titles_manual_layout_in_the_edge_mode() {
 fn keeps_no_text_of_a_title_that_it_does_not_draw() {
     use crate::quirks::ChartTitleText;
     let title = read_title;
-    // A manual layout in the factor mode and a field keep their room and draw no text.
-    let manual = rich_title("", r#" sz="1400""#, "", &["A"]).replaced(
+    // A manual layout with an explicit `layoutTarget` (which Word refuses) and a field keep their
+    // room and draw no text; a factor-mode title manual layout is read and drawn.
+    let manual_target = rich_title("", r#" sz="1400""#, "", &["A"]).replaced(
         "<c:tx>",
-        r#"<c:layout><c:manualLayout><c:x val="0.1"/><c:y val="0"/></c:manualLayout></c:layout><c:tx>"#,
+        r#"<c:layout><c:manualLayout><c:layoutTarget val="outer"/><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.1"/><c:y val="0"/></c:manualLayout></c:layout><c:tx>"#,
     );
     let field = rich_title("", r#" sz="1400""#, "", &["A"]).replaced(
         "</a:r>",
         r#"</a:r><a:fld id="{1}" type="slidenum"><a:t>1</a:t></a:fld>"#,
     );
-    for xml in [manual, field] {
+    for xml in [manual_target, field] {
         assert_eq!(
             title(&xml, ChartTitleText::Drawn).map(|t| t.map(|t| (t.size, t.text))),
             Ok(Some((28, None))),
             "{xml}"
         );
     }
+    let manual_factor = rich_title("", r#" sz="1400""#, "", &["A"]).replaced(
+        "<c:tx>",
+        r#"<c:layout><c:manualLayout><c:x val="0.1"/><c:y val="0"/></c:manualLayout></c:layout><c:tx>"#,
+    );
+    let parsed_factor = title(&manual_factor, ChartTitleText::Drawn)
+        .unwrap()
+        .unwrap();
+    assert!(parsed_factor.text.is_some());
+    assert_eq!(
+        parsed_factor.corner.map(|c| c.modes),
+        Some([super::LayoutMode::Factor; 2])
+    );
     // `<a:br/>` splits a rich paragraph into separate title lines (including trailing/empty lines).
     let broken = rich_title("", r#" sz="1400""#, "", &["First "]).replaced(
         "</a:r>",
@@ -1655,6 +1676,15 @@ fn draws_the_manual_layouts_and_crossings_that_font_lines_reads() {
                 "<c:plotArea>",
                 &manual_layout("inner", "", "edge"),
             ),
+            [DEFAULT_RULE, LINE_RULE],
+        ),
+        (
+            "incomplete manual layout",
+            with(
+                &default,
+                "<c:plotArea>",
+                r#"<c:layout><c:manualLayout><c:x val="0.1"/><c:y val="0.15"/></c:manualLayout></c:layout>"#,
+            ),
             [DEFAULT_RULE, DEFAULT_RULE],
         ),
         (
@@ -1695,7 +1725,7 @@ fn reads_the_names_layout_and_scale_of_a_drawn_chart() {
     let [x, y, w, h] = ["0.1", "0.15", "0.8", "0.6"].map(|v| Decimal::parse(v).unwrap());
     let layout = super::PlotLayout {
         inner: false,
-        edges: super::LayoutBox { x, y, w, h },
+        edges: super::LayoutBox::edge(x, y, w, h),
     };
     let scale = super::SetScale {
         min: Decimal::parse("-2"),
@@ -3867,20 +3897,23 @@ fn reads_the_box_of_a_legends_manual_layout_in_the_edge_mode() {
         read(
             r#"<c:manualLayout><c:xMode val="edge"/><c:yMode val="edge"/><c:x val="0.7"/><c:y val="0.1"/><c:w val="0.25"/><c:h val="0.8"/></c:manualLayout>"#
         ),
-        LegendBox::Manual(LayoutBox {
-            x: Decimal {
-                digits: 7,
-                exponent: -1
-            },
-            y: Decimal {
-                digits: 1,
-                exponent: -1
-            },
-            w: part(25),
-            h: Decimal {
-                digits: 8,
-                exponent: -1
-            },
+        LegendBox::Manual(super::LegendLayout {
+            edges: LayoutBox::edge(
+                Decimal {
+                    digits: 7,
+                    exponent: -1,
+                },
+                Decimal {
+                    digits: 1,
+                    exponent: -1,
+                },
+                part(25),
+                Decimal {
+                    digits: 8,
+                    exponent: -1,
+                },
+            ),
+            has_target: false,
         })
     );
     // A layout that moves the legend from its automatic place, and one without its size.
@@ -5646,10 +5679,10 @@ fn reads_a_unit_label_placed_by_hand_with_the_corner_of_its_manual_layout() {
     let label = unit_label_of(placed).unwrap();
     assert_eq!(
         label.corner,
-        Some(super::LayoutCorner {
-            x: Decimal::parse("0.02").unwrap(),
-            y: Decimal::parse("0.42").unwrap(),
-        })
+        Some(super::LayoutCorner::edge(
+            Decimal::parse("0.02").unwrap(),
+            Decimal::parse("0.42").unwrap(),
+        ))
     );
     assert_eq!(label.text.lines, vec!["Mio".to_owned()]);
 }
@@ -6967,9 +7000,10 @@ fn reads_3d_column_data_table_and_rejects_outer_manual_layout() {
     let inner = read(&inner_xml).expect("manual inner 3-D column data table should read");
     assert!(inner.columns.data_table.is_some());
 
-    // Manual outer plot area keeps failing closed with ChartReason::DataTable.
+    // Manual outer plot area also reads <c:dTable> on a 3-D column chart.
     let outer_xml = inner_xml.replaced(r#"val="inner""#, r#"val="outer""#);
-    assert_eq!(read(&outer_xml).err(), Some(ChartReason::DataTable));
+    let outer = read(&outer_xml).expect("manual outer 3-D column data table should read");
+    assert!(outer.columns.data_table.is_some());
 }
 
 #[test]

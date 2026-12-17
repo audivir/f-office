@@ -45,7 +45,7 @@ use super::scatter::{x_units, x_units_in_span};
 use super::wrap::WrappedLines;
 use super::{
     BarDirection, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, chart_props,
-    holds_all_data_labels, layout_edges, room_units, share,
+    holds_all_data_labels, room_units, share,
 };
 use crate::chart::{
     BarShape, BarStacking, ColumnView, Columns, LegendPlace, PlotPlace, Series, SeriesLabels,
@@ -754,7 +754,9 @@ impl Layout<'_> {
     ) -> Option<Twin3d> {
         let manual_inner = match chart.plot_place {
             PlotPlace::Automatic => None,
-            PlotPlace::Manual(layout) if layout.inner => Some(layout_edges(frame, layout.edges)?),
+            PlotPlace::Manual(layout) if layout.inner => {
+                Some(self.resolve_plot_box(chart, layout.edges, frame)?)
+            }
             PlotPlace::Manual(_) | PlotPlace::Other => return None,
         };
         let props = chart_props(chart, chart.value_label_size);
@@ -879,7 +881,7 @@ impl Layout<'_> {
             })?;
         let mut legend_twin = twin;
         if chart.plot_place != PlotPlace::Automatic
-            && !chart.legend_overlay
+            && chart.legend_reserves_room()
             && matches!(
                 chart.legend,
                 Some(LegendPlace::Right | LegendPlace::TopRight)

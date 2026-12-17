@@ -31,7 +31,7 @@ pub(super) struct DataTableMetrics {
     pub(super) lines: LabelLines,
     /// Height of the category header row (`lines.band()`).
     pub(super) header_height: Length,
-    /// Height of each series data row (`lines.line + CHART_DATA_TABLE_ROW_PAD`).
+    /// Height of each series data row (`stub_lines * lines.line + CHART_DATA_TABLE_ROW_PAD`).
     pub(super) row_height: Length,
     /// Combined height of the header row and all series rows.
     pub(super) total_height: Length,
@@ -43,6 +43,8 @@ pub(super) struct DataTableMetrics {
     pub(super) name_inset: Length,
     /// Width of the series-name stub from its left border to `plot.left`.
     pub(super) stub_width: Length,
+    /// Wrap width for series names when `outer` manual plot layout caps the stub width.
+    pub(super) stub_wrap_limit: Option<Length>,
 }
 
 /// Shared per-table paint settings passed to each series row painter.
@@ -69,6 +71,19 @@ impl Layout<'_> {
         table: &DataTable,
         span: Option<(Length, Length)>,
     ) -> Option<DataTableMetrics> {
+        self.data_table_metrics_capped(chart, table, span, None)
+    }
+
+    /// Measures `table`, optionally capping its series-name stub width to `stub_cap` (used under
+    /// manual `outer` plot layout, where Word caps the stub to `outer.left - frame.left` and wraps
+    /// over-wide series names across lines).
+    pub(super) fn data_table_metrics_capped(
+        &mut self,
+        chart: &Columns,
+        table: &DataTable,
+        span: Option<(Length, Length)>,
+        stub_cap: Option<Length>,
+    ) -> Option<DataTableMetrics> {
         let props = data_table_props(table);
         let lines = self.lines_of(&props)?;
         let max_lines = match span {
@@ -77,9 +92,6 @@ impl Layout<'_> {
         };
         let extra = i64::try_from(max_lines.saturating_sub(1)).ok()?;
         let header_height = lines.band() + lines.line.checked_mul(extra)?;
-        let row_height = lines.line + CHART_DATA_TABLE_ROW_PAD;
-        let series_count = i64::try_from(chart.series.len()).ok()?;
-        let total_height = header_height + row_height.checked_mul(series_count)?;
         let key_kind = Keys::of(chart);
         let key_side = lines.of_line(CHART_LEGEND_KEY)?;
         let name_inset = if table.keys {
@@ -97,7 +109,19 @@ impl Layout<'_> {
             })
             .max()
             .unwrap_or(Length::ZERO);
-        let stub_width = name_inset + widest + CHART_DATA_TABLE_STUB_RIGHT;
+        let raw_stub = name_inset + widest + CHART_DATA_TABLE_STUB_RIGHT;
+        let (stub_width, stub_wrap_limit, stub_lines) = match stub_cap {
+            Some(cap) if cap > Length::ZERO && raw_stub > cap => {
+                let limit = (cap - name_inset - CHART_DATA_TABLE_STUB_RIGHT).max(Length::ZERO);
+                let count = self.data_table_stub_lines(chart, &props, limit)?;
+                (cap, Some(limit), count)
+            }
+            _ => (raw_stub, None, 1),
+        };
+        let row_height =
+            lines.line.checked_mul(i64::try_from(stub_lines).ok()?)? + CHART_DATA_TABLE_ROW_PAD;
+        let series_count = i64::try_from(chart.series.len()).ok()?;
+        let total_height = header_height + row_height.checked_mul(series_count)?;
         Some(DataTableMetrics {
             lines,
             header_height,
@@ -107,7 +131,45 @@ impl Layout<'_> {
             key_side,
             name_inset,
             stub_width,
+            stub_wrap_limit,
         })
+    }
+
+    /// Maximum wrapped line count across all series names inside a capped stub width `limit`.
+    fn data_table_stub_lines(
+        &mut self,
+        chart: &Columns,
+        props: &RunProps,
+        limit: Length,
+    ) -> Option<usize> {
+        let mut most = 1usize;
+        for one in &chart.series {
+            let Some(name) = one.name.as_deref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let wrapped = self.wrap_stub_name(props, limit, name)?;
+            most = most.max(wrapped.len());
+        }
+        Some(most)
+    }
+
+    /// Wraps a series name inside a capped data-table stub width `limit`.
+    fn wrap_stub_name(&mut self, props: &RunProps, limit: Length, name: &str) -> Option<Vec<String>> {
+        if limit <= Length::ZERO {
+            return Some(vec![name.to_owned()]);
+        }
+        let WrapOutcome::Lines(wrapped) =
+            wrap_text(name, limit, WrapRules::DATA_TABLE_HEADER, |s| {
+                self.chart_text(props, s).map(|shaped| shaped.width())
+            })?
+        else {
+            return Some(vec![name.to_owned()]);
+        };
+        if wrapped.lines.is_empty() {
+            Some(vec![name.to_owned()])
+        } else {
+            Some(wrapped.lines)
+        }
     }
 
     /// Paints the chart's data table (grid borders, legend keys, category headers, series names,
@@ -119,15 +181,28 @@ impl Layout<'_> {
         plot: Edges<Length>,
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
-        let metrics = self.data_table_metrics(chart, table, Some((plot.left, plot.right)))?;
+        let stub_cap = match chart.plot_place {
+            PlotPlace::Manual(layout) if !layout.inner => {
+                let outer = self.resolve_plot_box(chart, layout.edges, frame)?;
+                Some((outer.left - frame.left).max(Length::ZERO))
+            }
+            _ => None,
+        };
+        let metrics = self.data_table_metrics_capped(
+            chart,
+            table,
+            Some((plot.left, plot.right)),
+            stub_cap,
+        )?;
         let is_3d = matches!(chart.group, ChartGroup::Columns3D { .. });
         let stub_left = if !is_3d && chart.plot_place == PlotPlace::Automatic {
-            let left_legend = if !chart.legend_overlay && chart.legend == Some(LegendPlace::Left) {
-                let legend_lines = self.legend_lines(chart)?;
-                self.side_legend(chart, legend_lines)?
-            } else {
-                Length::ZERO
-            };
+            let left_legend =
+                if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
+                    let legend_lines = self.legend_lines(chart)?;
+                    self.side_legend(chart, legend_lines)?
+                } else {
+                    Length::ZERO
+                };
             (frame.left + CHART_DATA_TABLE_LEFT + left_legend).min(plot.left)
         } else {
             plot.left - metrics.stub_width
@@ -370,8 +445,26 @@ impl Layout<'_> {
         if let Some(name) = one.name.as_deref()
             && !name.is_empty()
         {
-            let shaped = self.chart_text(&ctx.props, name)?;
-            shaped.push_items(ctx.name_x, key_mid + ctx.down, ctx.color, items)?;
+            if let Some(limit) = metrics.stub_wrap_limit {
+                let wrapped = self.wrap_stub_name(&ctx.props, limit, name)?;
+                let extra = metrics
+                    .lines
+                    .line
+                    .checked_mul(i64::try_from(wrapped.len().saturating_sub(1)).ok()?)?;
+                let first_baseline = key_mid - extra.div_toward_zero(2) + ctx.down;
+                let right = ctx.span.0 - CHART_DATA_TABLE_NO_KEY_LEFT;
+                let center = (ctx.name_x + right).div_toward_zero(2);
+                self.push_header_lines(
+                    &ctx.props,
+                    ctx.color,
+                    &wrapped,
+                    (center, first_baseline, metrics.lines.line),
+                    items,
+                )?;
+            } else {
+                let shaped = self.chart_text(&ctx.props, name)?;
+                shaped.push_items(ctx.name_x, key_mid + ctx.down, ctx.color, items)?;
+            }
         }
         self.push_data_table_cells(one, ctx, row_mid + ctx.down, items)
     }

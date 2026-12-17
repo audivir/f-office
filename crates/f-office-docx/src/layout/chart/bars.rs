@@ -17,8 +17,7 @@ use super::scatter::{x_units, x_units_in_span};
 use super::wrap::{WrapOutcome, WrapRules, WrappedLines, truncate_with_ellipsis, wrap_text};
 use super::{
     BarDirection, DECIMAL_SCALE_PRECISION, DrawnParts, LabelLines, UnitParts, ValueAxis, ZERO,
-    category_props, chart_props, decimal_top_power, holds_all_data_labels, layout_edges,
-    scale_decimal_to, sum,
+    category_props, chart_props, decimal_top_power, holds_all_data_labels, scale_decimal_to, sum,
 };
 use crate::chart::{
     BarStacking, CategoryLevels, ChartGroup, Columns, Decimal, LegendPlace, PlotPlace, Series,
@@ -435,14 +434,21 @@ impl Layout<'_> {
         props: &crate::props::RunProps,
         frame: Edges<Length>,
     ) -> Option<(Option<Edges<Length>>, ValueAxis)> {
-        let manual_inner = match chart.plot_place {
-            PlotPlace::Automatic => None,
-            PlotPlace::Manual(layout) if layout.inner => Some(layout_edges(frame, layout.edges)?),
-            PlotPlace::Manual(_) | PlotPlace::Other => return None,
+        let (manual_inner, span_width) = match chart.plot_place {
+            PlotPlace::Automatic => (None, None),
+            PlotPlace::Manual(layout) if layout.inner => {
+                let plot = self.resolve_plot_box(chart, layout.edges, frame)?;
+                (Some(plot), Some(plot.right - plot.left))
+            }
+            PlotPlace::Manual(layout) => {
+                let outer = self.resolve_plot_box(chart, layout.edges, frame)?;
+                (None, Some(outer.right - outer.left))
+            }
+            PlotPlace::Other => return None,
         };
         let zero = self.chart_text(props, "0")?.width();
-        let most = match manual_inner {
-            Some(plot) => x_units_in_span(plot.right - plot.left, zero),
+        let most = match span_width {
+            Some(width) => x_units_in_span(width, zero),
             None => x_units(frame.right - frame.left, zero),
         };
         let axis = ValueAxis::for_chart(chart, most)?;
@@ -558,7 +564,7 @@ impl Layout<'_> {
         let cap = if let Some(plot) = manual_inner {
             plot.left - frame.left - gap - multi_extra
         } else {
-            let side_legend = if chart.legend_overlay {
+            let side_legend = if !chart.legend_reserves_room() {
                 Length::ZERO
             } else {
                 match chart.legend {
@@ -593,7 +599,7 @@ impl Layout<'_> {
             return None;
         }
         let mut twin = plot;
-        if !chart.legend_overlay
+        if chart.legend_reserves_room()
             && matches!(
                 chart.legend,
                 Some(LegendPlace::Right | LegendPlace::TopRight)

@@ -24,13 +24,13 @@ use super::bars::{legend_order, reverses_line_legend};
 use super::labels::ChartText;
 use super::legend_wraps::{shown_rows, wraps};
 use super::{
-    Across, LabelLines, ValueAxis, commands_bounds, layout_edges, legend_entry_props,
+    Across, LabelLines, ValueAxis, clamp_span, commands_bounds, layout_edges, legend_entry_props,
     line_commands, line_width, marker_items, marker_size, path, pattern_item, push_box_border,
-    push_box_fill, rect_commands,
+    push_box_fill, rect_commands, resolve_layout_box,
 };
 use crate::chart::{
-    BarPointFill, BarStacking, ChartGroup, Columns, LegendBox, LegendEntryStyle, LegendPlace,
-    LineLook, Marker, SeriesFill, SliceFill,
+    BarPointFill, BarStacking, ChartGroup, Columns, LayoutBox, LegendBox, LegendEntryStyle,
+    LegendPlace, LineLook, Marker, SeriesFill, SliceFill,
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
@@ -221,7 +221,13 @@ impl Layout<'_> {
                 (keys, rect)
             }
             LegendBox::Manual(layout) => {
-                let edges = layout_edges(frame, layout)?;
+                let edges = self.resolve_legend_box(
+                    chart,
+                    (place, &names),
+                    (kind, side, lines),
+                    layout.edges,
+                    frame,
+                )?;
                 if wraps(&names, (kind, side), edges) {
                     return self.wrapped_legend(chart, place, (kind, side, lines), edges);
                 }
@@ -235,6 +241,34 @@ impl Layout<'_> {
         let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
         items.extend(self.legend_items(chart, names, &keys, (kind, side, lines))?);
         Some(items)
+    }
+
+    /// Resolves a manual legend [`LayoutBox`] in `frame`. In `edge` position mode, uses
+    /// `layout_edges` directly; in `factor` position mode, offsets the box's center from the
+    /// automatic legend box's center and clamps the box inside `frame`.
+    fn resolve_legend_box(
+        &mut self,
+        chart: &Columns,
+        (place, names): (LegendPlace, &[ChartText]),
+        (kind, side, lines): (Keys, Length, LabelLines),
+        layout: LayoutBox,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
+        if !layout.has_factor_pos() {
+            return layout_edges(frame, layout);
+        }
+        let auto = self.automatic_legend_box(chart, (place, names), (kind, side, lines), frame)?;
+        let auto_cx = (auto.left + auto.right).div_toward_zero(2);
+        let auto_cy = (auto.top + auto.bottom).div_toward_zero(2);
+        let raw = resolve_layout_box(frame, (auto_cx, auto_cy), layout)?;
+        let (left, right) = clamp_span((raw.left, raw.right), (frame.left, frame.right))?;
+        let (top, bottom) = clamp_span((raw.top, raw.bottom), (frame.top, frame.bottom))?;
+        Some(Edges {
+            left,
+            top,
+            right,
+            bottom,
+        })
     }
 
     /// The `<c:legend><c:spPr>` fill and border across `rect`, painted behind legend entries.

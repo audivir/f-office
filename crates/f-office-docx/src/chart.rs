@@ -314,6 +314,14 @@ impl Columns {
             )
     }
 
+    /// Whether the chart's legend reserves automatic room along its side of the plot area: false
+    /// when `<c:overlay val="1"/>` is set or when a manual legend carries an explicit
+    /// `<c:layoutTarget>` (Word stops reserving legend room in both cases).
+    #[must_use]
+    pub(crate) fn legend_reserves_room(&self) -> bool {
+        !self.legend_overlay && !self.legend_box.has_layout_target()
+    }
+
     /// Enables drawing the parsed display unit labels ([`Columns::unit_label`] and
     /// [`SecondaryValueAxis::unit_label`]) on an automatic plot area when every value axis that
     /// shows a unit label has one in a supported form; returns whether every shown unit label
@@ -2895,7 +2903,7 @@ pub enum LegendPlace {
     TopRight,
 }
 
-/// The manual layout of a plot area in the edge mode (ECMA-376 Part 1, 21.2.2.95).
+/// The manual layout of a plot area (ECMA-376 Part 1, 21.2.2.95).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlotLayout {
     /// Whether the box is the plot area itself (`inner`), or the plot area with its tick
@@ -2905,18 +2913,56 @@ pub struct PlotLayout {
     pub edges: LayoutBox,
 }
 
-/// The box of a manual layout in the edge mode (ECMA-376 Part 1, 21.2.2.95), as parts of the
-/// chart's width and height from the chart's top left corner.
+/// The box of a manual layout (ECMA-376 Part 1, 21.2.2.95), as parts of the chart's width and
+/// height under each axis's position and size mode (`edge` or `factor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutBox {
-    /// The box's left edge, as a part of the chart's width (`c:x`).
+    /// The horizontal position (`c:x`).
     pub x: Decimal,
-    /// The box's top edge, as a part of the chart's height (`c:y`).
+    /// The vertical position (`c:y`).
     pub y: Decimal,
-    /// The box's width, as a part of the chart's width (`c:w`).
+    /// The width or right edge (`c:w`).
     pub w: Decimal,
-    /// The box's height, as a part of the chart's height (`c:h`).
+    /// The height or bottom edge (`c:h`).
     pub h: Decimal,
+    /// How `x` and `y` count (`c:xMode`, `c:yMode`).
+    pub modes: [LayoutMode; 2],
+    /// How `w` and `h` count (`c:wMode`, `c:hMode`).
+    pub size_modes: [LayoutMode; 2],
+}
+
+impl LayoutBox {
+    /// A manual layout box in the classic `edge` position and `factor` size mode.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn edge(x: Decimal, y: Decimal, w: Decimal, h: Decimal) -> Self {
+        Self {
+            x,
+            y,
+            w,
+            h,
+            modes: [LayoutMode::Edge; 2],
+            size_modes: [LayoutMode::Factor; 2],
+        }
+    }
+
+    /// Whether either `x` or `y` is offset in `factor` mode relative to the element's automatic
+    /// position.
+    #[must_use]
+    pub fn has_factor_pos(self) -> bool {
+        self.modes[0] == LayoutMode::Factor || self.modes[1] == LayoutMode::Factor
+    }
+}
+
+/// The manual layout of a legend (`c:layout` of `c:legend`), carrying both its box and whether
+/// `<c:layoutTarget>` was written explicitly (which stops Word from reserving automatic legend
+/// room on the plot area).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LegendLayout {
+    /// The box.
+    pub edges: LayoutBox,
+    /// Whether `<c:layoutTarget>` was explicitly present on the legend's `<c:manualLayout>`.
+    pub has_target: bool,
 }
 
 /// The box that a drawn chart's legend stands in (`c:layout` of `c:legend`).
@@ -2924,10 +2970,18 @@ pub struct LayoutBox {
 pub enum LegendBox {
     /// The application's box at the legend's place: the part gives no manual layout.
     Automatic,
-    /// The box of a manual layout in the edge mode.
-    Manual(LayoutBox),
-    /// A manual layout in another mode, or one without its whole box.
+    /// The box of a manual layout.
+    Manual(LegendLayout),
+    /// A manual layout without its whole box.
     Other,
+}
+
+impl LegendBox {
+    /// Whether `<c:layoutTarget>` was explicitly present on a manual legend layout.
+    #[must_use]
+    pub fn has_layout_target(self) -> bool {
+        matches!(self, Self::Manual(LegendLayout { has_target: true, .. }))
+    }
 }
 
 /// What a value axis sets of its scale (`c:scaling`, `c:majorUnit`, and `c:minorUnit`), each
@@ -3074,15 +3128,29 @@ impl Title {
     }
 }
 
-/// The top left corner that a manual layout in the edge mode gives without a size (ECMA-376
-/// Part 1, 21.2.2.95), as parts of the chart's width and height from the chart's top left
-/// corner.
+/// The top left corner or offset that a manual layout gives for a title (ECMA-376 Part 1,
+/// 21.2.2.95), as parts of the chart's width and height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LayoutCorner {
-    /// The left, as a part of the chart's width (`c:x`).
+    /// The horizontal position or offset (`c:x`).
     pub x: Decimal,
-    /// The top, as a part of the chart's height (`c:y`).
+    /// The vertical position or offset (`c:y`).
     pub y: Decimal,
+    /// How `x` and `y` count (`c:xMode`, `c:yMode`).
+    pub modes: [LayoutMode; 2],
+}
+
+impl LayoutCorner {
+    /// A manual corner in the classic `edge` mode.
+    #[cfg(test)]
+    #[must_use]
+    pub const fn edge(x: Decimal, y: Decimal) -> Self {
+        Self {
+            x,
+            y,
+            modes: [LayoutMode::Edge; 2],
+        }
+    }
 }
 
 /// The text of a chart's own title or axis title that F-Office draws.
@@ -4542,8 +4610,9 @@ pub(crate) struct AutomaticTitle {
 /// A manual layout of a chart element (`c:manualLayout`, ECMA-376 Part 1, 21.2.2.95), as the
 /// part writes it.
 struct ManualLayout {
-    /// Which box the layout gives (`c:layoutTarget`).
-    target: LayoutTarget,
+    /// Which box the layout explicitly targets (`c:layoutTarget`), or `None` when omitted
+    /// (defaulting to `outer` for plot areas and keeping automatic room reservation on legends).
+    target: Option<LayoutTarget>,
     /// How `x` and `y` count (`c:xMode`, `c:yMode`).
     modes: [LayoutMode; 2],
     /// How `w` and `h` count (`c:wMode`, `c:hMode`).
@@ -4569,7 +4638,7 @@ const LAYOUT_TARGET: &Values<LayoutTarget> = &Values::new(&[
 
 /// `ST_LayoutMode`, how a value of a manual layout counts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LayoutMode {
+pub enum LayoutMode {
     /// As the place of an edge, a part of the chart's size from its top left corner (`edge`).
     Edge,
     /// As a part of the chart's size from the element's automatic place or size (`factor`),
@@ -6920,8 +6989,7 @@ impl Axis {
 impl ManualLayout {
     /// Reads a manual layout.
     fn read(reader: &mut PartReader, node: NodeId) -> Self {
-        let target =
-            val_case(reader, node, "layoutTarget", LAYOUT_TARGET).unwrap_or(LayoutTarget::Outer);
+        let target = val_case(reader, node, "layoutTarget", LAYOUT_TARGET);
         let mut mode =
             |name: &str| val_case(reader, node, name, LAYOUT_MODE).unwrap_or(LayoutMode::Factor);
         let (modes, size_modes) = (
@@ -6937,44 +7005,67 @@ impl ManualLayout {
         }
     }
 
-    /// The box `x`, `y`, `w` and `h` in the edge mode, whose width and height count as parts of
-    /// the chart's size and are above zero, or `None` for any other layout.
-    fn edge_box(&self) -> Option<LayoutBox> {
-        if self.modes != [LayoutMode::Edge; 2] || self.size_modes != [LayoutMode::Factor; 2] {
-            return None;
-        }
+    /// The box `x`, `y`, `w` and `h` under any combination of `edge` and `factor` modes whose
+    /// `w` and `h` are above zero, or `None` when any coordinate is missing or non-positive.
+    fn layout_box(&self) -> Option<LayoutBox> {
         let [x, y, w, h] = self.edges;
         Some(LayoutBox {
             x: x?,
             y: y?,
             w: w.filter(|w| w.is_positive())?,
             h: h.filter(|h| h.is_positive())?,
+            modes: self.modes,
+            size_modes: self.size_modes,
         })
     }
 
-    /// The box of a plot area in the edge mode ([`Self::edge_box`]), or `None` for any other
-    /// layout.
+    /// The box of a plot area ([`Self::layout_box`]), or `None` when coordinates are incomplete.
     fn plot_layout(&self) -> Option<PlotLayout> {
         Some(PlotLayout {
-            inner: self.target == LayoutTarget::Inner,
-            edges: self.edge_box()?,
+            inner: self.target == Some(LayoutTarget::Inner),
+            edges: self.layout_box()?,
         })
     }
 
-    /// The top left corner `x` and `y` in the edge mode of a layout that sets no width and no
-    /// height, the layout of a title, or `None` for any other layout.
-    fn corner(&self) -> Option<LayoutCorner> {
-        let [x, y, w, h] = self.edges;
-        if self.modes != [LayoutMode::Edge; 2] || w.is_some() || h.is_some() {
+    /// The corner or offset of a chart title (`c:chart/c:title`). Word refuses an explicit
+    /// `c:layoutTarget` on a title, ignores `c:w`/`c:h`, and places the title by `x`/`y` in
+    /// either `edge` or `factor` mode.
+    fn title_corner(&self) -> Option<LayoutCorner> {
+        if self.target.is_some() {
             return None;
         }
-        Some(LayoutCorner { x: x?, y: y? })
+        let [x, y, _, _] = self.edges;
+        Some(LayoutCorner {
+            x: x?,
+            y: y?,
+            modes: self.modes,
+        })
     }
 
-    /// The box of a legend: [`LegendBox::Manual`] in the edge mode ([`Self::edge_box`]), else
-    /// [`LegendBox::Other`].
+    /// The top left corner `x` and `y` in the edge mode of an axis title or display unit label
+    /// that sets no target, width, or height, or `None` for any other layout.
+    fn corner(&self) -> Option<LayoutCorner> {
+        let [x, y, w, h] = self.edges;
+        if self.target.is_some() || self.modes != [LayoutMode::Edge; 2] || w.is_some() || h.is_some()
+        {
+            return None;
+        }
+        Some(LayoutCorner {
+            x: x?,
+            y: y?,
+            modes: self.modes,
+        })
+    }
+
+    /// The box of a legend: [`LegendBox::Manual`] with its explicit-target flag when all four
+    /// coordinates are valid ([`Self::layout_box`]), else [`LegendBox::Other`].
     fn legend_box(&self) -> LegendBox {
-        self.edge_box().map_or(LegendBox::Other, LegendBox::Manual)
+        self.layout_box().map_or(LegendBox::Other, |edges| {
+            LegendBox::Manual(LegendLayout {
+                edges,
+                has_target: self.target.is_some(),
+            })
+        })
     }
 }
 
@@ -7508,10 +7599,7 @@ fn resolve_categories_and_data_table(
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<(usize, Option<Box<DataTable>>), ChartReason> {
     let supported = rules.draws_style_look()
-        && matches!(
-            plot_place,
-            PlotPlace::Automatic | PlotPlace::Manual(PlotLayout { inner: true, .. })
-        )
+        && matches!(plot_place, PlotPlace::Automatic | PlotPlace::Manual(_))
         && matches!(
             group,
             ChartGroup::Columns { .. }
@@ -9539,7 +9627,13 @@ fn shown_title(reader: &mut PartReader, node: NodeId, placeholder: OwnText) -> O
         .child(node, C, "layout")
         .and_then(|layout| doc.child(layout, C, "manualLayout"))
         .map(|manual| ManualLayout::read(reader, manual));
-    let corner = layout.as_ref().and_then(ManualLayout::corner);
+    let corner = layout.as_ref().and_then(|manual| {
+        if matches!(placeholder, OwnText::Placeholder(_)) {
+            manual.title_corner()
+        } else {
+            manual.corner()
+        }
+    });
     // A display unit label (`c:dispUnitsLbl`) has no overlay in its schema, so it has no
     // missing overlay to read either.
     let overlay = doc.is(node, C, "title")
