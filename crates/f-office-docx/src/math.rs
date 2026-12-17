@@ -30,9 +30,9 @@ pub(crate) use spacing::{EquationChain, emit_equation};
 use atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ChangeSpan, ControlStyle, DelimiterAtom, EquationKind,
     FractionAtom, FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, Letters,
-    LimitAtom, MathAlphabet, MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout, PhantomAtom, PhantomHide,
-    PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts, ScriptedPart, StructureAtom,
-    StructureKind, SubSupParts, math_props, run_with_props,
+    LimitAtom, MathAlphabet, MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout,
+    PhantomAtom, PhantomHide, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts,
+    ScriptedPart, StructureAtom, StructureKind, SubSupParts, math_props, run_with_props,
 };
 use classes::operator_class;
 

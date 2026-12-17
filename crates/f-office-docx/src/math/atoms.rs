@@ -444,7 +444,6 @@ pub(super) struct Letters {
     pub(super) style: LetterStyle,
 }
 
-
 impl MathItem {
     /// Whether this item draws non-space content (a structure, normal run, equation, or math run
     /// containing at least one non-`' '` character).

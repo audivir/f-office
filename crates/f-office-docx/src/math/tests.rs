@@ -2525,19 +2525,37 @@ fn in_alphabet(scr: &str, sty: Option<&str>, content: &str) -> String {
 fn maps_letters_to_their_alphabet() {
     // Script letters: italic falls back to plain and bold italic to bold, and the letters that
     // the block leaves free come from the letterlike symbols.
-    assert_eq!(in_alphabet("script", Some("p"), "ABe"), "\u{1D49C}\u{212C}\u{212F}");
+    assert_eq!(
+        in_alphabet("script", Some("p"), "ABe"),
+        "\u{1D49C}\u{212C}\u{212F}"
+    );
     assert_eq!(in_alphabet("script", Some("i"), "A"), "\u{1D49C}");
     assert_eq!(in_alphabet("script", None, "A"), "\u{1D49C}");
-    assert_eq!(in_alphabet("script", Some("bi"), "Ab"), "\u{1D4D0}\u{1D4EB}");
+    assert_eq!(
+        in_alphabet("script", Some("bi"), "Ab"),
+        "\u{1D4D0}\u{1D4EB}"
+    );
     assert_eq!(in_alphabet("fraktur", Some("b"), "A"), "\u{1D56C}");
     assert_eq!(in_alphabet("fraktur", Some("p"), "Ra"), "\u{211C}\u{1D51E}");
     // Double-struck and monospace letters and digits have one form for every style.
-    assert_eq!(in_alphabet("double-struck", Some("bi"), "R1"), "\u{211D}\u{1D7D9}");
-    assert_eq!(in_alphabet("monospace", Some("b"), "a1"), "\u{1D68A}\u{1D7F7}");
+    assert_eq!(
+        in_alphabet("double-struck", Some("bi"), "R1"),
+        "\u{211D}\u{1D7D9}"
+    );
+    assert_eq!(
+        in_alphabet("monospace", Some("b"), "a1"),
+        "\u{1D68A}\u{1D7F7}"
+    );
     // Sans-serif letters have all four styles; its Greek letters only bold and bold italic.
     assert_eq!(in_alphabet("sans-serif", Some("i"), "a"), "\u{1D622}");
-    assert_eq!(in_alphabet("sans-serif", Some("bi"), "a\u{03B1}"), "\u{1D656}\u{1D7AA}");
-    assert_eq!(in_alphabet("sans-serif", Some("b"), "1\u{0391}"), "\u{1D7ED}\u{1D756}");
+    assert_eq!(
+        in_alphabet("sans-serif", Some("bi"), "a\u{03B1}"),
+        "\u{1D656}\u{1D7AA}"
+    );
+    assert_eq!(
+        in_alphabet("sans-serif", Some("b"), "1\u{0391}"),
+        "\u{1D7ED}\u{1D756}"
+    );
     // Where the alphabet has no form of a character in the style or its fallbacks, the
     // character stays as it is.
     assert_eq!(in_alphabet("script", Some("i"), "\u{03B1}1"), "\u{03B1}1");
