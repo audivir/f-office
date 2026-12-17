@@ -6009,6 +6009,58 @@ fn a_line_beside_a_drawing_on_its_left_keeps_only_a_first_line_indent_past_the_w
 }
 
 #[test]
+fn a_first_line_moves_to_the_wrap_edge_plus_its_kept_start_where_that_passes_its_start_on_a_target_that_tests_it()
+ {
+    // quirk: WrapEdgeMove::KeptPastStart (src/quirks.rs)
+    use crate::quirks::WrapEdgeMove::{self, EdgePastStart, KeptPastStart};
+    // A box with square wrap from the margin (1,440 twips, dot 600), 480 twips wide, so the wrap
+    // edge lies at 1,920 twips, dot 800, at the top of two paragraphs with a line break each:
+    // the first with a first-line indent of 720 twips, whose first line starts at dot 900, right
+    // of the edge, and the second, on the next page, with a left indent of 1,440 twips and a
+    // hanging indent of 360 twips, whose first line starts at dot 1,050. Where the edge plus the
+    // kept start moves a line, the first line of the first starts at the edge plus its first-line
+    // indent, dot 1,100, in modes 14 and 15; the hanging first line, which keeps its whole start
+    // past the edge only below mode 15, at dot 1,250 in mode 14. Where only an edge right of the
+    // line's start moves it, both first lines keep their starts. The later lines start at the
+    // edge, dot 800, and at the left indent, dot 1,200, under both.
+    let shape = AnchoredShape {
+        across: ("margin", 0),
+        down: ("paragraph", 0),
+        size: (304_800, 457_200),
+        wrap: testing::SQUARE_WRAP,
+        outline: None,
+        text: None,
+    };
+    let drawing = shape.drawing();
+    let body = format!(
+        r#"<w:p><w:pPr><w:ind w:left="0" w:firstLine="720"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>W</w:t><w:br/><w:t>K</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/><w:ind w:left="1440" w:hanging="360"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>V</w:t><w:br/><w:t>Z</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#
+    );
+    let dots = |variant: WrapEdgeMove, mode: u32| {
+        let target = testing::target_at(600, |p| p.with_variant(variant));
+        let dot = target.0.dots(1).units();
+        let pass = testing::pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
+        ['W', 'K', 'V', 'Z'].map(|ch| {
+            let (page, x, _) = find(&pass.list, ch);
+            (page, x / dot)
+        })
+    };
+    assert_eq!(
+        dots(KeptPastStart, 14),
+        [(0, 1_100), (0, 800), (1, 1_250), (1, 1_200)]
+    );
+    assert_eq!(
+        dots(KeptPastStart, 15),
+        [(0, 1_100), (0, 800), (1, 1_050), (1, 1_200)]
+    );
+    for mode in [14, 15] {
+        assert_eq!(
+            dots(EdgePastStart, mode),
+            [(0, 900), (0, 800), (1, 1_050), (1, 1_200)]
+        );
+    }
+}
+
+#[test]
 fn a_line_beside_a_frame_on_its_left_keeps_its_whole_start_before_mode_15_and_first_line_indent_from_mode_15()
  {
     // A frame of 2,880 twips from the page's left edge, with text around it, and a paragraph

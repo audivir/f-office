@@ -87,6 +87,7 @@ use crate::quirks::{
     StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15, TableJoints, TextBoxClip,
     TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, UprightAcross,
     UprightForms, VmlAlignedBox, VmlBoxOutline, WidowForecast, WordPerfectJustification,
+    WrapEdgeMove,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -3128,6 +3129,19 @@ pub(in crate::layout) fn line_wrap_band(
         LineWrapBand::WholeLine => height,
         // quirk: LineWrapBand::SingleLine (src/quirks.rs)
         LineWrapBand::SingleLine => single.min(height),
+    }
+}
+
+/// Whether a wrap on a line's left moves the line's start to the wrap edge where the edge plus
+/// the part of the start that the line keeps past it lies right of its own start: under
+/// `WrapEdgeMove::KeptPastStart`, and for a frame or a floating table below compatibility mode
+/// 15 (`whole`, which keeps its whole start past the edge) on every target. Otherwise only an
+/// edge right of the line's own start moves it.
+pub(in crate::layout) const fn kept_start_moves(quirks: &Quirks, whole: bool) -> bool {
+    match quirks.wrap_edge_move {
+        WrapEdgeMove::EdgePastStart => whole,
+        // quirk: WrapEdgeMove::KeptPastStart (src/quirks.rs)
+        WrapEdgeMove::KeptPastStart => true,
     }
 }
 

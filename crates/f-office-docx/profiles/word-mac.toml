@@ -1770,6 +1770,11 @@ value = "AtBottom"
 [quirks.LineWrapBand]
 value = "WholeLine"
 
+# A drawing's wrap on a line's left moves the line's start only where its edge lies right of
+# the line's own start.
+[quirks.WrapEdgeMove]
+value = "EdgePastStart"
+
 # A wrap polygon lies where the drawing's exact corner and size put it, and a line meets its
 # outline over its band with the wrap distances.
 [quirks.PolygonPlace]

@@ -2939,7 +2939,8 @@ impl Layout<'_> {
             let whole = is_whole(a);
             let wrap_edge = (a > column_left).then(|| a - column_left);
             let edge = if a > left.max(column_left)
-                || (whole && wrap_edge.is_some_and(|edge| edge + kept > start))
+                || (decisions::kept_start_moves(quirks, whole)
+                    && wrap_edge.is_some_and(|edge| edge + kept > start))
             {
                 wrap_edge
             } else {

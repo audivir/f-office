@@ -2135,6 +2135,11 @@ value = "PastBottom"
 [quirks.LineWrapBand]
 value = "SingleLine"
 
+# A drawing's wrap on a line's left moves the line's start to the edge plus the part of its
+# start that it keeps past it wherever that lies right of its own start.
+[quirks.WrapEdgeMove]
+value = "KeptPastStart"
+
 # The footnote separator that Word draws itself has no space before or after and single lines,
 # whatever Normal and the document defaults give; it takes their indent and run size.
 [quirks.OwnSeparatorSpacing]

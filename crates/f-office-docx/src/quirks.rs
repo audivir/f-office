@@ -9269,6 +9269,30 @@ pub enum LineWrapBand {
 }
 quirk!(LineWrapBand: WholeLine, SingleLine);
 
+/// When a drawing's wrap on a line's left moves the line's start to its wrap edge, where the line
+/// then starts at the edge plus the part of its start that it keeps past it (`layout::floating`).
+/// Frames and floating tables below compatibility mode 15 test the edge plus the kept start
+/// under both variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WrapEdgeMove {
+    /// Where the wrap edge lies right of the line's own start. A first line with a first-line
+    /// indent whose start lies right of the edge keeps its own start. This is F-Office's earlier
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    EdgePastStart,
+    /// Where the wrap edge plus the kept start lies right of the line's own start: a first line
+    /// with a first-line indent moves wherever the edge lies right of the left indent, and a
+    /// hanging first line below compatibility mode 15, which keeps its whole start, wherever the
+    /// edge lies right of the column's edge.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    KeptPastStart,
+}
+quirk!(WrapEdgeMove: EdgePastStart, KeptPastStart);
+
 /// Where the corners of a tight or through wrap's polygon lie on the drawing, for the outline
 /// that a line meets (`PolygonWrap::Outline`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10986,6 +11010,8 @@ pub struct Quirks {
     pub(crate) step_end: StepEnd,
     /// See [`LineWrapBand`].
     pub(crate) line_wrap_band: LineWrapBand,
+    /// See [`WrapEdgeMove`].
+    pub(crate) wrap_edge_move: WrapEdgeMove,
     /// See [`PolygonPlace`].
     pub(crate) polygon_place: PolygonPlace,
     /// See [`MarkShrinkBefore15`].
@@ -11557,6 +11583,7 @@ pub const NAMES: &[&str] = &[
     PolygonWrap::NAME,
     StepEnd::NAME,
     LineWrapBand::NAME,
+    WrapEdgeMove::NAME,
     PolygonPlace::NAME,
     MarkShrinkBefore15::NAME,
     OwnSeparatorSpacing::NAME,
@@ -12037,6 +12064,7 @@ impl Quirks {
             polygon_wrap: one(variant)?,
             step_end: one(variant)?,
             line_wrap_band: one(variant)?,
+            wrap_edge_move: one(variant)?,
             polygon_place: one(variant)?,
             mark_shrink_before_15: one(variant)?,
             own_separator_spacing: one(variant)?,
@@ -12485,6 +12513,7 @@ impl Quirks {
             |quirks| chosen(quirks.polygon_wrap),
             |quirks| chosen(quirks.step_end),
             |quirks| chosen(quirks.line_wrap_band),
+            |quirks| chosen(quirks.wrap_edge_move),
             |quirks| chosen(quirks.polygon_place),
             |quirks| chosen(quirks.mark_shrink_before_15),
             |quirks| chosen(quirks.own_separator_spacing),
