@@ -188,37 +188,39 @@ fn paint_area_polygon(
 
 impl Layout<'_> {
     /// Paints all filled polygons, optional series outlines, and `<c:dropLines/>` of a 2-D area
-    /// chart (`ChartGroup::Areas`) inside `plot`.
+    /// group (`ChartGroup::Areas` with `series_start = 0`, or `ChartGroup::Combo` with
+    /// `series_start = bar_count`) inside `plot`.
     pub(super) fn areas(
         &self,
         chart: &Columns,
         (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
-        (stacking, mid_cat, outlines, drop_lines): (
+        (series_start, stacking, cross, outlines, drop_lines): (
+            usize,
             BarStacking,
-            bool,
+            CategoryCross,
             &[Option<ShapeLook>],
             Option<&ShapeLook>,
         ),
     ) -> Option<Vec<Item>> {
         let count = i64::try_from(chart.categories).ok()?;
         let reversed = chart.axis_forms.is_reversed();
-        let cross = CategoryCross::symmetric(mid_cat);
         let xs: Vec<Length> = (0..count)
             .map(|i| category_x(plot, count, i, cross, reversed))
             .collect::<Option<_>>()?;
+        let area_series = chart.series.get(series_start..).unwrap_or_default();
         let mut items = Vec::new();
         let theme = &self.shaper.theme().shapes;
         let stacked = stacked_line_values(chart)?;
         if matches!(stacking, BarStacking::Clustered) {
             self.paint_standard_areas(
-                chart,
+                area_series,
                 (axis, plot, crossing),
                 (&xs, outlines, theme),
                 &mut items,
             )?;
         } else {
             self.paint_stacked_areas(
-                chart,
+                area_series,
                 (&stacked, axis, plot, crossing),
                 (&xs, outlines, theme),
                 &mut items,
@@ -226,7 +228,7 @@ impl Layout<'_> {
         }
         if let Some(drop) = drop_lines {
             self.paint_area_drop_lines(
-                chart,
+                area_series,
                 (&stacked, axis, plot, crossing),
                 (&xs, drop),
                 &mut items,
@@ -244,13 +246,13 @@ impl Layout<'_> {
     /// Paints unstacked (`standard`) area polygons closed against `crossing`.
     fn paint_standard_areas(
         &self,
-        chart: &Columns,
+        area_series: &[crate::chart::Series],
         (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
         (xs, outlines, theme): (&[Length], &[Option<ShapeLook>], &ShapeTheme),
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let y_span = BarDirection::Up.values(plot);
-        for (series_idx, series) in chart.series.iter().enumerate() {
+        for (series_idx, series) in area_series.iter().enumerate() {
             let outline = outlines.get(series_idx).and_then(Option::as_ref);
             let mut run: Vec<Point> = Vec::new();
             for (cat, &x) in xs.iter().enumerate() {
@@ -283,7 +285,7 @@ impl Layout<'_> {
     /// Paints `stacked` or `percentStacked` area bands between cumulative polylines.
     fn paint_stacked_areas(
         &self,
-        chart: &Columns,
+        area_series: &[crate::chart::Series],
         (stacked, axis, plot, crossing): (
             &[Vec<Option<Decimal>>],
             &ValueAxis,
@@ -295,7 +297,7 @@ impl Layout<'_> {
     ) -> Option<()> {
         let y_span = BarDirection::Up.values(plot);
         let mut prev_ys: Vec<Option<Length>> = vec![Some(crossing); xs.len()];
-        for (series_idx, series) in chart.series.iter().enumerate() {
+        for (series_idx, series) in area_series.iter().enumerate() {
             let outline = outlines.get(series_idx).and_then(Option::as_ref);
             let row = stacked.get(series_idx)?;
             let mut top_ys: Vec<Option<Length>> = Vec::with_capacity(xs.len());
@@ -339,7 +341,7 @@ impl Layout<'_> {
     /// `crossing`.
     fn paint_area_drop_lines(
         &self,
-        chart: &Columns,
+        area_series: &[crate::chart::Series],
         (stacked, axis, plot, crossing): (
             &[Vec<Option<Decimal>>],
             &ValueAxis,
@@ -352,7 +354,7 @@ impl Layout<'_> {
         let y_span = BarDirection::Up.values(plot);
         for (cat, &x) in xs.iter().enumerate() {
             let mut bounds: Option<(Length, Length)> = None;
-            for (series_idx, series) in chart.series.iter().enumerate() {
+            for (series_idx, series) in area_series.iter().enumerate() {
                 let val = stacked
                     .get(series_idx)
                     .and_then(|row| row.get(cat).copied().flatten())
@@ -401,22 +403,24 @@ impl Layout<'_> {
         Some(Length::from_units(bot_y.units().midpoint(top_y.units())))
     }
 
-    /// Data labels for a 2-D area chart: centered horizontally at each category's `x` and
-    /// vertically at the midpoint `(y_bottom + y_top) / 2` of the series' band.
+    /// Data labels for a 2-D area group (`series_start = 0` for standalone `Areas`, `bar_count`
+    /// for `Combo`): centered horizontally at each category's `x` and vertically at the midpoint
+    /// `(y_bottom + y_top) / 2` of the series' band.
     pub(super) fn area_data_labels(
         &mut self,
         chart: &Columns,
         axis: &ValueAxis,
         (plot, frame): (Edges<Length>, Edges<Length>),
-        (stacking, mid_cat): (BarStacking, bool),
+        (series_start, stacking, cross): (usize, BarStacking, CategoryCross),
     ) -> Option<Vec<Item>> {
         let count = i64::try_from(chart.categories).ok()?;
         let y_span = BarDirection::Up.values(plot);
         let crossing = self.place(axis, y_span, axis.crossing)?;
         let stacked = stacked_line_values(chart)?;
         let is_stacked = !matches!(stacking, BarStacking::Clustered);
+        let area_series = chart.series.get(series_start..).unwrap_or_default();
         let mut items = Vec::new();
-        for (series_idx, series) in chart.series.iter().enumerate() {
+        for (series_idx, series) in area_series.iter().enumerate() {
             let SeriesLabels::Values(series_labels) = &series.labels else {
                 continue;
             };
@@ -439,7 +443,7 @@ impl Layout<'_> {
                     plot,
                     count,
                     i64::try_from(cat).ok()?,
-                    CategoryCross::symmetric(mid_cat),
+                    cross,
                     chart.axis_forms.is_reversed(),
                 )?;
                 let point = LabelPoint {

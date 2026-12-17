@@ -18,9 +18,9 @@ use crate::authors::{
 };
 use crate::body::{BufferOnly, NoteId, ParagraphIds, Section, Updates};
 use crate::chart::{
-    AutomaticTitle, BarColorMode, BarStacking, CategoryCrossing, ChartGroup, Columns, Crossing,
-    Decimal, LabelFormat, LabelPlace, LineLook, MissingFlags, PieExplosion, PlotRule,
-    PointLabelDefaults,
+    AutomaticTitle, BarColorMode, BarStacking, CategoryCrossing, ChartGroup, Columns, ComboSecond,
+    Crossing, Decimal, LabelFormat, LabelPlace, MissingFlags, PieExplosion, PlotRule,
+    PointLabelDefaults, ValueCrossing,
 };
 use crate::configuration::NumberSeparators;
 use crate::numbering::{Form, Format};
@@ -1318,13 +1318,13 @@ impl PlotRules {
         }
     }
 
-    /// The drawn chart group for a shared-axis column + line combination chart, or
+    /// The drawn chart group for a shared-axis column + line/area combination chart, or
     /// `ChartReason::NotOneGroup` when the target does not draw combination charts.
     pub(crate) fn combo_group(
         self,
         (gap, overlap, stacking): (i64, i64, BarStacking),
         bar_count: usize,
-        (looks, line_stacking): (Vec<LineLook>, BarStacking),
+        second: ComboSecond,
     ) -> Result<ChartGroup, ChartReason> {
         match self.combo_charts {
             ChartComboCharts::Unknown => Err(ChartReason::NotOneGroup),
@@ -1334,8 +1334,7 @@ impl PlotRules {
                 overlap,
                 stacking,
                 bar_count,
-                looks,
-                line_stacking,
+                second,
             }),
         }
     }
@@ -1350,17 +1349,18 @@ impl PlotRules {
         }
     }
 
-    /// Resolves where the category axis crosses the value axis from the written `(category, value)`
+    /// Resolves where the category and value axes cross from the written `(category, value)`
     /// axis crossings, or `None` when the target does not draw them (`ChartReason::SetCrossing`).
-    pub(crate) fn category_crossing(
+    pub(crate) fn axis_crossings(
         self,
         category: Crossing,
         value: Crossing,
-    ) -> Option<CategoryCrossing> {
+        allow_extended: bool,
+    ) -> Option<(CategoryCrossing, ValueCrossing)> {
         match self.axis_crossings {
             ChartAxisCrossings::Unknown => {
                 matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
-                    .then_some(CategoryCrossing::AutoZero)
+                    .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start))
             }
             // quirk: ChartAxisCrossings::Set (src/quirks.rs)
             ChartAxisCrossings::Set => {
@@ -1368,17 +1368,21 @@ impl PlotRules {
                     digits: 1,
                     exponent: 0,
                 };
-                let value_at_start = matches!(value, Crossing::AutoZero | Crossing::Min)
-                    || matches!(value, Crossing::At(Some(at)) if at <= one);
-                if !value_at_start {
-                    return None;
-                }
-                match category {
-                    Crossing::AutoZero => Some(CategoryCrossing::AutoZero),
-                    Crossing::Min => Some(CategoryCrossing::Min),
-                    Crossing::At(Some(at)) => Some(CategoryCrossing::At(at)),
-                    Crossing::Max | Crossing::At(None) => None,
-                }
+                let val_cross = match value {
+                    Crossing::AutoZero | Crossing::Min => ValueCrossing::Start,
+                    Crossing::At(Some(at)) if at <= one => ValueCrossing::Start,
+                    Crossing::At(Some(at)) if allow_extended => ValueCrossing::At(at),
+                    Crossing::Max if allow_extended => ValueCrossing::Max,
+                    Crossing::Max | Crossing::At(_) => return None,
+                };
+                let cat_cross = match category {
+                    Crossing::AutoZero => CategoryCrossing::AutoZero,
+                    Crossing::Min => CategoryCrossing::Min,
+                    Crossing::Max if allow_extended => CategoryCrossing::Max,
+                    Crossing::At(Some(at)) => CategoryCrossing::At(at),
+                    Crossing::Max | Crossing::At(None) => return None,
+                };
+                Some((cat_cross, val_cross))
             }
         }
     }

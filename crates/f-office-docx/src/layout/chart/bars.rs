@@ -352,16 +352,54 @@ fn share_decimal(acc: i128, total: i128) -> Option<Decimal> {
     )
 }
 
-/// Resolved axis, plot, legend-twin, crossing, left-label anchor, and wrapped category lines for
-/// a horizontal bar chart.
+/// Resolved axis, plot, legend-twin, crossing, category-label anchor, and wrapped category lines
+/// for a horizontal bar chart.
 struct HorizontalGeometry {
     axis: ValueAxis,
     plot: Edges<Length>,
     twin: Edges<Length>,
     crossing: Length,
     label_anchor: Length,
+    labels_at_right: bool,
     category_rows: Vec<WrappedLines>,
     category_cap: Option<Length>,
+}
+
+/// Whether a horizontal bar chart's value labels sit at the top edge (`plot.top`), bottom edge
+/// (`plot.bottom`), or beside an interior shifted value axis.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HorizontalValueSide {
+    Bottom,
+    Top,
+    Interior,
+}
+
+fn horizontal_value_side(chart: &Columns) -> HorizontalValueSide {
+    use crate::chart::{ValueCrossing, ValueLabels};
+    match chart.axis_forms.value_labels {
+        ValueLabels::Low => HorizontalValueSide::Bottom,
+        ValueLabels::High => HorizontalValueSide::Top,
+        ValueLabels::Shown | ValueLabels::Hidden | ValueLabels::Deleted => {
+            let reversed = chart.axis_forms.is_reversed();
+            match chart.value_crossing {
+                ValueCrossing::Start => {
+                    if reversed {
+                        HorizontalValueSide::Top
+                    } else {
+                        HorizontalValueSide::Bottom
+                    }
+                }
+                ValueCrossing::Max => {
+                    if reversed {
+                        HorizontalValueSide::Bottom
+                    } else {
+                        HorizontalValueSide::Top
+                    }
+                }
+                ValueCrossing::At(_) => HorizontalValueSide::Interior,
+            }
+        }
+    }
 }
 
 impl Layout<'_> {
@@ -389,6 +427,7 @@ impl Layout<'_> {
             twin,
             crossing,
             label_anchor,
+            labels_at_right,
             category_rows,
             category_cap,
         } = self.horizontal_geometry(chart, frame)?;
@@ -411,7 +450,7 @@ impl Layout<'_> {
         items.extend(data_labels.into_iter().flatten());
         let axes_and_legend = self.bar_texts(
             chart,
-            (&axis, plot, twin, label_anchor),
+            (&axis, plot, twin, label_anchor, labels_at_right),
             (&category_rows, category_cap),
             frame,
             &mut items,
@@ -452,18 +491,12 @@ impl Layout<'_> {
             None => x_units(frame.right - frame.left, zero),
         };
         let axis = ValueAxis::for_chart(chart, most)?;
-        if axis.crossing == axis.high
-            && !chart.axis_forms.low_labels
-            && !chart.axis_forms.category_hidden
-        {
-            return None;
-        }
         Some((manual_inner, axis))
     }
 
-    /// Resolves the value axis, `(plot, twin)`, category-axis crossing, left category-label
-    /// anchor, and wrapped left category lines for a horizontal bar chart (automatic or manual
-    /// `inner`), or `None` when unsupported or without room.
+    /// Resolves the value axis, `(plot, twin)`, category-axis crossing, category-label anchor,
+    /// and wrapped category lines for a horizontal bar chart (automatic or manual `inner`), or
+    /// `None` when unsupported or without room.
     fn horizontal_geometry(
         &mut self,
         chart: &Columns,
@@ -471,26 +504,41 @@ impl Layout<'_> {
     ) -> Option<HorizontalGeometry> {
         let props = chart_props(chart, chart.value_label_size);
         let (manual_inner, axis) = self.horizontal_axis(chart, &props, frame)?;
+        let labels_at_right = !chart.axis_forms.category_hidden
+            && !chart.axis_forms.low_labels
+            && (chart.axis_forms.high_labels || axis.crossing == axis.high);
         let labels_at_left = !chart.axis_forms.category_hidden
+            && !labels_at_right
             && (axis.crossing == axis.low || chart.axis_forms.low_labels);
         let (widest, category_rows, category_cap) =
             self.horizontal_categories(chart, manual_inner, labels_at_left, frame)?;
         let (plot, twin) = match manual_inner {
             Some(plot) => self.manual_horizontal_plot(chart, plot, frame)?,
-            None => self.horizontal_plot(chart, &axis, &props, (widest, labels_at_left), frame)?,
+            None => self.horizontal_plot(
+                chart,
+                &axis,
+                &props,
+                (widest, labels_at_left, labels_at_right),
+                frame,
+            )?,
         };
         let crossing = self.place(&axis, BarDirection::Right.values(plot), axis.crossing)?;
-        let label_anchor = self.horizontal_label_anchor(
-            chart,
-            (plot.left, crossing, widest, labels_at_left),
-            frame.left,
-        )?;
+        let label_anchor = if labels_at_right {
+            plot.right
+        } else {
+            self.horizontal_label_anchor(
+                chart,
+                (plot.left, crossing, widest, labels_at_left),
+                frame.left,
+            )?
+        };
         Some(HorizontalGeometry {
             axis,
             plot,
             twin,
             crossing,
             label_anchor,
+            labels_at_right,
             category_rows,
             category_cap,
         })
@@ -611,10 +659,12 @@ impl Layout<'_> {
         Some((plot, twin))
     }
 
-    /// Additional top room for a horizontal bar chart's value labels when `<c:catAx>` reverses
-    /// order (`maxMin`), moving the value-label band from the bottom edge to the top edge.
+    /// Additional top room for a horizontal bar chart's value labels when they stand at the top
+    /// edge (reversed categories, `valAx crosses="max"`, or `valAx tickLblPos="high"`).
     fn top_value_label_room(&mut self, chart: &Columns) -> Option<Length> {
-        if chart.axis_forms.value_labels.absent() || !chart.axis_forms.is_reversed() {
+        if chart.axis_forms.value_labels.absent()
+            || horizontal_value_side(chart) != HorizontalValueSide::Top
+        {
             return Some(Length::ZERO);
         }
         let lines = self.label_lines(chart)?;
@@ -629,7 +679,7 @@ impl Layout<'_> {
         chart: &Columns,
         axis: &ValueAxis,
         props: &crate::props::RunProps,
-        labels_at_left: bool,
+        (labels_at_left, labels_at_right): (bool, bool),
         mut plot: Edges<Length>,
     ) -> Option<Edges<Length>> {
         if chart.axis_forms.value_labels.absent() {
@@ -640,19 +690,22 @@ impl Layout<'_> {
             let (first, _) = self.written_text(props, (format, axis.label(0)?))?;
             plot.left += first.room().div_toward_zero(2);
         }
-        let (last, _) = self.written_text(props, (format, axis.label(axis.steps)?))?;
-        plot.right -= last.room().div_toward_zero(2);
+        if !labels_at_right {
+            let (last, _) = self.written_text(props, (format, axis.label(axis.steps)?))?;
+            plot.right -= last.room().div_toward_zero(2);
+        }
         Some(plot)
     }
 
     /// Computes `(plot, twin)` for horizontal bars, adjusting `plot.right` for the last value
-    /// label and `plot.left` for the first value label when category labels stand inside the plot.
+    /// label and `plot.left` for the first value label when category labels do not reserve that
+    /// edge.
     pub(super) fn horizontal_plot(
         &mut self,
         chart: &Columns,
         axis: &ValueAxis,
         props: &crate::props::RunProps,
-        (widest, labels_at_left): (Length, bool),
+        (widest, labels_at_left, labels_at_right): (Length, bool, bool),
         frame: Edges<Length>,
     ) -> Option<(Edges<Length>, Edges<Length>)> {
         let deleted = chart.axis_forms.value_labels.absent();
@@ -662,17 +715,26 @@ impl Layout<'_> {
         } else {
             Length::ZERO
         };
+        let right_room = if labels_at_right {
+            Some(widest + self.label_lines(chart)?.label_gap()?)
+        } else {
+            None
+        };
+        let labels_below = !deleted && horizontal_value_side(chart) == HorizontalValueSide::Bottom;
         let mut twin = self.label_plot(
             chart,
-            (labels_at_left.then_some(widest + multi_extra), None),
-            (
-                !deleted && !chart.axis_forms.is_reversed(),
-                super::BelowLines::Drawn,
-            ),
+            (labels_at_left.then_some(widest + multi_extra), right_room),
+            (labels_below, super::BelowLines::Drawn),
             frame,
         )?;
         twin.top += self.top_value_label_room(chart)?;
-        let plot = self.trim_horizontal_value_overhang(chart, axis, props, labels_at_left, twin)?;
+        let plot = self.trim_horizontal_value_overhang(
+            chart,
+            axis,
+            props,
+            (labels_at_left, labels_at_right),
+            twin,
+        )?;
         (plot.right > plot.left && plot.bottom > plot.top).then_some((plot, twin))
     }
 
@@ -711,7 +773,13 @@ impl Layout<'_> {
     fn bar_texts(
         &mut self,
         chart: &Columns,
-        (axis, plot, twin, crossing): (&ValueAxis, Edges<Length>, Edges<Length>, Length),
+        (axis, plot, twin, crossing, labels_at_right): (
+            &ValueAxis,
+            Edges<Length>,
+            Edges<Length>,
+            Length,
+            bool,
+        ),
         (category_rows, category_cap): (&[WrappedLines], Option<Length>),
         frame: Edges<Length>,
         items: &mut Vec<Item>,
@@ -727,8 +795,15 @@ impl Layout<'_> {
             chart.value_format.as_ref().and_then(|format| {
                 let props = chart_props(chart, chart.value_label_size);
                 let color = self.label_color(chart.value_label_fill.as_ref());
-                let above = chart.axis_forms.is_reversed();
-                let anchor = if above { plot.top } else { plot.bottom };
+                let side = horizontal_value_side(chart);
+                let (anchor, above) = match side {
+                    HorizontalValueSide::Top => (plot.top, true),
+                    HorizontalValueSide::Bottom => (plot.bottom, false),
+                    HorizontalValueSide::Interior => {
+                        let axis_y = super::value_axis_at(chart, plot, BarDirection::Right);
+                        (axis_y, chart.axis_forms.is_reversed())
+                    }
+                };
                 self.x_labels(
                     (axis, format, &props, color),
                     (plot, anchor, above),
@@ -739,9 +814,9 @@ impl Layout<'_> {
         let categories = if chart.axis_forms.category_hidden {
             Some(Vec::new())
         } else {
-            self.left_category_labels(
+            self.side_category_labels(
                 chart,
-                (plot, crossing),
+                (plot, crossing, labels_at_right),
                 (category_rows, category_cap),
                 lines,
             )
@@ -778,6 +853,21 @@ impl Layout<'_> {
         (category_rows, category_cap): (&[WrappedLines], Option<Length>),
         lines: LabelLines,
     ) -> Option<Vec<Item>> {
+        self.side_category_labels(
+            chart,
+            (plot, crossing, false),
+            (category_rows, category_cap),
+            lines,
+        )
+    }
+
+    fn side_category_labels(
+        &mut self,
+        chart: &Columns,
+        (plot, crossing, at_right): (Edges<Length>, Length, bool),
+        (category_rows, category_cap): (&[WrappedLines], Option<Length>),
+        lines: LabelLines,
+    ) -> Option<Vec<Item>> {
         if category_rows.is_empty() {
             return None;
         }
@@ -786,7 +876,11 @@ impl Layout<'_> {
         let span = plot.bottom - plot.top;
         let skip = horizontal_category_skip(chart, category_rows, span, lines.line)?;
         let max_lines = horizontal_category_max_lines(span, count, skip, lines.line)?;
-        let end = crossing - gap;
+        let edge = if at_right {
+            crossing + gap
+        } else {
+            crossing - gap
+        };
         let color = self.label_color(chart.category_label_fill.as_ref());
         let mut items = Vec::with_capacity(category_rows.len());
         for (idx, rows) in category_rows.iter().enumerate().step_by(skip) {
@@ -797,17 +891,19 @@ impl Layout<'_> {
                 chart,
                 (idx, rows, max_lines, category_cap),
                 (plot, span, count, down),
-                (end, lines.line, color),
+                (edge, at_right, lines.line, color),
                 &mut items,
             )?;
         }
-        self.paint_bar_outer_category_levels(
-            chart,
-            category_rows,
-            (plot, crossing),
-            (color, lines),
-            &mut items,
-        )?;
+        if !at_right {
+            self.paint_bar_outer_category_levels(
+                chart,
+                category_rows,
+                (plot, crossing),
+                (color, lines),
+                &mut items,
+            )?;
+        }
         Some(items)
     }
 
@@ -817,7 +913,7 @@ impl Layout<'_> {
         chart: &Columns,
         (idx, rows, max_lines, category_cap): (usize, &WrappedLines, usize, Option<Length>),
         (plot, span, count, down): (Edges<Length>, Length, i64, Length),
-        (end, line, color): (Length, Length, f_office_paint::Rgb),
+        (edge, at_right, line, color): (Length, bool, Length, f_office_paint::Rgb),
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let index = i64::try_from(idx).ok()?;
@@ -830,7 +926,12 @@ impl Layout<'_> {
             plot.bottom - rise + down
         };
         let drawn = self.truncate_left_category(chart, rows, max_lines, category_cap)?;
-        self.push_left_category_stack(chart, &drawn, (end, center_baseline, line, color), items)
+        self.push_side_category_stack(
+            chart,
+            &drawn,
+            (edge, at_right, center_baseline, line, color),
+            items,
+        )
     }
 
     /// Truncates `rows` to at most `max_lines` with a trailing ellipsis when wrapped left-edge
@@ -958,6 +1059,22 @@ impl Layout<'_> {
         (end, center_baseline, step, color): (Length, Length, Length, f_office_paint::Rgb),
         items: &mut Vec<Item>,
     ) -> Option<()> {
+        self.push_side_category_stack(chart, rows, (end, false, center_baseline, step, color), items)
+    }
+
+    fn push_side_category_stack(
+        &mut self,
+        chart: &Columns,
+        rows: &WrappedLines,
+        (edge, at_right, center_baseline, step, color): (
+            Length,
+            bool,
+            Length,
+            Length,
+            f_office_paint::Rgb,
+        ),
+        items: &mut Vec<Item>,
+    ) -> Option<()> {
         let row_count = i64::try_from(rows.lines.len()).ok()?;
         let first_baseline = center_baseline - step.checked_mul(row_count - 1)?.div_toward_zero(2);
         let widest_row = rows.widest;
@@ -965,10 +1082,12 @@ impl Layout<'_> {
             let baseline = first_baseline + step.checked_mul(row)?;
             items.extend(self.chart_label(chart, text, color, |width| {
                 let aligned = width.min(widest_row);
-                Some((
-                    end - widest_row + (widest_row - aligned).div_toward_zero(2),
-                    baseline,
-                ))
+                let x = if at_right {
+                    edge + (widest_row - aligned).div_toward_zero(2)
+                } else {
+                    edge - widest_row + (widest_row - aligned).div_toward_zero(2)
+                };
+                Some((x, baseline))
             })?);
         }
         Some(())
@@ -1087,6 +1206,21 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
             stacking: BarStacking::Clustered,
             ..
         } if !chart.axis_forms.is_reversed() => chart.series.iter().rev().collect(),
+        ChartGroup::Combo {
+            bar_count,
+            second:
+                crate::chart::ComboSecond::Areas {
+                    areas_first_in_legend: true,
+                    ..
+                },
+            ..
+        } => chart
+            .series
+            .get(bar_count..)
+            .unwrap_or_default()
+            .iter()
+            .chain(chart.series.get(..bar_count).unwrap_or_default())
+            .collect(),
         ChartGroup::Bars { .. }
         | ChartGroup::Columns { .. }
         | ChartGroup::Columns3D { .. }

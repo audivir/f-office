@@ -67,7 +67,10 @@ impl Keys {
         let has_trendlines = chart.series_trendlines.iter().any(|v| !v.is_empty());
         match &chart.group {
             ChartGroup::Lines { looks, .. }
-            | ChartGroup::Combo { looks, .. }
+            | ChartGroup::Combo {
+                second: crate::chart::ComboSecond::Lines { looks, .. },
+                ..
+            }
             | ChartGroup::Scatter { looks, .. } => {
                 if looks.iter().all(|look| look.width.is_none()) && !has_trendlines {
                     Self::Squares
@@ -79,6 +82,10 @@ impl Keys {
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. }
+            | ChartGroup::Combo {
+                second: crate::chart::ComboSecond::Areas { .. },
+                ..
+            }
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. } => {
                 if has_trendlines {
@@ -930,7 +937,9 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
         }
         ChartGroup::Scatter { looks, .. } => looks.get(index).map(KeyEntry::Line),
         ChartGroup::Combo {
-            bar_count, looks, ..
+            bar_count,
+            second: crate::chart::ComboSecond::Lines { looks, .. },
+            ..
         } => {
             if index < *bar_count {
                 Some(KeyEntry::WideBar)
@@ -938,9 +947,13 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
                 looks.get(index - *bar_count).map(KeyEntry::Line)
             }
         }
-        ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Areas { .. } => {
-            Some(KeyEntry::WideBar)
+        ChartGroup::Combo {
+            second: crate::chart::ComboSecond::Areas { .. },
+            ..
         }
+        | ChartGroup::Columns { .. }
+        | ChartGroup::Bars { .. }
+        | ChartGroup::Areas { .. } => Some(KeyEntry::WideBar),
         _ => None,
     }
 }

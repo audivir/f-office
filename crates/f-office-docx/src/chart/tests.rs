@@ -2889,8 +2889,16 @@ fn leaves_out_high_category_labels_and_draws_hidden_axes_under_plot_room() {
         SHOWN_CATEGORY_AXIS,
         r#"<c:catAx><c:delete val="0"/><c:tickLblPos val="high"/>"#,
     );
+    let cat_high = super::AxisForms {
+        high_labels: true,
+        ..super::AxisForms::default()
+    };
     assert_eq!(
-        axes_under(&high, DRAWN_AXES),
+        axes_under(&high, DRAWN_AXES).map(|axes| axes.0),
+        Ok(cat_high)
+    );
+    assert_eq!(
+        axes_under(&high, (PlotRoom, crate::quirks::ChartLowLabels::Unknown)),
         Err(ChartReason::AxisNotShown)
     );
     let no_categories =
@@ -4422,20 +4430,17 @@ fn reads_shared_axis_combo_charts_and_indexes_style_colors_by_idx() {
         )
     );
     assert!(read_combo_chart(&combo_chart_xml("col", "stacked", 0, 1), SharedAxes).is_ok());
-    for bad in [
-        combo_chart_xml("bar", "clustered", 0, 1),
-        combo_chart_xml("col", "percentStacked", 0, 1),
-    ] {
-        assert_eq!(
-            read_combo_chart(&bad, SharedAxes),
-            Err(ChartReason::NotOneGroup)
-        );
-    }
+    assert!(read_combo_chart(&combo_chart_xml("col", "percentStacked", 0, 1), SharedAxes).is_ok());
+    assert_eq!(
+        read_combo_chart(&combo_chart_xml("bar", "clustered", 0, 1), SharedAxes),
+        Err(ChartReason::NotOneGroup)
+    );
 }
 
 #[test]
 fn reads_explicit_axis_crossings_under_set_rule() {
-    use super::CategoryCrossing::{At, AutoZero, Min};
+    use super::CategoryCrossing::{At, AutoZero, Max, Min};
+    use super::ValueCrossing;
     use crate::quirks::ChartAxisCrossings::{Set, Unknown};
     use crate::reader::settings::PlotRules;
     let read = |cat: &str, val: &str, quirk| {
@@ -4444,32 +4449,47 @@ fn reads_explicit_axis_crossings_under_set_rule() {
             .replaced("<c:valAx>", &format!("<c:valAx>{val}"));
         let doc = parse(&xml);
         let rules = PlotRules::with_area(ChartPlotArea::FontLines).with_axis_crossings(quirk);
-        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        let cols = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
             .unwrap()
-            .columns
-            .category_crossing
+            .columns;
+        (cols.category_crossing, cols.value_crossing)
     };
     let cat0 = r#"<c:crossesAt val="0"/>"#;
     let cat2 = r#"<c:crossesAt val="2"/>"#;
     let val1 = r#"<c:crossesAt val="1"/>"#;
     let val2 = r#"<c:crossesAt val="2"/>"#;
-    assert_eq!(read(cat0, val1, Unknown), None);
+    assert_eq!(read(cat0, val1, Unknown), (None, ValueCrossing::Start));
     assert_eq!(
         read(cat0, val1, Set),
-        Some(At(Decimal::parse("0").unwrap()))
+        (Some(At(Decimal::parse("0").unwrap())), ValueCrossing::Start)
     );
-    assert_eq!(read(cat2, "", Set), Some(At(Decimal::parse("2").unwrap())));
+    assert_eq!(
+        read(cat2, "", Set),
+        (Some(At(Decimal::parse("2").unwrap())), ValueCrossing::Start)
+    );
     assert_eq!(
         read(
             r#"<c:crosses val="min"/>"#,
             r#"<c:crosses val="min"/>"#,
             Set
         ),
-        Some(Min)
+        (Some(Min), ValueCrossing::Start)
     );
-    assert_eq!(read("", r#"<c:crossesAt val="-2"/>"#, Set), Some(AutoZero));
-    assert_eq!(read("", val2, Set), None);
-    assert_eq!(read(r#"<c:crosses val="max"/>"#, "", Set), None);
+    assert_eq!(
+        read("", r#"<c:crossesAt val="-2"/>"#, Set),
+        (Some(AutoZero), ValueCrossing::Start)
+    );
+    assert_eq!(
+        read("", val2, Set),
+        (
+            Some(AutoZero),
+            ValueCrossing::At(Decimal::parse("2").unwrap())
+        )
+    );
+    assert_eq!(
+        read(r#"<c:crosses val="max"/>"#, r#"<c:crosses val="max"/>"#, Set),
+        (Some(Max), ValueCrossing::Max)
+    );
 }
 
 #[test]

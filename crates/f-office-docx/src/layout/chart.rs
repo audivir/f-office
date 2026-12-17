@@ -210,6 +210,7 @@ impl ValueAxis {
         match chart.category_crossing {
             Some(CategoryCrossing::AutoZero) | None => {}
             Some(CategoryCrossing::Min) => axis.crossing = axis.low,
+            Some(CategoryCrossing::Max) => axis.crossing = axis.high,
             Some(CategoryCrossing::At(value)) => axis.crossing = value.clamp(axis.low, axis.high),
         }
         Some(axis)
@@ -303,7 +304,14 @@ impl ValueAxis {
             Some(BarStacking::PercentStacked)
         );
         let vals = axis_line_values(chart, stacked)?;
-        Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked))
+        let mut axis = Self::over_with(vals.into_iter(), sec.scale, most, (clamp_unit, !stacked))?;
+        match sec.category_crossing {
+            CategoryCrossing::AutoZero => {}
+            CategoryCrossing::Min => axis.crossing = axis.low,
+            CategoryCrossing::Max => axis.crossing = axis.high,
+            CategoryCrossing::At(value) => axis.crossing = value.clamp(axis.low, axis.high),
+        }
+        Some(axis)
     }
 
     /// The axis of [`Self::with_most`] over `values`, with what the axis sets `set`.
@@ -452,6 +460,98 @@ pub(super) enum Across<'a> {
     Bands,
     /// The x axis of a scatter chart, and the x values of each series.
     Values(ValueAxis, &'a [Vec<Decimal>]),
+}
+
+/// Where a vertical 2-D chart's primary value labels stand relative to the plot area.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ValueLabelSide {
+    /// Outside left of `plot.left` (right-aligned).
+    LeftEdge,
+    /// Outside right of `plot.right` (left-aligned).
+    RightEdge,
+    /// Beside a shifted interior value axis line inside `plot`.
+    Interior,
+}
+
+/// Resolves which side of `plot` holds a vertical 2-D chart's primary value labels.
+pub(super) const fn vertical_value_label_side(chart: &Columns) -> ValueLabelSide {
+    use crate::chart::{ValueCrossing, ValueLabels};
+    match chart.axis_forms.value_labels {
+        ValueLabels::Low => ValueLabelSide::LeftEdge,
+        ValueLabels::High => ValueLabelSide::RightEdge,
+        ValueLabels::Shown | ValueLabels::Hidden | ValueLabels::Deleted => {
+            let reversed = primary_value_at_right(chart);
+            match chart.value_crossing {
+                ValueCrossing::Start => {
+                    if reversed {
+                        ValueLabelSide::RightEdge
+                    } else {
+                        ValueLabelSide::LeftEdge
+                    }
+                }
+                ValueCrossing::Max => {
+                    if reversed {
+                        ValueLabelSide::LeftEdge
+                    } else {
+                        ValueLabelSide::RightEdge
+                    }
+                }
+                ValueCrossing::At(_) => ValueLabelSide::Interior,
+            }
+        }
+    }
+}
+
+/// Whether a vertical 2-D chart's category labels stand above `plot.top` (`catAx crosses="max"`
+/// with `nextTo` labels, or `catAx tickLblPos="high"`).
+pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
+    chart.data_table.is_none()
+        && !chart.axis_forms.category_hidden
+        && !chart.axis_forms.low_labels
+        && !matches!(chart.group, ChartGroup::Scatter { .. })
+        && (chart.axis_forms.high_labels || axis.crossing == axis.high)
+}
+
+/// Exact position of the primary value axis line along the category run of `plot`.
+fn value_axis_at(chart: &Columns, plot: Edges<Length>, direction: BarDirection) -> Length {
+    use crate::chart::ValueCrossing;
+    let base_reversed = match direction {
+        BarDirection::Up => primary_value_at_right(chart),
+        BarDirection::Right => chart.axis_forms.is_reversed(),
+    };
+    match chart.value_crossing {
+        ValueCrossing::Start => direction.at_in(plot, Length::ZERO, base_reversed),
+        ValueCrossing::Max => direction.at_in(plot, Length::ZERO, !base_reversed),
+        ValueCrossing::At(at) => {
+            let count = i64::try_from(chart.categories).unwrap_or(1).max(1);
+            let steps = if chart.category_cross().both_mid() {
+                (count - 1).max(1)
+            } else {
+                count
+            };
+            let offset = category_crossing_offset(direction.run(plot), at, steps);
+            direction.at_in(plot, offset, base_reversed)
+        }
+    }
+}
+
+/// Distance along a category run `span` of `steps` intervals for `valAx crossesAt="at"` (1-based
+/// category index, clamped to `[1, steps + 1]`).
+fn category_crossing_offset(span: Length, at: Decimal, steps: i64) -> Length {
+    let (num, scale) = if at.exponent >= 0 {
+        let pow = 10_i128.checked_pow(at.exponent.unsigned_abs()).unwrap_or(1);
+        (i128::from(at.digits).saturating_mul(pow), 1_i128)
+    } else {
+        let pow = 10_i128.checked_pow(at.exponent.unsigned_abs()).unwrap_or(1);
+        (i128::from(at.digits), pow)
+    };
+    let k_minus_1 = (num - scale).clamp(0, i128::from(steps) * scale);
+    let denom = i128::from(steps) * scale;
+    if denom <= 0 {
+        return Length::ZERO;
+    }
+    let units = (i128::from(span.units()) * k_minus_1 + denom / 2) / denom;
+    Length::from_units(i64::try_from(units).unwrap_or(span.units()))
 }
 
 /// Whether a vertical 2-D chart's primary value axis stands on the right edge (`plot.right`)
@@ -2167,14 +2267,16 @@ impl Layout<'_> {
         };
         let legend_plot = self.legend_plot_for(chart, (&axis, secondary.as_ref()), plot, frame)?;
         let across = self.axis_across(chart, frame, &mut plot)?;
-        if plot.right <= plot.left
-            || plot.bottom <= plot.top
-            || Self::flips_top_labels(chart, &axis)
-        {
+        if plot.right <= plot.left || plot.bottom <= plot.top {
             return None;
         }
         let up = BarDirection::Up;
         let mut items = self.plot_area_fill(chart, plot);
+        if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary.as_ref())
+            && let Some(look) = &sec.gridlines
+        {
+            items.extend(self.axis_gridlines(look, false, (sec_axis, up), plot));
+        }
         items.extend(self.minor_gridlines(chart, (&axis, up), plot));
         items.extend(self.gridlines(chart, (&axis, up), plot));
         match &across {
@@ -2222,15 +2324,6 @@ impl Layout<'_> {
                 units: UnitParts::ALL,
             },
         ))
-    }
-
-    /// Whether `chart`'s `nextTo` category labels would flip above the plot top because the category
-    /// axis crosses at the value axis' highest value.
-    fn flips_top_labels(chart: &Columns, axis: &ValueAxis) -> bool {
-        chart.data_table.is_none()
-            && axis.crossing == axis.high
-            && !chart.axis_forms.low_labels
-            && !matches!(chart.group, ChartGroup::Scatter { .. })
     }
 
     /// Dispatches chart groups that have their own plot layout (`Pie`, `Doughnut`, `Bars`,
@@ -2369,17 +2462,18 @@ impl Layout<'_> {
                 outlines,
                 drop_lines,
             } => {
+                let cross = crate::chart::CategoryCross::symmetric(*mid_cat);
                 let areas = self.areas(
                     chart,
                     (axis, plot, crossing),
-                    (*stacking, *mid_cat, outlines, drop_lines.as_deref()),
+                    (0, *stacking, cross, outlines, drop_lines.as_deref()),
                 )?;
                 items.extend(areas);
                 items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
                 items.extend(axis_line);
                 let context = self.context;
                 let data_labels = decisions::chart_data_labels(&context.quirks, || {
-                    self.area_data_labels(chart, axis, (plot, frame), (*stacking, *mid_cat))
+                    self.area_data_labels(chart, axis, (plot, frame), (0, *stacking, cross))
                 });
                 Some((items, data_labels))
             }
@@ -2391,32 +2485,83 @@ impl Layout<'_> {
             ChartGroup::Combo {
                 gap,
                 overlap,
-                looks,
+                bar_count,
+                second,
                 ..
-            } => {
-                let up = (axis, BarDirection::Up);
-                let line_axis = secondary.unwrap_or(axis);
-                items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
-                items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
-                let context = self.context;
-                let data_labels = decisions::chart_data_labels(&context.quirks, || {
-                    let mut all = self.data_labels(chart, (*gap, *overlap), up, (plot, frame))?;
-                    all.extend(self.line_data_labels(
+            } => match second {
+                crate::chart::ComboSecond::Lines { looks, .. } => {
+                    let up = (axis, BarDirection::Up);
+                    let line_axis = secondary.unwrap_or(axis);
+                    items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
+                    items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
+                    let context = self.context;
+                    let data_labels = decisions::chart_data_labels(&context.quirks, || {
+                        let mut all =
+                            self.data_labels(chart, (*gap, *overlap), up, (plot, frame))?;
+                        all.extend(self.line_data_labels(
+                            chart,
+                            looks,
+                            (line_axis, None),
+                            (plot, frame),
+                        )?);
+                        Some(all)
+                    });
+                    let mut lines =
+                        self.line_error_bars(chart, (line_axis, None, across), plot);
+                    lines.extend(self.series_lines(
                         chart,
                         looks,
-                        (line_axis, None),
-                        (plot, frame),
+                        (line_axis, None, across),
+                        plot,
                     )?);
-                    Some(all)
-                });
-                let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
-                lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
-                self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
-                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
-                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
+                    self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
+                    if let (Some(sec), Some(sec_axis)) =
+                        (chart.secondary_axis.as_deref(), secondary)
+                    {
+                        items.extend(self.secondary_value_axis(sec, sec_axis, plot));
+                    }
+                    Some((items, data_labels))
                 }
-                Some((items, data_labels))
-            }
+                crate::chart::ComboSecond::Areas {
+                    stacking,
+                    outlines,
+                    drop_lines,
+                    ..
+                } => {
+                    let up = (axis, BarDirection::Up);
+                    let area_axis = secondary.unwrap_or(axis);
+                    let area_crossing =
+                        self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
+                    let cross = chart.category_cross();
+                    items.extend(self.areas(
+                        chart,
+                        (area_axis, plot, area_crossing),
+                        (*bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
+                    )?);
+                    items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
+                    items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
+                    if let (Some(sec), Some(sec_axis)) =
+                        (chart.secondary_axis.as_deref(), secondary)
+                    {
+                        items.extend(self.secondary_value_axis(sec, sec_axis, plot));
+                    }
+                    items.extend(self.value_axis(chart, up, plot));
+                    items.extend(axis_line);
+                    let context = self.context;
+                    let data_labels = decisions::chart_data_labels(&context.quirks, || {
+                        let mut all =
+                            self.data_labels(chart, (*gap, *overlap), up, (plot, frame))?;
+                        all.extend(self.area_data_labels(
+                            chart,
+                            area_axis,
+                            (plot, frame),
+                            (*bar_count, *stacking, cross),
+                        )?);
+                        Some(all)
+                    });
+                    Some((items, data_labels))
+                }
+            },
         }
     }
 
@@ -2629,7 +2774,9 @@ impl Layout<'_> {
         }
         if let RightLabels::Shown(right_room) = self.right_labels_room(chart, secondary)? {
             plot.right = plot.right + right_room + CHART_LINES_LABEL_START - CHART_PLOT_RIGHT;
-        } else if primary_value_at_right(chart) && !chart.axis_forms.value_labels.absent() {
+        } else if vertical_value_label_side(chart) == ValueLabelSide::RightEdge
+            && !chart.axis_forms.value_labels.absent()
+        {
             let widest = self.widest_label(chart, axis)?;
             let gap = self.value_lines(chart)?.label_gap()?;
             plot.right = plot.right + widest + gap + CHART_LINES_LABEL_START - CHART_PLOT_RIGHT;
@@ -2692,28 +2839,38 @@ impl Layout<'_> {
         } else {
             Some(self.widest_label(chart, axis)?)
         };
-        let (left_widest, right_room) = if primary_value_at_right(chart) {
-            let room = match widest {
-                Some(w) => Some(w + self.value_lines(chart)?.label_gap()?),
-                None => None,
-            };
-            (None, room)
-        } else {
-            let room = match self.right_labels_room(chart, secondary)? {
-                RightLabels::Absent => None,
-                RightLabels::Shown(room) => Some(room),
-            };
-            (widest, room)
+        let sec_room = match self.right_labels_room(chart, secondary)? {
+            RightLabels::Absent => None,
+            RightLabels::Shown(room) => Some(room),
         };
+        let (left_widest, right_room) = match vertical_value_label_side(chart) {
+            ValueLabelSide::RightEdge => {
+                let room = match widest {
+                    Some(w) => Some(w + self.value_lines(chart)?.label_gap()?),
+                    None => sec_room,
+                };
+                (None, room)
+            }
+            ValueLabelSide::Interior => (None, sec_room),
+            ValueLabelSide::LeftEdge => (widest, sec_room),
+        };
+        let labels_above = below != BelowLines::Absent && category_labels_above(chart, axis);
         let labels_below = below != BelowLines::Absent
             && !chart.axis_forms.category_hidden
+            && !labels_above
             && (axis.crossing == axis.low || chart.axis_forms.low_labels);
-        self.label_plot(
+        let mut plot = self.label_plot(
             chart,
             (left_widest, right_room),
             (labels_below, below),
             frame,
-        )
+        )?;
+        if labels_above && !matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner) {
+            let lines = self.label_lines(chart)?;
+            let sides = self.plot_side_lines(chart, lines)?;
+            plot.top += self.below_base(chart)? - (lines.legend_room()? + sides.untitled_edge());
+        }
+        Some(plot)
     }
 
     /// The plot area of [`Self::font_line_axes_and_plot`] whose labels at the left are `widest` wide at
@@ -3148,6 +3305,7 @@ impl Layout<'_> {
             !chart.axis_forms.value_labels.absent()
         } else {
             !chart.axis_forms.category_hidden
+                && !category_labels_above(chart, axis)
                 && (axis.crossing == axis.low || chart.axis_forms.low_labels)
         };
         if labels_below {
@@ -4094,11 +4252,13 @@ impl Layout<'_> {
         (axis, direction): (&ValueAxis, BarDirection),
         plot: Edges<Length>,
     ) -> Vec<Item> {
-        let reversed = match direction {
+        let base_reversed = match direction {
             BarDirection::Up => primary_value_at_right(chart),
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
-        let axis_at = direction.at_in(plot, Length::ZERO, reversed);
+        let reversed =
+            base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);
+        let axis_at = value_axis_at(chart, plot, direction);
         let mut items = self.run_line(
             &chart.value_axis,
             direction,

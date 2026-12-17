@@ -275,7 +275,7 @@ impl Layout<'_> {
             items.extend(painted.into_iter().flatten());
         } else if !chart.axis_forms.category_hidden {
             let anchor = front.bottom + CHART_COLUMN_3D_CATEGORY_DROP;
-            let categories = self.category_labels(chart, (front, anchor, frame), lines);
+            let categories = self.category_labels(chart, (front, anchor, frame, false), lines);
             all &= categories.is_some();
             items.extend(categories.into_iter().flatten());
         }
@@ -464,7 +464,7 @@ impl Layout<'_> {
             chart,
             (&layout.form, index, drawn),
             color,
-            (cx - shift, anchor, lines),
+            (cx - shift, anchor, lines, false),
         )?);
         Some(())
     }
@@ -802,7 +802,7 @@ impl Layout<'_> {
     ) -> Option<(Edges<Length>, Edges<Length>)> {
         match manual_inner {
             Some(plot) => self.manual_horizontal_plot(chart, plot, frame),
-            None => self.horizontal_plot(chart, axis, props, (widest, labels_at_left), frame),
+            None => self.horizontal_plot(chart, axis, props, (widest, labels_at_left, false), frame),
         }
     }
 

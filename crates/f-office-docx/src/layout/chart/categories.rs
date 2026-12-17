@@ -717,15 +717,15 @@ impl Layout<'_> {
         }
     }
 
-    /// The category labels below `anchor` (either `plot.bottom` or an interior category axis
-    /// crossing) in `frame` in their form ([`Self::below_form`]): upright, each line centered by
-    /// its width at the label size on its category's middle, the first line's baseline
-    /// [`LabelLines::category_baseline`] below `anchor` and each next line's one win line lower;
+    /// The category labels below (or above when `above` is true) `anchor` in `frame` in their
+    /// form ([`Self::below_form`]): upright, each line centered by its width at the label size on
+    /// its category's middle, the first line's baseline [`LabelLines::category_baseline`] below
+    /// `anchor` (or above `anchor` when `above` is true) and each next line's one win line lower;
     /// or turned ([`Self::turned_category`]).
     pub(super) fn category_labels(
         &mut self,
         chart: &Columns,
-        (plot, anchor, frame): (Edges<Length>, Length, Edges<Length>),
+        (plot, anchor, frame, above): (Edges<Length>, Length, Edges<Length>, bool),
         lines: LabelLines,
     ) -> Option<Vec<Item>> {
         let names = chart.category_names.as_ref()?;
@@ -757,7 +757,7 @@ impl Layout<'_> {
                 .get(idx)
                 .copied()
                 .unwrap_or(Length::ZERO);
-            let place = (middle - shift, anchor, lines);
+            let place = (middle - shift, anchor, lines, above);
             let name = layout
                 .turned_cuts
                 .get(idx)
@@ -765,12 +765,14 @@ impl Layout<'_> {
                 .unwrap_or(name);
             items.extend(self.category_items(chart, (&layout.form, index, name), color, place)?);
         }
-        self.paint_outer_category_levels(
-            chart,
-            (plot, anchor, layout.room(lines)?),
-            (color, lines),
-            &mut items,
-        )?;
+        if !above {
+            self.paint_outer_category_levels(
+                chart,
+                (plot, anchor, layout.room(lines)?),
+                (color, lines),
+                &mut items,
+            )?;
+        }
         Some(items)
     }
 
@@ -938,30 +940,37 @@ impl Layout<'_> {
     }
 
     /// The items of the label `name` of the category `index` in the form `form`, in `color`,
-    /// below the category's `middle` and the plot area's `bottom`.
+    /// below (or above when `above` is true) the category's `middle` and `anchor`.
     pub(super) fn category_items(
         &mut self,
         chart: &Columns,
         (form, index, name): (&CategoryForm, i64, &str),
         color: Rgb,
-        (middle, bottom, lines): (Length, Length, LabelLines),
+        (middle, anchor, lines, above): (Length, Length, LabelLines, bool),
     ) -> Option<Vec<Item>> {
         match form {
             CategoryForm::Upright(rows) => {
                 let rows = rows.get(usize::try_from(index).ok()?)?;
-                let baseline = bottom + lines.category_baseline()?;
+                let baseline = if above {
+                    let last = anchor - lines.category_baseline()?
+                        + lines.value_baseline()?.checked_mul(2)?;
+                    let extra = i64::try_from(rows.len().saturating_sub(1)).ok()?;
+                    last - lines.line.checked_mul(extra)?
+                } else {
+                    anchor + lines.category_baseline()?
+                };
                 self.upright_category(chart, rows, color, (middle, baseline, lines))
             }
             CategoryForm::Diagonal(widths) => {
                 let width = *widths.get(usize::try_from(index).ok()?)?;
-                self.turned_category(chart, (name, width), color, (middle, bottom, lines))
+                self.turned_category(chart, (name, width), color, (middle, anchor, lines))
             }
             CategoryForm::Vertical(_) => {
-                self.vertical_category(chart, name, color, (middle, bottom, lines))
+                self.vertical_category(chart, name, color, (middle, anchor, lines))
             }
             CategoryForm::VerticalWrapped(_, rows) => {
                 let rows = rows.get(usize::try_from(index).ok()?)?;
-                self.vertical_category_stack(chart, rows, color, (middle, bottom, lines))
+                self.vertical_category_stack(chart, rows, color, (middle, anchor, lines))
             }
         }
     }

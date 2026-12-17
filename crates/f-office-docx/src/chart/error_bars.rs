@@ -194,7 +194,11 @@ pub(super) fn resolve_series_error_bars(
         }
         | ChartGroup::Combo {
             stacking: BarStacking::Clustered,
-            line_stacking: BarStacking::Clustered,
+            second:
+                super::ComboSecond::Lines {
+                    stacking: BarStacking::Clustered,
+                    ..
+                },
             ..
         } => ErrorDir::Y,
         ChartGroup::Bars {

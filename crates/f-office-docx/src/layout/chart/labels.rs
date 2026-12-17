@@ -65,7 +65,10 @@ impl Layout<'_> {
         if chart.axis_forms.category_hidden || chart.data_table.is_some() {
             return (items, all);
         }
-        let anchor = if axis.crossing == axis.low || chart.axis_forms.low_labels {
+        let above = super::category_labels_above(chart, axis);
+        let anchor = if above {
+            plot.top
+        } else if axis.crossing == axis.low || chart.axis_forms.low_labels {
             plot.bottom
         } else {
             crossing
@@ -76,7 +79,7 @@ impl Layout<'_> {
             let color = self.label_color(chart.category_label_fill.as_ref());
             let x_labels = self.x_labels(
                 (&x_axis, &general, &props, color),
-                (plot, anchor, false),
+                (plot, anchor, above),
                 lines,
             );
             all &= x_labels.is_some();
@@ -84,7 +87,7 @@ impl Layout<'_> {
         } else {
             // A chart without cached category names shows numbers, which these rules do not
             // draw.
-            let categories = self.category_labels(chart, (plot, anchor, frame), lines);
+            let categories = self.category_labels(chart, (plot, anchor, frame, above), lines);
             all &= categories.is_some();
             items.extend(categories.into_iter().flatten());
         }
@@ -162,11 +165,17 @@ impl Layout<'_> {
         ) else {
             return (Vec::new(), false);
         };
-        let at_right = super::primary_value_at_right(chart);
-        let edge = if at_right {
-            plot.right + gap
-        } else {
-            plot.left - gap
+        let (edge, left_aligned) = match super::vertical_value_label_side(chart) {
+            super::ValueLabelSide::LeftEdge => (plot.left - gap, false),
+            super::ValueLabelSide::RightEdge => (plot.right + gap, true),
+            super::ValueLabelSide::Interior => {
+                let axis_x = super::value_axis_at(chart, plot, super::BarDirection::Up);
+                if super::primary_value_at_right(chart) {
+                    (axis_x + gap, true)
+                } else {
+                    (axis_x - gap, false)
+                }
+            }
         };
         let color = self.label_color(chart.value_label_fill.as_ref());
         let props = chart_props(chart, chart.value_label_size);
@@ -178,7 +187,7 @@ impl Layout<'_> {
             if let Some(at) = axis.along((plot.bottom, plot.top), value)
                 && let Some(label_items) =
                     self.value_label(&props, (format, value), color, |room| {
-                        let x = if at_right { edge } else { edge - room };
+                        let x = if left_aligned { edge } else { edge - room };
                         Some((x, at + down))
                     })
             {

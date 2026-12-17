@@ -936,6 +936,7 @@ fn radial_part(
             plot_place,
             scale: SetScale::default(),
             category_crossing: Some(super::CategoryCrossing::AutoZero),
+            value_crossing: super::ValueCrossing::Start,
             axis_titles: AxisTitles::NONE,
             value_format: None,
             category_names: category_names(first_categories, None, categories, rules),

@@ -4937,14 +4937,16 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
         overlap: 100,
         stacking: BarStacking::Stacked,
         bar_count: 2,
-        looks: vec![LineLook {
-            width: Some(StyleWidth::Automatic),
-            dash: None,
-            form: LineForm::Straight,
-            marker: None,
-            compound: CompoundLine::Single,
-        }],
-        line_stacking: BarStacking::Clustered,
+        second: crate::chart::ComboSecond::Lines {
+            looks: vec![LineLook {
+                width: Some(StyleWidth::Automatic),
+                dash: None,
+                form: LineForm::Straight,
+                marker: None,
+                compound: CompoundLine::Single,
+            }],
+            stacking: BarStacking::Clustered,
+        },
     });
     // Stacked bar sums are 4+3=7 and 2+1=3; line reaches 8, driving the axis past 7 to 9.
     combo.series[0].values = vec![Some(decimal("4")), Some(decimal("2"))];
@@ -5931,18 +5933,22 @@ fn draws_wrapped_category_labels_below_manual_inner_plot_areas() {
             let lines = layout.label_lines(&wrapped).unwrap();
             let wrap_form = layout.below_form(&wrapped, span, frame);
             let outer_form = layout.below_form(&outer_wrapped, span, frame);
-            let wrap_items = layout.category_labels(&wrapped, (plot, plot.bottom, frame), lines);
+            let wrap_items =
+                layout.category_labels(&wrapped, (plot, plot.bottom, frame, false), lines);
             let legend_plot = Edges {
                 bottom: points(200),
                 ..plot
             };
             let legend_items = layout.category_labels(
                 &wrapped_with_legend,
-                (legend_plot, legend_plot.bottom, frame),
+                (legend_plot, legend_plot.bottom, frame, false),
                 lines,
             );
-            let low_items =
-                layout.category_labels(&wrapped_low, (low_plot, low_plot.bottom, frame), lines);
+            let low_items = layout.category_labels(
+                &wrapped_low,
+                (low_plot, low_plot.bottom, frame, false),
+                lines,
+            );
             results = Some((wrap_form, outer_form, wrap_items, legend_items, low_items));
         },
     );
@@ -6151,12 +6157,15 @@ fn draws_turned_category_labels_below_manual_inner_plot_areas() {
             let turn_form = layout.below_form(&turned, span, frame);
             let outer_form = layout.below_form(&outer_turned, span, frame);
             let turn_drawn = layout
-                .category_labels(&turned, (plot, plot.bottom, frame), lines)
+                .category_labels(&turned, (plot, plot.bottom, frame, false), lines)
                 .is_some();
-            let low_items =
-                layout.category_labels(&turned_low, (low_plot, low_plot.bottom, frame), lines);
+            let low_items = layout.category_labels(
+                &turned_low,
+                (low_plot, low_plot.bottom, frame, false),
+                lines,
+            );
             let tiny_drawn = layout
-                .category_labels(&turned_tiny, (tiny_plot, tiny_plot.bottom, frame), lines)
+                .category_labels(&turned_tiny, (tiny_plot, tiny_plot.bottom, frame, false), lines)
                 .is_some();
             results = Some((turn_form, outer_form, turn_drawn, low_items, tiny_drawn));
         },
@@ -6534,8 +6543,10 @@ fn divides_each_series_by_the_display_units_of_its_own_axis() {
             overlap: 0,
             stacking: BarStacking::Clustered,
             bar_count: 1,
-            looks: vec![plain_look()],
-            line_stacking: BarStacking::Clustered,
+            second: crate::chart::ComboSecond::Lines {
+                looks: vec![plain_look()],
+                stacking: BarStacking::Clustered,
+            },
         },
         None,
     );
@@ -6554,6 +6565,8 @@ fn divides_each_series_by_the_display_units_of_its_own_axis() {
         display_units: Some(units_of("1E3")),
         title: None,
         unit_label: None,
+        gridlines: None,
+        category_crossing: crate::chart::CategoryCrossing::AutoZero,
     }));
     let divided = chart.in_display_units().unwrap();
     let values = |chart: &Columns, index: usize| chart.series[index].values.clone();
@@ -7878,8 +7891,10 @@ fn combo_with_secondary_title(
             overlap: 0,
             stacking: BarStacking::Clustered,
             bar_count: 1,
-            looks: vec![plain_look()],
-            line_stacking: BarStacking::Clustered,
+            second: crate::chart::ComboSecond::Lines {
+                looks: vec![plain_look()],
+                stacking: BarStacking::Clustered,
+            },
         },
         None,
     );
@@ -7898,6 +7913,8 @@ fn combo_with_secondary_title(
         display_units: None,
         title,
         unit_label: None,
+        gridlines: None,
+        category_crossing: crate::chart::CategoryCrossing::AutoZero,
     }));
     chart
 }
@@ -8664,13 +8681,13 @@ fn wraps_and_truncates_vertical_category_labels_on_manual_and_auto_plots() {
         |layout| {
             let lines = layout.label_lines(&manual).unwrap();
             let manual_items = layout
-                .category_labels(&manual, (manual_plot, manual_plot.bottom, frame), lines)
+                .category_labels(&manual, (manual_plot, manual_plot.bottom, frame, false), lines)
                 .unwrap();
             let auto_form = layout
                 .below_form(&auto, manual_plot.right - manual_plot.left, frame)
                 .unwrap();
             let dense_items = layout
-                .category_labels(&dense, (manual_plot, manual_plot.bottom, frame), lines)
+                .category_labels(&dense, (manual_plot, manual_plot.bottom, frame, false), lines)
                 .unwrap();
             out = Some((lines, manual_items, auto_form, dense_items));
         },
@@ -10713,6 +10730,8 @@ fn draws_dual_axis_line_charts_with_independent_scales() {
         display_units: None,
         unit_label: None,
         labels_hidden: false,
+        gridlines: None,
+        category_crossing: crate::chart::CategoryCrossing::AutoZero,
     }));
     let mut out = None;
     with_layout_on(

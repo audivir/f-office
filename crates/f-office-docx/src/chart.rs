@@ -256,6 +256,8 @@ pub struct Columns {
     /// Where the category axis crosses the value axis (`None` when the target does not draw the
     /// chart's axis crossings, giving `ChartReason::SetCrossing` on `FontLines`).
     pub category_crossing: Option<CategoryCrossing>,
+    /// Where the value axis crosses the category axis (`Start`, `Max`, or explicit `At(k)`).
+    pub value_crossing: ValueCrossing,
     /// The titles of the axes (`c:title` of `c:catAx` or `c:valAx`).
     pub axis_titles: AxisTitles,
     /// The label format of the value axis' labels: the axis' own, else that of the series'
@@ -535,6 +537,10 @@ pub struct SecondaryValueAxis {
     /// The display unit label of the secondary right value axis (`c:dispUnitsLbl`), when parsed
     /// in a supported form.
     pub unit_label: Option<Box<AxisTitle>>,
+    /// Major gridlines of the secondary right value axis (`c:majorGridlines/c:spPr`), or `None`.
+    pub gridlines: Option<ShapeLook>,
+    /// Where the secondary category axis crosses the secondary value axis.
+    pub category_crossing: CategoryCrossing,
 }
 
 /// The title of a secondary right value axis (`c:valAx` at `axPos="r"`), with its reading
@@ -643,6 +649,9 @@ pub struct AxisForms {
     /// (`PlotRules::draws_low_labels`): below/left of the plot area wherever the category axis
     /// crosses.
     pub low_labels: bool,
+    /// Whether the category labels stand at the value axis' highest value
+    /// (`c:tickLblPos val="high"` of `c:catAx`), above/right of the plot area.
+    pub high_labels: bool,
     /// Explicit category label interval (`c:tickLblSkip` on `c:catAx`, `>= 1`), or `None` for
     /// automatic spacing.
     pub category_label_skip: Option<u32>,
@@ -659,9 +668,13 @@ pub struct AxisForms {
 /// room of the labels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ValueLabels {
-    /// The labels stand next to the axis.
+    /// The labels stand next to the axis (`c:tickLblPos val="nextTo"`).
     #[default]
     Shown,
+    /// The labels stand at the low end of the category axis (`c:tickLblPos val="low"`).
+    Low,
+    /// The labels stand at the high end of the category axis (`c:tickLblPos val="high"`).
+    High,
     /// The labels are none (`c:tickLblPos val="none"` on `c:valAx`), and the axis keeps its
     /// line and tick marks.
     Hidden,
@@ -674,7 +687,7 @@ impl ValueLabels {
     /// Whether the value axis draws no labels, hidden or deleted.
     #[must_use]
     pub const fn absent(self) -> bool {
-        !matches!(self, Self::Shown)
+        matches!(self, Self::Hidden | Self::Deleted)
     }
 }
 
@@ -693,7 +706,23 @@ pub enum CategoryCrossing {
     AutoZero,
     /// At the value axis' lowest value (`c:crosses val="min"`).
     Min,
+    /// At the value axis' highest value (`c:crosses val="max"`).
+    Max,
     /// At an explicit value (`c:crossesAt`), clamped to `[low, high]`.
+    At(Decimal),
+}
+
+/// Where the value axis crosses the category axis (`c:valAx/c:crosses` or `c:crossesAt`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ValueCrossing {
+    /// At category 1 (the plot area's start edge: `autoZero`, `min`, or `crossesAt <= 1`).
+    #[default]
+    Start,
+    /// At the far edge of the category axis (`c:crosses val="max"`), moving the value axis line to
+    /// the far edge and flipping `nextTo` value labels to the outside far edge.
+    Max,
+    /// At an explicit category index `k > 1` (`c:crossesAt="k"`), clamped to the plot span,
+    /// keeping `nextTo` value labels on the start side of the shifted axis line.
     At(Decimal),
 }
 
@@ -839,6 +868,31 @@ pub enum LineJoin {
     Bevel,
 }
 
+/// The second chart group paired with vertical columns in [`ChartGroup::Combo`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ComboSecond {
+    /// Trailing `<c:lineChart>` series (`Columns::series[bar_count..]`).
+    Lines {
+        /// The line look of each trailing line series.
+        looks: Vec<LineLook>,
+        /// How the line group stacks its trailing line series.
+        stacking: BarStacking,
+    },
+    /// Trailing `<c:areaChart>` series (`Columns::series[bar_count..]`), always painted behind the
+    /// column group.
+    Areas {
+        /// How the area group stacks its trailing area series.
+        stacking: BarStacking,
+        /// Optional explicit outline stroke (`c:spPr/a:ln`) for each area series.
+        outlines: Vec<Option<ShapeLook>>,
+        /// Drop lines, when present (`c:dropLines`).
+        drop_lines: Option<Box<ShapeLook>>,
+        /// Whether the area series precede the column series in the legend (true when `areaChart`
+        /// precedes `barChart` on shared axes or sits on a secondary axis).
+        areas_first_in_legend: bool,
+    },
+}
+
 /// What a drawn chart draws of its series in the plot area.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChartGroup {
@@ -964,24 +1018,20 @@ pub enum ChartGroup {
         /// `0` when the part omits `c:holeSize`.
         hole_size: u32,
     },
-    /// A shared-axis combination chart (`c:barChart` vertical columns + `c:lineChart` standard
-    /// lines sharing one category axis and one value axis), on a target that draws it
-    /// (`PlotRules::combo_group`): the first `bar_count` entries of `Columns::series` are columns
-    /// and the remaining entries are lines with `looks`.
+    /// A combination chart (`c:barChart` vertical columns + `c:lineChart` or `c:areaChart`), on a
+    /// target that draws it (`PlotRules::combo_group`): the first `bar_count` entries of
+    /// `Columns::series` are columns and the remaining entries belong to `second`.
     Combo {
         /// The column group's gap width (`c:gapWidth`), in percent of one bar's width.
         gap: i64,
         /// The column group's overlap (`c:overlap`), in percent of one bar's width.
         overlap: i64,
-        /// How the column group stacks its series (`Clustered` or `Stacked`).
+        /// How the column group stacks its series (`Clustered`, `Stacked`, or `PercentStacked`).
         stacking: BarStacking,
         /// How many leading entries of `Columns::series` belong to the column group.
         bar_count: usize,
-        /// The line look of each trailing line series (`Columns::series[bar_count..]`).
-        looks: Vec<LineLook>,
-        /// How the line group stacks its trailing line series (`Clustered` for standard or
-        /// `Stacked`).
-        line_stacking: BarStacking,
+        /// The paired line or area group (`Columns::series[bar_count..]`).
+        second: ComboSecond,
     },
 }
 
@@ -1022,9 +1072,12 @@ impl ChartGroup {
     /// How a line, area, or combination group stacks its line/area series (`Clustered` for
     /// standard unstacked, `Stacked`, or `PercentStacked`), or `None` for another chart group.
     pub(crate) const fn line_stacking(&self) -> Option<BarStacking> {
-        match *self {
-            Self::Lines { stacking, .. } | Self::Areas { stacking, .. } => Some(stacking),
-            Self::Combo { line_stacking, .. } => Some(line_stacking),
+        match self {
+            Self::Lines { stacking, .. } | Self::Areas { stacking, .. } => Some(*stacking),
+            Self::Combo {
+                second: ComboSecond::Lines { stacking, .. } | ComboSecond::Areas { stacking, .. },
+                ..
+            } => Some(*stacking),
             Self::Columns { .. }
             | Self::Bars { .. }
             | Self::Columns3D { .. }
@@ -1060,14 +1113,17 @@ impl ChartGroup {
         }
     }
 
-    /// Stacking of the secondary line group in a `Combo` or dual `Lines` chart.
+    /// Stacking of the secondary line/area group in a `Combo` or dual `Lines` chart.
     pub(crate) const fn secondary_line_stacking(&self) -> Option<BarStacking> {
-        match *self {
-            Self::Combo { line_stacking, .. } => Some(line_stacking),
+        match self {
+            Self::Combo {
+                second: ComboSecond::Lines { stacking, .. } | ComboSecond::Areas { stacking, .. },
+                ..
+            } => Some(*stacking),
             Self::Lines {
                 secondary: Some((_, stacking)),
                 ..
-            } => Some(stacking),
+            } => Some(*stacking),
             _ => None,
         }
     }
@@ -4736,6 +4792,8 @@ struct Areas {
     series: Vec<ChartSeries>,
     /// Per-series explicit `<c:spPr><a:ln>` outline look, in series order.
     outlines: Vec<ElementLook>,
+    /// Axis identifiers referenced by `<c:axId val="..."/>` children.
+    ax_ids: Vec<String>,
 }
 
 /// A scatter chart (`c:scatterChart`, ECMA-376 Part 1, 21.2.2.161).
@@ -7205,7 +7263,7 @@ impl Part {
             &mut warnings,
         )?;
         omit_uncached_series(&mut resolved.group, &mut resolved.series, rules)?;
-        let (category_axis, value_axis, secondary_val_axis, axis_text) = drawn_axes(
+        let (category_axis, value_axis, secondary_axes, axis_text) = drawn_axes(
             chart.axes,
             (&mut resolved.group, &resolved.line_ax_ids, &resolved.series),
             (&chart.text, rules),
@@ -7214,18 +7272,21 @@ impl Part {
         group_limits(resolved.x_format.as_ref(), &category_axis)?;
         let secondary_axis = build_secondary_axis(
             doc,
-            secondary_val_axis,
+            secondary_axes,
             (&resolved.group, &resolved.series),
             (&chart.text, rules, axis_lines, style),
             &mut warnings,
         )?;
         let title = drawn_title(chart.title, rules, &chart.text, &mut warnings)?;
         let plot_place = plot_place(chart.plot_layout.as_ref());
-        let category_crossing = category_crossing(
+        let (category_crossing, value_crossing) = match axis_crossings(
             &resolved.group,
             (category_axis.crosses, value_axis.crosses),
             rules,
-        );
+        ) {
+            Some((cat, val)) => (Some(cat), val),
+            None => (None, ValueCrossing::Start),
+        };
         let value_format = value_format(&resolved.group, &value_axis, &resolved.series, rules);
         let group = resolved.group;
         let date_ctx = (
@@ -7269,7 +7330,13 @@ impl Part {
         Ok(Self::assemble(
             (lines, category_label_fill, value_label_fill),
             (group, resolved, legend, axis_text),
-            (title, plot_place, scale, category_crossing, value_format),
+            (
+                title,
+                plot_place,
+                scale,
+                (category_crossing, value_crossing),
+                value_format,
+            ),
             (
                 secondary_axis,
                 display_units,
@@ -7288,11 +7355,11 @@ impl Part {
             Option<DrawColor>,
         ),
         (group, resolved, legend, axis_text): (ChartGroup, ResolvedSeries, DrawnLegend, AxisText),
-        (title, plot_place, scale, category_crossing, value_format): (
+        (title, plot_place, scale, (category_crossing, value_crossing), value_format): (
             Option<Title>,
             PlotPlace,
             SetScale,
-            Option<CategoryCrossing>,
+            (Option<CategoryCrossing>, ValueCrossing),
             Option<LabelFormat>,
         ),
         (secondary_axis, display_units, plot_area_look, axis_lines, dark_style): (
@@ -7342,6 +7409,7 @@ impl Part {
                 plot_place,
                 scale,
                 category_crossing,
+                value_crossing,
                 axis_titles: axis_text.titles.value,
                 value_format,
                 category_names: resolved.category_names,
@@ -7864,18 +7932,20 @@ const fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
     }
 }
 
-/// Resolves `category_crossing` for `group` from the written `(category, value)` axis crossings.
-/// Scatter charts use a numeric x-axis and keep only automatic crossings.
-fn category_crossing(
+/// Resolves `(category_crossing, value_crossing)` for `group` from the written `(category, value)`
+/// axis crossings. Scatter charts use a numeric x-axis and keep only automatic crossings; 3-D
+/// columns keep only the start value crossing and non-`max` category crossings.
+fn axis_crossings(
     group: &ChartGroup,
     (category, value): (Crossing, Crossing),
     rules: PlotRules,
-) -> Option<CategoryCrossing> {
+) -> Option<(CategoryCrossing, ValueCrossing)> {
     if matches!(group, ChartGroup::Scatter { .. }) {
         return matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
-            .then_some(CategoryCrossing::AutoZero);
+            .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start));
     }
-    rules.category_crossing(category, value)
+    let allow_extended = !matches!(group, ChartGroup::Columns3D { .. });
+    rules.axis_crossings(category, value, allow_extended)
 }
 
 /// The chart's own title as a drawn case holds it, with its fill warnings added to `warnings`,
@@ -8107,7 +8177,7 @@ fn drawn_group(
             return drawn_combo(
                 doc,
                 groups,
-                (line_palette, style_palette),
+                (line_palette, style_palette, style_row),
                 sec_val_id.as_deref(),
                 rules,
                 warnings,
@@ -8206,11 +8276,13 @@ impl Areas {
                 ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val")
             })
             .collect();
+        let ax_ids = axis_ids_of(doc, node);
         Self {
             grouping,
             drop_lines,
             series,
             outlines,
+            ax_ids,
         }
     }
 }
@@ -8223,25 +8295,32 @@ fn apply_group_axis_settings(group: &mut ChartGroup, category_axis: &Axis, value
     }
 }
 
-/// Resolves a 2-D `<c:areaChart>` group under `rules`, `style_palette`, and `style_row`, failing
-/// closed on targets without the style look or with unknown grouping.
-fn drawn_areas(
+/// Resolves an `<c:areaChart>` group's stacking, style fills, outlines, and drop lines.
+#[allow(clippy::type_complexity)]
+fn resolve_areas_parts(
     doc: &Document,
     areas: Areas,
     (style_palette, style_row): (Option<StylePalette>, StyleRow),
+    (slot_offset, total_override): (usize, Option<usize>),
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
-) -> Result<DrawnGroup, ChartReason> {
-    if !rules.draws_style_look() {
-        return Err(ChartReason::OtherGroup);
-    }
+) -> Result<
+    (
+        BarStacking,
+        Vec<ChartSeries>,
+        Vec<Option<ShapeLook>>,
+        Option<Box<ShapeLook>>,
+        Vec<String>,
+    ),
+    ChartReason,
+> {
     let stacking = rules.bar_stacking(areas.grouping)?;
     let mut series = areas.series;
-    let total = style_slot_count(&series, 0);
+    let total = total_override.unwrap_or_else(|| style_slot_count(&series, slot_offset));
     if let Some(palette) = style_palette {
         for (index, one) in series.iter_mut().enumerate() {
             if !one.fill_written {
-                let slot = one.index.unwrap_or(index);
+                let slot = one.index.unwrap_or(slot_offset + index);
                 let color =
                     style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
                 one.fill = Warned::new(Some(color), Warnings::new());
@@ -8252,7 +8331,10 @@ fn drawn_areas(
     for (index, outline) in areas.outlines.into_iter().enumerate() {
         let written = outline.is_written();
         let style_color = style_palette.and_then(|palette| {
-            let slot = series.get(index).and_then(|s| s.index).unwrap_or(index);
+            let slot = series
+                .get(index)
+                .and_then(|s| s.index)
+                .unwrap_or(slot_offset + index);
             style_outline_color(style_row, palette, slot, total)
         });
         if let Some(color) = style_color {
@@ -8277,6 +8359,23 @@ fn drawn_areas(
         extend_warnings(warnings, [resolved.warnings]);
         Box::new(resolved.value)
     });
+    Ok((stacking, series, outlines, drop_lines, areas.ax_ids))
+}
+
+/// Resolves a 2-D `<c:areaChart>` group under `rules`, `style_palette`, and `style_row`, failing
+/// closed on targets without the style look or with unknown grouping.
+fn drawn_areas(
+    doc: &Document,
+    areas: Areas,
+    style: (Option<StylePalette>, StyleRow),
+    rules: PlotRules,
+    warnings: &mut Warnings<DrawingMlWarning>,
+) -> Result<DrawnGroup, ChartReason> {
+    if !rules.draws_style_look() {
+        return Err(ChartReason::OtherGroup);
+    }
+    let (stacking, series, outlines, drop_lines, _) =
+        resolve_areas_parts(doc, areas, style, (0, None), rules, warnings)?;
     Ok(DrawnGroup {
         group: ChartGroup::Areas {
             stacking,
@@ -8292,21 +8391,43 @@ fn drawn_areas(
     })
 }
 
-/// Resolves a two-group shared-axis combination chart (`c:barChart` vertical columns +
-/// `c:lineChart` standard lines) under `rules`, returning `ChartReason::NotOneGroup` for any
-/// other multi-group plot area or when the target does not draw combination charts.
+/// Resolves a two-group combination chart (`c:barChart` vertical columns + `c:lineChart` or
+/// `c:areaChart`, or dual `c:lineChart`) under `rules`, returning `ChartReason::NotOneGroup` for
+/// any other multi-group plot area or when the target does not draw combination charts.
 fn drawn_combo(
     doc: &Document,
     groups: Vec<Group>,
-    (line_palette, style_palette): (Option<StylePalette>, Option<StylePalette>),
+    (line_palette, style_palette, style_row): (
+        Option<StylePalette>,
+        Option<StylePalette>,
+        StyleRow,
+    ),
     secondary_val_id: Option<&str>,
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<DrawnGroup, ChartReason> {
-    let (bars, lines) = match <[Group; 2]>::try_from(groups) {
+    enum SecondGroup {
+        Lines(Lines),
+        Areas { areas: Areas, area_first: bool },
+    }
+    let (bars, second) = match <[Group; 2]>::try_from(groups) {
         Ok([Group::Bars(bars), Group::Lines(lines)] | [Group::Lines(lines), Group::Bars(bars)]) => {
-            (bars, lines)
+            (bars, SecondGroup::Lines(lines))
         }
+        Ok([Group::Bars(bars), Group::Areas(areas)]) => (
+            bars,
+            SecondGroup::Areas {
+                areas,
+                area_first: false,
+            },
+        ),
+        Ok([Group::Areas(areas), Group::Bars(bars)]) => (
+            bars,
+            SecondGroup::Areas {
+                areas,
+                area_first: true,
+            },
+        ),
         Ok([Group::Lines(first), Group::Lines(second)]) => {
             return drawn_dual_lines(
                 doc,
@@ -8325,15 +8446,19 @@ fn drawn_combo(
     let stacking = rules.bar_stacking(match bars.grouping {
         BarGrouping::Clustered => Some(BarStacking::Clustered),
         BarGrouping::Stacked => Some(BarStacking::Stacked),
-        BarGrouping::PercentStacked | BarGrouping::Standard => {
-            return Err(ChartReason::NotOneGroup);
-        }
+        BarGrouping::PercentStacked => Some(BarStacking::PercentStacked),
+        BarGrouping::Standard => return Err(ChartReason::NotOneGroup),
     })?;
     let bar_count = bars.series.len();
-    let total = style_slot_count(&bars.series, 0).max(style_slot_count(&lines.series, bar_count));
     if bar_count == 0 {
         return Err(ChartReason::NoSeries);
     }
+    let second_series_ref = match &second {
+        SecondGroup::Lines(l) => &l.series,
+        SecondGroup::Areas { areas, .. } => &areas.series,
+    };
+    let total =
+        style_slot_count(&bars.series, 0).max(style_slot_count(second_series_ref, bar_count));
     let mut series = bars.series;
     if let Some(palette) = style_palette {
         for (index, one) in series.iter_mut().enumerate() {
@@ -8345,34 +8470,67 @@ fn drawn_combo(
             }
         }
     }
-    let line_ax_ids = lines.ax_ids.clone();
-    let hidden_line = if rules.draws_style_look() {
-        HiddenLine::MarkersAlone
-    } else {
-        HiddenLine::NoColor
+    let (combo_second, trailing_series, line_ax_ids) = match second {
+        SecondGroup::Lines(lines) => {
+            let ax_ids = lines.ax_ids.clone();
+            let hidden_line = if rules.draws_style_look() {
+                HiddenLine::MarkersAlone
+            } else {
+                HiddenLine::NoColor
+            };
+            let ResolvedLines {
+                looks,
+                stacking: line_stacking,
+                series: line_series,
+                ..
+            } = lines.drawn_with(
+                doc,
+                line_palette,
+                hidden_line,
+                rules,
+                Some((bar_count, total)),
+                warnings,
+            )?;
+            if line_stacking == BarStacking::PercentStacked {
+                return Err(ChartReason::StackedLines);
+            }
+            (
+                ComboSecond::Lines {
+                    looks,
+                    stacking: line_stacking,
+                },
+                line_series,
+                ax_ids,
+            )
+        }
+        SecondGroup::Areas { areas, area_first } => {
+            if !rules.draws_style_look() {
+                return Err(ChartReason::NotOneGroup);
+            }
+            let (area_stacking, area_series, outlines, drop_lines, ax_ids) = resolve_areas_parts(
+                doc,
+                areas,
+                (style_palette, style_row),
+                (bar_count, Some(total)),
+                rules,
+                warnings,
+            )?;
+            let on_secondary = secondary_val_id
+                .is_some_and(|id| ax_ids.iter().any(|ref_id| ref_id == id));
+            (
+                ComboSecond::Areas {
+                    stacking: area_stacking,
+                    outlines,
+                    drop_lines,
+                    areas_first_in_legend: area_first || on_secondary,
+                },
+                area_series,
+                ax_ids,
+            )
+        }
     };
-    let ResolvedLines {
-        looks,
-        stacking: line_stacking,
-        series: line_series,
-        ..
-    } = lines.drawn_with(
-        doc,
-        line_palette,
-        hidden_line,
-        rules,
-        Some((bar_count, total)),
-        warnings,
-    )?;
-    if line_stacking == BarStacking::PercentStacked {
-        return Err(ChartReason::StackedLines);
-    }
-    let group = rules.combo_group(
-        (bars.gap, bars.overlap, stacking),
-        bar_count,
-        (looks, line_stacking),
-    )?;
-    series.extend(line_series);
+    let group = rules.combo_group((bars.gap, bars.overlap, stacking), bar_count, combo_second)?;
+    series.extend(trailing_series);
     Ok(DrawnGroup {
         group,
         series,
@@ -8495,13 +8653,22 @@ fn retain_group_looks(group: &mut ChartGroup, keep: &[bool]) -> Result<(), Chart
             outlines.retain(|_| it.next().unwrap_or(false));
         }
         ChartGroup::Combo {
-            bar_count, looks, ..
+            bar_count, second, ..
         } => {
             let old_bars = *bar_count;
             let kept_bars = keep.iter().take(old_bars).filter(|&&k| k).count();
-            let mut line_it = keep.iter().skip(old_bars).copied();
-            looks.retain(|_| line_it.next().unwrap_or(false));
-            if kept_bars == 0 || looks.is_empty() {
+            let mut second_it = keep.iter().skip(old_bars).copied();
+            let kept_second = match second {
+                ComboSecond::Lines { looks, .. } => {
+                    looks.retain(|_| second_it.next().unwrap_or(false));
+                    looks.len()
+                }
+                ComboSecond::Areas { outlines, .. } => {
+                    outlines.retain(|_| second_it.next().unwrap_or(false));
+                    outlines.len()
+                }
+            };
+            if kept_bars == 0 || kept_second == 0 {
                 return Err(ChartReason::SeriesValues);
             }
             *bar_count = kept_bars;
@@ -8621,6 +8788,10 @@ fn drawn_series_of(
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. } => true,
+            ChartGroup::Combo {
+                second: ComboSecond::Areas { .. },
+                ..
+            } => true,
             ChartGroup::Combo { bar_count, .. } => series_index < *bar_count,
             ChartGroup::Lines { .. }
             | ChartGroup::Scatter { .. }
@@ -8629,10 +8800,22 @@ fn drawn_series_of(
         };
         let is_line = match group {
             ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => true,
-            ChartGroup::Combo { bar_count, .. } => series_index >= *bar_count,
+            ChartGroup::Combo {
+                bar_count,
+                second: ComboSecond::Lines { .. },
+                ..
+            } => series_index >= *bar_count,
             _ => false,
         };
-        let drawn_at = drawn_label_positions(group, is_bar);
+        let is_combo_area = matches!(
+            group,
+            ChartGroup::Combo {
+                bar_count,
+                second: ComboSecond::Areas { .. },
+                ..
+            } if series_index >= *bar_count
+        );
+        let drawn_at = drawn_label_positions(group, is_bar && !is_combo_area, is_combo_area);
         let labels = labels.drawn((drawn_at, false, is_bar, rules), text, warnings);
         let values = values.drawn((group.has_blank_points(), blanks), rules)?;
         let fill = resolve_series_fill(
@@ -8665,12 +8848,18 @@ fn drawn_series_of(
 }
 
 /// Data label positions supported for a series in `group` (`is_bar` distinguishes bar series
-/// from line series in a combo chart).
-const fn drawn_label_positions(group: &ChartGroup, is_bar: bool) -> &'static [DataLabelPosition] {
-    if matches!(
-        group,
-        ChartGroup::Columns3D { .. } | ChartGroup::Areas { .. }
-    ) {
+/// from line/area series in a combo chart).
+const fn drawn_label_positions(
+    group: &ChartGroup,
+    is_bar: bool,
+    is_combo_area: bool,
+) -> &'static [DataLabelPosition] {
+    if is_combo_area
+        || matches!(
+            group,
+            ChartGroup::Columns3D { .. } | ChartGroup::Areas { .. }
+        )
+    {
         &[DataLabelPosition::Default]
     } else if is_bar {
         match group.stacking() {
@@ -8767,15 +8956,16 @@ fn has_text_categories(series: &[ChartSeries]) -> bool {
     })
 }
 
+#[allow(clippy::type_complexity)]
 fn drawn_axes(
     axes: Vec<Axis>,
     (group, line_ax_ids, series): (&mut ChartGroup, &[String], &[ChartSeries]),
     (text, rules): (&ChartText, PlotRules),
-) -> Result<(Axis, Axis, Option<Axis>, AxisText), ChartReason> {
+) -> Result<(Axis, Axis, Option<(Axis, Axis)>, AxisText), ChartReason> {
     let text_categories = has_text_categories(series);
     let numeric_categories = date_axis::has_numeric_categories(series);
     let cat_ctx = (text_categories, numeric_categories, rules);
-    let (mut category_axis, mut value_axis, secondary_axis) = match group {
+    let (mut category_axis, mut value_axis, secondary_axes) = match group {
         ChartGroup::Scatter { .. } => {
             let (x, y) = x_and_y(axes, rules)?;
             (x, y, None)
@@ -8796,13 +8986,10 @@ fn drawn_axes(
         // Pies and doughnuts have no axes and their own drawn cases.
         ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } => return Err(ChartReason::Axes),
     };
-    let forms = axis_forms(
-        (&category_axis, &value_axis, secondary_axis.as_ref()),
-        group,
-        rules,
-    )?;
+    let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
+    let forms = axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?;
     check_value_scale(&value_axis)?;
-    if let Some(sec) = &secondary_axis {
+    if let Some(sec) = sec_val_ref {
         check_value_scale(sec)?;
     }
     let size = text.size(category_axis.label_size);
@@ -8872,7 +9059,7 @@ fn drawn_axes(
         unit_label,
     };
     apply_group_axis_settings(group, &category_axis, &value_axis);
-    Ok((category_axis, value_axis, secondary_axis, axis_text))
+    Ok((category_axis, value_axis, secondary_axes, axis_text))
 }
 
 /// The unit label of the value axis `axis` in a form that F-Office draws, in a chart whose text
@@ -8912,11 +9099,12 @@ fn check_value_scale(axis: &Axis) -> Result<(), ChartReason> {
 /// Resolves the 4 axes of a combination chart with a secondary right value axis: primary
 /// `(catAx/dateAx b, valAx l)` for the column group, plus secondary `(deleted catAx/dateAx b/t,
 /// valAx r)` referenced by `line_ax_ids`.
+#[allow(clippy::type_complexity)]
 fn combo_secondary_axes(
     axes: Vec<Axis>,
     line_ax_ids: &[String],
     cat_ctx: (bool, bool, PlotRules),
-) -> Result<(Axis, Axis, Option<Axis>), ChartReason> {
+) -> Result<(Axis, Axis, Option<(Axis, Axis)>), ChartReason> {
     let (mut pri_cat, mut pri_val, mut sec_cat, mut sec_val) = (None, None, None, None);
     for axis in axes {
         if is_category_axis(&axis, cat_ctx) {
@@ -8935,7 +9123,7 @@ fn combo_secondary_axes(
             _ => return Err(ChartReason::Axes),
         }
     }
-    let (Some(pri_cat), Some(pri_val), Some(_sec_cat), Some(sec_val)) =
+    let (Some(pri_cat), Some(pri_val), Some(sec_cat), Some(sec_val)) =
         (pri_cat, pri_val, sec_cat, sec_val)
     else {
         return Err(ChartReason::Axes);
@@ -8944,10 +9132,10 @@ fn combo_secondary_axes(
         .id
         .as_ref()
         .is_some_and(|id| line_ax_ids.iter().any(|ref_id| ref_id == id));
-    if !line_uses_sec || sec_val.minor_gridlines.is_some() || sec_val.gridlines.is_some() {
+    if !line_uses_sec || sec_val.minor_gridlines.is_some() {
         return Err(ChartReason::Axes);
     }
-    Ok((pri_cat, pri_val, Some(sec_val)))
+    Ok((pri_cat, pri_val, Some((sec_cat, sec_val))))
 }
 
 /// Reads all `<c:axId val="..."/>` identifiers referenced by a chart group node.
@@ -8958,15 +9146,15 @@ fn axis_ids_of(doc: &Document, node: NodeId) -> Vec<String> {
         .collect()
 }
 
-/// Builds a [`SecondaryValueAxis`] from the optional parsed secondary right `valAx`.
+/// Builds a [`SecondaryValueAxis`] from the optional parsed secondary `(catAx, valAx)` pair.
 fn build_secondary_axis(
     doc: &Document,
-    sec: Option<Axis>,
+    sec: Option<(Axis, Axis)>,
     (group, series): (&ChartGroup, &[ChartSeries]),
     (text, rules, axis_lines, style): (&ChartText, PlotRules, bool, StyleLineMode),
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<Option<Box<SecondaryValueAxis>>, ChartReason> {
-    let Some(sec) = sec else {
+    let Some((sec_cat, sec)) = sec else {
         return Ok(None);
     };
     let labels_hidden = sec.deleted || sec.labels == LabelPosition::None;
@@ -8985,6 +9173,17 @@ fn build_secondary_axis(
         drawn.value
     } else {
         ShapeLook::plain(Geometry::Line, None, None)
+    };
+    let gridlines = sec.gridlines.map(|grid| {
+        let drawn = grid.drawn(doc, style, (Geometry::Line, None));
+        warnings.extend(drawn.warnings, std::convert::identity);
+        drawn.value
+    });
+    let category_crossing = match sec_cat.crosses {
+        Crossing::Min => CategoryCrossing::Min,
+        Crossing::Max => CategoryCrossing::Max,
+        Crossing::At(Some(at)) => CategoryCrossing::At(at),
+        Crossing::AutoZero | Crossing::At(None) => CategoryCrossing::AutoZero,
     };
     let title = match sec.title {
         None => None,
@@ -9026,6 +9225,8 @@ fn build_secondary_axis(
         display_units: sec.display_units,
         title,
         unit_label,
+        gridlines,
+        category_crossing,
     })))
 }
 
@@ -9074,27 +9275,31 @@ fn axis_forms(
     rules: PlotRules,
 ) -> Result<AxisForms, ChartReason> {
     let allow_hidden = rules.draws_deleted_axis();
+    let is_2d_category = matches!(
+        group,
+        ChartGroup::Columns { .. }
+            | ChartGroup::Bars { .. }
+            | ChartGroup::Lines { .. }
+            | ChartGroup::Areas { .. }
+            | ChartGroup::Combo { .. }
+    );
+    let allow_edges = is_2d_category && rules.draws_low_labels();
     let forms = AxisForms {
         value_labels: match (value.deleted, value.labels) {
             _ if matches!(group, ChartGroup::Scatter { .. }) || !allow_hidden => ValueLabels::Shown,
             (true, _) => ValueLabels::Deleted,
             (false, LabelPosition::None) => ValueLabels::Hidden,
+            (false, LabelPosition::Low) if allow_edges => ValueLabels::Low,
+            (false, LabelPosition::High) if allow_edges => ValueLabels::High,
             (false, _) => ValueLabels::Shown,
         },
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
             && category.labels == LabelPosition::Low
-            && matches!(
-                group,
-                ChartGroup::Columns { .. }
-                    | ChartGroup::Bars { .. }
-                    | ChartGroup::Columns3D { .. }
-                    | ChartGroup::Lines { .. }
-                    | ChartGroup::Areas { .. }
-                    | ChartGroup::Combo { .. }
-            )
+            && (is_2d_category || matches!(group, ChartGroup::Columns3D { .. }))
             && rules.draws_low_labels(),
+        high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
         category_rotation: category.label_rotation,
         category_order: if category.scaling.orientation == Orientation::MaxMin
@@ -9110,9 +9315,14 @@ fn axis_forms(
         category_cross: category_cross(group, value, secondary, rules),
     };
     let category_shown = forms.category_hidden
-        || (!category.deleted && (category.labels == LabelPosition::NextTo || forms.low_labels));
-    let value_shown =
-        forms.value_labels.absent() || (!value.deleted && value.labels == LabelPosition::NextTo);
+        || (!category.deleted
+            && (category.labels == LabelPosition::NextTo
+                || forms.low_labels
+                || forms.high_labels));
+    let value_shown = forms.value_labels.absent()
+        || (!value.deleted
+            && (value.labels == LabelPosition::NextTo
+                || matches!(forms.value_labels, ValueLabels::Low | ValueLabels::High)));
     meets([(category_shown && value_shown, ChartReason::AxisNotShown)])?;
     Ok(forms)
 }
@@ -10035,6 +10245,7 @@ impl Columns {
             plot_place: PlotPlace::Automatic,
             scale: SetScale::default(),
             category_crossing: Some(CategoryCrossing::AutoZero),
+            value_crossing: ValueCrossing::Start,
             axis_titles: AxisTitles::NONE,
             value_format: Some(LabelFormat::all_digits()),
             category_names: None,
