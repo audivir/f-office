@@ -1947,6 +1947,11 @@ impl Layout<'_> {
                 before_rule: false,
                 stays_on_page: false,
                 center_group_width: None,
+                equation_line: if props.internal.display_equation() {
+                    super::line::EquationLine::of(lines, index)
+                } else {
+                    super::line::EquationLine::Whole
+                },
                 paragraph: para.id,
             };
             let spaced =

@@ -2486,6 +2486,28 @@ fn math_settings(
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO)
     };
+    let binary_break = crate::props::BinaryBreak::from_value(
+        doc.child(pr, M, "brkBin")
+            .and_then(|node| doc.attribute(node, Some(M), "val")),
+    );
+    // `m:wrapRight` on sets the later lines at the right; else `m:wrapIndent` gives their
+    // indent, one inch when it is missing or has no value.
+    let wrap = if doc
+        .child(pr, M, "wrapRight")
+        .is_some_and(|node| on_off::element(doc, node, M))
+    {
+        crate::props::DisplayWrap::Right
+    } else {
+        crate::props::DisplayWrap::Indent(
+            doc.child(pr, M, "wrapIndent")
+                .and_then(|node| doc.attribute(node, Some(M), "val"))
+                .and_then(crate::lengths::twips)
+                .map_or(
+                    crate::props::MathDisplaySettings::default().wrap.indent(),
+                    |indent| indent.max(Length::ZERO),
+                ),
+        )
+    };
     (
         small_frac,
         crate::props::MathDisplaySettings {
@@ -2493,6 +2515,8 @@ fn math_settings(
             def_jc,
             left_margin: margin("lMargin"),
             right_margin: margin("rMargin"),
+            binary_break,
+            wrap,
         },
     )
 }
@@ -3675,15 +3699,18 @@ mod tests {
         );
     }
 
+    /// The display-equation defaults that settings holding `inner` give.
+    fn math_display(inner: &str) -> crate::props::MathDisplaySettings {
+        let doc = parse(&format!(
+            r#"<w:settings xmlns:w="{W}" xmlns:m="{M}">{inner}</w:settings>"#
+        ));
+        Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).math_display
+    }
+
     #[test]
     fn reads_math_display_defaults() {
         use crate::props::{DisplayLineAlign, MathDisplaySettings};
-        let read = |inner: &str| {
-            let doc = parse(&format!(
-                r#"<w:settings xmlns:w="{W}" xmlns:m="{M}">{inner}</w:settings>"#
-            ));
-            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).math_display
-        };
+        let read = math_display;
         assert_eq!(read(""), MathDisplaySettings::default());
         assert_eq!(
             read(
@@ -3694,6 +3721,7 @@ mod tests {
                 def_jc: DisplayLineAlign::Right,
                 left_margin: Length::from_twips(720).unwrap(),
                 right_margin: Length::from_twips(360).unwrap(),
+                ..MathDisplaySettings::default()
             }
         );
         assert!(!read(r#"<m:mathPr><m:dispDef m:val="false"/></m:mathPr>"#).disp_def);
@@ -3706,6 +3734,33 @@ mod tests {
         assert_eq!(
             read(r#"<m:mathPr><m:defJc m:val="center"/></m:mathPr>"#).def_jc,
             DisplayLineAlign::Center
+        );
+    }
+
+    #[test]
+    fn reads_the_binary_break_and_the_wrap_of_display_equations() {
+        use crate::props::{BinaryBreak, DisplayWrap, MathDisplaySettings};
+        assert_eq!(
+            math_display(
+                r#"<m:mathPr><m:brkBin m:val="after"/><m:wrapIndent m:val="720"/></m:mathPr>"#
+            ),
+            MathDisplaySettings {
+                binary_break: BinaryBreak::After,
+                wrap: DisplayWrap::Indent(Length::from_twips(720).unwrap()),
+                ..MathDisplaySettings::default()
+            }
+        );
+        assert_eq!(
+            math_display(r#"<m:mathPr><m:brkBin m:val="repeat"/><m:wrapRight/></m:mathPr>"#),
+            MathDisplaySettings {
+                binary_break: BinaryBreak::Repeat,
+                wrap: DisplayWrap::Right,
+                ..MathDisplaySettings::default()
+            }
+        );
+        assert_eq!(
+            math_display(r#"<m:mathPr><m:wrapRight m:val="0"/><m:wrapIndent/></m:mathPr>"#).wrap,
+            DisplayWrap::Indent(Length::from_twips(1440).unwrap())
         );
     }
 

@@ -262,12 +262,13 @@ impl Layout<'_> {
         }
         let free = place.width - line.fit_width();
         if let Some(display) = line.display_align.or(props.display_align) {
-            return display_math_shift(
-                line,
-                props,
-                place,
-                (display, self.settings.math_display.disp_def, free),
-            );
+            let settings = self.settings.math_display;
+            if settings.disp_def
+                && let Some(wrapped) = wrapped_display_shift(place, (display, settings.wrap, free))
+            {
+                return wrapped;
+            }
+            return display_math_shift(line, props, place, (display, settings.disp_def, free));
         }
         if props.is_distributed()
             && free > Length::ZERO
@@ -350,6 +351,54 @@ fn display_math_shift(
             spread: Length::ZERO,
         },
     )
+}
+
+/// Alignment and shift of a line of a display equation that wraps, when the wrap places it
+/// otherwise than the justification alone. A later line starts the indent (`m:wrapIndent`) right
+/// of the first line's start: in a group centered with its lines (`centerGroup`), whose width
+/// counts each later line with its indent, the first line starts at the group's left edge and
+/// a later line the indent right of it; with another justification, a later line starts the
+/// indent right of the column's start, while the first line keeps its justification. With the
+/// later lines at the right (`m:wrapRight`), a later line ends at the column's end, and the
+/// first line of a group centered with its lines starts at the column's start. `free` is the
+/// line's free space.
+fn wrapped_display_shift(
+    place: LinePlace,
+    (display, wrap, free): (
+        crate::props::DisplayLineAlign,
+        crate::props::DisplayWrap,
+        Length,
+    ),
+) -> Option<(Alignment, Shift)> {
+    use super::EquationLine;
+    use crate::props::{DisplayLineAlign, DisplayWrap};
+    let start = |offset: Length| {
+        (
+            Alignment::Start,
+            Shift {
+                offset,
+                spread: Length::ZERO,
+            },
+        )
+    };
+    match (place.equation_line, wrap) {
+        (EquationLine::Whole, _) | (EquationLine::First, DisplayWrap::Indent(_)) => None,
+        (EquationLine::Later, DisplayWrap::Right) => {
+            Some((Alignment::End, shift(Alignment::End, free, true)))
+        }
+        (EquationLine::First, DisplayWrap::Right) => {
+            (display == DisplayLineAlign::CenterGroup).then(|| start(Length::ZERO))
+        }
+        (EquationLine::Later, DisplayWrap::Indent(indent)) => {
+            if display == DisplayLineAlign::CenterGroup {
+                let group = place.center_group_width?;
+                let left = (place.width - group).max(Length::ZERO).div_toward_zero(2);
+                Some(start(left + indent))
+            } else {
+                Some(start(indent))
+            }
+        }
+    }
 }
 
 /// Alignment and shift override for a `centerGroup` display-math line: a hard-break line is

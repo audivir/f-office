@@ -2473,6 +2473,15 @@ impl Layout<'_> {
         }
     }
 
+    /// The indent of the later lines of a display equation that wraps
+    /// ([`crate::lines::Frame::display_wrap`]): `m:wrapIndent`, or zero with `m:wrapRight`, in a
+    /// paragraph of display equations whose placement the math properties give (`m:dispDef`
+    /// on), else none.
+    fn display_wrap(&self, props: &ParaProps) -> Option<Length> {
+        (props.internal.display_equation() && self.settings.math_display.disp_def)
+            .then(|| self.settings.math_display.wrap.indent())
+    }
+
     /// Space and kashida-joint shrinking for a paragraph's lines (display-equation paragraphs
     /// never justify).
     fn frame_shrink(&self, props: &ParaProps) -> Shrink {
@@ -2541,6 +2550,7 @@ impl Layout<'_> {
             area_width: column,
             first_start: opening_left + opening_first,
             start: left,
+            display_wrap: self.display_wrap(props),
             tabs: self.paragraph_tabs(
                 props,
                 (!no_hanging_stop && first < Length::ZERO).then_some(left),

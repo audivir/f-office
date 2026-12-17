@@ -11,7 +11,7 @@ use crate::body::{
     LimitMark, MathBoxMark, MatrixMark, NaryMark, ROOT_SIGN, RadicalMark, Run, ScriptMark,
     ScriptSide, SlashKind, SlashMark, StackMark, mark_change,
 };
-use crate::props::{Limit, MathDelimiter, MathScript, MathStyle};
+use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathStyle};
 use crate::text::OPERATOR_BREAK_SPACE;
 
 use super::atoms::{
@@ -3001,7 +3001,7 @@ fn between(
         {
             out.push(THIN_SPACE);
         } else {
-            out.extend(operator_space(script, ch));
+            out.extend(space_before_operator(script, ch));
         }
     }
     out.push(ch);
@@ -3143,11 +3143,36 @@ fn operator_space(script: MathScript, ch: char) -> &'static [char] {
     }
 }
 
+/// The space after a binary operator or a relation. At the top level of an equation in a line,
+/// and of a display that breaks after its operators (`m:brkBin` after or repeat), the line may
+/// break after it.
 fn space_after_operator(script: MathScript, ch: char) -> &'static [char] {
     let space = operator_space(script, ch);
-    if space.is_empty() || script.is_display() || !script.in_no_structure() {
+    let breaks_after = !script.is_display() || script.binary_break() != BinaryBreak::Before;
+    if space.is_empty() || !script.in_no_structure() || !breaks_after {
         space
-    } else if relation(ch) {
+    } else {
+        breaking_space(ch)
+    }
+}
+
+/// The space before a binary operator or a relation after an operand. At the top level of a
+/// display that breaks before its operators (`m:brkBin` before, the default), the line may
+/// break after it, so that the operator starts the next line.
+fn space_before_operator(script: MathScript, ch: char) -> &'static [char] {
+    let space = operator_space(script, ch);
+    let breaks_before = script.is_display() && script.binary_break() == BinaryBreak::Before;
+    if space.is_empty() || !script.in_no_structure() || !breaks_before {
+        space
+    } else {
+        breaking_space(ch)
+    }
+}
+
+/// The space of an operator where the line may break after it: the operator break space, after
+/// the hair space of a relation's space.
+fn breaking_space(ch: char) -> &'static [char] {
+    if relation(ch) {
         &[HAIR_SPACE, OPERATOR_BREAK_SPACE]
     } else {
         &[OPERATOR_BREAK_SPACE]

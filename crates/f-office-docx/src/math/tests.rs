@@ -9,7 +9,9 @@ use crate::body::{
 };
 use crate::enumerations::assert_names;
 use crate::ns::{M, W};
-use crate::props::{Alignment, FontRef, Limit, MathDelimiter, MathScript, MathStep, MathStyle};
+use crate::props::{
+    Alignment, BinaryBreak, FontRef, Limit, MathDelimiter, MathScript, MathStep, MathStyle,
+};
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
 use f_office_units::Length;
@@ -392,7 +394,7 @@ fn puts_no_space_around_the_operators_of_scripts_limits_and_fractions_in_a_line(
 }
 
 #[test]
-fn lets_a_line_break_only_after_an_operator_of_the_top_level_of_an_equation_in_a_line() {
+fn lets_a_line_break_after_an_operator_of_the_top_level_in_a_line_and_before_it_in_a_display() {
     let sum = "\u{1D44E}\u{a0}+{after}\u{1D44F}";
     let top = text(&runs("<m:r><m:t>a+b</m:t></m:r>"));
     assert_eq!(top, sum.replace("{after}", "\u{E0A0}"));
@@ -405,14 +407,29 @@ fn lets_a_line_break_only_after_an_operator_of_the_top_level_of_an_equation_in_a
         r#"<m:oMathPara xmlns:m="{M}" xmlns:w="{W}"><m:oMath><m:r><m:t>a+b</m:t></m:r></m:oMath></m:oMathPara>"#
     );
     let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
-    let mut display = Vec::new();
-    read(
-        &mut PartReader::new(&doc),
-        doc.root().unwrap(),
-        (MathScript::display(), false, None),
-        &mut display,
+    let display = |binary_break: BinaryBreak| {
+        let settings = crate::props::MathDisplaySettings {
+            binary_break,
+            ..Default::default()
+        };
+        let mut display = Vec::new();
+        read(
+            &mut PartReader::new(&doc).with_math_display(settings),
+            doc.root().unwrap(),
+            (MathScript::display(), false, None),
+            &mut display,
+        );
+        text(&display)
+    };
+    // A display breaks before its operator by default, and after it when the settings say so.
+    assert_eq!(
+        display(BinaryBreak::Before),
+        "\u{1D44E}\u{E0A0}+\u{a0}\u{1D44F}"
     );
-    assert_eq!(text(&display), sum.replace("{after}", "\u{a0}"));
+    assert_eq!(
+        display(BinaryBreak::After),
+        sum.replace("{after}", "\u{E0A0}")
+    );
 }
 
 #[test]

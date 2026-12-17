@@ -2248,6 +2248,7 @@ impl Layout<'_> {
             .get(index + 1)
             .is_some_and(|next| self.holds_horizontal_rule(next));
         let disp_def = self.settings.math_display.disp_def;
+        let wraps = disp_def && line_props.internal.display_equation();
         let mut place = line_place(
             frame,
             (piece, normal),
@@ -2256,9 +2257,17 @@ impl Layout<'_> {
                 bidi,
                 stays_on_page,
                 before_rule,
-                center_group_width(lines, index, line_props, disp_def),
+                center_group_width(
+                    lines,
+                    index,
+                    line_props,
+                    (disp_def, frame.display_wrap.unwrap_or(Length::ZERO)),
+                ),
             ),
         );
+        if wraps {
+            place.equation_line = super::line::EquationLine::of(lines, index);
+        }
         if disp_def && !line_props.internal.display_equation() && line.display_align.is_some() {
             let left_margin = self.settings.math_display.left_margin;
             let right_margin = self.settings.math_display.right_margin;
@@ -4540,6 +4549,7 @@ fn line_place(
         before_rule,
         stays_on_page,
         center_group_width,
+        equation_line: super::line::EquationLine::Whole,
         paragraph,
     }
 }
@@ -4552,12 +4562,13 @@ fn is_center_group_line(line: &Line, props: &ParaProps, disp_def: bool) -> bool 
 
 /// Widest line width in the contiguous `centerGroup` display-math line group containing `index`,
 /// bounded by non-`centerGroup` lines or page/column breaks, or `None` when the line is not
-/// `centerGroup`-justified (or `m:dispDef` is off).
+/// `centerGroup`-justified (or `m:dispDef` is off). A later line of a display equation that
+/// wraps counts with its indent, `continuation_indent`.
 fn center_group_width(
     lines: &[Line],
     index: usize,
     props: &ParaProps,
-    disp_def: bool,
+    (disp_def, continuation_indent): (bool, Length),
 ) -> Option<Length> {
     let line = lines.get(index)?;
     let in_group = |l: &Line| {
@@ -4575,7 +4586,19 @@ fn center_group_width(
         .get(index..)
         .and_then(|tail| tail.iter().position(|l| !in_group(l)))
         .map_or(lines.len(), |off| index + off);
-    lines.get(start..end)?.iter().map(Line::width).max()
+    let indent = |at: usize| {
+        if super::line::EquationLine::of(lines, at) == super::line::EquationLine::Later {
+            continuation_indent
+        } else {
+            Length::ZERO
+        }
+    };
+    lines
+        .get(start..end)?
+        .iter()
+        .enumerate()
+        .map(|(offset, line)| line.width() + indent(start + offset))
+        .max()
 }
 
 /// The part of a line's start `normal` from the column edge that the line keeps past the wrap

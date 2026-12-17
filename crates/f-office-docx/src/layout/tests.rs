@@ -6017,6 +6017,181 @@ fn first_glyph_xs_with_settings(body: &str, settings_inner: &str) -> Vec<i64> {
         .collect()
 }
 
+/// The lines of a display equation that wraps, in a column from 72 pt to 540 pt: for each line,
+/// its characters other than spaces with the x of each glyph's origin, in the order of x.
+fn display_wrap_lines(math: &str, settings_inner: &str) -> Vec<Vec<(char, i64)>> {
+    use crate::testing::WordParts;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:oMath>"#,
+            "<m:r><m:t>{math}</m:t></m:r></m:oMath></m:oMathPara></w:p>",
+            r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>"#,
+            r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#,
+        ),
+        math = math
+    );
+    let bytes = crate::testing::docx(&body)
+        .plain_styles()
+        .word_part(
+            "rSettings",
+            "settings",
+            "settings.xml",
+            "settings",
+            settings_inner,
+        )
+        .zip()
+        .unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (&super::testing::Fake, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let mut glyphs: Vec<(i64, i64, char)> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(run) => Some(run),
+            _ => None,
+        })
+        .flat_map(|run| run.glyphs.iter())
+        .filter_map(|glyph| {
+            char::from_u32(glyph.id).map(|ch| (glyph.y.units(), glyph.x.units(), ch))
+        })
+        .filter(|&(_, _, ch)| !ch.is_whitespace() && !('\u{e000}'..='\u{f8ff}').contains(&ch))
+        .collect();
+    glyphs.sort_unstable();
+    let mut lines: Vec<(i64, Vec<(char, i64)>)> = Vec::new();
+    for (y, x, ch) in glyphs {
+        match lines.last_mut() {
+            Some((line_y, line)) if *line_y == y => line.push((ch, x)),
+            _ => lines.push((y, vec![(ch, x)])),
+        }
+    }
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
+/// `y=a+a+…` with `terms` letters after the relation.
+fn long_sum(terms: usize) -> String {
+    format!("y={}", vec!["a"; terms].join("+"))
+}
+
+const MATH_NS: &str = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
+
+/// The math italic letters that `a` and `y` of a math run become.
+const MATH_A: char = '\u{1d44e}';
+const MATH_Y: char = '\u{1d466}';
+
+/// Whether two places lie within one twip: the glyphs of a math run carry offsets smaller than
+/// a twip from the run's own placement.
+fn within_twip(a: i64, b: i64) -> bool {
+    (a - b).abs() <= Length::UNITS_PER_TWIP
+}
+
+/// Asserts that each later line of `lines` starts with `+`, `indent_twips` right of the first
+/// line's start.
+fn assert_later_lines_at_indent(lines: &[Vec<(char, i64)>], indent_twips: i64) {
+    let start = lines[0][0].1;
+    let indent = Length::from_twips(indent_twips).unwrap().units();
+    for line in &lines[1..] {
+        assert_eq!(line[0].0, '+', "{lines:?}");
+        assert!(within_twip(line[0].1, start + indent), "{lines:?}");
+    }
+}
+
+#[test]
+fn display_equation_wraps_before_an_operator_and_indents_its_later_lines() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&long_sum(80), &settings);
+    assert!(lines.len() >= 2, "the equation should wrap: {lines:?}");
+    assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
+    let column_start = Length::from_twips(1440).unwrap().units();
+    assert!(within_twip(lines[0][0].1, column_start), "{lines:?}");
+    // A later line starts with the operator, 72 pt (1440 twips) right of the first line.
+    assert_later_lines_at_indent(&lines, 1440);
+    let ends: Vec<char> = lines
+        .iter()
+        .filter_map(|line| line.last().map(|g| g.0))
+        .collect();
+    assert_eq!(ends, vec![MATH_A; lines.len()], "{lines:?}");
+    assert_eq!(
+        lines.iter().flatten().filter(|g| g.0 == '+').count(),
+        79,
+        "every operator is drawn once: {lines:?}"
+    );
+}
+
+#[test]
+fn display_equation_indents_its_later_lines_by_the_wrap_indent() {
+    let settings = format!(
+        r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/><m:wrapIndent m:val="720"/></m:mathPr>"#
+    );
+    let lines = display_wrap_lines(&long_sum(80), &settings);
+    assert!(lines.len() >= 2, "{lines:?}");
+    assert_later_lines_at_indent(&lines, 720);
+}
+
+#[test]
+fn display_equation_breaks_after_an_operator_when_the_settings_say_so() {
+    let settings = format!(
+        r#"<m:mathPr {MATH_NS}><m:brkBin m:val="after"/><m:defJc m:val="left"/></m:mathPr>"#
+    );
+    let lines = display_wrap_lines(&long_sum(80), &settings);
+    assert!(lines.len() >= 2, "{lines:?}");
+    for line in &lines[..lines.len() - 1] {
+        assert_eq!(line.last().map(|g| g.0), Some('+'), "{lines:?}");
+    }
+    for line in &lines[1..] {
+        assert_eq!(line[0].0, MATH_A, "{lines:?}");
+    }
+}
+
+#[test]
+fn display_equation_ends_its_later_lines_at_the_column_end_with_wrap_right() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:wrapRight m:val="1"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&long_sum(80), &settings);
+    assert!(lines.len() >= 3, "{lines:?}");
+    // With no indent, the line breaks before the relation after the left side alone, and the
+    // centered group starts at the column's start.
+    assert_eq!(lines[0].len(), 1, "{lines:?}");
+    assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
+    assert!(
+        within_twip(lines[0][0].1, Length::from_twips(1440).unwrap().units()),
+        "{lines:?}"
+    );
+    assert_eq!(lines[1][0].0, '=', "{lines:?}");
+    let column_end = Length::from_twips(12240 - 1440).unwrap().units();
+    for line in &lines[1..lines.len() - 1] {
+        // The fake letter is half an em wide: 5 pt at 10 pt. The glyphs' places carry the
+        // rounding of each advance, less than a tenth of a point over the line.
+        let end = line.last().map(|g| g.1).unwrap() + 5 * Length::UNITS_PER_POINT;
+        assert!(
+            (end - column_end).abs() <= Length::UNITS_PER_POINT / 10,
+            "{end} {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn display_equation_breaks_before_a_relation_after_a_left_side_as_wide_as_the_indent() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    // A left side of 9 letters is wider than the 72 pt indent, and the first line has room for
+    // many terms after the relation.
+    let left = ["a"; 9].join("+");
+    let right = ["a"; 60].join("+");
+    let lines = display_wrap_lines(&format!("{left}={right}"), &settings);
+    assert!(lines.len() >= 2, "{lines:?}");
+    assert!(lines[0].iter().all(|g| g.0 != '='), "{lines:?}");
+    assert_eq!(
+        lines[0].iter().filter(|g| g.0 == MATH_A).count(),
+        9,
+        "{lines:?}"
+    );
+    assert_eq!(lines[1][0].0, '=', "{lines:?}");
+}
+
 #[test]
 fn disp_def_off_applies_nested_alignment_and_ignores_math_margins() {
     let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;

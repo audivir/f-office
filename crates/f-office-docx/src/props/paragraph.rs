@@ -98,8 +98,56 @@ impl DisplayLineAlign {
     }
 }
 
+/// Where a display equation that is wider than its line breaks at a binary operator or a
+/// relation of its top level (`m:brkBin` of `w:settings/m:mathPr`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum BinaryBreak {
+    /// Before the operator, which starts the next line (`before`, the default).
+    #[default]
+    Before,
+    /// After the operator, which ends the line (`after`).
+    After,
+    /// After the operator, which ends the line and starts the next one again (`repeat`).
+    Repeat,
+}
+
+impl BinaryBreak {
+    /// The value of `m:brkBin`; a missing or unknown value breaks before the operator.
+    #[must_use]
+    pub(crate) fn from_value(value: Option<&str>) -> Self {
+        match value {
+            Some("after") => Self::After,
+            Some("repeat") => Self::Repeat,
+            _ => Self::Before,
+        }
+    }
+}
+
+/// Where the later lines of a display equation that wraps start (`m:wrapIndent` or
+/// `m:wrapRight` of `w:settings/m:mathPr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DisplayWrap {
+    /// Indented by this length from the start of the equation's first line, with that much less
+    /// room (`m:wrapIndent`, 1440 twips by default).
+    Indent(Length),
+    /// Ending at the right edge of the column, with the column's whole room (`m:wrapRight`).
+    Right,
+}
+
+impl DisplayWrap {
+    /// The room that a later line loses to its start.
+    #[must_use]
+    pub(crate) const fn indent(self) -> Length {
+        match self {
+            Self::Indent(indent) => indent,
+            Self::Right => Length::ZERO,
+        }
+    }
+}
+
 /// Document-level display-equation defaults from `w:settings/m:mathPr`
-/// (`m:dispDef`, `m:defJc`, `m:lMargin`, `m:rMargin`).
+/// (`m:dispDef`, `m:defJc`, `m:lMargin`, `m:rMargin`, `m:brkBin`, `m:wrapIndent` and
+/// `m:wrapRight`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MathDisplaySettings {
     /// Whether default display-equation placement is enabled (`m:dispDef`, default `true`).
@@ -113,6 +161,10 @@ pub(crate) struct MathDisplaySettings {
     /// Extra right margin added to display equations when `disp_def` is `true`
     /// (`m:rMargin`, default `0`).
     pub(crate) right_margin: Length,
+    /// Where a display equation breaks at an operator of its top level (`m:brkBin`).
+    pub(crate) binary_break: BinaryBreak,
+    /// Where the later lines of a display equation that wraps start.
+    pub(crate) wrap: DisplayWrap,
 }
 
 impl Default for MathDisplaySettings {
@@ -122,6 +174,10 @@ impl Default for MathDisplaySettings {
             def_jc: DisplayLineAlign::CenterGroup,
             left_margin: Length::ZERO,
             right_margin: Length::ZERO,
+            binary_break: BinaryBreak::Before,
+            wrap: DisplayWrap::Indent(Length::from_units(
+                crate::params::DISPLAY_WRAP_INDENT * Length::UNITS_PER_TWIP,
+            )),
         }
     }
 }

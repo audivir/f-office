@@ -347,6 +347,14 @@ pub const MAX_LINE_MULTIPLE: i64 = 61_440;
 /// - status: specified
 pub const DEFAULT_TAB_DISTANCE: i64 = 720;
 
+/// How far the later lines of a display equation that wraps start right of its first line when
+/// the settings' math properties give no indent and do not set the later lines at the right
+/// (ISO/IEC 29500-1, 22.1.2.120).
+///
+/// - unit: twips
+/// - status: specified
+pub const DISPLAY_WRAP_INDENT: i64 = 1440;
+
 /// The hyphenation zone when the settings turn automatic hyphenation on and give no zone
 /// (ECMA-376 Part 1, 17.15.1.53).
 ///

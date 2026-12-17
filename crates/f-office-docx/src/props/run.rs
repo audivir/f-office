@@ -882,6 +882,8 @@ pub struct MathScript {
     text_steps: u16,
     /// Whether display fractions step down in size like inline fractions (`m:smallFrac`).
     small_frac: SmallFractions,
+    /// Where a display equation breaks at an operator of its top level (`m:brkBin`).
+    binary_break: super::BinaryBreak,
     large: bool,
     /// The character that the run draws with the middle of its ink on the math axis, as a
     /// delimiter of `m:d` and an n-ary operator inside a line do, if it is one.
@@ -1160,6 +1162,19 @@ impl MathScript {
     pub(crate) const fn with_small_frac(mut self, small_frac: SmallFractions) -> Self {
         self.small_frac = small_frac;
         self
+    }
+
+    /// Sets where a display equation breaks at an operator of its top level (`m:brkBin`).
+    #[must_use]
+    pub(crate) const fn with_binary_break(mut self, binary_break: super::BinaryBreak) -> Self {
+        self.binary_break = binary_break;
+        self
+    }
+
+    /// Where a display equation breaks at an operator of its top level (`m:brkBin`).
+    #[must_use]
+    pub(crate) const fn binary_break(self) -> super::BinaryBreak {
+        self.binary_break
     }
 
     /// Steps the script style down by `drop` additional levels from negative `m:argSz`.

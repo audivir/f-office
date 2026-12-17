@@ -74,7 +74,9 @@ const DEFAULT_TOP_GROUP_CHR: char = '\u{23DE}';
 /// Parses an equation (`m:oMath`) or display container (`m:oMathPara`) into a [`ParsedEquation`]
 /// ready for Phase 2 spacing and emission ([`emit_equation`]).
 pub(crate) fn parse(reader: &mut PartReader, node: NodeId, script: MathScript) -> ParsedEquation {
-    let script = script.with_small_frac(reader.small_frac());
+    let script = script
+        .with_small_frac(reader.small_frac())
+        .with_binary_break(reader.math_display().binary_break);
     let kind = if reader.doc.is(node, M, "oMath") {
         EquationKind::Inline
     } else {

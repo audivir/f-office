@@ -740,6 +740,13 @@ pub struct Frame {
     pub first_start: Length,
     /// The distance from the column edge to the start of the other lines.
     pub start: Length,
+    /// In a paragraph of display equations whose placement the math properties give, the indent
+    /// of an equation's later lines (`m:wrapIndent`, zero with `m:wrapRight`): a line that goes
+    /// on with an equation after a line that the equation wrapped starts that much further in,
+    /// with that much less room, and a line breaks before a relation rather than at a later
+    /// operator when what it holds before the relation is at least that wide
+    /// ([`Breaker::mark_relation_break`]). `None` in other paragraphs.
+    pub display_wrap: Option<Length>,
     /// The tab stops.
     pub tabs: Tabs,
     /// How much each space on a justified line may shrink so that one more word fits.
@@ -1841,6 +1848,7 @@ fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
         active_border: None,
         past_end_mark: None,
         forced_break: None,
+        relation_mark: None,
         split_word: None,
     };
     let mut i = 0;
@@ -1939,10 +1947,13 @@ struct Breaker<'a> {
     /// The breaker as it stood before the line's last tab, where that tab goes to a stop at or
     /// past the line's end whose text would end past it ([`PastEndText`]), so that a tab after
     /// the text can lay the text out again with a break in it.
-    past_end_mark: Option<PastEndMark<'a>>,
+    past_end_mark: Option<BreakerMark<'a>>,
     /// The index of the piece that starts the next line, where the breaker lays out such text
     /// again.
     forced_break: Option<usize>,
+    /// The breaker as it stood after the line's last relation of a display equation where the
+    /// line may break before the relation ([`Self::mark_relation_break`]).
+    relation_mark: Option<BreakerMark<'a>>,
     /// Cached suffix metrics for an overlong word currently being split across lines.
     split_word: Option<SplitWordCache>,
 }
@@ -2262,10 +2273,12 @@ fn is_word_body_glyph(piece: Option<&Piece>) -> bool {
     )
 }
 
-/// The state of a [`Breaker`] before a tab, with the tab's index in the paragraph's pieces and
-/// the number of lines that the breaker had finished.
+/// The state of a [`Breaker`] at a place from which it may lay text out again, with the index
+/// of the place's piece in the paragraph's pieces and the number of lines that the breaker had
+/// finished: before a tab ([`Breaker::mark_past_end_text`]), or after the space of a relation
+/// where a display equation may break ([`Breaker::mark_relation_break`]).
 #[derive(Clone)]
-struct PastEndMark<'a> {
+struct BreakerMark<'a> {
     index: usize,
     lines: usize,
     state: Box<Breaker<'a>>,
@@ -2359,6 +2372,7 @@ impl Breaker<'_> {
         self.active_border = None;
         self.past_end_mark = None;
         self.forced_break = None;
+        self.relation_mark = None;
     }
 
     /// Places the tab `piece` at `i`. A tab right after text at a stop at or past the line's end
@@ -2417,7 +2431,7 @@ impl Breaker<'_> {
         }
         let text_end = absolute + self.at_stop(stop, stop.position - absolute, after) + width;
         if text_end > end || (ties && text_end == end && width > Length::ZERO) {
-            self.past_end_mark = Some(PastEndMark {
+            self.past_end_mark = Some(BreakerMark {
                 index: i,
                 lines: self.lines.len(),
                 state: self.saved(),
@@ -2482,7 +2496,7 @@ impl Breaker<'_> {
         if self.on_first_line() {
             self.frame.first_width
         } else {
-            self.frame.width
+            self.frame.width - self.continuation_indent()
         }
     }
 
@@ -2490,8 +2504,68 @@ impl Breaker<'_> {
         if self.on_first_line() {
             self.frame.first_start
         } else {
-            self.frame.start
+            self.frame.start + self.continuation_indent()
         }
+    }
+
+    /// The indent of the line when it goes on with a display equation after a line that the
+    /// equation wrapped ([`Frame::display_wrap`]), else zero.
+    fn continuation_indent(&self) -> Length {
+        let wrapped = self
+            .lines
+            .last()
+            .is_some_and(|line| matches!(line.end, LineEnd::Wrap | LineEnd::Split));
+        match self.frame.display_wrap {
+            Some(indent) if wrapped => indent,
+            _ => Length::ZERO,
+        }
+    }
+
+    /// Keeps the breaker's state after `word`, which ends at `end` with the space of a relation
+    /// of a display equation where the line may break ([`is_relation_break_end`]), when what
+    /// the line holds before that space is at least as wide as the indent of the equation's
+    /// later lines ([`Frame::display_wrap`]): a later word that does not fit on the line then
+    /// ends the line here, before the relation, rather than at its own start
+    /// ([`Self::break_at_relation`]).
+    fn mark_relation_break(&mut self, word: &[Piece], end: usize) {
+        let Some(indent) = self.frame.display_wrap else {
+            return;
+        };
+        if !is_relation_break_end(word) {
+            return;
+        }
+        let hanging: Length = word
+            .iter()
+            .rev()
+            .take_while(|piece| is_operator_space(piece))
+            .map(advance)
+            .sum();
+        if self.x - hanging < indent {
+            return;
+        }
+        let mut state = self.clone();
+        state.relation_mark = None;
+        self.relation_mark = Some(BreakerMark {
+            index: end,
+            lines: self.lines.len(),
+            state: Box::new(state),
+        });
+    }
+
+    /// Where the line breaks when the word at `i` does not fit on it and
+    /// [`Self::mark_relation_break`] marked a relation's break earlier on the line: the breaker
+    /// goes back to its state at that break, where the line then ends. Returns the index to go
+    /// on from, or `None` where the line holds no such mark.
+    fn break_at_relation(&mut self, i: usize) -> Option<usize> {
+        let mark = self.relation_mark.take()?;
+        if mark.lines != self.lines.len() || mark.index >= i {
+            return None;
+        }
+        let lines = std::mem::take(&mut self.lines);
+        *self = *mark.state;
+        self.lines = lines;
+        self.forced_break = Some(mark.index);
+        Some(mark.index)
     }
 
     /// The positive first-line indent (`first_start - start`) on the paragraph's first line, or
@@ -2962,9 +3036,9 @@ impl Breaker<'_> {
         if overflows
             && !self.line.placed.is_empty()
             && !spaces
-            && self.wrap_before_word(pieces, i, word, fit, ends_paragraph)
+            && let Some(restart) = self.wrap_point(pieces, i, word, fit, ends_paragraph)
         {
-            return i;
+            return restart;
         }
         if !ends_within(
             self.x + visible - self.width() - self.trailing_trim_over(word),
@@ -2979,6 +3053,7 @@ impl Breaker<'_> {
         for piece in word {
             self.push(piece, advance(piece));
         }
+        self.mark_relation_break(word, end);
         end
     }
 
@@ -3770,6 +3845,23 @@ impl Breaker<'_> {
     /// Wraps the current non-empty line before an overflowing `word`, carrying a trailing tab
     /// onto the new line when present. Returns `true` when that carried-over tab stays within the
     /// line width (`self.room == Length::ZERO`) so `word` must be re-evaluated after it.
+    /// Where the next line starts when the word at `i` overflows a line that holds other words:
+    /// at the last relation of a display at which the line may break, or at the word itself
+    /// when the line wraps before it.
+    fn wrap_point(
+        &mut self,
+        pieces: &[Piece],
+        i: usize,
+        word: &[Piece],
+        fit: Fit,
+        ends_paragraph: bool,
+    ) -> Option<usize> {
+        self.break_at_relation(i).or_else(|| {
+            self.wrap_before_word(pieces, i, word, fit, ends_paragraph)
+                .then_some(i)
+        })
+    }
+
     fn wrap_before_word(
         &mut self,
         pieces: &[Piece],
@@ -5158,6 +5250,13 @@ pub(crate) fn is_operator_space(piece: &Piece) -> bool {
     matches!(piece, Piece::Glyph(g) if g.space == SpaceKind::Operator)
 }
 
+/// Whether `word` ends with the space of a relation where an equation may break: the hair space
+/// and the operator break space after it, both of kind [`SpaceKind::Operator`], where the space
+/// of a binary operator is one such space.
+fn is_relation_break_end(word: &[Piece]) -> bool {
+    matches!(word, [.., before, last] if is_operator_space(before) && is_operator_space(last))
+}
+
 /// The glyph of a piece that is text of a run; none for a list label, which is not a run of
 /// the text and keeps its UAX 9 classes, and for a piece that is no glyph.
 pub(crate) const fn run_glyph(piece: &Piece) -> Option<&Glyph> {
@@ -5477,6 +5576,7 @@ mod tests {
             area_width: Length::from_units(width),
             first_start: Length::ZERO,
             start: Length::ZERO,
+            display_wrap: None,
             tabs: Tabs::new([], Length::from_units(25), None),
             shrink: Shrink::default(),
             thai_keeps_spaces: false,
@@ -8538,6 +8638,7 @@ mod tests {
             first_start: twips(2160),
             first_width: twips(7200),
             start: Length::ZERO,
+            display_wrap: None,
             width: twips(9360),
             shrink: wp,
             ..frame(9360 * Length::UNITS_PER_TWIP)
@@ -8546,6 +8647,7 @@ mod tests {
             first_start: twips(2160),
             first_width: twips(7200),
             start: twips(2160),
+            display_wrap: None,
             width: twips(7200),
             shrink: wp,
             ..frame(7200 * Length::UNITS_PER_TWIP)

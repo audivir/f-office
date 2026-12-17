@@ -61,9 +61,51 @@ pub(super) struct LinePlace {
     /// and therefore must stay on that page with its anchored drawings even if wraps pushed it
     /// past the body foot.
     pub(super) stays_on_page: bool,
-    /// Widest line width of a `centerGroup` display-math group, when this line belongs to one.
+    /// Widest line width of a `centerGroup` display-math group, when this line belongs to one,
+    /// with the indent of each later line of a display equation that wraps.
     pub(super) center_group_width: Option<Length>,
+    /// Where the line lies among the lines of a display equation that wraps.
+    pub(super) equation_line: EquationLine,
     pub(super) paragraph: crate::body::ParagraphId,
+}
+
+/// Where a line lies among the lines of a display equation that wraps ([display
+/// wrap](crate::props::DisplayWrap)), which places it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum EquationLine {
+    /// The equation's only line, or a line of a paragraph that is not one of display
+    /// equations.
+    #[default]
+    Whole,
+    /// The first line of a display equation that wraps.
+    First,
+    /// A later line of a display equation, after a line that the equation wrapped.
+    Later,
+}
+
+impl EquationLine {
+    /// Where line `index` of `lines`, the lines of a paragraph of display equations, lies among
+    /// the lines of its equation: after a line that wrapped, it is a later line; a line that
+    /// wraps before another line is a first line.
+    pub(super) fn of(lines: &[crate::lines::Line], index: usize) -> Self {
+        let wrapped = |line: &crate::lines::Line| {
+            matches!(
+                line.end,
+                crate::lines::LineEnd::Wrap | crate::lines::LineEnd::Split
+            )
+        };
+        let after_wrap = index
+            .checked_sub(1)
+            .and_then(|before| lines.get(before))
+            .is_some_and(wrapped);
+        if after_wrap {
+            Self::Later
+        } else if index + 1 < lines.len() && lines.get(index).is_some_and(wrapped) {
+            Self::First
+        } else {
+            Self::Whole
+        }
+    }
 }
 
 impl LinePlace {
