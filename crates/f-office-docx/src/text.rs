@@ -2758,16 +2758,7 @@ impl<'a> Shaper<'a> {
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
         let (size, rise, in_fraction, (shift_rest, drawn_lift)) =
             if let Some(script) = props.math_script {
-                let limit_font = || self.limit_font(props, (math_font, math_em));
-                let limit = |step, base| self.limit_shift(&limit_font, step, base);
-                let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
-                let size = |base| self.settings.math_shift_size(base);
-                let round = |shift| self.settings.math_drawn_step(shift);
-                let drawn = look::DrawnSteps {
-                    size: &size,
-                    round: &round,
-                };
-                math_size_and_rise(props, script, dot, drawn, &limit, &axis)
+                self.math_script_steps(props, script, (math_font, math_em))
             } else {
                 let scale = self
                     .settings
@@ -5136,6 +5127,28 @@ impl<'a> Shaper<'a> {
         };
         let units = i64::from(edge) + i64::from(gap);
         Some((base * units).div_round(em))
+    }
+
+    /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its
+    /// drawn lift, of a run with `props` in the math script `script`, whose math font is `math`
+    /// (its `FontId` and units per em): its limits stand by [`Self::limit_font`], and its parts
+    /// on the math axis of `math`.
+    fn math_script_steps(
+        &self,
+        props: &RunProps,
+        script: crate::props::MathScript,
+        (math_font, math_em): (FontId, i64),
+    ) -> (Length, Length, bool, (Length, Length)) {
+        let limit_font = || self.limit_font(props, (math_font, math_em));
+        let limit = |step, base| self.limit_shift(&limit_font, step, base);
+        let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
+        let size = |base| self.settings.math_shift_size(base);
+        let round = |shift| self.settings.math_drawn_step(shift);
+        let drawn = look::DrawnSteps {
+            size: &size,
+            round: &round,
+        };
+        math_size_and_rise(props, script, self.settings.dot, drawn, &limit, &axis)
     }
 
     /// The font, with its units per em, that places a limit of a display's n-ary operator in a
