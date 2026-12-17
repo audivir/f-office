@@ -1295,15 +1295,17 @@ pub enum UnderlineRoom {
     Unbounded,
     /// To the run's face's depth below the baseline in whole pixels of the device at its size:
     /// the room. The size in pixels per em is the size on the device rounded to the nearest
-    /// pixel, and the depth there is the face's `VDMX` depth where its table lists that size, or
-    /// else `usWinDescent` at that size rounded to the nearest pixel. A single underline from the
-    /// `post` table that reaches below the room rises until its bottom lies on the room's end.
-    /// The box's room ends at the single underline's bottom where that lies lower, as the line
-    /// that an East Asian face places from its depth can. A box that reaches below its room
-    /// rises, its height kept, until its bottom lies on the room's end. Where it would then rise
-    /// above the baseline, it lies from the baseline to the room's end, and each line is half of
-    /// the room less the gap between the lines (`params::UNDERLINE_DOUBLE_GAP`) thick, rounded
-    /// down, no thicker than in the form and at least one dot.
+    /// pixel, and the depth there is the face's `VDMX` depth, from its group for the Windows
+    /// ANSI character set and square pixels, where that group lists that size, or else
+    /// `usWinDescent` at that size rounded to the nearest pixel. A single underline from the
+    /// `post` table that reaches below the room rises until its bottom lies on the room's end,
+    /// and the box takes its form from the line before it rose. The box's room ends at the
+    /// single underline's bottom where that lies lower, as the line that an East Asian face
+    /// places from its depth can. A box that reaches below its room rises, its height kept,
+    /// until its bottom lies on the room's end. Where it would then rise above the baseline, it
+    /// lies from the baseline to the room's end, and each line is half of the room less the gap
+    /// between the lines (`params::UNDERLINE_DOUBLE_GAP`) thick, rounded up, thinner than in
+    /// the form and at least one dot.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -1327,7 +1329,7 @@ pub enum UnderlineSize {
     /// the nearest dot, a half up, and at least one dot thick.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     WholePixels,
 }
 quirk!(UnderlineSize: Exact, WholePixels);

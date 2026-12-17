@@ -2804,7 +2804,12 @@ impl LigatureParts {
 /// merge into one word underline.
 fn record_word_underlines(
     run: &RunBuilder,
-    (color, baseline, single, rise): (f_office_paint::Rgb, Length, (Length, Length), Length),
+    (color, baseline, single, rise): (
+        f_office_paint::Rgb,
+        Length,
+        crate::layout::decisions::SingleUnderline,
+        Length,
+    ),
     marks: &mut rules::LineMarks,
 ) {
     if run.words.is_empty() {

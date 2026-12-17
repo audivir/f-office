@@ -2480,28 +2480,50 @@ pub(in crate::layout) fn metafile_top_ascent(
     }
 }
 
-/// The top above the baseline (below 0 under it) and the thickness, both in whole dots of
-/// `device`, of the single underline of a run of a face of `size`, which is made for East Asian
-/// text when `east_asian` holds. On a target with `EastAsianUnderline::PixelDescent`, an East
-/// Asian face's line lies a share of its pixel depth below the baseline, from `pixel_depth`,
-/// the face's depth below the baseline in whole pixels at a size in pixels per em, and is a
-/// part of the size thick in whole twips, to the nearest dot. Every other line, and an East
-/// Asian one at a size that the face has no depth for, comes from the face's `post` underline
-/// through `post`: at the exact size (`None`, `UnderlineSize::Exact`) or at the device's size
-/// in whole pixels per em (`UnderlineSize::WholePixels`), and it rises into its room
-/// ([`underline_room`]).
+/// The single underline of a run, in whole dots of the device: its top above the baseline (below
+/// 0 under it) and its thickness, and the top above the baseline of its **form**, the line
+/// before it rose into its room ([`underline_room`]), from which the box of a double underline
+/// takes its form. The form is the line's top where the line did not rise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::layout) struct SingleUnderline {
+    /// The line's top above the baseline and its thickness.
+    pub(in crate::layout) line: (Length, Length),
+    /// The top above the baseline of the line before it rose into its room.
+    pub(in crate::layout) form: Length,
+}
+
+impl SingleUnderline {
+    /// A line that did not rise: its form is its own top.
+    const fn kept((above, thickness): (Length, Length)) -> Self {
+        Self {
+            line: (above, thickness),
+            form: above,
+        }
+    }
+}
+
+/// The single underline of a run of a face of `size`, which is made for East Asian text when
+/// `east_asian` holds, in whole dots of `device`. On a target with
+/// `EastAsianUnderline::PixelDescent`, an East Asian face's line lies a share of its pixel
+/// depth below the baseline, from `pixel_depth`, the face's depth below the baseline in whole
+/// pixels at a size in pixels per em, and is a part of the size thick in whole twips, to the
+/// nearest dot. Every other line, and an East Asian one at a size that the face has no depth
+/// for, comes from the face's `post` underline through `post`: at the exact size (`None`,
+/// `UnderlineSize::Exact`) or at the device's size in whole pixels per em
+/// (`UnderlineSize::WholePixels`), and it rises into its room ([`underline_room`]), its form
+/// staying where the `post` underline puts it.
 pub(in crate::layout) fn single_underline(
     quirks: &Quirks,
     device: &Device,
     (size, east_asian): (Length, bool),
     post: impl FnOnce(Option<u16>) -> (Length, Length),
     pixel_depth: impl Fn(u16) -> Option<i64>,
-) -> (Length, Length) {
+) -> SingleUnderline {
     let pels = u16::try_from(device.count(size, Rounding::HalfUp)).ok();
     if east_asian && quirks.east_asian_underline == EastAsianUnderline::PixelDescent {
         // quirk: EastAsianUnderline::PixelDescent (src/quirks.rs)
         if let Some(descent) = pels.and_then(&pixel_depth) {
-            return east_asian_underline(device, size, descent);
+            return SingleUnderline::kept(east_asian_underline(device, size, descent));
         }
     }
     let (above, thickness) = post(match quirks.underline_size {
@@ -2511,8 +2533,11 @@ pub(in crate::layout) fn single_underline(
     });
     match underline_room(quirks, device, size, &pixel_depth) {
         // The line rises until its bottom lies no lower than the room's end.
-        Some(room) => (above.max(thickness - room), thickness),
-        None => (above, thickness),
+        Some(room) => SingleUnderline {
+            line: (above.max(thickness - room), thickness),
+            form: above,
+        },
+        None => SingleUnderline::kept((above, thickness)),
     }
 }
 

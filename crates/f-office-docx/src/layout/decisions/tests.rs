@@ -1,12 +1,13 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, aligned_check_box_end, area_share,
-    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
-    check_box_top, end_space_fit, grid_single_parts, inline_picture_cut, kept_end_spaces,
-    lowered_picture_ascent, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
-    share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, vinculum_rounding, vml_metafile_shift,
+    ChartUnits, GridTies, SingleUnderline, SliceStroke, SolidPaint, TableRules,
+    aligned_check_box_end, area_share, chart_unit_label, chart_units, check_box_cross,
+    check_box_square_top, check_box_strokes, check_box_top, end_space_fit, grid_single_parts,
+    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, own_size_share, play_emf,
+    play_wmf, property_date, screen_form_share, share_size, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, vinculum_rounding,
+    vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -213,20 +214,20 @@ fn places_an_east_asian_underline_from_the_pixel_depth_where_the_target_does() {
     // 0.7 of 12 pixels is 8.4, 8 rounded, and 4 more: 12 dots below the baseline. A twentieth of
     // 10.5 pt is 10.5 twips, 11 rounded, which is 0.55 pt or 4.58 dots: 5 dots.
     assert_eq!(
-        single_underline(&pixels, &device, (size, true), from_post, depth),
+        single_underline(&pixels, &device, (size, true), from_post, depth).line,
         (-(dot * 12), dot * 5)
     );
     assert_eq!(
-        single_underline(&pixels, &device, (size, false), from_post, depth),
+        single_underline(&pixels, &device, (size, false), from_post, depth).line,
         from_post(None)
     );
     assert_eq!(
-        single_underline(&post, &device, (size, true), from_post, depth),
+        single_underline(&post, &device, (size, true), from_post, depth).line,
         from_post(None)
     );
     // A size whose depth the face does not give keeps the post line.
     assert_eq!(
-        single_underline(&pixels, &device, (size, true), from_post, |_| None),
+        single_underline(&pixels, &device, (size, true), from_post, |_| None).line,
         from_post(None)
     );
 }
@@ -247,22 +248,26 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
     };
     let exact = base.quirks();
     assert_eq!(
-        single_underline(&exact, &device, (size, false), post, depth),
+        single_underline(&exact, &device, (size, false), post, depth).line,
         (-(dot * 9), dot * 6)
     );
     let pixels = base.with_variant(UnderlineSize::WholePixels);
     assert_eq!(
-        single_underline(&pixels.quirks(), &device, (size, false), post, depth),
+        single_underline(&pixels.quirks(), &device, (size, false), post, depth).line,
         (-(dot * 11), dot * 7)
     );
-    // The line from 11 to 18 dots below rises until it ends at the depth of 16 dots.
+    // The line from 11 to 18 dots below rises until it ends at the depth of 16 dots, and its
+    // form stays at 11 dots below.
     let roomed = pixels.with_variant(UnderlineRoom::PixelDepth).quirks();
     assert_eq!(
         single_underline(&roomed, &device, (size, false), post, depth),
-        (-(dot * 9), dot * 7)
+        SingleUnderline {
+            line: (-(dot * 9), dot * 7),
+            form: -(dot * 11),
+        }
     );
     assert_eq!(
-        single_underline(&roomed, &device, (size, false), post, |_| None),
+        single_underline(&roomed, &device, (size, false), post, |_| None).line,
         (-(dot * 11), dot * 7)
     );
     // An East Asian face's line from its depth keeps its place: 0.7 of 16 pixels is 11.2, 11
@@ -273,7 +278,10 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
         .quirks();
     assert_eq!(
         single_underline(&east_asian, &device, (size, true), post, depth),
-        (-(dot * 15), dot * 4)
+        SingleUnderline {
+            line: (-(dot * 15), dot * 4),
+            form: -(dot * 15),
+        }
     );
 }
 

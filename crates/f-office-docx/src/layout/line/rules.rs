@@ -10,6 +10,7 @@ use crate::body::{HorizontalRule, InlineDrawing};
 use crate::layout::floating::Size;
 
 use crate::grid::{Device, LineRounding, Rounding};
+use crate::layout::decisions::SingleUnderline;
 use crate::layout::measure::bar_edges;
 use crate::layout::{Layout, decisions};
 use crate::lines::{Piece, VinculumOf};
@@ -387,7 +388,8 @@ pub(super) struct UnderlineSeg {
     pub(super) color: Rgb,
     pub(super) span: (Length, Length),
     pub(super) baseline: Length,
-    pub(super) single: (Length, Length),
+    /// The single underline of the segment's run and its form ([`SingleUnderline`]).
+    pub(super) single: SingleUnderline,
     /// The depth below the baseline in whole dots to which the box of a double underline may
     /// reach ([`decisions::underline_room`]), or `None` for no limit.
     pub(super) room: Option<Length>,
@@ -650,12 +652,12 @@ fn push_bg_rect(out: &mut Vec<Item>, device: &Device, pending: Option<BgSpan>) {
     }
 }
 
-/// Computes the lowest rise and width-weighted `(above, thickness)` of a contiguous underline
-/// group, weighting only segments at the group's lowest rise (`min_rise`) when any have positive
-/// width.
-fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, (Length, Length)) {
+/// Computes the lowest rise and the width-weighted single underline of a contiguous underline
+/// group, its top, thickness and form, weighting only segments at the group's lowest rise
+/// (`min_rise`) when any have positive width.
+fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnderline) {
     let Some((first, rest)) = group.split_first() else {
-        return (Length::ZERO, (Length::ZERO, Length::ZERO));
+        return (Length::ZERO, SingleUnderline::default());
     };
     if rest.is_empty() {
         return (first.rise, first.single);
@@ -666,27 +668,32 @@ fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, (Length, 
         .map(|s| s.rise)
         .min()
         .unwrap_or(first.rise);
-    let (mut sum_w, mut sum_above, mut sum_thick) = (0_i128, 0_i128, 0_i128);
-    for seg in group {
-        if seg.rise != min_rise {
-            continue;
-        }
+    let (mut sum_w, mut sums) = (0_i128, [0_i128; 3]);
+    for seg in group.iter().filter(|seg| seg.rise == min_rise) {
         let w = i128::from((seg.span.1 - seg.span.0).units());
         sum_w += w;
-        sum_above += w * i128::from(seg.single.0.units());
-        sum_thick += w * i128::from(seg.single.1.units());
+        let SingleUnderline {
+            line: (above, thick),
+            form,
+        } = seg.single;
+        for (sum, value) in sums.iter_mut().zip([above, thick, form]) {
+            *sum += w * i128::from(value.units());
+        }
     }
     if sum_w <= 0 {
         return (min_rise, first.single);
     }
-    let above = Length::from_units(saturated(div_round_i128(sum_above, sum_w)));
-    let thick = Length::from_units(saturated(div_round_i128(sum_thick, sum_w)));
+    let [above, thick, form] =
+        sums.map(|sum| Length::from_units(saturated(div_round_i128(sum, sum_w))));
     (
         min_rise,
-        (
-            device.snap(above),
-            device.line_thickness(thick, LineRounding::Nearest),
-        ),
+        SingleUnderline {
+            line: (
+                device.snap(above),
+                device.line_thickness(thick, LineRounding::Nearest),
+            ),
+            form: device.snap(form),
+        },
     )
 }
 
@@ -748,12 +755,11 @@ fn flush_underline_group(device: &Device, group: &[UnderlineSeg], out: &mut Vec<
 }
 
 impl Layout<'_> {
-    /// The top above the baseline and the thickness, in whole dots, of the single underline of
-    /// a run of `face`, the face `index`: from its `post` underline at the exact size or at a
-    /// size in whole pixels per em, or from its pixel depth below the baseline at the device's
-    /// size where the target places an East Asian face's line so
-    /// ([`decisions::single_underline`]).
-    pub(super) fn single_underline(&self, index: FaceIndex, face: &Face) -> (Length, Length) {
+    /// The single underline of a run of `face`, the face `index`, in whole dots: from its
+    /// `post` underline at the exact size or at a size in whole pixels per em, or from its pixel
+    /// depth below the baseline at the device's size where the target places an East Asian
+    /// face's line so ([`decisions::single_underline`]).
+    pub(super) fn single_underline(&self, index: FaceIndex, face: &Face) -> SingleUnderline {
         let metrics = face.metrics;
         let line = (metrics.underline_position, metrics.underline_thickness);
         decisions::single_underline(
@@ -785,17 +791,17 @@ impl Layout<'_> {
 }
 
 /// The rectangles of an underline of `kind` and `color` over `span` on `baseline`, derived from
-/// its single-underline `(above, thickness)` in whole dots and the room of its box (`room`,
+/// its single underline in whole dots ([`SingleUnderline`]) and the room of its box (`room`,
 /// [`UnderlineSeg::room`]).
 pub(super) fn underline_lines(
     device: &Device,
     (kind, color): (Underline, Rgb),
-    (single, room): ((Length, Length), Option<Length>),
+    (single, room): (SingleUnderline, Option<Length>),
     span: (Length, Length),
     baseline: Length,
 ) -> Vec<Rect> {
-    let single = span_rect(device, color, (span, baseline), single);
-    let at = (baseline, room);
+    let at = (baseline, single.form, room);
+    let single = span_rect(device, color, (span, baseline), single.line);
     let mut rects = Vec::new();
     // quirk: UnderlineForms (src/quirks.rs), which gives the kinds that reach here.
     match kind {
@@ -859,18 +865,18 @@ pub(super) fn strike_lines(
 }
 
 /// The two lines of a double underline, from the single underline `single` of the same run on
-/// `baseline`, with the room of its box `room` ([`UnderlineSeg::room`]), as [`double_box`]
-/// places them.
+/// `baseline`, the top above the baseline of its form `form` ([`SingleUnderline::form`]) and
+/// the room of its box `room` ([`UnderlineSeg::room`]), as [`double_box`] places them.
 fn double_lines(
     device: &Device,
     single: &Rect,
-    (baseline, room): (Length, Option<Length>),
+    (baseline, form, room): (Length, Length, Option<Length>),
 ) -> (Rect, Rect) {
     let in_dots = |length: Length| device.count(length, Rounding::TowardZero);
     let below = in_dots(single.y - baseline);
     let thick = in_dots(single.height);
     let gap = in_dots(device.snap(params::UNDERLINE_DOUBLE_GAP));
-    let (upper, each, bottom) = double_box((below, thick), gap, room.map(in_dots));
+    let (upper, each, bottom) = double_box((in_dots(-form), below, thick), gap, room.map(in_dots));
     let at = |dots: i64| baseline + device.dots(dots);
     (
         Rect {
@@ -888,18 +894,23 @@ fn double_lines(
 
 /// The box of a double underline in whole dots below the baseline: the upper line's top, each
 /// line's thickness and the lower line's bottom, from the single underline of the same run,
-/// its top `below` dots below the baseline and `thick` dots thick. Each line is `ceil(s / 2)`
-/// thick for a single line `s` thick, the upper one's top lies `ceil(p / 2)` below the baseline
-/// for a single line `p` below it, and the lower one's bottom lies at the single line's
-/// bottom, or lower where the lines would lie closer than `gap`. With a `room`, the box reaches
-/// no lower than the room or the single line's bottom, whichever is lower: a box that reaches
-/// lower rises, its height kept, until its bottom lies there, and where it would then rise
-/// above the baseline, it lies from the baseline down to there, each line half of that height
-/// less `gap` thick, rounded down, no thicker than before and at least one dot.
-fn double_box((below, thick): (i64, i64), gap: i64, room: Option<i64>) -> (i64, i64, i64) {
+/// its form's top `form` dots below the baseline, its top `below` dots below the baseline and
+/// `thick` dots thick. The box takes its form from the single line's form: each line is
+/// `ceil(s / 2)` thick for a single line `s` thick, the upper one's top lies `ceil(f / 2)` below
+/// the baseline for a form `f` below it, and the lower one's bottom lies at the form's bottom,
+/// or lower where the lines would lie closer than `gap`. With a `room`, the box reaches no lower
+/// than the room or the single line's bottom, whichever is lower: a box that reaches lower
+/// rises, its height kept, until its bottom lies there, and where it would then rise above the
+/// baseline, it lies from the baseline down to there, each line half of that height less `gap`
+/// thick, rounded up, thinner than before and at least one dot.
+fn double_box(
+    (form, below, thick): (i64, i64, i64),
+    gap: i64,
+    room: Option<i64>,
+) -> (i64, i64, i64) {
     let each = thick - thick.div_euclid(2);
-    let top = below - below.div_euclid(2);
-    let bottom = (below + thick).max(top + 2 * each + gap);
+    let top = form - form.div_euclid(2);
+    let bottom = (form + thick).max(top + 2 * each + gap);
     let Some(room) = room.map(|room| room.max(below + thick)) else {
         return (top, each, bottom);
     };
@@ -908,13 +919,14 @@ fn double_box((below, thick): (i64, i64), gap: i64, room: Option<i64>) -> (i64, 
     } else if bottom - top <= room {
         (room - (bottom - top), each, room)
     } else {
-        (0, (room - gap).div_euclid(2).min(each).max(1), room)
+        let half = room - gap;
+        (0, (half - half.div_euclid(2)).min(each - 1).max(1), room)
     }
 }
 
 /// The line of a thick underline: from the top of a double underline's upper line to the top
 /// of its lower line.
-fn thick_line(device: &Device, single: &Rect, at: (Length, Option<Length>)) -> Rect {
+fn thick_line(device: &Device, single: &Rect, at: (Length, Length, Option<Length>)) -> Rect {
     let (upper, lower) = double_lines(device, single, at);
     Rect {
         height: lower.y - upper.y,
@@ -1122,26 +1134,29 @@ mod tests {
         (rect.y.units() / dot, rect.height.units() / dot)
     }
 
+    /// The place of a double underline's box on the baseline 0, its single line's form `form`
+    /// dots below the baseline, with a `room` in dots.
+    fn at(form: i64, room: Option<i64>) -> (Length, Length, Option<Length>) {
+        let dot = device().dots(1);
+        (Length::ZERO, -(dot * form), room.map(|room| dot * room))
+    }
+
     #[test]
     fn puts_a_double_underline_in_a_box_from_half_the_single_lines_place() {
         // A single line 10 dots below the baseline and 6 thick: each line 3 thick, the upper
         // one at 5, and the lower one moved down to keep the gap of 8 dots.
-        let (upper, lower) = double_lines(&device(), &single(10, 6), (Length::ZERO, None));
+        let (upper, lower) = double_lines(&device(), &single(10, 6), at(10, None));
         assert_eq!((band(&upper), band(&lower)), ((5, 3), (16, 3)));
         // 22 dots below and 10 thick: the lower line ends at the single line's bottom.
-        let (upper, lower) = double_lines(&device(), &single(22, 10), (Length::ZERO, None));
+        let (upper, lower) = double_lines(&device(), &single(22, 10), at(22, None));
         assert_eq!((band(&upper), band(&lower)), ((11, 5), (27, 5)));
         // A thick line reaches from the upper line's top to the lower line's top.
         assert_eq!(
-            band(&thick_line(&device(), &single(10, 6), (Length::ZERO, None))),
+            band(&thick_line(&device(), &single(10, 6), at(10, None))),
             (5, 11)
         );
         assert_eq!(
-            band(&thick_line(
-                &device(),
-                &single(22, 10),
-                (Length::ZERO, None)
-            )),
+            band(&thick_line(&device(), &single(22, 10), at(22, None))),
             (11, 16)
         );
         assert_eq!(
@@ -1154,26 +1169,43 @@ mod tests {
     fn lifts_a_double_underlines_box_into_its_room() {
         // Arial bold at 10 pt: the single line 9 dots below and 9 thick, a room of 19 dots. The
         // form's box from 5 to 23 rises by 4, its height kept.
-        assert_eq!(double_box((9, 9), 8, Some(19)), (1, 5, 19));
-        assert_eq!(double_box((9, 9), 8, None), (5, 5, 23));
+        assert_eq!(double_box((9, 9, 9), 8, Some(19)), (1, 5, 19));
+        assert_eq!(double_box((9, 9, 9), 8, None), (5, 5, 23));
         // A room that the form's box fits keeps the form.
-        assert_eq!(double_box((9, 6), 8, Some(20)), (5, 3, 19));
+        assert_eq!(double_box((9, 9, 6), 8, Some(20)), (5, 3, 19));
         // A room above the single line's bottom ends at the single line's bottom.
-        assert_eq!(double_box((12, 2), 8, Some(11)), (4, 1, 14));
+        assert_eq!(double_box((12, 12, 2), 8, Some(11)), (4, 1, 14));
         // The thick line keeps its place in the box.
-        let dot = device().dots(1);
-        let room = (Length::ZERO, Some(dot * 19));
-        assert_eq!(band(&thick_line(&device(), &single(9, 9), room)), (1, 13));
+        assert_eq!(
+            band(&thick_line(&device(), &single(9, 9), at(9, Some(19)))),
+            (1, 13)
+        );
+    }
+
+    #[test]
+    fn takes_a_double_underlines_box_from_the_single_lines_form() {
+        // Courier New bold at 9.5 pt: the single line's form 18 dots below and 8 thick, raised to
+        // 16 below to end at the room of 24 dots. The form's box from 9 to 26 rises by 2, to
+        // 7; the box of the raised line would lie from 8.
+        assert_eq!(double_box((18, 16, 8), 8, Some(24)), (7, 4, 24));
+        // At 12.5 pt: the form 24 below and 10 thick, the room 31; the box from 12 to 34 rises
+        // by 3.
+        assert_eq!(double_box((24, 21, 10), 8, Some(31)), (9, 5, 31));
+        let (upper, lower) = double_lines(&device(), &single(16, 8), at(18, Some(24)));
+        assert_eq!((band(&upper), band(&lower)), ((7, 4), (20, 4)));
     }
 
     #[test]
     fn thins_a_double_underline_whose_box_its_room_cannot_hold() {
         // A box that the room cannot hold lies from the baseline to the room's end, with thinner
-        // lines: 11 dots of room leave 1-dot lines with a gap of 9, and 15 dots 3-dot lines.
-        assert_eq!(double_box((5, 4), 8, Some(11)), (0, 1, 11));
-        assert_eq!(double_box((7, 7), 8, Some(15)), (0, 3, 15));
+        // lines: 11 dots of room leave 1-dot lines with a gap of 9 where each was 2 thick, and
+        // 15 dots 3-dot lines where each was 4.
+        assert_eq!(double_box((5, 5, 4), 8, Some(11)), (0, 1, 11));
+        assert_eq!(double_box((7, 7, 7), 8, Some(15)), (0, 3, 15));
+        // Half of 11 dots less the gap is 1.5 dots, 2 rounded up, where each was 3 thick.
+        assert_eq!(double_box((4, 4, 5), 8, Some(11)), (0, 2, 11));
         // Each line is at least one dot thick.
-        assert_eq!(double_box((3, 3), 8, Some(8)), (0, 1, 8));
+        assert_eq!(double_box((3, 3, 3), 8, Some(8)), (0, 1, 8));
     }
 
     #[test]
