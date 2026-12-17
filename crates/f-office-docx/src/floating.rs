@@ -1264,7 +1264,11 @@ fn read_shape_with_isometry(
 /// shape whose rotation rounds to an odd quarter turn, the text box dimensions and insets swap
 /// about the box center. Unsupported vertical forms (`wordArtVert`, `mongolianVert`,
 /// `wordArtVertRtl`) lay out upright with [`crate::Feature::TurnedTextBox`].
-fn text_turn(reader: &mut PartReader, body: Option<NodeId>, look: Option<&ShapeLook>) -> TextTurn {
+pub(crate) fn text_turn(
+    reader: &mut PartReader,
+    body: Option<NodeId>,
+    look: Option<&ShapeLook>,
+) -> TextTurn {
     let doc = reader.doc;
     let flow = body.and_then(|body| reader.enumeration_in(body, (None, "vert"), TEXT_VERTICAL));
     let upright = body

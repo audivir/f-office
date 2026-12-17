@@ -4,15 +4,17 @@
 //! chart's frame, whatever box its own `a:xfrm` gives, and the shapes lie over the whole chart
 //! in the order of the part.
 
-use f_office_drawingml::shape::{ShapeLook, text_rect};
+use f_office_drawingml::shape::{Geometry, ShapeLook, text_rect};
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_units::scale::TENTHS;
+use f_office_units::scale::{FULL_TURN, QUARTER_TURN, TENTHS};
 use f_office_units::{Edges, Length};
 use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
 use super::Decimal;
-use crate::floating::{BoxText, Floating, TextAnchor, VerticalOverflow, body_insets, unbroken};
+use crate::floating::{
+    BoxText, Floating, TextAnchor, VerticalOverflow, body_insets, text_turn, unbroken,
+};
 use crate::ns::{A, C, CDR, R};
 use crate::params::{CHART_SHAPE_FONT_SIZE, TEXT_BOX_INSETS};
 use crate::picture::Picture;
@@ -42,7 +44,7 @@ pub(crate) fn read(
             continue;
         };
         for object in doc.child_elements(anchor) {
-            read_object(reader, object, place, theme, &mut parts);
+            read_object(reader, object, place, true, theme, &mut parts);
         }
     }
     parts
@@ -117,18 +119,45 @@ fn ratio(length: Length, (times, over): (i128, i128)) -> Option<Length> {
         .map(Length::from_units)
 }
 
+/// Unrotated box for a shape anchored by `cdr:relSizeAnchor` or `cdr:absSizeAnchor`: when
+/// `from_anchor` is true and `rotation` rounds to an odd quarter turn (`90°` or `270°`), Word
+/// interprets the anchor rectangle as the post-rotation box, so width and height swap about the
+/// anchor center before applying `rotation`. Group children (`from_anchor == false`) already
+/// specify unrotated `a:xfrm` dimensions.
+fn unrotated_anchor_box(place: Edges<Length>, rotation: i64, from_anchor: bool) -> Edges<Length> {
+    if !from_anchor || rotation == 0 {
+        return place;
+    }
+    let nearest_q = (rotation.rem_euclid(FULL_TURN) + QUARTER_TURN / 2) / QUARTER_TURN;
+    if nearest_q % 2 == 0 {
+        return place;
+    }
+    let cx = place.left + place.width().div_toward_zero(2);
+    let cy = place.top + place.height().div_toward_zero(2);
+    let (width, height) = (place.height(), place.width());
+    let left = cx - width.div_toward_zero(2);
+    let top = cy - height.div_toward_zero(2);
+    Edges {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    }
+}
+
 /// Reads the shape `object` of a drawing part, a shape (`cdr:sp`), a connector (`cdr:cxnSp`),
 /// a picture (`cdr:pic`) or a group (`cdr:grpSp`), in the box `place` of the frame.
 fn read_object(
     reader: &mut PartReader,
     object: NodeId,
     place: Edges<Length>,
+    from_anchor: bool,
     theme: &ShapeTheme,
     parts: &mut Parts,
 ) {
     let doc = reader.doc;
     if doc.is(object, CDR, "sp") {
-        shape(reader, object, place, theme, parts);
+        shape(reader, object, place, from_anchor, theme, parts);
     } else if doc.is(object, CDR, "cxnSp") {
         let look = ShapeLook::read(
             doc,
@@ -138,6 +167,7 @@ fn read_object(
             ),
             reader.drawing_warnings(),
         );
+        let place = unrotated_anchor_box(place, look.rotation(), from_anchor);
         parts.push((
             place.left,
             place.top,
@@ -176,44 +206,51 @@ fn shape(
     reader: &mut PartReader,
     sp: NodeId,
     place: Edges<Length>,
+    from_anchor: bool,
     theme: &ShapeTheme,
     parts: &mut Parts,
 ) {
     let doc = reader.doc;
     let props = doc.child(sp, CDR, "spPr");
     let style = doc.child(sp, CDR, "style");
+    let look = ShapeLook::read(doc, (props, style), reader.drawing_warnings());
+    let place = unrotated_anchor_box(place, look.rotation(), from_anchor);
     let (width, height) = (place.width(), place.height());
     let picture = props
         .and_then(|p| doc.child(p, A, "blipFill"))
         .and_then(|fill| Picture::from_fill(reader, fill, (width, height)));
+    let text_rotation = look.text_rotation();
+    let body_node = doc.child(sp, CDR, "txBody");
+    let turn = body_node
+        .map(|text| text_turn(reader, doc.child(text, A, "bodyPr"), Some(&look)))
+        .unwrap_or_default();
     parts.push((
         place.left,
         place.top,
         Floating {
             width,
             height,
-            look: Some(ShapeLook::read(
-                doc,
-                (props, style),
-                reader.drawing_warnings(),
-            )),
+            look: Some(look),
             picture,
             ..Floating::in_part(reader.part())
         },
     ));
-    let Some(text) = doc.child(sp, CDR, "txBody") else {
+    let Some(text) = body_node else {
         return;
     };
     // A run that sets no size takes its level's, else the size of text over a chart.
     let base = Base::of_style(reader, (style, text), theme, CHART_SHAPE_FONT_SIZE);
     let body = doc.child(text, A, "bodyPr");
     let blocks = text_blocks(reader, text, &base, theme);
+    let turn_look = (text_rotation != 0)
+        .then(|| ShapeLook::plain(Geometry::Rect, None, None).turned(text_rotation));
     parts.push((
         place.left,
         place.top,
         Floating {
             width,
             height,
+            look: turn_look,
             blocks,
             insets: body_insets(reader, body, TEXT_BOX_INSETS),
             anchor: TextAnchor::of(body.and_then(|b| doc.attribute(b, None, "anchor"))),
@@ -222,6 +259,7 @@ fn shape(
                 .and_then(|b| reader.enumeration_in(b, (None, "vertOverflow"), VERTICAL_OVERFLOW))
                 .unwrap_or(VerticalOverflow::Shown),
             preset_rect: props.and_then(|p| text_rect(doc, p)),
+            text_turn: turn,
             box_text: BoxText::SmartArt,
             ..Floating::in_part(reader.part())
         },
@@ -265,7 +303,7 @@ fn group(
             .and_then(|props| doc.child(props, A, "xfrm"))
             .and_then(|xfrm| xfrm_box(reader, xfrm, ("off", "ext")));
         if let Some(mapped) = own.and_then(|own| mapped(own, child, place)) {
-            read_object(reader, object, mapped, theme, parts);
+            read_object(reader, object, mapped, false, theme, parts);
         }
     }
 }
