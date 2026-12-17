@@ -34,7 +34,7 @@ pub(in crate::layout) struct OpenScripts {
     superscript: Option<Range<usize>>,
     box_start: Option<(usize, BaseBox)>,
     base_box: Option<Range<usize>>,
-    pre_base: Option<(usize, BaseBox)>,
+    pre_base: Option<(usize, bool)>,
     limits: Option<Drops>,
 }
 
@@ -124,7 +124,9 @@ pub(in crate::layout) fn mark(
             close_italic_box(shaper, pieces);
             start_pre(shaper, (open, pieces), props);
         }
-        ScriptMark::PreBase(kind) => mark_pre_base((open, pieces.len()), kind),
+        ScriptMark::PreBase { boxed, delimited } => {
+            mark_pre_base((open, pieces.len()), boxed, delimited);
+        }
         ScriptMark::PreEnd => end_pre((shaper, device), (open, pieces), props),
     }
 }
@@ -147,17 +149,14 @@ fn start_pre(
     open.push(scripts);
 }
 
-/// Records the start of an `m:sPre` base that may be a box, with its kind, so [`end_pre`] can
-/// clear the pre-scripts from it.
-fn mark_pre_base((open, start): (&mut [OpenScripts], usize), kind: Option<BaseBox>) {
-    if let (Some(kind), Some(scripts)) = (kind, open.last_mut()) {
-        scripts.pre_base = Some((start, kind));
+/// Records the start of a boxed `m:sPre` base so [`end_pre`] can clear the pre-scripts from it.
+fn mark_pre_base((open, start): (&mut [OpenScripts], usize), boxed: bool, delimited: bool) {
+    if boxed && let Some(scripts) = open.last_mut() {
+        scripts.pre_base = Some((start, delimited));
     }
 }
 
-/// Shifts pre-scripts away from an `m:sPre` base that is a box once the base has been measured
-/// ([`is_box`]): a base of normal text by its first glyph, beside which the pre-scripts stand, and
-/// a base that ends in delimiters by its closing delimiter.
+/// Shifts pre-scripts away from a boxed `m:sPre` base once the base has been measured.
 fn end_pre(
     (shaper, device): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenScripts>, &mut [Piece]),
@@ -166,19 +165,15 @@ fn end_pre(
     let Some(scripts) = open.pop() else {
         return;
     };
-    let Some((base_start, kind)) = scripts.pre_base else {
+    let Some((base_start, delimited)) = scripts.pre_base else {
         return;
     };
-    let base = pieces.get(base_start..).unwrap_or(&[]);
-    let beside = match kind {
-        BaseBox::NormalText => base.iter().position(|piece| matches!(piece, Piece::Glyph(_))),
-        BaseBox::Structure | BaseBox::Delimited => ending_glyph(base),
-    };
-    let glyph = match beside.and_then(|at| base.get(at)) {
-        Some(Piece::Glyph(glyph)) => Some(glyph),
-        _ => None,
-    };
-    if !is_box(shaper, kind, glyph) {
+    let grown = ending_glyph(pieces.get(base_start..).unwrap_or(&[]))
+        .and_then(|offset| pieces.get(base_start + offset))
+        .is_some_and(
+            |piece| matches!(piece, Piece::Glyph(glyph) if shaper.draws_grown_glyph(glyph)),
+        );
+    if delimited && !grown {
         return;
     }
     let drops = shaper
@@ -241,7 +236,11 @@ fn end_base(
         .last()
         .filter(|_| boxed)
         .and_then(|scripts| scripts.box_start)
-        .filter(|&(_, kind)| is_box(shaper, kind, last))
+        .filter(|&(_, kind)| match kind {
+            BaseBox::Structure => true,
+            BaseBox::Delimited => last.is_some_and(|glyph| shaper.draws_grown_glyph(glyph)),
+            BaseBox::NormalText => last.is_some_and(|glyph| plain_text(shaper, glyph)),
+        })
         .map(|(start, _)| start..pieces.len());
     let sized = sized_base_box(shaper, pieces, raw_base, props);
     let base = raw_base.filter(|&at| on_structure_baseline(shaper, pieces, at, props));
@@ -254,19 +253,6 @@ fn end_base(
         let mut scripts = OpenScripts::new(base, stacked);
         scripts.base_box = sized;
         open.push(scripts);
-    }
-}
-
-/// Whether a base that may be a box of `kind` is one, by `glyph`, its glyph beside the scripts
-/// (its last glyph for scripts after it, the first for pre-scripts of normal text) or its closing
-/// delimiter: a base of structures always, a base that ends in delimiters when its closing
-/// delimiter draws a grown glyph ([`Shaper::draws_grown_glyph`]), and a base of normal text when
-/// that glyph is normal text in a font without a `MATH` table ([`plain_text`]).
-fn is_box(shaper: &Shaper, kind: BaseBox, glyph: Option<&Glyph>) -> bool {
-    match kind {
-        BaseBox::Structure => true,
-        BaseBox::Delimited => glyph.is_some_and(|glyph| shaper.draws_grown_glyph(glyph)),
-        BaseBox::NormalText => glyph.is_some_and(|glyph| plain_text(shaper, glyph)),
     }
 }
 

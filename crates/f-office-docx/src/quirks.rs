@@ -3339,7 +3339,7 @@ pub enum LeadingFont {
     /// one, so that the run takes the room that a run of the math font takes there.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     EquationMathFont,
 }
 quirk!(LeadingFont: ScriptsOnly, EquationMathFont);
