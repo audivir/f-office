@@ -9,6 +9,7 @@ use f_office_xml::{NodeKey, XmlPart};
 pub(super) mod format;
 
 use super::{EditPosition, EditRange, PageOrientation, SourceDocument};
+use crate::character_class::CharacterClass;
 use crate::ns::W;
 use crate::params::{COLUMN_SPACE, DEFAULT_HEADER_DISTANCE, DEFAULT_MARGIN, DEFAULT_PAGE_SIZE};
 use crate::sources::StoryKey;
@@ -24,7 +25,9 @@ pub(crate) use format::Formats;
 pub struct WordCount {
     /// The number of pages: 1 here, which a caller with a layout replaces with its count.
     pub pages: usize,
-    /// The number of words, each a run of characters between white space.
+    /// The number of words: each East Asian character, such as a kanji, a kana or a Hangul
+    /// syllable, and each run of other characters between white space and East Asian
+    /// characters, as Word counts them.
     pub words: usize,
     /// The number of characters other than white space.
     pub chars_no_spaces: usize,
@@ -247,11 +250,31 @@ impl WordCount {
             .filter(|&ch| ch != OBJECT_REPLACEMENT)
             .collect();
         self.paragraphs += 1;
-        self.words += text.split_whitespace().count();
+        self.words += count_words(&text);
         self.chars_with_spaces += text.chars().count();
         self.chars_no_spaces += text.chars().filter(|c| !c.is_whitespace()).count();
         self.lines += text.chars().filter(|&c| c == '\n').count() + 1;
     }
+}
+
+/// The number of words of `text` as Word counts them: each East Asian character
+/// ([`CharacterClass::EastAsianWord`]) one word, and each run of other characters between
+/// white space and East Asian characters one word.
+fn count_words(text: &str) -> usize {
+    let mut words = 0;
+    let mut in_word = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            in_word = false;
+        } else if CharacterClass::EastAsianWord.contains(ch) {
+            words += 1;
+            in_word = false;
+        } else if !in_word {
+            words += 1;
+            in_word = true;
+        }
+    }
+    words
 }
 
 impl std::ops::AddAssign for WordCount {

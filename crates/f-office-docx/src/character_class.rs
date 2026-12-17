@@ -1,10 +1,11 @@
 //! Character classes: the sets of characters that the layout asks about a character, each a
 //! list of named ranges of Unicode blocks.
 //!
-//! Three classes say "East Asian character", each for its own use, and they hold different
+//! Four classes say "East Asian character", each for its own use, and they hold different
 //! ranges: the full-width cell of the character grid and of kinsoku breaks, the East Asian font,
-//! and Word's automatic space between East Asian text and Latin text or digits. This table keeps
-//! the distinct ranges for each use in one place.
+//! Word's automatic space between East Asian text and Latin text or digits, and the word count,
+//! which counts each such character as a word. This table keeps the distinct ranges for each use
+//! in one place.
 
 /// A range of code points that a character class lists, named after the Unicode blocks that it
 /// covers.
@@ -40,6 +41,8 @@ enum UnicodeBlock {
     /// Ideographic Description Characters with the unassigned code points before them,
     /// U+2FE0 to U+2FFF.
     IdeographicDescriptionCharacters,
+    /// Ideographic Description Characters alone, U+2FF0 to U+2FFF.
+    IdeographicDescriptionBlock,
     /// CJK Symbols and Punctuation, U+3000 to U+303F.
     CjkSymbolsAndPunctuation,
     /// Hiragana and Katakana, U+3040 to U+30FF.
@@ -48,12 +51,19 @@ enum UnicodeBlock {
     /// Kanbun, CJK Strokes, Katakana Phonetic Extensions, Enclosed CJK Letters and Months, and
     /// CJK Compatibility.
     BopomofoToCjkCompatibility,
+    /// Bopomofo to Kanbun, U+3100 to U+319F: Bopomofo, Hangul Compatibility Jamo and Kanbun.
+    BopomofoToKanbun,
+    /// Katakana Phonetic Extensions to CJK Compatibility, U+31F0 to U+33FF: Katakana Phonetic
+    /// Extensions, Enclosed CJK Letters and Months, and CJK Compatibility.
+    KatakanaPhoneticExtensionsToCjkCompatibility,
     /// CJK Unified Ideographs Extension A, U+3400 to U+4DBF.
     CjkUnifiedIdeographsExtensionA,
     /// Yijing Hexagram Symbols, U+4DC0 to U+4DFF.
     YijingHexagramSymbols,
     /// CJK Unified Ideographs, U+4E00 to U+9FFF.
     CjkUnifiedIdeographs,
+    /// Yi Syllables and Yi Radicals, U+A000 to U+A4CF.
+    YiSyllablesAndRadicals,
     /// Latin Extended-D, U+A720 to U+A7FF.
     LatinExtendedD,
     /// Hangul Jamo Extended-A, U+A960 to U+A97F.
@@ -62,10 +72,14 @@ enum UnicodeBlock {
     LatinExtendedE,
     /// Hangul Syllables, U+AC00 to U+D7AF.
     HangulSyllables,
+    /// Hangul Jamo Extended-B, U+D7B0 to U+D7FF.
+    HangulJamoExtendedB,
     /// CJK Compatibility Ideographs, U+F900 to U+FAFF.
     CjkCompatibilityIdeographs,
     /// CJK Compatibility Forms, U+FE30 to U+FE4F.
     CjkCompatibilityForms,
+    /// Small Form Variants, U+FE50 to U+FE6F.
+    SmallFormVariants,
     /// The full-width forms of Halfwidth and Fullwidth Forms, U+FF00 to U+FF60.
     FullwidthForms,
     /// The half-width forms of Halfwidth and Fullwidth Forms, U+FF61 to U+FFDF.
@@ -76,9 +90,15 @@ enum UnicodeBlock {
     HalfwidthSigns,
     /// Mathematical Alphanumeric Symbols, U+1D400 to U+1D7FF.
     MathematicalAlphanumericSymbols,
+    /// Kana Supplement to Nushu, U+1B000 to U+1B3FF: Kana Supplement, Kana Extended-A, Small
+    /// Kana Extension, Nushu and the code points after them.
+    KanaSupplementToNushu,
     /// The Supplementary Ideographic Plane, U+20000 to U+2FFFF: CJK Unified Ideographs
     /// Extension B and later.
     SupplementaryIdeographicPlane,
+    /// The start of the Tertiary Ideographic Plane, U+30000 to U+337FF: CJK Unified Ideographs
+    /// Extension G and later.
+    TertiaryIdeographicPlaneStart,
 }
 
 impl UnicodeBlock {
@@ -99,24 +119,32 @@ impl UnicodeBlock {
             Self::LatinExtendedC => ('\u{2C60}', '\u{2C7F}'),
             Self::CjkAndKangxiRadicals => ('\u{2E80}', '\u{2FDF}'),
             Self::IdeographicDescriptionCharacters => ('\u{2FE0}', '\u{2FFF}'),
+            Self::IdeographicDescriptionBlock => ('\u{2FF0}', '\u{2FFF}'),
             Self::CjkSymbolsAndPunctuation => ('\u{3000}', '\u{303F}'),
             Self::HiraganaAndKatakana => ('\u{3040}', '\u{30FF}'),
             Self::BopomofoToCjkCompatibility => ('\u{3100}', '\u{33FF}'),
+            Self::BopomofoToKanbun => ('\u{3100}', '\u{319F}'),
+            Self::KatakanaPhoneticExtensionsToCjkCompatibility => ('\u{31F0}', '\u{33FF}'),
             Self::CjkUnifiedIdeographsExtensionA => ('\u{3400}', '\u{4DBF}'),
             Self::YijingHexagramSymbols => ('\u{4DC0}', '\u{4DFF}'),
             Self::CjkUnifiedIdeographs => ('\u{4E00}', '\u{9FFF}'),
+            Self::YiSyllablesAndRadicals => ('\u{A000}', '\u{A4CF}'),
             Self::LatinExtendedD => ('\u{A720}', '\u{A7FF}'),
             Self::HangulJamoExtendedA => ('\u{A960}', '\u{A97F}'),
             Self::LatinExtendedE => ('\u{AB30}', '\u{AB6F}'),
             Self::HangulSyllables => ('\u{AC00}', '\u{D7AF}'),
+            Self::HangulJamoExtendedB => ('\u{D7B0}', '\u{D7FF}'),
             Self::CjkCompatibilityIdeographs => ('\u{F900}', '\u{FAFF}'),
             Self::CjkCompatibilityForms => ('\u{FE30}', '\u{FE4F}'),
+            Self::SmallFormVariants => ('\u{FE50}', '\u{FE6F}'),
             Self::FullwidthForms => ('\u{FF00}', '\u{FF60}'),
             Self::HalfwidthForms => ('\u{FF61}', '\u{FFDF}'),
             Self::FullwidthSigns => ('\u{FFE0}', '\u{FFE6}'),
             Self::HalfwidthSigns => ('\u{FFE7}', '\u{FFEF}'),
             Self::MathematicalAlphanumericSymbols => ('\u{1D400}', '\u{1D7FF}'),
+            Self::KanaSupplementToNushu => ('\u{1B000}', '\u{1B3FF}'),
             Self::SupplementaryIdeographicPlane => ('\u{20000}', '\u{2FFFF}'),
+            Self::TertiaryIdeographicPlaneStart => ('\u{30000}', '\u{337FF}'),
         }
     }
 }
@@ -137,6 +165,11 @@ pub(crate) enum CharacterClass {
     /// A Chinese, Japanese or Korean letter for Word's automatic space between East Asian text
     /// and Latin text or digits: an ideograph, kana or a Hangul syllable.
     EastAsianSpacing,
+    /// A character that Word counts as a word of its own (**East Asian word**): Hangul, the CJK
+    /// radicals, punctuation, kana, ideographs and compatibility characters, Bopomofo, Yi, and
+    /// the full-width and half-width forms. A run of other characters between white space and
+    /// such characters is one word.
+    EastAsianWord,
     /// A letter of the Latin Extended-A, Greek and Cyrillic blocks, which takes Calibri in a
     /// run that splits by the character set of its suffixed font name, where code page 1252
     /// lacks it ([`in_code_page_1252`]).
@@ -210,6 +243,31 @@ impl CharacterClass {
                 UnicodeBlock::CjkUnifiedIdeographs,
                 UnicodeBlock::HangulSyllables,
                 UnicodeBlock::CjkCompatibilityIdeographs,
+            ],
+            Self::EastAsianWord => &[
+                UnicodeBlock::HangulJamo,
+                UnicodeBlock::CjkAndKangxiRadicals,
+                UnicodeBlock::IdeographicDescriptionBlock,
+                UnicodeBlock::CjkSymbolsAndPunctuation,
+                UnicodeBlock::HiraganaAndKatakana,
+                UnicodeBlock::BopomofoToKanbun,
+                UnicodeBlock::KatakanaPhoneticExtensionsToCjkCompatibility,
+                UnicodeBlock::CjkUnifiedIdeographsExtensionA,
+                UnicodeBlock::CjkUnifiedIdeographs,
+                UnicodeBlock::YiSyllablesAndRadicals,
+                UnicodeBlock::HangulJamoExtendedA,
+                UnicodeBlock::HangulSyllables,
+                UnicodeBlock::HangulJamoExtendedB,
+                UnicodeBlock::CjkCompatibilityIdeographs,
+                UnicodeBlock::CjkCompatibilityForms,
+                UnicodeBlock::SmallFormVariants,
+                UnicodeBlock::FullwidthForms,
+                UnicodeBlock::HalfwidthForms,
+                UnicodeBlock::FullwidthSigns,
+                UnicodeBlock::HalfwidthSigns,
+                UnicodeBlock::KanaSupplementToNushu,
+                UnicodeBlock::SupplementaryIdeographicPlane,
+                UnicodeBlock::TertiaryIdeographicPlaneStart,
             ],
             Self::SplitLetter => &[
                 UnicodeBlock::LatinExtendedA,

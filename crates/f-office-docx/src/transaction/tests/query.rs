@@ -135,6 +135,40 @@ fn the_counts_of_each_paragraph_add_up_to_the_count_of_the_body() {
 }
 
 #[test]
+fn the_word_count_counts_each_east_asian_character_as_a_word() {
+    // The counts of Word for Windows (`Document.ComputeStatistics(wdStatisticWords)`).
+    let cases = [
+        ("日本語カタカナとひらがな。", 13),
+        ("Word で日本語。", 6),
+        ("日本語 English mixed テキスト", 9),
+        ("abc日本", 3),
+        ("abc、def", 3),
+        ("あ\u{3000}い", 2),
+        ("ＡＢＣ\u{3000}ＤＥＦ", 6),
+        ("a－b", 3),
+        ("ｶﾞ", 2),
+        ("한국어 문장", 5),
+        ("中文测试", 4),
+        ("𠮷野家", 3),
+        ("あ…い", 3),
+        ("①②", 1),
+        ("a\u{31C0}b", 1),
+        ("a\u{4DC0}b", 1),
+        ("a\u{FE10}b", 1),
+        ("a\u{A000}b", 3),
+        ("a\u{FE50}b", 3),
+        ("a\u{1B000}b", 3),
+        ("a\u{337FF}b", 3),
+        ("a\u{33800}b", 1),
+    ];
+    for (text, words) in cases {
+        let mut count = WordCount::default();
+        count.add_paragraph(text);
+        assert_eq!(count.words, words, "{text}");
+    }
+}
+
+#[test]
 fn find_matches_by_case_and_word() {
     let source = source(BODY);
     assert_eq!(
