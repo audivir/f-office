@@ -8408,11 +8408,7 @@ fn build_secondary_axis(
 }
 
 /// The line and tick marks of an axis, omitted when the axis is deleted (`c:delete val="1"`).
-fn shown_axis_line(
-    deleted: bool,
-    line: ElementLook,
-    ticks: AxisTicks,
-) -> (ElementLook, AxisTicks) {
+fn shown_axis_line(deleted: bool, line: ElementLook, ticks: AxisTicks) -> (ElementLook, AxisTicks) {
     if deleted {
         (ElementLook::none(), AxisTicks::NONE)
     } else {

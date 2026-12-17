@@ -85,12 +85,9 @@ impl Layout<'_> {
             return Vec::new();
         };
         let mut items = Vec::new();
-        if let Some(span) = super::tick_span(
-            chart.ticks.category.major,
-            crossing,
-            lines.top_part(),
-            true,
-        ) {
+        if let Some(span) =
+            super::tick_span(chart.ticks.category.major, crossing, lines.top_part(), true)
+        {
             for value in axis.labels() {
                 if let Some(x) = self.place(axis, (plot.left, plot.right), value) {
                     items.extend(self.chart_upright(&chart.axis, span, x));

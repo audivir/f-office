@@ -8486,8 +8486,8 @@ fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
     use crate::quirks::ChartStyleLook;
     use crate::reader::settings::PlotRules;
 
-    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
-        .with_style_look(ChartStyleLook::StyleTwo);
+    let rules =
+        PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo);
     let read = |cat_ticks: &str, val_ticks: &str| {
         let xml = bare_chart()
             .replaced(
