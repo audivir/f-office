@@ -12912,3 +12912,210 @@ fn lays_out_bar_area_combo_and_extended_axis_crossings() {
     );
     assert_eq!(rendered, (true, true, true));
 }
+
+#[test]
+fn lays_out_negative_x_scatter_charts() {
+    use crate::chart::{
+        BlankSpan, DataLabelParts, DataLabelPosition, DataLabelText, DataLabelTextAlign,
+        DataLabelTurn, LabelFormat, LineLook, ScatterCrossBetween, SeriesFill, SeriesLabels,
+        SetScale, TextCaps, ValueLabels,
+    };
+    use crate::quirks::{ChartDataLabels, ChartScatter};
+
+    // Zero-straddling scatter axes accept a unit whose needed span fits in `most`
+    // even when snapping both ends outward yields `most + 1` steps.
+    let xy_axis = ValueAxis::over_xy(
+        [decimal("-4"), decimal("5")].into_iter(),
+        SetScale::default(),
+        10,
+    )
+    .unwrap();
+    assert_eq!(
+        (xy_axis.low, xy_axis.high, xy_axis.unit, xy_axis.steps),
+        (decimal("-5"), decimal("6"), decimal("1"), 11)
+    );
+
+    let frame = Edges {
+        left: points(72),
+        top: points(72),
+        right: points(504),
+        bottom: points(360),
+    };
+    let mut scatter = Columns::plain(
+        vec![crate::chart::Series {
+            name: Some("S1".into()),
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::from_hex("4472C4").unwrap())),
+            values: vec![Some(decimal("-4")), None, Some(decimal("5"))],
+            labels: SeriesLabels::Values(Box::new(DataLabelText {
+                position: DataLabelPosition::Top,
+                turn: DataLabelTurn::None,
+                size: 18,
+                font: FontRef::MinorLatin,
+                bold: false,
+                italic: false,
+                caps: TextCaps::None,
+                fill: None,
+                insets: Edges {
+                    left: Length::ZERO,
+                    top: Length::ZERO,
+                    right: Length::ZERO,
+                    bottom: Length::ZERO,
+                },
+                format: LabelFormat::all_digits(),
+                point_formats: Vec::new(),
+                parts: DataLabelParts {
+                    show_cat_name: true,
+                    show_val: true,
+                    ..DataLabelParts::default()
+                },
+                show_default: true,
+                point_overrides: Vec::new(),
+                leader_lines: None,
+                box_look: None,
+                text_align: DataLabelTextAlign::default(),
+                manual_size: None,
+            })),
+        }],
+        3,
+        ChartGroup::Scatter {
+            looks: vec![LineLook {
+                width: Some(crate::chart::StyleWidth::Set(points(1))),
+                dash: None,
+                compound: f_office_drawingml::shape::CompoundLine::Single,
+                form: crate::chart::LineForm::Straight,
+                marker: None,
+            }],
+            x_values: vec![vec![decimal("-4"), decimal("0"), decimal("5")]],
+            x_scale: SetScale::default(),
+        },
+        None,
+    );
+    scatter.span_blanks = BlankSpan::Span;
+    scatter.scatter_cross_between = ScatterCrossBetween {
+        x_between: true,
+        y_between: true,
+    };
+    let mut scatter_low = scatter.clone();
+    scatter_low.axis_forms.value_labels = ValueLabels::Low;
+
+    let mut results = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartScatter::Drawn)
+                .with_variant(ChartDataLabels::OuterEnd)
+        },
+        |layout| {
+            let s_items = layout.columns(&scatter, frame).unwrap().0;
+            let s_low_items = layout.columns(&scatter_low, frame).unwrap().0;
+            let has_label =
+                |items: &[Item], needle: &str| runs_of(items).iter().any(|r| r.0.contains(needle));
+            results = Some((
+                has_label(&s_items, "-4, -4"),
+                has_label(&s_low_items, "-4, -4"),
+            ));
+        },
+    );
+    assert_eq!(results, Some((true, true)));
+}
+
+#[test]
+fn lays_out_2d_bubble_charts() {
+    use crate::chart::{
+        BubbleGroup, BubbleSizeMode, BubbleSizeRepresents, DataLabelParts, DataLabelPosition,
+        DataLabelText, DataLabelTextAlign, DataLabelTurn, LabelFormat, LegendPlace, SeriesFill,
+        SeriesLabels, SetScale, TextCaps,
+    };
+    use crate::quirks::{ChartDataLabels, ChartScatter};
+
+    let bub_axis = ValueAxis::over_bubble(
+        [decimal("2"), decimal("9.5")].into_iter(),
+        SetScale::default(),
+        10,
+        100,
+    )
+    .unwrap();
+    assert_eq!(
+        (bub_axis.low, bub_axis.high, bub_axis.unit),
+        (decimal("0"), decimal("12"), decimal("2"))
+    );
+
+    let frame = Edges {
+        left: points(72),
+        top: points(72),
+        right: points(504),
+        bottom: points(360),
+    };
+    let mut bubble = Columns::plain(
+        vec![crate::chart::Series {
+            name: Some("B1".into()),
+            fill: SeriesFill::Color(DrawColor::rgb(Rgb::from_hex("4472C4").unwrap())),
+            values: vec![Some(decimal("15")), Some(decimal("60"))],
+            labels: SeriesLabels::Values(Box::new(DataLabelText {
+                position: DataLabelPosition::Top,
+                turn: DataLabelTurn::None,
+                size: 18,
+                font: FontRef::MinorLatin,
+                bold: false,
+                italic: false,
+                caps: TextCaps::None,
+                fill: None,
+                insets: Edges {
+                    left: Length::ZERO,
+                    top: Length::ZERO,
+                    right: Length::ZERO,
+                    bottom: Length::ZERO,
+                },
+                format: LabelFormat::all_digits(),
+                point_formats: Vec::new(),
+                parts: DataLabelParts {
+                    show_val: false,
+                    bubble_size: BubbleSizeMode::Shown,
+                    ..DataLabelParts::default()
+                },
+                show_default: true,
+                point_overrides: Vec::new(),
+                leader_lines: None,
+                box_look: None,
+                text_align: DataLabelTextAlign::default(),
+                manual_size: None,
+            })),
+        }],
+        2,
+        ChartGroup::Bubble(Box::new(BubbleGroup {
+            outlines: vec![None],
+            x_values: vec![vec![decimal("2"), decimal("9.5")]],
+            sizes: vec![vec![Some(decimal("-12")), Some(decimal("48"))]],
+            x_scale: SetScale::default(),
+            bubble_scale: 100,
+            size_represents: BubbleSizeRepresents::Area,
+            show_neg_bubbles: true,
+        })),
+        None,
+    );
+    bubble.legend = Some(LegendPlace::Bottom);
+
+    let mut results = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartScatter::Drawn)
+                .with_variant(ChartDataLabels::OuterEnd)
+        },
+        |layout| {
+            let b_items = layout.columns(&bubble, frame).unwrap().0;
+            let has_label =
+                |items: &[Item], needle: &str| runs_of(items).iter().any(|r| r.0.contains(needle));
+            let has_clip_group = b_items.iter().any(|it| matches!(it, Item::Group(_)));
+            results = Some((
+                has_label(&b_items, "-12") && has_label(&b_items, "48"),
+                has_clip_group,
+                matches!(
+                    super::legend::Keys::of(&bubble),
+                    super::legend::Keys::Squares
+                ),
+            ));
+        },
+    );
+    assert_eq!(results, Some((true, true, true)));
+}
