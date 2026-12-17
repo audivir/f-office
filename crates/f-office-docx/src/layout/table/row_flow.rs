@@ -77,17 +77,31 @@ impl Layout<'_> {
     /// 15 where the target lays a drawing anchored in a cell but outside it out in the flow
     /// that holds the table, and of an inline table of the body where the body's wraps inside
     /// its height move it: before mode 15 its rows, and from mode 15 the rows that meet a wrap
-    /// that the whole table stays above. `None` for any other table, whose drawings outside
-    /// their cells stay in the cells' flow.
-    pub(super) fn row_flow_of(&self, shape: &Shape) -> Option<RowFlow> {
+    /// that the whole table stays above (`held`, on the table's first page). `None` for any
+    /// other table, whose drawings outside their cells stay in the cells' flow.
+    pub(super) fn row_flow_of(&self, shape: &Shape, held: bool) -> Option<RowFlow> {
         let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
         let legacy = body && shape.follows_column() && !self.uses_modern_floating_layout();
+        let wraps = self.wraps_inside(shape);
         let flow = RowFlow {
             outside_cells: legacy && decisions::row_wrap(&self.context.quirks, ()).is_some(),
-            body: self.wraps_inside(shape) != WrapsInsideTable::Nothing,
+            body: match wraps {
+                WrapsInsideTable::Rows => true,
+                WrapsInsideTable::Table => held,
+                WrapsInsideTable::Nothing => false,
+            },
             ..RowFlow::default()
         };
-        (flow.outside_cells || flow.body).then_some(flow)
+        (flow.outside_cells || wraps != WrapsInsideTable::Nothing).then_some(flow)
+    }
+
+    /// Notes whether the body's wraps move the rows that they meet on the page where the table
+    /// goes on, from compatibility mode 15, where the whole table moves for such wraps: only
+    /// where a wrap that starts below the table's top held it there (`held`).
+    pub(super) fn hold_rows(&mut self, held: bool) {
+        if let Some(flow) = self.row_flow.as_mut() {
+            flow.body = held;
+        }
     }
 
     /// Ends the row flow of a table after its rows and puts `outer`, the row flow of the flow

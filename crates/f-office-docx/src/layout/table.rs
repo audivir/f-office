@@ -701,8 +701,11 @@ impl Layout<'_> {
             &self.shape_context(),
             &least,
         );
-        let narrowed =
-            self.page.is_none() && self.clear_table_wraps(&mut shape, &outer, &mut table_column);
+        let (narrowed, held) = if self.page.is_none() {
+            self.clear_table_wraps(&mut shape, &outer, &mut table_column)
+        } else {
+            (false, false)
+        };
         if narrowed {
             shape = self.shape_in_gap((table, style), (&outer, &table_column), &least, &shape);
         }
@@ -730,7 +733,7 @@ impl Layout<'_> {
         let hides_rows = matches!(shown, Cow::Owned(_));
         let frame = self.table_frame((&shown, hides_rows), &start, narrowed);
         let rows = self.enter_table_rows(frame);
-        let flow = self.row_flow_of(&shape);
+        let flow = self.row_flow_of(&shape, held);
         let outer_flow = std::mem::replace(&mut self.row_flow, flow);
         self.rows(&mut shape, (paging, paginate.then_some(around)));
         self.leave_table_rows(rows);
@@ -781,19 +784,20 @@ impl Layout<'_> {
     /// `outer` and leave no clear horizontal band wide enough for the table, or narrows
     /// `table_column` to the clear band beside intruding wraps when the table fits there. Wraps
     /// wholly outside `outer` (such as margin or other-column drawings) do not move the table.
-    /// Returns `true` when `table_column` changed and the table's [`Shape`] must be rebuilt.
+    /// Returns whether `table_column` changed and the table's [`Shape`] must be rebuilt, and
+    /// whether a wrap that starts below the table's top held the table where it lies.
     fn clear_table_wraps(
         &mut self,
         shape: &mut Shape,
         outer: &Column,
         table_column: &mut Column,
-    ) -> bool {
+    ) -> (bool, bool) {
         if self.bands.is_empty() && self.squares.is_empty() {
-            return false;
+            return (false, false);
         }
         let Some((&grid_start, &grid_end)) = shape.grid.lines.first().zip(shape.grid.lines.last())
         else {
-            return false;
+            return (false, false);
         };
         let table_span = (grid_start.min(grid_end), grid_start.max(grid_end));
         let col = (outer.left, outer.left + outer.width);
@@ -825,9 +829,9 @@ impl Layout<'_> {
         if let Some((gl, gw)) = resolved.narrowed {
             table_column.left = gl;
             table_column.width = gw;
-            return true;
+            return (true, resolved.held);
         }
-        false
+        (false, resolved.held)
     }
 
     /// The shape of `table` with `style` that the wraps of the page moved across from the column
@@ -992,6 +996,9 @@ impl Layout<'_> {
         );
         if resolved.y != start_y {
             self.move_to(resolved.y);
+        }
+        if whole_height {
+            self.hold_rows(resolved.held);
         }
         if let Some((gl, gw)) = resolved.narrowed {
             dx += self.realign_table_to(shape, gl, gw, false);
@@ -1497,12 +1504,21 @@ impl TableWrapQuery {
     /// Where the table stays, rather than move down to `below` from `y`: at `start_y` on an empty
     /// page whose body ends at or above `below` (`body_end`), and at `y` where every wrap that
     /// moves it starts below `y` (`inside`) and its first row does not fit at `below`
-    /// (`inside_limit`).
-    fn stays(&self, y: Length, below: Length, inside: bool) -> Option<Length> {
+    /// (`inside_limit`). Where such wraps start below `y`, the place says that they held the
+    /// table.
+    fn stays(&self, y: Length, below: Length, inside: bool) -> Option<ClearedTablePlace> {
         if self.body_end.is_some_and(|end| below >= end) {
-            return Some(self.start_y);
+            return Some(ClearedTablePlace {
+                held: inside,
+                ..ClearedTablePlace::at(self.start_y)
+            });
         }
-        (inside && self.inside_limit.is_some_and(|limit| below > limit)).then_some(y)
+        let held = inside && self.inside_limit.is_some_and(|limit| below > limit);
+        held.then_some(ClearedTablePlace {
+            y,
+            narrowed: None,
+            held,
+        })
     }
 }
 
@@ -1510,6 +1526,21 @@ impl TableWrapQuery {
 struct ClearedTablePlace {
     y: Length,
     narrowed: Option<(Length, Length)>,
+    /// Whether a wrap that starts below the table's top held the table at `y`, because its
+    /// first row does not fit below the wrap: the rows that such a wrap meets then move one by
+    /// one.
+    held: bool,
+}
+
+impl ClearedTablePlace {
+    /// The place at `y` in the table's own column, where no wrap held the table.
+    const fn at(y: Length) -> Self {
+        Self {
+            y,
+            narrowed: None,
+            held: false,
+        }
+    }
 }
 
 /// How an inline table fits into the horizontal gaps left by intruding square wraps.
@@ -1543,8 +1574,8 @@ fn resolve_table_wraps(
         };
         if let Some((below, inside)) = intruding_band_below(bands, (y, reach), col_left, col_right)
         {
-            if let Some(y) = query.stays(y, below, inside) {
-                return ClearedTablePlace { y, narrowed: None };
+            if let Some(place) = query.stays(y, below, inside) {
+                return place;
             }
             y = below;
             continue;
@@ -1556,7 +1587,7 @@ fn resolve_table_wraps(
             col_right,
         );
         if intruding.is_empty() {
-            return ClearedTablePlace { y, narrowed: None };
+            return ClearedTablePlace::at(y);
         }
         let gaps = clear_horizontal_gaps(col_left, col_right, &intruding);
         match matching_table_gap(
@@ -1565,11 +1596,11 @@ fn resolve_table_wraps(
             table_width,
             query.allow_side_shift,
         ) {
-            GapFit::FitsUnshifted => return ClearedTablePlace { y, narrowed: None },
+            GapFit::FitsUnshifted => return ClearedTablePlace::at(y),
             GapFit::ShiftTo(gl, gw) => {
                 return ClearedTablePlace {
-                    y,
                     narrowed: Some((gl, gw)),
+                    ..ClearedTablePlace::at(y)
                 };
             }
             GapFit::Blocked => {}
@@ -1580,15 +1611,15 @@ fn resolve_table_wraps(
             .filter(|&b| b > y)
             .min()
         else {
-            return ClearedTablePlace { y, narrowed: None };
+            return ClearedTablePlace::at(y);
         };
         let inside = intruding.iter().all(|&(sq, _, _)| sq.top > y);
-        if let Some(y) = query.stays(y, below, inside) {
-            return ClearedTablePlace { y, narrowed: None };
+        if let Some(place) = query.stays(y, below, inside) {
+            return place;
         }
         y = below;
     }
-    ClearedTablePlace { y, narrowed: None }
+    ClearedTablePlace::at(y)
 }
 
 /// The lowest bottom of any band covering `y`, or meeting the height `reach` below it where that
