@@ -1209,3 +1209,108 @@ fn round_trips_and_draws_vertical_3d_bar_gridlines() {
         "vertical wall gridline pixels should be painted"
     );
 }
+
+#[test]
+fn round_trips_and_draws_perspective_and_ortho_3d_column_charts() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let deg = |d: i64| Angle::from_sixty_thousandths(d * 60_000);
+    let margin = Share::ratio(139, 10_000).unwrap();
+
+    // Frustum perspective (`fov = 15°`) fills the full plot box and foreshortens back vs front.
+    let mut chart = ColumnChart::new(
+        (deg(15), deg(20)),
+        (px(400), px(200)),
+        px(80),
+        (px(6), px(13)),
+    );
+    chart.perspective = Some((deg(15), margin));
+    chart.walls = [
+        WallSurface::new(Some([0xC8, 0xD8, 0xE8]), None),
+        WallSurface::new(Some([0xE8, 0xD8, 0xC8]), None),
+        WallSurface::new(Some([0xD8, 0xE8, 0xC8]), None),
+    ];
+    chart.gridlines = vec![WallLine::new(px(100), px(2), [0x86, 0x86, 0x86])];
+    chart.columns = vec![Column::new(
+        (px(60), px(140)),
+        px(120),
+        (px(20), px(60)),
+        [0x44, 0x72, 0xC4],
+    )];
+    assert_eq!(
+        chart.box_shares_in((px(400), px(200))),
+        Some((Share::ratio(1, 1).unwrap(), Share::ratio(1, 1).unwrap()))
+    );
+    let pic = Picture {
+        width: 400,
+        height: 200,
+        scene: Scene::Columns(chart.clone()),
+    };
+    let encoded = pic.encode();
+    assert_eq!(bytes::read(&encoded), Some(pic.clone()));
+    let front_l = pic.column_point(px(0), px(0), px(0)).unwrap();
+    let front_r = pic.column_point(px(400), px(0), px(0)).unwrap();
+    let back_l = pic.column_point(px(0), px(0), px(80)).unwrap();
+    let back_r = pic.column_point(px(400), px(0), px(80)).unwrap();
+    assert!(
+        front_r.across.hundred_thousandths() - front_l.across.hundred_thousandths()
+            > back_r.across.hundred_thousandths() - back_l.across.hundred_thousandths(),
+        "perspective back edge must be narrower than front edge"
+    );
+    let rgba = draw(&encoded, u64::MAX).expect("perspective column chart should draw");
+    let has_rgb = |rgba: &Rgba, target: [u8; 3]| {
+        rgba.pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|p| p[3] == 255 && [p[0], p[1], p[2]] == target)
+    };
+    assert!(has_rgb(&rgba, [0x97, 0xA3, 0xB1]), "floor tone #97a3b1");
+    assert!(has_rgb(&rgba, [0x93, 0x89, 0x7F]), "sideWall tone #93897f");
+    assert!(has_rgb(&rgba, [0x2A, 0x48, 0x7E]), "bar side tone #2a487e");
+
+    // Flipped yaw (`rotY = 340°`) moves the side wall to the right and mirrors light x so
+    // the right side wall and left bar face keep the exact same lit side tones.
+    let mut flipped = chart.clone();
+    flipped.turn = deg(340);
+    let flipped_pic = Picture {
+        width: 400,
+        height: 200,
+        scene: Scene::Columns(flipped),
+    };
+    let flipped_rgba =
+        draw(&flipped_pic.encode(), u64::MAX).expect("rotY=340 perspective chart should draw");
+    assert!(
+        has_rgb(&flipped_rgba, [0x93, 0x89, 0x7F]),
+        "flipped right sideWall tone #93897f"
+    );
+    assert!(
+        has_rgb(&flipped_rgba, [0x2A, 0x48, 0x7E]),
+        "flipped left bar side tone #2a487e"
+    );
+
+    // Orthographic 3-D rotation (`fov = 0°`) round-trips and keeps parallel front/back widths equal.
+    let mut ortho = chart;
+    ortho.perspective = Some((Angle::from_sixty_thousandths(0), margin));
+    let ortho_pic = Picture {
+        width: 400,
+        height: 200,
+        scene: Scene::Columns(ortho),
+    };
+    let ortho_encoded = ortho_pic.encode();
+    assert_eq!(bytes::read(&ortho_encoded), Some(ortho_pic.clone()));
+    let of_l = ortho_pic.column_point(px(0), px(0), px(0)).unwrap();
+    let of_r = ortho_pic.column_point(px(400), px(0), px(0)).unwrap();
+    let ob_l = ortho_pic.column_point(px(0), px(0), px(80)).unwrap();
+    let ob_r = ortho_pic.column_point(px(400), px(0), px(80)).unwrap();
+    let front_span = of_r.across.hundred_thousandths() - of_l.across.hundred_thousandths();
+    let back_span = ob_r.across.hundred_thousandths() - ob_l.across.hundred_thousandths();
+    assert!(
+        front_span.abs_diff(back_span) <= 2,
+        "ortho front ({front_span}) and back ({back_span}) spans must match"
+    );
+    let ortho_rgba = draw(&ortho_encoded, u64::MAX).expect("ortho 3-D chart should draw");
+    assert!(
+        has_rgb(&ortho_rgba, [0xD9, 0xE9, 0xC9]),
+        "ortho backWall tone #d9e9c9"
+    );
+}

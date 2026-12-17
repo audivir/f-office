@@ -147,9 +147,11 @@ impl Camera {
     /// Unit vector from `point` toward the viewer, in model space.
     fn viewer_at(&self, point: Vector) -> Vector {
         match self.mode {
-            Mode::Ortho { .. } => {
-                unit(inv_rotate([0.0, 0.0, -1.0], self.sin_cos_turn, self.sin_cos_tilt))
-            }
+            Mode::Ortho { .. } => unit(inv_rotate(
+                [0.0, 0.0, -1.0],
+                self.sin_cos_turn,
+                self.sin_cos_tilt,
+            )),
             Mode::Frustum { cam_world, .. } => {
                 let centered = [
                     point[0] - self.center[0],
@@ -308,8 +310,22 @@ fn push_gridlines(
         let back_side = [side_x, up, depth];
         let back_left = [0.0, up, depth];
         let back_right = [width, up, depth];
-        push_line(camera, (front_side, back_side), half, line.color, line_bias, out);
-        push_line(camera, (back_left, back_right), half, line.color, line_bias, out);
+        push_line(
+            camera,
+            (front_side, back_side),
+            half,
+            line.color,
+            line_bias,
+            out,
+        );
+        push_line(
+            camera,
+            (back_left, back_right),
+            half,
+            line.color,
+            line_bias,
+            out,
+        );
     }
     for line in &chart.vertical_gridlines {
         let across = pixels(line.height);
@@ -317,8 +333,22 @@ fn push_gridlines(
         let front_bottom = [across, 0.0, 0.0];
         let back_bottom = [across, 0.0, depth];
         let back_top = [across, height, depth];
-        push_line(camera, (front_bottom, back_bottom), half, line.color, line_bias, out);
-        push_line(camera, (back_bottom, back_top), half, line.color, line_bias, out);
+        push_line(
+            camera,
+            (front_bottom, back_bottom),
+            half,
+            line.color,
+            line_bias,
+            out,
+        );
+        push_line(
+            camera,
+            (back_bottom, back_top),
+            half,
+            line.color,
+            line_bias,
+            out,
+        );
     }
 }
 
@@ -421,7 +451,8 @@ fn push_lit_quad(
     out: &mut Vec<Triangle>,
 ) {
     let proj = corners.map(|p| camera.project(p, bias));
-    let lit = corners.map(|p| FlatLight::directed(light_dir, camera.viewer_at(p)).corner(normal, fill));
+    let lit =
+        corners.map(|p| FlatLight::directed(light_dir, camera.viewer_at(p)).corner(normal, fill));
     out.push(Triangle {
         corners: [proj[0], proj[1], proj[2]],
         fill: TriangleFill::Lit([lit[0], lit[1], lit[2]]),

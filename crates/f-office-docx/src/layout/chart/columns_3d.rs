@@ -33,9 +33,7 @@ use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, PERCENT};
 use f_office_units::{Edges, Length};
 
-use super::bars::{
-    BarSpans, horizontal_category_max_lines, horizontal_category_skip,
-};
+use super::bars::{BarSpans, horizontal_category_max_lines, horizontal_category_skip};
 use super::categories::CategoryForm;
 use super::labels::{
     LabelExtent, LabelPoint, category_name_at, centered_data_label_place, data_label_place,
@@ -121,6 +119,7 @@ impl Layout<'_> {
             if horizontal {
                 self.perspective_horizontal_3d_texts(
                     chart,
+                    shape,
                     (&resolved, plot, front_h, front, &picture),
                     frame,
                     &mut items,
@@ -312,11 +311,8 @@ impl Layout<'_> {
             all &= painted.is_some();
             items.extend(painted.into_iter().flatten());
         } else if !chart.axis_forms.category_hidden {
-            let categories = self.perspective_category_labels(
-                chart,
-                (width, frame),
-                (picture, lines),
-            );
+            let categories =
+                self.perspective_category_labels(chart, (width, frame), (picture, lines));
             all &= categories.is_some();
             items.extend(categories.into_iter().flatten());
         }
@@ -361,11 +357,7 @@ impl Layout<'_> {
                 && let Some((ax, ay)) = picture.page_point_3d(axis_x, up, axis_depth)
                 && let Some(label_items) =
                     self.value_label(&props, (format, value), color, |room| {
-                        let x = if at_right {
-                            ax + gap
-                        } else {
-                            ax - gap - room
-                        };
+                        let x = if at_right { ax + gap } else { ax - gap - room };
                         Some((x, ay + down))
                     })
             {
@@ -444,11 +436,12 @@ impl Layout<'_> {
     }
 
     /// Labels of a perspective horizontal 3-D bar chart (`barDir="bar"`): category labels along
-    /// the front left vertical edge `(0, y, 0)`, value labels along the sloped front bottom edge
-    /// `(x, 0, 0)`, title, and legend.
+    /// the vertical left edge (`z = 0` for `rotY <= 180°`, `z = floor_depth` for `rotY > 180°`),
+    /// value labels along the sloped front bottom edge `(x, 0, 0)`, title, and legend.
     fn perspective_horizontal_3d_texts(
         &mut self,
         chart: &Columns,
+        (_, gap, gap_depth, stacking, view, _, _): ColumnForm<'_>,
         (resolved, plot, front_h, front, picture): (
             &Twin3d,
             Edges<Length>,
@@ -464,14 +457,19 @@ impl Layout<'_> {
             return false;
         };
         let width = plot.right - plot.left;
-        let values = self.perspective_hbar_values(
-            chart,
-            (&resolved.axis, width),
-            (picture, value_lines),
-        );
+        let floor_depth = Clusters::of(chart, (gap, cluster_overlap(stacking)), front_h)
+            .and_then(|clusters| column_depths(clusters.thickness, gap_depth, view))
+            .map_or(Length::ZERO, |(_, fd, _)| fd);
+        let axis_depth = if view.turn > 180 && view.turn < 360 {
+            floor_depth
+        } else {
+            Length::ZERO
+        };
+        let values =
+            self.perspective_hbar_values(chart, (&resolved.axis, width), (picture, value_lines));
         let categories = self.perspective_hbar_categories(
             chart,
-            (resolved, front_h, front),
+            (resolved, front_h, front, axis_depth),
             (picture, lines),
         );
         let all = values.is_some() && categories.is_some();
@@ -520,12 +518,12 @@ impl Layout<'_> {
         Some(items)
     }
 
-    /// Category labels along the front left vertical edge `(0, 0..front_h, 0)` of a perspective
-    /// horizontal 3-D bar chart.
+    /// Category labels along the vertical left edge `(0, 0..front_h, axis_depth)` of a
+    /// perspective horizontal 3-D bar chart.
     fn perspective_hbar_categories(
         &mut self,
         chart: &Columns,
-        (resolved, front_h, front): (&Twin3d, Length, Edges<Length>),
+        (resolved, front_h, front, axis_depth): (&Twin3d, Length, Edges<Length>, Length),
         (picture, lines): (&ColumnPicture, super::LabelLines),
     ) -> Option<Vec<Item>> {
         if chart.axis_forms.category_hidden {
@@ -552,8 +550,9 @@ impl Layout<'_> {
             let rise = front_h
                 .checked_mul(pos.checked_mul(2)?.checked_add(1)?)?
                 .div_toward_zero(count.checked_mul(2)?);
-            let (ax, ay) = picture.page_point_3d(Length::ZERO, rise, Length::ZERO)?;
-            let drawn = self.truncate_left_category(chart, rows, max_lines, resolved.category_cap)?;
+            let (ax, ay) = picture.page_point_3d(Length::ZERO, rise, axis_depth)?;
+            let drawn =
+                self.truncate_left_category(chart, rows, max_lines, resolved.category_cap)?;
             self.push_left_category_stack(
                 chart,
                 &drawn,
@@ -1204,7 +1203,9 @@ fn column_3d_label_anchor(
     };
     let (across, up) = orient_pair(horizontal, (band_mid, val_anchor));
     let pt = match depth_anchor {
-        DepthAnchor::Oblique(dx, dy) => picture.page_point(pixels(across + dx)?, pixels(up + dy)?)?,
+        DepthAnchor::Oblique(dx, dy) => {
+            picture.page_point(pixels(across + dx)?, pixels(up + dy)?)?
+        }
         DepthAnchor::Exact(front_depth) => picture.page_point_3d(across, up, front_depth)?,
     };
     Some(orient_pair(horizontal, pt))
@@ -1341,7 +1342,12 @@ impl ColumnPicture {
     /// The front of the floor and the walls on the page: from the floor's front left corner to
     /// the top of the value axis edge and the right end of the floor's front edge, for the plot
     /// area `plot`, unscaled front height `height`, and `view`.
-    fn front(&self, plot: Edges<Length>, height: Length, view: ColumnView) -> Option<Edges<Length>> {
+    fn front(
+        &self,
+        plot: Edges<Length>,
+        height: Length,
+        view: ColumnView,
+    ) -> Option<Edges<Length>> {
         let width = plot.right - plot.left;
         let corner = self.page_point(PixelLength::ZERO, PixelLength::ZERO)?;
         let right = self.page_point(pixels(width)?, PixelLength::ZERO)?;
@@ -1349,8 +1355,10 @@ impl ColumnPicture {
             let Scene::Columns(scene) = &self.picture.scene else {
                 return None;
             };
-            let back_bottom = self.page_point_px(PixelLength::ZERO, PixelLength::ZERO, scene.floor_depth)?;
-            let back_top = self.page_point_px(PixelLength::ZERO, pixels(height)?, scene.floor_depth)?;
+            let back_bottom =
+                self.page_point_px(PixelLength::ZERO, PixelLength::ZERO, scene.floor_depth)?;
+            let back_top =
+                self.page_point_px(PixelLength::ZERO, pixels(height)?, scene.floor_depth)?;
             return Some(Edges {
                 left: back_bottom.0,
                 top: back_top.1,
@@ -1375,12 +1383,7 @@ impl ColumnPicture {
     }
 
     /// Where the 3-D point `(across, up, depth)` (in [`Length`]) lands on the page.
-    fn page_point_3d(
-        &self,
-        across: Length,
-        up: Length,
-        depth: Length,
-    ) -> Option<(Length, Length)> {
+    fn page_point_3d(&self, across: Length, up: Length, depth: Length) -> Option<(Length, Length)> {
         self.page_point_px(pixels(across)?, pixels(up)?, pixels(depth)?)
     }
 

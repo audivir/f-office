@@ -8869,3 +8869,81 @@ fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
         }
     );
 }
+
+#[test]
+fn reads_perspective_3d_column_views_and_defaults() {
+    use crate::quirks::{ChartColumns3D, ChartHorizontalBars, ChartStackedBars};
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_columns_3d(ChartColumns3D::Picture)
+        .with_stacked_bars(ChartStackedBars::Stacked)
+        .with_horizontal_bars(ChartHorizontalBars::Turned);
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+            .map(|part| part.columns.group)
+    };
+
+    // Omitted rotX, rotY, perspective under rAngAx="0" default to (0, 0, Some(30)).
+    let omitted = r#"<c:view3D><c:rAngAx val="0"/></c:view3D>"#;
+    let Ok(ChartGroup::Columns3D { view, .. }) = read(&columns_3d_chart(omitted, "", "")) else {
+        panic!("rAngAx=0 with omitted angles should read as Columns3D");
+    };
+    assert_eq!(
+        view,
+        super::ColumnView {
+            tilt: 0,
+            turn: 0,
+            depth: 100,
+            height_percent: None,
+            perspective: Some(30),
+        }
+    );
+
+    // Explicit ortho (perspective=0), flipped yaw (rotY=340), depthPercent, hPercent, and hbar.
+    let flipped = r#"<c:view3D><c:rotX val="15"/><c:hPercent val="75"/><c:rotY val="340"/><c:depthPercent val="200"/><c:rAngAx val="0"/><c:perspective val="0"/></c:view3D>"#;
+    let hbar_xml = columns_3d_chart(flipped, "", "")
+        .replaced(r#"<c:barDir val="col"/>"#, r#"<c:barDir val="bar"/>"#);
+    let Ok(ChartGroup::Columns3D {
+        horizontal, view, ..
+    }) = read(&hbar_xml)
+    else {
+        panic!("perspective horizontal 3-D bar chart should read as Columns3D");
+    };
+    assert!(horizontal);
+    assert_eq!(
+        view,
+        super::ColumnView {
+            tilt: 15,
+            turn: 340,
+            depth: 200,
+            height_percent: Some(75),
+            perspective: Some(0),
+        }
+    );
+
+    // Out-of-range perspective, back-hemisphere rotY, negative rotX, and non-box shapes fail closed.
+    for (view_xml, group_extra) in [
+        (
+            r#"<c:view3D><c:rAngAx val="0"/><c:perspective val="241"/></c:view3D>"#,
+            "",
+        ),
+        (
+            r#"<c:view3D><c:rotY val="200"/><c:rAngAx val="0"/></c:view3D>"#,
+            "",
+        ),
+        (
+            r#"<c:view3D><c:rotX val="-10"/><c:rAngAx val="0"/></c:view3D>"#,
+            "",
+        ),
+        (
+            r#"<c:view3D><c:rAngAx val="0"/></c:view3D>"#,
+            r#"<c:shape val="cylinder"/>"#,
+        ),
+    ] {
+        assert_eq!(
+            read(&columns_3d_chart(view_xml, group_extra, "")),
+            Err(ChartReason::OtherGroup),
+            "{view_xml} {group_extra}"
+        );
+    }
+}
