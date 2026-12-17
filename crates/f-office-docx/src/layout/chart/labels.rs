@@ -1634,7 +1634,39 @@ fn bar_data_label_place(
         }
         _ => return None,
     };
-    Some(place)
+    let placed = if matches!(spans, BarSpans::Clustered)
+        && matches!(
+            resolved,
+            DataLabelPosition::InsideEnd | DataLabelPosition::Center
+        ) {
+        let base = data_label_place(
+            direction,
+            bar_run,
+            (from_px, beyond, frame),
+            (extent, turn),
+            box_look,
+        )?;
+        clamp_to_base(direction, beyond, place, base)
+    } else {
+        place
+    };
+    Some(placed)
+}
+
+/// Clamps a clustered bar's `InsideEnd` or `Center` data label so it never crosses closer to (or
+/// past) the bar's base than the corresponding `InsideBase` place along the value axis.
+fn clamp_to_base(
+    direction: BarDirection,
+    beyond: bool,
+    place: (Length, Length),
+    base: (Length, Length),
+) -> (Length, Length) {
+    match (direction, beyond) {
+        (BarDirection::Up, true) => (place.0, place.1.min(base.1)),
+        (BarDirection::Up, false) => (place.0, place.1.max(base.1)),
+        (BarDirection::Right, true) => (place.0.max(base.0), place.1),
+        (BarDirection::Right, false) => (place.0.min(base.0), place.1),
+    }
 }
 
 /// Where the text of a stacked bar segment's centered data label (`ctr` or default) starts and
