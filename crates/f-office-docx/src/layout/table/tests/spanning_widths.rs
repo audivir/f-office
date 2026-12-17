@@ -115,6 +115,57 @@ fn spanning_cell_that_asks_for_less_keeps_the_grid() {
     );
 }
 
+/// A table of three columns of 1,500 twips, 4,500 wide: in the first row a cell over the first
+/// two columns that asks for 3,200 twips and then `rest`, in the second three single cells.
+fn first_row_then_singles(rest: &str, trpr: &str) -> String {
+    let rows = [
+        cell(2, 3200, "a"),
+        cell(1, 1500, "c"),
+        cell(1, 1500, "d"),
+        cell(1, 1500, "e"),
+    ];
+    let mut first: Vec<&str> = vec![&rows[0]];
+    if !rest.is_empty() {
+        first.push(rest);
+    }
+    let second: [&str; 3] = [&rows[1], &rows[2], &rows[3]];
+    table(
+        &props(4500, 0, 0),
+        &[1500, 1500, 1500],
+        &[(trpr, &first), ("", &second)],
+    )
+}
+
+#[test]
+fn spanning_cell_keeps_the_grid_when_no_row_asks_for_more_than_it() {
+    // The first row asks for 3,200 and, after its cell, 1,300 for the skipped last column
+    // (`w:wAfter`): 4,500 twips, no more than the grid, so the grid stays.
+    let after = r#"<w:gridAfter w:val="1"/><w:wAfter w:w="1300" w:type="dxa"/>"#;
+    let body = first_row_then_singles("", after);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 1500, 3000]);
+}
+
+#[test]
+fn spanning_cell_widens_when_a_row_asks_for_one_twip_more_than_the_grid() {
+    // With 1,301 twips after its cell the first row asks for 4,501, one more than the grid: the
+    // second column widens to 1,700 and the columns narrow to 4,500 (1,436, 1,628 and 1,436).
+    let after = r#"<w:gridAfter w:val="1"/><w:wAfter w:w="1301" w:type="dxa"/>"#;
+    let body = first_row_then_singles("", after);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 1436, 3064]);
+}
+
+#[test]
+fn cell_without_a_width_counts_as_its_grid_columns() {
+    // The single cell after the spanning one asks for no width and counts as its column, 1,500:
+    // the row asks for 4,700, more than the grid, and the second column widens.
+    let rest = format!("<w:tcPr></w:tcPr>{}", p("b"));
+    let body = first_row_then_singles(&rest, "");
+    assert_near(
+        &starts(&body, &['c', 'd', 'e', 'b']),
+        &[0, 1436, 3064, 3064],
+    );
+}
+
 #[test]
 fn narrowest_spanning_cell_widens_first() {
     // The cell over two columns (second row) widens the second column to 1,900 first; the cell

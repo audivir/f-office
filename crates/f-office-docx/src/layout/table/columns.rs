@@ -2105,11 +2105,11 @@ impl TableGrid<'_> {
 
     /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row.
     /// They start as the widths that the single-column cells ask for when every column has
-    /// one, else the grid; a spanning cell that asks for more than its columns widens the last of
-    /// them (`widen_for_spanning_cells`). Unless a column widened, the grid stays when it is as
-    /// wide as the table, and percent cells resolve against it. Otherwise the columns scale to
-    /// the table's width (`scale_fixed_twips`), narrowing down to their floors
-    /// (`fixed_column_floors`).
+    /// one, else the grid; when some row asks for more than the grid, a spanning cell that asks
+    /// for more than its columns widens the last of them (`widen_for_spanning_cells`). Unless a
+    /// column widened, the grid stays when it is as wide as the table, and percent cells
+    /// resolve against it. Otherwise the columns scale to the table's width
+    /// (`scale_fixed_twips`), narrowing down to their floors (`fixed_column_floors`).
     fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
         let table = self.preferred_table_width(room, rules).unwrap_or(room);
         let grid_sum: Length = self.table.grid.iter().copied().sum();
@@ -2169,9 +2169,13 @@ impl TableGrid<'_> {
     /// (`w:tcW` of type `dxa`) above the sum of the columns that it spans: the last of them
     /// takes the excess. The cells over the fewest columns widen first, then those of the
     /// earlier rows, then those further left, each against the columns as the cells before it
-    /// left them. A cell that asks for less, for a percent or for nothing changes nothing.
-    /// Returns whether a column widened.
+    /// left them. A cell that asks for less, for a percent or for nothing changes nothing, and
+    /// no cell widens a column unless some row asks for more than the grid
+    /// (`row_asks_beyond_grid`). Returns whether a column widened.
     fn widen_for_spanning_cells(&self, columns: &mut [Length]) -> bool {
+        if !self.row_asks_beyond_grid() {
+            return false;
+        }
         let mut merged: Vec<(usize, usize, Length)> = self
             .spans
             .iter()
@@ -2197,6 +2201,35 @@ impl TableGrid<'_> {
             }
         }
         widened
+    }
+
+    /// Whether some row asks for more than the sum of the grid columns: the lengths of its
+    /// skipped columns before its first cell (`w:wBefore`), of its cells (`w:tcW`) and of its
+    /// skipped columns after its last cell (`w:wAfter`) together, each part that asks for no
+    /// length above zero counting as the grid columns that it covers.
+    fn row_asks_beyond_grid(&self) -> bool {
+        let grid = &self.table.grid;
+        let grid_sum: Length = grid.iter().copied().sum();
+        let covered = |first: usize, end: usize| -> Length {
+            grid.get(first.min(grid.len())..end.min(grid.len()))
+                .map_or(Length::ZERO, |columns| columns.iter().copied().sum())
+        };
+        self.table.rows.iter().any(|row| {
+            let parts = std::iter::once((row.grid_before, row.width_before))
+                .chain(row.cells.iter().map(|cell| (cell.span.get(), cell.width)))
+                .chain(std::iter::once((row.grid_after, row.width_after)));
+            let mut first = 0;
+            let mut asked = Length::ZERO;
+            for (count, width) in parts.filter(|(count, _)| *count > 0) {
+                let end = first + count;
+                asked += width
+                    .and_then(PreferredWidth::length)
+                    .filter(|length| *length > Length::ZERO)
+                    .unwrap_or_else(|| covered(first, end));
+                first = end;
+            }
+            asked > grid_sum
+        })
     }
 
     /// The floor of each column of a fixed table in whole twips: the width that it keeps while
@@ -2454,10 +2487,12 @@ fn fill_missing_columns(widths: &mut [Length], table: Length) {
     }
 }
 
-/// Scales fixed-table column widths `weights` (in whole twips) to `target` using half-away-from-
-/// zero proportional rounding (`div_round_i128`) and assigning any rounding residual to column 0.
-/// When shrinking (`target < sum`), distributes the reduction proportionally to each column's
-/// width above its floor (`weight - floor`), so that each column keeps its floor.
+/// Scales fixed-table column widths `weights` (in whole twips) to `target`. Widening, each
+/// width in proportion to its width; narrowing (`target < sum`), each width less its share of
+/// the reduction in proportion to its width above its floor (`weight - floor`), so that each
+/// column keeps its floor. Each width or share is rounded to the nearest twip, a half away from
+/// zero, and the twips that the rounding leaves go one to each column from the first on
+/// (`spread_residual`).
 fn scale_fixed_twips(weights: &[i64], floors: &[i64], target: i64) -> Vec<i64> {
     let sum: i64 = weights.iter().sum();
     if weights.is_empty() || sum <= 0 || sum == target {
@@ -2479,30 +2514,57 @@ fn scale_fixed_twips(weights: &[i64], floors: &[i64], target: i64) -> Vec<i64> {
             .iter()
             .zip(&content)
             .map(|(&w, &c)| {
-                w + i64::try_from(f_office_units::div_round_i128(
+                w + f_office_units::saturated(div_round_half_away(
                     i128::from(c) * i128::from(delta),
                     i128::from(content_sum),
                 ))
-                .unwrap_or(0)
             })
             .collect()
     } else {
         weights
             .iter()
             .map(|&w| {
-                i64::try_from(f_office_units::div_round_i128(
+                f_office_units::saturated(div_round_half_away(
                     i128::from(w) * i128::from(target),
                     i128::from(sum),
                 ))
-                .unwrap_or(w)
             })
             .collect()
     };
-    let assigned: i64 = out.iter().sum();
-    if let Some(first) = out.first_mut() {
-        *first = (*first + target - assigned).max(0);
-    }
+    spread_residual(&mut out, target);
     out
+}
+
+/// `numerator / denominator` (`denominator` above 0) rounded to the nearest whole, a half away
+/// from zero.
+fn div_round_half_away(numerator: i128, denominator: i128) -> i128 {
+    if numerator < 0 {
+        -f_office_units::div_round_i128(-numerator, denominator)
+    } else {
+        f_office_units::div_round_i128(numerator, denominator)
+    }
+}
+
+/// Brings the sum of `widths` to `target`: one twip more (or less) to each column from the first
+/// on, and again from the first while twips are left; a column of no width gives none.
+fn spread_residual(widths: &mut [i64], target: i64) {
+    let mut residual = target - widths.iter().sum::<i64>();
+    let step = residual.signum();
+    while residual != 0 {
+        let before = residual;
+        for width in widths.iter_mut() {
+            if residual == 0 {
+                break;
+            }
+            if step > 0 || *width > 0 {
+                *width += step;
+                residual -= step;
+            }
+        }
+        if residual == before {
+            break;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2547,6 +2609,28 @@ mod tests {
         assert_eq!(
             scale_fixed_twips(&[601, 3000, 2004, 1404], &pads, 7109),
             vec![609, 3043, 2033, 1424]
+        );
+    }
+
+    #[test]
+    fn spreads_the_residual_of_a_fixed_table_one_twip_a_column() {
+        // Ten pairs of 150 and 153 twips and a column of 6,000 narrow by 30 to 9,000: the shares
+        // round to 0 and -22, and the 8 twips left come off the first eight columns.
+        let weights: Vec<i64> = [150, 153].repeat(10).into_iter().chain([6000]).collect();
+        let mut expected: Vec<i64> = [149, 152].repeat(4);
+        expected.extend([150, 153].repeat(6));
+        expected.push(5978);
+        assert_eq!(scale_fixed_twips(&weights, &[40; 21], 9000), expected);
+    }
+
+    #[test]
+    fn rounds_a_half_twip_share_of_a_fixed_table_away_from_zero() {
+        // Five pairs of 850 and 166 and a column of 4,000 narrow by 80: each 850 gives exactly
+        // 7.5 twips, which rounds to 8; the shares then leave 2 twips for the first two columns.
+        let weights: Vec<i64> = [850, 166].repeat(5).into_iter().chain([4000]).collect();
+        assert_eq!(
+            scale_fixed_twips(&weights, &[40; 11], 9000),
+            vec![843, 166, 842, 165, 842, 165, 842, 165, 842, 165, 3963]
         );
     }
 
