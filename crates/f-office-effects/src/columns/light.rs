@@ -26,7 +26,7 @@ const DIFFUSE: f64 = 0.75;
 
 /// The direction toward the light before it is made of length one: to the right, up and toward
 /// the viewer.
-const TOWARD_LIGHT: Vector = [0.4, 0.6, -1.0];
+pub(super) const TOWARD_LIGHT: Vector = [0.4, 0.6, -1.0];
 
 /// The white part where the light that a face mirrors meets the viewer head on, in levels of 0
 /// to 255.
@@ -56,6 +56,14 @@ pub(super) struct FlatLight {
 }
 
 impl FlatLight {
+    /// The light of a face lit by the unit directions `toward_light` and `toward_viewer`.
+    pub(super) const fn directed(toward_light: Vector, toward_viewer: Vector) -> Self {
+        Self {
+            toward_light,
+            toward_viewer,
+        }
+    }
+
     /// The light of a figure seen at the sines `view` of its turn and its tilt: the viewer
     /// looks along the direction in which the projection moves a point of depth, made of length
     /// one.

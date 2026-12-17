@@ -5803,6 +5803,7 @@ fn places_manual_3d_columns_in_their_layout_box_with_automatic_right_legend() {
             turn: 20,
             depth: 100,
             height_percent: None,
+            perspective: None,
         },
         walls: Box::new([
             WallLook::default(),
@@ -7543,6 +7544,7 @@ fn lay_out_3d_column_labels(
             turn: 30,
             depth: 150,
             height_percent: None,
+            perspective: None,
         },
         walls: Box::new([
             crate::chart::WallLook::default(),
@@ -8384,6 +8386,7 @@ fn lays_out_stacked_3d_columns_with_reversed_side_legend_centered_labels_walls_a
             turn: 20,
             depth: 100,
             height_percent: Some(48),
+            perspective: None,
         },
         walls,
         shapes: Vec::new(),
@@ -9601,6 +9604,7 @@ fn paints_3d_column_data_table_on_front_and_reverses_stacked_rows() {
                 turn: 20,
                 depth: 100,
                 height_percent: None,
+                perspective: None,
             },
             walls: Box::new([
                 WallLook::default(),
@@ -10189,6 +10193,7 @@ fn wraps_data_table_category_headers_on_2d_and_3d_charts() {
                 turn: 20,
                 depth: 100,
                 height_percent: None,
+                perspective: None,
             },
             walls: Box::new([
                 WallLook::default(),
@@ -10891,6 +10896,7 @@ fn draws_horizontal_3d_bars_with_vertical_gridlines_and_legend_order() {
                 turn: 20,
                 depth: 100,
                 height_percent: None,
+                perspective: None,
             },
             walls: Box::new([
                 WallLook::default(),
@@ -11177,6 +11183,7 @@ fn draws_bar_column_and_line_leader_lines_and_keeps_moved_labels_in_frame() {
             turn: 30,
             depth: 150,
             height_percent: None,
+            perspective: None,
         },
         walls: Box::new([
             WallLook::default(),

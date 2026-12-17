@@ -3,6 +3,7 @@
 //! side, top and front, or the lit surface of a round or pointed column.
 
 mod light;
+mod perspective;
 mod shapes;
 
 use crate::samples::{CornerLight, Projected, Triangle, TriangleFill};
@@ -101,11 +102,15 @@ pub(crate) fn box_shares_in(
     chart: &ColumnChart,
     (bound_width, bound_height): (PixelLength, PixelLength),
 ) -> Option<(Share, Share)> {
-    let needs = Needs::of(chart)?;
     let (bw, bh) = (pixels(bound_width), pixels(bound_height));
     if bw <= 0.0 || bh <= 0.0 {
         return None;
     }
+    if chart.perspective.is_some() {
+        return (pixels(chart.front_width) > 0.0 && pixels(chart.front_height) > 0.0)
+            .then_some((Share(WHOLE), Share(WHOLE)));
+    }
+    let needs = Needs::of(chart)?;
     let scale = (bw / needs.width).min(bh / needs.height);
     Some((
         share_of(scale * needs.width / bw)?,
@@ -113,14 +118,17 @@ pub(crate) fn box_shares_in(
     ))
 }
 
-/// Where the point `across` and `up` of `chart`'s front lands in a picture of `size`.
-pub(crate) fn front_point(
+/// Where the 3-D point `(across, up, depth)` of `chart` lands in a picture of `size`.
+pub(crate) fn column_point(
     size: (u32, u32),
     chart: &ColumnChart,
-    (across, up): (PixelLength, PixelLength),
+    (across, up, depth): (PixelLength, PixelLength, PixelLength),
 ) -> Option<PicturePoint> {
+    if let Some(perspective) = chart.perspective {
+        return perspective::column_point(size, chart, perspective, (across, up, depth));
+    }
     let projection = Projection::of(size, chart)?;
-    let (x, y) = projection.project((pixels(across), pixels(up), 0.0));
+    let (x, y) = projection.project((pixels(across), pixels(up), pixels(depth)));
     Some(PicturePoint {
         across: share_of(x / f64::from(size.0))?,
         down: share_of(y / f64::from(size.1))?,
@@ -130,6 +138,9 @@ pub(crate) fn front_point(
 /// The triangles of `chart` in a picture of `size`, the later over the earlier, or `None`
 /// when the chart has no front.
 pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Triangle>> {
+    if let Some(perspective) = chart.perspective {
+        return perspective::triangles(size, chart, perspective);
+    }
     let projection = Projection::of(size, chart)?;
     let light = FlatLight::of(projection.depth_step);
     let mut faces = Faces::default();

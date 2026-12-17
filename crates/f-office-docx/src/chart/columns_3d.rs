@@ -6,7 +6,7 @@
 
 use f_office_drawingml::color::DrawColor;
 use f_office_drawingml::shape::ShapeLook;
-use f_office_units::scale::{DEGREE, PERCENT, QUARTER_TURN};
+use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, QUARTER_TURN};
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
@@ -18,12 +18,20 @@ use super::{
 use crate::ns::{A, C};
 use crate::params::{
     CHART_DEPTH_PERCENT, CHART_DEPTH_PERCENTS, CHART_GAP_DEPTH, CHART_HEIGHT_PERCENTS,
-    CHART_LARGEST_GAP,
+    CHART_LARGEST_GAP, CHART_VIEW_DEFAULT_PERSPECTIVE, CHART_VIEW_LARGEST_PERSPECTIVE,
 };
 use crate::reader::PartReader;
 
-/// The largest tilt and turn of a drawn 3-D column chart's view, in degrees: a quarter turn.
+/// The largest tilt and turn of a drawn right-angle 3-D column chart's view, in degrees: a
+/// quarter turn.
 const LARGEST_ANGLE: i64 = QUARTER_TURN / DEGREE;
+
+/// A full turn in degrees (360), used for the front-hemisphere wrap of perspective `c:rotY`.
+const FULL_TURN_DEGREES: i64 = FULL_TURN / DEGREE;
+
+/// Three quarters of a full turn in degrees (270), the lower bound of the left-side front
+/// hemisphere (`270..=360`) for perspective `c:rotY`.
+const THREE_QUARTER_TURN_DEGREES: i64 = FULL_TURN_DEGREES - LARGEST_ANGLE;
 
 /// The shape of a 3-D bar series' columns (`ST_Shape`, ECMA-376 Part 1, 21.2.3.40).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,7 +81,7 @@ pub(super) struct Solid {
     /// The shape of each series' columns, in the order of the series: the series' own
     /// `c:shape`, else the group's, else a box.
     shapes: Vec<BarShape>,
-    /// The chart's view as it writes it, `None` when its axes are not at right angles.
+    /// The chart's view as it writes it, `None` when unsupported or out of range.
     view: Option<WrittenView>,
     /// The floor, side wall, and back wall looks (`[floor, sideWall, backWall]`), or `None` when
     /// any wall writes an unsupported fill or line kind (gradient, pattern, picture, dashed, or
@@ -81,12 +89,13 @@ pub(super) struct Solid {
     walls: Option<Box<[WallLook; 3]>>,
 }
 
-/// The view of a 3-D column chart with right-angle axes (`c:view3D` with `c:rAngAx` on).
+/// The view of a 3-D column or horizontal bar chart (`c:view3D`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ColumnView {
     /// How far the view looks down onto the floor, in degrees (`c:rotX`).
     pub(crate) tilt: i64,
-    /// How far the view looks from the right onto the columns' sides, in degrees (`c:rotY`).
+    /// How far the view looks from the right onto the columns' sides, in degrees (`c:rotY`), or
+    /// `270..=360` when looking from the left in perspective mode.
     pub(crate) turn: i64,
     /// The depth of a column as a percentage of its width (`c:depthPercent`),
     /// [`CHART_DEPTH_PERCENT`] when it does not read.
@@ -94,10 +103,13 @@ pub(crate) struct ColumnView {
     /// The front height of the 3-D walls as a percentage of the front width (`c:hPercent`), or
     /// `None` when `c:hPercent` is omitted (auto-sized to the plot box height).
     pub(crate) height_percent: Option<i64>,
+    /// Perspective field-of-view parameter (`c:perspective`, `0..=240`) when right-angle axes are
+    /// off (`c:rAngAx` off), or `None` for the right-angle oblique projection (`c:rAngAx` on).
+    pub(crate) perspective: Option<i64>,
 }
 
-/// The view of a 3-D column chart with right-angle axes as its `c:view3D` writes it, before
-/// the target reads the tilt or the turn that it leaves out.
+/// The view of a 3-D column chart as its `c:view3D` writes it, before the target fills in omitted
+/// tilt or turn defaults.
 #[derive(Clone, Copy, Debug)]
 struct WrittenView {
     /// The tilt (`c:rotX`) in degrees, `None` when the view does not write it or writes it
@@ -110,6 +122,9 @@ struct WrittenView {
     depth: i64,
     /// The front height of the 3-D walls as a percentage of the front width (`c:hPercent`).
     height_percent: Option<i64>,
+    /// Perspective angle parameter (`0..=240`) when `c:rAngAx` is off, or `None` when right-angle
+    /// axes are on.
+    perspective: Option<i64>,
 }
 
 impl Solid {
@@ -164,7 +179,9 @@ impl Solid {
         let stacking = raw_stacking.and_then(|s| rules.bar_stacking(Some(s)).ok());
         let horizontal = direction == BarDirection::Horizontal;
         let boxes = self.shapes.iter().all(|&shape| shape == BarShape::Box);
-        let shaped = boxes || (!horizontal && stacking == Some(BarStacking::Clustered));
+        let right_angle = self.view.is_some_and(|v| v.perspective.is_none());
+        let shaped =
+            boxes || (right_angle && !horizontal && stacking == Some(BarStacking::Clustered));
         let drawn =
             rules.draws_columns_3d() && shaped && (!horizontal || rules.draws_horizontal_bars());
         let view = self
@@ -187,14 +204,25 @@ impl Solid {
 }
 
 impl WrittenView {
-    /// Reads the view `node`, or `None` when its axes are not at right angles (`c:rAngAx`, read
-    /// as the part reads a missing chart flag) or its `hPercent` is out of range.
+    /// Reads the view `node`, returning `None` when `c:hPercent` or `c:perspective` is out of
+    /// range.
     fn read(reader: &mut PartReader, node: NodeId) -> Option<Self> {
-        if !Flag::of(reader.doc, node, "rAngAx").reads_on(reader.missing_chart_flags(), false) {
-            return None;
-        }
+        let right_angle =
+            Flag::of(reader.doc, node, "rAngAx").reads_on(reader.missing_chart_flags(), false);
+        let has_perspective = reader.doc.child(node, C, "perspective").is_some();
         let mut angle = |name: &str| read_value(reader, node, name, |v| v.parse::<i64>().ok());
         let (tilt, turn) = (angle("rotX"), angle("rotY"));
+        let perspective = if right_angle {
+            None
+        } else if has_perspective {
+            let p = angle("perspective")?;
+            (0..=CHART_VIEW_LARGEST_PERSPECTIVE)
+                .contains(&p)
+                .then_some(p)?;
+            Some(p)
+        } else {
+            Some(CHART_VIEW_DEFAULT_PERSPECTIVE)
+        };
         let depth = read_value(
             reader,
             node,
@@ -216,26 +244,42 @@ impl WrittenView {
             turn,
             depth,
             height_percent,
+            perspective,
         })
     }
 
-    /// The view seen with the tilt and the turn in degrees of `missing` where it leaves one out,
-    /// or `None` when its tilt or turn lies outside 0 to a quarter turn or its depth is out of
-    /// range.
+    /// Resolves omitted tilt/turn defaults and checks angle and depth ranges.
+    ///
+    /// For right-angle axes (`perspective: None`), omitted `rotX`/`rotY` take `missing` and both
+    /// must lie in `0..=90`. For perspective axes (`perspective: Some(_)`), Word defaults omitted
+    /// `rotX`/`rotY` to `(0, 0)`, `rotX` lies in `0..=90`, and `rotY` lies in the front
+    /// hemisphere (`0..=90` or `270..=360`).
     fn seen(self, missing: (i64, i64)) -> Option<ColumnView> {
+        let (default_tilt, default_turn) = if self.perspective.is_some() {
+            (0, 0)
+        } else {
+            missing
+        };
         let (tilt, turn) = (
-            self.tilt.unwrap_or(missing.0),
-            self.turn.unwrap_or(missing.1),
+            self.tilt.unwrap_or(default_tilt),
+            self.turn.unwrap_or(default_turn),
         );
-        let within = |value: i64| (0..=LARGEST_ANGLE).contains(&value);
-        (within(tilt)
-            && within(turn)
+        let tilt_ok = (0..=LARGEST_ANGLE).contains(&tilt);
+        let turn_ok = if self.perspective.is_some() {
+            (0..=LARGEST_ANGLE).contains(&turn)
+                || (THREE_QUARTER_TURN_DEGREES..=FULL_TURN_DEGREES).contains(&turn)
+        } else {
+            (0..=LARGEST_ANGLE).contains(&turn)
+        };
+        (tilt_ok
+            && turn_ok
             && (CHART_DEPTH_PERCENTS.0..=CHART_DEPTH_PERCENTS.1).contains(&self.depth))
         .then_some(ColumnView {
             tilt,
             turn,
             depth: self.depth,
             height_percent: self.height_percent,
+            perspective: self.perspective,
         })
     }
 }

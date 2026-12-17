@@ -259,7 +259,7 @@ impl Layout<'_> {
 
     /// Like [`Self::below_form`], optionally taking an explicit category-axis `anchor` below which
     /// manual inner vertical labels are wrapped.
-    fn below_form_at(
+    pub(super) fn below_form_at(
         &mut self,
         chart: &Columns,
         span: Length,
@@ -896,7 +896,7 @@ impl Layout<'_> {
     /// plot area: unwraps them onto a single line when they exceed `frame.bottom - anchor`. Turned
     /// diagonal and vertical labels are already fitted by [`Self::fit_diagonal_layout`] and
     /// [`Self::fit_vertical_layout`].
-    fn fit_manual_below_layout(
+    pub(super) fn fit_manual_below_layout(
         &mut self,
         chart: &Columns,
         names: &[String],
@@ -939,7 +939,7 @@ impl Layout<'_> {
 
     /// The items of the label `name` of the category `index` in the form `form`, in `color`,
     /// below the category's `middle` and the plot area's `bottom`.
-    fn category_items(
+    pub(super) fn category_items(
         &mut self,
         chart: &Columns,
         (form, index, name): (&CategoryForm, i64, &str),

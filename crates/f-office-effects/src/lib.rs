@@ -448,6 +448,12 @@ pub struct ColumnChart {
     pub vertical_gridlines: Vec<WallLine>,
     /// The columns, in the order in which they are drawn, each over those before it.
     pub columns: Vec<Column>,
+    /// Perspective 3-D camera `(angle_of_view, margin)` when axes are not at right angles
+    /// (`c:rAngAx` off), or `None` for the right-angle oblique projection (`c:rAngAx` on).
+    /// When `angle_of_view` is zero, the rotated 3-D box is projected orthographically;
+    /// otherwise a perspective frustum with vertical field of view `angle_of_view` fits all
+    /// eight corners of the rotated box leaving `margin` on each side.
+    pub perspective: Option<(Angle, Share)>,
 }
 
 /// The fill and border stroke of a 3-D chart wall or floor (`c:floor`, `c:sideWall`, `c:backWall`).
@@ -493,6 +499,7 @@ impl ColumnChart {
             gridlines: Vec::new(),
             vertical_gridlines: Vec::new(),
             columns: Vec::new(),
+            perspective: None,
         }
     }
 
@@ -917,9 +924,22 @@ impl Picture {
     /// chart, a chart without a front, or a point outside the picture.
     #[must_use]
     pub fn front_point(&self, across: PixelLength, up: PixelLength) -> Option<PicturePoint> {
+        self.column_point(across, up, PixelLength::ZERO)
+    }
+
+    /// Where the 3-D point `(across, up, depth)` of a column chart lands in the picture, from
+    /// the floor's front left corner. `None` for a scene that is not a column chart, a chart
+    /// without a front, or a point outside the picture.
+    #[must_use]
+    pub fn column_point(
+        &self,
+        across: PixelLength,
+        up: PixelLength,
+        depth: PixelLength,
+    ) -> Option<PicturePoint> {
         match &self.scene {
             Scene::Columns(chart) => {
-                columns::front_point((self.width, self.height), chart, (across, up))
+                columns::column_point((self.width, self.height), chart, (across, up, depth))
             }
             Scene::Pie(_)
             | Scene::Shadow(_)

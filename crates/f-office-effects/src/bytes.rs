@@ -195,6 +195,14 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
         out.extend(column.fill);
         write_column_shape(column.shape, out);
     }
+    match chart.perspective {
+        None => out.push(0),
+        Some((angle_of_view, margin)) => {
+            out.push(1);
+            out.extend(angle_of_view.0.to_le_bytes());
+            out.extend(margin.0.to_le_bytes());
+        }
+    }
 }
 
 /// The shape `shape` of a column, added to `out`.
@@ -678,6 +686,11 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
             )
         })
         .collect::<Option<_>>()?;
+    chart.perspective = match input.take::<1>()? {
+        [0] => None,
+        [1] => Some((Angle(input.i64()?), Share(input.u32()?))),
+        _ => return None,
+    };
     Some(chart)
 }
 

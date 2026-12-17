@@ -829,7 +829,7 @@ impl Layout<'_> {
 
     /// Truncates `rows` to at most `max_lines` with a trailing ellipsis when wrapped left-edge
     /// lines exceed their skipped vertical band, borrowing `rows` unchanged otherwise.
-    fn truncate_left_category<'a>(
+    pub(super) fn truncate_left_category<'a>(
         &mut self,
         chart: &Columns,
         rows: &'a WrappedLines,
@@ -945,7 +945,7 @@ impl Layout<'_> {
     /// Emits the stacked wrapped lines of one left category label into `items`, with the widest
     /// line ending at `end`, narrower lines centered inside it, and baselines stepping by `step`
     /// centered vertically on `center_baseline`.
-    fn push_left_category_stack(
+    pub(super) fn push_left_category_stack(
         &mut self,
         chart: &Columns,
         rows: &WrappedLines,
@@ -973,7 +973,7 @@ impl Layout<'_> {
 /// win line `line`. Honors explicit `<c:tickLblSkip>` when set; otherwise picks the smallest
 /// stride `k >= 1` whose drawn non-empty categories fit within `span` (`drawn * line <= span`),
 /// returning `None` when `span < line`.
-fn horizontal_category_skip(
+pub(super) fn horizontal_category_skip(
     chart: &Columns,
     category_rows: &[WrappedLines],
     span: Length,
@@ -1006,7 +1006,7 @@ fn horizontal_category_skip(
 
 /// Maximum stacked lines allowed for one drawn horizontal bar category label inside its skipped
 /// vertical band (`floor(span * skip / (count * line))`, at least `1`).
-fn horizontal_category_max_lines(
+pub(super) fn horizontal_category_max_lines(
     span: Length,
     count: i64,
     skip: usize,
