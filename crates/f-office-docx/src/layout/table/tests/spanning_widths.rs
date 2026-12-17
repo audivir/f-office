@@ -429,7 +429,10 @@ fn columns_too_wide_for_cells_in_percents_cut_the_last_column() {
         &[2700, 2700, 3600],
         &[("", &outer), ("", &middle), ("", &outer)],
     );
-    assert_near(&starts(&body, &['a', 'b', 'c', 'e']), &[0, 2700, 6300, 6300]);
+    assert_near(
+        &starts(&body, &['a', 'b', 'c', 'e']),
+        &[0, 2700, 6300, 6300],
+    );
 }
 
 #[test]
@@ -463,4 +466,50 @@ fn column_in_twips_beside_cells_in_percents_widens_to_fill_the_table() {
         &[("", &cells), ("", &cells)],
     );
     assert_near(&starts(&body, &['a', 'b']), &[0, 2700]);
+}
+
+/// A cell of one column that asks for `twips` in a merge over rows: its first cell, holding the
+/// paragraph `text`, with `restart`, else a cell that continues it.
+fn merged_cell(twips: i64, restart: bool, text: &str) -> String {
+    let merge = if restart {
+        r#"<w:vMerge w:val="restart"/>"#
+    } else {
+        "<w:vMerge/>"
+    };
+    format!(
+        r#"<w:tcPr><w:tcW w:w="{twips}" w:type="dxa"/>{merge}</w:tcPr>{}"#,
+        p(text)
+    )
+}
+
+#[test]
+fn cell_that_continues_a_merge_over_rows_asks_for_nothing() {
+    // The first column is merged over two rows: its first cell asks for 3,000 twips and the cell
+    // that continues it for 8,000. Only the first counts, so the three columns of 3,000 fill the
+    // table of 9,000 and stay.
+    let first = [
+        merged_cell(3000, true, "a"),
+        cell(1, 3000, "b"),
+        cell(1, 3000, "c"),
+    ];
+    let second = [
+        merged_cell(8000, false, ""),
+        cell(1, 3000, "d"),
+        cell(1, 3000, "e"),
+    ];
+    let third = [cell(1, 3000, "f"), cell(1, 3000, "g"), cell(1, 3000, "h")];
+    let rows: [[&str; 3]; 3] = [
+        [&first[0], &first[1], &first[2]],
+        [&second[0], &second[1], &second[2]],
+        [&third[0], &third[1], &third[2]],
+    ];
+    let body = table(
+        &props(9000, 0, 0),
+        &[3000, 3000, 3000],
+        &[("", &rows[0]), ("", &rows[1]), ("", &rows[2])],
+    );
+    assert_near(
+        &starts(&body, &['f', 'g', 'h', 'd']),
+        &[0, 3000, 6000, 3000],
+    );
 }

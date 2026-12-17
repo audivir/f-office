@@ -21,7 +21,7 @@ use crate::params::{
 };
 use crate::props::Border;
 use crate::styles::TableStyle;
-use crate::table::{PreferredWidth, Row, Table, TableAlignment, TableLayout};
+use crate::table::{Merge, PreferredWidth, Row, Table, TableAlignment, TableLayout};
 
 /// 100% in OOXML fiftieths of a percent (`5,000`).
 const FULL_PERCENT: i64 =
@@ -2235,37 +2235,60 @@ impl TableGrid<'_> {
 
     /// The parts of `row` of a fixed table of width `table`, in order: the skipped columns
     /// before its cells (`w:gridBefore`), its cells and the skipped columns after them
-    /// (`w:gridAfter`), leaving out parts of no column.
+    /// (`w:gridAfter`), leaving out parts of no column. A cell that continues a merged cell over
+    /// rows (`w:vMerge` without `restart`) asks for nothing and gives no part: only the other
+    /// parts set its columns.
     fn fixed_row_parts(&self, row: &Row, table: Length) -> Vec<RowPart> {
-        let grid = &self.table.grid;
-        let parts = std::iter::once((row.grid_before, row.width_before, false))
-            .chain(
-                row.cells
-                    .iter()
-                    .map(|cell| (cell.span.get(), cell.width, cell.span == NonZeroUsize::MIN)),
-            )
-            .chain(std::iter::once((row.grid_after, row.width_after, false)));
+        let parts = std::iter::once((row.grid_before, row.width_before, false, true))
+            .chain(row.cells.iter().map(|cell| {
+                (
+                    cell.span.get(),
+                    cell.width,
+                    cell.span == NonZeroUsize::MIN,
+                    cell.merge != Some(Merge::Continue),
+                )
+            }))
+            .chain(std::iter::once((
+                row.grid_after,
+                row.width_after,
+                false,
+                true,
+            )));
         let mut first = 0;
-        let mut out = Vec::new();
-        for (count, width, single) in parts.filter(|(count, ..)| *count > 0) {
-            let end = first + count;
-            let grid_part: Length = grid
-                .get(first.min(grid.len())..end.min(grid.len()))
-                .map_or(Length::ZERO, |columns| columns.iter().copied().sum());
-            let asks = width
-                .and_then(|width| width.of(table))
-                .filter(|length| *length > Length::ZERO)
-                .unwrap_or(grid_part);
-            out.push(RowPart {
-                first,
-                end,
-                asks,
-                single,
-                percent: matches!(width, Some(PreferredWidth::Percent(_))),
-            });
-            first = end;
+        parts
+            .filter(|(count, ..)| *count > 0)
+            .filter_map(|(count, width, single, asks)| {
+                let start = first;
+                first += count;
+                asks.then(|| self.fixed_row_part(start..first, width, single, table))
+            })
+            .collect()
+    }
+
+    /// The part of a row of a fixed table of width `table` over the grid columns `columns`: what
+    /// `width` asks for, or the sum of its grid columns when it asks for no length.
+    fn fixed_row_part(
+        &self,
+        columns: std::ops::Range<usize>,
+        width: Option<PreferredWidth>,
+        single: bool,
+        table: Length,
+    ) -> RowPart {
+        let grid = &self.table.grid;
+        let grid_part: Length = grid
+            .get(columns.start.min(grid.len())..columns.end.min(grid.len()))
+            .map_or(Length::ZERO, |widths| widths.iter().copied().sum());
+        let asks = width
+            .and_then(|width| width.of(table))
+            .filter(|length| *length > Length::ZERO)
+            .unwrap_or(grid_part);
+        RowPart {
+            first: columns.start,
+            end: columns.end,
+            asks,
+            single,
+            percent: matches!(width, Some(PreferredWidth::Percent(_))),
         }
-        out
     }
 
     /// The parts of the rows of a fixed table of width `table` (`fixed_row_parts`), for each
@@ -2278,7 +2301,11 @@ impl TableGrid<'_> {
             .iter()
             .flat_map(|row| self.fixed_row_parts(row, table))
         {
-            if let Some(parts_here) = part.end.checked_sub(1).and_then(|last| ending.get_mut(last)) {
+            if let Some(parts_here) = part
+                .end
+                .checked_sub(1)
+                .and_then(|last| ending.get_mut(last))
+            {
                 parts_here.push(part);
             }
         }

@@ -2444,7 +2444,8 @@ pub enum FixedTableColumns {
     /// One set of column edges for every row: each column, from the first to the last, takes
     /// the largest width that a part of a row ending at it (a cell, or the grid columns that the
     /// row skips before or after its cells) asks for beyond the columns before it in the part,
-    /// and a column that a cell of its own covers rises to its column floor. The saved grid
+    /// where a cell that continues a merged cell over rows asks for nothing, and a column that
+    /// a cell of its own covers rises to its column floor. The saved grid
     /// stays only when these columns are the grid. Else the columns scale to the table's width,
     /// narrowing in proportion to their widths above their floors, each share rounded to the
     /// nearest twip, a half away from zero, and the twips left given one to each column from
