@@ -1303,9 +1303,10 @@ pub enum UnderlineRoom {
     /// single underline's bottom where that lies lower, as the line that an East Asian face
     /// places from its depth can. A box that reaches below its room rises, its height kept,
     /// until its bottom lies on the room's end. Where it would then rise above the baseline, it
-    /// lies from the baseline to the room's end, and each line is half of the room less the gap
-    /// between the lines (`params::UNDERLINE_DOUBLE_GAP`) thick, rounded up, thinner than in
-    /// the form and at least one dot.
+    /// lies from the baseline to the room's end: each line loses a dot for every three dots, or
+    /// part of three, by which the form's two lines and the gap between them
+    /// (`params::UNDERLINE_DOUBLE_GAP`) exceed the room, and the gap takes the rest, each line
+    /// at least one dot thick.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -1325,11 +1326,12 @@ pub enum UnderlineSize {
     /// - status: derived
     Exact,
     /// At the size in whole pixels per em of the device, the size on the device rounded to the
-    /// nearest pixel, a half up, the top's depth below the baseline and the thickness each to
-    /// the nearest dot, a half up, and at least one dot thick.
+    /// nearest pixel, a half up, the top above the baseline and the thickness each to the
+    /// nearest dot, a half up, and at least one dot thick: a top below the baseline half a dot
+    /// between two dots takes the dot nearer the baseline.
     ///
     /// - class: undocumented
-    /// - status: measured
+    /// - status: derived
     WholePixels,
 }
 quirk!(UnderlineSize: Exact, WholePixels);

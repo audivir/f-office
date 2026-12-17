@@ -2134,6 +2134,14 @@ pub const UNDERLINE_WITHOUT_POST: (i16, i16) = (10, 20);
 /// - status: measured
 pub const UNDERLINE_DOUBLE_GAP: Length = point_parts(96, PERCENT);
 
+/// The parts of a double underline's box that a room too shallow for the box thins together:
+/// its two lines and the gap between them. Each line loses a dot for every this many dots, or
+/// part of them, by which the box exceeds its room.
+///
+/// - unit: parts of the box
+/// - status: derived
+pub const UNDERLINE_THIN_BOX_PARTS: i64 = 3;
+
 /// The row of a dotted underline, and of the heavy one in the band of a thick underline: a dot
 /// and a gap in turn from the run's start, whatever the face and the size.
 ///

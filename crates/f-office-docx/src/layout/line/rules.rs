@@ -901,8 +901,9 @@ fn double_lines(
 /// or lower where the lines would lie closer than `gap`. With a `room`, the box reaches no lower
 /// than the room or the single line's bottom, whichever is lower: a box that reaches lower
 /// rises, its height kept, until its bottom lies there, and where it would then rise above the
-/// baseline, it lies from the baseline down to there, each line half of that height less `gap`
-/// thick, rounded up, thinner than before and at least one dot.
+/// baseline, it lies from the baseline down to there: each line loses a dot for every three
+/// dots, or part of three, by which `2 * each + gap` exceeds that height, and the gap takes the
+/// rest, each line at least one dot thick and no thicker than before.
 fn double_box(
     (form, below, thick): (i64, i64, i64),
     gap: i64,
@@ -919,8 +920,12 @@ fn double_box(
     } else if bottom - top <= room {
         (room - (bottom - top), each, room)
     } else {
-        let half = room - gap;
-        (0, (half - half.div_euclid(2)).min(each - 1).max(1), room)
+        let parts = params::UNDERLINE_THIN_BOX_PARTS;
+        (
+            0,
+            (room - gap + each).div_euclid(parts).min(each).max(1),
+            room,
+        )
     }
 }
 
@@ -991,17 +996,18 @@ fn font_line(device: &Device, face: &Face, (position, thickness): (i16, i16)) ->
 
 /// The top above the baseline and the thickness, in whole dots of `device`, of a line of a face
 /// whose em of `units_per_em` font units is `pels` dots, from its top `position` above the
-/// baseline and its `thickness` in font units: the top's depth below the baseline and the
-/// thickness each scaled to the nearest dot, a half up, and at least one dot thick.
+/// baseline and its `thickness` in font units: the top above the baseline and the thickness each
+/// scaled to the nearest dot, a half up, so that a top below the baseline half a dot between two
+/// dots takes the dot nearer the baseline, and at least one dot thick.
 fn pixel_line(
     device: &Device,
     (pels, units_per_em): (u16, u16),
     (position, thickness): (i16, i16),
 ) -> (Length, Length) {
     let (pels, em) = (i64::from(pels), i64::from(units_per_em.max(1)));
-    let below = div_round(-i64::from(position) * pels, em);
+    let above = div_round(i64::from(position) * pels, em);
     let thick = div_round(i64::from(thickness) * pels, em).max(1);
-    (-device.dots(below), device.dots(thick))
+    (device.dots(above), device.dots(thick))
 }
 
 /// A line of `color` from `start` to `end` whose top lies `above` the baseline and which is
@@ -1198,12 +1204,16 @@ mod tests {
     #[test]
     fn thins_a_double_underline_whose_box_its_room_cannot_hold() {
         // A box that the room cannot hold lies from the baseline to the room's end, with thinner
-        // lines: 11 dots of room leave 1-dot lines with a gap of 9 where each was 2 thick, and
-        // 15 dots 3-dot lines where each was 4.
+        // lines: a box of 2-dot lines, 12 dots deep, is one dot too deep for 11 dots of room, so
+        // each line loses a dot and the gap grows to 9; one of 4-dot lines in 15 dots likewise.
         assert_eq!(double_box((5, 5, 4), 8, Some(11)), (0, 1, 11));
         assert_eq!(double_box((7, 7, 7), 8, Some(15)), (0, 3, 15));
-        // Half of 11 dots less the gap is 1.5 dots, 2 rounded up, where each was 3 thick.
+        // A box of 3-dot lines, 14 dots deep, is three dots too deep for 11: each line and the
+        // gap lose one dot.
         assert_eq!(double_box((4, 4, 5), 8, Some(11)), (0, 2, 11));
+        // Snap ITC at 4.5 pt: a box of 4-dot lines, 16 dots deep, is six dots too deep for its
+        // room of 10, so each line and the gap lose two.
+        assert_eq!(double_box((5, 3, 7), 8, Some(10)), (0, 2, 10));
         // Each line is at least one dot thick.
         assert_eq!(double_box((3, 3, 3), 8, Some(8)), (0, 1, 8));
     }
@@ -1216,10 +1226,16 @@ mod tests {
             pixel_line(&device(), (79, 2048), (-217, 150)),
             (-(dot * 8), dot * 6)
         );
-        // A depth of half a pixel more rounds down the page, and a line keeps at least one dot.
+        // A top 12.5 pixels below the baseline lies at 12, nearer the baseline, and a line
+        // keeps at least one dot.
         assert_eq!(
             pixel_line(&device(), (25, 2048), (-1024, 1)),
-            (-(dot * 13), dot)
+            (-(dot * 12), dot)
+        );
+        // A thickness of 12.5 pixels rounds up.
+        assert_eq!(
+            pixel_line(&device(), (25, 2048), (-1024, 1024)),
+            (-(dot * 12), dot * 13)
         );
     }
 
