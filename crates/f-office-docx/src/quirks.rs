@@ -8250,6 +8250,29 @@ pub enum CheckBoxHeight {
 }
 quirk!(CheckBoxHeight: Side, PixelLineTop);
 
+/// Where the written text of a centered or right-aligned line ends under `AlignedEnds::OnDots`
+/// when it holds a check box form field and no glyph, which decides how far the line moves
+/// (`layout::line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlignedCheckBoxEnd {
+    /// Nowhere: the device's steps start a segment at a glyph only, so such a line has no
+    /// written end and keeps its exact start. This is F-Office's layout before the rule of the
+    /// other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Unended,
+    /// At the dot of the last check box's start plus its whole-dot step, the width of its room
+    /// on the nearest dot, as the device steps across a check box after a glyph. The line then
+    /// moves by the free whole dots between that end and the dot of its space's right edge, or
+    /// by half of them, as other such lines do.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    BoxStep,
+}
+quirk!(AlignedCheckBoxEnd: Unended, BoxStep);
+
 /// Where a line of a right-to-left paragraph (`w:bidi`) draws the square of a check box form
 /// field: in the room that the line keeps for it, or from the room's right end rightward.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10029,6 +10052,8 @@ pub struct Quirks {
     pub(crate) check_box_strokes: CheckBoxStrokes,
     /// See [`CheckBoxHeight`].
     pub(crate) check_box_height: CheckBoxHeight,
+    /// See [`AlignedCheckBoxEnd`].
+    pub(crate) aligned_check_box_end: AlignedCheckBoxEnd,
     /// See [`RightToLeftCheckBoxPlace`].
     pub(crate) right_to_left_check_box_place: RightToLeftCheckBoxPlace,
     /// See [`ListLevelReading`].
@@ -10568,6 +10593,7 @@ pub const NAMES: &[&str] = &[
     CheckBoxCross::NAME,
     CheckBoxStrokes::NAME,
     CheckBoxHeight::NAME,
+    AlignedCheckBoxEnd::NAME,
     RightToLeftCheckBoxPlace::NAME,
     ListLevelReading::NAME,
     RepeatedNoteId::NAME,
@@ -11013,6 +11039,7 @@ impl Quirks {
             check_box_cross: one(variant)?,
             check_box_strokes: one(variant)?,
             check_box_height: one(variant)?,
+            aligned_check_box_end: one(variant)?,
             right_to_left_check_box_place: one(variant)?,
             list_level_reading: one(variant)?,
             repeated_note_id: one(variant)?,
@@ -11426,6 +11453,7 @@ impl Quirks {
             chosen(self.check_box_cross),
             chosen(self.check_box_strokes),
             chosen(self.check_box_height),
+            chosen(self.aligned_check_box_end),
             chosen(self.right_to_left_check_box_place),
             chosen(self.list_level_reading),
             chosen(self.repeated_note_id),

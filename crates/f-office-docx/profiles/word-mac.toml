@@ -1592,6 +1592,11 @@ value = "Outlines"
 [quirks.CheckBoxHeight]
 value = "Side"
 
+# A centered or right-aligned line with check boxes and no glyph keeps its exact start, as
+# F-Office laid it out before the rule.
+[quirks.AlignedCheckBoxEnd]
+value = "Unended"
+
 # A check box's square stands in its room, in a right-to-left paragraph too.
 [quirks.RightToLeftCheckBoxPlace]
 value = "InRoom"

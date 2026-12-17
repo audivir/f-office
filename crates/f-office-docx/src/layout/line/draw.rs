@@ -461,9 +461,35 @@ impl Layout<'_> {
             .is_some_and(|placed| matches!(placed.piece, Piece::Object { .. }));
         let end = (!ends_with_object)
             .then(|| edge_steps.end(&self.device, written_end(line, exact, (origin.x, written))))
-            .flatten();
+            .flatten()
+            .or_else(|| self.check_box_end(line, exact, written));
         steps.drawn.edges = piece_edges(line, exact, std::mem::take(&mut self.glyph_places));
         (steps.drawn, end, edge_steps.tabs)
+    }
+
+    /// The end of the written text of `line`, whose pieces lie at `exact` and whose first
+    /// `written` pieces are written, when those pieces hold no glyph and end with a check box:
+    /// where the target ends such a line (`decisions::aligned_check_box_end`). A line with a
+    /// glyph, or with another last piece, has none here.
+    fn check_box_end(
+        &self,
+        line: &Line,
+        exact: &[(Length, Length)],
+        written: usize,
+    ) -> Option<Length> {
+        let pieces = line.placed.get(..written)?;
+        if pieces
+            .iter()
+            .any(|placed| matches!(placed.piece, Piece::Glyph(_)))
+        {
+            return None;
+        }
+        let last = written.checked_sub(1)?;
+        let (placed, &(x, _)) = pieces.get(last).zip(exact.get(last))?;
+        let Piece::CheckBox { width, .. } = placed.piece else {
+            return None;
+        };
+        decisions::aligned_check_box_end(&self.context.quirks, &self.device, (x, width))
     }
 
     /// The size of the face of `glyph`, its units per em and whether it stands in for the named

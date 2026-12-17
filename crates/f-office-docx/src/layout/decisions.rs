@@ -39,6 +39,7 @@ use crate::text_map::{BreakText, BreakTexts};
 
 use super::line::height::WholeDots;
 use super::output::BodyArea;
+use crate::quirks::AlignedCheckBoxEnd;
 use crate::quirks::CellBoxLines;
 use crate::quirks::ChartAreaLine;
 use crate::quirks::CheckBoxCross;
@@ -1195,6 +1196,23 @@ pub(in crate::layout) fn check_box_square_top(
             let limit = device.snap(baseline) - device.dots(pixels) + stroke.div_toward_zero(2);
             top.max(limit)
         }),
+    }
+}
+
+/// The end of the written text of a centered or right-aligned line that holds a check box form
+/// field and no glyph, whose last check box starts at `x` in a room `width` wide: none on a
+/// target of `AlignedCheckBoxEnd::Unended`, where the line keeps its exact start; on a target of
+/// `AlignedCheckBoxEnd::BoxStep`, the dot of the box's start plus the room's width on the
+/// nearest dot, the step that the device takes across a check box.
+pub(in crate::layout) fn aligned_check_box_end(
+    quirks: &Quirks,
+    device: &Device,
+    (x, width): (Length, Length),
+) -> Option<Length> {
+    match quirks.aligned_check_box_end {
+        AlignedCheckBoxEnd::Unended => None,
+        // quirk: AlignedCheckBoxEnd::BoxStep (src/quirks.rs)
+        AlignedCheckBoxEnd::BoxStep => Some(device.snap(x) + device.snap(width)),
     }
 }
 

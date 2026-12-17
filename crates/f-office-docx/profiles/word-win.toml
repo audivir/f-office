@@ -1912,6 +1912,12 @@ value = "MiddleLines"
 [quirks.CheckBoxHeight]
 value = "PixelLineTop"
 
+# A centered or right-aligned line with check boxes and no glyph ends its written text at the
+# dot of its last check box's start plus the box's width on the nearest dot, and moves from
+# there as other such lines.
+[quirks.AlignedCheckBoxEnd]
+value = "BoxStep"
+
 # A line of a right-to-left paragraph draws a check box's square from the right end of its room
 # rightward, one room right of it.
 [quirks.RightToLeftCheckBoxPlace]

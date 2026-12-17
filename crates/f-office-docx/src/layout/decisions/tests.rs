@@ -1,12 +1,12 @@
 //! The layout's target decisions on the variants of their quirks.
 
 use super::{
-    ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, area_share, chart_unit_label,
-    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
-    end_space_fit, grid_single_parts, inline_picture_cut, kept_end_spaces, lowered_picture_ascent,
-    own_size_share, play_emf, play_wmf, property_date, screen_form_share, share_size,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    vinculum_rounding, vml_metafile_shift,
+    ChartUnits, GridTies, SliceStroke, SolidPaint, TableRules, aligned_check_box_end, area_share,
+    chart_unit_label, chart_units, check_box_cross, check_box_square_top, check_box_strokes,
+    check_box_top, end_space_fit, grid_single_parts, inline_picture_cut, kept_end_spaces,
+    lowered_picture_ascent, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
+    share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
+    translucent_paint, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -18,11 +18,11 @@ use crate::lines::{EndSpaceFit, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline, ChartUnitLabel, CheckBoxCross,
-    CheckBoxHeight, CheckBoxStrokes, CheckBoxTop, EastAsianUnderline, EmfFrameSpan, GridSingleLine,
-    GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    VmlPictureRoom, WmfForm,
+    AlignedCheckBoxEnd, AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
+    ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
+    EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
+    LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
+    RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
 };
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
@@ -292,6 +292,25 @@ fn lowers_a_check_box_square_s_top_to_the_face_s_pixel_line_top_where_the_target
         check_box_square_top(&side, &device, (baseline, top, stroke), Some(87)),
         top
     );
+}
+
+#[test]
+fn ends_a_line_of_check_boxes_at_the_whole_dot_step_of_its_last_box_where_the_target_does() {
+    let base = Profile::base();
+    let stepped = base.with_variant(AlignedCheckBoxEnd::BoxStep).quirks();
+    let unended = base.with_variant(AlignedCheckBoxEnd::Unended).quirks();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // A box whose room is 11.499 pt wide, 95.83 dots, starts 0.4 dot past dot 500: it starts
+    // on dot 500, and its step of 96 whole dots ends the line on dot 596.
+    let width = Length::from_units(Length::UNITS_PER_POINT * 11_499 / 1_000);
+    let x = dot * 500 + dot.div_toward_zero(5) * 2;
+    assert_eq!(
+        aligned_check_box_end(&stepped, &device, (x, width)),
+        Some(dot * 596)
+    );
+    // A target that keeps the line's exact start gives it no end.
+    assert_eq!(aligned_check_box_end(&unended, &device, (x, width)), None);
 }
 
 #[test]
