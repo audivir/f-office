@@ -6259,9 +6259,10 @@ pub enum InlineTableWraps {
     /// bottom, while the rows above it stay; a tight or through wrap moves the table only where
     /// it covers the table's top. From mode 15 any of these wraps moves the whole table so, as a
     /// floating table's wrap does, and on each later page where the table goes on, its part
-    /// there; but where the table's first row does not fit between a wrap that starts below the
-    /// table's top and the end of the page's body, the table stays where it lies and the rows
-    /// that the wrap meets move one by one, as before mode 15.
+    /// there; but where the table's first row cannot start between a wrap that starts below the
+    /// table's top and the end of the page's body (a row that splits over a page needs room for
+    /// its minimum height, any other row for its whole height), the table stays where it lies
+    /// and the rows that the wrap meets move one by one, as before mode 15.
     ///
     /// - class: undocumented
     /// - status: derived
