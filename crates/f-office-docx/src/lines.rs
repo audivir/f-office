@@ -2290,7 +2290,7 @@ impl Breaker<'_> {
                 i + 1
             }
             Some(piece @ (Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..))) => {
-                self.step_tab(*piece, pieces, i)
+                self.step_tab(piece, pieces, i)
             }
             Some(
                 piece @ (Piece::Note(_, _)
@@ -2302,7 +2302,7 @@ impl Breaker<'_> {
                 | Piece::Strut(_)
                 | Piece::Clear),
             ) => {
-                self.push(*piece, Length::ZERO);
+                self.push(piece, Length::ZERO);
                 i + 1
             }
             Some(
@@ -2364,7 +2364,7 @@ impl Breaker<'_> {
     /// Places the tab `piece` at `i`. A tab right after text at a stop at or past the line's end
     /// that [`Self::mark_past_end_text`] marked lays that text out again instead
     /// ([`Self::break_past_end_text`]).
-    fn step_tab(&mut self, piece: Piece, pieces: &[Piece], i: usize) -> usize {
+    fn step_tab(&mut self, piece: &Piece, pieces: &[Piece], i: usize) -> usize {
         self.close_active_border();
         let tab = matches!(piece, Piece::Tab(_));
         if tab {
@@ -2395,7 +2395,7 @@ impl Breaker<'_> {
     /// next tab ends at the stop: it ends past the line's end only where the stop does and the
     /// line holds text before the tab, since a line that holds only tabs keeps them, and it
     /// never ties with the line's end.
-    fn mark_past_end_text(&mut self, piece: Piece, i: usize, after: &[Piece]) {
+    fn mark_past_end_text(&mut self, piece: &Piece, i: usize, after: &[Piece]) {
         // quirk: AlignedTextPastEnd::Breaks (src/quirks.rs)
         let ties = match self.frame.breaking.past_end_text {
             PastEndText::StaysWhole => return,
@@ -2407,7 +2407,7 @@ impl Breaker<'_> {
         }
         let absolute = self.start() + self.x;
         let end = self.start() + self.width();
-        let stop = self.stop_of(&piece, absolute, self.is_at_implicit_decimal(absolute), end);
+        let stop = self.stop_of(piece, absolute, self.is_at_implicit_decimal(absolute), end);
         if stop.kind == TabKind::Left || stop.position < end {
             return;
         }
@@ -2548,7 +2548,7 @@ impl Breaker<'_> {
             return;
         }
         self.push_tab(
-            Piece::Tab(None),
+            &Piece::Tab(None),
             (stop, None),
             (absolute, advance, room),
             after,
@@ -2723,14 +2723,14 @@ impl Breaker<'_> {
         (advance.max(Length::ZERO), room)
     }
 
-    fn place_tab(&mut self, piece: Piece, after: &[Piece]) {
+    fn place_tab(&mut self, piece: &Piece, after: &[Piece]) {
         let absolute = self.start() + self.x;
         let at_implicit = matches!(piece, Piece::Tab(_)) && self.is_at_implicit_decimal(absolute);
         if self.implicit_decimal == ImplicitDecimal::Active {
             self.implicit_decimal = ImplicitDecimal::Done;
         }
         let end = self.start() + self.width();
-        let stop = self.stop_of(&piece, absolute, at_implicit, end);
+        let stop = self.stop_of(piece, absolute, at_implicit, end);
         let (advance, room) = self.tab_advance(stop, absolute, end, after);
         self.push_tab(piece, (stop, stop.leader), (absolute, advance, room), after);
     }
@@ -2741,7 +2741,7 @@ impl Breaker<'_> {
     /// ([`Self::limit_rounding`]).
     fn push_tab(
         &mut self,
-        piece: Piece,
+        piece: &Piece,
         (stop, leader): (TabStop, Option<char>),
         (absolute, advance, room): (Length, Length, Length),
         after: &[Piece],
@@ -2977,7 +2977,7 @@ impl Breaker<'_> {
         }
         self.line.kept = Some(self.fit(visible, rounding));
         for piece in word {
-            self.push(*piece, advance(piece));
+            self.push(piece, advance(piece));
         }
         end
     }
@@ -3103,7 +3103,7 @@ impl Breaker<'_> {
             self.punctuation_over(part, WordPlace::Inside),
         ));
         for piece in part {
-            self.push(*piece, advance(piece));
+            self.push(piece, advance(piece));
         }
         settle_soft_hyphens(&mut self.line, true);
         self.line.wrapped = Some(wrapped);
@@ -3149,7 +3149,7 @@ impl Breaker<'_> {
         };
         self.line.kept = Some(self.fit(visible, rounding));
         for piece in word {
-            self.push(*piece, advance(piece));
+            self.push(piece, advance(piece));
         }
         self.line.hung = !within;
         true
@@ -3789,7 +3789,7 @@ impl Breaker<'_> {
             if matches!(tab, Piece::Tab(_)) {
                 self.try_implicit_decimal(&[], 0);
             }
-            self.place_tab(tab, pieces.get(i..).unwrap_or(&[]));
+            self.place_tab(&tab, pieces.get(i..).unwrap_or(&[]));
         } else {
             self.try_implicit_decimal(pieces, i);
         }
@@ -3889,7 +3889,7 @@ impl Breaker<'_> {
                 break;
             }
             for piece in cluster {
-                self.push(*piece, advance(piece));
+                self.push(piece, advance(piece));
             }
             placed = end;
         }
@@ -3922,7 +3922,7 @@ impl Breaker<'_> {
     }
 
     /// Emits border-edge padding when transitioning between inline character borders before `piece`.
-    fn transition_border(&mut self, piece: Piece) {
+    fn transition_border(&mut self, piece: &Piece) {
         let next = match piece {
             Piece::Glyph(g) => g.run_border,
             Piece::Tab(_)
@@ -3949,17 +3949,17 @@ impl Breaker<'_> {
         self.active_border = next;
     }
 
-    fn push(&mut self, piece: Piece, advance: Length) {
+    fn push(&mut self, piece: &Piece, advance: Length) {
         self.transition_border(piece);
         self.line.placed.push(Placed {
-            piece,
+            piece: *piece,
             x: self.x,
             advance,
             leader: None,
             tab: None,
         });
         self.x += advance;
-        if is_thai(&piece) {
+        if is_thai(piece) {
             self.thai = ThaiText::OnLine;
         }
         // Only the spaces and punctuation that a justified line stretches may shrink: a tab starts
@@ -3980,28 +3980,30 @@ impl Breaker<'_> {
             self.auto_space_count = 0;
             self.ea_space_shrink = Length::ZERO;
         } else {
-            self.placed_rounding_after_tab += fit_rounding(&piece);
-            if !is_space(&piece) {
+            self.placed_rounding_after_tab += fit_rounding(piece);
+            if !is_space(piece) {
                 self.record_ea_space_shrink(piece);
                 self.stretching = true;
                 if let Piece::Glyph(g) = piece {
                     self.record_glyph_spacing(g);
                 }
             } else if self.stretching {
-                self.record_stretched_space(piece, advance + fit_difference(&piece));
+                self.record_stretched_space(piece, advance + fit_difference(piece));
             }
         }
-        self.counted += counted(&piece);
-        if self.blank_counts(&piece) {
+        self.counted += counted(piece);
+        if self.blank_counts(piece) {
             let marks = self.frame.punctuation.map_or(BlankMarks::All, |c| c.marks);
-            self.blank = self.blank.and(Halves::of(&[piece], marks));
+            self.blank = self
+                .blank
+                .and(Halves::of(std::slice::from_ref(piece), marks));
         }
     }
 
     /// Accumulates `ea_space_shrink` for an interior shrinkable space piece (plain or NBSP).
-    fn record_ea_space_shrink(&mut self, piece: Piece) {
+    fn record_ea_space_shrink(&mut self, piece: &Piece) {
         if self.stretching
-            && shrinks_space(&piece)
+            && shrinks_space(piece)
             && let Piece::Glyph(g) = piece
         {
             self.ea_space_shrink += g.ea_space_shrink;
@@ -4010,8 +4012,8 @@ impl Breaker<'_> {
 
     /// Accumulates stretched-space and pre-mode-15 space-shrink totals for an interior space piece
     /// of the width `advance` that the fit test counts.
-    fn record_stretched_space(&mut self, piece: Piece, advance: Length) {
-        if stretches_plain(&piece) {
+    fn record_stretched_space(&mut self, piece: &Piece, advance: Length) {
+        if stretches_plain(piece) {
             self.shrink += self.frame.shrink.of(advance);
             self.spaces += advance;
             self.space_count += 1;
@@ -4020,14 +4022,14 @@ impl Breaker<'_> {
     }
 
     /// Records the full-width em and compressible East Asian automatic space of a placed glyph.
-    fn record_glyph_spacing(&mut self, glyph: Glyph) {
+    fn record_glyph_spacing(&mut self, glyph: &Glyph) {
         if !glyph.label && CharacterClass::FullWidthCell.contains(glyph.ch) {
             let em = glyph
                 .punctuation_half
                 .full_em(glyph.advance - glyph.trailing_auto_space);
             self.line_em = self.line_em.max(em);
         }
-        if compressible_auto_space(&glyph) {
+        if compressible_auto_space(glyph) {
             self.auto_space += glyph.trailing_auto_space;
             self.auto_space_count += 1;
         }

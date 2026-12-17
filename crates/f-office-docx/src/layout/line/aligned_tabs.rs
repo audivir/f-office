@@ -238,7 +238,7 @@ impl TabTexts {
     /// zero-width marks, and drops dot-based re-alignment for a segment containing inline
     /// objects, rules, or math shifts whose width does not come from glyph steps alone (except
     /// after a decimal segment has already reached its `.`).
-    pub(super) fn at_piece(&mut self, piece: Piece, device: &Device, edge: &EdgeSteps) {
+    pub(super) fn at_piece(&mut self, piece: &Piece, device: &Device, edge: &EdgeSteps) {
         match piece {
             Piece::Glyph(_)
             | Piece::CheckBox { .. }

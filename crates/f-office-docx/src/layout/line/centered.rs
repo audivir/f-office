@@ -314,9 +314,9 @@ impl Layout<'_> {
     }
 
     /// Vertical metrics for a math glyph piece using its equation ink box.
-    fn math_glyph_piece(&self, glyph: crate::text::Glyph, face: &Face) -> AlignedPiece {
+    fn math_glyph_piece(&self, glyph: &crate::text::Glyph, face: &Face) -> AlignedPiece {
         let (win_top, win_descent) = match face.math.room {
-            MathRoom::Ink { leading } => self.shaper.ink(&glyph).map_or_else(
+            MathRoom::Ink { leading } => self.shaper.ink(glyph).map_or_else(
                 || (face.line_win_top(), face.line_win_descent()),
                 |(low, high)| {
                     (
@@ -325,7 +325,7 @@ impl Layout<'_> {
                     )
                 },
             ),
-            MathRoom::LinesAndInk { leading } => self.shaper.ink(&glyph).map_or_else(
+            MathRoom::LinesAndInk { leading } => self.shaper.ink(glyph).map_or_else(
                 || (face.line_win_top(), face.line_win_descent()),
                 |(low, high)| {
                     (
@@ -355,7 +355,7 @@ impl Layout<'_> {
             Piece::Glyph(glyph) => {
                 let face = self.shaper.faces().get(glyph.face)?;
                 if face.math.has_structure() || (lock_math && face.math.is_equation()) {
-                    return Some(self.math_glyph_piece(glyph, face));
+                    return Some(self.math_glyph_piece(&glyph, face));
                 }
                 let win_top = face.line_win_top();
                 let above_win_top =

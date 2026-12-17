@@ -315,7 +315,7 @@ impl Layout<'_> {
         // a piece of the text.
         let mut before: Option<(bool, bool)> = None;
         for (index, (placed, &(x, stretch))) in line.placed.iter().zip(&exact).enumerate() {
-            device_stretches.note_piece(placed.piece);
+            device_stretches.note_piece(&placed.piece);
             let adjusted = origin.space_extra != Length::ZERO
                 && order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
             steps.piece(placed, adjusted);
@@ -415,7 +415,7 @@ impl Layout<'_> {
             run,
             line_marks,
         );
-        let glyph = self.drawn_glyph(placed.piece);
+        let glyph = self.drawn_glyph(&placed.piece);
         if glyph.is_none() && !handled_tab && placed.advance != Length::ZERO {
             if run.is_some() {
                 edge_steps.finish(run.as_mut());
@@ -425,7 +425,7 @@ impl Layout<'_> {
                 line_marks.break_all();
             }
         }
-        self.draw_object_and_lines(placed.piece, x, origin, edge_steps, line_marks);
+        self.draw_object_and_lines(&placed.piece, x, origin, edge_steps, line_marks);
         if glyph.is_none() {
             *drawn = None;
             objects.restart();
@@ -709,12 +709,14 @@ impl Layout<'_> {
     fn width_departures(&self, line: &Line, order: VisualOrder<'_>, each: Length) -> Vec<Length> {
         decisions::width_first_share(&self.context.quirks, || {
             if self.uses_width_share_mode() {
-                width_departures(line, order, each, |piece| self.legacy_space_kerning(piece))
+                width_departures(line, order, each, |piece| self.legacy_space_kerning(&piece))
             } else if self
                 .shaper
                 .names_east_asian_default(self.styles.default_run())
             {
-                average_width_departures(line, order, each, |piece| self.space_average_width(piece))
+                average_width_departures(line, order, each, |piece| {
+                    self.space_average_width(&piece)
+                })
             } else {
                 Vec::new()
             }
@@ -723,7 +725,7 @@ impl Layout<'_> {
     }
 
     /// Scaled `OS/2` `xAvgCharWidth` of a stretched space's face, or `None` when unavailable.
-    fn space_average_width(&self, piece: Piece) -> Option<Length> {
+    fn space_average_width(&self, piece: &Piece) -> Option<Length> {
         let Piece::Glyph(glyph) = piece else {
             return None;
         };
@@ -732,7 +734,7 @@ impl Layout<'_> {
 
     /// Pair kerning applied to a stretched space from a legacy `kern` table (a face without `GPOS`
     /// kerning), or zero for unkerned and `GPOS`-kerned spaces.
-    pub(super) fn legacy_space_kerning(&self, piece: Piece) -> Length {
+    pub(super) fn legacy_space_kerning(&self, piece: &Piece) -> Length {
         match piece {
             Piece::Glyph(glyph)
                 if glyph.kerning != Length::ZERO && self.shaper.legacy_kerning_face(glyph.face) =>
@@ -852,7 +854,7 @@ impl Layout<'_> {
             .enumerate()
         {
             last_exact_end = Some(x + placed.advance + stretch);
-            let Some(glyph) = self.drawn_glyph(placed.piece) else {
+            let Some(glyph) = self.drawn_glyph(&placed.piece) else {
                 self.step_natural_gap(&mut edge, placed, origin, &mut after_label);
                 continue;
             };
@@ -957,9 +959,9 @@ impl Layout<'_> {
             .placed
             .get(index)
             .filter(|_| !in_rtl(index) && !in_rtl(index + 1))?;
-        self.drawn_glyph(last.piece)?;
+        self.drawn_glyph(&last.piece)?;
         let next = line.placed.get(index + 1).filter(|p| is_space(&p.piece))?;
-        let space = self.drawn_glyph(next.piece).filter(|space| !space.part)?;
+        let space = self.drawn_glyph(&next.piece).filter(|space| !space.part)?;
         let &(x, _) = exact.get(index + 1)?;
         let step = self.device_step(&space, self.size_of(&space));
         Some((
@@ -1003,7 +1005,7 @@ impl Layout<'_> {
         {
             return LeftEndSpaces::default();
         }
-        let Some(first) = line.placed.first().and_then(|p| self.drawn_glyph(p.piece)) else {
+        let Some(first) = line.placed.first().and_then(|p| self.drawn_glyph(&p.piece)) else {
             return LeftEndSpaces::default();
         };
         let spaces = (content..count)
@@ -1048,7 +1050,7 @@ impl Layout<'_> {
         origin: &Origin,
     ) -> Option<LeftEndSpace> {
         let placed = line.placed.get(index)?;
-        let glyph = self.drawn_glyph(placed.piece)?;
+        let glyph = self.drawn_glyph(&placed.piece)?;
         let &(x, stretch) = exact.get(index)?;
         if glyph.face != first.face || self.starts_text(&glyph, origin.text_from) {
             return None;
@@ -1107,7 +1109,7 @@ impl Layout<'_> {
                     .map(|g| {
                         line.placed
                             .get(g.piece)
-                            .and_then(|placed| self.drawn_glyph(placed.piece))
+                            .and_then(|placed| self.drawn_glyph(&placed.piece))
                     })
                     .collect();
                 let glyphs: Vec<(char, FontSide, bool)> = drawn
@@ -1168,7 +1170,7 @@ impl Layout<'_> {
         let steps = edge_steps.numbers.is_some();
         let pieces: Vec<ObjectPiece> = (line.placed.iter().enumerate())
             .map(|(index, placed)| {
-                let glyph = self.drawn_glyph(placed.piece);
+                let glyph = self.drawn_glyph(&placed.piece);
                 match (placed.piece, glyph) {
                     (
                         Piece::Tab(Some(_))
@@ -1230,19 +1232,13 @@ impl Layout<'_> {
         &self,
         placed: &Placed,
         advance: Length,
-        glyph: Option<crate::text::Glyph>,
+        glyph: Option<&crate::text::Glyph>,
         (mark, past_written): (bool, bool),
     ) -> After {
         let trailing_end = mark && past_written && is_trailing_space(&placed.piece);
         glyph.filter(|g| !g.part).map_or_else(
-            || After::from_gap(placed.piece),
-            |g| {
-                After::Glyph(
-                    advance,
-                    self.device_step(&g, self.size_of(&g)),
-                    trailing_end,
-                )
-            },
+            || After::from_gap(&placed.piece),
+            |g| After::Glyph(advance, self.device_step(g, self.size_of(g)), trailing_end),
         )
     }
 
@@ -1263,14 +1259,18 @@ impl Layout<'_> {
         let mut stretches: Vec<Stretch> = Vec::new();
         let mut open = false;
         for (index, (placed, &(x, stretch))) in line.placed.iter().zip(exact).enumerate() {
-            let glyph = self.drawn_glyph(placed.piece);
+            let glyph = self.drawn_glyph(&placed.piece);
             let advance = placed.advance + stretch;
             let gap = glyph.is_none() && placed.advance != Length::ZERO;
             let level = order.level(index);
             if level == 0 || gap {
                 if let Some(last) = stretches.last_mut().filter(|_| open) {
-                    last.next =
-                        self.stretch_after(placed, advance, glyph, (mark, index >= order.written));
+                    last.next = self.stretch_after(
+                        placed,
+                        advance,
+                        glyph.as_ref(),
+                        (mark, index >= order.written),
+                    );
                 }
                 open = false;
                 continue;
@@ -1366,8 +1366,8 @@ impl Layout<'_> {
 
     /// The glyph of a piece, when the line draws it. The text of a phantom of an equation that
     /// is not shown takes its room and draws nothing.
-    fn drawn_glyph(&self, piece: Piece) -> Option<crate::text::Glyph> {
-        let Piece::Glyph(glyph) = piece else {
+    fn drawn_glyph(&self, piece: &Piece) -> Option<crate::text::Glyph> {
+        let Piece::Glyph(glyph) = *piece else {
             return None;
         };
         let phantom = self
@@ -1380,7 +1380,7 @@ impl Layout<'_> {
 
     /// Paints the picture of an inline object that starts at `x`, with the bottom of the
     /// object's box on the exact baseline, or raised or lowered with its run.
-    fn picture(&mut self, piece: Piece, x: Length, origin: &Origin) {
+    fn picture(&mut self, piece: &Piece, x: Length, origin: &Origin) {
         let Piece::Object {
             width,
             height,
@@ -1388,7 +1388,7 @@ impl Layout<'_> {
             picture: Some(index),
             run_face,
             ..
-        } = piece
+        } = *piece
         else {
             return;
         };
@@ -1572,7 +1572,7 @@ impl Layout<'_> {
     /// against its room ([`decisions::right_to_left_check_box_x`]).
     fn draw_object_and_lines(
         &mut self,
-        piece: Piece,
+        piece: &Piece,
         x: Length,
         origin: &Origin,
         edge_steps: &mut EdgeGlyphs,
@@ -1582,7 +1582,7 @@ impl Layout<'_> {
         self.record_object_marks(piece, x, origin, marks);
         self.picture(piece, x, origin);
         self.inline_drawing(piece, x, origin);
-        let lines_x = match piece {
+        let lines_x = match *piece {
             Piece::CheckBox { width, .. } if origin.right_to_left.is_some() => {
                 decisions::right_to_left_check_box_x(&self.context.quirks, x, width)
             }
@@ -1595,7 +1595,7 @@ impl Layout<'_> {
     /// contiguous spans when the object has no run background or underline.
     fn record_object_marks(
         &self,
-        piece: Piece,
+        piece: &Piece,
         x: Length,
         origin: &Origin,
         marks: &mut rules::LineMarks,
@@ -1605,7 +1605,7 @@ impl Layout<'_> {
             drawing,
             run_face,
             ..
-        } = piece
+        } = *piece
         else {
             return;
         };
@@ -1752,13 +1752,13 @@ impl Layout<'_> {
     /// Draws the shape and the text box of an inline drawing that starts at `x`, with the
     /// bottom of its room on the baseline, or raised or lowered with its run, in the order of
     /// the text. A drawing that drops stands `drop` lower.
-    fn inline_drawing(&mut self, piece: Piece, x: Length, origin: &Origin) {
+    fn inline_drawing(&mut self, piece: &Piece, x: Length, origin: &Origin) {
         let Piece::Object {
             height,
             raised,
             drawing: Some(index),
             ..
-        } = piece
+        } = *piece
         else {
             return;
         };
@@ -3363,7 +3363,7 @@ enum After {
 
 impl After {
     /// Classifies a non-glyph piece that ends a right-to-left stretch on its visual right.
-    const fn from_gap(piece: Piece) -> Self {
+    const fn from_gap(piece: &Piece) -> Self {
         if matches!(
             piece,
             Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
@@ -3559,7 +3559,7 @@ impl DeviceStretchCursor {
         }
     }
 
-    const fn note_piece(&mut self, piece: Piece) {
+    const fn note_piece(&mut self, piece: &Piece) {
         if matches!(
             piece,
             Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
@@ -4210,8 +4210,8 @@ impl EdgeGlyphs {
     /// The horizontal position at which a non-glyph piece is drawn: check boxes join any active
     /// aligned-tab segment and continue from the preceding glyph cursor, while other pieces keep
     /// their exact place `x`.
-    fn piece_x(&mut self, device: &Device, piece: Piece, x: Length) -> Length {
-        match piece {
+    fn piece_x(&mut self, device: &Device, piece: &Piece, x: Length) -> Length {
+        match *piece {
             Piece::CheckBox { width, .. } => self.tabs.check_box(device, &self.edge, x, width),
             _ => x,
         }
@@ -4219,8 +4219,8 @@ impl EdgeGlyphs {
 
     /// Advances the step state across a non-tab gap with a width, restoring any active aligned-tab
     /// segment offset across a check box.
-    fn step_non_tab_gap(&mut self, device: &Device, piece: Piece, object_step: Option<Length>) {
-        if let Piece::BorderPad(pad) = piece {
+    fn step_non_tab_gap(&mut self, device: &Device, piece: &Piece, object_step: Option<Length>) {
+        if let Piece::BorderPad(pad) = *piece {
             self.edge.after_border_pad(device, pad);
             return;
         }
@@ -4249,7 +4249,7 @@ impl EdgeGlyphs {
         object_step: Option<Length>,
         run: Option<&mut RunBuilder>,
     ) {
-        self.tabs.at_piece(placed.piece, device, &self.edge);
+        self.tabs.at_piece(&placed.piece, device, &self.edge);
         if placed.advance != Length::ZERO {
             let label = std::mem::take(&mut self.after_label);
             self.after_tab = label
@@ -4263,7 +4263,7 @@ impl EdgeGlyphs {
                     stop_nudge(device, (origin.start, origin.own), placed) + origin.segment_rest,
                 );
             } else {
-                self.step_non_tab_gap(device, placed.piece, object_step);
+                self.step_non_tab_gap(device, &placed.piece, object_step);
             }
             self.word_steps.clear_space();
             self.objects.restart();
@@ -6603,10 +6603,10 @@ mod tests {
             },
         );
         for tab in [Piece::Tab(None), Piece::LabelTab(None), pos_tab] {
-            assert!(matches!(After::from_gap(tab), After::Tab));
+            assert!(matches!(After::from_gap(&tab), After::Tab));
         }
         assert!(matches!(
-            After::from_gap(Piece::BorderPad(Length::from_units(100))),
+            After::from_gap(&Piece::BorderPad(Length::from_units(100))),
             After::Other
         ));
     }

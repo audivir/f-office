@@ -50,8 +50,8 @@ impl Layout<'_> {
 
     /// Draws a piece that paints lines of its own: a note separator's rule, a fraction's bar, a
     /// radical's or a bar structure's bar, or a check box.
-    pub(super) fn draw_lines_of(&mut self, piece: Piece, x: Length, baseline: Length) {
-        match piece {
+    pub(super) fn draw_lines_of(&mut self, piece: &Piece, x: Length, baseline: Length) {
+        match *piece {
             Piece::Rule { face, width } => self.rule(face, (x, width), baseline),
             Piece::Bar { face, width } => self.fraction_bar(face, (x, width), baseline),
             Piece::Vinculum {
