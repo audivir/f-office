@@ -6553,7 +6553,7 @@ fn divides_each_series_by_the_display_units_of_its_own_axis() {
         style: crate::chart::AxisTextStyle::default(),
         label_fill: None,
         line: ShapeLook::plain(Geometry::Line, None, None),
-        ticks: false,
+        ticks: crate::chart::AxisTicks::NONE,
         labels_hidden: false,
         display_units: Some(units_of("1E3")),
         title: None,
@@ -7830,7 +7830,7 @@ fn combo_with_secondary_title(
         style: crate::chart::AxisTextStyle::default(),
         label_fill: None,
         line: ShapeLook::plain(Geometry::Line, None, None),
-        ticks: false,
+        ticks: crate::chart::AxisTicks::NONE,
         labels_hidden: false,
         display_units: None,
         title,
@@ -10647,7 +10647,7 @@ fn draws_dual_axis_line_charts_with_independent_scales() {
         style: crate::chart::AxisTextStyle::default(),
         label_fill: None,
         line: ShapeLook::plain(Geometry::Line, None, None),
-        ticks: false,
+        ticks: crate::chart::AxisTicks::NONE,
         title: None,
         display_units: None,
         unit_label: None,
@@ -11412,7 +11412,7 @@ fn paints_unwritten_marker_parts_in_style_color_not_explicit_line_color() {
 }
 
 fn mid_cat_test_line() -> Columns {
-    use crate::chart::{LineForm, LineLook, OutsideTicks, StyleWidth};
+    use crate::chart::{AxisTicks, ChartTicks, LineForm, LineLook, StyleWidth, TickMark};
 
     let mut chart = three_reds(ChartGroup::Lines {
         looks: vec![LineLook {
@@ -11445,9 +11445,12 @@ fn mid_cat_test_line() -> Columns {
             points(1),
         )),
     );
-    chart.ticks = OutsideTicks {
-        category: true,
-        value: false,
+    chart.ticks = ChartTicks {
+        category: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        },
+        value: AxisTicks::NONE,
     };
     chart.category_names = Some(vec!["Q1".into(), "Q2".into(), "Q3".into()]);
     chart
@@ -12109,4 +12112,130 @@ fn omits_zero_length_bars_even_when_plot_edge_is_off_device_grid() {
         bar_fills, 1,
         "only the non-zero bar should be emitted, not the two zero bars"
     );
+}
+
+#[test]
+fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
+    use crate::chart::{AxisTicks, ChartTicks, TickMark};
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+    use f_office_paint::Rect;
+
+    let gray = Rgb {
+        r: 0x89,
+        g: 0x89,
+        b: 0x89,
+    };
+    let axis_line = ShapeLook::plain(
+        Geometry::Line,
+        None,
+        Some((gray, Length::from_emus(6_350).unwrap())),
+    );
+    let mut chart = three_reds(ChartGroup::Columns {
+        stacking: BarStacking::Clustered,
+        gap: 150,
+        overlap: 0,
+    });
+    chart.categories = 4;
+    chart.series.truncate(1);
+    chart.series[0].values = vec![
+        Some(decimal("10")),
+        Some(decimal("20")),
+        Some(decimal("30")),
+        Some(decimal("35")),
+    ];
+    chart.scale.min = Some(decimal("0"));
+    chart.scale.max = Some(decimal("40"));
+    chart.scale.major_unit = Some(decimal("20"));
+    chart.scale.minor_unit = Some(decimal("5"));
+    chart.value_axis = axis_line.clone();
+    chart.axis = axis_line;
+    chart.ticks = ChartTicks {
+        category: AxisTicks {
+            major: TickMark::Cross,
+            minor: TickMark::Outside,
+        },
+        value: AxisTicks {
+            major: TickMark::Inside,
+            minor: TickMark::Cross,
+        },
+    };
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(360),
+                bottom: points(240),
+            };
+            items = layout.columns(&chart, frame).unwrap().0;
+        },
+    );
+    let rects: Vec<&Rect> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.color == gray => Some(r),
+            _ => None,
+        })
+        .collect();
+    // Primary value axis: 3 major inside ticks (len = top/3) + 9 minor cross ticks (len = 2 * top/4).
+    let h_ticks: Vec<&Rect> = rects
+        .iter()
+        .copied()
+        .filter(|r| r.height < points(1) && r.width > points(1) && r.width < points(10))
+        .collect();
+    assert_eq!(h_ticks.len(), 3 + 9, "3 major + 9 minor value-axis ticks");
+    let min_w = h_ticks.iter().map(|r| r.width).min().unwrap();
+    let max_w = h_ticks.iter().map(|r| r.width).max().unwrap();
+    assert!(
+        max_w > min_w,
+        "minor cross (2 * top/4) must exceed major in (top/3)"
+    );
+    let major_in: Vec<&Rect> = h_ticks
+        .iter()
+        .copied()
+        .filter(|r| r.width == min_w)
+        .collect();
+    let minor_cross: Vec<&Rect> = h_ticks
+        .iter()
+        .copied()
+        .filter(|r| r.width == max_w)
+        .collect();
+    assert_eq!(major_in.len(), 3);
+    assert_eq!(minor_cross.len(), 9);
+    // Minor cross ticks center symmetrically on the axis line (major_in.x == axis_x).
+    let axis_x = major_in[0].x;
+    assert!(minor_cross[0].x < axis_x && minor_cross[0].x + minor_cross[0].width > axis_x);
+
+    // Category axis (4 bands): 5 major cross ticks (len = 2 * top/3) + 5 minor outside ticks
+    // (4 interval midpoints + far end, len = top/4).
+    let v_ticks: Vec<&Rect> = rects
+        .iter()
+        .copied()
+        .filter(|r| r.width < points(1) && r.height > points(1) && r.height < points(10))
+        .collect();
+    assert_eq!(
+        v_ticks.len(),
+        5 + 5,
+        "5 major cross + 5 minor outside category ticks"
+    );
+    let min_h = v_ticks.iter().map(|r| r.height).min().unwrap();
+    let max_h = v_ticks.iter().map(|r| r.height).max().unwrap();
+    assert!(
+        max_h > min_h,
+        "major cross (2 * top/3) must exceed minor out (top/4)"
+    );
+    let cat_major: Vec<&Rect> = v_ticks
+        .iter()
+        .copied()
+        .filter(|r| r.height == max_h)
+        .collect();
+    let cat_minor: Vec<&Rect> = v_ticks
+        .iter()
+        .copied()
+        .filter(|r| r.height == min_h)
+        .collect();
+    assert_eq!(cat_major.len(), 5);
+    assert_eq!(cat_minor.len(), 5);
 }

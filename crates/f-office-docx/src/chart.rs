@@ -205,9 +205,9 @@ pub struct Columns {
     /// The line of the value axis (`c:spPr` of `c:valAx`), which only a target that draws the
     /// style look draws (`PlotRules::draws_style_look`); without a line on the others.
     pub value_axis: ShapeLook,
-    /// The axes that draw their major tick marks outside the plot area, on a target that
-    /// draws the style look.
-    pub ticks: OutsideTicks,
+    /// Major and minor tick marks drawn on the category (or scatter x) and value axes, on a
+    /// target that draws the style look.
+    pub ticks: ChartTicks,
     /// Where the plot area stands: the automatic place or a manual layout.
     pub plot_place: PlotPlace,
     /// What the value axis sets of its scale.
@@ -472,8 +472,8 @@ pub struct SecondaryValueAxis {
     pub label_fill: Option<DrawColor>,
     /// Axis line look (`c:spPr`).
     pub line: ShapeLook,
-    /// Whether outside major tick marks are drawn on the secondary right value axis.
-    pub ticks: bool,
+    /// Major and minor tick marks drawn on the secondary right value axis.
+    pub ticks: AxisTicks,
     /// Whether secondary axis labels are hidden (`c:delete val="1"` or `c:tickLblPos val="none"`).
     pub labels_hidden: bool,
     /// The display units of the secondary axis (`c:dispUnits`), or `None` without them.
@@ -5104,8 +5104,9 @@ struct Axis {
     gridlines: Option<ElementLook>,
     /// The line of the axis itself (`c:spPr`).
     line: ElementLook,
-    /// Where it draws its major tick marks (`c:majorTickMark`), `None` when it does not say.
-    tick_marks: Option<TickMark>,
+    /// Major and minor tick marks (`c:majorTickMark`, `c:minorTickMark`), defaulting to
+    /// [`TickMark::Cross`] when omitted or empty (ECMA-376 Part 1, §21.2.2.97, §21.2.2.109).
+    tick_marks: AxisTicks,
     /// Where the axis crosses the other axis (`c:crosses` or `c:crossesAt`).
     crosses: Crossing,
     /// The title that the axis shows (`c:title`), as its part writes it.
@@ -5257,13 +5258,14 @@ const LABEL_POSITION: &Values<LabelPosition> = &Values::new(&[
 ]);
 
 /// `ST_TickMark`, where an axis draws its tick marks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TickMark {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TickMark {
     /// Across the axis line (`cross`).
     Cross,
     /// Inside the plot area (`in`).
     Inside,
     /// None (`none`).
+    #[default]
     None,
     /// Outside the plot area (`out`).
     Outside,
@@ -5277,14 +5279,35 @@ const TICK_MARK: &Values<TickMark> = &Values::new(&[
     own("out", TickMark::Outside),
 ]);
 
-/// The axes of a chart that draw their major tick marks outside the plot area
-/// (`c:majorTickMark val="out"`).
+/// Major and minor tick mark placements on one chart axis (`c:majorTickMark`, `c:minorTickMark`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OutsideTicks {
-    /// The category axis, which draws them below itself at each edge of a category's band.
-    pub category: bool,
-    /// The value axis, which draws them left of itself at each label.
-    pub value: bool,
+pub struct AxisTicks {
+    /// Major tick mark placement.
+    pub major: TickMark,
+    /// Minor tick mark placement.
+    pub minor: TickMark,
+}
+
+impl AxisTicks {
+    /// No major or minor tick marks.
+    pub const NONE: Self = Self {
+        major: TickMark::None,
+        minor: TickMark::None,
+    };
+
+    /// Whether either major or minor tick marks are drawn.
+    pub const fn is_drawn(self) -> bool {
+        !matches!((self.major, self.minor), (TickMark::None, TickMark::None))
+    }
+}
+
+/// Major and minor tick marks drawn on a chart's primary category (or scatter x) and value axes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChartTicks {
+    /// The category axis (or a scatter chart's x axis).
+    pub category: AxisTicks,
+    /// The primary value axis.
+    pub value: AxisTicks,
 }
 
 /// The lines that a drawn chart takes from its elements, each in the look that
@@ -5305,8 +5328,8 @@ struct DrawnLines {
     axis: ShapeLook,
     /// The line of the value axis, without a line when the target does not draw it.
     value_axis: ShapeLook,
-    /// The axes that draw their tick marks outside.
-    ticks: OutsideTicks,
+    /// The major and minor tick marks drawn on the primary axes.
+    ticks: ChartTicks,
 }
 
 /// Parsed chart style metadata from `<c:style>` / `<c14:style>` elements.
@@ -5347,13 +5370,13 @@ impl DrawnLines {
             Option<ElementLook>,
             Option<ElementLook>,
             ElementLook,
-            Option<TickMark>,
+            AxisTicks,
         ),
         value: (
             Option<ElementLook>,
             Option<ElementLook>,
             ElementLook,
-            Option<TickMark>,
+            AxisTicks,
         ),
         (axis_lines, style): (bool, StyleLineMode),
         warnings: &mut Warnings<DrawingMlWarning>,
@@ -5395,7 +5418,7 @@ impl DrawnLines {
         } else {
             ShapeLook::plain(Geometry::Line, None, None)
         };
-        let outside = |marks: Option<TickMark>| axis_lines && marks == Some(TickMark::Outside);
+        let ticks_of = |marks: AxisTicks| if axis_lines { marks } else { AxisTicks::NONE };
         Self {
             area,
             gridlines,
@@ -5404,9 +5427,9 @@ impl DrawnLines {
             x_minor_gridlines,
             axis,
             value_axis,
-            ticks: OutsideTicks {
-                category: outside(category.3),
-                value: outside(value.3),
+            ticks: ChartTicks {
+                category: ticks_of(category.3),
+                value: ticks_of(value.3),
             },
         }
     }
@@ -6678,7 +6701,12 @@ impl Axis {
                 .child(node, C, "majorGridlines")
                 .map(|lines| line_look(doc, lines)),
             line: line_look(doc, node),
-            tick_marks: val_case(reader, node, "majorTickMark", TICK_MARK),
+            tick_marks: AxisTicks {
+                major: val_case(reader, node, "majorTickMark", TICK_MARK)
+                    .unwrap_or(TickMark::Cross),
+                minor: val_case(reader, node, "minorTickMark", TICK_MARK)
+                    .unwrap_or(TickMark::Cross),
+            },
             crosses: if doc.child(node, C, "crossesAt").is_some() {
                 Crossing::At(read_value(reader, node, "crossesAt", Decimal::parse))
             } else {
@@ -8367,7 +8395,11 @@ fn build_secondary_axis(
         },
         label_fill: sec.label_fill.value,
         line,
-        ticks: axis_lines && sec_ticks == Some(TickMark::Outside),
+        ticks: if axis_lines {
+            sec_ticks
+        } else {
+            AxisTicks::NONE
+        },
         labels_hidden,
         display_units: sec.display_units,
         title,
@@ -8379,10 +8411,10 @@ fn build_secondary_axis(
 fn shown_axis_line(
     deleted: bool,
     line: ElementLook,
-    ticks: Option<TickMark>,
-) -> (ElementLook, Option<TickMark>) {
+    ticks: AxisTicks,
+) -> (ElementLook, AxisTicks) {
     if deleted {
-        (ElementLook::none(), None)
+        (ElementLook::none(), AxisTicks::NONE)
     } else {
         (line, ticks)
     }
@@ -9375,7 +9407,7 @@ impl Columns {
             x_minor_gridlines: None,
             axis: ShapeLook::plain(Geometry::Line, None, None),
             value_axis: ShapeLook::plain(Geometry::Line, None, None),
-            ticks: OutsideTicks::default(),
+            ticks: ChartTicks::default(),
             plot_place: PlotPlace::Automatic,
             scale: SetScale::default(),
             category_crossing: Some(CategoryCrossing::AutoZero),

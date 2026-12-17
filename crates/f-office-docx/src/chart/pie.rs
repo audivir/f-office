@@ -809,8 +809,8 @@ fn radial_part(
     let lines = DrawnLines::of(
         doc,
         frame.area,
-        (None, None, ElementLook::none(), None),
-        (None, None, ElementLook::none(), None),
+        (None, None, ElementLook::none(), super::AxisTicks::NONE),
+        (None, None, ElementLook::none(), super::AxisTicks::NONE),
         (false, line_mode),
         &mut warnings,
     );

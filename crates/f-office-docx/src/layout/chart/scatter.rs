@@ -68,10 +68,9 @@ impl Layout<'_> {
         }
     }
 
-    /// The x axis' tick marks outside the plot area below the axis at `crossing`, when the
-    /// axis across draws them ([`Columns::ticks`]): one at each label, placed across as
-    /// [`Self::place`] places it, [`LabelLines::top_part`] of the labels long, in the
-    /// axis line's look.
+    /// The x axis' major and minor tick marks on its line at `crossing`, when drawn
+    /// ([`Columns::ticks`]): major ticks at each label (length [`LabelLines::top_part`]) and
+    /// minor ticks at each minor step (length [`LabelLines::minor_tick`]), in the axis line's look.
     pub(super) fn x_ticks(
         &mut self,
         chart: &Columns,
@@ -79,16 +78,42 @@ impl Layout<'_> {
         plot: Edges<Length>,
         crossing: Length,
     ) -> Vec<Item> {
-        if !chart.ticks.category {
+        if !chart.ticks.category.is_drawn() {
             return Vec::new();
         }
-        let Some(length) = self.label_lines(chart).map(LabelLines::top_part) else {
+        let Some(lines) = self.label_lines(chart) else {
             return Vec::new();
         };
-        axis.labels()
-            .filter_map(|value| self.place(axis, (plot.left, plot.right), value))
-            .flat_map(|x| self.chart_upright(&chart.axis, (crossing, crossing + length), x))
-            .collect()
+        let mut items = Vec::new();
+        if let Some(span) = super::tick_span(
+            chart.ticks.category.major,
+            crossing,
+            lines.top_part(),
+            true,
+        ) {
+            for value in axis.labels() {
+                if let Some(x) = self.place(axis, (plot.left, plot.right), value) {
+                    items.extend(self.chart_upright(&chart.axis, span, x));
+                }
+            }
+        }
+        let minor_unit = match chart.group {
+            super::ChartGroup::Scatter { x_scale, .. } => x_scale.minor_unit,
+            _ => None,
+        };
+        if let Some(span) = super::tick_span(
+            chart.ticks.category.minor,
+            crossing,
+            lines.minor_tick(),
+            true,
+        ) {
+            for value in axis.minor_steps(minor_unit) {
+                if let Some(x) = self.place(axis, (plot.left, plot.right), value) {
+                    items.extend(self.chart_upright(&chart.axis, span, x));
+                }
+            }
+        }
+        items
     }
 
     /// One label for each value of the axis `axis` across the bottom, in the label format

@@ -641,7 +641,10 @@ fn draws_the_elements_without_properties_in_the_style_look_where_the_target_does
         [SchemeSlot::Accent1, SchemeSlot::Accent2]
             .map(|slot| SeriesFill::Color(DrawColor::scheme(slot)))
     );
-    assert!(columns.ticks.category && columns.ticks.value);
+    assert_eq!(
+        (columns.ticks.category.major, columns.ticks.value.major),
+        (super::TickMark::Outside, super::TickMark::Outside)
+    );
     let theme_xml = format!(
         r#"<a:theme xmlns:a="{A}"><a:themeElements><a:clrScheme><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1></a:clrScheme><a:fmtScheme><a:lnStyleLst><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme></a:themeElements></a:theme>"#
     );
@@ -2722,7 +2725,7 @@ fn axes_under(
         columns.axis_forms,
         columns.gridlines.is_some(),
         columns.value_axis != no_line,
-        columns.ticks.value,
+        columns.ticks.value.is_drawn(),
     ))
 }
 
@@ -4510,7 +4513,7 @@ fn reads_combo_chart_with_secondary_right_value_axis() {
     let sec = part.columns.secondary_axis.as_deref().unwrap();
     assert_eq!(sec.scale.min, Some(Decimal::parse("0").unwrap()));
     assert_eq!(sec.scale.max, Some(Decimal::parse("1").unwrap()));
-    assert!(sec.ticks);
+    assert_eq!(sec.ticks.major, super::TickMark::Outside);
     assert!(!sec.labels_hidden);
 
     // Line group not referencing the secondary value axis, or non-deleted secondary category axis,
@@ -8474,5 +8477,73 @@ fn inherits_chart_style_without_ln_and_on_partial_line_extras() {
             Some((Rgb::BLACK, emu(19_050))),
             Some((Rgb::BLACK, emu(9_525))),
         )
+    );
+}
+
+#[test]
+fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
+    use super::{AxisTicks, TickMark};
+    use crate::quirks::ChartStyleLook;
+    use crate::reader::settings::PlotRules;
+
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo);
+    let read = |cat_ticks: &str, val_ticks: &str| {
+        let xml = bare_chart()
+            .replaced(
+                r#"<c:catAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
+                &format!(r#"<c:catAx><c:delete val="0"/>{cat_ticks}"#),
+            )
+            .replaced(
+                r#"<c:valAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
+                &format!(r#"<c:valAx><c:delete val="0"/>{val_ticks}"#),
+            );
+        let doc = parse(&xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+            .unwrap()
+            .columns
+            .ticks
+    };
+
+    // Omitted elements and empty elements both default to Cross (ECMA-376 §21.2.2.97 / §21.2.2.109).
+    let omitted = read("", "");
+    assert_eq!(
+        omitted.value,
+        AxisTicks {
+            major: TickMark::Cross,
+            minor: TickMark::Cross,
+        }
+    );
+    assert_eq!(
+        omitted.category,
+        AxisTicks {
+            major: TickMark::Cross,
+            minor: TickMark::Cross,
+        }
+    );
+    let empty_tags = read(
+        "<c:majorTickMark/><c:minorTickMark/>",
+        "<c:majorTickMark/><c:minorTickMark/>",
+    );
+    assert_eq!(empty_tags, omitted);
+
+    // Explicit in/cross/out/none combinations.
+    let explicit = read(
+        r#"<c:majorTickMark val="in"/><c:minorTickMark val="out"/>"#,
+        r#"<c:majorTickMark val="none"/><c:minorTickMark val="in"/>"#,
+    );
+    assert_eq!(
+        explicit.category,
+        AxisTicks {
+            major: TickMark::Inside,
+            minor: TickMark::Outside,
+        }
+    );
+    assert_eq!(
+        explicit.value,
+        AxisTicks {
+            major: TickMark::None,
+            minor: TickMark::Inside,
+        }
     );
 }

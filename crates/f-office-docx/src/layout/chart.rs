@@ -22,7 +22,8 @@ use crate::chart::{
     AxisForms, AxisTitles, BarPointFill, BarStacking, CategoryCrossing, ChartGroup, Columns,
     DataLabelBox, Decimal, LabelFormat, LabelPiece, LayoutBox, LayoutCorner, LegendPlace, LineDash,
     LineExtras, LineLook, Marker, MarkerSymbol, PlotLayout, PlotPlace, PlotRule,
-    SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, ValueLabels, WrittenLabel,
+    SecondaryValueAxis, SeriesFill, SeriesLabels, SetScale, StyleWidth, TickMark, ValueLabels,
+    WrittenLabel,
 };
 use crate::grid::{Device, Rounding};
 use crate::params::{
@@ -371,10 +372,10 @@ impl ValueAxis {
         (0..=self.steps).map_while(|step| self.label(step))
     }
 
-    /// Minor gridline values strictly between `self.low` and `self.high` at step `explicit_minor`
-    /// (or `self.unit / CHART_MINOR_GRID_SUBDIVISIONS` when omitted), omitting values that
-    /// coincide with any major gridline or `self.crossing`.
-    pub(super) fn minor_labels(&self, explicit_minor: Option<Decimal>) -> Vec<Decimal> {
+    /// Minor step values from `self.low` to `self.high` inclusive at step `explicit_minor` (or
+    /// `self.unit / CHART_MINOR_GRID_SUBDIVISIONS` when omitted), including `self.low`,
+    /// `self.high`, `self.crossing`, and major positions.
+    pub(super) fn minor_steps(&self, explicit_minor: Option<Decimal>) -> Vec<Decimal> {
         let minor_unit = match explicit_minor {
             Some(unit) if unit.is_positive() => unit,
             _ => {
@@ -388,9 +389,8 @@ impl ValueAxis {
                 unit
             }
         };
-        let majors: Vec<Decimal> = self.labels().collect();
         let mut out = Vec::new();
-        for step in 1..=MAX_CHART_MINOR_GRIDLINES {
+        for step in 0..=MAX_CHART_MINOR_GRIDLINES {
             let Some(digits) = minor_unit.digits.checked_mul(step) else {
                 break;
             };
@@ -401,14 +401,28 @@ impl ValueAxis {
             let Some(value) = sum(self.low, rise) else {
                 break;
             };
-            if value >= self.high {
+            if value > self.high {
                 break;
             }
-            if value != self.crossing && !majors.contains(&value) {
-                out.push(value);
-            }
+            out.push(value);
         }
         out
+    }
+
+    /// Minor gridline values strictly between `self.low` and `self.high` at step `explicit_minor`
+    /// (or `self.unit / CHART_MINOR_GRID_SUBDIVISIONS` when omitted), omitting values that
+    /// coincide with any major gridline or `self.crossing`.
+    pub(super) fn minor_labels(&self, explicit_minor: Option<Decimal>) -> Vec<Decimal> {
+        let majors: Vec<Decimal> = self.labels().collect();
+        self.minor_steps(explicit_minor)
+            .into_iter()
+            .filter(|&value| {
+                value > self.low
+                    && value < self.high
+                    && value != self.crossing
+                    && !majors.contains(&value)
+            })
+            .collect()
     }
 
     /// Where `value` lies on the axis drawn from `from`, the place of its lowest value, to
@@ -533,31 +547,6 @@ impl BarDirection {
                 let start = plot.top + offset;
                 (start, start + length)
             }
-        }
-    }
-
-    /// The edges of the part `length` long outside the plot area `plot` before the run's start,
-    /// the left or the upper one first, mirrored to the opposite edge when `reversed` is true.
-    fn before_run_in(
-        self,
-        plot: Edges<Length>,
-        length: Length,
-        reversed: bool,
-    ) -> (Length, Length) {
-        match (self, reversed) {
-            (Self::Up, false) => (plot.left - length, plot.left),
-            (Self::Up, true) => (plot.right, plot.right + length),
-            (Self::Right, false) => (plot.bottom, plot.bottom + length),
-            (Self::Right, true) => (plot.top - length, plot.top),
-        }
-    }
-
-    /// The edges of the part `length` long from the value axis' place `at` toward its lowest
-    /// value, the left or the upper one first.
-    fn below(self, at: Length, length: Length) -> (Length, Length) {
-        match self {
-            Self::Up => (at, at + length),
-            Self::Right => (at - length, at),
         }
     }
 
@@ -1944,6 +1933,12 @@ impl LabelLines {
     /// The part of the top in a band ([`CHART_LINES_BAND_ASCENT_PARTS`]).
     fn top_part(self) -> Length {
         self.top.div_toward_zero(CHART_LINES_BAND_ASCENT_PARTS)
+    }
+
+    /// One-sided length of a minor axis tick mark: a quarter of the labels' win ascent
+    /// (`top / 4`, i.e., `3/4` of a major tick's [`Self::top_part`]).
+    fn minor_tick(self) -> Length {
+        self.top.div_toward_zero(2).div_toward_zero(2)
     }
 
     /// A band of chart text: a line and a part of the top.
@@ -4018,29 +4013,49 @@ impl Layout<'_> {
             BarDirection::Up => primary_value_at_right(chart),
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
+        let axis_at = direction.at_in(plot, Length::ZERO, reversed);
         let mut items = self.run_line(
             &chart.value_axis,
             direction,
             direction.value_ends(plot),
-            direction.at_in(plot, Length::ZERO, reversed),
+            axis_at,
         );
-        if !chart.ticks.value {
+        if !chart.ticks.value.is_drawn() {
             return items;
         }
-        let Some(length) = self.value_lines(chart).map(LabelLines::top_part) else {
+        let Some(lines) = self.value_lines(chart) else {
             return items;
         };
-        for value in axis.labels() {
-            if let Some(at) = self.place(axis, direction.values(plot), value) {
-                let outside = direction.before_run_in(plot, length, reversed);
-                items.extend(self.value_line(&chart.value_axis, direction, outside, at));
+        let outward_positive = (direction == BarDirection::Right) ^ reversed;
+        if let Some(span) = tick_span(
+            chart.ticks.value.major,
+            axis_at,
+            lines.top_part(),
+            outward_positive,
+        ) {
+            for value in axis.labels() {
+                if let Some(at) = self.place(axis, direction.values(plot), value) {
+                    items.extend(self.value_line(&chart.value_axis, direction, span, at));
+                }
+            }
+        }
+        if let Some(span) = tick_span(
+            chart.ticks.value.minor,
+            axis_at,
+            lines.minor_tick(),
+            outward_positive,
+        ) {
+            for value in axis.minor_steps(chart.scale.minor_unit) {
+                if let Some(at) = self.place(axis, direction.values(plot), value) {
+                    items.extend(self.value_line(&chart.value_axis, direction, span, at));
+                }
             }
         }
         items
     }
 
-    /// The axis line and outside tick marks of a combination chart's secondary right value axis
-    /// along `plot.right`.
+    /// The axis line and major/minor tick marks of a combination chart's secondary right value
+    /// axis along `plot.right`.
     fn secondary_value_axis(
         &mut self,
         sec: &SecondaryValueAxis,
@@ -4048,18 +4063,24 @@ impl Layout<'_> {
         plot: Edges<Length>,
     ) -> Vec<Item> {
         let mut items = self.chart_upright(&sec.line, (plot.top, plot.bottom), plot.right);
-        if !sec.ticks {
+        if !sec.ticks.is_drawn() {
             return items;
         }
-        let Some(length) = self
-            .lines_of(&styled_props(&sec.font, sec.label_size, sec.style))
-            .map(LabelLines::top_part)
-        else {
+        let Some(lines) = self.lines_of(&styled_props(&sec.font, sec.label_size, sec.style)) else {
             return items;
         };
-        for value in axis.labels() {
-            if let Some(y) = self.place(axis, (plot.bottom, plot.top), value) {
-                items.extend(self.chart_rule(&sec.line, (plot.right, plot.right + length), y));
+        if let Some(span) = tick_span(sec.ticks.major, plot.right, lines.top_part(), true) {
+            for value in axis.labels() {
+                if let Some(y) = self.place(axis, (plot.bottom, plot.top), value) {
+                    items.extend(self.chart_rule(&sec.line, span, y));
+                }
+            }
+        }
+        if let Some(span) = tick_span(sec.ticks.minor, plot.right, lines.minor_tick(), true) {
+            for value in axis.minor_steps(sec.scale.minor_unit) {
+                if let Some(y) = self.place(axis, (plot.bottom, plot.top), value) {
+                    items.extend(self.chart_rule(&sec.line, span, y));
+                }
             }
         }
         items
@@ -4081,20 +4102,21 @@ impl Layout<'_> {
         }
     }
 
-    /// The category axis' tick marks outside the plot area, from its line at `crossing` toward
-    /// the value axis' lowest value, when it draws them ([`Columns::ticks`]): one at each edge
-    /// of a category's band along the run of the plot area `plot` in the direction
-    /// `direction`, [`LabelLines::top_part`] of the labels long, in the axis line's look.
+    /// The category axis' major and minor tick marks on its line at `crossing`, when drawn
+    /// ([`Columns::ticks`]): major ticks at each band boundary (length [`LabelLines::top_part`])
+    /// and minor ticks at each interval midpoint plus the far end (length
+    /// [`LabelLines::minor_tick`]), in the axis line's look. Suppressed when a data table is
+    /// present.
     fn category_ticks(
         &mut self,
         chart: &Columns,
         (plot, direction): (Edges<Length>, BarDirection),
         crossing: Length,
     ) -> Vec<Item> {
-        if !chart.ticks.category || chart.data_table.is_some() {
+        if !chart.ticks.category.is_drawn() || chart.data_table.is_some() {
             return Vec::new();
         }
-        let Some(length) = self.label_lines(chart).map(LabelLines::top_part) else {
+        let Some(lines) = self.label_lines(chart) else {
             return Vec::new();
         };
         let Ok(count) = i64::try_from(chart.categories) else {
@@ -4106,7 +4128,7 @@ impl Layout<'_> {
         let cross = chart.category_cross();
         let reversed = chart.axis_forms.is_reversed();
         let run = direction.run(plot);
-        let ticks = direction.below(crossing, length);
+        let outward_positive = direction == BarDirection::Up;
         let offsets: Vec<Length> = if cross.start_mid == cross.end_mid {
             let steps = if cross.both_mid() {
                 (count - 1).max(1)
@@ -4121,11 +4143,37 @@ impl Layout<'_> {
                 .filter_map(|edge| areas::category_offset(run, count, edge, cross))
                 .collect()
         };
-        offsets
-            .into_iter()
-            .map(|offset| direction.at_in(plot, offset, reversed))
-            .flat_map(|at| self.run_line(&chart.axis, direction, ticks, at))
-            .collect()
+        let mut items = Vec::new();
+        if let Some(span) = tick_span(
+            chart.ticks.category.major,
+            crossing,
+            lines.top_part(),
+            outward_positive,
+        ) {
+            for &offset in &offsets {
+                let at = direction.at_in(plot, offset, reversed);
+                items.extend(self.run_line(&chart.axis, direction, span, at));
+            }
+        }
+        if let Some(span) = tick_span(
+            chart.ticks.category.minor,
+            crossing,
+            lines.minor_tick(),
+            outward_positive,
+        ) {
+            let mut minor_offsets: Vec<Length> = offsets
+                .windows(2)
+                .map(|pair| pair[0] + (pair[1] - pair[0]).div_toward_zero(2))
+                .collect();
+            if let Some(&last) = offsets.last() {
+                minor_offsets.push(last);
+            }
+            for offset in minor_offsets {
+                let at = direction.at_in(plot, offset, reversed);
+                items.extend(self.run_line(&chart.axis, direction, span, at));
+            }
+        }
+        items
     }
 
     /// A line of a chart in `look` at the value axis' place `at`, from `from` to `to` along the
@@ -4715,6 +4763,32 @@ fn styled_props(
         small_caps,
         small_caps_form,
         ..RunProps::default()
+    }
+}
+
+/// Endpoints `(start, end)` of an axis tick mark of `form` and one-sided length `length` on an
+/// axis line at `axis`, where `outward_positive` is `true` when the outside of the plot area lies
+/// in the `+` coordinate direction (right or down) and `false` when it lies in the `-` direction
+/// (left or up). `TickMark::Cross` spans `length` on both sides (`2 * length` total).
+fn tick_span(
+    form: TickMark,
+    axis: Length,
+    length: Length,
+    outward_positive: bool,
+) -> Option<(Length, Length)> {
+    match form {
+        TickMark::None => None,
+        TickMark::Cross => Some((axis - length, axis + length)),
+        TickMark::Outside => Some(if outward_positive {
+            (axis, axis + length)
+        } else {
+            (axis - length, axis)
+        }),
+        TickMark::Inside => Some(if outward_positive {
+            (axis - length, axis)
+        } else {
+            (axis, axis + length)
+        }),
     }
 }
 
