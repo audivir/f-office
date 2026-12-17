@@ -115,51 +115,69 @@ fn spanning_cell_that_asks_for_less_keeps_the_grid() {
     );
 }
 
-/// A table of three columns of 1,500 twips, 4,500 wide: in the first row a cell over the first
-/// two columns that asks for 3,200 twips and then `rest`, in the second three single cells.
-fn first_row_then_singles(rest: &str, trpr: &str) -> String {
+/// A table of three columns of 200, 200 and 4,100 twips, 4,500 wide, with margins of 108 twips:
+/// in the first row a cell over the first two columns that asks for `asks` twips and a single
+/// cell, in the second three single cells.
+fn narrow_columns_under_a_span(asks: i64) -> String {
     let rows = [
-        cell(2, 3200, "a"),
-        cell(1, 1500, "c"),
-        cell(1, 1500, "d"),
-        cell(1, 1500, "e"),
+        cell(2, asks, "a"),
+        cell(1, 4100, "b"),
+        cell(1, 200, "c"),
+        cell(1, 200, "d"),
+        cell(1, 4100, "e"),
     ];
-    let mut first: Vec<&str> = vec![&rows[0]];
-    if !rest.is_empty() {
-        first.push(rest);
-    }
-    let second: [&str; 3] = [&rows[1], &rows[2], &rows[3]];
+    let first: [&str; 2] = [&rows[0], &rows[1]];
+    let second: [&str; 3] = [&rows[2], &rows[3], &rows[4]];
     table(
-        &props(4500, 0, 0),
-        &[1500, 1500, 1500],
-        &[(trpr, &first), ("", &second)],
+        &props(4500, 108, 0),
+        &[200, 200, 4100],
+        &[("", &first), ("", &second)],
     )
 }
 
 #[test]
-fn spanning_cell_keeps_the_grid_when_no_row_asks_for_more_than_it() {
-    // The first row asks for 3,200 and, after its cell, 1,300 for the skipped last column
-    // (`w:wAfter`): 4,500 twips, no more than the grid, so the grid stays.
-    let after = r#"<w:gridAfter w:val="1"/><w:wAfter w:w="1300" w:type="dxa"/>"#;
-    let body = first_row_then_singles("", after);
-    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 1500, 3000]);
+fn spanning_cell_counts_a_column_narrower_than_its_floor_as_the_floor() {
+    // Each column keeps 236 twips (its two margins of 108, and 20 more): the two columns of 200
+    // count as 472. The spanning cell asks for 450, more than their 400 but less than 472, and
+    // the grid stays.
+    let body = narrow_columns_under_a_span(450);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 200, 400]);
 }
 
 #[test]
-fn spanning_cell_widens_when_a_row_asks_for_one_twip_more_than_the_grid() {
-    // With 1,301 twips after its cell the first row asks for 4,501, one more than the grid: the
-    // second column widens to 1,700 and the columns narrow to 4,500 (1,436, 1,628 and 1,436).
-    let after = r#"<w:gridAfter w:val="1"/><w:wAfter w:w="1301" w:type="dxa"/>"#;
-    let body = first_row_then_singles("", after);
-    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 1436, 3064]);
+fn spanning_cell_widens_by_what_it_asks_beyond_the_floors_of_its_columns() {
+    // The spanning cell asks for 600, 128 more than the 472 of its columns' floors: the second
+    // column widens to 328, and the columns 200, 328 and 4,100 narrow to 4,500 by what they
+    // hold above their floors of 236 (none, 92 and 3,864): 200, 325 and 3,975. Against the
+    // columns' own 400 it would widen by 200: 200, 392 and 3,908.
+    let body = narrow_columns_under_a_span(600);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 200, 525]);
 }
 
 #[test]
-fn cell_without_a_width_counts_as_its_grid_columns() {
-    // The single cell after the spanning one asks for no width and counts as its column, 1,500:
-    // the row asks for 4,700, more than the grid, and the second column widens.
-    let rest = format!("<w:tcPr></w:tcPr>{}", p("b"));
-    let body = first_row_then_singles(&rest, "");
+fn columns_start_as_the_widest_single_cell() {
+    // The first row asks for 1,300 for the first column, the third row for 1,500: the columns
+    // start at 1,500 each. The spanning cell asks for 200 more than its two columns, the second
+    // widens to 1,700, and the columns narrow to 4,500: 1,436, 1,628 and 1,436. From the first
+    // row's 1,300 the second column would widen to 1,900: 1,245, 1,819 and 1,436.
+    let rows = [
+        cell(1, 1300, "c"),
+        cell(1, 1500, "d"),
+        cell(1, 1500, "e"),
+        cell(2, 3200, "a"),
+        cell(1, 1500, "b"),
+        cell(1, 1500, "f"),
+        cell(1, 1500, "g"),
+        cell(1, 1500, "h"),
+    ];
+    let first: [&str; 3] = [&rows[0], &rows[1], &rows[2]];
+    let second: [&str; 2] = [&rows[3], &rows[4]];
+    let third: [&str; 3] = [&rows[5], &rows[6], &rows[7]];
+    let body = table(
+        &props(4500, 0, 0),
+        &[1500, 1500, 1500],
+        &[("", &first), ("", &second), ("", &third)],
+    );
     assert_near(
         &starts(&body, &['c', 'd', 'e', 'b']),
         &[0, 1436, 3064, 3064],
