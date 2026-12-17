@@ -1353,13 +1353,16 @@ value = "DrawnUncarriedPlaces"
 [quirks.RootSignPlace]
 value = "WholeDots"
 
-# The rows of a matrix measure their ink at the drawn baselines of their glyphs.
+# The rows of a matrix measure their ink at the exact places of their glyphs, with each glyph's
+# shift rest, for their distance and the matrix's place on the axis, and their line takes the
+# room of that ink.
 [quirks.MatrixRowInk]
-value = "Drawn"
+value = "Exact"
 
-# The box of a single line in which its baseline rounds holds its text alone.
+# The box of a single line in which its baseline rounds holds the room below its text that the
+# ink of an equation needs, in its descent.
 [quirks.SingleBoxRoom]
-value = "Text"
+value = "RoomBelow"
 
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
