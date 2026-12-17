@@ -1078,6 +1078,23 @@ struct Stretch {
     script: ShapedScript,
 }
 
+/// The context of the stretch of the characters `range` of a text of `count` characters whose
+/// context is `context`: the text's context on each side where the stretch reaches the text's
+/// end on that side, and none elsewhere.
+fn stretch_context<'a>(
+    context: ShapeContext<'a>,
+    range: &std::ops::Range<usize>,
+    count: usize,
+) -> ShapeContext<'a> {
+    let before = if range.start == 0 { context.before } else { "" };
+    let after = if range.end == count {
+        context.after
+    } else {
+        ""
+    };
+    ShapeContext::new(before, after)
+}
+
 /// Puts the spaces of a run's glyphs `measured` that no rule gives a side and that lie next to
 /// the run's complex script text, past the spaces between them, on the other side: the run's
 /// ASCII font draws them, apart from the complex script font of that text. Other spaces keep
@@ -3639,18 +3656,7 @@ impl<'a> Shaper<'a> {
             script: stretch.script,
             direction: stretch.script.direction(),
             language: None,
-            context: ShapeContext::new(
-                if stretch.range.start == 0 {
-                    context.before
-                } else {
-                    ""
-                },
-                if stretch.range.end == chars.len() {
-                    context.after
-                } else {
-                    ""
-                },
-            ),
+            context: stretch_context(context, &stretch.range, chars.len()),
         };
         match self.fonts.shape(font, &request) {
             Ok(glyphs) => self.push_shaped(

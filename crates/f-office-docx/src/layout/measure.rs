@@ -3643,7 +3643,7 @@ impl Layout<'_> {
         let char_offsets = if needs_offsets {
             self.measure_text_with_offsets((&text, context), &props, pieces)
         } else {
-            self.measure_text((&text, context), &props, pieces);
+            self.measure_text_in((&text, context), &props, pieces);
             Vec::new()
         };
         let offsets = ByteToGlyph::new(start, &text, char_offsets);
@@ -3939,9 +3939,7 @@ impl Layout<'_> {
 
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
         match content {
-            Content::Text(text) => {
-                self.measure_text((text, ShapeContext::default()), props, pieces)
-            }
+            Content::Text(text) => self.measure_text(text, props, pieces),
             Content::Tab => pieces.push(Piece::Tab(self.shaper.face(props, true))),
             Content::PositionTab { kind, leader } => {
                 let stop = self.position_stop(*kind, *leader);
@@ -4130,9 +4128,15 @@ impl Layout<'_> {
         }
     }
 
-    /// Measures text, with the letters around it that `context` gives, and joins its first glyph
-    /// to the preceding glyph when no piece separates them.
-    fn measure_text(
+    /// Measures text and joins its first glyph to the preceding glyph when no piece separates
+    /// them.
+    fn measure_text(&mut self, text: &str, props: &RunProps, pieces: &mut Vec<Piece>) {
+        self.measure_text_in((text, ShapeContext::default()), props, pieces);
+    }
+
+    /// Measures text as [`Self::measure_text`] does, with the letters around it that `context`
+    /// gives.
+    fn measure_text_in(
         &mut self,
         (text, context): (&str, ShapeContext<'_>),
         props: &RunProps,
