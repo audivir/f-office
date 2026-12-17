@@ -4975,16 +4975,6 @@ pub const FIXED_TABLE_GRID_TOLERANCE: i64 = 16;
 /// - targets: all
 pub const FIXED_COLUMN_FLOOR_EXTRA: Length = points(1);
 
-/// How far an edge of a row of a fixed-layout table may lie from the edge of its saved grid
-/// `w:tblGrid` at the same column, each edge of a row the running sum of what its cells and its
-/// skipped columns ask for, for the saved grid to stay when it is as wide as the table: the
-/// cells' widths then move no column. Word's pages allow 4 to 9 twips.
-///
-/// - unit: twips
-/// - status: fitted
-/// - targets: all
-pub const FIXED_GRID_DRIFT_TOLERANCE: i64 = 4;
-
 /// Maximum nesting depth visited when recursively measuring nested tables for autofit column
 /// sizing.
 ///

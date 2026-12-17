@@ -337,12 +337,13 @@ fn drifting_groups(excess: i64) -> String {
 }
 
 #[test]
-fn grid_stays_while_every_rows_edges_lie_near_it() {
-    // Each spanning cell asks for 3 twips more and the next cell for 3 fewer: no edge of the
-    // first row lies more than 3 twips from the grid's, and the grid stays. The columns of the
-    // spanning cells would otherwise widen by 3 twips each, and the wide column would start at
-    // 1,357.
-    assert_near(&starts(&drifting_groups(3), &['a', 'g']), &[0, 1350]);
+fn rows_edges_near_the_grid_move_the_columns_too() {
+    // Each spanning cell asks for 3 twips more and the next cell for 3 fewer, so that no edge of
+    // the first row lies more than 3 twips from the grid's. The second column of each group still
+    // widens to 153, and the columns narrow to 4,500 by what they hold above their floors of 20
+    // twips (130, 133, 130, ... and 3,130): 7 twips from the wide column, the 2 twips left one to
+    // each of the first two columns. The wide column starts at 1,357.
+    assert_near(&starts(&drifting_groups(3), &['a', 'g']), &[0, 1357]);
 }
 
 #[test]

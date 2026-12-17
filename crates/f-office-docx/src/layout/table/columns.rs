@@ -16,8 +16,8 @@ use crate::layout::Column;
 use crate::layout::decisions::TableRules;
 use crate::mode::ModeRules;
 use crate::params::{
-    FIXED_COLUMN_FLOOR_EXTRA, FIXED_GRID_DRIFT_TOLERANCE, FIXED_TABLE_GRID_TOLERANCE,
-    MAX_TABLE_UNBROKEN_CONTENT, MIN_TABLE_CELL_CONTENT,
+    FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
+    MIN_TABLE_CELL_CONTENT,
 };
 use crate::styles::TableStyle;
 use crate::table::{PreferredWidth, Row, Table, TableAlignment, TableLayout};
@@ -2104,12 +2104,10 @@ impl TableGrid<'_> {
     }
 
     /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row, as
-    /// the cells and the skipped parts of the rows need them (`fixed_columns_from_cells`). The
-    /// grid stays when it is as wide as the table and those columns are the grid, or when no
-    /// row's edge lies more than `FIXED_GRID_DRIFT_TOLERANCE` from the grid's
-    /// (`fixed_grid_drift`). When the columns are the grid otherwise, percent cells resolve
-    /// against it. Else the columns scale to the table's width (`scale_fixed_twips`), narrowing
-    /// down to their floors (`fixed_column_floors`).
+    /// the cells and the skipped parts of the rows need them (`fixed_columns_from_cells`). When
+    /// they are the grid, the grid stays when it is as wide as the table, and percent cells
+    /// resolve against it otherwise. Else the columns scale to the table's width
+    /// (`scale_fixed_twips`), narrowing down to their floors (`fixed_column_floors`).
     fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
         let table = self.preferred_table_width(room, rules).unwrap_or(room);
         let grid_sum: Length = self.table.grid.iter().copied().sum();
@@ -2124,17 +2122,13 @@ impl TableGrid<'_> {
         let base = self.fixed_columns_from_cells(table, &floors);
         let grid_twips: Vec<i64> = self.table.grid.iter().map(|w| round_twip(*w)).collect();
         let base_twips: Vec<i64> = base.iter().map(|w| round_twip(*w)).collect();
-        let grid_as_wide = grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance;
-        if grid_as_wide
-            && (base_twips == grid_twips
-                || self.fixed_grid_drift(table) <= FIXED_GRID_DRIFT_TOLERANCE)
-        {
-            return self.table.grid.clone();
-        }
-        if base_twips == grid_twips
-            && let Some(scaled) = self.scaled_percent_columns(self.columns, table)
-        {
-            return scaled;
+        if base_twips == grid_twips {
+            if grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance {
+                return self.table.grid.clone();
+            }
+            if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
+                return scaled;
+            }
         }
         let total: Length = base.iter().copied().sum();
         if total > Length::ZERO && total != table {
@@ -2175,34 +2169,6 @@ impl TableGrid<'_> {
             first = end;
         }
         out
-    }
-
-    /// The largest distance in whole twips of an edge of a row of a fixed table of width
-    /// `table` from the grid's edge at the same column: each edge of a row the running sum of
-    /// what its parts ask for (`fixed_row_parts`).
-    fn fixed_grid_drift(&self, table: Length) -> i64 {
-        let grid_edges: Vec<i64> = self
-            .table
-            .grid
-            .iter()
-            .scan(Length::ZERO, |edge, width| {
-                *edge += *width;
-                Some(round_twip(*edge))
-            })
-            .collect();
-        let mut drift = 0;
-        for row in &self.table.rows {
-            let mut edge = Length::ZERO;
-            for (_, end, asks, _) in self.fixed_row_parts(row, table) {
-                edge += asks;
-                let grid_edge = grid_edges
-                    .get(end.min(grid_edges.len()).saturating_sub(1))
-                    .copied()
-                    .unwrap_or(0);
-                drift = drift.max((round_twip(edge) - grid_edge).abs());
-            }
-        }
-        drift
     }
 
     /// The columns of a fixed table of width `table` before they scale. Each column, from the
