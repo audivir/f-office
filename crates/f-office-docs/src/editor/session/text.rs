@@ -55,8 +55,13 @@ impl<H: SourceHost> EditorSession<H> {
     ) -> Result<CommandOutcome, EditRefusal> {
         match cmd {
             EditorCommand::ReplaceRange { range, text } => {
+                // Text that the platform's text input puts at the caret, such as an input
+                // method's commit without a composition, takes the formatting that the caret
+                // holds, as typed text does; a replacement of any other range drops it.
+                if !self.is_caret_at(range) {
+                    self.pending.clear();
+                }
                 self.selection = Selection::of(range);
-                self.pending.clear();
                 self.type_text(&text, None)
             }
             EditorCommand::DeleteBackward => self.delete_backward(),
@@ -115,6 +120,15 @@ impl<H: SourceHost> EditorSession<H> {
             self.typing = Some((self.selection.focus, self.source().version()));
         }
         Ok(self.changed())
+    }
+
+    /// Whether `range` is the caret of the selection: both empty at the same place.
+    fn is_caret_at(&self, range: EditRange) -> bool {
+        let caret = self.selection_range();
+        is_empty(range)
+            && is_empty(caret)
+            && (range.start.paragraph, range.start.offset)
+                == (caret.start.paragraph, caret.start.offset)
     }
 
     /// The edits that type `text` in place of `range`, with the formatting that text typed at

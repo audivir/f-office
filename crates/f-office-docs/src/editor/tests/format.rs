@@ -5,7 +5,7 @@
 //! formatting gives the inherited value back; Format Painter copies the own style and direct
 //! formatting of the source, never the values that they resolve to.
 
-use f_office::transaction::{BuiltInStyle, ListKind, TabStopKind};
+use f_office::transaction::{BuiltInStyle, EditRange, ListKind, TabStopKind};
 use f_office::{Alignment, LineSpacing};
 
 use super::*;
@@ -96,6 +96,47 @@ fn paragraph_xml(session: &EditorSession, index: usize) -> String {
     let xml = main_xml(session);
     let body = xml.split_once("<w:body>").unwrap().1;
     body.split("</w:p>").nth(index).unwrap().to_owned()
+}
+
+#[test]
+fn text_that_the_platform_puts_at_the_caret_takes_the_formatting_held_for_it() {
+    let mut session = EditorSession::blank().unwrap();
+    type_text(&mut session, "ab");
+    run(
+        &mut session,
+        EditorCommand::SetFontFamily("MS Gothic".to_owned()),
+    );
+    let caret = session.selection().focus;
+    run(
+        &mut session,
+        EditorCommand::ReplaceRange {
+            range: EditRange::caret(caret),
+            text: "cd".to_owned(),
+        },
+    );
+    let xml = paragraph_xml(&session, 0);
+    assert!(
+        xml.contains(r#"w:ascii="MS Gothic""#) && xml.contains(">cd</w:t>"),
+        "{xml}"
+    );
+    // A replacement of another range drops the formatting held at the caret.
+    run(
+        &mut session,
+        EditorCommand::SetFontFamily("Arial".to_owned()),
+    );
+    let first = session.selection().focus.paragraph;
+    run(
+        &mut session,
+        EditorCommand::ReplaceRange {
+            range: EditRange::new(
+                EditPosition::new(first, 0, Affinity::After),
+                EditPosition::new(first, 1, Affinity::Before),
+            ),
+            text: "x".to_owned(),
+        },
+    );
+    let xml = paragraph_xml(&session, 0);
+    assert!(!xml.contains("Arial"), "{xml}");
 }
 
 #[test]
