@@ -11923,3 +11923,57 @@ fn clustered_inside_bar_labels_clamp_at_in_base_while_stacked_do_not() {
             > place(&stacked, &pos_vals, DataLabelPosition::InsideBase, "0").1
     );
 }
+
+#[test]
+fn omits_zero_length_bars_even_when_plot_edge_is_off_device_grid() {
+    let fill_rgb = Rgb::from_hex("B4C7E7").unwrap();
+    let outline_rgb = Rgb::from_hex("C00000").unwrap();
+    let mut chart = named_columns();
+    chart.legend = None;
+    chart.categories = 3;
+    chart.category_names = Some(vec!["Z0".into(), "Pos".into(), "Z1".into()]);
+    chart.series = vec![Series {
+        fill: SeriesFill::Color(DrawColor::rgb(fill_rgb)),
+        values: vec![
+            Some(Decimal {
+                digits: 0,
+                exponent: -2,
+            }),
+            Some(decimal("40")),
+            Some(decimal("0")),
+        ],
+        name: Some("S1".into()),
+        labels: SeriesLabels::Hidden,
+    }];
+    chart.series_outlines = vec![Some(ShapeLook::plain(
+        Geometry::Rect,
+        None,
+        Some((outline_rgb, Length::from_emus(19_050).unwrap())),
+    ))];
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            // Frame bottom off the 0.25 pt device grid so crossing != device.snap(crossing).
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(360),
+                bottom: thousandths(252_130),
+            };
+            items = layout.columns(&chart, frame).unwrap().0;
+        },
+    );
+    let bar_fills = items
+        .iter()
+        .flat_map(|item| match item {
+            Item::Group(group) => group.items.as_slice(),
+            other => std::slice::from_ref(other),
+        })
+        .filter(|item| matches!(item, Item::Rect(r) if r.color == fill_rgb))
+        .count();
+    assert_eq!(
+        bar_fills, 1,
+        "only the non-zero bar should be emitted, not the two zero bars"
+    );
+}
