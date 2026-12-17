@@ -55,7 +55,7 @@ impl Layout<'_> {
                 (frame.left + frame.right).div_toward_zero(2),
                 frame.top + CHART_TITLE_LINE_TOP,
             ),
-            Some(corner) => corner_place(frame, corner, &lines)?,
+            Some(corner) => corner_place(frame, corner, &lines, line)?,
         };
         let mut box_top = top;
         let mut items = Vec::with_capacity(lines.len());
@@ -84,12 +84,13 @@ impl Layout<'_> {
     ) -> Option<Vec<Item>> {
         let lines = self.styled_title_lines(title, paragraphs, frame)?;
         let widest = lines.iter().map(|l| l.width).max().unwrap_or_default();
+        let block_h: Length = lines.iter().map(|l| l.height).sum();
         let (middle, top) = match title.corner {
             None => (
                 (frame.left + frame.right).div_toward_zero(2),
                 frame.top + CHART_TITLE_LINE_TOP,
             ),
-            Some(corner) => corner_place_width(frame, corner, widest)?,
+            Some(corner) => corner_place_width(frame, corner, widest, block_h)?,
         };
         let mut box_top = top;
         let mut items = Vec::with_capacity(lines.len());
@@ -557,12 +558,13 @@ impl Layout<'_> {
         }
         let box_bottom = match chart.plot_place {
             PlotPlace::Automatic => {
-                let legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Bottom) {
-                    let leg_lines = self.legend_lines(chart)?;
-                    self.horizontal_legend_room(chart, leg_lines, frame)?
-                } else {
-                    Length::ZERO
-                };
+                let legend =
+                    if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Bottom) {
+                        let leg_lines = self.legend_lines(chart)?;
+                        self.horizontal_legend_room(chart, leg_lines, frame)?
+                    } else {
+                        Length::ZERO
+                    };
                 frame.bottom - legend - CHART_CATEGORY_TITLE_BOTTOM
             }
             PlotPlace::Manual(_) => {
@@ -957,6 +959,7 @@ fn corner_place(
     frame: Edges<Length>,
     corner: LayoutCorner,
     lines: &[Option<ChartText>],
+    line_height: Length,
 ) -> Option<(Length, Length)> {
     let widest = lines
         .iter()
@@ -964,15 +967,17 @@ fn corner_place(
         .map(ChartText::width)
         .max()
         .unwrap_or_default();
-    corner_place_width(frame, corner, widest)
+    let block_h = line_height.checked_mul(i64::try_from(lines.len().max(1)).ok()?)?;
+    corner_place_width(frame, corner, widest, block_h)
 }
 
 /// Manual corner or factor-offset `(middle_x, top_y)` for a title whose widest line has advance
-/// `widest`.
+/// `widest` and total line-box height `block_h`.
 fn corner_place_width(
     frame: Edges<Length>,
     corner: LayoutCorner,
     widest: Length,
+    block_h: Length,
 ) -> Option<(Length, Length)> {
     let half_w = widest.div_toward_zero(2);
     let max_start = frame.right - widest - CHART_TITLE_CORNER_LEFT - CHART_TITLE_CORNER_LEFT;
@@ -990,7 +995,14 @@ fn corner_place_width(
     let dy = share(frame.bottom - frame.top, corner.y, ONE)?;
     let top = match corner.modes[1] {
         LayoutMode::Edge => frame.top + dy + CHART_TITLE_CORNER_TOP,
-        LayoutMode::Factor => frame.top + CHART_TITLE_LINE_TOP + dy,
+        LayoutMode::Factor => match corner.h {
+            Some(h) => {
+                let auto_cy = frame.top + CHART_TITLE_LINE_TOP + block_h.div_toward_zero(2);
+                let box_h = share(frame.bottom - frame.top, h, ONE)?;
+                auto_cy + dy - box_h.div_toward_zero(2) + CHART_TITLE_CORNER_TOP
+            }
+            None => frame.top + CHART_TITLE_LINE_TOP + dy,
+        },
     };
     Some((middle, top))
 }

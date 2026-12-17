@@ -258,9 +258,9 @@ impl Layout<'_> {
             return layout_edges(frame, layout);
         }
         let auto = self.automatic_legend_box(chart, (place, names), (kind, side, lines), frame)?;
-        let auto_cx = (auto.left + auto.right).div_toward_zero(2);
-        let auto_cy = (auto.top + auto.bottom).div_toward_zero(2);
-        let raw = resolve_layout_box(frame, (auto_cx, auto_cy), layout)?;
+        let horiz_mid = (auto.left + auto.right).div_toward_zero(2);
+        let vert_mid = (auto.top + auto.bottom).div_toward_zero(2);
+        let raw = resolve_layout_box(frame, (horiz_mid, vert_mid), layout)?;
         let (left, right) = clamp_span((raw.left, raw.right), (frame.left, frame.right))?;
         let (top, bottom) = clamp_span((raw.top, raw.bottom), (frame.top, frame.bottom))?;
         Some(Edges {

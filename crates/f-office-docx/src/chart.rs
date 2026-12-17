@@ -2980,7 +2980,13 @@ impl LegendBox {
     /// Whether `<c:layoutTarget>` was explicitly present on a manual legend layout.
     #[must_use]
     pub fn has_layout_target(self) -> bool {
-        matches!(self, Self::Manual(LegendLayout { has_target: true, .. }))
+        matches!(
+            self,
+            Self::Manual(LegendLayout {
+                has_target: true,
+                ..
+            })
+        )
     }
 }
 
@@ -3136,6 +3142,8 @@ pub struct LayoutCorner {
     pub x: Decimal,
     /// The vertical position or offset (`c:y`).
     pub y: Decimal,
+    /// Optional vertical height (`c:h`) used only when `yMode` is `factor`.
+    pub h: Option<Decimal>,
     /// How `x` and `y` count (`c:xMode`, `c:yMode`).
     pub modes: [LayoutMode; 2],
 }
@@ -3148,6 +3156,7 @@ impl LayoutCorner {
         Self {
             x,
             y,
+            h: None,
             modes: [LayoutMode::Edge; 2],
         }
     }
@@ -7034,10 +7043,13 @@ impl ManualLayout {
         if self.target.is_some() {
             return None;
         }
-        let [x, y, _, _] = self.edges;
+        let [x, y, _, h] = self.edges;
         Some(LayoutCorner {
             x: x?,
             y: y?,
+            h: (self.modes[1] == LayoutMode::Factor)
+                .then_some(h.filter(|v| v.is_positive()))
+                .flatten(),
             modes: self.modes,
         })
     }
@@ -7046,13 +7058,17 @@ impl ManualLayout {
     /// that sets no target, width, or height, or `None` for any other layout.
     fn corner(&self) -> Option<LayoutCorner> {
         let [x, y, w, h] = self.edges;
-        if self.target.is_some() || self.modes != [LayoutMode::Edge; 2] || w.is_some() || h.is_some()
+        if self.target.is_some()
+            || self.modes != [LayoutMode::Edge; 2]
+            || w.is_some()
+            || h.is_some()
         {
             return None;
         }
         Some(LayoutCorner {
             x: x?,
             y: y?,
+            h: None,
             modes: self.modes,
         })
     }

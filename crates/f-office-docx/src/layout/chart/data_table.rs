@@ -24,6 +24,22 @@ use crate::params::{
 };
 use crate::props::RunProps;
 
+/// Whether a data table's series-name stub is uncapped or capped by an `outer` manual plot box.
+#[derive(Clone, Copy)]
+enum StubCap {
+    Uncapped,
+    Capped(Length),
+}
+
+impl StubCap {
+    fn as_option(self) -> Option<Length> {
+        match self {
+            Self::Uncapped => None,
+            Self::Capped(cap) => Some(cap),
+        }
+    }
+}
+
 /// Measured vertical and stub-width geometry of a chart's data table.
 #[derive(Clone, Copy)]
 pub(super) struct DataTableMetrics {
@@ -99,25 +115,8 @@ impl Layout<'_> {
         } else {
             CHART_DATA_TABLE_NO_KEY_LEFT
         };
-        let widest = chart
-            .series
-            .iter()
-            .map(|one| {
-                one.name
-                    .as_deref()
-                    .map_or(Length::ZERO, |name| self.text_width(&props, name))
-            })
-            .max()
-            .unwrap_or(Length::ZERO);
-        let raw_stub = name_inset + widest + CHART_DATA_TABLE_STUB_RIGHT;
-        let (stub_width, stub_wrap_limit, stub_lines) = match stub_cap {
-            Some(cap) if cap > Length::ZERO && raw_stub > cap => {
-                let limit = (cap - name_inset - CHART_DATA_TABLE_STUB_RIGHT).max(Length::ZERO);
-                let count = self.data_table_stub_lines(chart, &props, limit)?;
-                (cap, Some(limit), count)
-            }
-            _ => (raw_stub, None, 1),
-        };
+        let (stub_width, stub_wrap_limit, stub_lines) =
+            self.resolve_stub_width(chart, &props, name_inset, stub_cap)?;
         let row_height =
             lines.line.checked_mul(i64::try_from(stub_lines).ok()?)? + CHART_DATA_TABLE_ROW_PAD;
         let series_count = i64::try_from(chart.series.len()).ok()?;
@@ -133,6 +132,36 @@ impl Layout<'_> {
             stub_width,
             stub_wrap_limit,
         })
+    }
+
+    /// Computes `(stub_width, stub_wrap_limit, max_stub_lines)` for a data table's series stub,
+    /// capping and wrapping series names when `stub_cap` is narrower than the natural stub width.
+    fn resolve_stub_width(
+        &mut self,
+        chart: &Columns,
+        props: &RunProps,
+        name_inset: Length,
+        stub_cap: Option<Length>,
+    ) -> Option<(Length, Option<Length>, usize)> {
+        let widest = chart
+            .series
+            .iter()
+            .map(|one| {
+                one.name
+                    .as_deref()
+                    .map_or(Length::ZERO, |name| self.text_width(props, name))
+            })
+            .max()
+            .unwrap_or(Length::ZERO);
+        let raw_stub = name_inset + widest + CHART_DATA_TABLE_STUB_RIGHT;
+        match stub_cap {
+            Some(cap) if cap > Length::ZERO && raw_stub > cap => {
+                let limit = (cap - name_inset - CHART_DATA_TABLE_KEY_OFFSET).max(Length::ZERO);
+                let count = self.data_table_stub_lines(chart, props, limit)?;
+                Some((cap, Some(limit), count))
+            }
+            _ => Some((raw_stub, None, 1)),
+        }
     }
 
     /// Maximum wrapped line count across all series names inside a capped stub width `limit`.
@@ -154,7 +183,12 @@ impl Layout<'_> {
     }
 
     /// Wraps a series name inside a capped data-table stub width `limit`.
-    fn wrap_stub_name(&mut self, props: &RunProps, limit: Length, name: &str) -> Option<Vec<String>> {
+    fn wrap_stub_name(
+        &mut self,
+        props: &RunProps,
+        limit: Length,
+        name: &str,
+    ) -> Option<Vec<String>> {
         if limit <= Length::ZERO {
             return Some(vec![name.to_owned()]);
         }
@@ -181,32 +215,15 @@ impl Layout<'_> {
         plot: Edges<Length>,
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
-        let stub_cap = match chart.plot_place {
-            PlotPlace::Manual(layout) if !layout.inner => {
-                let outer = self.resolve_plot_box(chart, layout.edges, frame)?;
-                Some((outer.left - frame.left).max(Length::ZERO))
-            }
-            _ => None,
-        };
+        let stub_cap = self.data_table_stub_cap(chart, frame)?;
         let metrics = self.data_table_metrics_capped(
             chart,
             table,
             Some((plot.left, plot.right)),
-            stub_cap,
+            stub_cap.as_option(),
         )?;
         let is_3d = matches!(chart.group, ChartGroup::Columns3D { .. });
-        let stub_left = if !is_3d && chart.plot_place == PlotPlace::Automatic {
-            let left_legend =
-                if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left) {
-                    let legend_lines = self.legend_lines(chart)?;
-                    self.side_legend(chart, legend_lines)?
-                } else {
-                    Length::ZERO
-                };
-            (frame.left + CHART_DATA_TABLE_LEFT + left_legend).min(plot.left)
-        } else {
-            plot.left - metrics.stub_width
-        };
+        let stub_left = self.data_table_stub_left(chart, is_3d, metrics.stub_width, plot, frame)?;
         let first_row_top = plot.bottom + metrics.header_height;
         let table_bottom = plot.bottom + metrics.total_height;
         let mut items = Vec::new();
@@ -227,6 +244,40 @@ impl Layout<'_> {
             &mut items,
         )?;
         Some(items)
+    }
+
+    /// Optional stub-width cap for a data table (`outer.left - frame.left` under manual `outer`
+    /// plot layout, else [`StubCap::Uncapped`]).
+    fn data_table_stub_cap(&mut self, chart: &Columns, frame: Edges<Length>) -> Option<StubCap> {
+        match chart.plot_place {
+            PlotPlace::Manual(layout) if !layout.inner => {
+                let outer = self.resolve_plot_box(chart, layout.edges, frame)?;
+                Some(StubCap::Capped((outer.left - frame.left).max(Length::ZERO)))
+            }
+            _ => Some(StubCap::Uncapped),
+        }
+    }
+
+    /// Left border x coordinate of a data table's series-name stub.
+    fn data_table_stub_left(
+        &mut self,
+        chart: &Columns,
+        is_3d: bool,
+        stub_width: Length,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Length> {
+        if is_3d || chart.plot_place != PlotPlace::Automatic {
+            return Some(plot.left - stub_width);
+        }
+        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
+        {
+            let legend_lines = self.legend_lines(chart)?;
+            self.side_legend(chart, legend_lines)?
+        } else {
+            Length::ZERO
+        };
+        Some((frame.left + CHART_DATA_TABLE_LEFT + left_legend).min(plot.left))
     }
 
     /// Appends outline, interior horizontal, and interior vertical border segments of `table`.
@@ -447,13 +498,17 @@ impl Layout<'_> {
         {
             if let Some(limit) = metrics.stub_wrap_limit {
                 let wrapped = self.wrap_stub_name(&ctx.props, limit, name)?;
+                let widest = wrapped
+                    .iter()
+                    .map(|line| self.text_width(&ctx.props, line))
+                    .max()
+                    .unwrap_or(Length::ZERO);
                 let extra = metrics
                     .lines
                     .line
                     .checked_mul(i64::try_from(wrapped.len().saturating_sub(1)).ok()?)?;
                 let first_baseline = key_mid - extra.div_toward_zero(2) + ctx.down;
-                let right = ctx.span.0 - CHART_DATA_TABLE_NO_KEY_LEFT;
-                let center = (ctx.name_x + right).div_toward_zero(2);
+                let center = ctx.name_x + widest.div_toward_zero(2);
                 self.push_header_lines(
                     &ctx.props,
                     ctx.color,

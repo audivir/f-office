@@ -564,9 +564,7 @@ impl Layout<'_> {
         let cap = if let Some(plot) = manual_inner {
             plot.left - frame.left - gap - multi_extra
         } else {
-            let side_legend = if !chart.legend_reserves_room() {
-                Length::ZERO
-            } else {
+            let side_legend = if chart.legend_reserves_room() {
                 match chart.legend {
                     Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight) => {
                         let legend = self.legend_lines(chart)?;
@@ -574,6 +572,8 @@ impl Layout<'_> {
                     }
                     _ => Length::ZERO,
                 }
+            } else {
+                Length::ZERO
             };
             let (left_title, _) = self.axis_title_rooms(chart)?;
             let half = (frame.right - frame.left - side_legend - left_title).div_toward_zero(2);

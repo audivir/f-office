@@ -2746,7 +2746,7 @@ impl Layout<'_> {
         {
             let left_labels = labels;
             let labels = left_labels.or_else(|| layout.inner.then_some(Length::ZERO))?;
-            let plot = self.manual_plot(chart, layout, frame, labels, sides)?;
+            let plot = self.manual_plot(chart, layout, frame, (labels, labels_below), sides)?;
             return self.clamp_manual_inner(
                 chart,
                 layout.inner,
@@ -4490,9 +4490,9 @@ impl Layout<'_> {
             return layout_edges(frame, layout);
         }
         let available = self.automatic_pie_plot(chart, frame)?;
-        let auto_cx = (available.left + available.right).div_toward_zero(2);
-        let auto_cy = (available.top + available.bottom).div_toward_zero(2);
-        resolve_layout_box(frame, (auto_cx, auto_cy), layout)
+        let horiz_mid = (available.left + available.right).div_toward_zero(2);
+        let vert_mid = (available.top + available.bottom).div_toward_zero(2);
+        resolve_layout_box(frame, (horiz_mid, vert_mid), layout)
     }
 
     /// The plot area of a manual layout: its resolved box is the plot area itself when `inner`.
@@ -4506,7 +4506,7 @@ impl Layout<'_> {
         chart: &Columns,
         layout: PlotLayout,
         frame: Edges<Length>,
-        labels: Length,
+        (labels, labels_below): (Length, bool),
         sides: SideLines,
     ) -> Option<Edges<Length>> {
         let layout_box = self.resolve_plot_box(chart, layout.edges, frame)?;
@@ -4531,18 +4531,54 @@ impl Layout<'_> {
                 bottom: layout_box.bottom - metrics.total_height,
             });
         }
+        let below = sides.below;
         let top = if chart.group.is_horizontal_bars() {
             layout_box.top
         } else {
             layout_box.top + sides.left_half_line()
         };
-        let below = sides.below;
+        let right = if labels_below {
+            layout_box.right - self.manual_outer_right_inset(chart, below)
+        } else {
+            layout_box.right
+        };
+        let bottom = if labels_below {
+            layout_box.bottom - (CHART_LINES_OUTER_GAP + below.band() + below.top_part())
+        } else {
+            layout_box.bottom
+        };
         Some(Edges {
             left: layout_box.left + CHART_LINES_OUTER_GAP + labels,
             top,
-            right: layout_box.right,
-            bottom: layout_box.bottom - (CHART_LINES_OUTER_GAP + below.band() + below.top_part()),
+            right,
+            bottom,
         })
+    }
+
+    /// Right-edge inset of a manual `outer` plot box when a bottom-axis label centers on
+    /// `plot.right`: half a line for horizontal bars (where `trim_horizontal_value_overhang` also
+    /// subtracts half the last value label), or half a line plus half the last category label for
+    /// `midCat` area/line charts.
+    fn manual_outer_right_inset(&mut self, chart: &Columns, below: LabelLines) -> Length {
+        let half_line = below.line.div_toward_zero(2);
+        if chart.group.is_horizontal_bars() {
+            return half_line;
+        }
+        let reversed = chart.axis_forms.is_reversed();
+        let cat_count = chart.category_names.as_ref().map_or(0, Vec::len);
+        if chart.category_cross().right_mid(reversed) && cat_count > 0 {
+            let right_idx = if reversed { 0 } else { cat_count - 1 };
+            let overhang = chart
+                .category_names
+                .as_ref()
+                .and_then(|names| names.get(right_idx))
+                .map_or(Length::ZERO, |name| {
+                    let props = category_props(chart, chart.label_size);
+                    self.text_width(&props, name).div_toward_zero(2)
+                });
+            return overhang + half_line;
+        }
+        Length::ZERO
     }
 }
 
@@ -4591,18 +4627,18 @@ pub(super) fn resolve_axis_span(
 /// position mode.
 pub(super) fn resolve_layout_box(
     frame: Edges<Length>,
-    (auto_cx, auto_cy): (Length, Length),
+    (horiz_mid, vert_mid): (Length, Length),
     layout: LayoutBox,
 ) -> Option<Edges<Length>> {
     let (left, right) = resolve_axis_span(
         (frame.left, frame.right - frame.left),
-        auto_cx,
+        horiz_mid,
         (layout.x, layout.modes[0]),
         (layout.w, layout.size_modes[0]),
     )?;
     let (top, bottom) = resolve_axis_span(
         (frame.top, frame.bottom - frame.top),
-        auto_cy,
+        vert_mid,
         (layout.y, layout.modes[1]),
         (layout.h, layout.size_modes[1]),
     )?;

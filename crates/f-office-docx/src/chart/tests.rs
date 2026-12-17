@@ -947,18 +947,6 @@ fn keeps_no_text_of_a_title_that_it_does_not_draw() {
             "{xml}"
         );
     }
-    let manual_factor = rich_title("", r#" sz="1400""#, "", &["A"]).replaced(
-        "<c:tx>",
-        r#"<c:layout><c:manualLayout><c:x val="0.1"/><c:y val="0"/></c:manualLayout></c:layout><c:tx>"#,
-    );
-    let parsed_factor = title(&manual_factor, ChartTitleText::Drawn)
-        .unwrap()
-        .unwrap();
-    assert!(parsed_factor.text.is_some());
-    assert_eq!(
-        parsed_factor.corner.map(|c| c.modes),
-        Some([super::LayoutMode::Factor; 2])
-    );
     // `<a:br/>` splits a rich paragraph into separate title lines (including trailing/empty lines).
     let broken = rich_title("", r#" sz="1400""#, "", &["First "]).replaced(
         "</a:r>",

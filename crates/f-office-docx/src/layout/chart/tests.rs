@@ -265,8 +265,8 @@ fn places_the_plot_area_of_a_manual_layout_in_the_frame() {
         |p| p.with_variant(ChartPlotArea::FontLines),
         |l| {
             got = Some((
-                l.manual_plot(&chart, layout(true), frame, points(20), sides),
-                l.manual_plot(&chart, layout(false), frame, points(20), sides),
+                l.manual_plot(&chart, layout(true), frame, (points(20), true), sides),
+                l.manual_plot(&chart, layout(false), frame, (points(20), true), sides),
             ));
         },
     );
@@ -6049,12 +6049,7 @@ fn cuts_turned_category_labels_below_manual_inner_plot_areas() {
     let manual_box = |y: &str, h: &str| {
         PlotPlace::Manual(PlotLayout {
             inner: true,
-            edges: LayoutBox::edge(
-                decimal("0.12"),
-                decimal(y),
-                decimal("0.80"),
-                decimal(h),
-            ),
+            edges: LayoutBox::edge(decimal("0.12"), decimal(y), decimal("0.80"), decimal(h)),
         })
     };
     let high = manual_box("0.04", "0.26");
@@ -12469,4 +12464,189 @@ fn draws_perspective_3d_column_and_horizontal_bar_charts() {
     assert!(f_office_effects::draw(&hbar_bytes, u64::MAX).is_ok());
     assert!(Picture::encoded_header(&hbar_bytes).is_some());
     assert_ne!(label_xs(&hbar_20), label_xs(&hbar_330));
+}
+
+#[test]
+fn resolves_all_manual_layout_axis_mode_pairs_and_explicit_legend_target() {
+    use crate::chart::LayoutMode;
+
+    let hundredths = |pt_x100: i64| Length::from_emus(pt_x100 * 127).unwrap();
+    // 1. Unified axis-span resolver across all 4 (pos_mode, size_mode) combinations.
+    let frame = (points(72), points(432));
+    let auto_c = points(288);
+    assert_eq!(
+        super::resolve_axis_span(
+            frame,
+            auto_c,
+            (decimal("0.15"), LayoutMode::Edge),
+            (decimal("0.85"), LayoutMode::Edge),
+        ),
+        Some((hundredths(13_680), hundredths(43_920)))
+    );
+    assert_eq!(
+        super::resolve_axis_span(
+            frame,
+            auto_c,
+            (decimal("0.15"), LayoutMode::Factor),
+            (decimal("0.82"), LayoutMode::Edge),
+        ),
+        // center = 288 + 0.15*432 = 352.8; right = 72 + 0.82*432 = 426.24; left = 2*352.8 - 426.24 = 279.36
+        Some((hundredths(27_936), hundredths(42_624)))
+    );
+    assert_eq!(
+        super::resolve_axis_span(
+            frame,
+            auto_c,
+            (decimal("-0.10"), LayoutMode::Factor),
+            (decimal("0.50"), LayoutMode::Factor),
+        ),
+        // center = 288 - 43.2 = 244.8; width = 216 -> [136.8 .. 352.8]
+        Some((hundredths(13_680), hundredths(35_280)))
+    );
+
+    // 2. Explicit layoutTarget on a manual legend stops plot-room reservation.
+    let mut base = named_columns();
+    base.legend = Some(LegendPlace::Bottom);
+    let edges = LayoutBox::edge(
+        decimal("0.60"),
+        decimal("0.12"),
+        decimal("0.32"),
+        decimal("0.22"),
+    );
+    let mut no_target = base.clone();
+    no_target.legend_box = LegendBox::Manual(LegendLayout {
+        edges,
+        has_target: false,
+    });
+    let mut with_target = base.clone();
+    with_target.legend_box = LegendBox::Manual(LegendLayout {
+        edges,
+        has_target: true,
+    });
+    let chart_frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(288),
+    };
+    let mut plots = None;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let p_no = layout.font_line_axes_and_plot(&no_target, chart_frame);
+            let p_yes = layout.font_line_axes_and_plot(&with_target, chart_frame);
+            plots = Some((p_no.map(|(_, _, p)| p), p_yes.map(|(_, _, p)| p)));
+        },
+    );
+    let (Some(p_no), Some(p_yes)) = plots.unwrap() else {
+        panic!("expected both plots to lay out");
+    };
+    assert!(p_yes.bottom > p_no.bottom + points(15));
+}
+
+#[test]
+fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title() {
+    use crate::chart::{DataTable, DataTableBorders, LayoutCorner, LayoutMode, TitleText};
+
+    let hundredths = |pt_x100: i64| Length::from_emus(pt_x100 * 127).unwrap();
+    let mut chart = named_columns();
+    chart.legend = None;
+    chart.series[0].name = Some("Revenue North".to_owned());
+    chart.series[1].name = Some("Expenses South".to_owned());
+    chart.plot_place = PlotPlace::Manual(PlotLayout {
+        inner: false,
+        edges: LayoutBox::edge(
+            decimal("0.10"),
+            decimal("0.15"),
+            decimal("0.80"),
+            decimal("0.70"),
+        ),
+    });
+    chart.data_table = Some(Box::new(DataTable {
+        borders: DataTableBorders {
+            horz: true,
+            vert: true,
+            outline: true,
+        },
+        keys: true,
+        text_font: chart.font.clone(),
+        text_size: 20,
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+        text_fill: None,
+        border: ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((
+                Rgb {
+                    r: 0x86,
+                    g: 0x86,
+                    b: 0x86,
+                },
+                points(1),
+            )),
+        ),
+    }));
+    let frame = Edges {
+        left: points(72),
+        top: points(85),
+        right: points(504),
+        bottom: points(373),
+    };
+    let mut plot_out = None;
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartStyleLook::StyleTwo)
+        },
+        |layout| {
+            let (_, _, plot) = layout.font_line_axes_and_plot(&chart, frame).unwrap();
+            let drawn = layout.columns(&chart, frame);
+            plot_out = Some((plot, drawn.is_some()));
+        },
+    );
+    let (plot, drawn) = plot_out.unwrap();
+    assert!(drawn);
+    // outer.left = 72 + 43.2 = 115.2; stub_left = 115.2 + 12 = 127.2; stub_cap = 43.2 -> plot.left = 170.4 pt.
+    assert!((plot.left - hundredths(17_040)).units().abs() <= 1_000);
+
+    // Factor-mode title shifts relative to automatic title top & center.
+    let make_title = |corner| Title {
+        lines: 1,
+        size: 28,
+        exact_size: None,
+        font: chart.font.clone(),
+        text: Some(TitleText {
+            lines: vec!["Factor Title".to_owned()],
+            font: chart.font.clone(),
+            bold: true,
+            italic: false,
+            caps: crate::chart::TextCaps::None,
+            fill: None,
+            kern: 24,
+            styled_lines: None,
+            complex: crate::chart::ComplexText::default(),
+        }),
+        corner,
+        overlay: false,
+    };
+    let auto_t = make_title(None);
+    let fac_t = make_title(Some(LayoutCorner {
+        x: decimal("0.12"),
+        y: decimal("0.06"),
+        h: None,
+        modes: [LayoutMode::Factor; 2],
+    }));
+    let mut baselines = None;
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let a = layout.chart_title(&auto_t, frame).unwrap();
+            let f = layout.chart_title(&fac_t, frame).unwrap();
+            baselines = Some((runs_of(&a)[0].2, runs_of(&f)[0].2));
+        },
+    );
+    let (ya, yf) = baselines.unwrap();
+    assert!(((yf - ya) - hundredths(1_728)).units().abs() <= 1_000);
 }

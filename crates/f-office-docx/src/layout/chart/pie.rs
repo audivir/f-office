@@ -28,9 +28,7 @@ use super::labels::{
     resolve_point_label, turned_box_origin, turned_box_top_left, written_plain_text,
 };
 use super::legend::KeyFill;
-use super::{
-    DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to,
-};
+use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_decimal_to};
 use crate::chart::{
     Columns, DataLabelPosition, DataLabelText, DataLabelTurn, Decimal, LabelFormat, LeaderLines,
     LegendPlace, PercentMode, PieExplosion, PieLabelPlace, PieView, PlotPlace, PointLabelLayout,
