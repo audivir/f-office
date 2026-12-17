@@ -6191,8 +6191,8 @@ impl Scatter {
             .into_iter()
             .map(|ser| ChartSeries::read(reader, (ser, group_labels), line_of, "yVal"))
             .collect();
-        let uniform_colors = !Flag::of(reader.doc, node, "varyColors")
-            .reads_on(reader.missing_chart_flags(), true);
+        let uniform_colors =
+            !Flag::of(reader.doc, node, "varyColors").reads_on(reader.missing_chart_flags(), true);
         Self {
             style: val_case(reader, node, "scatterStyle", SCATTER_STYLE),
             uniform_colors,
@@ -7510,12 +7510,12 @@ fn resolve_series_table(
                     .unwrap_or_default();
                 Some(VaryPoints { colors, vary_line })
             }
-            ChartGroup::Columns { .. }
-            | ChartGroup::Bars { .. }
-            | ChartGroup::Columns3D { .. } => Some(VaryPoints {
-                colors: Vec::new(),
-                vary_line: false,
-            }),
+            ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Columns3D { .. } => {
+                Some(VaryPoints {
+                    colors: Vec::new(),
+                    vary_line: false,
+                })
+            }
             ChartGroup::Areas { .. }
             | ChartGroup::Combo { .. }
             | ChartGroup::Pie { .. }

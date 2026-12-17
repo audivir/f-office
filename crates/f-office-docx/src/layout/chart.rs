@@ -3677,7 +3677,12 @@ impl Layout<'_> {
                     if let Some(seg_color) = colors.get(idx).and_then(|c| c.resolve(&theme.colors))
                     {
                         let paint = decisions::translucent_paint(&self.context.quirks, seg_color);
-                        items.extend(line_item(look, vec![from, drawn], Some(width), (paint, clip))?);
+                        items.extend(line_item(
+                            look,
+                            vec![from, drawn],
+                            Some(width),
+                            (paint, clip),
+                        )?);
                     }
                 }
                 prev = Some(drawn);

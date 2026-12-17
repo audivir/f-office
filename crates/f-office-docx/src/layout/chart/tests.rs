@@ -12663,11 +12663,21 @@ fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppre
     bar.series.truncate(1);
     bar.series[0].name = Some("Series 1".into());
     bar.categories = 4;
-    bar.series[0].values = vec![Some(decimal("10")), Some(decimal("20")), Some(decimal("15")), Some(decimal("25"))];
+    bar.series[0].values = vec![
+        Some(decimal("10")),
+        Some(decimal("20")),
+        Some(decimal("15")),
+        Some(decimal("25")),
+    ];
     bar.category_names = Some(vec!["Q1".into(), "Q2".into(), "Q1".into(), "Q2".into()]);
     bar.category_levels = Some(CategoryLevels {
         levels: vec![
-            vec![Some("Q1".into()), Some("Q2".into()), Some("Q1".into()), Some("Q2".into())],
+            vec![
+                Some("Q1".into()),
+                Some("Q2".into()),
+                Some("Q1".into()),
+                Some("Q2".into()),
+            ],
             vec![Some("2025".into()), None, Some("2026".into()), None],
         ],
         flattened: false,
@@ -12729,7 +12739,11 @@ fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppre
     });
     scatter.series.truncate(1);
     scatter.categories = 3;
-    scatter.series[0].values = vec![Some(decimal("10")), Some(decimal("20")), Some(decimal("15"))];
+    scatter.series[0].values = vec![
+        Some(decimal("10")),
+        Some(decimal("20")),
+        Some(decimal("15")),
+    ];
     scatter.vary_points = Some(VaryPoints {
         colors: vec![
             DrawColor::rgb(Rgb {
@@ -12767,7 +12781,9 @@ fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppre
                 .with_variant(ChartScatter::Drawn)
         },
         |layout| {
-            let (items, _) = layout.columns(&scatter, frame).expect("varied scatter renders");
+            let (items, _) = layout
+                .columns(&scatter, frame)
+                .expect("varied scatter renders");
             for item in items {
                 if let Item::Path(p) = item {
                     painted_colors.insert((p.color.r, p.color.g, p.color.b));

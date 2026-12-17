@@ -8990,7 +8990,10 @@ fn reads_single_series_vary_colors_for_bar_line_scatter_and_ignores_area() {
         win_rules,
     )
     .expect("explicit bar with omitted varyColors");
-    assert!(matches!(bar_explicit.columns.series[0].fill, SeriesFill::Color(_)));
+    assert!(matches!(
+        bar_explicit.columns.series[0].fill,
+        SeriesFill::Color(_)
+    ));
     assert_eq!(
         bar_explicit.columns.vary_points,
         Some(super::VaryPoints {
@@ -9019,8 +9022,15 @@ fn reads_single_series_vary_colors_for_bar_line_scatter_and_ignores_area() {
         win_rules,
     )
     .expect("bare varied line");
-    assert!(matches!(line_bare.columns.series[0].fill, SeriesFill::Color(_)));
-    let bare_vp = line_bare.columns.vary_points.as_ref().expect("bare line vary_points");
+    assert!(matches!(
+        line_bare.columns.series[0].fill,
+        SeriesFill::Color(_)
+    ));
+    let bare_vp = line_bare
+        .columns
+        .vary_points
+        .as_ref()
+        .expect("bare line vary_points");
     assert!(bare_vp.vary_line);
     assert_eq!(bare_vp.colors.len(), 3);
 
@@ -9032,7 +9042,11 @@ fn reads_single_series_vary_colors_for_bar_line_scatter_and_ignores_area() {
         win_rules,
     )
     .expect("explicit varied line");
-    let exp_vp = line_explicit.columns.vary_points.as_ref().expect("explicit line vary_points");
+    let exp_vp = line_explicit
+        .columns
+        .vary_points
+        .as_ref()
+        .expect("explicit line vary_points");
     assert!(!exp_vp.vary_line);
     assert_eq!(exp_vp.colors.len(), 3);
 
@@ -9053,7 +9067,11 @@ fn reads_single_series_vary_colors_for_bar_line_scatter_and_ignores_area() {
         r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Curve</c:v></c:tx>{ln_sppr}{mk_circle}{xy}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#
     );
     let scatter = read_with(&scatter_xml, val_axes, win_rules).expect("varied scatter");
-    let scat_vp = scatter.columns.vary_points.as_ref().expect("scatter vary_points");
+    let scat_vp = scatter
+        .columns
+        .vary_points
+        .as_ref()
+        .expect("scatter vary_points");
     assert!(!scat_vp.vary_line);
     assert_eq!(scat_vp.colors.len(), 3);
     assert_eq!(
