@@ -16,7 +16,8 @@ use crate::layout::Column;
 use crate::layout::decisions::TableRules;
 use crate::mode::ModeRules;
 use crate::params::{
-    FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT, MIN_TABLE_CELL_CONTENT,
+    FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
+    MIN_TABLE_CELL_CONTENT,
 };
 use crate::styles::TableStyle;
 use crate::table::{PreferredWidth, Table, TableAlignment, TableLayout};
@@ -2102,6 +2103,13 @@ impl TableGrid<'_> {
         widths
     }
 
+    /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row.
+    /// They start as the widths that the single-column cells ask for when every column has
+    /// one, else the grid; a spanning cell that asks for more than its columns widens the last of
+    /// them (`widen_for_spanning_cells`). Unless a column widened, the grid stays when it is as
+    /// wide as the table, and percent cells resolve against it. Otherwise the columns scale to
+    /// the table's width (`scale_fixed_twips`), narrowing down to their floors
+    /// (`fixed_column_floors`).
     fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
         let table = self.preferred_table_width(room, rules).unwrap_or(room);
         let grid_sum: Length = self.table.grid.iter().copied().sum();
@@ -2112,12 +2120,30 @@ impl TableGrid<'_> {
         } else {
             FIXED_TABLE_GRID_TOLERANCE
         };
-        if grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance {
-            return self.table.grid.clone();
+        let mut base = self.fixed_start_columns(table, grid_sum);
+        let widened = self.widen_for_spanning_cells(&mut base);
+        if !widened {
+            if grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance {
+                return self.table.grid.clone();
+            }
+            if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
+                return scaled;
+            }
         }
-        if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
-            return scaled;
+        let total: Length = base.iter().copied().sum();
+        if total > Length::ZERO && total != table {
+            let weights: Vec<i64> = base.iter().map(|w| round_twip(*w).max(0)).collect();
+            let floors = self.fixed_column_floors();
+            twips_to_lengths(scale_fixed_twips(&weights, &floors, table_t.max(0)))
+        } else {
+            base
         }
+    }
+
+    /// The columns of a fixed table of width `table` before a spanning cell widens them or they
+    /// scale: the widths that the single-column cells ask for when every column has one, else
+    /// the grid, a column without a width taking an equal share of what the others leave.
+    fn fixed_start_columns(&self, table: Length, grid_sum: Length) -> Vec<Length> {
         let tcws: Vec<Length> = (0..self.columns)
             .map(|col| self.asked_width(col, table))
             .collect();
@@ -2136,23 +2162,52 @@ impl TableGrid<'_> {
             })
             .collect();
         fill_missing_columns(&mut base, table);
-        let total: Length = base.iter().copied().sum();
-        if total > Length::ZERO && total != table {
-            let weights: Vec<i64> = base.iter().map(|w| round_twip(*w).max(0)).collect();
-            let pads = self.fixed_column_pads();
-            twips_to_lengths(scale_fixed_twips(&weights, &pads, table_t.max(0)))
-        } else {
-            base
-        }
+        base
     }
 
-    /// Horizontal cell margins (left + right, in whole twips) for each column of a fixed table,
-    /// used as the non-shrinking padding floor when scaling fixed columns down to `w:tblW`.
-    fn fixed_column_pads(&self) -> Vec<i64> {
+    /// Widens `columns` for each spanning cell (`w:gridSpan` above 1) that asks for a length
+    /// (`w:tcW` of type `dxa`) above the sum of the columns that it spans: the last of them
+    /// takes the excess. The cells over the fewest columns widen first, then those of the
+    /// earlier rows, then those further left, each against the columns as the cells before it
+    /// left them. A cell that asks for less, for a percent or for nothing changes nothing.
+    /// Returns whether a column widened.
+    fn widen_for_spanning_cells(&self, columns: &mut [Length]) -> bool {
+        let mut merged: Vec<(usize, usize, Length)> = self
+            .spans
+            .iter()
+            .flatten()
+            .filter(|span| span.end - span.first > 1)
+            .filter_map(|span| {
+                let asks = span.cell.width.and_then(PreferredWidth::length)?;
+                Some((span.first, span.end, asks))
+            })
+            .collect();
+        merged.sort_by_key(|(first, end, _)| end - first);
+        let mut widened = false;
+        for (first, end, asks) in merged {
+            let Some(spanned) = columns.get(first..end) else {
+                continue;
+            };
+            let excess = asks - spanned.iter().copied().sum::<Length>();
+            if excess > Length::ZERO
+                && let Some(last) = columns.get_mut(end - 1)
+            {
+                *last += excess;
+                widened = true;
+            }
+        }
+        widened
+    }
+
+    /// The floor of each column of a fixed table in whole twips: the width that it keeps while
+    /// the columns narrow to `w:tblW` (`scale_fixed_twips`). On each side the larger of the
+    /// cell's margin and half its line, and `FIXED_COLUMN_FLOOR_EXTRA` for the column, from the
+    /// first cell that spans only the column; a column without one takes the table's margins.
+    fn fixed_column_floors(&self) -> Vec<i64> {
         let unset_side = (!self.style.resolved)
             .then(|| self.table_rules.unset_side_margin())
             .flatten();
-        let default_pad = round_twip(
+        let default_floor = round_twip(
             self.props
                 .margins
                 .left
@@ -2163,22 +2218,31 @@ impl TableGrid<'_> {
                     .margins
                     .right
                     .or(unset_side)
-                    .unwrap_or(Length::ZERO),
+                    .unwrap_or(Length::ZERO)
+                + FIXED_COLUMN_FLOOR_EXTRA,
         )
         .max(0);
-        let mut pads = vec![None; self.columns];
+        let mut floors = vec![None; self.columns];
         for (row_idx, row) in self.spans.iter().enumerate() {
             for &span in row {
                 if span.end - span.first == 1
-                    && let Some(slot) = pads.get_mut(span.first)
+                    && let Some(slot) = floors.get_mut(span.first)
                     && slot.is_none()
                 {
-                    let m = self.own_margins(row_idx, span);
-                    *slot = Some(round_twip(m.left + m.right).max(0));
+                    let margins = self.own_margins(row_idx, span);
+                    let lines = self.own_borders(row_idx, span, PageEdges::default());
+                    let side = |margin: Length, line: Length| margin.max(line.div_toward_zero(2));
+                    let floor = side(margins.left, width(lines.left))
+                        + side(margins.right, width(lines.right))
+                        + FIXED_COLUMN_FLOOR_EXTRA;
+                    *slot = Some(round_twip(floor).max(0));
                 }
             }
         }
-        pads.into_iter().map(|p| p.unwrap_or(default_pad)).collect()
+        floors
+            .into_iter()
+            .map(|floor| floor.unwrap_or(default_floor))
+            .collect()
     }
 
     /// Fixed-layout fallback when `w:tblW` is absent or `auto`: takes `w:tblGrid` (or the first
@@ -2392,8 +2456,8 @@ fn fill_missing_columns(widths: &mut [Length], table: Length) {
 /// Scales fixed-table column widths `weights` (in whole twips) to `target` using half-away-from-
 /// zero proportional rounding (`div_round_i128`) and assigning any rounding residual to column 0.
 /// When shrinking (`target < sum`), distributes the reduction proportionally to each column's
-/// content width (`weight - pad`) so horizontal cell margins are preserved.
-fn scale_fixed_twips(weights: &[i64], pads: &[i64], target: i64) -> Vec<i64> {
+/// width above its floor (`weight - floor`), so that each column keeps its floor.
+fn scale_fixed_twips(weights: &[i64], floors: &[i64], target: i64) -> Vec<i64> {
     let sum: i64 = weights.iter().sum();
     if weights.is_empty() || sum <= 0 || sum == target {
         return weights.to_vec();
@@ -2402,8 +2466,8 @@ fn scale_fixed_twips(weights: &[i64], pads: &[i64], target: i64) -> Vec<i64> {
     let content: Vec<i64> = if delta < 0 {
         weights
             .iter()
-            .zip(pads)
-            .map(|(&w, &p)| (w - p).max(0))
+            .zip(floors)
+            .map(|(&w, &floor)| (w - floor).max(0))
             .collect()
     } else {
         Vec::new()

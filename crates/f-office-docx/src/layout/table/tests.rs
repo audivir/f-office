@@ -42,6 +42,7 @@ mod spaced_breaks;
 mod spaced_order;
 mod spaced_outline;
 mod spaced_sides;
+mod spanning_widths;
 mod top_dots;
 mod top_room;
 mod trials;

@@ -4966,6 +4966,15 @@ pub const TURNED_CELL_LINE_HEIGHT_SCALE: (i64, i64) = (41, 40);
 /// - status: derived
 pub const FIXED_TABLE_GRID_TOLERANCE: i64 = 16;
 
+/// What a column of a fixed-layout table keeps, beyond the larger of its cell's margin and half
+/// its cell's line on each side, while its columns narrow to the table's width `w:tblW`: one
+/// point for the column. Word's pages allow 19 to 27 twips.
+///
+/// - unit: twips
+/// - status: fitted
+/// - targets: all
+pub const FIXED_COLUMN_FLOOR_EXTRA: Length = points(1);
+
 /// Maximum nesting depth visited when recursively measuring nested tables for autofit column
 /// sizing.
 ///
