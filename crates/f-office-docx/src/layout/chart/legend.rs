@@ -1349,11 +1349,13 @@ fn horizontal_grid(
     if col_width <= Length::ZERO {
         return None;
     }
-    let cols = usize::try_from(cap.units().checked_div(col_width.units())?)
+    let most = usize::try_from(cap.units().checked_div(col_width.units())?)
         .ok()?
         .max(1);
+    let rows = names.len().div_ceil(most);
+    let cols = names.len().div_ceil(rows);
     Some(HorizontalLayout::Grid(MultiRowGrid {
-        rows: names.len().div_ceil(cols),
+        rows,
         cols,
         col_width,
         widest,
