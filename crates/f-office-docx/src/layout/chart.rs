@@ -538,11 +538,12 @@ fn value_axis_at(chart: &Columns, plot: Edges<Length>, direction: BarDirection) 
 /// Distance along a category run `span` of `steps` intervals for `valAx crossesAt="at"` (1-based
 /// category index, clamped to `[1, steps + 1]`).
 fn category_crossing_offset(span: Length, at: Decimal, steps: i64) -> Length {
+    let pow = i128::from(TENTHS)
+        .checked_pow(at.exponent.unsigned_abs())
+        .unwrap_or(1);
     let (num, scale) = if at.exponent >= 0 {
-        let pow = 10_i128.checked_pow(at.exponent.unsigned_abs()).unwrap_or(1);
         (i128::from(at.digits).saturating_mul(pow), 1_i128)
     } else {
-        let pow = 10_i128.checked_pow(at.exponent.unsigned_abs()).unwrap_or(1);
         (i128::from(at.digits), pow)
     };
     let k_minus_1 = (num - scale).clamp(0, i128::from(steps) * scale);
@@ -2272,11 +2273,7 @@ impl Layout<'_> {
         }
         let up = BarDirection::Up;
         let mut items = self.plot_area_fill(chart, plot);
-        if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary.as_ref())
-            && let Some(look) = &sec.gridlines
-        {
-            items.extend(self.axis_gridlines(look, false, (sec_axis, up), plot));
-        }
+        items.extend(self.secondary_gridlines(chart, secondary.as_ref(), plot));
         items.extend(self.minor_gridlines(chart, (&axis, up), plot));
         items.extend(self.gridlines(chart, (&axis, up), plot));
         match &across {
@@ -2488,80 +2485,98 @@ impl Layout<'_> {
                 bar_count,
                 second,
                 ..
-            } => match second {
-                crate::chart::ComboSecond::Lines { looks, .. } => {
-                    let up = (axis, BarDirection::Up);
-                    let line_axis = secondary.unwrap_or(axis);
-                    items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
-                    items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
-                    let context = self.context;
-                    let data_labels = decisions::chart_data_labels(&context.quirks, || {
-                        let mut all =
-                            self.data_labels(chart, (*gap, *overlap), up, (plot, frame))?;
-                        all.extend(self.line_data_labels(
-                            chart,
-                            looks,
-                            (line_axis, None),
-                            (plot, frame),
-                        )?);
-                        Some(all)
-                    });
-                    let mut lines =
-                        self.line_error_bars(chart, (line_axis, None, across), plot);
-                    lines.extend(self.series_lines(
+            } => self.combo_group_and_axes(
+                chart,
+                (*gap, *overlap, *bar_count, second),
+                (axis, secondary, across),
+                (plot, frame, crossing, axis_line),
+            ),
+        }
+    }
+
+    fn secondary_gridlines(
+        &self,
+        chart: &Columns,
+        secondary: Option<&ValueAxis>,
+        plot: Edges<Length>,
+    ) -> Vec<Item> {
+        let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) else {
+            return Vec::new();
+        };
+        let Some(look) = &sec.gridlines else {
+            return Vec::new();
+        };
+        self.axis_gridlines(look, false, (sec_axis, BarDirection::Up), plot)
+    }
+
+    fn combo_group_and_axes(
+        &mut self,
+        chart: &Columns,
+        (gap, overlap, bar_count, second): (i64, i64, usize, &crate::chart::ComboSecond),
+        (axis, secondary, across): (&ValueAxis, Option<&ValueAxis>, Across<'_>),
+        (plot, frame, crossing, axis_line): (Edges<Length>, Edges<Length>, Length, Vec<Item>),
+    ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
+        let up = (axis, BarDirection::Up);
+        let mut items = Vec::new();
+        match second {
+            crate::chart::ComboSecond::Lines { looks, .. } => {
+                let line_axis = secondary.unwrap_or(axis);
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
+                let context = self.context;
+                let data_labels = decisions::chart_data_labels(&context.quirks, || {
+                    let mut all = self.data_labels(chart, (gap, overlap), up, (plot, frame))?;
+                    all.extend(self.line_data_labels(
                         chart,
                         looks,
-                        (line_axis, None, across),
-                        plot,
+                        (line_axis, None),
+                        (plot, frame),
                     )?);
-                    self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
-                    if let (Some(sec), Some(sec_axis)) =
-                        (chart.secondary_axis.as_deref(), secondary)
-                    {
-                        items.extend(self.secondary_value_axis(sec, sec_axis, plot));
-                    }
-                    Some((items, data_labels))
+                    Some(all)
+                });
+                let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
+                lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
+                self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
+                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
+                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
                 }
-                crate::chart::ComboSecond::Areas {
-                    stacking,
-                    outlines,
-                    drop_lines,
-                    ..
-                } => {
-                    let up = (axis, BarDirection::Up);
-                    let area_axis = secondary.unwrap_or(axis);
-                    let area_crossing =
-                        self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
-                    let cross = chart.category_cross();
-                    items.extend(self.areas(
+                Some((items, data_labels))
+            }
+            crate::chart::ComboSecond::Areas {
+                stacking,
+                outlines,
+                drop_lines,
+                ..
+            } => {
+                let area_axis = secondary.unwrap_or(axis);
+                let area_crossing =
+                    self.place(area_axis, BarDirection::Up.values(plot), area_axis.crossing)?;
+                let cross = chart.category_cross();
+                items.extend(self.areas(
+                    chart,
+                    (area_axis, plot, area_crossing),
+                    (bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
+                )?);
+                items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
+                items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
+                if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
+                    items.extend(self.secondary_value_axis(sec, sec_axis, plot));
+                }
+                items.extend(self.value_axis(chart, up, plot));
+                items.extend(axis_line);
+                let context = self.context;
+                let data_labels = decisions::chart_data_labels(&context.quirks, || {
+                    let mut all = self.data_labels(chart, (gap, overlap), up, (plot, frame))?;
+                    all.extend(self.area_data_labels(
                         chart,
-                        (area_axis, plot, area_crossing),
-                        (*bar_count, *stacking, cross, outlines, drop_lines.as_deref()),
+                        area_axis,
+                        (plot, frame),
+                        (bar_count, *stacking, cross),
                     )?);
-                    items.extend(self.bars(chart, (*gap, *overlap), up, (plot, crossing)));
-                    items.extend(self.bar_error_bars(chart, (*gap, *overlap), up, plot));
-                    if let (Some(sec), Some(sec_axis)) =
-                        (chart.secondary_axis.as_deref(), secondary)
-                    {
-                        items.extend(self.secondary_value_axis(sec, sec_axis, plot));
-                    }
-                    items.extend(self.value_axis(chart, up, plot));
-                    items.extend(axis_line);
-                    let context = self.context;
-                    let data_labels = decisions::chart_data_labels(&context.quirks, || {
-                        let mut all =
-                            self.data_labels(chart, (*gap, *overlap), up, (plot, frame))?;
-                        all.extend(self.area_data_labels(
-                            chart,
-                            area_axis,
-                            (plot, frame),
-                            (*bar_count, *stacking, cross),
-                        )?);
-                        Some(all)
-                    });
-                    Some((items, data_labels))
-                }
-            },
+                    Some(all)
+                });
+                Some((items, data_labels))
+            }
         }
     }
 
@@ -2834,26 +2849,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
         below: BelowLines,
     ) -> Option<Edges<Length>> {
-        let widest = if chart.axis_forms.value_labels.absent() {
-            None
-        } else {
-            Some(self.widest_label(chart, axis)?)
-        };
-        let sec_room = match self.right_labels_room(chart, secondary)? {
-            RightLabels::Absent => None,
-            RightLabels::Shown(room) => Some(room),
-        };
-        let (left_widest, right_room) = match vertical_value_label_side(chart) {
-            ValueLabelSide::RightEdge => {
-                let room = match widest {
-                    Some(w) => Some(w + self.value_lines(chart)?.label_gap()?),
-                    None => sec_room,
-                };
-                (None, room)
-            }
-            ValueLabelSide::Interior => (None, sec_room),
-            ValueLabelSide::LeftEdge => (widest, sec_room),
-        };
+        let (left_widest, right_room) = self.side_label_rooms(chart, (axis, secondary))?;
         let labels_above = below != BelowLines::Absent && category_labels_above(chart, axis);
         let labels_below = below != BelowLines::Absent
             && !chart.axis_forms.category_hidden
@@ -2865,12 +2861,63 @@ impl Layout<'_> {
             (labels_below, below),
             frame,
         )?;
-        if labels_above && !matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner) {
-            let lines = self.label_lines(chart)?;
-            let sides = self.plot_side_lines(chart, lines)?;
-            plot.top += self.below_base(chart)? - (lines.legend_room()? + sides.untitled_edge());
+        if labels_above {
+            self.apply_top_category_room(chart, right_room.is_some(), frame, &mut plot)?;
         }
         Some(plot)
+    }
+
+    fn side_label_rooms(
+        &mut self,
+        chart: &Columns,
+        (axis, secondary): (&ValueAxis, Option<&ValueAxis>),
+    ) -> Option<(Option<Length>, Option<Length>)> {
+        let widest = if chart.axis_forms.value_labels.absent() {
+            None
+        } else {
+            Some(self.widest_label(chart, axis)?)
+        };
+        let sec_room = match self.right_labels_room(chart, secondary)? {
+            RightLabels::Absent => None,
+            RightLabels::Shown(room) => Some(room),
+        };
+        let pair = match vertical_value_label_side(chart) {
+            ValueLabelSide::RightEdge => {
+                let room = match widest {
+                    Some(w) => Some(w + self.value_lines(chart)?.label_gap()?),
+                    None => sec_room,
+                };
+                (None, room)
+            }
+            ValueLabelSide::Interior => (None, sec_room),
+            ValueLabelSide::LeftEdge => (widest, sec_room),
+        };
+        Some(pair)
+    }
+
+    fn apply_top_category_room(
+        &mut self,
+        chart: &Columns,
+        has_right_axis: bool,
+        frame: Edges<Length>,
+        plot: &mut Edges<Length>,
+    ) -> Option<()> {
+        if matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner) {
+            return Some(());
+        }
+        let lines = self.label_lines(chart)?;
+        let sides = self.plot_side_lines(chart, lines)?;
+        plot.top += self.below_base(chart)? - (lines.legend_room()? + sides.untitled_edge());
+        let layout = self.below_form(chart, plot.right - plot.left, frame);
+        let (left, right) = self.below_horizontal_edges(
+            chart,
+            (plot.left, plot.right, has_right_axis),
+            frame,
+            (layout.as_ref(), sides.below),
+        );
+        plot.left = left;
+        plot.right = right;
+        Some(())
     }
 
     /// The plot area of [`Self::font_line_axes_and_plot`] whose labels at the left are `widest` wide at
@@ -4256,8 +4303,7 @@ impl Layout<'_> {
             BarDirection::Up => primary_value_at_right(chart),
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
-        let reversed =
-            base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);
+        let reversed = base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);
         let axis_at = value_axis_at(chart, plot, direction);
         let mut items = self.run_line(
             &chart.value_axis,

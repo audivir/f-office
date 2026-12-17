@@ -1073,8 +1073,9 @@ impl ChartGroup {
     /// standard unstacked, `Stacked`, or `PercentStacked`), or `None` for another chart group.
     pub(crate) const fn line_stacking(&self) -> Option<BarStacking> {
         match self {
-            Self::Lines { stacking, .. } | Self::Areas { stacking, .. } => Some(*stacking),
-            Self::Combo {
+            Self::Lines { stacking, .. }
+            | Self::Areas { stacking, .. }
+            | Self::Combo {
                 second: ComboSecond::Lines { stacking, .. } | ComboSecond::Areas { stacking, .. },
                 ..
             } => Some(*stacking),
@@ -1119,8 +1120,8 @@ impl ChartGroup {
             Self::Combo {
                 second: ComboSecond::Lines { stacking, .. } | ComboSecond::Areas { stacking, .. },
                 ..
-            } => Some(*stacking),
-            Self::Lines {
+            }
+            | Self::Lines {
                 secondary: Some((_, stacking)),
                 ..
             } => Some(*stacking),
@@ -7263,7 +7264,7 @@ impl Part {
             &mut warnings,
         )?;
         omit_uncached_series(&mut resolved.group, &mut resolved.series, rules)?;
-        let (category_axis, value_axis, secondary_axes, axis_text) = drawn_axes(
+        let (category_axis, value_axis, sec_pair, axis_text) = drawn_axes(
             chart.axes,
             (&mut resolved.group, &resolved.line_ax_ids, &resolved.series),
             (&chart.text, rules),
@@ -7272,7 +7273,7 @@ impl Part {
         group_limits(resolved.x_format.as_ref(), &category_axis)?;
         let secondary_axis = build_secondary_axis(
             doc,
-            secondary_axes,
+            sec_pair,
             (&resolved.group, &resolved.series),
             (&chart.text, rules, axis_lines, style),
             &mut warnings,
@@ -7348,6 +7349,7 @@ impl Part {
         ))
     }
 
+    #[allow(clippy::type_complexity)]
     fn assemble(
         (lines, category_label_fill, value_label_fill): (
             DrawnLines,
@@ -8391,87 +8393,25 @@ fn drawn_areas(
     })
 }
 
-/// Resolves a two-group combination chart (`c:barChart` vertical columns + `c:lineChart` or
-/// `c:areaChart`, or dual `c:lineChart`) under `rules`, returning `ChartReason::NotOneGroup` for
-/// any other multi-group plot area or when the target does not draw combination charts.
-fn drawn_combo(
+enum ComboSecondInput {
+    Lines(Box<Lines>),
+    Areas { areas: Box<Areas>, area_first: bool },
+}
+
+fn resolve_combo_second(
     doc: &Document,
-    groups: Vec<Group>,
+    second: ComboSecondInput,
     (line_palette, style_palette, style_row): (
         Option<StylePalette>,
         Option<StylePalette>,
         StyleRow,
     ),
-    secondary_val_id: Option<&str>,
+    (bar_count, total, secondary_val_id): (usize, usize, Option<&str>),
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
-) -> Result<DrawnGroup, ChartReason> {
-    enum SecondGroup {
-        Lines(Lines),
-        Areas { areas: Areas, area_first: bool },
-    }
-    let (bars, second) = match <[Group; 2]>::try_from(groups) {
-        Ok([Group::Bars(bars), Group::Lines(lines)] | [Group::Lines(lines), Group::Bars(bars)]) => {
-            (bars, SecondGroup::Lines(lines))
-        }
-        Ok([Group::Bars(bars), Group::Areas(areas)]) => (
-            bars,
-            SecondGroup::Areas {
-                areas,
-                area_first: false,
-            },
-        ),
-        Ok([Group::Areas(areas), Group::Bars(bars)]) => (
-            bars,
-            SecondGroup::Areas {
-                areas,
-                area_first: true,
-            },
-        ),
-        Ok([Group::Lines(first), Group::Lines(second)]) => {
-            return drawn_dual_lines(
-                doc,
-                (first, second),
-                line_palette,
-                secondary_val_id,
-                rules,
-                warnings,
-            );
-        }
-        _ => return Err(ChartReason::NotOneGroup),
-    };
-    if bars.direction != BarDirection::Vertical {
-        return Err(ChartReason::NotOneGroup);
-    }
-    let stacking = rules.bar_stacking(match bars.grouping {
-        BarGrouping::Clustered => Some(BarStacking::Clustered),
-        BarGrouping::Stacked => Some(BarStacking::Stacked),
-        BarGrouping::PercentStacked => Some(BarStacking::PercentStacked),
-        BarGrouping::Standard => return Err(ChartReason::NotOneGroup),
-    })?;
-    let bar_count = bars.series.len();
-    if bar_count == 0 {
-        return Err(ChartReason::NoSeries);
-    }
-    let second_series_ref = match &second {
-        SecondGroup::Lines(l) => &l.series,
-        SecondGroup::Areas { areas, .. } => &areas.series,
-    };
-    let total =
-        style_slot_count(&bars.series, 0).max(style_slot_count(second_series_ref, bar_count));
-    let mut series = bars.series;
-    if let Some(palette) = style_palette {
-        for (index, one) in series.iter_mut().enumerate() {
-            if !one.fill_written {
-                let slot = one.index.unwrap_or(index);
-                let color =
-                    style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
-                one.fill = Warned::new(Some(color), Warnings::new());
-            }
-        }
-    }
-    let (combo_second, trailing_series, line_ax_ids) = match second {
-        SecondGroup::Lines(lines) => {
+) -> Result<(ComboSecond, Vec<ChartSeries>, Vec<String>), ChartReason> {
+    match second {
+        ComboSecondInput::Lines(lines) => {
             let ax_ids = lines.ax_ids.clone();
             let hidden_line = if rules.draws_style_look() {
                 HiddenLine::MarkersAlone
@@ -8494,30 +8434,30 @@ fn drawn_combo(
             if line_stacking == BarStacking::PercentStacked {
                 return Err(ChartReason::StackedLines);
             }
-            (
+            Ok((
                 ComboSecond::Lines {
                     looks,
                     stacking: line_stacking,
                 },
                 line_series,
                 ax_ids,
-            )
+            ))
         }
-        SecondGroup::Areas { areas, area_first } => {
+        ComboSecondInput::Areas { areas, area_first } => {
             if !rules.draws_style_look() {
                 return Err(ChartReason::NotOneGroup);
             }
             let (area_stacking, area_series, outlines, drop_lines, ax_ids) = resolve_areas_parts(
                 doc,
-                areas,
+                *areas,
                 (style_palette, style_row),
                 (bar_count, Some(total)),
                 rules,
                 warnings,
             )?;
-            let on_secondary = secondary_val_id
-                .is_some_and(|id| ax_ids.iter().any(|ref_id| ref_id == id));
-            (
+            let on_secondary =
+                secondary_val_id.is_some_and(|id| ax_ids.iter().any(|ref_id| ref_id == id));
+            Ok((
                 ComboSecond::Areas {
                     stacking: area_stacking,
                     outlines,
@@ -8526,9 +8466,90 @@ fn drawn_combo(
                 },
                 area_series,
                 ax_ids,
-            )
+            ))
         }
+    }
+}
+
+/// Resolves a two-group combination chart (`c:barChart` vertical columns + `c:lineChart` or
+/// `c:areaChart`, or dual `c:lineChart`) under `rules`, returning `ChartReason::NotOneGroup` for
+/// any other multi-group plot area or when the target does not draw combination charts.
+fn drawn_combo(
+    doc: &Document,
+    groups: Vec<Group>,
+    palettes: (Option<StylePalette>, Option<StylePalette>, StyleRow),
+    secondary_val_id: Option<&str>,
+    rules: PlotRules,
+    warnings: &mut Warnings<DrawingMlWarning>,
+) -> Result<DrawnGroup, ChartReason> {
+    let (bars, second) = match <[Group; 2]>::try_from(groups) {
+        Ok([Group::Bars(bars), Group::Lines(lines)] | [Group::Lines(lines), Group::Bars(bars)]) => {
+            (bars, ComboSecondInput::Lines(Box::new(lines)))
+        }
+        Ok([Group::Bars(bars), Group::Areas(areas)]) => (
+            bars,
+            ComboSecondInput::Areas {
+                areas: Box::new(areas),
+                area_first: false,
+            },
+        ),
+        Ok([Group::Areas(areas), Group::Bars(bars)]) => (
+            bars,
+            ComboSecondInput::Areas {
+                areas: Box::new(areas),
+                area_first: true,
+            },
+        ),
+        Ok([Group::Lines(first), Group::Lines(second)]) => {
+            return drawn_dual_lines(
+                doc,
+                (first, second),
+                palettes.0,
+                secondary_val_id,
+                rules,
+                warnings,
+            );
+        }
+        _ => return Err(ChartReason::NotOneGroup),
     };
+    if bars.direction != BarDirection::Vertical {
+        return Err(ChartReason::NotOneGroup);
+    }
+    let stacking = rules.bar_stacking(match bars.grouping {
+        BarGrouping::Clustered => Some(BarStacking::Clustered),
+        BarGrouping::Stacked => Some(BarStacking::Stacked),
+        BarGrouping::PercentStacked => Some(BarStacking::PercentStacked),
+        BarGrouping::Standard => return Err(ChartReason::NotOneGroup),
+    })?;
+    let bar_count = bars.series.len();
+    if bar_count == 0 {
+        return Err(ChartReason::NoSeries);
+    }
+    let second_series_ref = match &second {
+        ComboSecondInput::Lines(l) => &l.series,
+        ComboSecondInput::Areas { areas, .. } => &areas.series,
+    };
+    let total =
+        style_slot_count(&bars.series, 0).max(style_slot_count(second_series_ref, bar_count));
+    let mut series = bars.series;
+    if let Some(palette) = palettes.1 {
+        for (index, one) in series.iter_mut().enumerate() {
+            if !one.fill_written {
+                let slot = one.index.unwrap_or(index);
+                let color =
+                    style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
+                one.fill = Warned::new(Some(color), Warnings::new());
+            }
+        }
+    }
+    let (combo_second, trailing_series, line_ax_ids) = resolve_combo_second(
+        doc,
+        second,
+        palettes,
+        (bar_count, total, secondary_val_id),
+        rules,
+        warnings,
+    )?;
     let group = rules.combo_group((bars.gap, bars.overlap, stacking), bar_count, combo_second)?;
     series.extend(trailing_series);
     Ok(DrawnGroup {
@@ -8787,8 +8808,8 @@ fn drawn_series_of(
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
-            | ChartGroup::Areas { .. } => true,
-            ChartGroup::Combo {
+            | ChartGroup::Areas { .. }
+            | ChartGroup::Combo {
                 second: ComboSecond::Areas { .. },
                 ..
             } => true,
@@ -9269,6 +9290,24 @@ fn category_cross(
 /// stand elsewhere than next to it, besides deleted or `none`-labeled axes under
 /// [`PlotRules::draws_deleted_axis`] and `low` category labels under
 /// [`PlotRules::draws_low_labels`].
+fn resolved_value_labels(
+    value: &Axis,
+    group: &ChartGroup,
+    allow_hidden: bool,
+    allow_edges: bool,
+) -> ValueLabels {
+    if matches!(group, ChartGroup::Scatter { .. }) || !allow_hidden {
+        return ValueLabels::Shown;
+    }
+    match (value.deleted, value.labels) {
+        (true, _) => ValueLabels::Deleted,
+        (false, LabelPosition::None) => ValueLabels::Hidden,
+        (false, LabelPosition::Low) if allow_edges => ValueLabels::Low,
+        (false, LabelPosition::High) if allow_edges => ValueLabels::High,
+        (false, _) => ValueLabels::Shown,
+    }
+}
+
 fn axis_forms(
     (category, value, secondary): (&Axis, &Axis, Option<&Axis>),
     group: &ChartGroup,
@@ -9284,15 +9323,14 @@ fn axis_forms(
             | ChartGroup::Combo { .. }
     );
     let allow_edges = is_2d_category && rules.draws_low_labels();
+    let reversed = category.scaling.orientation == Orientation::MaxMin
+        && rules.draws_style_look()
+        && !matches!(
+            group,
+            ChartGroup::Scatter { .. } | ChartGroup::Columns3D { .. }
+        );
     let forms = AxisForms {
-        value_labels: match (value.deleted, value.labels) {
-            _ if matches!(group, ChartGroup::Scatter { .. }) || !allow_hidden => ValueLabels::Shown,
-            (true, _) => ValueLabels::Deleted,
-            (false, LabelPosition::None) => ValueLabels::Hidden,
-            (false, LabelPosition::Low) if allow_edges => ValueLabels::Low,
-            (false, LabelPosition::High) if allow_edges => ValueLabels::High,
-            (false, _) => ValueLabels::Shown,
-        },
+        value_labels: resolved_value_labels(value, group, allow_hidden, allow_edges),
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
@@ -9302,12 +9340,7 @@ fn axis_forms(
         high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
         category_rotation: category.label_rotation,
-        category_order: if category.scaling.orientation == Orientation::MaxMin
-            && rules.draws_style_look()
-            && !matches!(
-                group,
-                ChartGroup::Scatter { .. } | ChartGroup::Columns3D { .. }
-            ) {
+        category_order: if reversed {
             CategoryOrder::Reversed
         } else {
             CategoryOrder::Normal
@@ -9316,9 +9349,7 @@ fn axis_forms(
     };
     let category_shown = forms.category_hidden
         || (!category.deleted
-            && (category.labels == LabelPosition::NextTo
-                || forms.low_labels
-                || forms.high_labels));
+            && (category.labels == LabelPosition::NextTo || forms.low_labels || forms.high_labels));
     let value_shown = forms.value_labels.absent()
         || (!value.deleted
             && (value.labels == LabelPosition::NextTo

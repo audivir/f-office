@@ -883,10 +883,12 @@ impl Layout<'_> {
         };
         let color = self.label_color(chart.category_label_fill.as_ref());
         let mut items = Vec::with_capacity(category_rows.len());
-        for (idx, rows) in category_rows.iter().enumerate().step_by(skip) {
-            if rows.lines.is_empty() {
-                continue;
-            }
+        for (idx, rows) in category_rows
+            .iter()
+            .enumerate()
+            .step_by(skip)
+            .filter(|(_, rows)| !rows.lines.is_empty())
+        {
             self.push_left_category_entry(
                 chart,
                 (idx, rows, max_lines, category_cap),
@@ -1059,7 +1061,12 @@ impl Layout<'_> {
         (end, center_baseline, step, color): (Length, Length, Length, f_office_paint::Rgb),
         items: &mut Vec<Item>,
     ) -> Option<()> {
-        self.push_side_category_stack(chart, rows, (end, false, center_baseline, step, color), items)
+        self.push_side_category_stack(
+            chart,
+            rows,
+            (end, false, center_baseline, step, color),
+            items,
+        )
     }
 
     fn push_side_category_stack(
@@ -1206,6 +1213,25 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
             stacking: BarStacking::Clustered,
             ..
         } if !chart.axis_forms.is_reversed() => chart.series.iter().rev().collect(),
+        ChartGroup::Combo {
+            stacking: BarStacking::Stacked | BarStacking::PercentStacked,
+            bar_count,
+            second: crate::chart::ComboSecond::Lines { .. },
+            ..
+        } if matches!(
+            chart.legend,
+            Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
+        ) =>
+        {
+            chart
+                .series
+                .get(..bar_count)
+                .unwrap_or_default()
+                .iter()
+                .rev()
+                .chain(chart.series.get(bar_count..).unwrap_or_default())
+                .collect()
+        }
         ChartGroup::Combo {
             bar_count,
             second:

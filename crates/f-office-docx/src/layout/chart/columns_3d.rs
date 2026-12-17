@@ -802,7 +802,9 @@ impl Layout<'_> {
     ) -> Option<(Edges<Length>, Edges<Length>)> {
         match manual_inner {
             Some(plot) => self.manual_horizontal_plot(chart, plot, frame),
-            None => self.horizontal_plot(chart, axis, props, (widest, labels_at_left, false), frame),
+            None => {
+                self.horizontal_plot(chart, axis, props, (widest, labels_at_left, false), frame)
+            }
         }
     }
 

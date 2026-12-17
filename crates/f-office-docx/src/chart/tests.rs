@@ -2894,12 +2894,17 @@ fn leaves_out_high_category_labels_and_draws_hidden_axes_under_plot_room() {
         ..super::AxisForms::default()
     };
     assert_eq!(
-        axes_under(&high, DRAWN_AXES).map(|axes| axes.0),
-        Ok(cat_high)
-    );
-    assert_eq!(
-        axes_under(&high, (PlotRoom, crate::quirks::ChartLowLabels::Unknown)),
-        Err(ChartReason::AxisNotShown)
+        (
+            axes_under(&high, DRAWN_AXES).map(|axes| axes.0),
+            axes_under(
+                &high,
+                (
+                    crate::quirks::ChartDeletedAxis::PlotRoom,
+                    crate::quirks::ChartLowLabels::Unknown
+                )
+            ),
+        ),
+        (Ok(cat_high), Err(ChartReason::AxisNotShown))
     );
     let no_categories =
         bare_chart().replaced(SHOWN_CATEGORY_AXIS, r#"<c:catAx><c:delete val="1"/>"#);
@@ -4487,7 +4492,11 @@ fn reads_explicit_axis_crossings_under_set_rule() {
         )
     );
     assert_eq!(
-        read(r#"<c:crosses val="max"/>"#, r#"<c:crosses val="max"/>"#, Set),
+        read(
+            r#"<c:crosses val="max"/>"#,
+            r#"<c:crosses val="max"/>"#,
+            Set
+        ),
         (Some(Max), ValueCrossing::Max)
     );
 }
@@ -9107,5 +9116,82 @@ fn reads_single_series_vary_colors_for_lines_and_scatter() {
             read_vary_chart(&scatter_xml, val_axes, unknown_rules).unwrap_err(),
         ),
         ((true, 3), (false, 3), (false, 3), ChartReason::VariedColors)
+    );
+}
+
+#[test]
+fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
+    use super::{
+        BarStacking, CategoryCrossing, ChartGroup, ComboSecond, ValueCrossing, ValueLabels,
+    };
+    use crate::quirks::{
+        ChartAxisCrossings, ChartComboCharts, ChartDeletedAxis, ChartLowLabels, ChartStackedBars,
+        ChartStyleLook,
+    };
+    use crate::reader::settings::PlotRules;
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo)
+        .with_combo_charts(ChartComboCharts::SharedAxes)
+        .with_stacked_bars(ChartStackedBars::Stacked)
+        .with_axis_crossings(ChartAxisCrossings::Set)
+        .with_deleted_axis(ChartDeletedAxis::PlotRoom)
+        .with_low_labels(ChartLowLabels::BelowPlot);
+    let (cats, vals, cat_axes) = vary_cat_val_axes();
+    let bar = format!(
+        r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Cols</c:v></c:tx>{cats}{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+    );
+    let area = |a0: u32, a1: u32| {
+        format!(
+            r#"<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/><c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>Area</c:v></c:tx>{cats}{vals}</c:ser><c:axId val="{a0}"/><c:axId val="{a1}"/></c:areaChart>"#
+        )
+    };
+    let shared_bar_first =
+        read_vary_chart(&format!("{bar}{}", area(1, 2)), cat_axes, rules).expect("bar+area shared");
+    let shared_area_first =
+        read_vary_chart(&format!("{}{bar}", area(1, 2)), cat_axes, rules).expect("area+bar shared");
+    let sec_axes = format!(
+        r#"{cat_axes}<c:catAx><c:axId val="3"/><c:scaling/><c:delete val="1"/><c:axPos val="t"/><c:crossAx val="4"/><c:crosses val="max"/></c:catAx><c:valAx><c:axId val="4"/><c:scaling/><c:delete val="0"/><c:axPos val="r"/><c:majorGridlines/><c:tickLblPos val="nextTo"/><c:crossAx val="3"/><c:crosses val="max"/></c:valAx>"#
+    );
+    let sec_combo = read_vary_chart(&format!("{bar}{}", area(3, 4)), &sec_axes, rules)
+        .expect("bar+area secondary with gridlines");
+    let edge_axes = r#"<c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="high"/><c:crossAx val="2"/><c:crosses val="max"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="high"/><c:crossAx val="1"/><c:crossesAt val="10"/></c:valAx>"#;
+    let edges = read_vary_chart(&bar, edge_axes, rules).expect("high labels + crossesAt");
+    let first_flag = |p: &super::Part| {
+        matches!(
+            p.columns.group,
+            ChartGroup::Combo {
+                second: ComboSecond::Areas {
+                    areas_first_in_legend: true,
+                    stacking: BarStacking::Clustered,
+                    ..
+                },
+                ..
+            }
+        )
+    };
+    let sec = sec_combo.columns.secondary_axis.as_ref().expect("sec axis");
+    assert_eq!(
+        (
+            first_flag(&shared_bar_first),
+            first_flag(&shared_area_first),
+            first_flag(&sec_combo),
+            sec.gridlines.is_some(),
+            sec.category_crossing,
+            edges.columns.category_crossing,
+            edges.columns.value_crossing,
+            edges.columns.axis_forms.high_labels,
+            edges.columns.axis_forms.value_labels,
+        ),
+        (
+            false,
+            true,
+            true,
+            true,
+            CategoryCrossing::Max,
+            Some(CategoryCrossing::Max),
+            ValueCrossing::At(Decimal::parse("10").unwrap()),
+            true,
+            ValueLabels::High,
+        )
     );
 }

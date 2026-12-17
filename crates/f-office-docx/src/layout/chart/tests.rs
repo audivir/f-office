@@ -6165,7 +6165,11 @@ fn draws_turned_category_labels_below_manual_inner_plot_areas() {
                 lines,
             );
             let tiny_drawn = layout
-                .category_labels(&turned_tiny, (tiny_plot, tiny_plot.bottom, frame, false), lines)
+                .category_labels(
+                    &turned_tiny,
+                    (tiny_plot, tiny_plot.bottom, frame, false),
+                    lines,
+                )
                 .is_some();
             results = Some((turn_form, outer_form, turn_drawn, low_items, tiny_drawn));
         },
@@ -8681,13 +8685,21 @@ fn wraps_and_truncates_vertical_category_labels_on_manual_and_auto_plots() {
         |layout| {
             let lines = layout.label_lines(&manual).unwrap();
             let manual_items = layout
-                .category_labels(&manual, (manual_plot, manual_plot.bottom, frame, false), lines)
+                .category_labels(
+                    &manual,
+                    (manual_plot, manual_plot.bottom, frame, false),
+                    lines,
+                )
                 .unwrap();
             let auto_form = layout
                 .below_form(&auto, manual_plot.right - manual_plot.left, frame)
                 .unwrap();
             let dense_items = layout
-                .category_labels(&dense, (manual_plot, manual_plot.bottom, frame, false), lines)
+                .category_labels(
+                    &dense,
+                    (manual_plot, manual_plot.bottom, frame, false),
+                    lines,
+                )
                 .unwrap();
             out = Some((lines, manual_items, auto_form, dense_items));
         },
@@ -12814,4 +12826,84 @@ fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
     assert!(painted_colors.contains(&(0x5B, 0x9B, 0xD5)));
     assert!(painted_colors.contains(&(0xED, 0x7D, 0x31)));
     assert!(painted_colors.contains(&(0xA5, 0xA5, 0xA5)));
+}
+
+#[test]
+fn lays_out_bar_area_combo_and_extended_axis_crossings() {
+    use crate::chart::{
+        BarStacking, CategoryCrossing, ChartGroup, ComboSecond, ValueCrossing, ValueLabels,
+    };
+    let frame = Edges {
+        left: points(72),
+        top: points(72),
+        right: points(504),
+        bottom: points(360),
+    };
+    let mut combo = three_reds(ChartGroup::Combo {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+        bar_count: 1,
+        second: ComboSecond::Areas {
+            stacking: BarStacking::Clustered,
+            outlines: vec![None, None],
+            drop_lines: None,
+            areas_first_in_legend: true,
+        },
+    });
+    combo.series[0].name = Some("Cols".into());
+    combo.series[1].name = Some("Area1".into());
+    combo.series[2].name = Some("Area2".into());
+    let legend_names: Vec<_> = super::legend::legend_entries(&combo)
+        .into_iter()
+        .map(|e| e.name.map(std::borrow::Cow::into_owned))
+        .collect();
+    assert_eq!(
+        (
+            legend_names,
+            matches!(
+                super::legend::Keys::of(&combo),
+                super::legend::Keys::Squares
+            ),
+        ),
+        (
+            vec![
+                Some("Area1".into()),
+                Some("Area2".into()),
+                Some("Cols".into())
+            ],
+            true,
+        )
+    );
+
+    let mut crossed = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    });
+    crossed.category_names = Some(vec!["A".into(), "B".into(), "C".into()]);
+    crossed.categories = 3;
+    crossed.category_crossing = Some(CategoryCrossing::Max);
+    crossed.value_crossing = ValueCrossing::At(decimal("10"));
+    let mut hbar = crossed.clone();
+    hbar.group = ChartGroup::Bars {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    };
+    hbar.value_crossing = ValueCrossing::Max;
+    hbar.axis_forms.value_labels = ValueLabels::High;
+
+    let mut rendered = (false, false, false);
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            rendered = (
+                layout.columns(&combo, frame).is_some(),
+                layout.columns(&crossed, frame).is_some(),
+                layout.columns(&hbar, frame).is_some(),
+            );
+        },
+    );
+    assert_eq!(rendered, (true, true, true));
 }

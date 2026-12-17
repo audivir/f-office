@@ -951,14 +951,7 @@ impl Layout<'_> {
         match form {
             CategoryForm::Upright(rows) => {
                 let rows = rows.get(usize::try_from(index).ok()?)?;
-                let baseline = if above {
-                    let last = anchor - lines.category_baseline()?
-                        + lines.value_baseline()?.checked_mul(2)?;
-                    let extra = i64::try_from(rows.len().saturating_sub(1)).ok()?;
-                    last - lines.line.checked_mul(extra)?
-                } else {
-                    anchor + lines.category_baseline()?
-                };
+                let baseline = upright_category_baseline(anchor, rows.len(), lines, above)?;
                 self.upright_category(chart, rows, color, (middle, baseline, lines))
             }
             CategoryForm::Diagonal(widths) => {
@@ -1295,6 +1288,22 @@ pub(super) fn multi_level_bottom_extra(
     let tier_h = multi_level_tier_height(lines);
     let extra_tiers = i64::try_from(levels.levels.len() - 1).ok()?;
     Some(inner_room + tier_h.checked_mul(extra_tiers)? - CHART_MULTI_LEVEL_PAD)
+}
+
+/// Baseline of the first upright category label line relative to `anchor` (above or below).
+fn upright_category_baseline(
+    anchor: Length,
+    row_count: usize,
+    lines: LabelLines,
+    above: bool,
+) -> Option<Length> {
+    if above {
+        let last = anchor - lines.category_baseline()? + lines.value_baseline()?.checked_mul(2)?;
+        let extra = i64::try_from(row_count.saturating_sub(1)).ok()?;
+        Some(last - lines.line.checked_mul(extra)?)
+    } else {
+        Some(anchor + lines.category_baseline()?)
+    }
 }
 
 #[cfg(test)]
