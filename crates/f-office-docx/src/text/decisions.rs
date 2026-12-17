@@ -401,6 +401,48 @@ impl ShaperSettings {
         }
     }
 
+    /// How far a display moves an n-ary operator that does not grow up from the baseline of its
+    /// run, at the size `size`, for the ink of the larger variant of its glyph from `low` to
+    /// `high` font units of `em` units per em, whose middle lies `to_axis` below the math axis:
+    /// the move of its exact place, which its limits and the room of its line follow, and the
+    /// move at which the device draws its glyph. Under `DisplayNaryPlace::Baseline`, none of
+    /// either. Under `DisplayNaryPlace::DeviceBox`, the exact place puts the middle of the
+    /// variant's ink on the axis, `to_axis`, and the device draws the variant in whole dots
+    /// about the axis: it takes the size rounded up to whole dots as its pixels per em, puts the
+    /// ink's top and bottom each on the nearest dot and the axis on the nearest dot with the
+    /// delta of its device table, and draws the variant with its bottom the larger half of its
+    /// drawn height below the axis.
+    #[must_use]
+    pub(super) fn display_nary_move(
+        self,
+        size: Length,
+        (low, high, em): (i64, i64, i64),
+        to_axis: Length,
+    ) -> (Length, Length) {
+        match self.quirks.display_nary_place {
+            // quirk: DisplayNaryPlace::Baseline (src/quirks.rs)
+            crate::quirks::DisplayNaryPlace::Baseline => (Length::ZERO, Length::ZERO),
+            // quirk: DisplayNaryPlace::DeviceBox (src/quirks.rs)
+            crate::quirks::DisplayNaryPlace::DeviceBox => {
+                let pixels = self.dot.count(size, crate::grid::Rounding::Up);
+                let on_dots = |units: i64| {
+                    let length = (self.dot.dots(pixels) * units).div_round(em);
+                    self.dot.count(length, crate::grid::Rounding::HalfUp)
+                };
+                let axis = self.dot.device_axis(
+                    pixels,
+                    (
+                        crate::params::MATH_AXIS_HEIGHT,
+                        crate::params::MATH_AXIS_HEIGHT_DEVICE,
+                    ),
+                );
+                let (bottom, top) = (on_dots(low), on_dots(high));
+                let drawn_bottom = axis - (top - bottom + 1).div_euclid(2);
+                (to_axis, self.dot.dots(drawn_bottom - bottom))
+            }
+        }
+    }
+
     /// The least height that the vertical variant of a growing n-ary operator must reach for an
     /// element whose need about the math axis is `need`, or none where the variant covers the
     /// element's ink instead (`NaryGrowth::Cover`).

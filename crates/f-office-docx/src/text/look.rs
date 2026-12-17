@@ -299,8 +299,11 @@ pub(super) struct DrawnSteps<'a> {
 /// when they give one, and else from the run's own size. A superscript in a fraction's denominator,
 /// at any depth (including one beside a subscript), rises by the cramped shift, and so does a
 /// superscript in the element of a radical. A delimiter of
-/// `m:d` and an n-ary operator inside a line move further by the shift that `axis` gives for its character at its size, which puts the
-/// middle of its glyph's ink on the math axis. The sum rounds to the nearest dot. Raised text
+/// `m:d` and an n-ary operator move further by the shifts that `axis` gives for its character, and
+/// whether a display draws it with the larger variant of its glyph, at its size, the shift of
+/// its exact place and the shift at which the device draws it: inside a line, both the shift
+/// that puts the middle of its glyph's ink on the math axis. The sum rounds to the
+/// nearest dot. Raised text
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
@@ -313,7 +316,7 @@ pub(super) fn math_size_and_rise(
     dot: Dot,
     drawn: DrawnSteps<'_>,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
-    axis: &dyn Fn(char, Length) -> Option<Length>,
+    axis: &dyn Fn((char, bool), Length) -> Option<(Length, Length)>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
     let mut style = script.outermost_style();
@@ -356,13 +359,13 @@ pub(super) fn math_size_and_rise(
     }
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
-    // glyph's ink on the math axis.
-    let axis_shift = script
+    // glyph's ink on the math axis, and a display's operator where the target puts it.
+    let (axis_shift, drawn_axis_shift) = script
         .axis_character()
-        .and_then(|ch| axis(ch, size))
-        .unwrap_or(Length::ZERO);
+        .and_then(|ch| axis((ch, script.is_large()), size))
+        .unwrap_or((Length::ZERO, Length::ZERO));
     rise += axis_shift;
-    drawn_rise += axis_shift;
+    drawn_rise += drawn_axis_shift;
     let position = props.position.unwrap_or(Length::ZERO);
     let drawn = dot.snap(rise);
     let lift = dot.snap(drawn_rise) - drawn;
@@ -527,6 +530,26 @@ pub(super) fn full_size(props: &RunProps) -> Length {
     props.exact_size.unwrap_or_else(|| {
         Length::from_half_points(props.drawn_half_points()).unwrap_or(Length::ZERO)
     })
+}
+
+/// The size of the line of a run's face and the part of its rise that moves its room with it,
+/// for the run `props` of the size `size` that rises by `rise`: a part of a fraction
+/// (`in_fraction`) takes its line at its own size, raised or lowered with its text; a display's
+/// n-ary operator drawn with the larger variant of its glyph takes the room of its ink where it
+/// is drawn, at the size of its run's line; and another run takes its line at its run's size,
+/// raised or lowered by its raised text (`w:position`) only.
+pub(super) fn line_size_and_raised(
+    props: &RunProps,
+    (size, rise): (Length, Length),
+    in_fraction: bool,
+) -> (Length, Length) {
+    if in_fraction {
+        (size, rise)
+    } else if props.math_script.is_some_and(MathScript::is_large) {
+        (full_size(props), rise)
+    } else {
+        (full_size(props), props.position.unwrap_or(Length::ZERO))
+    }
 }
 
 /// The color of a run's text: automatic, or none, is black.

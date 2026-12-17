@@ -1826,7 +1826,7 @@ fn emit_nary_head(
             if n.grows {
                 runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
             }
-            runs.push(control.large_operator(&n.operator));
+            runs.push(control.large_operator(&n.operator, n.grows));
             state.on_text(&n.operator, false);
         }
         NaryLayout::DisplayOverUnder => emit_limits_over_and_under(control, n, state, runs),
@@ -1881,7 +1881,7 @@ fn emit_limits_over_and_under(
     if n.grows {
         runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
     }
-    runs.push(control.large_operator(&n.operator));
+    runs.push(control.large_operator(&n.operator, n.grows));
     runs.push(control.mark(Content::Stack(StackMark::End)));
     runs.push(control.mark(Content::Stack(StackMark::Middle)));
     state.on_closed_mark(false);
@@ -1907,11 +1907,12 @@ fn emit_limits_beside(
     let limit = Limit {
         operator: n.operator.chars().next().unwrap_or('\u{222B}'),
         beside: true,
+        grows: n.grows,
     };
     if n.grows {
         runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
     }
-    runs.push(control.large_operator(&n.operator));
+    runs.push(control.large_operator(&n.operator, n.grows));
     runs.push(control.mark(Content::Stack(StackMark::StartBeside(limit.operator))));
     state.on_closed_mark(false);
     if let Some(sub) = &n.sub {

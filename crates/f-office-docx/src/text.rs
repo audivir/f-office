@@ -830,6 +830,15 @@ mod script_place;
 mod shadow;
 mod substitute;
 mod symbol_table;
+/// The shift, up positive, that puts the middle of the ink from `low` to `high` font units of
+/// `em` units per em, at the size `size`, on the math axis: the axis height
+/// ([`crate::params::MATH_AXIS_HEIGHT`]) at that size less the middle of the ink.
+fn ink_middle_to_axis(size: Length, (low, high): (i32, i32), em: i64) -> Length {
+    let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
+    let middle = (size * (i64::from(low) + i64::from(high))).div_round(2 * em);
+    (size * axis).div_round(axis_em) - middle
+}
+
 #[cfg(test)]
 mod tests;
 mod vertical_assembly;
@@ -869,7 +878,8 @@ pub use face::{
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
-    math_ink_below, math_size_and_rise, outline, scale, size_and_rise, spread, superscript_cap,
+    line_size_and_raised, math_ink_below, math_size_and_rise, outline, scale, size_and_rise,
+    spread, superscript_cap,
 };
 pub use radical::{RadicalElement, RadicalLengths, RadicalUnits};
 pub(crate) use script::mirror;
@@ -3064,11 +3074,7 @@ impl<'a> Shaper<'a> {
                 let (size, rise) = size_and_rise(props, how, scale);
                 (size, rise, false, (Length::ZERO, Length::ZERO))
             };
-        let (line_size, raised) = if in_fraction {
-            (size, rise)
-        } else {
-            (full_size(props), props.position.unwrap_or(Length::ZERO))
-        };
+        let (line_size, raised) = line_size_and_raised(props, (size, rise), in_fraction);
         let size = if small {
             small_caps_size(size, props.small_caps_form.unwrap_or_default())
         } else {
@@ -5512,7 +5518,16 @@ impl<'a> Shaper<'a> {
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
         let units = i64::from(edge) + i64::from(gap);
-        Some((base * units).div_round(em))
+        // The limits of an operator that does not grow keep their places against the exact
+        // place of its variant, which the target may move.
+        let moved = if limit.grows {
+            Length::ZERO
+        } else {
+            let ink = (i64::from(low), i64::from(high), em);
+            let to_axis = ink_middle_to_axis(base, (low, high), em);
+            self.settings.display_nary_move(base, ink, to_axis).0
+        };
+        Some((base * units).div_round(em) + moved)
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its
@@ -5549,16 +5564,35 @@ impl<'a> Shaper<'a> {
         })
     }
 
-    /// The shift of the glyph of `ch` in the font `font`, with `em` units per em, at the size
-    /// `size`, up positive, that puts the middle of its ink on the math axis: the axis height
-    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. Nothing when the font
+    /// The shifts of the glyph of `ch` in the font `font`, with `em` units per em, at the size
+    /// `size`, up positive: that of its exact place, and that at which the device draws it. A
+    /// delimiter of `m:d` and an n-ary operator inside a line stand, and are drawn, with the
+    /// middle of their glyph's ink on the math axis: the axis height
+    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. An n-ary operator that a
+    /// display draws with the larger variant of its glyph (`large`) takes the shifts that the
+    /// target gives that variant (`ShaperSettings::display_nary_move`). Nothing when the font
     /// lacks the character or the glyph has no ink.
-    fn axis_shift(&self, font: FontId, em: i64, ch: char, size: Length) -> Option<Length> {
+    fn axis_shift(
+        &self,
+        font: FontId,
+        em: i64,
+        (ch, large): (char, bool),
+        size: Length,
+    ) -> Option<(Length, Length)> {
         let glyph = self.fonts.glyph(font, ch)?;
-        let (low, high) = self.font_ink(font, glyph)?;
-        let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
-        let middle = (size * (i64::from(low) + i64::from(high))).div_round(2 * em);
-        Some((size * axis).div_round(axis_em) - middle)
+        let glyph = if large {
+            self.fonts.display_variant(font, glyph).unwrap_or(glyph)
+        } else {
+            glyph
+        };
+        let ink = self.font_ink(font, glyph)?;
+        let to_axis = ink_middle_to_axis(size, ink, em);
+        if large {
+            let (low, high) = ink;
+            let ink = (i64::from(low), i64::from(high), em);
+            return Some(self.settings.display_nary_move(size, ink, to_axis));
+        }
+        Some((to_axis, to_axis))
     }
 
     /// Builds the equation metadata for a resolved run face.

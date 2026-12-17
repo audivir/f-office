@@ -773,14 +773,16 @@ pub enum MathStep {
 }
 
 /// A limit of an n-ary operator that a display draws with the larger variant of its glyph:
-/// the operator's character, and whether the limit stands beside the operator (`m:limLoc`
-/// `subSup`) rather than over or under it.
+/// the operator's character, whether the limit stands beside the operator (`m:limLoc`
+/// `subSup`) rather than over or under it, and whether the operator grows (`m:grow`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limit {
     /// The operator's character.
     pub operator: char,
     /// Whether the limit stands beside the operator.
     pub beside: bool,
+    /// Whether the operator grows to the height of its element.
+    pub grows: bool,
 }
 
 /// The style of a part of an equation, which sets its size and the space around its
@@ -956,7 +958,8 @@ impl MathScript {
     }
 
     /// The same part, for a run that draws `ch` with the middle of its glyph's ink on the math
-    /// axis, as a delimiter of `m:d` and an n-ary operator inside a line do.
+    /// axis, as a delimiter of `m:d` and an n-ary operator inside a line do, and an n-ary
+    /// operator of a display that does not grow where the target puts its variant there.
     #[must_use]
     pub fn on_axis(self, ch: char) -> Self {
         Self {
