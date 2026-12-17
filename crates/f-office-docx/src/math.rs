@@ -11,7 +11,8 @@ use f_office_units::Length;
 use crate::body::{
     BarSide, BaseBox, BorderBoxFlags, CellJustification, ColumnSpacing, Content, DEFAULT_ACCENT,
     DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixSettings,
-    PhantomZeros, RowSpacing, Run, RunWrapper, ScriptMark, read_break, read_symbol_char,
+    PhantomZeros, PreBaseBoxes, RowSpacing, Run, RunWrapper, ScriptMark, read_break,
+    read_symbol_char,
 };
 use crate::ns::{M, W};
 use crate::on_off;
@@ -1639,18 +1640,24 @@ fn base_box(doc: &Document, node: NodeId) -> Option<BaseBox> {
     }
 }
 
-/// The kind of box that the base (`m:e`) of the pre-script structure `node` is, or may be
-/// ([`BaseBox`]): when it holds a structure that is a box, ends in delimiters, or starts with a
-/// run of normal text, beside which the pre-scripts stand; none for a base that is no box.
-fn pre_base_box(doc: &Document, node: NodeId) -> Option<BaseBox> {
-    let elements = base_elements(doc, node)?;
-    if holds_box(doc, &elements) {
-        return Some(BaseBox::Structure);
-    }
-    match (elements.first(), elements.last()) {
-        (_, Some(&("d", _))) => Some(BaseBox::Delimited),
-        (Some(&("r", run)), _) if is_normal_run(doc, run) => Some(BaseBox::NormalText),
-        _ => None,
+/// The kinds of box that the base (`m:e`) of the pre-script structure `node` may be
+/// ([`PreBaseBoxes`]): one by a structure that is a box in it or by delimiters that end it, and
+/// one by a first run of normal text, beside which the pre-scripts stand.
+fn pre_base_box(doc: &Document, node: NodeId) -> PreBaseBoxes {
+    let Some(elements) = base_elements(doc, node) else {
+        return PreBaseBoxes::default();
+    };
+    let by_content = if holds_box(doc, &elements) {
+        Some(BaseBox::Structure)
+    } else if matches!(elements.last(), Some(&("d", _))) {
+        Some(BaseBox::Delimited)
+    } else {
+        None
+    };
+    let normal_first = matches!(elements.first(), Some(&("r", run)) if is_normal_run(doc, run));
+    PreBaseBoxes {
+        by_content,
+        normal_first,
     }
 }
 

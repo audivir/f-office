@@ -10,7 +10,7 @@ use f_office_units::Length;
 
 use super::gap_minimums;
 use super::structures::{close_italic_box, ending_glyph};
-use crate::body::{BarSide, BaseBox, ScriptMark, ScriptSide};
+use crate::body::{BarSide, BaseBox, PreBaseBoxes, ScriptMark, ScriptSide};
 use crate::grid::Device;
 use crate::lines::Piece;
 use crate::params;
@@ -34,7 +34,7 @@ pub(in crate::layout) struct OpenScripts {
     superscript: Option<Range<usize>>,
     box_start: Option<(usize, BaseBox)>,
     base_box: Option<Range<usize>>,
-    pre_base: Option<(usize, BaseBox)>,
+    pre_base: Option<(usize, PreBaseBoxes)>,
     limits: Option<Drops>,
 }
 
@@ -124,7 +124,7 @@ pub(in crate::layout) fn mark(
             close_italic_box(shaper, pieces);
             start_pre(shaper, (open, pieces), props);
         }
-        ScriptMark::PreBase(kind) => mark_pre_base((open, pieces.len()), kind),
+        ScriptMark::PreBase(boxes) => mark_pre_base((open, pieces.len()), boxes),
         ScriptMark::PreEnd => end_pre((shaper, device), (open, pieces), props),
     }
 }
@@ -147,18 +147,19 @@ fn start_pre(
     open.push(scripts);
 }
 
-/// Records the start of an `m:sPre` base that may be a box, with its kind, so [`end_pre`] can
+/// Records the start of an `m:sPre` base that may be a box, with its kinds, so [`end_pre`] can
 /// clear the pre-scripts from it.
-fn mark_pre_base((open, start): (&mut [OpenScripts], usize), kind: Option<BaseBox>) {
-    if let (Some(kind), Some(scripts)) = (kind, open.last_mut()) {
-        scripts.pre_base = Some((start, kind));
+fn mark_pre_base((open, start): (&mut [OpenScripts], usize), boxes: PreBaseBoxes) {
+    if let (Some(_), Some(scripts)) = (boxes.kinds().next(), open.last_mut()) {
+        scripts.pre_base = Some((start, boxes));
     }
 }
 
-/// Shifts pre-scripts away from an `m:sPre` base that is a box once the base has been measured
-/// ([`is_box`]): a base of normal text by its first glyph, beside which the pre-scripts stand,
-/// where the target takes such a base as a box (`ShaperSettings::pre_base_box`), and a base that
-/// ends in delimiters by its closing delimiter.
+/// Shifts pre-scripts away from an `m:sPre` base that is a box once the base has been measured,
+/// when one of its kinds makes it a box ([`is_box`]): a base that starts with normal text by its
+/// first glyph, beside which the pre-scripts stand, where the target takes such a base as a box
+/// (`ShaperSettings::pre_base_box`), and a base that ends in delimiters by its closing
+/// delimiter.
 fn end_pre(
     (shaper, device): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenScripts>, &mut [Piece]),
@@ -167,24 +168,27 @@ fn end_pre(
     let Some(scripts) = open.pop() else {
         return;
     };
-    let Some((base_start, kind)) = scripts.pre_base else {
-        return;
-    };
-    let Some(kind) = shaper.settings().pre_base_box(kind) else {
+    let Some((base_start, boxes)) = scripts.pre_base else {
         return;
     };
     let base = pieces.get(base_start..).unwrap_or(&[]);
-    let beside = match kind {
-        BaseBox::NormalText => base
-            .iter()
-            .position(|piece| matches!(piece, Piece::Glyph(_))),
-        BaseBox::Structure | BaseBox::Delimited => ending_glyph(base),
-    };
-    let glyph = match beside.and_then(|at| base.get(at)) {
-        Some(Piece::Glyph(glyph)) => Some(glyph),
-        _ => None,
-    };
-    if !is_box(shaper, kind, glyph) {
+    let boxed = boxes
+        .kinds()
+        .filter_map(|kind| shaper.settings().pre_base_box(kind))
+        .any(|kind| {
+            let beside = match kind {
+                BaseBox::NormalText => base
+                    .iter()
+                    .position(|piece| matches!(piece, Piece::Glyph(_))),
+                BaseBox::Structure | BaseBox::Delimited => ending_glyph(base),
+            };
+            let glyph = match beside.and_then(|at| base.get(at)) {
+                Some(Piece::Glyph(glyph)) => Some(glyph),
+                _ => None,
+            };
+            is_box(shaper, kind, glyph)
+        });
+    if !boxed {
         return;
     }
     let drops = shaper

@@ -5513,19 +5513,29 @@ fn normal_run(text: &str) -> String {
     format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>")
 }
 
+/// Brackets (`m:d`) around the math run `text`, at their base glyph.
+fn bracketed(text: &str) -> String {
+    format!(
+        r#"<m:d><m:dPr><m:begChr m:val="["/><m:endChr m:val="]"/></m:dPr><m:e>{}</m:e></m:d>"#,
+        math_run(text)
+    )
+}
+
 #[test]
 fn boxes_a_pre_script_base_that_starts_with_normal_text_under_its_variant() {
     use crate::quirks::PreScriptBox::FirstRunNormalText;
     // At 10 pt, a base whose first run, beside the pre-scripts, is normal text in a font without
     // a `MATH` table is a box, whatever its last run is: the pre-superscript rises clear of the
     // top of C, whose ink reaches 7 pt up, and the pre-subscript drops clear of the bottom of g,
-    // whose ink of normal text reaches 2 pt down. A base whose first run is a math run, or
-    // normal text in the math font, is no box by its normal text.
+    // whose ink of normal text reaches 2 pt down, also when brackets at their base glyph, which
+    // make no box of their own, end the base. A base whose first run is a math run, or normal
+    // text in the math font, is no box by its normal text.
     let (math_rise, math_drop) = pre_script_places(&math_run("C"), FirstRunNormalText);
     for base in [
         normal_run("C"),
         normal_run("gC"),
         normal_run("C") + &math_run("x"),
+        normal_run("C") + &bracketed("x"),
     ] {
         let (rise, _) = pre_script_places(&base, FirstRunNormalText);
         assert!(math_rise < rise, "{base}: {math_rise} {rise}");
@@ -5537,6 +5547,7 @@ fn boxes_a_pre_script_base_that_starts_with_normal_text_under_its_variant() {
     for base in [
         math_run("x") + &normal_run("C"),
         math_run("x") + &normal_run("C") + &math_run("x"),
+        math_run("C") + &bracketed("x"),
         r#"<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr><m:t>C</m:t></m:r>"#.to_owned(),
     ] {
         let places = pre_script_places(&base, FirstRunNormalText);
@@ -5555,6 +5566,7 @@ fn boxes_no_pre_script_base_of_normal_text_under_structure_or_delimiters() {
         normal_run("g"),
         normal_run("gC"),
         normal_run("C") + &math_run("x"),
+        normal_run("C") + &bracketed("x"),
     ] {
         assert_eq!(
             pre_script_places(&base, StructureOrDelimiters),

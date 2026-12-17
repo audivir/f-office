@@ -5,7 +5,7 @@ use super::{
 use crate::body::{
     BarMark, BarSide, BaseBox, CellJustification, ColumnSpacing, Content, GapMinimum, GridKind,
     GrownMark, MathBoxMark, MatrixBase, MatrixMark, MatrixSettings, NaryMark, PhantomMark,
-    PhantomZeros, RadicalMark, RowSpacing, Run, ScriptMark, ScriptSide, StackMark,
+    PhantomZeros, PreBaseBoxes, RadicalMark, RowSpacing, Run, ScriptMark, ScriptSide, StackMark,
 };
 use crate::enumerations::assert_names;
 use crate::ns::{M, W};
@@ -3346,7 +3346,7 @@ fn stacks_pre_scripts_right_aligned_with_empty_placeholders() {
             &Content::Text("23".into()),
             &Content::Scripts(ScriptMark::End),
             &Content::Stack(StackMark::End),
-            &Content::Scripts(ScriptMark::PreBase(None)),
+            &Content::Scripts(ScriptMark::PreBase(PreBaseBoxes::default())),
             &Content::Text("\u{1D44B}".into()),
             &Content::Scripts(ScriptMark::PreEnd),
         ]

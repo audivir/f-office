@@ -6,8 +6,8 @@
 //! spacing without touching raw XML.
 
 use crate::body::{
-    BarSide, BaseBox, BorderBoxFlags, CellJustification, Content, GroupChrPlacement, LimitSide,
-    MatrixSettings, PhantomZeros, Run, RunRecord, ScriptMark,
+    BarSide, BorderBoxFlags, CellJustification, Content, GroupChrPlacement, LimitSide,
+    MatrixSettings, PhantomZeros, PreBaseBoxes, Run, RunRecord, ScriptMark,
 };
 use crate::props::{FontRef, MathScript, RunProps};
 
@@ -381,7 +381,7 @@ pub(super) struct ScriptAtom {
 }
 
 pub(super) struct PreScriptAtom {
-    pub(super) base_box: Option<BaseBox>,
+    pub(super) base_box: PreBaseBoxes,
     pub(super) sub: Option<MathPart>,
     pub(super) sub_script: MathScript,
     pub(super) sup: Option<MathPart>,

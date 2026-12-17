@@ -719,10 +719,9 @@ pub enum ScriptMark {
     /// leaves `SpaceAfterScript` before the pre-scripts.
     PreStart,
     /// The start of the base (`m:e`) of a pre-sub-superscript (`m:sPre`), right after its
-    /// pre-script stack, with the kind of box that the base may be, whose extent pushes the
-    /// pre-scripts apart, as the base of scripts after it ([`ScriptMark::BoxStart`]); none for a
-    /// base that is no box.
-    PreBase(Option<BaseBox>),
+    /// pre-script stack, with the kinds of box that the base may be, whose extent pushes the
+    /// pre-scripts apart, as the base of scripts after it ([`ScriptMark::BoxStart`]).
+    PreBase(PreBaseBoxes),
     /// The end of a pre-sub-superscript (`m:sPre`), after its base (`m:e`).
     PreEnd,
     /// The end of the scripts.
@@ -737,9 +736,36 @@ pub enum BaseBox {
     Structure,
     /// A base that ends in delimiters, a box only when its closing delimiter draws a grown glyph.
     Delimited,
-    /// A base that ends in a run of normal text (`m:nor`), a box only when the font of that text
-    /// has no `MATH` table.
+    /// A base that ends in a run of normal text (`m:nor`), or the base of a pre-script that starts
+    /// with one, a box only when the font of that text has no `MATH` table.
     NormalText,
+}
+
+/// The kinds of box that the base (`m:e`) of a pre-sub-superscript (`m:sPre`) may be
+/// ([`ScriptMark::PreBase`]): one by a structure in it or by delimiters that end it, and one by a
+/// first run of normal text (`m:nor`), beside which the pre-scripts stand. The base is a box when
+/// one of its kinds makes it one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PreBaseBoxes {
+    /// [`BaseBox::Structure`] for a base that holds a structure that is a box,
+    /// [`BaseBox::Delimited`] for one that ends in delimiters, and none for another base.
+    pub(crate) by_content: Option<BaseBox>,
+    /// Whether the base's first run is normal text, which may make it a box of the kind
+    /// [`BaseBox::NormalText`].
+    pub(crate) normal_first: bool,
+}
+
+impl PreBaseBoxes {
+    /// The kinds of box that the base may be: the one by its content first, then the one by its
+    /// first run of normal text.
+    pub(crate) fn kinds(self) -> impl Iterator<Item = BaseBox> {
+        [
+            self.by_content,
+            self.normal_first.then_some(BaseBox::NormalText),
+        ]
+        .into_iter()
+        .flatten()
+    }
 }
 
 /// Which of the scripts after a base a script is.
