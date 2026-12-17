@@ -2499,8 +2499,7 @@ impl Layout<'_> {
                 .checked_mul(CHART_VALUE_LABEL_GAP)?
                 .div_toward_zero(THOUSANDTHS);
         let right = frame.right - CHART_PLOT_RIGHT;
-        let title_height =
-            self.title_block_height(title, frame, |layout, sz| layout.chart_line_at(chart, sz))?;
+        let title_height = self.title_block_height(title, frame)?;
         let below_title = CHART_TITLE_TOP + title_height;
         let below_label = CHART_TITLE_LABEL_TOP
             + self
@@ -2992,8 +2991,7 @@ impl Layout<'_> {
             return Some(sides.untitled_edge());
         };
         let half_line = sides.left_half_line();
-        let title_height =
-            self.title_block_height(title, frame, |layout, sz| layout.chart_line_at(chart, sz))?;
+        let title_height = self.title_block_height(title, frame)?;
         Some(title_height + CHART_TITLE_TOP.max(CHART_LINES_TITLE_LABEL_TOP + half_line))
     }
 
@@ -4294,13 +4292,6 @@ impl Layout<'_> {
     /// The single line height of the chart's font at `size` half-points.
     fn chart_line(&mut self, chart: &Columns, size: i64) -> Option<Length> {
         self.line_of(&chart_props(chart, size))
-    }
-
-    /// The single line height of the chart's font at the exact length `size`.
-    pub(super) fn chart_line_at(&mut self, chart: &Columns, size: Length) -> Option<Length> {
-        let mut props = styled_props(&chart.font, 0, crate::chart::AxisTextStyle::default());
-        props.exact_size = Some(size);
-        self.line_of(&props)
     }
 
     /// The line height of the face that `props` choose.

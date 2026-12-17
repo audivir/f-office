@@ -280,7 +280,6 @@ impl Layout<'_> {
         }
         let (shaped_lines, metrics, color) = self.axis_title_lines(title)?;
         let descent = metrics.single_line - metrics.single_top;
-        let axis_size = Length::from_half_points(title.size).unwrap_or(Length::ZERO);
         let out = shaped_lines
             .into_iter()
             .map(|shaped| match shaped {
@@ -291,7 +290,6 @@ impl Layout<'_> {
                         width,
                         height: metrics.single_line,
                         descent,
-                        max_size: axis_size,
                     }
                 }
                 None => StyledTitleLine {
@@ -299,7 +297,6 @@ impl Layout<'_> {
                     width: Length::ZERO,
                     height: metrics.single_line,
                     descent,
-                    max_size: axis_size,
                 },
             })
             .collect();
@@ -596,13 +593,12 @@ impl Layout<'_> {
         Some((shaped, lines, self.label_color(title.text.fill.as_ref())))
     }
 
-    /// Total height of the chart's title `title` in `frame`, using `line_for_size` to compute the
-    /// plot-area single-line height at each line's maximum font size.
+    /// Total height of the chart's title `title` in `frame`, measured in each line's own face and
+    /// style (`bold`/`italic`), including any script-fallback growth.
     pub(super) fn title_block_height(
         &mut self,
         title: &Title,
         frame: Edges<Length>,
-        mut line_for_size: impl FnMut(&mut Self, Length) -> Option<Length>,
     ) -> Option<Length> {
         if let Some(styled) = title
             .text
@@ -615,15 +611,20 @@ impl Layout<'_> {
                     line.runs.iter().map(|run| &run.text),
                     (line.height - line.descent, line.height),
                 );
-                acc.checked_add(line_for_size(self, line.max_size)? + height - line.height)
+                acc.checked_add(height)
             });
         }
+        let line = match title.text.as_ref() {
+            Some(text) => self.line_of(&title_props(title.size, title.exact_size, text))?,
+            None => self.line_of(&RunProps {
+                font_ascii: Some(title.font.clone()),
+                font_hansi: Some(title.font.clone()),
+                exact_size: Some(title.size_length()),
+                ..RunProps::default()
+            })?,
+        };
         let growth = self.title_growth(title, frame).unwrap_or(Length::ZERO);
-        Some(
-            line_for_size(self, title.size_length())?
-                .checked_mul(self.title_line_count(title, frame)?)?
-                + growth,
-        )
+        Some(line.checked_mul(self.title_line_count(title, frame)?)? + growth)
     }
 
     /// How much taller the lines of the title's text are than lines of its face: for each line
@@ -692,13 +693,12 @@ impl Layout<'_> {
         let (full, run_of_byte) = flatten_runs(&para.runs);
         let trimmed = full.trim_end_matches(' ');
         if trimmed.is_empty() {
-            let (height, descent, max_size) = self.paragraph_empty_metrics(para, default_font)?;
+            let (height, descent) = self.paragraph_empty_metrics(para, default_font)?;
             out.push(StyledTitleLine {
                 runs: Vec::new(),
                 width: Length::ZERO,
                 height,
                 descent,
-                max_size,
             });
             return Some(());
         }
@@ -737,14 +737,12 @@ impl Layout<'_> {
         for para in paragraphs {
             let (full, run_of_byte) = flatten_runs(&para.runs);
             if full.is_empty() {
-                let (height, descent, max_size) =
-                    self.paragraph_empty_metrics(para, &title.text.font)?;
+                let (height, descent) = self.paragraph_empty_metrics(para, &title.text.font)?;
                 out.push(StyledTitleLine {
                     runs: Vec::new(),
                     width: Length::ZERO,
                     height,
                     descent,
-                    max_size,
                 });
             } else {
                 out.push(self.shape_styled_range(
@@ -809,34 +807,33 @@ impl Layout<'_> {
             });
             pos = seg_end;
         }
-        let (height, descent, max_size) =
+        let (height, descent) =
             self.range_line_metrics(para, run_of_byte, (start, metric_end), default_font)?;
         Some(StyledTitleLine {
             runs,
             width,
             height,
             descent,
-            max_size,
         })
     }
 
-    /// Returns `(line_height, descent, max_size)` of the tallest run overlapping
-    /// `run_of_byte[start..end]`, falling back to `para.default_size` when empty.
+    /// Returns `(line_height, descent)` of the run with the largest single-line height overlapping
+    /// `run_of_byte[start..end]`, falling back to `para`'s default metrics when empty.
     fn range_line_metrics(
         &mut self,
         para: &TitleParagraph,
         run_of_byte: &[usize],
         (start, end): (usize, usize),
         default_font: &crate::props::FontRef,
-    ) -> Option<(Length, Length, Length)> {
-        let mut best: Option<(Length, usize)> = None;
+    ) -> Option<(Length, Length)> {
+        let mut best: Option<(Length, Length)> = None;
         let mut pos = start;
         while pos < end {
             let run_idx = *run_of_byte.get(pos)?;
             let run = para.runs.get(run_idx)?;
-            let size = crate::chart::title_size_length(run.size, run.exact_size);
-            if best.is_none_or(|(b_size, _)| size > b_size) {
-                best = Some((size, run_idx));
+            let (line_height, descent) = self.face_line_metrics(&styled_run_props(run))?;
+            if best.is_none_or(|(b_height, _)| line_height > b_height) {
+                best = Some((line_height, descent));
             }
             pos += 1;
             while pos < end && run_of_byte.get(pos) == Some(&run_idx) {
@@ -844,35 +841,28 @@ impl Layout<'_> {
             }
         }
         match best {
-            Some((size, idx)) => {
-                let props = styled_run_props(para.runs.get(idx)?);
-                let (line_height, descent) = self.face_line_metrics(&props)?;
-                Some((line_height, descent, size))
-            }
+            Some(metrics) => Some(metrics),
             None => self.paragraph_empty_metrics(para, default_font),
         }
     }
 
-    /// Returns `(line_height, descent, max_size)` for a blank or space-only styled paragraph.
+    /// Returns `(line_height, descent)` for a blank or space-only styled paragraph.
     fn paragraph_empty_metrics(
         &mut self,
         para: &TitleParagraph,
         default_font: &crate::props::FontRef,
-    ) -> Option<(Length, Length, Length)> {
-        if let Some(tallest) = para
-            .runs
-            .iter()
-            .max_by_key(|r| crate::chart::title_size_length(r.size, r.exact_size))
-        {
-            let (line_height, descent) = self.face_line_metrics(&styled_run_props(tallest))?;
-            let size = crate::chart::title_size_length(tallest.size, tallest.exact_size);
-            return Some((line_height, descent, size));
+    ) -> Option<(Length, Length)> {
+        let mut best: Option<(Length, Length)> = None;
+        for run in &para.runs {
+            let (line_height, descent) = self.face_line_metrics(&styled_run_props(run))?;
+            if best.is_none_or(|(b_height, _)| line_height > b_height) {
+                best = Some((line_height, descent));
+            }
         }
-        let (line_height, descent) =
-            self.face_line_metrics(&empty_paragraph_props(para, default_font))?;
-        let default_len =
-            crate::chart::title_size_length(para.default_size, para.default_exact_size);
-        Some((line_height, descent, default_len))
+        match best {
+            Some(metrics) => Some(metrics),
+            None => self.face_line_metrics(&empty_paragraph_props(para, default_font)),
+        }
     }
 
     /// Returns `(line_height, win_descent)` of the shaped face for `props`.
@@ -1001,7 +991,6 @@ struct StyledTitleLine {
     width: Length,
     height: Length,
     descent: Length,
-    max_size: Length,
 }
 
 /// Concatenates the texts of `runs` and returns a parallel per-byte run index vector.

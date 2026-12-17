@@ -2020,11 +2020,7 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             // it, and the face of the Arabic letters 14 pt and 4.2 pt: the Arabic title stands
             // 2.8 pt lower, and its line is 4.2 pt taller.
             assert_eq!(baseline(&arabic) - baseline(&latin), thousandths(2_800));
-            let mut height = |title: &Title| {
-                layout
-                    .title_block_height(title, frame, |_, size| Some(size))
-                    .unwrap()
-            };
+            let mut height = |title: &Title| layout.title_block_height(title, frame).unwrap();
             assert_eq!(height(&arabic) - height(&latin), thousandths(4_200));
         },
     );
@@ -2444,9 +2440,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         |layout| {
             let h18 = layout.chart_line(&chart, 36).unwrap();
             let h10 = layout.chart_line(&chart, 20).unwrap();
-            let block = layout
-                .title_block_height(&styled_title, frame, |l, sz| l.chart_line_at(&chart, sz))
-                .unwrap();
+            let block = layout.title_block_height(&styled_title, frame).unwrap();
             assert_eq!(block, h18 + h10);
             assert_eq!(layout.chart_title(&styled_title, frame).unwrap().len(), 4);
             let (left_room, bottom_room) = layout.axis_title_rooms(&chart).unwrap();
@@ -7892,15 +7886,9 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
             let Item::Glyphs(run) = &items[0] else {
                 panic!("expected glyph run for exact-sized title");
             };
-            let h14 = layout
-                .title_block_height(&t14, frame, |l, sz| l.chart_line_at(&chart, sz))
-                .unwrap();
-            let h14_4 = layout
-                .title_block_height(&t14_4, frame, |l, sz| l.chart_line_at(&chart, sz))
-                .unwrap();
-            let h14_5 = layout
-                .title_block_height(&t14_5, frame, |l, sz| l.chart_line_at(&chart, sz))
-                .unwrap();
+            let h14 = layout.title_block_height(&t14, frame).unwrap();
+            let h14_4 = layout.title_block_height(&t14_4, frame).unwrap();
+            let h14_5 = layout.title_block_height(&t14_5, frame).unwrap();
             out = Some((run.size, h14, h14_4, h14_5));
         },
     );

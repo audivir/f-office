@@ -46,7 +46,6 @@ use crate::params::{
     CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE, CHART_PIE_OUTER_END_WIDTH,
     CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
 };
-use crate::props::RunProps;
 
 /// The fills and the outlines of a pie's slices, in the order of its points.
 type SliceLooks<'a> = (&'a [SliceFill], &'a [Option<SliceOutline>]);
@@ -1870,20 +1869,10 @@ impl Layout<'_> {
         Some(plot)
     }
 
-    /// The room of the title `title` above a pie's plot area: its lines in its own face at its
-    /// size and [`CHART_TITLE_TOP`].
+    /// The room of the title `title` above a pie's plot area: its lines in its own face and style
+    /// plus [`CHART_TITLE_TOP`].
     fn pie_title_room(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
-        let font = title.font.clone();
-        let height = self.title_block_height(title, frame, |layout, sz| {
-            let props = RunProps {
-                font_ascii: Some(font.clone()),
-                font_hansi: Some(font.clone()),
-                exact_size: Some(sz),
-                ..RunProps::default()
-            };
-            layout.line_of(&props)
-        })?;
-        Some(height + CHART_TITLE_TOP)
+        Some(self.title_block_height(title, frame)? + CHART_TITLE_TOP)
     }
 }
 
