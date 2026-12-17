@@ -2182,6 +2182,28 @@ pub enum PageBorderCorners {
 }
 quirk!(PageBorderCorners: Crossed, Nested);
 
+/// Where a page border measured from the text lies when the document's settings say that page
+/// borders do not surround the header (`w:bordersDoNotSurroundHeader`) or the footer
+/// (`w:bordersDoNotSurroundFooter`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageBorderSurround {
+    /// At the margins, whatever the settings say. This is F-Office's layout before the rule of
+    /// the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Margins,
+    /// A top side that does not surround the header counts its space from the top of the page's
+    /// body, which a header that reaches past the top margin pushes down, and a bottom side
+    /// that does not surround the footer from the end of the body, which a footer that reaches
+    /// past the bottom margin pushes up; the other sides keep the margins.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    BodyArea,
+}
+quirk!(PageBorderSurround: Margins, BodyArea);
+
 /// How Word paints the gaps between the lines of a page border's side of more than one line.
 /// A paragraph border's gaps stay empty on every target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10286,6 +10308,8 @@ pub struct Quirks {
     pub(crate) number_forms: NumberForms,
     /// See [`PageBorderCorners`].
     pub(crate) page_border_corners: PageBorderCorners,
+    /// See [`PageBorderSurround`].
+    pub(crate) page_border_surround: PageBorderSurround,
     /// See [`PageBorderGaps`].
     pub(crate) page_border_gaps: PageBorderGaps,
     /// See [`PageBorderDashes`].
@@ -10710,6 +10734,7 @@ pub const NAMES: &[&str] = &[
     EastAsianUnderline::NAME,
     NumberForms::NAME,
     PageBorderCorners::NAME,
+    PageBorderSurround::NAME,
     PageBorderGaps::NAME,
     PageBorderDashes::NAME,
     ParagraphBorderDashes::NAME,
@@ -11156,6 +11181,7 @@ impl Quirks {
             east_asian_underline: one(variant)?,
             number_forms: one(variant)?,
             page_border_corners: one(variant)?,
+            page_border_surround: one(variant)?,
             page_border_gaps: one(variant)?,
             page_border_dashes: one(variant)?,
             paragraph_border_dashes: one(variant)?,
@@ -11570,6 +11596,7 @@ impl Quirks {
             chosen(self.east_asian_underline),
             chosen(self.number_forms),
             chosen(self.page_border_corners),
+            chosen(self.page_border_surround),
             chosen(self.page_border_gaps),
             chosen(self.page_border_dashes),
             chosen(self.paragraph_border_dashes),

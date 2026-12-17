@@ -1717,6 +1717,9 @@ pub struct Settings {
     pub gutter_at_top: bool,
     /// Which side margins the pages take (`w:mirrorMargins`).
     pub side_margins: SideMargins,
+    /// Whether the header and the footer lie outside a page border measured from the text
+    /// (`w:bordersDoNotSurroundHeader`, `w:bordersDoNotSurroundFooter`).
+    pub(crate) outside_page_border: OutsidePageBorder,
     /// Which separator stands above the footnotes of a page.
     pub footnote_separators: NoteSeparators,
     /// Special footnote IDs listed under `<w:settings><w:footnotePr><w:footnote w:id="..."/>`.
@@ -2010,6 +2013,26 @@ impl SideMargins {
     }
 }
 
+/// Whether the header and the footer of a page lie outside its page border when the border is
+/// measured from the text. By default the border surrounds both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OutsidePageBorder {
+    /// The header lies outside the border (`w:bordersDoNotSurroundHeader`).
+    pub(crate) header: bool,
+    /// The footer lies outside the border (`w:bordersDoNotSurroundFooter`).
+    pub(crate) footer: bool,
+}
+
+impl OutsidePageBorder {
+    /// Reads `w:bordersDoNotSurroundHeader` and `w:bordersDoNotSurroundFooter`.
+    fn read(doc: &Document, root: NodeId) -> Self {
+        Self {
+            header: on_off::child_off_only_for_0_or_false(doc, root, "bordersDoNotSurroundHeader"),
+            footer: on_off::child_off_only_for_0_or_false(doc, root, "bordersDoNotSurroundFooter"),
+        }
+    }
+}
+
 /// How wide a space (U+0020) next to East Asian text is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpaceBalance {
@@ -2170,6 +2193,7 @@ impl Default for Settings {
             indent_is_numbering_tab_stop: true,
             gutter_at_top: false,
             side_margins: SideMargins::Section,
+            outside_page_border: OutsidePageBorder::default(),
             footnote_separators: NoteSeparators::Own,
             listed_footnotes: ListedSpecialNotes::default(),
             listed_endnotes: ListedSpecialNotes::default(),
@@ -2322,6 +2346,7 @@ impl Settings {
             indent_is_numbering_tab_stop: !compat_on("doNotUseIndentAsNumberingTabStop"),
             gutter_at_top: on_off::child_off_only_for_0_or_false(doc, root, "gutterAtTop"),
             side_margins: SideMargins::read(doc, root),
+            outside_page_border: OutsidePageBorder::read(doc, root),
             footnote_separators: NoteSeparators::read(doc, root),
             listed_footnotes: ListedSpecialNotes::read(reader, root, "footnotePr", "footnote"),
             listed_endnotes: ListedSpecialNotes::read(reader, root, "endnotePr", "endnote"),
@@ -3553,6 +3578,17 @@ mod tests {
         ));
         assert!(
             Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).even_and_odd_headers
+        );
+        assert_eq!(settings.outside_page_border, OutsidePageBorder::default());
+        let doc = parse(&format!(
+            r#"<w:settings xmlns:w="{W}"><w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter w:val="0"/></w:settings>"#
+        ));
+        assert_eq!(
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).outside_page_border,
+            OutsidePageBorder {
+                header: true,
+                footer: false
+            }
         );
         assert_eq!(settings.notes.endnotes.format, Format::LowerRoman);
         let doc = parse(&format!(

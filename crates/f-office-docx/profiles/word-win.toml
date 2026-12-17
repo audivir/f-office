@@ -639,6 +639,12 @@ value = "Down"
 [quirks.PageBorderCorners]
 value = "Nested"
 
+# A page border measured from the text that does not surround the header or the footer, as the
+# document's settings say, counts its top side from the top of the page's body and its bottom
+# side from the end of the body.
+[quirks.PageBorderSurround]
+value = "BodyArea"
+
 # Each gap between the lines of a page border's side is painted white, whatever the colors of
 # the lines and the page, and each side is drawn from its outer edge in.
 [quirks.PageBorderGaps]

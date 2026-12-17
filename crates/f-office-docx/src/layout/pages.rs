@@ -312,10 +312,22 @@ impl<'a> Layout<'a> {
                     decisions::page_border_dash(quirks, dash)
                 }),
             };
+            let (top, bottom) = decisions::page_border_text_edges(
+                quirks,
+                self.settings.outside_page_border,
+                (section.top, section.height - section.bottom),
+                (body.top, body.end),
+            );
+            let text = Edges {
+                left: section.left,
+                top,
+                right: section.width - section.right,
+                bottom,
+            };
             let ((missing_art, missing_pieces), limited) = page_borders(
                 &borders,
                 (&section, &self.device, drawing),
-                pictures,
+                (text, pictures),
                 &mut items,
             );
             if limited {
@@ -1261,10 +1273,12 @@ const fn note_separator(separator: Separator) -> Story {
 
 /// The outer edges of a section's page borders on the device, with each side `width` wide:
 /// each side's space from the page's edge, or, measured from the text, its space and width
-/// outside the margins, put on the device's dots as [`Device::page_border_edges`] says.
+/// outside the text's edges `text`, put on the device's dots as [`Device::page_border_edges`]
+/// says.
 fn outer_edges(
     borders: &PageBorders,
     (section, device): (&Section, &Device),
+    text: Edges<Length>,
     width: Edges<Length>,
 ) -> Edges<Length> {
     let space = borders.sides.map(|side| match side {
@@ -1282,12 +1296,7 @@ fn outer_edges(
             bottom: page_h,
         }
     } else {
-        Edges {
-            left: section.left,
-            top: section.top,
-            right: page_w - section.right,
-            bottom: page_h - section.bottom,
-        }
+        text
     };
     device.page_border_edges((from, borders.from_page), (space, width))
 }
@@ -1298,7 +1307,8 @@ type UndrawnSides = (Vec<(ArtStyle, u32)>, Vec<(PieceStyle, u32)>);
 
 /// The lines of a section's page borders, as filled rectangles. A line's outer edge lies its
 /// space from the page edge, or, measured from the text, its space and width outside the
-/// margins. The top and bottom lines run across the whole box, and the side lines down it.
+/// text's edges `text`, which are the margins unless the header or the footer lies outside the
+/// border ([`decisions::page_border_text_edges`]). The top and bottom lines run across the whole box, and the side lines down it.
 /// Word puts each outer edge on a device dot as the quirk `PageBorderEdges` says
 /// ([`Device::page_border_edges`]), and each line on the device as the quirk `PageBorderLines`
 /// says ([`Device::page_border_lines`]).
@@ -1315,7 +1325,7 @@ type UndrawnSides = (Vec<(ArtStyle, u32)>, Vec<(PieceStyle, u32)>);
 fn page_borders(
     borders: &PageBorders,
     (section, device, drawing): (&Section, &Device, SideDrawing),
-    pictures: &ArtPictures,
+    (text, pictures): (Edges<Length>, &ArtPictures),
     items: &mut Vec<Item>,
 ) -> (UndrawnSides, bool) {
     let thick = |width: Length| device.page_border_line(width);
@@ -1361,7 +1371,7 @@ fn page_borders(
         top,
         right,
         bottom,
-    } = outer_edges(borders, (section, device), width);
+    } = outer_edges(borders, (section, device), text, width);
     // Whether each side is a side of pieces, whose nest is its whole band.
     let of_pieces = pieces.map(|side| side.is_some());
     let nest = |side: Option<Border>, lines: &[(Length, Length)], band: (Length, bool), is_band| {

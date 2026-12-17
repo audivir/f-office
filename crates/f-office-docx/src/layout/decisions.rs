@@ -87,16 +87,16 @@ use crate::quirks::{
     LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
     MergedCellLines, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
     NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
-    ObjectLineMultiple, PageBorderCorners, PageBorderDashes, PageBorderGaps, PagePartJunctions,
-    ParagraphBorderDashes, ParagraphPartFrames, PatternFills, PictureLinePlace, PictureShadows,
-    Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
+    ObjectLineMultiple, PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround,
+    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PatternFills, PictureLinePlace,
+    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
+    RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
     SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
     TallObjectAscent, TallObjectBaseline, TranslucentPaint, TurnedLineRoom, TurnedPicture,
     UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
-use crate::styles::{Justification, Settings, SoftBreakLines};
+use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
 
 #[cfg(test)]
 mod tests;
@@ -1990,6 +1990,27 @@ pub(in crate::layout) fn nested_page_corners(quirks: &Quirks) -> bool {
         PageBorderCorners::Crossed => false,
         // quirk: PageBorderCorners::Nested (src/quirks.rs)
         PageBorderCorners::Nested => true,
+    }
+}
+
+/// The top and the bottom edge of the text from which a page border measured from the text
+/// counts the space of its top and its bottom side: the top and the bottom margin `margins`;
+/// or, where the settings put the header or the footer outside the border (`outside`), the top
+/// or the end of the page's body `body`, which a header or a footer that reaches past its
+/// margin moves (`PageBorderSurround::BodyArea`).
+pub(in crate::layout) fn page_border_text_edges(
+    quirks: &Quirks,
+    outside: OutsidePageBorder,
+    margins: (Length, Length),
+    body: (Length, Length),
+) -> (Length, Length) {
+    match quirks.page_border_surround {
+        PageBorderSurround::Margins => margins,
+        // quirk: PageBorderSurround::BodyArea (src/quirks.rs)
+        PageBorderSurround::BodyArea => (
+            if outside.header { body.0 } else { margins.0 },
+            if outside.footer { body.1 } else { margins.1 },
+        ),
     }
 }
 
