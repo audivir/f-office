@@ -71,6 +71,7 @@ use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
+use crate::quirks::TurnedWrapBox;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
@@ -2236,6 +2237,26 @@ pub(in crate::layout) const fn wraps_inside_table(
         // quirk: InlineTableWraps::InsideHeight (src/quirks.rs)
         InlineTableWraps::InsideHeight if modern => WrapsInsideTable::Table,
         InlineTableWraps::InsideHeight => WrapsInsideTable::Rows,
+    }
+}
+
+/// The box that the wrap of a floating drawing turned by an odd number of quarter turns keeps
+/// text out of, from its frame before the turn, `(left, top, width, height)`: the turned box,
+/// about the frame's center with its width and height swapped (`TurnedWrapBox::Turned`).
+/// `None` where the wrap keeps to the frame (`TurnedWrapBox::Frame`).
+pub(in crate::layout) const fn turned_wrap_box(
+    quirks: &Quirks,
+    (left, top, width, height): (Length, Length, Length, Length),
+) -> Option<(Length, Length, Length, Length)> {
+    match quirks.turned_wrap_box {
+        TurnedWrapBox::Frame => None,
+        // quirk: TurnedWrapBox::Turned (src/quirks.rs)
+        TurnedWrapBox::Turned => Some((
+            Length::from_units(left.units() + (width.units() - height.units()) / 2),
+            Length::from_units(top.units() + (height.units() - width.units()) / 2),
+            height,
+            width,
+        )),
     }
 }
 

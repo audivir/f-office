@@ -678,14 +678,33 @@ impl Layout<'_> {
         (None, None)
     }
 
+    /// The frame that the wrap of `drawing` placed at `(x, y)` with `size` and drawn `height`
+    /// keeps text out of, as the same four values: the turned box where the drawing is turned
+    /// by an odd number of quarter turns and the target wraps around that box
+    /// ([`decisions::turned_wrap_box`]), else its frame.
+    fn turned_frame(
+        &self,
+        drawing: &Floating,
+        (x, y, size, height): (Length, Length, Size, Length),
+    ) -> (Length, Length, Size, Length) {
+        let sideways = visual_size(drawing, size).is_some_and(|(width, _)| width != size.width);
+        let turned = sideways
+            .then(|| decisions::turned_wrap_box(&self.context.quirks, (x, y, size.width, height)))
+            .flatten();
+        turned.map_or((x, y, size, height), |(left, top, width, tall)| {
+            (left, top, Size::new(width, tall), tall)
+        })
+    }
+
     /// Builds the wrap band or box for a wrapped `drawing` placed at `(x, y)` with `size` and
     /// drawn `height`, returning its wrap top and shape when the drawing produces a wrap.
     fn floating_wrap_shape(
         &self,
         drawing: &Floating,
-        (x, y, size, height): (Length, Length, Size, Length),
+        frame: (Length, Length, Size, Length),
         anchor_order: Option<usize>,
     ) -> Option<(Length, super::UpwardShape)> {
+        let (x, y, size, height) = self.turned_frame(drawing, frame);
         let band_height = decisions::band_height(&self.context.quirks, height);
         match drawing.wrap {
             Some(Wrap::TopAndBottom { above, below, .. }) => {

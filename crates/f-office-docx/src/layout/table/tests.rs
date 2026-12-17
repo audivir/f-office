@@ -49,6 +49,7 @@ mod top_dots;
 mod top_room;
 mod trials;
 mod turned;
+mod turned_wraps;
 
 /// Lays out a body on a device of 600 dots per inch whose table lines are centered on their
 /// grid lines (`TableLines::RoundsCenters`).

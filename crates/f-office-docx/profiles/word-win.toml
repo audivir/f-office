@@ -1878,6 +1878,11 @@ value = "RowFlow"
 [quirks.InlineTableWraps]
 value = "InsideHeight"
 
+# Word for Windows wraps text around the box that a drawing turned by a quarter turn covers,
+# about its frame's center with the width and height swapped, and not around its frame.
+[quirks.TurnedWrapBox]
+value = "Turned"
+
 # Word for Windows fills a table cell between its side lines on whole dots: each edge lies half
 # the width of the cell's own border, in whole twips rounded down, inside the place from which
 # the line there is centered, and at that place on a side without a border of its own.

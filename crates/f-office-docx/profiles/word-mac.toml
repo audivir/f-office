@@ -646,6 +646,11 @@ value = "CellFlow"
 [quirks.InlineTableWraps]
 value = "AtTop"
 
+# The wrap of a drawing turned by a quarter turn keeps text out of the drawing's frame before
+# the turn.
+[quirks.TurnedWrapBox]
+value = "Frame"
+
 # F-Office fills a table cell from its grid line to its grid line, under its side lines.
 [quirks.CellFillSides]
 value = "GridLines"

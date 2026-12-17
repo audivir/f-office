@@ -6267,6 +6267,27 @@ pub enum InlineTableWraps {
 }
 quirk!(InlineTableWraps: AtTop, InsideHeight);
 
+/// Which box the wrap of a floating drawing turned by an odd number of quarter turns keeps text
+/// out of: the drawing's frame before the turn, or the box that the turned drawing covers
+/// (`layout::floating`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnedWrapBox {
+    /// The frame before the turn, which the drawing's extent gives. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Frame,
+    /// The turned box: about the frame's center, with its width and height swapped, so that the
+    /// wrap keeps text out of what the drawing covers on the page. The wrap polygon and the
+    /// distances from the text apply to that box.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Turned,
+}
+quirk!(TurnedWrapBox: Frame, Turned);
+
 /// Where the fill of a table cell starts and ends across, next to the cell's left and right
 /// lines, in a table without cell spacing (`layout/table/rows.rs`, the fills of a row's cells).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -10560,6 +10581,8 @@ pub struct Quirks {
     pub(crate) outside_cell_drawings: OutsideCellDrawings,
     /// See [`InlineTableWraps`].
     pub(crate) inline_table_wraps: InlineTableWraps,
+    /// See [`TurnedWrapBox`].
+    pub(crate) turned_wrap_box: TurnedWrapBox,
     /// See [`CellFillSides`].
     pub(crate) cell_fill_sides: CellFillSides,
     /// See [`CellFillRows`].
@@ -11291,6 +11314,7 @@ pub const NAMES: &[&str] = &[
     CellDrawingBounds::NAME,
     OutsideCellDrawings::NAME,
     InlineTableWraps::NAME,
+    TurnedWrapBox::NAME,
     CellFillSides::NAME,
     CellFillRows::NAME,
     CellTopBand::NAME,
@@ -11767,6 +11791,7 @@ impl Quirks {
             cell_drawing_bounds: one(variant)?,
             outside_cell_drawings: one(variant)?,
             inline_table_wraps: one(variant)?,
+            turned_wrap_box: one(variant)?,
             cell_fill_sides: one(variant)?,
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
@@ -12211,6 +12236,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_drawing_bounds),
             |quirks| chosen(quirks.outside_cell_drawings),
             |quirks| chosen(quirks.inline_table_wraps),
+            |quirks| chosen(quirks.turned_wrap_box),
             |quirks| chosen(quirks.cell_fill_sides),
             |quirks| chosen(quirks.cell_fill_rows),
             |quirks| chosen(quirks.cell_top_band),
