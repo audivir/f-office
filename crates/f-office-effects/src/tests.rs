@@ -123,10 +123,10 @@ fn places_points_of_the_top_face_in_perspective() {
     };
     // The shares of the camera's projection, worked out apart from this crate.
     for (degrees, (across, down)) in [
-        (0, (72_890, 33_051)),
-        (90, (50_000, 53_790)),
-        (180, (27_110, 33_051)),
-        (300, (60_592, 17_975)),
+        (0, (72_903, 32_863)),
+        (90, (50_000, 53_595)),
+        (180, (27_097, 32_863)),
+        (300, (60_598, 17_793)),
     ] {
         let (x, y) = at(degrees);
         assert!(

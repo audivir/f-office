@@ -3735,7 +3735,8 @@ fn draws_a_3d_pie_as_one_picture_of_its_plot_area() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let colors = [
         Rgb {
@@ -3775,7 +3776,8 @@ fn shrinks_the_picture_of_a_3d_pie_whose_labels_may_stand_outside() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
     let colors = [Rgb { r: 0, g: 0, b: 0 }];
@@ -3937,7 +3939,8 @@ fn centers_the_labels_of_a_3d_pie_on_its_top_face() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
     let colors = [Rgb { r: 0, g: 0, b: 0 }];
@@ -3964,7 +3967,8 @@ fn shifts_a_3d_pie_label_center_outward_when_its_slice_is_pulled_out() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let angles = [(-5_400_000, 10_800_000), (5_400_000, 10_800_000)];
     let colors = [
@@ -3992,7 +3996,8 @@ fn places_3d_pie_labels_at_inner_end_and_outer_end() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
     let colors = [Rgb { r: 0, g: 0, b: 0 }];
@@ -7098,7 +7103,8 @@ fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
     };
     let persp = PieView {
         tilt: 25,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     assert_eq!(lay_out_3d_pie_leaders(persp, 44, None).len(), 0);
     let persp_leaders = lay_out_3d_pie_leaders(persp, 44, shown());
@@ -7135,7 +7141,8 @@ fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
     );
     let ortho = PieView {
         tilt: 25,
-        field_of_view: 0,
+        perspective: 0,
+        height_percent: 100,
     };
     let ortho_leaders = lay_out_3d_pie_leaders(ortho, 44, shown());
     assert_eq!(ortho_leaders.len(), 4);
@@ -7367,7 +7374,8 @@ fn places_3d_pie_outer_end_at_equator_on_bottom_silhouette_rim() {
     };
     let view = PieView {
         tilt: 30,
-        field_of_view: 15,
+        perspective: 30,
+        height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
     let colors = [Rgb { r: 0, g: 0, b: 0 }];
@@ -9778,7 +9786,8 @@ fn draws_3d_pie_slice_outlines_under_round_joins_and_skips_under_unknown() {
         first_angle: 0,
         view: Some(PieView {
             tilt: 30,
-            field_of_view: 0,
+            perspective: 0,
+            height_percent: 100,
         }),
         fills: vec![
             crate::chart::SliceFill::Color(DrawColor::rgb(Rgb {
@@ -10733,7 +10742,8 @@ fn paints_gradient_pie_slices_3d_pies_and_line_markers() {
     if let ChartGroup::Pie { view, .. } = &mut pie3d.group {
         *view = Some(PieView {
             tilt: 30,
-            field_of_view: 15,
+            perspective: 30,
+            height_percent: 100,
         });
     }
     let items3d = render(&pie3d);

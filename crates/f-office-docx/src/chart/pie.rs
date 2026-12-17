@@ -21,7 +21,8 @@ use super::{
 };
 use crate::ns::{A, C};
 use crate::params::{
-    CHART_VIEW_DEFAULT_PERSPECTIVE, CHART_VIEW_DEFAULT_TILT, CHART_VIEW_LARGEST_PERSPECTIVE,
+    CHART_HEIGHT_PERCENTS, CHART_VIEW_DEFAULT_PERSPECTIVE, CHART_VIEW_DEFAULT_TILT,
+    CHART_VIEW_LARGEST_PERSPECTIVE,
 };
 use crate::reader::PartReader;
 
@@ -116,25 +117,29 @@ pub(crate) struct PieView {
     /// How far the view looks down onto the pie, in degrees from its side (`c:rotX`), 0 when
     /// it does not read.
     pub(crate) tilt: i64,
-    /// The view's field of view, in degrees (`c:perspective`, whose value is twice that
-    /// angle), [`CHART_VIEW_DEFAULT_PERSPECTIVE`] when it does not read.
-    pub(crate) field_of_view: i64,
+    /// The view's perspective (`c:perspective`, `0..=240`, twice the vertical field of view in
+    /// degrees), [`CHART_VIEW_DEFAULT_PERSPECTIVE`] when it does not read.
+    pub(crate) perspective: i64,
+    /// The pie's cylinder thickness as a percentage of the default 3-D pie thickness
+    /// (`c:hPercent`, `5..=500`), `100` when it does not read.
+    pub(crate) height_percent: i64,
 }
 
 /// The largest tilt of a view (`ST_RotX`, ECMA-376 Part 1, 21.2.3.38): a quarter turn.
 const LARGEST_TILT: i64 = QUARTER_TURN / DEGREE;
 
 impl PieView {
-    /// Reads the view `node` of a 3-D pie, or ECMA-376 defaults (`rotX = 15`, `perspective = 30`)
-    /// when `c:view3D` is omitted, with its turn (`c:rotY`), 0 when it does not read. When
-    /// `c:view3D` is present with `c:rAngAx` on, Word ignores `c:perspective="0"` and uses the
-    /// default perspective.
+    /// Reads the view `node` of a 3-D pie, or ECMA-376 defaults (`rotX = 15`, `perspective = 30`,
+    /// `hPercent = 100`) when `c:view3D` is omitted, with its turn (`c:rotY`), 0 when it does not
+    /// read. When `c:view3D` is present with `c:rAngAx` on, Word ignores `c:perspective="0"` and
+    /// uses the default perspective.
     fn read(reader: &mut PartReader, node: Option<NodeId>) -> (Self, i64) {
         let Some(view) = node else {
             return (
                 Self {
                     tilt: CHART_VIEW_DEFAULT_TILT,
-                    field_of_view: CHART_VIEW_DEFAULT_PERSPECTIVE / 2,
+                    perspective: CHART_VIEW_DEFAULT_PERSPECTIVE,
+                    height_percent: PERCENT,
                 },
                 0,
             );
@@ -153,11 +158,15 @@ impl PieView {
             value("perspective", CHART_VIEW_LARGEST_PERSPECTIVE)
                 .unwrap_or(CHART_VIEW_DEFAULT_PERSPECTIVE)
         };
-        let field_of_view = perspective / 2;
+        let height_percent =
+            read_value(reader, view, "hPercent", f_office_drawingml::chart_percent)
+                .filter(|h| (CHART_HEIGHT_PERCENTS.0..=CHART_HEIGHT_PERCENTS.1).contains(h))
+                .unwrap_or(PERCENT);
         (
             Self {
                 tilt,
-                field_of_view,
+                perspective,
+                height_percent,
             },
             turn,
         )

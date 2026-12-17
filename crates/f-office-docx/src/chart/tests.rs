@@ -3035,10 +3035,11 @@ fn reads_a_3d_pie_with_its_view() {
         view,
         Some(super::PieView {
             tilt: 50,
-            field_of_view: 20
+            perspective: 40,
+            height_percent: 100,
         })
     );
-    // The default perspective, 30, is a field of view of 15 degrees.
+    // The default perspective is 30 (a vertical field of view of 15 degrees) and default hPercent 100.
     let found = read(
         &pie_3d_chart(r#"<c:view3D><c:rotX val="30"/></c:view3D>"#),
         ChartPies3D::Picture,
@@ -3046,7 +3047,10 @@ fn reads_a_3d_pie_with_its_view() {
     let ChartGroup::Pie { view, .. } = found.unwrap().columns.group else {
         panic!("not a pie");
     };
-    assert_eq!(view.map(|view| view.field_of_view), Some(15));
+    assert_eq!(
+        view.map(|view| (view.perspective, view.height_percent)),
+        Some((30, 100))
+    );
     // Not on a target that draws no 3-D pie, nor from the side (present view3D without rotX).
     assert_eq!(
         read(&xml, ChartPies3D::Unknown).err(),
@@ -3306,15 +3310,18 @@ fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
         (
             Some(super::PieView {
                 tilt: 15,
-                field_of_view: 15,
+                perspective: 30,
+                height_percent: 100,
             }),
             Some(super::PieView {
                 tilt: 30,
-                field_of_view: 0,
+                perspective: 0,
+                height_percent: 100,
             }),
             Some(super::PieView {
                 tilt: 30,
-                field_of_view: 15,
+                perspective: 30,
+                height_percent: 100,
             }),
         )
     );

@@ -1,25 +1,22 @@
-//! The camera of a pie: a perspective or orthographic view at the pie's tilt, aimed at the
-//! center of its bottom face (perspective) or vertical middle (orthographic), which lands at the
-//! picture's middle, from the nearest distance (or largest scale) at which the whole pie fits
-//! inside the picture less its margin on each side.
+//! The camera of a pie: a perspective or orthographic view at the pie's tilt, centered vertically
+//! so the tilted cylinder fits symmetrically inside the vertical frustum (perspective) or picture
+//! (orthographic) from the nearest distance (or largest scale) at which the whole pie fits with its
+//! margin.
 
 use crate::samples::Projected;
 use crate::{DEGREE, Pie, WHOLE, trig};
 
-/// The points on each rim of the pie at which the fit measures the pie's extent.
-const RIM_POINTS: i64 = 720;
-
-/// The steps of the search for the distance.
-const SEARCH_STEPS: u32 = 80;
-
-/// The farthest distance that the search tries, in radii.
-const FARTHEST: f64 = 1.0e6;
-
 /// How the camera maps pie-space points onto the picture plane.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Projection {
-    /// Perspective projection with focal length in pixels and camera distance in radii.
-    Perspective { focal: f64, distance: f64 },
+    /// Perspective projection with focal length in pixels, camera distance in radii, vertical
+    /// frustum shift `up_shift` in radii, and cylinder vertical midpoint `z_center`.
+    Perspective {
+        focal: f64,
+        distance: f64,
+        up_shift: f64,
+        z_center: f64,
+    },
     /// Orthographic projection (`angle_of_view == 0`) with uniform pixel scale per radius,
     /// centered vertically at `z_center` with positive `depth_bias` for z-buffer ordering.
     Orthographic {
@@ -51,7 +48,7 @@ impl Camera {
     /// orthographic scale when `angle_of_view == 0`) from which the pie fits, or `None` for an
     /// angle of view outside `0..180°` or a pie that fits from no distance.
     pub(crate) fn fitted(size: (u32, u32), pie: &Pie) -> Option<Self> {
-        if !(0..180 * DEGREE).contains(&pie.angle_of_view.0) {
+        if !(0..180 * DEGREE).contains(&pie.angle_of_view.0) || size.0 == 0 || size.1 == 0 {
             return None;
         }
         let (width, height) = (f64::from(size.0), f64::from(size.1));
@@ -61,46 +58,65 @@ impl Camera {
         let slice_thickness = base_thickness * slice_radius;
         let z_bottom = (base_thickness - slice_thickness) / 2.0;
         let z_top = f64::midpoint(base_thickness, slice_thickness);
-        let room_share = 1.0 - 2.0 * f64::from(pie.margin.0) / f64::from(WHOLE);
+        let margin_share = f64::from(pie.margin.0) / f64::from(WHOLE);
+        let room_share = 1.0 - 2.0 * margin_share;
         let room = (width * room_share, height * room_share);
         let tilt = trig::sin_cos(pie.tilt.0);
         let middle = (width / 2.0, height / 2.0);
         if pie.angle_of_view.0 == 0 {
             return Self::fitted_orthographic(tilt, middle, room, (slice_radius, z_bottom, z_top));
         }
-        let (half_sin, half_cos) = trig::sin_cos(pie.angle_of_view.0 / 2);
-        let focal = height / 2.0 * half_cos / half_sin;
-        let mut camera = Self {
+        Self::fitted_perspective(
+            tilt,
+            middle,
+            (width, height),
+            pie.angle_of_view.0,
+            margin_share,
+            (slice_radius, z_bottom, z_top),
+        )
+    }
+
+    /// Closed-form perspective frustum fit for the tilted cylinder of radius 1 and vertical span
+    /// `z_bottom..z_top`: solves the top and bottom frustum tangencies simultaneously for camera
+    /// distance `d_vert` and vertical shift `up_shift`, takes the horizontal rim tangency distance
+    /// `d_horiz`, and steps back by `1 + 2 * margin_share`.
+    fn fitted_perspective(
+        tilt: (f64, f64),
+        middle: (f64, f64),
+        (width, height): (f64, f64),
+        angle_of_view: i64,
+        margin_share: f64,
+        (slice_radius, z_bottom, z_top): (f64, f64, f64),
+    ) -> Option<Self> {
+        let (half_sin, half_cos) = trig::sin_cos(angle_of_view / 2);
+        if half_sin <= 0.0 || half_cos <= 0.0 {
+            return None;
+        }
+        let ty = half_sin / half_cos;
+        let tx = (width / height) * ty;
+        let focal = (height / 2.0) / ty;
+        let (sin, cos) = tilt;
+        let z_center = f64::midpoint(z_bottom, z_top);
+        let half_t = (z_top - z_bottom) / 2.0;
+        let top_rhs = -(ty * cos - sin).abs() - (ty * sin + cos).abs() * half_t;
+        let bot_rhs = (ty * cos + sin).abs() + (ty * sin - cos).abs() * half_t;
+        let up_shift = f64::midpoint(top_rhs, bot_rhs);
+        let d_vert = (bot_rhs - top_rhs) / (2.0 * ty);
+        let d_horiz = (cos * cos + 1.0 / (tx * tx)).sqrt() + sin.abs() * half_t;
+        let distance = d_vert.max(d_horiz) * (1.0 + 2.0 * margin_share);
+        Some(Self {
             tilt,
             projection: Projection::Perspective {
                 focal,
-                distance: FARTHEST,
+                distance,
+                up_shift,
+                z_center,
             },
             middle,
             slice_radius,
             z_bottom,
             z_top,
-        };
-        let nearest = camera.nearest_outside();
-        let mut fits = camera.fits(room).then_some(FARTHEST)?;
-        let mut fails = nearest;
-        for _ in 0..SEARCH_STEPS {
-            let between = f64::midpoint(fits, fails);
-            camera.projection = Projection::Perspective {
-                focal,
-                distance: between,
-            };
-            if camera.fits(room) {
-                fits = between;
-            } else {
-                fails = between;
-            }
-        }
-        camera.projection = Projection::Perspective {
-            focal,
-            distance: fits,
-        };
-        Some(camera)
+        })
     }
 
     /// Orthographic camera (`angle_of_view == 0`) scaled to fit the pie's outer envelope in `room`,
@@ -141,9 +157,15 @@ impl Camera {
     pub(crate) fn project(&self, (x, y, z): (f64, f64, f64)) -> Projected {
         let (sin, cos) = self.tilt;
         match self.projection {
-            Projection::Perspective { focal, distance } => {
-                let up = z * cos + y * sin;
-                let depth = distance + y * cos - z * sin;
+            Projection::Perspective {
+                focal,
+                distance,
+                up_shift,
+                z_center,
+            } => {
+                let dz = z - z_center;
+                let up = up_shift + dz * cos + y * sin;
+                let depth = distance + y * cos - dz * sin;
                 Projected {
                     x: self.middle.0 + focal * x / depth,
                     y: self.middle.1 - focal * up / depth,
@@ -179,7 +201,9 @@ impl Camera {
     pub(crate) fn outline_half_and_bias(&self, width_px: f64, depth: f64) -> (f64, f64) {
         let base_half = width_px / 2.0;
         match self.projection {
-            Projection::Perspective { focal, distance } => {
+            Projection::Perspective {
+                focal, distance, ..
+            } => {
                 let half = if depth > 0.0 {
                     base_half * distance / depth
                 } else {
@@ -197,28 +221,5 @@ impl Camera {
                 (base_half, bias)
             }
         }
-    }
-
-    /// The nearest distance at which every point of the pie lies in front of the camera.
-    fn nearest_outside(&self) -> f64 {
-        let (sin, cos) = self.tilt;
-        cos.abs() + self.z_top * sin.abs() + 1.0
-    }
-
-    /// Whether the pie's extent in the picture is at most `room`, its width and height.
-    fn fits(&self, (width, height): (f64, f64)) -> bool {
-        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
-        let (mut top, mut bottom) = (f64::INFINITY, f64::NEG_INFINITY);
-        for step in 0..RIM_POINTS {
-            let (sin, cos) = trig::sin_cos(step * 360 * DEGREE / RIM_POINTS);
-            for z in [self.z_bottom, self.z_top] {
-                let point = self.project((cos, sin, z));
-                left = left.min(point.x);
-                right = right.max(point.x);
-                top = top.min(point.y);
-                bottom = bottom.max(point.y);
-            }
-        }
-        right - left <= width && bottom - top <= height
     }
 }

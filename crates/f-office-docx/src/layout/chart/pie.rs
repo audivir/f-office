@@ -1448,8 +1448,9 @@ fn annular_wedge(
 }
 
 /// The picture of a 3-D pie over its plot area: an image of its scene ([`Scene`]) of
-/// [`CHART_PIE_3D_PIXELS_PER_INCH`] across and down, and one pixel more, with the pie
-/// [`CHART_PIE_3D_THICKNESS`] of its radius thick and [`CHART_PIE_3D_MARGIN`] at each side.
+/// [`CHART_PIE_3D_PIXELS_PER_INCH`] across and down, and one pixel more, with cylinder thickness
+/// [`CHART_PIE_3D_THICKNESS`] scaled by `c:hPercent / 100` and [`CHART_PIE_3D_MARGIN`] at each
+/// side.
 pub(super) struct PiePicture {
     /// The plot area that the picture covers.
     plot: Edges<Length>,
@@ -1457,10 +1458,8 @@ pub(super) struct PiePicture {
     picture: Picture,
     /// The view's tilt in degrees (`c:rotX`), used to tell which slice side walls face the camera.
     tilt_deg: i64,
-    /// Whether the view projects orthographically (`field_of_view == 0`).
+    /// Whether the view projects orthographically (`perspective == 0`).
     orthographic: bool,
-    /// Maximum slice explosion percentage across the pie's drawn slices.
-    max_explosion: u32,
 }
 
 /// Converts a 2-D [`LinearGradient`] on a 3-D pie slice `(start, swing)` into a
@@ -1559,11 +1558,14 @@ impl PiePicture {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
-        let max_explosion = slices.iter().map(|s| s.explosion).max().unwrap_or(0);
+        let thickness = Share::ratio(
+            CHART_PIE_3D_THICKNESS.0.checked_mul(view.height_percent)?,
+            CHART_PIE_3D_THICKNESS.1.checked_mul(PERCENT)?,
+        )?;
         let scene = Scene::Pie(Pie {
             tilt: Angle::from_sixty_thousandths(view.tilt.checked_mul(DEGREE)?),
-            angle_of_view: Angle::from_sixty_thousandths(view.field_of_view.checked_mul(DEGREE)?),
-            thickness: Share::ratio(CHART_PIE_3D_THICKNESS.0, CHART_PIE_3D_THICKNESS.1)?,
+            angle_of_view: Angle::from_sixty_thousandths(view.perspective.checked_mul(DEGREE / 2)?),
+            thickness,
             margin: Share::ratio(CHART_PIE_3D_MARGIN.0, CHART_PIE_3D_MARGIN.1)?,
             slices,
         });
@@ -1575,8 +1577,7 @@ impl PiePicture {
                 scene,
             },
             tilt_deg: view.tilt,
-            orthographic: view.field_of_view == 0,
-            max_explosion,
+            orthographic: view.perspective == 0,
         })
     }
 
@@ -1634,28 +1635,31 @@ impl PiePicture {
     }
 
     /// Whether the vertical cylinder wall at `bisector` (pulled out by `explosion` percent) faces
-    /// the camera: `d * cos(tilt) * sin(bisector) > r` in perspective projection, or `sin > 0`
-    /// under orthographic projection.
+    /// the camera: `(d * cos(tilt) + up_shift * sin(tilt)) * sin(bisector) > r` in perspective
+    /// projection, or `sin > 0` under orthographic projection.
     fn wall_faces_camera(&self, bisector: i64, explosion: u32) -> Option<bool> {
         let normalized = bisector.rem_euclid(FULL_TURN);
         if normalized == 0 || normalized >= FULL_TURN / 2 {
             return Some(false);
-        }
-        if self.orthographic {
-            return Some(true);
         }
         let unit = Length::from_units(DRAWING_WHOLE);
         let origin = Point {
             x: Length::ZERO,
             y: Length::ZERO,
         };
+        let (t_pt, _) = circle_arc(origin, unit, [self.tilt_deg.checked_mul(DEGREE)?, 0])?;
+        let (ct, st) = (i128::from(t_pt.x.units()), i128::from(t_pt.y.units()));
+        if ct == 0 {
+            return Some(false);
+        }
+        if self.orthographic {
+            return Some(true);
+        }
         let (a_pt, _) = circle_arc(origin, unit, [normalized, 0])?;
         let sa = i128::from(a_pt.y.units());
         if sa <= 0 {
             return Some(false);
         }
-        let (t_pt, _) = circle_arc(origin, unit, [self.tilt_deg.checked_mul(DEGREE)?, 0])?;
-        let (ct, st) = (i128::from(t_pt.x.units()), i128::from(t_pt.y.units()));
         let (diag_pt, _) = circle_arc(origin, unit, [QUARTER_TURN / 2, 0])?;
         let s45 = i128::from(diag_pt.y.units());
         let whole = Share::ratio(1, 1)?;
@@ -1670,21 +1674,27 @@ impl PiePicture {
             whole,
             explosion,
         )?;
+        let right = self
+            .picture
+            .slice_top_point(Angle::from_sixty_thousandths(0), whole, explosion)?;
         let dx_f = i128::from(front.across.hundred_thousandths()) - half;
         let dx_b = i128::from(back.across.hundred_thousandths()) - half;
         let diff_dx = dx_f - dx_b;
-        if diff_dx <= 0 {
+        let dx_0 =
+            (i128::from(right.across.hundred_thousandths()) - half) * i128::from(self.picture.width);
+        let dy_0 =
+            (half - i128::from(right.down.hundred_thousandths())) * i128::from(self.picture.height);
+        if diff_dx <= 0 || dx_0 <= 0 {
             return Some(true);
         }
         let sum_dx = dx_f + dx_b;
         let scale = i128::from(unit.units());
-        let percent = i128::from(PERCENT);
-        let max_exp_100 = percent + i128::from(self.max_explosion);
-        let exp_100 = percent + i128::from(explosion);
-        let zt_num = i128::from(CHART_PIE_3D_THICKNESS.0) * (max_exp_100 + percent);
-        let zt_den = 2 * i128::from(CHART_PIE_3D_THICKNESS.1) * exp_100;
-        let lhs = (s45 * ct * sum_dx * zt_den + zt_num * st * scale * diff_dx) * ct * sa;
-        let rhs = scale * scale * scale * scale * diff_dx * zt_den;
+        // (d - half_t * st) / r = s45 * ct * sum_dx / (scale^2 * diff_dx)
+        // (u0 + half_t * ct) / r = dy_0 / dx_0
+        // => (d * ct + u0 * st) / r = (s45 * ct^2 * sum_dx * dx_0 + st * dy_0 * scale^2 * diff_dx)
+        //                             / (scale^3 * diff_dx * dx_0)
+        let lhs = (s45 * ct * ct * sum_dx * dx_0 + st * dy_0 * scale * scale * diff_dx) * sa;
+        let rhs = scale * scale * scale * scale * diff_dx * dx_0;
         Some(lhs > rhs)
     }
 
