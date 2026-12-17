@@ -26,9 +26,10 @@ impl Layout<'_> {
 
     /// Whether the document uses the East Asian font that its default run properties name: the
     /// font table has an entry for it with no character set or one other than the Western `00`,
-    /// or a run of the body `blocks`, of a header or a footer, of a footnote, an endnote or their
-    /// separators, of a comment, or of a text box in them takes it as its East Asian font,
-    /// whatever its text. A paragraph's mark does not count.
+    /// or a run of the body `blocks`, of a header or a footer, of a footnote, an endnote or the
+    /// separators of their part, of a comment, or of a text box in them takes it as its East
+    /// Asian font, whatever its text. A paragraph's mark does not count, and neither does the
+    /// separator that the layout draws for a document without a notes part.
     fn uses_east_asian_default(&self, blocks: &[Block]) -> bool {
         self.shaper
             .table_names_east_asian_default(self.styles.default_run())
@@ -37,8 +38,8 @@ impl Layout<'_> {
                 .any(|blocks| self.blocks_use_east_asian_default(blocks, None))
     }
 
-    /// The blocks of the headers and footers of the sections, of the footnotes and endnotes and
-    /// their separators, and of the comments.
+    /// The blocks of the headers and footers of the sections, of the footnotes and endnotes and,
+    /// where the document has their part, their separators, and of the comments.
     fn story_blocks(&self) -> impl Iterator<Item = &[Block]> {
         let parts = (self.sections.iter())
             .flat_map(|section| [&section.headers, &section.footers])
@@ -48,12 +49,14 @@ impl Layout<'_> {
         let notes = [&*self.context.notes, &*self.context.endnotes]
             .into_iter()
             .flat_map(|notes| {
+                let written = !notes.part.as_str().is_empty();
                 [
                     notes.separator.as_slice(),
                     notes.continuation.as_slice(),
                     notes.continuation_notice.as_slice(),
                 ]
                 .into_iter()
+                .filter(move |_| written)
                 .chain(notes.by_id.values().map(Vec::as_slice))
             });
         let comments =
