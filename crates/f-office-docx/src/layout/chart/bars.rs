@@ -1253,6 +1253,7 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Combo { .. } => chart.series.iter().collect(),

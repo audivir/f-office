@@ -208,7 +208,15 @@ impl ValueAxis {
     pub(super) fn for_chart(chart: &Columns, most: i64) -> Option<Self> {
         let mut axis = Self::unadjusted_for_chart(chart, most)?;
         match chart.category_crossing {
-            Some(CategoryCrossing::AutoZero) | None => {}
+            Some(CategoryCrossing::AutoZero) | None => {
+                if chart.scatter_cross_between.x_between && axis.low.digits.is_negative() {
+                    let half_neg = Decimal {
+                        digits: -(TENTHS / 2),
+                        exponent: -1,
+                    };
+                    axis.crossing = half_neg.clamp(axis.low, axis.high);
+                }
+            }
             Some(CategoryCrossing::Min) => axis.crossing = axis.low,
             Some(CategoryCrossing::Max) => axis.crossing = axis.high,
             Some(CategoryCrossing::At(value)) => axis.crossing = value.clamp(axis.low, axis.high),
@@ -262,6 +270,7 @@ impl ValueAxis {
             ));
             let scatter_xs = match &chart.group {
                 ChartGroup::Scatter { x_values, .. } => Some(x_values.as_slice()),
+                ChartGroup::Bubble(b) => Some(b.x_values.as_slice()),
                 _ => None,
             };
             all.extend(trendlines::trendline_axis_values(
@@ -269,6 +278,11 @@ impl ValueAxis {
                 scatter_xs,
                 &chart.series_trendlines,
             ));
+            if let ChartGroup::Bubble(b) = &chart.group {
+                let mut axis = Self::over(all.iter().copied(), chart.scale, most)?;
+                bubble::extend_bubble_axis(&mut axis, all.into_iter(), chart.scale, b.bubble_scale);
+                return Some(axis);
+            }
             return Self::over(all.into_iter(), chart.scale, most);
         }
         let clamp_unit = [chart.group.stacking(), chart.group.line_stacking()]
@@ -508,7 +522,7 @@ pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && !matches!(chart.group, ChartGroup::Scatter { .. })
+        && !chart.group.is_xy_values()
         && (chart.axis_forms.high_labels || axis.crossing == axis.high)
 }
 
@@ -1454,28 +1468,37 @@ fn line_width(width: StyleWidth, theme: &ShapeTheme, styles: i64) -> Option<Leng
 /// draws no line stroke. `None` when a run's outlines have none ([`line_commands`]).
 /// Paints all contiguous runs of a gradient-stroked line series (`<c:ser><c:spPr><a:ln><a:gradFill>`)
 /// with `gradient` evaluated over the tight bounding box of the series' combined stroked outline.
+fn filter_line_points(
+    points: &[Option<(Point, Point)>],
+    empty_date_slots: Option<&[bool]>,
+    span_blanks: bool,
+) -> Option<Vec<Option<(Point, Point)>>> {
+    if span_blanks {
+        Some(points.iter().copied().flatten().map(Some).collect())
+    } else {
+        empty_date_slots.map(|empty| {
+            points
+                .iter()
+                .enumerate()
+                .filter(|(slot, _)| !empty.get(*slot).copied().unwrap_or(false))
+                .map(|(_, &pt)| pt)
+                .collect()
+        })
+    }
+}
+
 fn gradient_line_runs_items(
     look: &LineLook,
     points: &[Option<(Point, Point)>],
-    empty_date_slots: Option<&[bool]>,
+    (empty_date_slots, span_blanks): (Option<&[bool]>, bool),
     width: Option<Length>,
     (gradient, theme, clip): (&LinearGradient, &ShapeTheme, Option<&GroupClip>),
 ) -> Option<Vec<Item>> {
     let Some(width) = width else {
         return Some(Vec::new());
     };
-    let filtered: Vec<Option<(Point, Point)>>;
-    let slice = if let Some(empty) = empty_date_slots {
-        filtered = points
-            .iter()
-            .enumerate()
-            .filter(|(slot, _)| !empty.get(*slot).copied().unwrap_or(false))
-            .map(|(_, &pt)| pt)
-            .collect();
-        filtered.as_slice()
-    } else {
-        points
-    };
+    let filtered = filter_line_points(points, empty_date_slots, span_blanks);
+    let slice = filtered.as_deref().unwrap_or(points);
     let mut commands = Vec::new();
     for run in slice.split(Option::is_none) {
         let drawn: Vec<Point> = run
@@ -1515,22 +1538,12 @@ fn gradient_line_runs_items(
 fn line_runs_items(
     look: &LineLook,
     points: &[Option<(Point, Point)>],
-    empty_date_slots: Option<&[bool]>,
+    (empty_date_slots, span_blanks): (Option<&[bool]>, bool),
     width: Option<Length>,
     (paint, clip): (SolidPaint, Option<&GroupClip>),
 ) -> Option<Vec<Item>> {
-    let filtered: Vec<Option<(Point, Point)>>;
-    let slice = if let Some(empty) = empty_date_slots {
-        filtered = points
-            .iter()
-            .enumerate()
-            .filter(|(slot, _)| !empty.get(*slot).copied().unwrap_or(false))
-            .map(|(_, &pt)| pt)
-            .collect();
-        filtered.as_slice()
-    } else {
-        points
-    };
+    let filtered = filter_line_points(points, empty_date_slots, span_blanks);
+    let slice = filtered.as_deref().unwrap_or(points);
     let mut items = Vec::new();
     for run in slice.split(Option::is_none) {
         let drawn: Vec<Point> = run
@@ -1691,7 +1704,7 @@ fn marker_span(
 
 /// Interior paint of a chart marker: solid RGB or a linear gradient resolved against `theme`.
 #[derive(Clone, Copy)]
-enum MarkerPaint<'a> {
+pub(super) enum MarkerPaint<'a> {
     Solid(SolidPaint),
     Gradient(
         &'a LinearGradient,
@@ -1858,7 +1871,7 @@ fn cross_marker_commands((a, b): (Point, Point), star: bool, w: Length) -> Vec<P
 /// The items of a circle marker around `center` with the radius `r`: a disc filled with `paint`,
 /// then, when `edge` gives its paint and half width, a ring that wide on each side of its edge
 /// in that paint, or one wider disc when an opaque solid fill matches the outline's paint.
-fn circle_items(
+pub(super) fn circle_items(
     center: Point,
     r: Length,
     paint: MarkerPaint<'_>,
@@ -2399,6 +2412,7 @@ impl Layout<'_> {
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
             | ChartGroup::Scatter { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Combo { .. } => SpecialLayout::Standard,
         }
     }
@@ -2443,7 +2457,13 @@ impl Layout<'_> {
                 if let Some(extras) = extras.as_deref() {
                     self.append_line_extras(chart, extras, (axis, plot, crossing), &mut lines)?;
                 }
-                self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
+                self.append_lines_and_axes(
+                    chart,
+                    (axis, None),
+                    plot,
+                    (lines, axis_line),
+                    &mut items,
+                );
                 if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
                     items.extend(self.secondary_value_axis(sec, sec_axis, plot));
                 }
@@ -2474,10 +2494,8 @@ impl Layout<'_> {
                 });
                 Some((items, data_labels))
             }
-            ChartGroup::Scatter { looks, .. } => {
-                let lines = self.series_lines(chart, looks, (axis, None, across), plot)?;
-                self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
-                Some((items, None))
+            ChartGroup::Scatter { .. } | ChartGroup::Bubble(_) => {
+                self.xy_group_and_axes(chart, (axis, across), (plot, frame), axis_line)
             }
             ChartGroup::Combo {
                 gap,
@@ -2491,6 +2509,65 @@ impl Layout<'_> {
                 (axis, secondary, across),
                 (plot, frame, crossing, axis_line),
             ),
+        }
+    }
+
+    fn xy_group_and_axes(
+        &mut self,
+        chart: &Columns,
+        (axis, across): (&ValueAxis, Across<'_>),
+        (plot, frame): (Edges<Length>, Edges<Length>),
+        axis_line: Vec<Item>,
+    ) -> Option<(Vec<Item>, Option<Vec<Item>>)> {
+        let mut items = Vec::new();
+        match &chart.group {
+            ChartGroup::Scatter {
+                looks, x_values, ..
+            } => {
+                let x_axis = match &across {
+                    Across::Values(x_ax, _) => Some(x_ax),
+                    Across::Bands => None,
+                };
+                let lines = self.series_lines(chart, looks, (axis, None, across), plot)?;
+                self.append_lines_and_axes(
+                    chart,
+                    (axis, x_axis),
+                    plot,
+                    (lines, axis_line),
+                    &mut items,
+                );
+                let context = self.context;
+                let data_labels = x_axis.and_then(|x_ax| {
+                    decisions::chart_data_labels(&context.quirks, || {
+                        self.scatter_data_labels(
+                            chart,
+                            looks,
+                            (axis, x_ax, x_values),
+                            (plot, frame),
+                        )
+                    })
+                });
+                Some((items, data_labels))
+            }
+            ChartGroup::Bubble(bubble) => {
+                let Across::Values(x_axis, _) = across else {
+                    return None;
+                };
+                items.extend(axis_line);
+                items.extend(self.value_axis_at_x(
+                    chart,
+                    (axis, BarDirection::Up),
+                    plot,
+                    Some(&x_axis),
+                ));
+                items.extend(self.bubbles(chart, bubble, (axis, &x_axis), (plot, frame))?);
+                let context = self.context;
+                let data_labels = decisions::chart_data_labels(&context.quirks, || {
+                    self.bubble_data_labels(chart, bubble, (axis, &x_axis), (plot, frame))
+                });
+                Some((items, data_labels))
+            }
+            _ => Some((Vec::new(), None)),
         }
     }
 
@@ -2536,7 +2613,13 @@ impl Layout<'_> {
                 });
                 let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
                 lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
-                self.append_lines_and_axes(chart, axis, plot, (lines, axis_line), &mut items);
+                self.append_lines_and_axes(
+                    chart,
+                    (axis, None),
+                    plot,
+                    (lines, axis_line),
+                    &mut items,
+                );
                 if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
                     items.extend(self.secondary_value_axis(sec, sec_axis, plot));
                 }
@@ -2584,7 +2667,7 @@ impl Layout<'_> {
     fn append_lines_and_axes(
         &mut self,
         chart: &Columns,
-        axis: &ValueAxis,
+        (axis, x_axis): (&ValueAxis, Option<&ValueAxis>),
         plot: Edges<Length>,
         (lines, axis_line): (Vec<Item>, Vec<Item>),
         items: &mut Vec<Item>,
@@ -2593,17 +2676,17 @@ impl Layout<'_> {
         if decisions::chart_axis_before_lines(&self.context.quirks) {
             items.extend(axis_line);
             items.extend(lines);
-            items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
+            items.extend(self.value_axis_at_x(chart, (axis, BarDirection::Up), plot, x_axis));
         } else {
             items.extend(lines);
-            items.extend(self.value_axis(chart, (axis, BarDirection::Up), plot));
+            items.extend(self.value_axis_at_x(chart, (axis, BarDirection::Up), plot, x_axis));
             items.extend(axis_line);
         }
     }
 
     /// What stands across the bottom of the plot area `plot` of a chart in its frame `frame`:
-    /// the bands of its categories, or a scatter chart's x axis ([`Self::x_axis`]), whose last
-    /// label moves the plot area's right edge. `None` when the x axis has no place.
+    /// the bands of its categories, or a scatter/bubble chart's x axis ([`Self::x_axis`]),
+    /// adjusting `plot.left` and `plot.right` for outer X labels and interior Y labels.
     fn axis_across<'a>(
         &mut self,
         chart: &'a Columns,
@@ -2614,9 +2697,21 @@ impl Layout<'_> {
             ChartGroup::Scatter {
                 x_values, x_scale, ..
             } => {
-                let (x_axis, right) = self.x_axis(chart, (x_values, *x_scale), (frame, *plot))?;
+                let (x_axis, left, right) =
+                    self.x_axis(chart, (x_values, *x_scale, None), (frame, *plot))?;
+                plot.left = left;
                 plot.right = right;
                 Some(Across::Values(x_axis, x_values))
+            }
+            ChartGroup::Bubble(b) => {
+                let (x_axis, left, right) = self.x_axis(
+                    chart,
+                    (&b.x_values, b.x_scale, Some(b.bubble_scale)),
+                    (frame, *plot),
+                )?;
+                plot.left = left;
+                plot.right = right;
+                Some(Across::Values(x_axis, &b.x_values))
             }
             ChartGroup::Columns { .. }
             | ChartGroup::Lines { .. }
@@ -3759,7 +3854,7 @@ impl Layout<'_> {
                     items.extend(gradient_line_runs_items(
                         look,
                         &points,
-                        empty_slots,
+                        (empty_slots, chart.span_blanks.is_span()),
                         width.flatten(),
                         (gradient, theme, clip.as_ref()),
                     )?);
@@ -3771,7 +3866,7 @@ impl Layout<'_> {
                     self.append_solid_line_series(
                         (fill, look, vary),
                         &points,
-                        empty_slots,
+                        (empty_slots, chart.span_blanks.is_span()),
                         (width.flatten(), plot, clip.as_ref()),
                         &mut items,
                     )?;
@@ -3787,7 +3882,7 @@ impl Layout<'_> {
         &self,
         (fill, look, vary): (&DrawColor, &LineLook, Option<&crate::chart::VaryPoints>),
         points: &[Option<(Point, Point)>],
-        empty_slots: Option<&[bool]>,
+        (empty_slots, span_blanks): (Option<&[bool]>, bool),
         (width, plot, clip): (Option<Length>, Edges<Length>, Option<&GroupClip>),
         items: &mut Vec<Item>,
     ) -> Option<()> {
@@ -3800,14 +3895,14 @@ impl Layout<'_> {
             items.extend(self.varied_line_runs_items(
                 look,
                 points,
-                empty_slots,
+                (empty_slots, span_blanks),
                 (&vary.colors, width, clip),
             )?);
         } else {
             items.extend(line_runs_items(
                 look,
                 points,
-                empty_slots,
+                (empty_slots, span_blanks),
                 width,
                 (paint, clip),
             )?);
@@ -3857,7 +3952,7 @@ impl Layout<'_> {
         &self,
         look: &LineLook,
         points: &[Option<(Point, Point)>],
-        empty_date_slots: Option<&[bool]>,
+        (empty_date_slots, span_blanks): (Option<&[bool]>, bool),
         (colors, width, clip): (&[DrawColor], Option<Length>, Option<&GroupClip>),
     ) -> Option<Vec<Item>> {
         let Some(width) = width else {
@@ -3867,10 +3962,14 @@ impl Layout<'_> {
         let indexed: Vec<Option<(usize, Point)>> = points
             .iter()
             .enumerate()
-            .filter(|(slot, _)| {
-                !empty_date_slots
-                    .and_then(|empty| empty.get(*slot).copied())
-                    .unwrap_or(false)
+            .filter(|(slot, pt)| {
+                if span_blanks {
+                    pt.is_some()
+                } else {
+                    !empty_date_slots
+                        .and_then(|empty| empty.get(*slot).copied())
+                        .unwrap_or(false)
+                }
             })
             .map(|(slot, pt)| pt.map(|(drawn, _)| (slot, drawn)))
             .collect();
@@ -4089,8 +4188,9 @@ impl Layout<'_> {
         let Some(look) = &chart.x_minor_gridlines else {
             return Vec::new();
         };
-        let minor_unit = match chart.group {
+        let minor_unit = match &chart.group {
             ChartGroup::Scatter { x_scale, .. } => x_scale.minor_unit,
+            ChartGroup::Bubble(b) => b.x_scale.minor_unit,
             _ => None,
         };
         self.axis_minor_gridlines(look, (x_axis, minor_unit, BarDirection::Right), plot)
@@ -4299,12 +4399,24 @@ impl Layout<'_> {
         (axis, direction): (&ValueAxis, BarDirection),
         plot: Edges<Length>,
     ) -> Vec<Item> {
+        self.value_axis_at_x(chart, (axis, direction), plot, None)
+    }
+
+    /// Value axis line and major/minor tick marks, placing a vertical scatter/bubble Y-axis at
+    /// `x_axis.crossing` when `x_axis` is provided and `crossing > low`.
+    fn value_axis_at_x(
+        &mut self,
+        chart: &Columns,
+        (axis, direction): (&ValueAxis, BarDirection),
+        plot: Edges<Length>,
+        x_axis: Option<&ValueAxis>,
+    ) -> Vec<Item> {
         let base_reversed = match direction {
             BarDirection::Up => primary_value_at_right(chart),
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
         let reversed = base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);
-        let axis_at = value_axis_at(chart, plot, direction);
+        let axis_at = self.resolve_value_axis_at(chart, direction, plot, x_axis);
         let mut items = self.run_line(
             &chart.value_axis,
             direction,
@@ -4324,11 +4436,13 @@ impl Layout<'_> {
             lines.top_part(),
             outward_positive,
         ) {
-            for value in axis.labels() {
-                if let Some(at) = self.place(axis, direction.values(plot), value) {
-                    items.extend(self.value_line(&chart.value_axis, direction, span, at));
-                }
-            }
+            self.append_value_ticks(
+                &chart.value_axis,
+                (axis, direction, plot),
+                span,
+                axis.labels(),
+                &mut items,
+            );
         }
         if let Some(span) = tick_span(
             chart.ticks.value.minor,
@@ -4336,13 +4450,48 @@ impl Layout<'_> {
             lines.minor_tick(),
             outward_positive,
         ) {
-            for value in axis.minor_steps(chart.scale.minor_unit) {
-                if let Some(at) = self.place(axis, direction.values(plot), value) {
-                    items.extend(self.value_line(&chart.value_axis, direction, span, at));
-                }
-            }
+            self.append_value_ticks(
+                &chart.value_axis,
+                (axis, direction, plot),
+                span,
+                axis.minor_steps(chart.scale.minor_unit),
+                &mut items,
+            );
         }
         items
+    }
+
+    fn resolve_value_axis_at(
+        &self,
+        chart: &Columns,
+        direction: BarDirection,
+        plot: Edges<Length>,
+        x_axis: Option<&ValueAxis>,
+    ) -> Length {
+        if let Some(x_ax) = x_axis
+            && direction == BarDirection::Up
+            && x_ax.crossing > x_ax.low
+            && let Some(x) = self.place(x_ax, (plot.left, plot.right), x_ax.crossing)
+        {
+            x
+        } else {
+            value_axis_at(chart, plot, direction)
+        }
+    }
+
+    fn append_value_ticks(
+        &self,
+        line: &f_office_drawingml::shape::ShapeLook,
+        (axis, direction, plot): (&ValueAxis, BarDirection, Edges<Length>),
+        span: (Length, Length),
+        steps: impl IntoIterator<Item = Decimal>,
+        items: &mut Vec<Item>,
+    ) {
+        for value in steps {
+            if let Some(at) = self.place(axis, direction.values(plot), value) {
+                items.extend(self.value_line(line, direction, span, at));
+            }
+        }
     }
 
     /// The axis line and major/minor tick marks of a combination chart's secondary right value
@@ -5226,6 +5375,7 @@ fn tick_span(
 mod areas;
 mod bars;
 mod best_fit;
+mod bubble;
 mod categories;
 mod columns_3d;
 mod data_table;

@@ -82,6 +82,7 @@ impl Keys {
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Combo {
                 second: crate::chart::ComboSecond::Areas { .. },
                 ..
@@ -545,12 +546,25 @@ impl Layout<'_> {
             );
         }
         if !matches!(fill, KeyFill::None) {
-            items.push(filled_key_item(
-                fill,
-                (left, top),
-                (side, side),
-                (theme, &self.context.quirks),
-            )?);
+            if matches!(chart.group, ChartGroup::Bubble(_)) {
+                let radius = side.div_toward_zero(2);
+                let center = Point {
+                    x: left + radius,
+                    y: top + radius,
+                };
+                if let Some(item) =
+                    circle_key_item(fill, center, radius, (theme, &self.context.quirks))
+                {
+                    items.push(item);
+                }
+            } else {
+                items.push(filled_key_item(
+                    fill,
+                    (left, top),
+                    (side, side),
+                    (theme, &self.context.quirks),
+                )?);
+            }
         }
         if let Some(outline) = legend_series_outline(chart, index) {
             let rect = Edges {
@@ -958,6 +972,37 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
     }
 }
 
+/// A filled circular legend key of `radius` centered at `center` (for 2-D bubble charts).
+fn circle_key_item(
+    fill: KeyFill<'_>,
+    center: Point,
+    radius: Length,
+    (theme, quirks): (&ShapeTheme, &Quirks),
+) -> Option<Item> {
+    let cmds = super::stroke::disc(center, radius).to_vec();
+    match fill {
+        KeyFill::Color(color) => {
+            let paint = decisions::translucent_paint(quirks, color.resolve(&theme.colors)?);
+            Some(paint.layered_item(path(cmds, paint.color)))
+        }
+        KeyFill::Gradient(gradient) => {
+            let bounds = (
+                Point {
+                    x: center.x - radius,
+                    y: center.y - radius,
+                },
+                Point {
+                    x: center.x + radius,
+                    y: center.y + radius,
+                },
+            );
+            super::MarkerPaint::Gradient(gradient, &theme.colors).fill_item(cmds, bounds)
+        }
+        KeyFill::Pattern(pattern) => pattern_item(cmds, pattern, theme),
+        KeyFill::None => None,
+    }
+}
+
 /// A filled rectangle, gradient, or pattern legend key of `(width, height)` at `(x, y)`.
 pub(super) fn filled_key_item(
     fill: KeyFill<'_>,
@@ -1098,6 +1143,7 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Combo { .. } => {}
     }
     if chart.series_trendlines.iter().any(|v| !v.is_empty()) {
@@ -1108,6 +1154,7 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
             if let Some(vary) = &chart.vary_points {
                 let count = match &chart.group {
                     ChartGroup::Scatter { x_values, .. } => x_values.first()?.len(),
+                    ChartGroup::Bubble(b) => b.x_values.first()?.len(),
                     _ => chart.categories,
                 };
                 if vary.vary_line && !vary.colors.is_empty() {
@@ -1166,6 +1213,11 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
                 .map(|(index, fill)| {
                     let name = match &chart.group {
                         ChartGroup::Scatter { x_values, .. } => x_values
+                            .first()
+                            .and_then(|xs| xs.get(index))
+                            .map(|&v| Cow::Owned(all_digits(v))),
+                        ChartGroup::Bubble(b) => b
+                            .x_values
                             .first()
                             .and_then(|xs| xs.get(index))
                             .map(|&v| Cow::Owned(all_digits(v))),

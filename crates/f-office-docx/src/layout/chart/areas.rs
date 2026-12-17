@@ -451,6 +451,7 @@ impl Layout<'_> {
                     category_name: category_name_at(chart, cat),
                     category_index: cat,
                     value,
+                    bubble_size: None,
                     percent: None,
                     rich_lines,
                 };

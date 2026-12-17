@@ -462,6 +462,7 @@ impl Layout<'_> {
         }
         let scatter_xs = match &chart.group {
             ChartGroup::Scatter { x_values, .. } => Some(x_values.as_slice()),
+            ChartGroup::Bubble(b) => Some(b.x_values.as_slice()),
             _ => None,
         };
         let mid_cat = chart.category_cross().both_mid();

@@ -2569,10 +2569,10 @@ fn ends_a_scatter_charts_plot_area_half_its_last_x_label_left_of_its_twins() {
             };
             let props = super::chart_props(&scatter, scatter.label_size);
             let zero = layout.chart_text(&props, "0").unwrap().width();
-            let (axis, right) = layout
+            let (axis, _, right) = layout
                 .x_axis(
                     &scatter,
-                    (&quarter_x_values(), SetScale::default()),
+                    (&quarter_x_values(), SetScale::default(), None),
                     (frame, plot),
                 )
                 .unwrap();
@@ -5043,12 +5043,13 @@ fn places_manual_axis_titles_and_keeps_scatter_manual_inner_right() {
             );
             let sc_axis = ValueAxis::of(&sc).unwrap();
             let sc_plot = layout.font_line_plot(&sc, &sc_axis, frame).unwrap();
-            let (_, right) = layout
+            let (_, _, right) = layout
                 .x_axis(
                     &sc,
                     (
                         &[vec![decimal("1"), decimal("2"), decimal("3")]],
                         SetScale::default(),
+                        None,
                     ),
                     (frame, sc_plot),
                 )
@@ -5119,8 +5120,8 @@ fn applies_explicit_scatter_x_scale_and_keeps_unclamped_clipped_slope() {
             };
             let y_axis = ValueAxis::of(&scatter).unwrap();
             let plot = layout.font_line_plot(&scatter, &y_axis, frame).unwrap();
-            let (axis, right) = layout
-                .x_axis(&scatter, (&xs, x_scale), (frame, plot))
+            let (axis, _, right) = layout
+                .x_axis(&scatter, (&xs, x_scale, None), (frame, plot))
                 .unwrap();
             assert_eq!(
                 (axis.low, axis.high, axis.unit),
@@ -5436,6 +5437,7 @@ fn formats_pie_whole_percents_and_two_line_default_separator() {
                 show_ser_name: false,
                 show_cat_name: true,
                 show_val: false,
+                bubble_size: crate::chart::BubbleSizeMode::Hidden,
                 percent: PercentMode::Integer,
                 separator: None,
             },
@@ -5487,6 +5489,7 @@ fn outside_end_values_text() -> DataLabelText {
             show_ser_name: false,
             show_cat_name: false,
             show_val: true,
+            bubble_size: crate::chart::BubbleSizeMode::Hidden,
             percent: PercentMode::Hidden,
             separator: None,
         },
@@ -6658,6 +6661,7 @@ fn label_rows_of(name: &str, wrap: crate::quirks::ChartLabelWrap) -> Vec<(String
         category_name: Some(name),
         category_index: 0,
         value: ABOVE,
+        bubble_size: None,
         percent: None,
         rich_lines: None,
     };
@@ -6811,6 +6815,7 @@ fn pie_value_label(position: crate::chart::DataLabelPosition) -> DataLabelText {
             show_ser_name: false,
             show_cat_name: false,
             show_val: true,
+            bubble_size: crate::chart::BubbleSizeMode::Hidden,
             percent: PercentMode::Hidden,
             separator: None,
         },

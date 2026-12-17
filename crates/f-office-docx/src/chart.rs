@@ -326,6 +326,47 @@ pub struct Columns {
     /// Per-point variation of a single-series bar, 3-D column, line, or scatter chart whose
     /// `<c:varyColors>` is on or omitted (ECMA-376 default `true`).
     pub vary_points: Option<VaryPoints>,
+    /// Whether `<c:dispBlanksAs val="span"/>` connects line/scatter segments across blank points.
+    pub span_blanks: BlankSpan,
+    /// Whether a scatter or bubble chart's X or Y `<c:valAx>` explicitly sets
+    /// `<c:crossBetween val="between"/>`, shifting the axis crossing by `-0.5` in data units.
+    pub scatter_cross_between: ScatterCrossBetween,
+}
+
+/// Whether line/scatter segments break at blank points or span across them (`<c:dispBlanksAs>`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BlankSpan {
+    /// Blank points break the series polyline (`dispBlanksAs="gap"` or `"zero"`).
+    #[default]
+    Gap,
+    /// Blank points are bridged directly (`dispBlanksAs="span"`).
+    Span,
+}
+
+impl BlankSpan {
+    const fn from_blanks(blanks: BlankPoints) -> Self {
+        if matches!(blanks, BlankPoints::Span) {
+            Self::Span
+        } else {
+            Self::Gap
+        }
+    }
+
+    /// Whether blank points are bridged directly by the series polyline.
+    #[must_use]
+    pub const fn is_span(self) -> bool {
+        matches!(self, Self::Span)
+    }
+}
+
+/// Which `<c:valAx>` axes of a scatter or bubble chart write `<c:crossBetween val="between"/>`
+/// (shifting that axis's own crossing along the perpendicular axis by `-0.5` when crossing 0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScatterCrossBetween {
+    /// X-axis (`axPos="b"`) wrote `crossBetween="between"`, shifting the horizontal axis along Y.
+    pub x_between: bool,
+    /// Y-axis (`axPos="l"`) wrote `crossBetween="between"`, shifting the vertical axis along X.
+    pub y_between: bool,
 }
 
 impl Columns {
@@ -964,6 +1005,9 @@ pub enum ChartGroup {
         /// What the x value axis sets of its scale (`c:min`, `c:max` and `c:majorUnit`).
         x_scale: SetScale,
     },
+    /// 2-D bubble chart (`c:bubbleChart`, ECMA-376 Part 1, 21.2.2.20): two numeric value axes
+    /// plotting circles at `(x, y)` scaled by `<c:bubbleSize>`.
+    Bubble(Box<BubbleGroup>),
     /// A pie (`c:pieChart`), on a target that draws it (`PlotRules::draws_pies`), or a 3-D pie
     /// (`c:pie3DChart`, `PlotRules::draws_pies_3d`): the first series' points as slices of one
     /// circle, clockwise in their order.
@@ -1037,8 +1081,7 @@ pub enum ChartGroup {
 
 impl ChartGroup {
     /// Whether a chart of this group draws a blank point of a series, as its `c:dispBlanksAs`
-    /// says, where the target draws blank points: a chart of columns, horizontal bars, lines,
-    /// a pie (flat or 3-D), a doughnut, or a combination chart, and not a scatter chart.
+    /// says, where the target draws blank points.
     const fn has_blank_points(&self) -> bool {
         match self {
             Self::Columns { .. }
@@ -1046,11 +1089,17 @@ impl ChartGroup {
             | Self::Columns3D { .. }
             | Self::Lines { .. }
             | Self::Areas { .. }
+            | Self::Scatter { .. }
+            | Self::Bubble(_)
             | Self::Pie { .. }
             | Self::Doughnut { .. }
             | Self::Combo { .. } => true,
-            Self::Scatter { .. } => false,
         }
+    }
+
+    /// Whether this group has two numeric value axes (`Scatter` or `Bubble`).
+    pub(crate) const fn is_xy_values(&self) -> bool {
+        matches!(self, Self::Scatter { .. } | Self::Bubble(_))
     }
 
     /// How a bar, column, or combination group stacks its bar series, or `None` for another chart
@@ -1064,6 +1113,7 @@ impl ChartGroup {
             Self::Lines { .. }
             | Self::Areas { .. }
             | Self::Scatter { .. }
+            | Self::Bubble(_)
             | Self::Pie { .. }
             | Self::Doughnut { .. } => None,
         }
@@ -1083,6 +1133,7 @@ impl ChartGroup {
             | Self::Bars { .. }
             | Self::Columns3D { .. }
             | Self::Scatter { .. }
+            | Self::Bubble(_)
             | Self::Pie { .. }
             | Self::Doughnut { .. } => None,
         }
@@ -1519,6 +1570,7 @@ impl Columns {
             ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
             | ChartGroup::Scatter { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. } => &[],
         }
@@ -1536,6 +1588,7 @@ impl Columns {
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. } => &[],
         }
@@ -1549,7 +1602,8 @@ impl Columns {
         let other_group = match self.group {
             ChartGroup::Scatter { .. } => ChartReason::Scatter,
             ChartGroup::Bars { .. } => ChartReason::HorizontalBars,
-            ChartGroup::Pie { .. }
+            ChartGroup::Bubble(_)
+            | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. } => ChartReason::OtherGroup,
@@ -1649,6 +1703,7 @@ impl Columns {
             {
                 match &self.group {
                     ChartGroup::Scatter { x_values, .. } => x_values.is_empty(),
+                    ChartGroup::Bubble(b) => b.x_values.is_empty(),
                     _ => self.category_names.is_none(),
                 }
             }
@@ -2098,8 +2153,9 @@ impl LabelMarkup {
     /// left out elsewhere.
     fn drawn(
         self,
-        (drawn_at, allow_percent, square_keys, rules): (
+        (drawn_at, allow_percent, allow_bubble, square_keys, rules): (
             &[DataLabelPosition],
+            bool,
             bool,
             bool,
             PlotRules,
@@ -2129,10 +2185,13 @@ impl LabelMarkup {
                 box_look,
                 text_align,
             } => {
-                if show_default && !drawn_at.contains(&position) {
-                    return SeriesLabels::Other;
-                }
-                if show_default && bubble_size && !rules.draws_without_absent_parts() {
+                let label_ctx = (drawn_at, allow_percent, allow_bubble, square_keys, rules);
+                let show_bubble = show_default && bubble_size && allow_bubble;
+                let bad_bubble = show_default
+                    && bubble_size
+                    && !allow_bubble
+                    && !rules.draws_without_absent_parts();
+                if (show_default && !drawn_at.contains(&position)) || bad_bubble {
                     return SeriesLabels::Other;
                 }
                 let legend_key = LabelKeyMode::of(show_default && parts.legend_key.is_shown());
@@ -2144,18 +2203,14 @@ impl LabelMarkup {
                         show_default,
                         *parts,
                         (&format, &source_format),
-                        (allow_percent, rules),
+                        (allow_percent, show_bubble, rules),
                     )
                 else {
                     return SeriesLabels::Other;
                 };
-                let Some(resolved_points) = resolve_point_overrides(
-                    point_overrides,
-                    position,
-                    (drawn_at, allow_percent, square_keys, rules),
-                    text,
-                    warnings,
-                ) else {
+                let Some(resolved_points) =
+                    resolve_point_overrides(point_overrides, position, label_ctx, text, warnings)
+                else {
                     return SeriesLabels::Other;
                 };
                 let Some(resolved_formats) = resolve_point_formats(
@@ -2190,6 +2245,7 @@ impl LabelMarkup {
                         show_ser_name: show_ser,
                         show_cat_name: show_cat,
                         show_val,
+                        bubble_size: BubbleSizeMode::of(show_bubble),
                         percent,
                         separator: parts_sep,
                     },
@@ -2215,7 +2271,7 @@ fn resolve_series_parts(
     active: bool,
     mut parts: MarkupLabelParts,
     (format, source_format): (&FormatCode, &FormatCode),
-    (allow_percent, rules): (bool, PlotRules),
+    (allow_percent, show_bubble, rules): (bool, bool, PlotRules),
 ) -> Option<(LabelFormat, PercentMode, Option<String>, bool, bool, bool)> {
     if !active {
         return Some((
@@ -2228,11 +2284,20 @@ fn resolve_series_parts(
         ));
     }
     if parts.percent == MarkupPercent::Shown && !allow_percent {
-        let other_part = parts.show_val || parts.show_cat_name || parts.show_ser_name;
+        let other_part =
+            parts.show_val || parts.show_cat_name || parts.show_ser_name || show_bubble;
         if !rules.draws_without_absent_parts() || !other_part {
             return None;
         }
         parts.percent = MarkupPercent::Hidden;
+    }
+    if !parts.show_val
+        && !parts.show_cat_name
+        && !parts.show_ser_name
+        && !show_bubble
+        && parts.percent == MarkupPercent::Hidden
+    {
+        return None;
     }
     let val_code = if parts.percent == MarkupPercent::Shown
         && parts.own_format.as_ref().is_some_and(|f| f.0.contains('%'))
@@ -2302,7 +2367,13 @@ fn resolve_rich_field_formats(
 fn resolve_point_overrides(
     overrides: Vec<(usize, MarkupPointLabel)>,
     series_position: DataLabelPosition,
-    (drawn_at, allow_percent, square_keys, rules): (&[DataLabelPosition], bool, bool, PlotRules),
+    (drawn_at, allow_percent, allow_bubble, square_keys, rules): (
+        &[DataLabelPosition],
+        bool,
+        bool,
+        bool,
+        PlotRules,
+    ),
     text: &ChartText,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Option<Vec<(usize, PointLabelOverride)>> {
@@ -2322,9 +2393,10 @@ fn resolve_point_overrides(
                 if !drawn_at.contains(&effective_pos) {
                     return None;
                 }
+                let show_bubble = spec.bubble_size && allow_bubble;
                 let parts = drawn_point_parts(
                     spec.parts,
-                    (spec.bubble_size, spec.labels_format),
+                    (spec.bubble_size && !allow_bubble, spec.labels_format),
                     (allow_percent, square_keys, rules),
                 )?;
                 let legend_key = parts.legend_key;
@@ -2342,7 +2414,7 @@ fn resolve_point_overrides(
                             true,
                             parts,
                             (&spec.format, &spec.source_format),
-                            (allow_percent, rules),
+                            (allow_percent, show_bubble, rules),
                         )?
                     };
                 let fill = *spec.fill;
@@ -2368,6 +2440,7 @@ fn resolve_point_overrides(
                                 show_ser_name: show_ser,
                                 show_cat_name: show_cat,
                                 show_val,
+                                bubble_size: BubbleSizeMode::of(show_bubble),
                                 percent,
                                 separator: sep,
                             },
@@ -2706,7 +2779,7 @@ fn read_point_label(
     let show_cat_name = shown("showCatName");
     let show_ser_name = shown("showSerName");
     let show_percent = shown("showPercent");
-    let any_part = show_val || show_cat_name || show_ser_name || show_percent;
+    let any_part = show_val || show_cat_name || show_ser_name || show_percent || bubble_size;
     if legend_key.is_shown() && (rich_lines.is_some() || !any_part) {
         return None;
     }
@@ -2790,7 +2863,7 @@ fn read_series_label_parts(
     let show_ser_name = shown("showSerName");
     let show_percent = shown("showPercent");
     let show_bubble = shown("showBubbleSize");
-    let any_part = show_val || show_cat_name || show_ser_name || show_percent;
+    let any_part = show_val || show_cat_name || show_ser_name || show_percent || show_bubble;
     let parts = MarkupLabelParts {
         legend_key: LabelKeyMode::of(shown("showLegendKey")),
         show_ser_name,
@@ -3536,6 +3609,28 @@ impl PercentMode {
     }
 }
 
+/// Whether a bubble chart's data label includes the bubble size (`c:showBubbleSize`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BubbleSizeMode {
+    /// Bubble size is omitted from the label text.
+    #[default]
+    Hidden,
+    /// Bubble size is included in the label text.
+    Shown,
+}
+
+impl BubbleSizeMode {
+    const fn of(shown: bool) -> Self {
+        if shown { Self::Shown } else { Self::Hidden }
+    }
+
+    /// Whether the bubble size part is shown.
+    #[must_use]
+    pub const fn is_shown(self) -> bool {
+        matches!(self, Self::Shown)
+    }
+}
+
 /// Which text parts and separator a series' drawn data labels display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataLabelParts {
@@ -3547,6 +3642,8 @@ pub struct DataLabelParts {
     pub show_cat_name: bool,
     /// Whether to include the formatted point value (`c:showVal`).
     pub show_val: bool,
+    /// Whether to include the bubble size (`c:showBubbleSize`, bubble charts).
+    pub bubble_size: BubbleSizeMode,
     /// Whether and how to include the point's share percentage (`c:showPercent`, pies/doughnuts).
     pub percent: PercentMode,
     /// Explicit `<c:separator>` text, or `None` when omitted (Word defaults to `"\n"` when
@@ -3561,6 +3658,7 @@ impl Default for DataLabelParts {
             show_ser_name: false,
             show_cat_name: false,
             show_val: true,
+            bubble_size: BubbleSizeMode::Hidden,
             percent: PercentMode::Hidden,
             separator: None,
         }
@@ -3571,7 +3669,11 @@ impl DataLabelParts {
     /// Whether the label shows only the formatted value (`c:showVal` alone).
     #[must_use]
     pub const fn is_value_only(&self) -> bool {
-        self.show_val && !self.show_ser_name && !self.show_cat_name && !self.percent.is_shown()
+        self.show_val
+            && !self.show_ser_name
+            && !self.show_cat_name
+            && !self.bubble_size.is_shown()
+            && !self.percent.is_shown()
     }
 
     /// The separator placed between consecutive displayed parts.
@@ -4776,6 +4878,8 @@ enum Group {
     Areas(Areas),
     /// A scatter chart (`c:scatterChart`).
     Scatter(Scatter),
+    /// A 2-D bubble chart (`c:bubbleChart`).
+    Bubble(bubble::Bubble),
     /// A pie chart (`c:pieChart`).
     Pie(pie::PieGroup),
     /// A doughnut chart (`c:doughnutChart`).
@@ -6129,29 +6233,11 @@ impl Group {
             .collect();
         let group_labels = doc.child(node, C, "dLbls");
         if doc.is(node, C, "lineChart") {
-            let grouping = line_or_area_grouping(doc, node);
-            let extras = LineExtrasMarkup::read(doc, node);
-            let shows_markers =
-                Flag::of(doc, node, "marker").reads_on(reader.missing_chart_flags(), false);
-            let uniform_colors =
-                !Flag::of(doc, node, "varyColors").reads_on(reader.missing_chart_flags(), true);
-            let settings = series
-                .iter()
-                .map(|&ser| SeriesLine::read(reader, ser))
-                .collect();
-            let series = series
-                .into_iter()
-                .map(|ser| ChartSeries::read(reader, (ser, group_labels), line_of, "val"))
-                .collect();
-            return Ok(Self::Lines(Lines {
-                grouping,
-                extras,
-                shows_markers,
-                uniform_colors,
-                series,
-                settings,
-                ax_ids: axis_ids_of(doc, node),
-            }));
+            return Ok(Self::Lines(Lines::read(
+                reader,
+                node,
+                (series, group_labels),
+            )));
         }
         if doc.is(node, C, "areaChart") {
             return Ok(Self::Areas(Areas::read(
@@ -6162,6 +6248,13 @@ impl Group {
         }
         if doc.is(node, C, "scatterChart") {
             return Ok(Self::Scatter(Scatter::read(
+                reader,
+                node,
+                (series, group_labels),
+            )));
+        }
+        if doc.is(node, C, "bubbleChart") {
+            return Ok(Self::Bubble(bubble::Bubble::read(
                 reader,
                 node,
                 (series, group_labels),
@@ -6222,6 +6315,39 @@ impl Group {
     }
 }
 
+impl Lines {
+    fn read(
+        reader: &mut PartReader,
+        node: NodeId,
+        (series, group_labels): (Vec<NodeId>, Option<NodeId>),
+    ) -> Self {
+        let doc = reader.doc;
+        let grouping = line_or_area_grouping(doc, node);
+        let extras = LineExtrasMarkup::read(doc, node);
+        let shows_markers =
+            Flag::of(doc, node, "marker").reads_on(reader.missing_chart_flags(), false);
+        let uniform_colors =
+            !Flag::of(doc, node, "varyColors").reads_on(reader.missing_chart_flags(), true);
+        let settings = series
+            .iter()
+            .map(|&ser| SeriesLine::read(reader, ser))
+            .collect();
+        let series = series
+            .into_iter()
+            .map(|ser| ChartSeries::read(reader, (ser, group_labels), line_of, "val"))
+            .collect();
+        Self {
+            grouping,
+            extras,
+            shows_markers,
+            uniform_colors,
+            series,
+            settings,
+            ax_ids: axis_ids_of(doc, node),
+        }
+    }
+}
+
 impl Scatter {
     /// Reads the scatter group `node`, whose series are `series` and whose data labels are
     /// `group_labels`.
@@ -6278,21 +6404,22 @@ impl Scatter {
     /// lines that are not a drawn case's ([`Lines::drawn`]), where a series whose line has no
     /// fill draws its markers alone.
     fn drawn(
-        self,
+        mut self,
         doc: &Document,
         palette: Option<StylePalette>,
         rules: PlotRules,
     ) -> Result<(ChartGroup, Vec<ChartSeries>, FormatCode, bool, bool), ChartReason> {
+        let style_ok = match self.style {
+            Some(ScatterStyle::LineMarker | ScatterStyle::Line) => true,
+            Some(ScatterStyle::Marker) => rules.draws_style_look(),
+            Some(ScatterStyle::SmoothMarker | ScatterStyle::Smooth) => rules.draws_smooth_lines(),
+            _ => false,
+        };
+        if matches!(self.style, Some(ScatterStyle::Line | ScatterStyle::Smooth)) {
+            self.lines.shows_markers = false;
+        }
         meets([
-            (
-                match self.style {
-                    Some(ScatterStyle::LineMarker) => true,
-                    Some(ScatterStyle::Marker) => rules.draws_style_look(),
-                    Some(ScatterStyle::SmoothMarker) => rules.draws_smooth_lines(),
-                    _ => false,
-                },
-                ChartReason::ScatterStyle,
-            ),
+            (style_ok, ChartReason::ScatterStyle),
             (
                 rules.bar_color_mode(self.uniform_colors, self.lines.series.len())
                     != BarColorMode::None,
@@ -6305,22 +6432,16 @@ impl Scatter {
             .into_iter()
             .collect::<Option<_>>()
             .ok_or(ChartReason::SeriesValues)?;
-        meets([
-            (
-                x_values
-                    .iter()
-                    .zip(&self.lines.series)
-                    .all(|(xs, series)| match &series.values {
-                        CachedValues::Points(ys) => ys.len() == xs.len(),
-                        CachedValues::Uncached | CachedValues::Unread => true,
-                    }),
-                ChartReason::SeriesLengths,
-            ),
-            (
-                !x_values.iter().flatten().any(|x| x.digits.is_negative()),
-                ChartReason::NegativeValue,
-            ),
-        ])?;
+        meets([(
+            x_values
+                .iter()
+                .zip(&self.lines.series)
+                .all(|(xs, series)| match &series.values {
+                    CachedValues::Points(ys) => ys.len() == xs.len(),
+                    CachedValues::Uncached | CachedValues::Unread => true,
+                }),
+            ChartReason::SeriesLengths,
+        )])?;
         let x_format = self
             .x_formats
             .into_iter()
@@ -7316,7 +7437,9 @@ impl Part {
             &mut warnings,
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
-        let (lines, category_label_fill, value_label_fill) = drawn_lines(
+        let scatter_cross_between = xy_cross_between(&group, &category_axis, &value_axis);
+        let span_blanks = BlankSpan::from_blanks(chart.blanks);
+        let lines = drawn_lines(
             doc,
             chart.area,
             (category_axis, value_axis),
@@ -7328,8 +7451,17 @@ impl Part {
             chart.plot_area_props,
             (axis_lines, style_row, style_palette),
         );
+        let extras = (
+            secondary_axis,
+            display_units,
+            plot_area_look,
+            axis_lines,
+            style.is_dark(),
+            span_blanks,
+            scatter_cross_between,
+        );
         Ok(Self::assemble(
-            (lines, category_label_fill, value_label_fill),
+            lines,
             (group, resolved, legend, axis_text),
             (
                 title,
@@ -7338,13 +7470,7 @@ impl Part {
                 (category_crossing, value_crossing),
                 value_format,
             ),
-            (
-                secondary_axis,
-                display_units,
-                plot_area_look,
-                axis_lines,
-                style.is_dark(),
-            ),
+            extras,
             warnings,
         ))
     }
@@ -7364,12 +7490,22 @@ impl Part {
             (Option<CategoryCrossing>, ValueCrossing),
             Option<LabelFormat>,
         ),
-        (secondary_axis, display_units, plot_area_look, axis_lines, dark_style): (
+        (
+            secondary_axis,
+            display_units,
+            plot_area_look,
+            axis_lines,
+            dark_style,
+            span_blanks,
+            scatter_cross_between,
+        ): (
             Option<Box<SecondaryValueAxis>>,
             Option<DisplayUnits>,
             Option<ShapeLook>,
             bool,
             bool,
+            BlankSpan,
+            ScatterCrossBetween,
         ),
         mut warnings: Warnings<DrawingMlWarning>,
     ) -> Look<Self> {
@@ -7436,6 +7572,8 @@ impl Part {
                 series_trendlines: resolved.series_trendlines,
                 empty_date_slots: resolved.empty_date_slots,
                 vary_points: resolved.vary_points,
+                span_blanks,
+                scatter_cross_between,
             },
         };
         if dark_style {
@@ -7443,6 +7581,61 @@ impl Part {
         }
         Warned::new(part, warnings)
     }
+}
+
+fn xy_cross_between(
+    group: &ChartGroup,
+    category_axis: &Axis,
+    value_axis: &Axis,
+) -> ScatterCrossBetween {
+    if !group.is_xy_values() {
+        return ScatterCrossBetween::default();
+    }
+    ScatterCrossBetween {
+        x_between: category_axis.cross_between == Some(false),
+        y_between: value_axis.cross_between == Some(false),
+    }
+}
+
+fn drawn_scatter_group(
+    doc: &Document,
+    scatter: Scatter,
+    line_palette: Option<StylePalette>,
+    rules: PlotRules,
+) -> Result<DrawnGroup, ChartReason> {
+    if !rules.draws_scatter() {
+        return Err(ChartReason::Scatter);
+    }
+    let (group, series, x_format, vary_by_category, vary_line) =
+        scatter.drawn(doc, line_palette, rules)?;
+    Ok(DrawnGroup {
+        group,
+        series,
+        vary_by_category,
+        vary_line,
+        x_format: Some(x_format),
+        line_ax_ids: Vec::new(),
+    })
+}
+
+fn drawn_bubble_group(
+    doc: &Document,
+    bubble: bubble::Bubble,
+    style_palette: Option<StylePalette>,
+    rules: PlotRules,
+) -> Result<DrawnGroup, ChartReason> {
+    if !rules.draws_scatter() {
+        return Err(ChartReason::OtherGroup);
+    }
+    let (group, series, x_format, vary_by_category) = bubble.drawn(doc, style_palette, rules)?;
+    Ok(DrawnGroup {
+        group,
+        series,
+        vary_by_category,
+        vary_line: false,
+        x_format: Some(x_format),
+        line_ax_ids: Vec::new(),
+    })
 }
 
 /// Drawn series, outlines, category names/levels, and optional data table for [`Part::of`].
@@ -7635,12 +7828,13 @@ fn resolve_vary_points(
                 .unwrap_or_default();
             Some(VaryPoints { colors, vary_line })
         }
-        ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Columns3D { .. } => {
-            Some(VaryPoints {
-                colors: Vec::new(),
-                vary_line: false,
-            })
-        }
+        ChartGroup::Columns { .. }
+        | ChartGroup::Bars { .. }
+        | ChartGroup::Columns3D { .. }
+        | ChartGroup::Bubble(_) => Some(VaryPoints {
+            colors: Vec::new(),
+            vary_line: false,
+        }),
         ChartGroup::Areas { .. }
         | ChartGroup::Combo { .. }
         | ChartGroup::Pie { .. }
@@ -7853,10 +8047,7 @@ fn resolve_categories_and_data_table(
                 | ChartGroup::Combo { .. }
         );
     let unequal = rules.draws_blank_points()
-        && !matches!(
-            group,
-            ChartGroup::Scatter { .. } | ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. }
-        );
+        && !matches!(group, ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. });
     let categories = categories_of(series, unequal, data_table.is_some() && !supported)?;
     let resolved = data_table.map(|table| Box::new(table.resolve(doc, text, style, warnings)));
     Ok((categories, resolved))
@@ -7895,10 +8086,10 @@ fn drawn_lines(
         category_axis.tick_marks,
     );
     let is_2d = !matches!(group, ChartGroup::Columns3D { .. });
-    let x_gridlines = (matches!(group, ChartGroup::Scatter { .. }) || (axis_lines && is_2d))
+    let x_gridlines = (group.is_xy_values() || (axis_lines && is_2d))
         .then_some(category_axis.gridlines)
         .flatten();
-    let x_minor_gridlines = (matches!(group, ChartGroup::Scatter { .. }) && axis_lines)
+    let x_minor_gridlines = (group.is_xy_values() && axis_lines)
         .then_some(category_axis.minor_gridlines)
         .flatten();
     let minor_gridlines = (axis_lines && is_2d)
@@ -7927,22 +8118,24 @@ fn drawn_lines(
     )
 }
 
-/// Copies the scatter x-axis explicit bounds and major unit from `axis` into `group`.
-const fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
-    if let ChartGroup::Scatter { x_scale, .. } = group {
-        *x_scale = axis.set_scale();
+/// Copies the scatter or bubble x-axis explicit bounds and major unit from `axis` into `group`.
+fn set_scatter_x_scale(group: &mut ChartGroup, axis: &Axis) {
+    match group {
+        ChartGroup::Scatter { x_scale, .. } => *x_scale = axis.set_scale(),
+        ChartGroup::Bubble(b) => b.x_scale = axis.set_scale(),
+        _ => {}
     }
 }
 
 /// Resolves `(category_crossing, value_crossing)` for `group` from the written `(category, value)`
-/// axis crossings. Scatter charts use a numeric x-axis and keep only automatic crossings; 3-D
-/// columns keep only the start value crossing and non-`max` category crossings.
+/// axis crossings. Scatter and bubble charts use two numeric value axes and keep only automatic
+/// crossings; 3-D columns keep only the start value crossing and non-`max` category crossings.
 fn axis_crossings(
     group: &ChartGroup,
     (category, value): (Crossing, Crossing),
     rules: PlotRules,
 ) -> Option<(CategoryCrossing, ValueCrossing)> {
-    if matches!(group, ChartGroup::Scatter { .. }) {
+    if group.is_xy_values() {
         return matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
             .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start));
     }
@@ -8158,19 +8351,10 @@ fn drawn_group(
             return drawn_areas(doc, areas, (style_palette, style_row), rules, warnings);
         }
         Ok([Group::Scatter(scatter)]) => {
-            if !rules.draws_scatter() {
-                return Err(ChartReason::Scatter);
-            }
-            let (group, series, x_format, vary_by_category, vary_line) =
-                scatter.drawn(doc, line_palette, rules)?;
-            return Ok(DrawnGroup {
-                group,
-                series,
-                vary_by_category,
-                vary_line,
-                x_format: Some(x_format),
-                line_ax_ids: Vec::new(),
-            });
+            return drawn_scatter_group(doc, scatter, line_palette, rules);
+        }
+        Ok([Group::Bubble(bubble)]) => {
+            return drawn_bubble_group(doc, bubble, style_palette, rules);
         }
         // Pies and doughnuts have their own drawn cases ([`pie::part`], [`pie::doughnut_part`]).
         Ok([Group::Pie(_) | Group::Doughnut(_)]) => return Err(ChartReason::OtherGroup),
@@ -8694,12 +8878,27 @@ fn retain_group_looks(group: &mut ChartGroup, keep: &[bool]) -> Result<(), Chart
             }
             *bar_count = kept_bars;
         }
+        ChartGroup::Scatter {
+            looks, x_values, ..
+        } => {
+            let mut it = keep.iter().copied();
+            looks.retain(|_| it.next().unwrap_or(false));
+            let mut x_it = keep.iter().copied();
+            x_values.retain(|_| x_it.next().unwrap_or(false));
+        }
+        ChartGroup::Bubble(b) => {
+            let mut it = keep.iter().copied();
+            b.outlines.retain(|_| it.next().unwrap_or(false));
+            let mut x_it = keep.iter().copied();
+            b.x_values.retain(|_| x_it.next().unwrap_or(false));
+            let mut s_it = keep.iter().copied();
+            b.sizes.retain(|_| s_it.next().unwrap_or(false));
+        }
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
         | ChartGroup::Pie { .. }
-        | ChartGroup::Doughnut { .. }
-        | ChartGroup::Scatter { .. } => {}
+        | ChartGroup::Doughnut { .. } => {}
     }
     Ok(())
 }
@@ -8809,6 +9008,7 @@ fn drawn_series_of(
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Combo {
                 second: ComboSecond::Areas { .. },
                 ..
@@ -8836,9 +9036,12 @@ fn drawn_series_of(
                 ..
             } if series_index >= *bar_count
         );
-        let drawn_at = drawn_label_positions(group, is_bar && !is_combo_area, is_combo_area);
-        let labels = labels.drawn((drawn_at, false, is_bar, rules), text, warnings);
-        let values = values.drawn((group.has_blank_points(), blanks), rules)?;
+        let is_bubble = matches!(group, ChartGroup::Bubble(_));
+        let allow_span = matches!(group, ChartGroup::Lines { .. } | ChartGroup::Scatter { .. });
+        let drawn_at =
+            drawn_label_positions(group, is_bar && !is_combo_area && !is_bubble, is_combo_area);
+        let labels = labels.drawn((drawn_at, false, is_bubble, is_bar, rules), text, warnings);
+        let values = values.drawn((group.has_blank_points(), allow_span, blanks), rules)?;
         let fill = resolve_series_fill(
             RawSeriesFill {
                 fill,
@@ -8888,7 +9091,13 @@ const fn drawn_label_positions(
             Some(BarStacking::Stacked | BarStacking::PercentStacked) => &STACKED_LABEL_POSITIONS,
             None => &[],
         }
-    } else if matches!(group, ChartGroup::Lines { .. } | ChartGroup::Combo { .. }) {
+    } else if matches!(
+        group,
+        ChartGroup::Lines { .. }
+            | ChartGroup::Scatter { .. }
+            | ChartGroup::Bubble(_)
+            | ChartGroup::Combo { .. }
+    ) {
         &LINE_LABEL_POSITIONS
     } else {
         &[]
@@ -8987,7 +9196,7 @@ fn drawn_axes(
     let numeric_categories = date_axis::has_numeric_categories(series);
     let cat_ctx = (text_categories, numeric_categories, rules);
     let (mut category_axis, mut value_axis, secondary_axes) = match group {
-        ChartGroup::Scatter { .. } => {
+        ChartGroup::Scatter { .. } | ChartGroup::Bubble(_) => {
             let (x, y) = x_and_y(axes, rules)?;
             (x, y, None)
         }
@@ -9047,6 +9256,7 @@ fn drawn_axes(
                 | ChartGroup::Lines { .. }
                 | ChartGroup::Areas { .. }
                 | ChartGroup::Scatter { .. }
+                | ChartGroup::Bubble(_)
                 | ChartGroup::Combo { .. }
         );
     let swapped = group.is_horizontal_bars();
@@ -9277,6 +9487,7 @@ fn category_cross(
         ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. } => return CategoryCross::default(),
     };
@@ -9290,13 +9501,8 @@ fn category_cross(
 /// stand elsewhere than next to it, besides deleted or `none`-labeled axes under
 /// [`PlotRules::draws_deleted_axis`] and `low` category labels under
 /// [`PlotRules::draws_low_labels`].
-fn resolved_value_labels(
-    value: &Axis,
-    group: &ChartGroup,
-    allow_hidden: bool,
-    allow_edges: bool,
-) -> ValueLabels {
-    if matches!(group, ChartGroup::Scatter { .. }) || !allow_hidden {
+fn resolved_value_labels(value: &Axis, allow_hidden: bool, allow_edges: bool) -> ValueLabels {
+    if !allow_hidden {
         return ValueLabels::Shown;
     }
     match (value.deleted, value.labels) {
@@ -9320,6 +9526,8 @@ fn axis_forms(
             | ChartGroup::Bars { .. }
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
+            | ChartGroup::Scatter { .. }
+            | ChartGroup::Bubble(_)
             | ChartGroup::Combo { .. }
     );
     let allow_edges = is_2d_category && rules.draws_low_labels();
@@ -9327,10 +9535,10 @@ fn axis_forms(
         && rules.draws_style_look()
         && !matches!(
             group,
-            ChartGroup::Scatter { .. } | ChartGroup::Columns3D { .. }
+            ChartGroup::Scatter { .. } | ChartGroup::Bubble(_) | ChartGroup::Columns3D { .. }
         );
     let forms = AxisForms {
-        value_labels: resolved_value_labels(value, group, allow_hidden, allow_edges),
+        value_labels: resolved_value_labels(value, allow_hidden, allow_edges),
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
@@ -9369,7 +9577,6 @@ fn x_and_y(axes: Vec<Axis>, rules: PlotRules) -> Result<(Axis, Axis), ChartReaso
         (Some(AxisPlace::Left), Some(AxisPlace::Bottom)) => (second, first),
         _ => return Err(ChartReason::ScatterAxes),
     };
-    let scaling = &x.scaling;
     meets([
         (
             x.kind == AxisKind::Value && y.kind == AxisKind::Value,
@@ -9379,20 +9586,8 @@ fn x_and_y(axes: Vec<Axis>, rules: PlotRules) -> Result<(Axis, Axis), ChartReaso
             x.minor_gridlines.is_none() || rules.draws_style_look(),
             ChartReason::XGridlines,
         ),
-        (
-            scaling.log_base.is_none()
-                && scaling.orientation == Orientation::MinMax
-                && x.major_unit.is_none_or(Decimal::is_positive)
-                && x.minor_unit.is_none_or(Decimal::is_positive)
-                && scaling.min.is_none_or(|min| !min.digits.is_negative())
-                && scaling.max.is_none_or(Decimal::is_positive)
-                && scaling
-                    .min
-                    .zip(scaling.max)
-                    .is_none_or(|(min, max)| min < max),
-            ChartReason::ValueScale,
-        ),
     ])?;
+    check_value_scale(&x)?;
     Ok((x, y))
 }
 
@@ -9740,7 +9935,7 @@ impl CachedValues {
     /// spans, and values that F-Office does not read give [`ChartReason::SeriesValues`].
     fn drawn(
         self,
-        (blank_group, blanks): (bool, BlankPoints),
+        (blank_group, allow_span, blanks): (bool, bool, BlankPoints),
         rules: PlotRules,
     ) -> Result<Vec<Option<Decimal>>, ChartReason> {
         let points = match self {
@@ -9757,6 +9952,7 @@ impl CachedValues {
                 .into_iter()
                 .map(|point| Some(point.unwrap_or(Decimal::ZERO)))
                 .collect()),
+            BlankPoints::Span if allow_span => Ok(points),
             BlankPoints::Span => Err(ChartReason::SeriesValues),
         }
     }
@@ -10302,10 +10498,13 @@ impl Columns {
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
             vary_points: None,
+            span_blanks: BlankSpan::Gap,
+            scatter_cross_between: ScatterCrossBetween::default(),
         }
     }
 }
 
+mod bubble;
 mod columns_3d;
 mod date_axis;
 mod error_bars;
@@ -10313,6 +10512,8 @@ mod label_format;
 mod pie;
 mod trendlines;
 pub(crate) mod user_shapes;
+
+pub use bubble::{BubbleGroup, BubbleSizeRepresents};
 
 pub(crate) use columns_3d::{BarShape, ColumnView, WallLook};
 pub use error_bars::{ErrorBarType, ErrorBarValue, ErrorBars};

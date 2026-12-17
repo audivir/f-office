@@ -1316,6 +1316,31 @@ pub const CHART_SCATTER_ZERO_SPACING: i64 = 75;
 /// - unit: points
 /// - status: measured
 pub const CHART_SCATTER_CLIP_ROOM: Length = point_parts(75, PERCENT);
+/// The largest bubble's unscaled diameter as a share of the available inner chart span at
+/// `bubbleScale = 100` (numerator and denominator: 3/10, so scaled diameter share is
+/// `f / (1 + f)` where `f = (3/10) * (bubbleScale / 100)`).
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_BUBBLE_DIAMETER_SHARE: (i64, i64) = (3, 10);
+/// The total inset subtracted from a bubble chart's frame width and height (5 pt on each side)
+/// before subtracting title and legend room to compute the maximum bubble diameter.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_BUBBLE_FRAME_INSET: Length = points(10);
+/// The default bubble scale percentage when `<c:bubbleScale>` is omitted (ECMA-376 Part 1,
+/// 21.2.2.21).
+///
+/// - unit: percent
+/// - status: specified
+pub const CHART_BUBBLE_DEFAULT_SCALE: u32 = 100;
+/// The stroke width of a negative bubble's black outline when `<c:showNegBubbles val="1"/>`
+/// draws it hollow white-filled: 0.75 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_BUBBLE_NEG_OUTLINE_WIDTH: Length = point_parts(75, PERCENT);
 /// The parts of the difference of an inner point's two neighbors that a smooth chart line's
 /// tangent at the point takes: a sixth.
 ///

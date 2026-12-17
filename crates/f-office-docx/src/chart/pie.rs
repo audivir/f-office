@@ -627,7 +627,7 @@ pub(super) fn part(
     let first = pie.series.into_iter().next().ok_or(ChartReason::NoSeries)?;
     let label_place = label_place(&first.labels, pie.label_position)?;
     let mut warnings = Warnings::new();
-    let values = first.values.drawn((true, blanks), rules)?;
+    let values = first.values.drawn((true, false, blanks), rules)?;
     let slice_count = values.len();
     let slices = slice_explosions(slice_count, pie.series_explosion, &pie.point_explosions);
     let explosion = rules.pie_explosion(pie.series_explosion, slices)?;
@@ -651,7 +651,7 @@ pub(super) fn part(
         style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
     });
     let labels = first.labels.drawn(
-        (&PIE_LABEL_POSITIONS, true, true, rules),
+        (&PIE_LABEL_POSITIONS, true, false, true, rules),
         &text,
         &mut warnings,
     );
@@ -796,7 +796,7 @@ fn doughnut_series(
         {
             return Err(ChartReason::PieLabels);
         }
-        let values = ring.series.values.drawn((true, blanks), rules)?;
+        let values = ring.series.values.drawn((true, false, blanks), rules)?;
         let slice_count = values.len();
         let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
         shadows.push(super::SeriesShadows::of(
@@ -810,7 +810,7 @@ fn doughnut_series(
             warnings,
         )?;
         let labels = ring.series.labels.drawn(
-            (&DOUGHNUT_LABEL_POSITIONS, true, true, rules),
+            (&DOUGHNUT_LABEL_POSITIONS, true, false, true, rules),
             text,
             warnings,
         );
@@ -965,6 +965,8 @@ fn radial_part(
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
             vary_points: None,
+            span_blanks: super::BlankSpan::Gap,
+            scatter_cross_between: super::ScatterCrossBetween::default(),
         },
     };
     if line_mode.is_dark() {

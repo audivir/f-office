@@ -56,7 +56,12 @@ impl Layout<'_> {
         else {
             return (Vec::new(), false);
         };
-        let (mut items, mut all) = self.shown_value_labels(chart, axis, plot, value_lines);
+        let x_axis_ref = match &across {
+            Across::Values(x_axis, _) => Some(x_axis),
+            Across::Bands => None,
+        };
+        let (mut items, mut all) =
+            self.shown_value_labels(chart, (axis, x_axis_ref), plot, value_lines);
         if let (Some(sec), Some(sec_axis)) = (chart.secondary_axis.as_deref(), secondary) {
             let (sec_items, sec_all) = self.shown_secondary_value_labels(sec, sec_axis, plot);
             items.extend(sec_items);
@@ -99,14 +104,14 @@ impl Layout<'_> {
     pub(super) fn shown_value_labels(
         &mut self,
         chart: &Columns,
-        axis: &ValueAxis,
+        (axis, x_axis): (&ValueAxis, Option<&ValueAxis>),
         plot: Edges<Length>,
         lines: LabelLines,
     ) -> (Vec<Item>, bool) {
         if chart.axis_forms.value_labels.absent() {
             return (Vec::new(), true);
         }
-        self.value_labels(chart, axis, plot, lines)
+        self.value_labels(chart, (axis, x_axis), plot, lines)
     }
 
     /// Left-aligned labels of a combination chart's secondary right value axis, starting one label
@@ -154,7 +159,7 @@ impl Layout<'_> {
     fn value_labels(
         &mut self,
         chart: &Columns,
-        axis: &ValueAxis,
+        (axis, x_axis): (&ValueAxis, Option<&ValueAxis>),
         plot: Edges<Length>,
         lines: LabelLines,
     ) -> (Vec<Item>, bool) {
@@ -165,15 +170,23 @@ impl Layout<'_> {
         ) else {
             return (Vec::new(), false);
         };
-        let (edge, left_aligned) = match super::vertical_value_label_side(chart) {
-            super::ValueLabelSide::LeftEdge => (plot.left - gap, false),
-            super::ValueLabelSide::RightEdge => (plot.right + gap, true),
-            super::ValueLabelSide::Interior => {
-                let axis_x = super::value_axis_at(chart, plot, super::BarDirection::Up);
-                if super::primary_value_at_right(chart) {
-                    (axis_x + gap, true)
-                } else {
-                    (axis_x - gap, false)
+        let (edge, left_aligned) = if let Some(x_ax) = x_axis
+            && x_ax.crossing > x_ax.low
+            && chart.axis_forms.value_labels == crate::chart::ValueLabels::Shown
+            && let Some(axis_x) = x_ax.along((plot.left, plot.right), x_ax.crossing)
+        {
+            (axis_x - gap, false)
+        } else {
+            match super::vertical_value_label_side(chart) {
+                super::ValueLabelSide::LeftEdge => (plot.left - gap, false),
+                super::ValueLabelSide::RightEdge => (plot.right + gap, true),
+                super::ValueLabelSide::Interior => {
+                    let axis_x = super::value_axis_at(chart, plot, super::BarDirection::Up);
+                    if super::primary_value_at_right(chart) {
+                        (axis_x + gap, true)
+                    } else {
+                        (axis_x - gap, false)
+                    }
                 }
             }
         };
@@ -341,6 +354,7 @@ impl Layout<'_> {
                     category_name: category_name_at(chart, cat_idx),
                     category_index: cat_idx,
                     value,
+                    bubble_size: None,
                     percent: None,
                     rich_lines,
                 };
@@ -406,6 +420,72 @@ impl Layout<'_> {
                     category_name: category_name_at(chart, cat_idx),
                     category_index: cat_idx,
                     value,
+                    bubble_size: None,
+                    percent: None,
+                    rich_lines,
+                };
+                let leader = series_labels
+                    .leader_lines
+                    .as_ref()
+                    .map(|lines| LabelLeader {
+                        lines,
+                        start: Point { x, y },
+                        bar: None,
+                    });
+                self.push_resolved_label(
+                    &mut items,
+                    (labels, &point, None),
+                    (layout, frame, leader),
+                    |extent, lines| {
+                        line_data_label_place(
+                            (x, y),
+                            (labels.position, labels.turn, clearance),
+                            extent,
+                            (labels.insets, lines),
+                        )
+                    },
+                )?;
+            }
+        }
+        Some(items)
+    }
+
+    /// Data labels for a scatter chart (`ChartGroup::Scatter`), placing each label relative to
+    /// its `(x, y)` point using [`line_data_label_place`] and exposing the formatted X value as
+    /// `category_name` when `showCatName` is enabled.
+    pub(super) fn scatter_data_labels(
+        &mut self,
+        chart: &Columns,
+        looks: &[LineLook],
+        (axis, x_axis, x_values): (&ValueAxis, &ValueAxis, &[Vec<Decimal>]),
+        (plot, frame): (Edges<Length>, Edges<Length>),
+    ) -> Option<Vec<Item>> {
+        let mut items = Vec::new();
+        for (index, (one, look)) in chart.series.iter().zip(looks).enumerate() {
+            let SeriesLabels::Values(series_labels) = &one.labels else {
+                continue;
+            };
+            let Some(xs) = x_values.get(index) else {
+                continue;
+            };
+            let clearance = line_label_clearance(look, &self.shaper.theme().shapes);
+            for (pt_idx, (&x_val, &y_opt)) in xs.iter().zip(&one.values).enumerate() {
+                let Some(value) = y_opt else {
+                    continue;
+                };
+                let Some((labels, rich_lines, layout)) = resolve_point_label(series_labels, pt_idx)
+                else {
+                    continue;
+                };
+                let x = x_axis.along_unclamped((plot.left, plot.right), x_val)?;
+                let y = axis.along_unclamped((plot.bottom, plot.top), value)?;
+                let x_text = crate::chart::all_digits(x_val);
+                let point = LabelPoint {
+                    series_name: one.name.as_deref(),
+                    category_name: Some(x_text.as_str()),
+                    category_index: pt_idx,
+                    value,
+                    bubble_size: None,
                     percent: None,
                     rich_lines,
                 };
@@ -840,7 +920,7 @@ fn complex_props(theme: &Theme, props: &RunProps, script: LetterScript) -> RunPr
 /// shows ([`resolve_point_label`]) in its look ([`data_label_props`]) with its texts
 /// ([`point_label_texts`]), its percent as a pie's labels write it ([`SlicePercents`]).
 pub(super) fn data_label_looks(chart: &Columns, visit: &mut dyn FnMut(&RunProps, Option<&str>)) {
-    for series in &chart.series {
+    for (ser_idx, series) in chart.series.iter().enumerate() {
         let SeriesLabels::Values(series_labels) = &series.labels else {
             continue;
         };
@@ -853,11 +933,21 @@ pub(super) fn data_label_looks(chart: &Columns, visit: &mut dyn FnMut(&RunProps,
                 continue;
             };
             let modes = (&labels.parts.percent, &series_labels.parts.percent);
+            let bubble_size = match &chart.group {
+                crate::chart::ChartGroup::Bubble(b) => b
+                    .sizes
+                    .get(ser_idx)
+                    .and_then(|s| s.get(idx))
+                    .copied()
+                    .flatten(),
+                _ => None,
+            };
             let point = LabelPoint {
                 series_name: series.name.as_deref(),
                 category_name: category_name_at(chart, idx),
                 category_index: idx,
                 value,
+                bubble_size,
                 percent: percents.at(modes, (&series.values, idx)).ok().flatten(),
                 rich_lines,
             };
@@ -895,6 +985,7 @@ pub(super) struct LabelPoint<'a> {
     pub(super) category_name: Option<&'a str>,
     pub(super) category_index: usize,
     pub(super) value: Decimal,
+    pub(super) bubble_size: Option<Decimal>,
     pub(super) percent: Option<String>,
     pub(super) rich_lines: Option<&'a [RichLabelParagraph]>,
 }
@@ -1060,6 +1151,12 @@ fn format_label_parts(
             written_plain_text(labels.format_for(point.category_index), point.value)?;
         own_color = color;
         pieces.push(val_text);
+    }
+    if parts_cfg.bubble_size.is_shown()
+        && let Some(sz) = point.bubble_size
+    {
+        let (sz_text, _) = written_plain_text(labels.format_for(point.category_index), sz)?;
+        pieces.push(sz_text);
     }
     if parts_cfg.percent.is_shown() {
         pieces.push(point.percent.clone()?);
@@ -1474,7 +1571,7 @@ pub(super) fn centered_label_place(
 }
 
 /// Places one line point's data label relative to `(x, y)` at `position` (`Default` = `Right`).
-fn line_data_label_place(
+pub(super) fn line_data_label_place(
     (x, y): (Length, Length),
     (position, turn, clearance): (DataLabelPosition, DataLabelTurn, Length),
     extent: LabelExtent,

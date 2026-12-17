@@ -211,6 +211,7 @@ fn line_looks(xml: &str) -> Result<Vec<LineLook>, ChartReason> {
         | ChartGroup::Bars { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
@@ -2240,7 +2241,7 @@ fn leaves_out_a_scatter_chart_of_a_form_that_its_rules_do_not_draw() {
         Some(crate::chart::LegendPlace::Bottom)
     );
     // Each change of the scatter chart, and the reason that leaves it out.
-    let cases: [(&str, String, ChartReason); 8] = [
+    let cases: [(&str, String, ChartReason); 7] = [
         (
             r#"<c:scatterStyle val="lineMarker"/>"#,
             r#"<c:scatterStyle val="smoothMarker"/>"#.to_owned(),
@@ -2268,13 +2269,8 @@ fn leaves_out_a_scatter_chart_of_a_form_that_its_rules_do_not_draw() {
         ),
         (
             x_axis,
-            format!(r#"{x_axis}<c:scaling><c:min val="-1"/></c:scaling>"#),
+            format!(r#"{x_axis}<c:scaling><c:logBase val="10"/></c:scaling>"#),
             ChartReason::ValueScale,
-        ),
-        (
-            "<c:v>1</c:v>",
-            "<c:v>-1</c:v>".to_owned(),
-            ChartReason::NegativeValue,
         ),
         (
             two_points,
@@ -2342,6 +2338,7 @@ fn line_forms(
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Areas { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
@@ -2375,6 +2372,7 @@ fn line_strokes(
         | ChartGroup::Bars { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
@@ -2444,6 +2442,7 @@ fn line_compounds(
         | ChartGroup::Bars { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
@@ -2503,6 +2502,7 @@ fn line_markers(
         | ChartGroup::Bars { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
+        | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }

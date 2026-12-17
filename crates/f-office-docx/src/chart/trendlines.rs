@@ -515,7 +515,7 @@ pub(super) fn resolve_series_trendlines(
 
 /// Extra empty category slots required on the right of a category chart by `<c:forward>`.
 pub(super) fn extra_forward_categories(group: &ChartGroup, trendlines: &[Vec<Trendline>]) -> usize {
-    if matches!(group, ChartGroup::Scatter { .. }) {
+    if group.is_xy_values() {
         return 0;
     }
     trendlines

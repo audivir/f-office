@@ -8,44 +8,109 @@ use f_office_units::scale::TENTHS;
 use f_office_units::{Edges, Length};
 
 use super::{LabelLines, ValueAxis, category_props};
-use crate::chart::{Columns, Decimal, LabelFormat, PlotPlace, SetScale, all_digits};
+use crate::chart::{
+    ChartGroup, Columns, Decimal, LabelFormat, LegendPlace, PlotPlace, SetScale, ValueLabels,
+    all_digits,
+};
 use crate::layout::Layout;
 use crate::params::{
-    CHART_AXIS_STEPS, CHART_SCATTER_CLIP_ROOM, CHART_SCATTER_FRAME_ROOM, CHART_SCATTER_ZERO_SPACING,
+    CHART_AXIS_STEPS, CHART_PLOT_RIGHT, CHART_SCATTER_CLIP_ROOM, CHART_SCATTER_FRAME_ROOM,
+    CHART_SCATTER_ZERO_SPACING,
 };
 use crate::props::RunProps;
 
 impl Layout<'_> {
-    /// The x axis of a scatter chart whose series' x values are `x_values`, in its frame
-    /// `frame`, and the right edge of its plot area from `plot`, its line chart twin's: the
-    /// automatic axis of the x values that takes at most [`x_units`] units for the frame's width
-    /// and the advance of the labels' zero, and the twin's right edge less half the width of
-    /// the last x label. `None` when a number leaves the digits of a decimal or a label has no
-    /// width in one face.
+    /// The x axis of a scatter or bubble chart whose series' x values are `x_values`, in its
+    /// frame `frame`, and the adjusted `(plot.left, plot.right)` edges from `plot`, its line
+    /// chart twin's. For bubble charts (`bubble_scale = Some(scale)`), the x values are padded
+    /// outward by half the bubble diameter share before computing automatic bounds without extra
+    /// headroom. When `x_axis.crossing > x_axis.low` and `value_labels` are `Shown` (`nextTo`),
+    /// the Y-axis labels move inside the plot next to `x_axis.crossing`, so `plot.left` expands
+    /// to `frame.left + CHART_PLOT_RIGHT + first_x_label / 2` (plus left axis title / legend).
     pub(super) fn x_axis(
         &mut self,
         chart: &Columns,
-        (x_values, x_scale): (&[Vec<Decimal>], SetScale),
+        (x_values, x_scale, bubble_scale): (&[Vec<Decimal>], SetScale, Option<u32>),
         (frame, plot): (Edges<Length>, Edges<Length>),
-    ) -> Option<(ValueAxis, Length)> {
+    ) -> Option<(ValueAxis, Length, Length)> {
         let props = category_props(chart, chart.label_size);
         let zero = self.chart_text(&props, "0")?.width();
-        let most = x_units(frame.right - frame.left, zero);
-        let axis = ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?;
-        if axis.low.digits.is_negative() {
-            return None;
-        }
-        let right = if chart.axis_forms.category_hidden
-            || matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner)
-        {
-            plot.right
+        let manual_inner = matches!(chart.plot_place, PlotPlace::Manual(layout) if layout.inner);
+        let most = if manual_inner {
+            x_units(plot.right - plot.left, zero)
         } else {
-            let last = self
-                .chart_text(&props, &all_digits(axis.label(axis.steps)?))?
-                .width();
-            plot.right - last.div_toward_zero(2)
+            x_units(frame.right - frame.left, zero)
         };
-        Some((axis, right))
+        let mut axis = ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?;
+        if let Some(scale) = bubble_scale {
+            super::bubble::extend_bubble_axis(
+                &mut axis,
+                x_values.iter().flatten().copied(),
+                x_scale,
+                scale,
+            );
+        }
+        if chart.scatter_cross_between.y_between && axis.low.digits.is_negative() {
+            let half_neg = Decimal {
+                digits: -(TENTHS / 2),
+                exponent: -1,
+            };
+            axis.crossing = half_neg.clamp(axis.low, axis.high);
+        }
+        let right = self.scatter_plot_right(chart, &props, &axis, plot, manual_inner)?;
+        let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
+        Some((axis, left, right))
+    }
+
+    fn scatter_plot_right(
+        &mut self,
+        chart: &Columns,
+        props: &crate::props::RunProps,
+        axis: &ValueAxis,
+        plot: Edges<Length>,
+        manual_inner: bool,
+    ) -> Option<Length> {
+        if chart.axis_forms.category_hidden || manual_inner {
+            return Some(plot.right);
+        }
+        let last = self
+            .chart_text(props, &all_digits(axis.label(axis.steps)?))?
+            .width();
+        Some(plot.right - last.div_toward_zero(2))
+    }
+
+    fn scatter_plot_left(
+        &mut self,
+        chart: &Columns,
+        props: &crate::props::RunProps,
+        axis: &ValueAxis,
+        (frame, plot): (Edges<Length>, Edges<Length>),
+        manual_inner: bool,
+    ) -> Option<Length> {
+        if manual_inner {
+            return Some(plot.left);
+        }
+        let first_half = if chart.axis_forms.category_hidden {
+            Length::ZERO
+        } else {
+            self.chart_text(props, &all_digits(axis.low))?
+                .width()
+                .div_toward_zero(2)
+        };
+        let (value_title, _) = self.axis_title_rooms(chart)?;
+        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
+        {
+            let legend = self.legend_lines(chart)?;
+            self.side_legend(chart, legend)?
+        } else {
+            Length::ZERO
+        };
+        let edge_left = frame.left + CHART_PLOT_RIGHT + first_half + value_title + left_legend;
+        if axis.crossing > axis.low && chart.axis_forms.value_labels == ValueLabels::Shown {
+            Some(edge_left)
+        } else {
+            Some(plot.left.max(edge_left))
+        }
     }
 
     /// The clip inside which a scatter chart's series lines show, and a line chart's on a
@@ -94,8 +159,9 @@ impl Layout<'_> {
                 }
             }
         }
-        let minor_unit = match chart.group {
-            super::ChartGroup::Scatter { x_scale, .. } => x_scale.minor_unit,
+        let minor_unit = match &chart.group {
+            ChartGroup::Scatter { x_scale, .. } => x_scale.minor_unit,
+            ChartGroup::Bubble(b) => b.x_scale.minor_unit,
             _ => None,
         };
         if let Some(span) = super::tick_span(

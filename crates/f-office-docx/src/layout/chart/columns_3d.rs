@@ -267,7 +267,7 @@ impl Layout<'_> {
             bottom: front.bottom + drop,
             ..front
         };
-        let (labels, mut all) = self.shown_value_labels(chart, axis, lowered, value_lines);
+        let (labels, mut all) = self.shown_value_labels(chart, (axis, None), lowered, value_lines);
         items.extend(labels);
         if let Some(table) = chart.data_table.as_deref() {
             let painted = self.paint_data_table(chart, table, front, frame);
@@ -723,6 +723,7 @@ impl Layout<'_> {
                 category_name: category_name_at(chart, cat_idx),
                 category_index: cat_idx,
                 value,
+                bubble_size: None,
                 percent: None,
                 rich_lines,
             };
