@@ -8268,7 +8268,7 @@ pub enum AlignedCheckBoxEnd {
     /// by half of them, as other such lines do.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     BoxStep,
 }
 quirk!(AlignedCheckBoxEnd: Unended, BoxStep);
