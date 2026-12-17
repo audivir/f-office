@@ -1880,6 +1880,16 @@ value = "Frame"
 [quirks.EastAsianUnderline]
 value = "PostTable"
 
+# The box of a double underline, and the thick and heavy lines in it, where the form puts it,
+# F-Office's drawing before the rule.
+[quirks.UnderlineRoom]
+value = "Unbounded"
+
+# The single underline from the face's post table at the exact size, F-Office's drawing before
+# the rule.
+[quirks.UnderlineSize]
+value = "Exact"
+
 # Labels, page numbers and note numbers in decimal digits where a number format writes other
 # signs, such as East Asian numerals.
 [quirks.NumberForms]

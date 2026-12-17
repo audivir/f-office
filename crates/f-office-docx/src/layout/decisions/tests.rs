@@ -22,7 +22,8 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
     EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
     LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, PercentCellRounding, PropertyDateZone,
-    RightToLeftEndSpace, ShareSize, TranslucentPaint, VmlPictureRoom, WmfForm,
+    RightToLeftEndSpace, ShareSize, TranslucentPaint, UnderlineRoom, UnderlineSize, VmlPictureRoom,
+    WmfForm,
 };
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
@@ -205,7 +206,7 @@ fn places_an_east_asian_underline_from_the_pixel_depth_where_the_target_does() {
     let device = Device::per_inch(600).unwrap();
     let dot = device.dots(1);
     let size = Length::from_half_points(21).unwrap();
-    let from_post = || (-(dot * 6), dot * 2);
+    let from_post = |_| (-(dot * 6), dot * 2);
     // 10.5 pt is 87.5 pixels at 600 dpi, 88 rounded; a depth of 36 units of 256 there is 12.375
     // pixels, 12 rounded.
     let depth = |pels: u16| (pels == 88).then_some(12);
@@ -217,16 +218,62 @@ fn places_an_east_asian_underline_from_the_pixel_depth_where_the_target_does() {
     );
     assert_eq!(
         single_underline(&pixels, &device, (size, false), from_post, depth),
-        from_post()
+        from_post(None)
     );
     assert_eq!(
         single_underline(&post, &device, (size, true), from_post, depth),
-        from_post()
+        from_post(None)
     );
     // A size whose depth the face does not give keeps the post line.
     assert_eq!(
         single_underline(&pixels, &device, (size, true), from_post, |_| None),
-        from_post()
+        from_post(None)
+    );
+}
+
+#[test]
+fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the_target_does() {
+    let base = Profile::base();
+    let device = Device::per_inch(600).unwrap();
+    let dot = device.dots(1);
+    // 9.5 pt is 79.17 pixels at 600 dpi, 79 rounded, where the face is 16 pixels deep.
+    let size = Length::from_half_points(19).unwrap();
+    let depth = |pels: u16| (pels == 79).then_some(16);
+    // The face's post line is 9 dots below the baseline and 6 thick at the exact size, and 11
+    // below and 7 thick at 79 pixels per em.
+    let post = |pels: Option<u16>| match pels {
+        None => (-(dot * 9), dot * 6),
+        Some(pels) => (-(dot * i64::from(pels / 7)), dot * 7),
+    };
+    let exact = base.quirks();
+    assert_eq!(
+        single_underline(&exact, &device, (size, false), post, depth),
+        (-(dot * 9), dot * 6)
+    );
+    let pixels = base.with_variant(UnderlineSize::WholePixels);
+    assert_eq!(
+        single_underline(&pixels.quirks(), &device, (size, false), post, depth),
+        (-(dot * 11), dot * 7)
+    );
+    // The line from 11 to 18 dots below rises until it ends at the depth of 16 dots.
+    let roomed = pixels.with_variant(UnderlineRoom::PixelDepth).quirks();
+    assert_eq!(
+        single_underline(&roomed, &device, (size, false), post, depth),
+        (-(dot * 9), dot * 7)
+    );
+    assert_eq!(
+        single_underline(&roomed, &device, (size, false), post, |_| None),
+        (-(dot * 11), dot * 7)
+    );
+    // An East Asian face's line from its depth keeps its place: 0.7 of 16 pixels is 11.2, 11
+    // rounded, and 4 more; a twentieth of 9.5 pt is 9.5 twips, 10 rounded, 4.17 dots.
+    let east_asian = pixels
+        .with_variant(UnderlineRoom::PixelDepth)
+        .with_variant(EastAsianUnderline::PixelDescent)
+        .quirks();
+    assert_eq!(
+        single_underline(&east_asian, &device, (size, true), post, depth),
+        (-(dot * 15), dot * 4)
     );
 }
 

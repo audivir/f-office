@@ -1280,6 +1280,58 @@ pub enum EastAsianUnderline {
 }
 quirk!(EastAsianUnderline: PostTable, PixelDescent);
 
+/// How far below the baseline the target lets an underline reach: the single underline that a
+/// run takes from its face's `post` table, and the box of a double underline from the upper
+/// line's top to the lower line's bottom, in which a thick underline and the heavy dotted and
+/// dashed kinds also lie ([`UnderlineForms`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderlineRoom {
+    /// As far as its form puts it, the box below the single underline of the same run. This
+    /// keeps F-Office's drawing before the rule, rather than asserting a behavior of the targets
+    /// that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Unbounded,
+    /// To the run's face's depth below the baseline in whole pixels of the device at its size:
+    /// the room. The size in pixels per em is the size on the device rounded to the nearest
+    /// pixel, and the depth there is the face's `VDMX` depth where its table lists that size, or
+    /// else `usWinDescent` at that size rounded to the nearest pixel. A single underline from the
+    /// `post` table that reaches below the room rises until its bottom lies on the room's end.
+    /// The box's room ends at the single underline's bottom where that lies lower, as the line
+    /// that an East Asian face places from its depth can. A box that reaches below its room
+    /// rises, its height kept, until its bottom lies on the room's end. Where it would then rise
+    /// above the baseline, it lies from the baseline to the room's end, and each line is half of
+    /// the room less the gap between the lines (`params::UNDERLINE_DOUBLE_GAP`) thick, rounded
+    /// down, no thicker than in the form and at least one dot.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    PixelDepth,
+}
+quirk!(UnderlineRoom: Unbounded, PixelDepth);
+
+/// The size at which the target scales the single underline of a run's face's `post` table
+/// (`underlinePosition` and `underlineThickness`) to the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnderlineSize {
+    /// At the run's exact size, the top and the thickness each to the nearest dot. This keeps
+    /// F-Office's drawing before the rule, rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// At the size in whole pixels per em of the device, the size on the device rounded to the
+    /// nearest pixel, a half up, the top's depth below the baseline and the thickness each to
+    /// the nearest dot, a half up, and at least one dot thick.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WholePixels,
+}
+quirk!(UnderlineSize: Exact, WholePixels);
+
 impl AutomaticHyphenation {
     /// The hyphenation language of a run's language tag (`w:lang w:val`), using configured
     /// `proofing` languages when present instead of the target's default language set, or
@@ -10310,6 +10362,10 @@ pub struct Quirks {
     pub(crate) emf_frame_span: EmfFrameSpan,
     /// See [`EastAsianUnderline`].
     pub(crate) east_asian_underline: EastAsianUnderline,
+    /// See [`UnderlineRoom`].
+    pub(crate) underline_room: UnderlineRoom,
+    /// See [`UnderlineSize`].
+    pub(crate) underline_size: UnderlineSize,
     /// See [`NumberForms`].
     pub(crate) number_forms: NumberForms,
     /// See [`PageBorderCorners`].
@@ -10738,6 +10794,8 @@ pub const NAMES: &[&str] = &[
     MetafileTopAscent::NAME,
     EmfFrameSpan::NAME,
     EastAsianUnderline::NAME,
+    UnderlineRoom::NAME,
+    UnderlineSize::NAME,
     NumberForms::NAME,
     PageBorderCorners::NAME,
     PageBorderSurround::NAME,
@@ -11185,6 +11243,8 @@ impl Quirks {
             metafile_top_ascent: one(variant)?,
             emf_frame_span: one(variant)?,
             east_asian_underline: one(variant)?,
+            underline_room: one(variant)?,
+            underline_size: one(variant)?,
             number_forms: one(variant)?,
             page_border_corners: one(variant)?,
             page_border_surround: one(variant)?,
@@ -11600,6 +11660,8 @@ impl Quirks {
             chosen(self.metafile_top_ascent),
             chosen(self.emf_frame_span),
             chosen(self.east_asian_underline),
+            chosen(self.underline_room),
+            chosen(self.underline_size),
             chosen(self.number_forms),
             chosen(self.page_border_corners),
             chosen(self.page_border_surround),

@@ -93,7 +93,8 @@ use crate::quirks::{
     RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
     SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
     TallObjectAscent, TallObjectBaseline, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm,
+    WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -2481,27 +2482,44 @@ pub(in crate::layout) fn metafile_top_ascent(
 
 /// The top above the baseline (below 0 under it) and the thickness, both in whole dots of
 /// `device`, of the single underline of a run of a face of `size`, which is made for East Asian
-/// text when `east_asian` holds. `post` gives them from the face's `post` underline, which
-/// every face takes but an East Asian one on a target with `EastAsianUnderline::PixelDescent`.
-/// That face's line lies a share of its pixel depth below the baseline, from
-/// `pixel_descent`, its depth below the baseline in whole pixels at a size in pixels per em,
-/// and is a part of the size thick in whole twips, to the nearest dot. A size beyond the
-/// pixel sizes takes `post`.
+/// text when `east_asian` holds. On a target with `EastAsianUnderline::PixelDescent`, an East
+/// Asian face's line lies a share of its pixel depth below the baseline, from `pixel_depth`,
+/// the face's depth below the baseline in whole pixels at a size in pixels per em, and is a
+/// part of the size thick in whole twips, to the nearest dot. Every other line, and an East
+/// Asian one at a size that the face has no depth for, comes from the face's `post` underline
+/// through `post`: at the exact size (`None`, `UnderlineSize::Exact`) or at the device's size
+/// in whole pixels per em (`UnderlineSize::WholePixels`), and it rises into its room
+/// ([`underline_room`]).
 pub(in crate::layout) fn single_underline(
     quirks: &Quirks,
     device: &Device,
     (size, east_asian): (Length, bool),
-    post: impl FnOnce() -> (Length, Length),
-    pixel_descent: impl FnOnce(u16) -> Option<i64>,
+    post: impl FnOnce(Option<u16>) -> (Length, Length),
+    pixel_depth: impl Fn(u16) -> Option<i64>,
 ) -> (Length, Length) {
-    if !east_asian || quirks.east_asian_underline == EastAsianUnderline::PostTable {
-        return post();
-    }
-    // quirk: EastAsianUnderline::PixelDescent (src/quirks.rs)
     let pels = u16::try_from(device.count(size, Rounding::HalfUp)).ok();
-    let Some(descent) = pels.and_then(pixel_descent) else {
-        return post();
-    };
+    if east_asian && quirks.east_asian_underline == EastAsianUnderline::PixelDescent {
+        // quirk: EastAsianUnderline::PixelDescent (src/quirks.rs)
+        if let Some(descent) = pels.and_then(&pixel_depth) {
+            return east_asian_underline(device, size, descent);
+        }
+    }
+    let (above, thickness) = post(match quirks.underline_size {
+        UnderlineSize::Exact => None,
+        // quirk: UnderlineSize::WholePixels (src/quirks.rs)
+        UnderlineSize::WholePixels => pels,
+    });
+    match underline_room(quirks, device, size, &pixel_depth) {
+        // The line rises until its bottom lies no lower than the room's end.
+        Some(room) => (above.max(thickness - room), thickness),
+        None => (above, thickness),
+    }
+}
+
+/// The single underline of an East Asian face of `size` whose depth below the baseline in whole
+/// pixels at the device's size is `descent`: a share of the depth below the baseline, and a
+/// part of the size thick in whole twips, to the nearest dot.
+fn east_asian_underline(device: &Device, size: Length, descent: i64) -> (Length, Length) {
     let (share, parts) = params::EAST_ASIAN_UNDERLINE_DESCENT_SHARE;
     let below =
         f_office_units::div_round(descent * share, parts) + params::EAST_ASIAN_UNDERLINE_DROP;
@@ -2513,6 +2531,28 @@ pub(in crate::layout) fn single_underline(
         -device.dots(below),
         device.line_thickness(thickness, LineRounding::Nearest),
     )
+}
+
+/// The depth below the baseline, in whole dots of `device`, to which the single underline from
+/// the `post` table of a run of a face of `size` and the box of its double underline may reach,
+/// and the thick and heavy lines in the box, or `None` where the target lets each lie wherever
+/// its form puts it (`UnderlineRoom::Unbounded`). On a target of `UnderlineRoom::PixelDepth` it is the face's
+/// depth below the baseline in whole pixels at the device's size, from `pixel_depth`; a size
+/// beyond the pixel sizes has none.
+pub(in crate::layout) fn underline_room(
+    quirks: &Quirks,
+    device: &Device,
+    size: Length,
+    pixel_depth: impl FnOnce(u16) -> Option<i64>,
+) -> Option<Length> {
+    match quirks.underline_room {
+        UnderlineRoom::Unbounded => None,
+        // quirk: UnderlineRoom::PixelDepth (src/quirks.rs)
+        UnderlineRoom::PixelDepth => u16::try_from(device.count(size, Rounding::HalfUp))
+            .ok()
+            .and_then(pixel_depth)
+            .map(|depth| device.dots(depth)),
+    }
 }
 
 /// The rule that places the plot area of the drawn chart `chart` on the target, or `None` where

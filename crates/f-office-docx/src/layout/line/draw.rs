@@ -1629,6 +1629,7 @@ impl Layout<'_> {
                 span,
                 baseline: origin.baseline,
                 single,
+                room: self.underline_room(index, &face),
                 rise: self.device.shift_dots(face.drawn_rise()),
             });
         }
@@ -2112,6 +2113,7 @@ impl Layout<'_> {
                 span,
                 baseline,
                 single,
+                room: self.underline_room(run.face, face),
                 rise,
             });
         }
@@ -2816,12 +2818,14 @@ fn record_word_underlines(
         if index > 0 {
             marks.break_underline();
         }
+        // An underline of words is one single line, which has no box.
         marks.push_underline(rules::UnderlineSeg {
             kind: crate::props::Underline::Words,
             color,
             span,
             baseline,
             single,
+            room: None,
             rise,
         });
     }
