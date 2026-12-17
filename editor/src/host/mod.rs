@@ -1635,6 +1635,96 @@ mod tests {
         );
     }
 
+    /// A font picked for text goes to its East Asian characters too when the face that draws it
+    /// names an East Asian code page, as Word gives MS Mincho, and to the Latin slots alone
+    /// otherwise, as Word gives Arial.
+    #[gpui::test]
+    fn an_east_asian_font_picked_for_text_goes_to_its_east_asian_characters_too(
+        cx: &mut TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let base_ttf =
+            std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+                .expect("system Liberation Sans TTF");
+        let mut db = FontDb::new();
+        let mut faces = 0;
+        for font in [
+            synthetic_ttf(&base_ttf, "Arimo CF"),
+            with_japanese_code_page(&synthetic_ttf(&base_ttf, "Noto Serif JP CF")),
+        ] {
+            faces += db.add_font(font).expect("the face loads").len();
+        }
+        let families = font_families(&db);
+        let blank = EditorSession::blank()
+            .expect("blank session")
+            .to_docx_bytes()
+            .expect("blank docx");
+        let (doc, viewport) = super::open_document(&blank, db, faces).expect("blank opens");
+        let slot: Rc<RefCell<Option<Entity<HostedView<RecordingHost>>>>> = Rc::default();
+        let kept = slot.clone();
+        let window = cx.add_window(move |window, cx| {
+            let hosted = hosted_view(
+                doc,
+                viewport,
+                RecordingHost::default(),
+                families,
+                window,
+                cx,
+            );
+            *kept.borrow_mut() = Some(hosted.clone());
+            EditorShell::new(hosted, window, cx)
+        });
+        cx.run_until_parked();
+        let hosted = slot.borrow().clone().expect("hosted view created");
+        let mut east_asian = Vec::new();
+        // The text, then MS Mincho for it, then Arial: Arial leaves its East Asian font.
+        for family in ["Arial", "MS Mincho", "Arial"] {
+            window
+                .update(cx, |shell, window, cx| {
+                    let text = east_asian.is_empty().then(|| "abc日本".to_owned());
+                    for command in (text.map(EditorCommand::InsertText).into_iter()).chain([
+                        EditorCommand::SelectAll,
+                        EditorCommand::SetFontFamily(family.to_owned()),
+                    ]) {
+                        shell.run(Command::Editor(command), window, cx);
+                    }
+                })
+                .expect("window open");
+            cx.run_until_parked();
+            let format = cx.read(|cx| hosted.read(cx).view().read(cx).session().selection_format());
+            east_asian.push((format.font_family, format.east_asian_font_family));
+        }
+        let some = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            east_asian[1..],
+            [
+                (some("MS Mincho"), some("MS Mincho")),
+                (some("Arial"), some("MS Mincho"))
+            ]
+        );
+        assert_ne!(east_asian[0].1, some("MS Mincho"));
+    }
+
+    /// The TrueType font `ttf` with the Japanese code page (bit 17) in `ulCodePageRange1` of
+    /// its `OS/2` table.
+    fn with_japanese_code_page(ttf: &[u8]) -> Vec<u8> {
+        const CODE_PAGE_RANGE_1: usize = 78;
+        let mut out = ttf.to_vec();
+        let num_tables = usize::from(u16::from_be_bytes([out[4], out[5]]));
+        let entry = (0..num_tables)
+            .map(|i| 12 + 16 * i)
+            .find(|&pos| &out[pos..pos + 4] == b"OS/2")
+            .expect("base TTF has an OS/2 table");
+        let table = usize::try_from(u32::from_be_bytes(
+            out[entry + 8..entry + 12].try_into().unwrap(),
+        ))
+        .unwrap();
+        let at = table + CODE_PAGE_RANGE_1;
+        let pages = u32::from_be_bytes(out[at..at + 4].try_into().unwrap()) | 1 << 17;
+        out[at..at + 4].copy_from_slice(&pages.to_be_bytes());
+        out
+    }
+
     /// Rewrites the `name` table of a TrueType font to advertise `family` as its Windows family
     /// name so tests can synthesize `* CF` stand-in TTFs (such as `Arimo CF`, `Tinos CF`, and
     /// `Gelasio CF`) without baking font binaries into the repository.

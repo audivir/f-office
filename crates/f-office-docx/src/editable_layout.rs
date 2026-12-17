@@ -452,6 +452,19 @@ impl EditableLayoutEngine {
         FontChoice::of(&self.fonts, &self.profile).stand_in_family(family)
     }
 
+    /// Whether the face that draws text that asks for the family `family`, its own or its
+    /// stand-in, names an East Asian code page (`ulCodePageRange1`), which makes Word give a
+    /// font chosen for text to its East Asian characters too; `false` when the fonts hold no
+    /// such face. It reads the font choice and changes no layout.
+    #[must_use]
+    pub fn is_east_asian_family(&self, family: &str) -> bool {
+        let choice = FontChoice::of(&self.fonts, &self.profile);
+        choice
+            .face(&FamilyName::new(family), false, false)
+            .and_then(|face| self.fonts.info(face.font))
+            .is_some_and(|info| info.classification.east_asian)
+    }
+
     /// Whether the current font database already holds either `family` itself or its direct
     /// Compatifont/configured stand-in face (excluding loose family-substitute fallbacks).
     #[must_use]

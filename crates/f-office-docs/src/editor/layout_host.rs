@@ -113,6 +113,10 @@ impl SourceHost for LayoutHost {
         self.engine.source()
     }
 
+    fn is_east_asian_family(&self, family: &str) -> bool {
+        self.engine.is_east_asian_family(family)
+    }
+
     fn apply(
         &mut self,
         edits: &[Edit],

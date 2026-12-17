@@ -16,6 +16,12 @@ pub trait SourceHost {
     /// The current version of the source.
     fn source(&self) -> &SourceDocument;
 
+    /// Whether the fonts of the host make `family` an East Asian font, which a font command
+    /// gives East Asian characters too, as Word does; a host without fonts knows none.
+    fn is_east_asian_family(&self, _family: &str) -> bool {
+        false
+    }
+
     /// Runs `edits` as one transaction on the source, with `selection` the selection before it,
     /// recorded in the history as `mode` says.
     ///

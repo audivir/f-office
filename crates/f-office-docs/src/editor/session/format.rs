@@ -172,10 +172,18 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::ToggleSuperscript => self.toggle_place(VerticalAlign::Superscript),
             EditorCommand::ToggleSubscript => self.toggle_place(VerticalAlign::Subscript),
-            EditorCommand::SetFontFamily(family) => self.format_characters(vec![
-                RunProperty::Font(FontSlot::Ascii, Some(family.clone())),
-                RunProperty::Font(FontSlot::HighAnsi, Some(family)),
-            ]),
+            EditorCommand::SetFontFamily(family) => {
+                // An East Asian font goes to the East Asian characters too, as Word gives it.
+                let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
+                if self.host.is_east_asian_family(&family) {
+                    slots.push(FontSlot::EastAsian);
+                }
+                self.format_characters(
+                    (slots.into_iter())
+                        .map(|slot| RunProperty::Font(slot, Some(family.clone())))
+                        .collect(),
+                )
+            }
             EditorCommand::SetFontSize(size) if !FONT_SIZE_RANGE.contains(&size) => {
                 Err(EditRefusal::InvalidArgument(
                     "The font size must be between 1 and 1638 points.".to_owned(),
