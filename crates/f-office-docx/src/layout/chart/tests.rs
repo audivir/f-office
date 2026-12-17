@@ -12369,12 +12369,10 @@ fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
     );
 }
 
-#[test]
-fn draws_perspective_3d_column_and_horizontal_bar_charts() {
+fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i64>) -> Vec<Item> {
     use crate::chart::{BarStacking, ColumnView, WallLook};
     use crate::quirks::{ChartColumns3D, ChartHorizontalBars};
     use f_office_drawingml::color::DrawColor;
-    use f_office_effects::Picture;
 
     let walls = Box::new([
         WallLook {
@@ -12396,60 +12394,59 @@ fn draws_perspective_3d_column_and_horizontal_bar_charts() {
         right: points(432),
         bottom: points(288),
     };
-    let render = |horizontal: bool, turn: i64, perspective: Option<i64>| {
-        let mut chart = three_reds(ChartGroup::Columns3D {
-            horizontal,
-            gap: 150,
-            gap_depth: 150,
-            stacking: BarStacking::Clustered,
-            view: ColumnView {
-                tilt: 15,
-                turn,
-                depth: 100,
-                height_percent: None,
-                perspective,
-            },
-            walls: walls.clone(),
-            shapes: Vec::new(),
-        });
-        chart.series.truncate(1);
-        let mut items = Vec::new();
-        with_layout_on(
-            |p| {
-                p.with_variant(ChartPlotArea::FontLines)
-                    .with_variant(ChartColumns3D::Picture)
-                    .with_variant(ChartHorizontalBars::Turned)
-            },
-            |layout| {
-                let ChartGroup::Columns3D {
-                    horizontal,
-                    gap,
-                    gap_depth,
-                    stacking,
-                    view,
-                    ref walls,
-                    ref shapes,
-                } = chart.group
-                else {
-                    unreachable!()
-                };
-                items = layout
-                    .columns_3d(
-                        &chart,
-                        (horizontal, gap, gap_depth, stacking, view, walls, shapes),
-                        frame,
-                    )
-                    .unwrap()
-                    .0;
-            },
-        );
-        items
-    };
+    let mut chart = three_reds(ChartGroup::Columns3D {
+        horizontal,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        view: ColumnView {
+            tilt: 15,
+            turn,
+            depth: 100,
+            height_percent: None,
+            perspective,
+        },
+        walls,
+        shapes: Vec::new(),
+    });
+    chart.series.truncate(1);
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartColumns3D::Picture)
+                .with_variant(ChartHorizontalBars::Turned)
+        },
+        |layout| {
+            let ChartGroup::Columns3D {
+                horizontal,
+                gap,
+                gap_depth,
+                stacking,
+                view,
+                ref walls,
+                ref shapes,
+            } = chart.group
+            else {
+                unreachable!()
+            };
+            items = layout
+                .columns_3d(
+                    &chart,
+                    (horizontal, gap, gap_depth, stacking, view, walls, shapes),
+                    frame,
+                )
+                .unwrap()
+                .0;
+        },
+    );
+    items
+}
 
-    // Vertical perspective chart fills the full twin plot width (wider than oblique) and
-    // encodes `perspective = Some((15°, 139/10000))`.
-    let oblique = render(false, 20, None);
-    let persp = render(false, 20, Some(30));
+#[test]
+fn draws_perspective_3d_column_and_horizontal_bar_charts() {
+    use f_office_effects::Picture;
+
     let img_of = |items: &[Item]| {
         items
             .iter()
@@ -12459,30 +12456,6 @@ fn draws_perspective_3d_column_and_horizontal_bar_charts() {
             })
             .unwrap()
     };
-    let obl_img = img_of(&oblique);
-    let persp_img = img_of(&persp);
-    assert!(
-        persp_img.width > obl_img.width,
-        "perspective 3-D picture fills the full plot width ({:?} > {:?})",
-        persp_img.width,
-        obl_img.width
-    );
-    let persp_bytes = persp_img.image.data.bytes().unwrap();
-    let decoded = f_office_effects::draw(&persp_bytes, u64::MAX);
-    assert!(decoded.is_ok(), "perspective effect picture must rasterize");
-
-    // Horizontal perspective 3-D bars swap floor (left vertical wall) and sideWall (bottom wall)
-    // and place category labels along the back-left edge when rotY = 330°.
-    let hbar_20 = render(true, 20, Some(30));
-    let hbar_330 = render(true, 330, Some(30));
-    let hbar_img = img_of(&hbar_20);
-    let hbar_bytes = hbar_img.image.data.bytes().unwrap();
-    assert!(f_office_effects::draw(&hbar_bytes, u64::MAX).is_ok());
-    // Verify the decoded perspective picture matches expected header & non-empty text labels.
-    assert!(
-        Picture::encoded_header(&hbar_bytes).is_some(),
-        "encoded header must decode"
-    );
     let label_xs = |items: &[Item]| -> Vec<Length> {
         items
             .iter()
@@ -12492,9 +12465,17 @@ fn draws_perspective_3d_column_and_horizontal_bar_charts() {
             })
             .collect()
     };
-    assert_ne!(
-        label_xs(&hbar_20),
-        label_xs(&hbar_330),
-        "rotY=330° moves horizontal 3-D bar category labels to the back-left edge"
-    );
+
+    let obl_img = img_of(&render_perspective_3d_test(false, 20, None));
+    let persp_img = img_of(&render_perspective_3d_test(false, 20, Some(30)));
+    assert!(persp_img.width > obl_img.width);
+    let persp_bytes = persp_img.image.data.bytes().unwrap();
+    assert!(f_office_effects::draw(&persp_bytes, u64::MAX).is_ok());
+
+    let hbar_20 = render_perspective_3d_test(true, 20, Some(30));
+    let hbar_330 = render_perspective_3d_test(true, 330, Some(30));
+    let hbar_bytes = img_of(&hbar_20).image.data.bytes().unwrap();
+    assert!(f_office_effects::draw(&hbar_bytes, u64::MAX).is_ok());
+    assert!(Picture::encoded_header(&hbar_bytes).is_some());
+    assert_ne!(label_xs(&hbar_20), label_xs(&hbar_330));
 }

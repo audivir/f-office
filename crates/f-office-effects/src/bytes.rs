@@ -673,7 +673,14 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
     chart.walls = [read_wall(input)?, read_wall(input)?, read_wall(input)?];
     chart.gridlines = read_wall_lines(input)?;
     chart.vertical_gridlines = read_wall_lines(input)?;
-    chart.columns = (0..input.u32()?)
+    chart.columns = read_column_entries(input)?;
+    chart.perspective = read_column_perspective(input).ok()?;
+    Some(chart)
+}
+
+/// Reads the length-prefixed column entries of a column chart from `input`.
+fn read_column_entries(input: &mut Input) -> Option<Vec<Column>> {
+    (0..input.u32()?)
         .map(|_| {
             let [left, right, bottom, height, front, back] =
                 [(); 6].map(|()| input.i64().map(PixelLength));
@@ -685,13 +692,19 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
                     .with_shape(shape),
             )
         })
-        .collect::<Option<_>>()?;
-    chart.perspective = match input.take::<1>()? {
-        [0] => None,
-        [1] => Some((Angle(input.i64()?), Share(input.u32()?))),
-        _ => return None,
-    };
-    Some(chart)
+        .collect()
+}
+
+/// Reads the optional perspective camera `(angle_of_view, margin)` of a column chart from `input`.
+fn read_column_perspective(input: &mut Input) -> Result<Option<(Angle, Share)>, ()> {
+    match input.take::<1>().ok_or(())? {
+        [0] => Ok(None),
+        [1] => Ok(Some((
+            Angle(input.i64().ok_or(())?),
+            Share(input.u32().ok_or(())?),
+        ))),
+        _ => Err(()),
+    }
 }
 
 /// The shape of a column from `input`.

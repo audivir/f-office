@@ -533,17 +533,17 @@ fn rotated_corners(
     sin_cos_turn: (f64, f64),
     sin_cos_tilt: (f64, f64),
 ) -> [Vector; 8] {
-    let mut out = [[0.0; 3]; 8];
-    let mut i = 0;
-    for sx in [-hx, hx] {
-        for sy in [-hy, hy] {
-            for sz in [-hz, hz] {
-                out[i] = rotate_centered([sx, sy, sz], sin_cos_turn, sin_cos_tilt);
-                i += 1;
-            }
-        }
-    }
-    out
+    let rot = |sx, sy, sz| rotate_centered([sx, sy, sz], sin_cos_turn, sin_cos_tilt);
+    [
+        rot(-hx, -hy, -hz),
+        rot(-hx, -hy, hz),
+        rot(-hx, hy, -hz),
+        rot(-hx, hy, hz),
+        rot(hx, -hy, -hz),
+        rot(hx, -hy, hz),
+        rot(hx, hy, -hz),
+        rot(hx, hy, hz),
+    ]
 }
 
 /// Orthographic camera fitting all eight `corners` into `(pw, ph)` with margin share `m`.
@@ -582,20 +582,22 @@ fn frustum_mode(
     let ty = sin_half / cos_half;
     let tx = (pw / ph) * ty;
     let focal = (ph / 2.0) / ty;
-    let (mut dx_hi, mut dx_lo) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let (mut dy_hi, mut dy_lo) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let (mut right_bound, mut left_bound) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let (mut top_bound, mut bottom_bound) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
     for &[x, y, z] in corners {
-        dx_hi = dx_hi.max(x - tx * z);
-        dx_lo = dx_lo.max(-x - tx * z);
-        dy_hi = dy_hi.max(y - ty * z);
-        dy_lo = dy_lo.max(-y - ty * z);
+        right_bound = right_bound.max(x - tx * z);
+        left_bound = left_bound.max(-x - tx * z);
+        top_bound = top_bound.max(y - ty * z);
+        bottom_bound = bottom_bound.max(-y - ty * z);
     }
-    let dist = ((dx_hi + dx_lo) / (2.0 * tx)).max((dy_hi + dy_lo) / (2.0 * ty)) * (1.0 + 2.0 * m);
+    let dist = ((right_bound + left_bound) / (2.0 * tx))
+        .max((top_bound + bottom_bound) / (2.0 * ty))
+        * (1.0 + 2.0 * m);
     if !dist.is_finite() || dist <= 0.0 || corners.iter().any(|c| dist + c[2] <= 0.0) {
         return None;
     }
-    let ux = 0.5 * (dx_lo - dx_hi);
-    let uy = 0.5 * (dy_lo - dy_hi);
+    let ux = 0.5 * (left_bound - right_bound);
+    let uy = 0.5 * (bottom_bound - top_bound);
     let cam_world = inv_rotate([-ux, -uy, -dist], sin_cos_turn, sin_cos_tilt);
     Some(Mode::Frustum {
         focal,

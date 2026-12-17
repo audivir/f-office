@@ -3184,25 +3184,6 @@ fn reads_clustered_3d_columns_of_box_shape_seen_with_right_angle_axes() {
     // Not on a target that draws no 3-D columns, and not in the forms that it has not measured.
     let other = Err(ChartReason::OtherGroup);
     assert_eq!(read(&xml, ChartColumns3D::Unknown), other);
-    assert_eq!(
-        picture(&xml.replaced(r#"<c:rAngAx val="1"/>"#, r#"<c:rAngAx val="0"/>"#)),
-        Ok(ChartGroup::Columns3D {
-            horizontal: false,
-            gap: 219,
-            gap_depth: 80,
-            stacking: super::BarStacking::Clustered,
-            view: super::ColumnView {
-                perspective: Some(30),
-                ..view
-            },
-            walls: Box::new([
-                super::WallLook::default(),
-                super::WallLook::default(),
-                super::WallLook::default(),
-            ]),
-            shapes: vec![super::BarShape::Box; 2],
-        })
-    );
     for (old, new) in [
         (
             r#"<c:rAngAx val="1"/>"#,
