@@ -2205,7 +2205,7 @@ pub enum PageBorderSurround {
     /// left and the right side keep the margins.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     Surrounds,
 }
 quirk!(PageBorderSurround: Margins, Surrounds);

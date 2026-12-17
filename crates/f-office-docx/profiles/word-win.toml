@@ -640,9 +640,9 @@ value = "Down"
 value = "Nested"
 
 # A page border measured from the text surrounds the header and the footer: its top side counts
-# from the header distance and its bottom side from the footer distance where they lie outside
-# the margins; where the document's settings put the header or the footer outside the border,
-# from the top or the end of the page's body.
+# from the header distance where the page shows a header, and from the top margin where it shows
+# none, and its bottom side the same with the footer; where the document's settings put the
+# header or the footer outside the border, from the top or the end of the page's body.
 [quirks.PageBorderSurround]
 value = "Surrounds"
 
