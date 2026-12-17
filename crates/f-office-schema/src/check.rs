@@ -62,6 +62,7 @@ pub fn check(doc: &Document) -> Vec<SchemaFinding> {
         known: HashMap::new(),
         stack: Vec::new(),
         table_depth: 0,
+        del_depth: 0,
     };
     walk.scan_illegal_xml_chars(root);
     let outer = Scope::default();
@@ -157,6 +158,8 @@ struct Walk<'d> {
     stack: Vec<NodeId>,
     /// Current nesting depth of `<w:tbl>` elements along `stack`.
     table_depth: usize,
+    /// Current nesting depth of `<w:del>` elements within the current story along `stack`.
+    del_depth: usize,
 }
 
 /// Whether `ch` is forbidden by XML 1.0 (Section 2.2 `Char` production): control characters
@@ -239,9 +242,41 @@ impl<'d> Walk<'d> {
         }
     }
 
-    /// Reads the element `node` as of the type `ty`.
-    fn element(&mut self, node: NodeId, ty: TypeRef, scope: &Scope<'d>) {
-        self.check_page_size_bounds(node);
+    /// Enforces WordprocessingML's tracked-deletion text-element context: Microsoft Word rejects
+    /// `<w:t>` anywhere inside `<w:del>` (even through an inner `<w:ins>`) and rejects `<w:delText>`
+    /// outside `<w:del>` (including bare runs, `<w:ins>`, and `<w:moveFrom>`) as corrupted.
+    fn check_tracked_text_context(&mut self, node: NodeId) {
+        if self.del_depth > 0 && self.doc.is(node, W, "t") {
+            self.finding(
+                &[],
+                SchemaFindingKind::ChildUnexpected,
+                "w:del/w:t".to_owned(),
+                "`w:t` inside `w:del` causes Microsoft Word to reject the file as corrupted: \
+                 use `w:delText` inside deleted content"
+                    .to_owned(),
+            );
+        } else if self.del_depth == 0 && self.doc.is(node, W, "delText") {
+            self.finding(
+                &[],
+                SchemaFindingKind::ChildUnexpected,
+                "w:r/w:delText".to_owned(),
+                "`w:delText` outside `w:del` causes Microsoft Word to reject the file as \
+                 corrupted: use `w:t` outside deleted content"
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// Updates table-nesting and tracked-deletion context on entering `node`, emitting any
+    /// context-dependent findings, and returns `(is_table, prev_del_depth)`.
+    fn enter_context(&mut self, node: NodeId) -> (bool, usize) {
+        let prev_del_depth = self.del_depth;
+        if self.doc.is(node, W, "txbxContent") {
+            self.del_depth = 0;
+        } else if self.doc.is(node, W, "del") {
+            self.del_depth += 1;
+        }
+        self.check_tracked_text_context(node);
         let is_table = self.doc.is(node, W, "tbl");
         if is_table {
             self.table_depth += 1;
@@ -258,6 +293,13 @@ impl<'d> Walk<'d> {
                 );
             }
         }
+        (is_table, prev_del_depth)
+    }
+
+    /// Reads the element `node` as of the type `ty`.
+    fn element(&mut self, node: NodeId, ty: TypeRef, scope: &Scope<'d>) {
+        self.check_page_size_bounds(node);
+        let (is_table, prev_del_depth) = self.enter_context(node);
         match ty {
             TypeRef::Unchecked => {}
             TypeRef::Simple(id) => {
@@ -279,6 +321,7 @@ impl<'d> Walk<'d> {
         if is_table {
             self.table_depth = self.table_depth.saturating_sub(1);
         }
+        self.del_depth = prev_del_depth;
     }
 
     /// The place in the table of the namespace `id`, if it has one.

@@ -342,3 +342,73 @@ fn passes_over_an_element_of_an_unknown_namespace_that_a_wildcard_admits() {
         "{findings:?}"
     );
 }
+
+#[test]
+fn enforces_tracked_deletion_text_element_context() {
+    // Valid forms: <w:t> outside <w:del> (bare, <w:ins>, <w:moveFrom>, <w:moveTo>),
+    // and <w:delText> inside <w:del> (including nested <w:del><w:ins> and <w:ins><w:del>).
+    let valid = concat!(
+        "<w:p>",
+        "<w:r><w:t>plain</w:t></w:r>",
+        r#"<w:ins w:id="1" w:author="A"><w:r><w:t>ins</w:t></w:r></w:ins>"#,
+        r#"<w:del w:id="2" w:author="A"><w:r><w:delText>del</w:delText></w:r></w:del>"#,
+        r#"<w:del w:id="3" w:author="A"><w:ins w:id="4" w:author="B"><w:r><w:delText>del-ins</w:delText></w:r></w:ins></w:del>"#,
+        r#"<w:ins w:id="5" w:author="A"><w:del w:id="6" w:author="B"><w:r><w:delText>ins-del</w:delText></w:r></w:del></w:ins>"#,
+        r#"<w:moveFrom w:id="7" w:author="A"><w:r><w:t>moved</w:t></w:r></w:moveFrom>"#,
+        r#"<w:moveTo w:id="8" w:author="A"><w:r><w:t>moved</w:t></w:r></w:moveTo>"#,
+        "</w:p>",
+    );
+    assert_eq!(body(valid), []);
+
+    // Invalid forms that trigger Word 16.0 repair-dialog (0x80020009).
+    let t_in_del = r#"<w:p><w:del w:id="1" w:author="A"><w:r><w:t>bad</w:t></w:r></w:del></w:p>"#;
+    assert_eq!(
+        summary(&body(t_in_del)),
+        [(
+            SchemaFindingKind::ChildUnexpected,
+            "w:document/w:body/w:p/w:del/w:r/w:t",
+            "w:del/w:t"
+        )]
+    );
+
+    let t_in_del_ins = r#"<w:p><w:del w:id="1" w:author="A"><w:ins w:id="2" w:author="B"><w:r><w:t>bad</w:t></w:r></w:ins></w:del></w:p>"#;
+    assert_eq!(
+        summary(&body(t_in_del_ins)),
+        [(
+            SchemaFindingKind::ChildUnexpected,
+            "w:document/w:body/w:p/w:del/w:ins/w:r/w:t",
+            "w:del/w:t"
+        )]
+    );
+
+    let deltext_in_ins =
+        r#"<w:p><w:ins w:id="1" w:author="A"><w:r><w:delText>bad</w:delText></w:r></w:ins></w:p>"#;
+    assert_eq!(
+        summary(&body(deltext_in_ins)),
+        [(
+            SchemaFindingKind::ChildUnexpected,
+            "w:document/w:body/w:p/w:ins/w:r/w:delText",
+            "w:r/w:delText"
+        )]
+    );
+
+    let deltext_bare = "<w:p><w:r><w:delText>bad</w:delText></w:r></w:p>";
+    assert_eq!(
+        summary(&body(deltext_bare)),
+        [(
+            SchemaFindingKind::ChildUnexpected,
+            "w:document/w:body/w:p/w:r/w:delText",
+            "w:r/w:delText"
+        )]
+    );
+
+    let deltext_in_movefrom = r#"<w:p><w:moveFrom w:id="1" w:author="A"><w:r><w:delText>bad</w:delText></w:r></w:moveFrom></w:p>"#;
+    assert_eq!(
+        summary(&body(deltext_in_movefrom)),
+        [(
+            SchemaFindingKind::ChildUnexpected,
+            "w:document/w:body/w:p/w:moveFrom/w:r/w:delText",
+            "w:r/w:delText"
+        )]
+    );
+}
