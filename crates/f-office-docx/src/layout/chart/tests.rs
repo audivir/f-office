@@ -12648,3 +12648,134 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
     let (ya, yf) = baselines.unwrap();
     assert!(((yf - ya) - hundredths(1_728)).units().abs() <= 1_000);
 }
+
+#[test]
+fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppression() {
+    use crate::chart::{
+        CategoryLevels, ChartGroup, Marker, MarkerSymbol, StyleWidth, Trendline, TrendlineType,
+        VaryPoints,
+    };
+    use crate::quirks::ChartScatter;
+    use f_office_drawingml::shape::CompoundLine;
+
+    // 1. Explicit-fill single-series bar chart with vary_points lists multi-level flattened categories.
+    let mut bar = columns(150, 0);
+    bar.series.truncate(1);
+    bar.series[0].name = Some("Series 1".into());
+    bar.categories = 4;
+    bar.series[0].values = vec![Some(decimal("10")), Some(decimal("20")), Some(decimal("15")), Some(decimal("25"))];
+    bar.category_names = Some(vec!["Q1".into(), "Q2".into(), "Q1".into(), "Q2".into()]);
+    bar.category_levels = Some(CategoryLevels {
+        levels: vec![
+            vec![Some("Q1".into()), Some("Q2".into()), Some("Q1".into()), Some("Q2".into())],
+            vec![Some("2025".into()), None, Some("2026".into()), None],
+        ],
+        flattened: false,
+    });
+    bar.vary_points = Some(VaryPoints {
+        colors: Vec::new(),
+        vary_line: false,
+    });
+    let bar_entries = super::legend::legend_entries(&bar);
+    let bar_names: Vec<_> = bar_entries.iter().map(|e| e.name.as_deref()).collect();
+    assert_eq!(
+        bar_names,
+        vec![
+            Some("2025 Q1"),
+            Some("2025 Q2"),
+            Some("2026 Q1"),
+            Some("2026 Q2"),
+        ]
+    );
+
+    // 2. Adding a trendline suppresses category legend so series + trendline appear instead.
+    let mut bar_tl = bar.clone();
+    bar_tl.series_trendlines = vec![vec![Trendline {
+        kind: TrendlineType::Linear,
+        display_name: "Linear (Series 1)".into(),
+        look: None,
+        forward: decimal("0"),
+        backward: decimal("0"),
+        intercept: None,
+        disp_eq: false,
+        disp_rsqr: false,
+        label: None,
+    }]];
+    let tl_entries = super::legend::legend_entries(&bar_tl);
+    let tl_names: Vec<_> = tl_entries.iter().map(|e| e.name.as_deref()).collect();
+    assert_eq!(tl_names, vec![Some("Series 1"), Some("Linear (Series 1)")]);
+
+    // 3. Single-series scatter with vary_points lists formatted X values and paints varied markers.
+    let mut scatter = five_points(ChartGroup::Scatter {
+        looks: vec![LineLook {
+            width: Some(StyleWidth::Set(points(2))),
+            marker: Some(Marker {
+                symbol: MarkerSymbol::Circle,
+                size: Some(points(6)),
+                fill: None,
+                gradient: None,
+                outline: Some(crate::chart::MarkerOutline {
+                    color: None,
+                    width: StyleWidth::Set(points(1)),
+                }),
+                style_color: None,
+            }),
+            form: LineForm::Straight,
+            dash: None,
+            compound: CompoundLine::Single,
+        }],
+        x_values: vec![vec![decimal("1"), decimal("2.5"), decimal("4")]],
+        x_scale: SetScale::default(),
+    });
+    scatter.series.truncate(1);
+    scatter.categories = 3;
+    scatter.series[0].values = vec![Some(decimal("10")), Some(decimal("20")), Some(decimal("15"))];
+    scatter.vary_points = Some(VaryPoints {
+        colors: vec![
+            DrawColor::rgb(Rgb {
+                r: 0x5B,
+                g: 0x9B,
+                b: 0xD5,
+            }),
+            DrawColor::rgb(Rgb {
+                r: 0xED,
+                g: 0x7D,
+                b: 0x31,
+            }),
+            DrawColor::rgb(Rgb {
+                r: 0xA5,
+                g: 0xA5,
+                b: 0xA5,
+            }),
+        ],
+        vary_line: false,
+    });
+    let scat_entries = super::legend::legend_entries(&scatter);
+    let scat_names: Vec<_> = scat_entries.iter().map(|e| e.name.as_deref()).collect();
+    assert_eq!(scat_names, vec![Some("1"), Some("2.5"), Some("4")]);
+
+    let frame = Edges {
+        left: points(72),
+        top: points(72),
+        right: points(504),
+        bottom: points(360),
+    };
+    let mut painted_colors = std::collections::BTreeSet::new();
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartScatter::Drawn)
+        },
+        |layout| {
+            let (items, _) = layout.columns(&scatter, frame).expect("varied scatter renders");
+            for item in items {
+                if let Item::Path(p) = item {
+                    painted_colors.insert((p.color.r, p.color.g, p.color.b));
+                }
+            }
+        },
+    );
+    assert!(painted_colors.contains(&(0x5B, 0x9B, 0xD5)));
+    assert!(painted_colors.contains(&(0xED, 0x7D, 0x31)));
+    assert!(painted_colors.contains(&(0xA5, 0xA5, 0xA5)));
+}

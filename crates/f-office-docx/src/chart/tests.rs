@@ -8952,3 +8952,124 @@ fn reads_perspective_3d_column_views_and_defaults() {
         );
     }
 }
+
+#[test]
+fn reads_single_series_vary_colors_for_bar_line_scatter_and_ignores_area() {
+    use crate::quirks::{ChartBarVaryColors, ChartMarkerLooks, ChartScatter, ChartStyleLook};
+    use crate::reader::settings::PlotRules;
+
+    let win_rules = PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo)
+        .with_scatter(ChartScatter::Drawn)
+        .with_marker_looks(ChartMarkerLooks::StyleParts)
+        .with_bar_vary_colors(ChartBarVaryColors::Varied);
+    let unknown_rules = win_rules.with_bar_vary_colors(ChartBarVaryColors::Unknown);
+
+    let cats = r#"<c:cat><c:strRef><c:strCache><c:ptCount val="3"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt></c:strCache></c:strRef></c:cat>"#;
+    let vals = r#"<c:val><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt><c:pt idx="2"><c:v>30</c:v></c:pt></c:numCache></c:numRef></c:val>"#;
+    let cat_axes = r#"<c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>"#;
+    let val_axes = r#"<c:valAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:valAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>"#;
+    let solid_sppr = r#"<c:spPr><a:solidFill><a:srgbClr val="2E75B6"/></a:solidFill></c:spPr>"#;
+    let ln_sppr = r#"<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="2E75B6"/></a:solidFill><a:round/></a:ln></c:spPr>"#;
+    let mk_circle = r#"<c:marker><c:symbol val="circle"/><c:size val="6"/></c:marker>"#;
+
+    let read_with = |group_xml: &str, axes: &str, rules: PlotRules| -> Result<Part, ChartReason> {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="{C}" xmlns:a="{A}"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{group_xml}{axes}</c:plotArea><c:legend><c:legendPos val="b"/></c:legend></c:chart></c:chartSpace>"#
+        );
+        let doc = parse(&xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+
+    // Single-series bar with explicit solid fill and omitted varyColors keeps its fill AND sets vary_points.
+    let bar_explicit = read_with(
+        &format!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Metric</c:v></c:tx>{solid_sppr}{cats}{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("explicit bar with omitted varyColors");
+    assert!(matches!(bar_explicit.columns.series[0].fill, SeriesFill::Color(_)));
+    assert_eq!(
+        bar_explicit.columns.vary_points,
+        Some(super::VaryPoints {
+            colors: Vec::new(),
+            vary_line: false,
+        })
+    );
+
+    // Explicit varyColors=0 disables vary_points.
+    let bar_off = read_with(
+        &format!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Metric</c:v></c:tx>{solid_sppr}{cats}{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("bar with varyColors=0");
+    assert_eq!(bar_off.columns.vary_points, None);
+
+    // Bare single-series line chart sets vary_line=true and per-point accent colors; explicit line sets vary_line=false.
+    let line_bare = read_with(
+        &format!(
+            r#"<c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Trend</c:v></c:tx>{mk_circle}{cats}{vals}</c:ser><c:marker val="1"/><c:axId val="1"/><c:axId val="2"/></c:lineChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("bare varied line");
+    assert!(matches!(line_bare.columns.series[0].fill, SeriesFill::Color(_)));
+    let bare_vp = line_bare.columns.vary_points.as_ref().expect("bare line vary_points");
+    assert!(bare_vp.vary_line);
+    assert_eq!(bare_vp.colors.len(), 3);
+
+    let line_explicit = read_with(
+        &format!(
+            r#"<c:lineChart><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Trend</c:v></c:tx>{ln_sppr}{mk_circle}{cats}{vals}</c:ser><c:marker val="1"/><c:axId val="1"/><c:axId val="2"/></c:lineChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("explicit varied line");
+    let exp_vp = line_explicit.columns.vary_points.as_ref().expect("explicit line vary_points");
+    assert!(!exp_vp.vary_line);
+    assert_eq!(exp_vp.colors.len(), 3);
+
+    // Single-series areaChart ignores varyColors.
+    let area = read_with(
+        &format!(
+            r#"<c:areaChart><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Region</c:v></c:tx>{solid_sppr}{cats}{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:areaChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("area chart");
+    assert_eq!(area.columns.vary_points, None);
+
+    // Single-series scatter with omitted varyColors reads under Varied and rejects under Unknown.
+    let xy = r#"<c:xVal><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>2.5</c:v></c:pt><c:pt idx="2"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt><c:pt idx="2"><c:v>15</c:v></c:pt></c:numCache></c:numRef></c:yVal>"#;
+    let scatter_xml = format!(
+        r#"<c:scatterChart><c:scatterStyle val="lineMarker"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Curve</c:v></c:tx>{ln_sppr}{mk_circle}{xy}</c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#
+    );
+    let scatter = read_with(&scatter_xml, val_axes, win_rules).expect("varied scatter");
+    let scat_vp = scatter.columns.vary_points.as_ref().expect("scatter vary_points");
+    assert!(!scat_vp.vary_line);
+    assert_eq!(scat_vp.colors.len(), 3);
+    assert_eq!(
+        read_with(&scatter_xml, val_axes, unknown_rules).unwrap_err(),
+        ChartReason::VariedColors
+    );
+
+    // Bare single-series bar chart with a trendline still varies its bars while legend falls back in layout.
+    let bar_tl = read_with(
+        &format!(
+            r#"<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>Obs</c:v></c:tx><c:trendline><c:trendlineType val="linear"/></c:trendline>{cats}{vals}</c:ser><c:axId val="1"/><c:axId val="2"/></c:barChart>"#
+        ),
+        cat_axes,
+        win_rules,
+    )
+    .expect("bare bar with trendline");
+    assert!(matches!(bar_tl.columns.series[0].fill, SeriesFill::Points(ref f) if f.len() == 3));
+    assert!(bar_tl.columns.vary_points.is_some());
+}
