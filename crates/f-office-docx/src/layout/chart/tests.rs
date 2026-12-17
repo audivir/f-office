@@ -5128,36 +5128,38 @@ fn applies_explicit_scatter_x_scale_and_keeps_unclamped_clipped_slope() {
     );
 }
 
+fn bar_data_label_values(position: crate::chart::DataLabelPosition, size: i64) -> SeriesLabels {
+    SeriesLabels::Values(Box::new(DataLabelText {
+        position,
+        turn: crate::chart::DataLabelTurn::None,
+        size,
+        font: FontRef::MinorLatin,
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+        fill: None,
+        insets: Edges {
+            left: Length::from_emus(38_100).unwrap(),
+            top: Length::from_emus(19_050).unwrap(),
+            right: Length::from_emus(38_100).unwrap(),
+            bottom: Length::from_emus(19_050).unwrap(),
+        },
+        format: LabelFormat::all_digits(),
+        parts: crate::chart::DataLabelParts::default(),
+        show_default: true,
+        point_formats: Vec::new(),
+        point_overrides: Vec::new(),
+        leader_lines: None,
+        box_look: None,
+        text_align: crate::chart::DataLabelTextAlign::default(),
+        manual_size: None,
+    }))
+}
+
 #[test]
 fn places_bar_inside_and_line_data_labels_with_marker_clearance() {
     use crate::chart::{DataLabelPosition, LineForm, LineLook, Marker, MarkerSymbol};
-    let make_labels = |position| {
-        SeriesLabels::Values(Box::new(DataLabelText {
-            position,
-            turn: crate::chart::DataLabelTurn::None,
-            size: 18,
-            font: FontRef::MinorLatin,
-            bold: false,
-            italic: false,
-            caps: crate::chart::TextCaps::None,
-            fill: None,
-            insets: Edges {
-                left: Length::from_emus(38_100).unwrap(),
-                top: Length::from_emus(19_050).unwrap(),
-                right: Length::from_emus(38_100).unwrap(),
-                bottom: Length::from_emus(19_050).unwrap(),
-            },
-            format: LabelFormat::all_digits(),
-            parts: crate::chart::DataLabelParts::default(),
-            show_default: true,
-            point_formats: Vec::new(),
-            point_overrides: Vec::new(),
-            leader_lines: None,
-            box_look: None,
-            text_align: crate::chart::DataLabelTextAlign::default(),
-            manual_size: None,
-        }))
-    };
+    let make_labels = |position| bar_data_label_values(position, 18);
     // Clustered column inEnd < ctr < inBase vertically (increasing y downward).
     let col_y = |pos| {
         let mut chart = drawn_text_columns();
@@ -11849,4 +11851,71 @@ fn wrapped_horizontal_legend_balances_columns_across_rows() {
     assert_eq!(row_counts(&nine[..5], 4), vec![3, 2]);
     assert_eq!(row_counts(&nine[..6], 4), vec![3, 3]);
     assert_eq!(row_counts(&nine, 4), vec![3, 3, 3]);
+}
+
+#[test]
+fn clustered_inside_bar_labels_clamp_at_in_base_while_stacked_do_not() {
+    use crate::chart::DataLabelPosition;
+    let make_labels = |position| bar_data_label_values(position, 20);
+    let place = |group: &ChartGroup, vals: &[&str], pos: DataLabelPosition, target: &str| {
+        let mut chart = drawn_text_columns();
+        chart.group = group.clone();
+        chart.categories = vals.len();
+        chart.category_names = Some((0..vals.len()).map(|i| format!("C{i}")).collect());
+        chart.series = vec![Series {
+            labels: make_labels(pos),
+            ..black_series(vals)
+        }];
+        data_label_runs(&chart, ChartDataLabels::OuterEnd, target).0[0]
+    };
+    let col = ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    };
+    // Clustered vertical columns: short positive (0, 1) and negative (-1) inEnd & ctr clamp to inBase.
+    for val in ["0", "1", "-1"] {
+        let vals = ["-40", "-1", "0", "1", "40"];
+        let base_y = place(&col, &vals, DataLabelPosition::InsideBase, val).1;
+        assert_eq!(
+            place(&col, &vals, DataLabelPosition::InsideEnd, val).1,
+            base_y
+        );
+        assert_eq!(place(&col, &vals, DataLabelPosition::Center, val).1, base_y);
+    }
+    // Tall positive (40) stays above inBase; tall negative (-40) stays below inBase.
+    let vals = ["-40", "-1", "0", "1", "40"];
+    assert!(
+        place(&col, &vals, DataLabelPosition::InsideEnd, "40").1
+            < place(&col, &vals, DataLabelPosition::InsideBase, "40").1
+    );
+    assert!(
+        place(&col, &vals, DataLabelPosition::InsideEnd, "-40").1
+            > place(&col, &vals, DataLabelPosition::InsideBase, "-40").1
+    );
+    // Clustered horizontal bars: zero/short positive & negative inEnd & ctr clamp to inBase x.
+    let bar = ChartGroup::Bars {
+        gap: 150,
+        overlap: 0,
+        stacking: BarStacking::Clustered,
+    };
+    for val in ["0", "-1"] {
+        let base_x = place(&bar, &vals, DataLabelPosition::InsideBase, val).0;
+        assert_eq!(
+            place(&bar, &vals, DataLabelPosition::InsideEnd, val).0,
+            base_x
+        );
+        assert_eq!(place(&bar, &vals, DataLabelPosition::Center, val).0, base_x);
+    }
+    // Stacked columns do NOT clamp short/zero inEnd or ctr at inBase.
+    let stacked = ChartGroup::Columns {
+        gap: 150,
+        overlap: 100,
+        stacking: BarStacking::Stacked,
+    };
+    let pos_vals = ["0", "40"];
+    assert!(
+        place(&stacked, &pos_vals, DataLabelPosition::InsideEnd, "0").1
+            > place(&stacked, &pos_vals, DataLabelPosition::InsideBase, "0").1
+    );
 }
