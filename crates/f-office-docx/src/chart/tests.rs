@@ -9196,33 +9196,41 @@ fn reads_bar_area_combo_secondary_gridlines_and_value_label_edges() {
     );
 }
 
-#[test]
-fn reads_extended_scatter_and_2d_bubble_charts() {
+fn xy_chart_rules() -> crate::reader::settings::PlotRules {
     use crate::quirks::{
         ChartBlankPoints, ChartMarkerLooks, ChartScatter, ChartSmoothLines, ChartStyleLook,
     };
-    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+    crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
         .with_scatter(ChartScatter::Drawn)
         .with_smooth_lines(ChartSmoothLines::Curves)
         .with_marker_looks(ChartMarkerLooks::StyleParts)
         .with_blank_points(ChartBlankPoints::AsDisplayed)
-        .with_style_look(ChartStyleLook::StyleTwo);
-    let xy_axes = |x_cb: &str, y_cb: &str| {
-        format!(
-            r#"<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/><c:min val="-5"/><c:max val="5"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/><c:crosses val="autoZero"/>{x_cb}</c:valAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="nextTo"/><c:crossAx val="1"/><c:crosses val="autoZero"/>{y_cb}</c:valAx>"#
-        )
-    };
+        .with_style_look(ChartStyleLook::StyleTwo)
+}
+
+fn xy_chart_axes(x_cb: &str, y_cb: &str) -> String {
+    format!(
+        r#"<c:valAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/><c:min val="-5"/><c:max val="5"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/><c:crosses val="autoZero"/>{x_cb}</c:valAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="nextTo"/><c:crossAx val="1"/><c:crosses val="autoZero"/>{y_cb}</c:valAx>"#
+    )
+}
+
+#[test]
+fn reads_extended_scatter_charts() {
     let scatter_plot = r#"<c:scatterChart><c:scatterStyle val="smooth"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>S1</c:v></c:tx><c:marker><c:symbol val="none"/></c:marker><c:dLbls><c:showVal val="1"/><c:showCatName val="1"/></c:dLbls><c:xVal><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>-3</c:v></c:pt><c:pt idx="1"><c:v>0</c:v></c:pt><c:pt idx="2"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="3"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="2"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:yVal><c:smooth val="1"/></c:ser><c:ser><c:idx val="1"/><c:order val="1"/><c:tx><c:v>S2</c:v></c:tx><c:xVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>-2</c:v></c:pt><c:pt idx="1"><c:v>3</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>-4</c:v></c:pt><c:pt idx="1"><c:v>6</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser><c:axId val="1"/><c:axId val="2"/></c:scatterChart>"#;
     let scatter_xml = format!(
         r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea>{scatter_plot}{}</c:plotArea><c:dispBlanksAs val="span"/></c:chart></c:chartSpace>"#,
-        xy_axes(
+        xy_chart_axes(
             r#"<c:crossBetween val="between"/>"#,
             r#"<c:crossBetween val="midCat"/>"#
         )
     );
     let doc = parse(&scatter_xml);
-    let scatter = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
-        .expect("smooth negative-X scatter with span blanks and unequal series");
+    let scatter = super::read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        xy_chart_rules(),
+    )
+    .expect("smooth negative-X scatter with span blanks and unequal series");
     assert_eq!(
         (
             scatter.columns.span_blanks,
@@ -9242,55 +9250,60 @@ fn reads_extended_scatter_and_2d_bubble_charts() {
             2,
         )
     );
-    assert!(matches!(
-        &scatter.columns.group,
-        ChartGroup::Scatter { looks, x_values, .. }
-            if looks[0].marker.is_none()
-                && looks[1].marker.is_some()
-                && x_values[0].len() == 3
-                && x_values[1].len() == 2
-    ));
-
-    let bubble_xml = |neg_flag: &str, b3d: &str| {
-        format!(
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:bubbleChart><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>B1</c:v></c:tx><c:dLbls><c:showVal val="0"/><c:showBubbleSize val="1"/></c:dLbls><c:xVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>30</c:v></c:pt></c:numCache></c:numRef></c:yVal><c:bubbleSize><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>12</c:v></c:pt><c:pt idx="1"><c:v>-24</c:v></c:pt></c:numCache></c:numRef></c:bubbleSize>{b3d}</c:ser><c:bubbleScale val="125"/>{neg_flag}<c:sizeRepresents val="w"/><c:axId val="1"/><c:axId val="2"/></c:bubbleChart>{}</c:plotArea></c:chart></c:chartSpace>"#,
-            xy_axes("", "")
-        )
-    };
-    let doc_def = parse(&bubble_xml("", ""));
-    let b_def = super::read(
-        &mut PartReader::new(&doc_def),
-        doc_def.root().unwrap(),
-        rules,
-    )
-    .expect("2-D bubble with omitted showNegBubbles defaults to true");
-    let ChartGroup::Bubble(bg) = &b_def.columns.group else {
-        panic!("expected ChartGroup::Bubble");
+    let ChartGroup::Scatter {
+        looks, x_values, ..
+    } = &scatter.columns.group
+    else {
+        panic!("expected ChartGroup::Scatter");
     };
     assert_eq!(
-        (bg.bubble_scale, bg.size_represents, bg.show_neg_bubbles),
-        (125, super::BubbleSizeRepresents::Width, true)
+        (
+            looks[0].marker.is_none(),
+            looks[1].marker.is_some(),
+            x_values[0].len(),
+            x_values[1].len(),
+        ),
+        (true, true, 3, 2)
     );
-    assert!(matches!(
+}
+
+#[test]
+fn reads_2d_bubble_charts() {
+    let rules = xy_chart_rules();
+    let read_bubble = |neg_flag: &str, b3d: &str| {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:bubbleChart><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:tx><c:v>B1</c:v></c:tx><c:dLbls><c:showVal val="0"/><c:showBubbleSize val="1"/></c:dLbls><c:xVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>1</c:v></c:pt><c:pt idx="1"><c:v>4</c:v></c:pt></c:numCache></c:numRef></c:xVal><c:yVal><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>30</c:v></c:pt></c:numCache></c:numRef></c:yVal><c:bubbleSize><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>12</c:v></c:pt><c:pt idx="1"><c:v>-24</c:v></c:pt></c:numCache></c:numRef></c:bubbleSize>{b3d}</c:ser><c:bubbleScale val="125"/>{neg_flag}<c:sizeRepresents val="w"/><c:axId val="1"/><c:axId val="2"/></c:bubbleChart>{}</c:plotArea></c:chart></c:chartSpace>"#,
+            xy_chart_axes("", "")
+        );
+        let doc = parse(&xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+    };
+    let b_def = read_bubble("", "").expect("omitted showNegBubbles defaults to true");
+    let b_hide = read_bubble(r#"<c:showNegBubbles val="0"/>"#, "").expect("showNegBubbles=0");
+    let def_summary = match &b_def.columns.group {
+        ChartGroup::Bubble(bg) => Some((bg.bubble_scale, bg.size_represents, bg.show_neg_bubbles)),
+        _ => None,
+    };
+    let hide_neg = match &b_hide.columns.group {
+        ChartGroup::Bubble(bg) => Some(bg.show_neg_bubbles),
+        _ => None,
+    };
+    let label_size_shown = matches!(
         &b_def.columns.series[0].labels,
         SeriesLabels::Values(v) if v.parts.bubble_size.is_shown()
-    ));
-
-    let doc_hide = parse(&bubble_xml(r#"<c:showNegBubbles val="0"/>"#, ""));
-    let b_hide = super::read(
-        &mut PartReader::new(&doc_hide),
-        doc_hide.root().unwrap(),
-        rules,
-    )
-    .expect("2-D bubble with showNegBubbles=0");
-    assert!(matches!(
-        &b_hide.columns.group,
-        ChartGroup::Bubble(bg) if !bg.show_neg_bubbles
-    ));
-
-    let doc_3d = parse(&bubble_xml("", r#"<c:bubble3D val="1"/>"#));
+    );
     assert_eq!(
-        super::read(&mut PartReader::new(&doc_3d), doc_3d.root().unwrap(), rules).err(),
-        Some(ChartReason::OtherGroup)
+        (
+            def_summary,
+            label_size_shown,
+            hide_neg,
+            read_bubble("", r#"<c:bubble3D val="1"/>"#).err(),
+        ),
+        (
+            Some((125, super::BubbleSizeRepresents::Width, true)),
+            true,
+            Some(false),
+            Some(ChartReason::OtherGroup),
+        )
     );
 }

@@ -263,34 +263,38 @@ impl ValueAxis {
         }
         let stacked_lines = is_stacked(chart.group.line_stacking());
         if !stacked_bars && !stacked_lines {
-            let mut all: Vec<Decimal> = values(chart).collect();
-            all.extend(error_bars::error_bar_axis_values(
-                &chart.series,
-                &chart.series_error_bars,
-            ));
-            let scatter_xs = match &chart.group {
-                ChartGroup::Scatter { x_values, .. } => Some(x_values.as_slice()),
-                ChartGroup::Bubble(b) => Some(b.x_values.as_slice()),
-                _ => None,
-            };
-            all.extend(trendlines::trendline_axis_values(
-                &chart.series,
-                scatter_xs,
-                &chart.series_trendlines,
-            ));
-            if let ChartGroup::Bubble(b) = &chart.group {
-                return Self::over_bubble(all.into_iter(), chart.scale, most, b.bubble_scale);
-            }
-            if matches!(chart.group, ChartGroup::Scatter { .. }) {
-                return Self::over_xy(all.into_iter(), chart.scale, most);
-            }
-            return Self::over(all.into_iter(), chart.scale, most);
+            return Self::unstacked_for_chart(chart, most);
         }
         let clamp_unit = [chart.group.stacking(), chart.group.line_stacking()]
             .contains(&Some(BarStacking::PercentStacked));
         let mut combined = axis_bar_values(chart, stacked_bars)?;
         combined.extend(axis_line_values(chart, stacked_lines)?);
         Self::over_with(combined.into_iter(), chart.scale, most, (clamp_unit, false))
+    }
+
+    fn unstacked_for_chart(chart: &Columns, most: i64) -> Option<Self> {
+        let mut all: Vec<Decimal> = values(chart).collect();
+        all.extend(error_bars::error_bar_axis_values(
+            &chart.series,
+            &chart.series_error_bars,
+        ));
+        let scatter_xs = match &chart.group {
+            ChartGroup::Scatter { x_values, .. } => Some(x_values.as_slice()),
+            ChartGroup::Bubble(b) => Some(b.x_values.as_slice()),
+            _ => None,
+        };
+        all.extend(trendlines::trendline_axis_values(
+            &chart.series,
+            scatter_xs,
+            &chart.series_trendlines,
+        ));
+        match &chart.group {
+            ChartGroup::Bubble(b) => {
+                Self::over_bubble(all.into_iter(), chart.scale, most, b.bubble_scale)
+            }
+            ChartGroup::Scatter { .. } => Self::over_xy(all.into_iter(), chart.scale, most),
+            _ => Self::over(all.into_iter(), chart.scale, most),
+        }
     }
 
     /// Computes the secondary right value axis over `chart`'s secondary line series.
