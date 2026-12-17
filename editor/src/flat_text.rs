@@ -104,6 +104,29 @@ impl FlatText {
         flat
     }
 
+    /// Adds to `seen` the characters other than ASCII of the paragraphs whose text is not that
+    /// of `earlier`, the flat text of an earlier version, or of every paragraph without it; and
+    /// whether one of them was not in `seen` yet. A paragraph that a later version keeps holds
+    /// the same text, so an edit reads only the paragraphs that it changed.
+    pub fn add_new_characters(&self, earlier: Option<&Self>, seen: &mut HashSet<char>) -> bool {
+        let mut added = false;
+        for paragraph in &self.paragraphs {
+            let kept = earlier
+                .and_then(|earlier| {
+                    let at = earlier.index.get(&paragraph.key)?;
+                    earlier.paragraphs.get(*at)
+                })
+                .is_some_and(|before| Arc::ptr_eq(&before.text, &paragraph.text));
+            if kept {
+                continue;
+            }
+            for ch in paragraph.text.chars().filter(|ch| !ch.is_ascii()) {
+                added |= seen.insert(ch);
+            }
+        }
+        added
+    }
+
     /// The flat text that `source` shows now, which `changes` made from what it showed at the
     /// version `before`, or none when it holds the current version and no change came: it reads
     /// again the paragraphs that they name and those within the elements that they name, and
@@ -444,6 +467,39 @@ mod tests {
     fn answers_as_the_whole_text_at_every_offset() {
         let source = source(&["Head", "a\u{1f600}b", "\u{65e5}\u{672c}\u{8a9e}", "", "end"]);
         check_answers(&FlatText::of(&source), &source);
+    }
+
+    #[test]
+    fn adds_the_new_characters_of_the_paragraphs_that_an_edit_changed() {
+        let mut source = source(&["Head", "日本", "語"]);
+        let flat = FlatText::of(&source);
+        let mut seen = std::collections::HashSet::new();
+        assert!(flat.add_new_characters(None, &mut seen));
+        assert_eq!(seen.len(), 3);
+        assert!(!flat.add_new_characters(None, &mut seen));
+        let third = source.paragraphs()[2];
+        let at = |offset| EditPosition::new(third, offset, Affinity::After);
+        let before = source.version();
+        let commit = source
+            .apply(
+                &[Edit::ReplaceText {
+                    range: EditRange::new(at(3), at(3)),
+                    text: "かな abc".to_owned(),
+                }],
+                None,
+                HistoryMode::New,
+            )
+            .unwrap();
+        let next = flat
+            .followed(before, &source, &[Arc::clone(&commit.changes)])
+            .unwrap();
+        // Only the third paragraph is read again: a character of the second that `seen`
+        // forgot is not added again, and the new kana are.
+        seen.remove(&'日');
+        assert!(next.add_new_characters(Some(&flat), &mut seen));
+        assert!(!seen.contains(&'日'));
+        assert!(seen.contains(&'か') && seen.contains(&'な') && !seen.contains(&'a'));
+        assert!(!next.add_new_characters(Some(&flat), &mut seen));
     }
 
     #[test]

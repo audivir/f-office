@@ -15,8 +15,9 @@ pub mod web;
 
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
@@ -39,6 +40,7 @@ use crate::contract::{
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
+use crate::flat_text::FlatText;
 use crate::view::EditorView;
 use crate::viewport::Viewport;
 
@@ -243,6 +245,13 @@ pub struct HostedView<H: AppHost> {
     /// Lowercased font families already requested from the host during this session so repeated
     /// clicks or redraws do not spam [`AppHost::fonts_needed`].
     requested_fonts: BTreeSet<String>,
+    /// The body's text when the view last read it for characters, and the characters other than
+    /// ASCII that it has read so: a new one asks for the fonts that the document lacks, as an
+    /// open does, so that text typed in a script that no loaded face draws, such as Japanese
+    /// in a blank document, gets its face.
+    text: Option<Arc<FlatText>>,
+    /// The characters other than ASCII of the body's text read so far.
+    characters: HashSet<char>,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -273,6 +282,17 @@ impl<H: AppHost> HostedView<H> {
                 this.revision = revision;
                 this.host.document_changed(DocumentRevision(revision));
             }
+            let text = view.doc().flat_text();
+            let mut new_characters = false;
+            if this
+                .text
+                .as_ref()
+                .is_none_or(|kept| !Arc::ptr_eq(kept, text))
+            {
+                new_characters =
+                    text.add_new_characters(this.text.as_deref(), &mut this.characters);
+                this.text = Some(Arc::clone(text));
+            }
             if !this.drawn && first_page_drawn(view.viewport()) {
                 this.drawn = true;
                 this.host.first_frame();
@@ -297,6 +317,9 @@ impl<H: AppHost> HostedView<H> {
             // Forward view updates across the HostedView boundary so EditorShell re-syncs
             // dialogs, toolbar state, zoom, and toasts on EditorView-direct mutations (page menu,
             // pointer selection, Ctrl+wheel zoom, Escape, paste).
+            if new_characters {
+                this.request_document_missing_fonts(cx);
+            }
             cx.notify();
         });
         let revision = view.read(cx).session().revision();
@@ -304,6 +327,9 @@ impl<H: AppHost> HostedView<H> {
         let unit = view.read(cx).session().view_state().unit;
         let faces = list_faces(view.read(cx).doc(), &fonts);
         let stand_ins = list_stand_ins(view.read(cx), &fonts);
+        let text = Arc::clone(view.read(cx).doc().flat_text());
+        let mut characters = HashSet::new();
+        text.add_new_characters(None, &mut characters);
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |this, cx| {
                 this.request_document_missing_fonts(cx);
@@ -324,6 +350,8 @@ impl<H: AppHost> HostedView<H> {
             unit,
             drawing_font: RefCell::default(),
             requested_fonts: BTreeSet::new(),
+            text: Some(text),
+            characters,
             _subscriptions: [events, edits],
         }
     }
@@ -362,6 +390,10 @@ impl<H: AppHost> HostedView<H> {
         self.faces = list_faces(self.view.read(cx).doc(), &self.fonts);
         self.stand_ins = list_stand_ins(self.view.read(cx), &self.fonts);
         self.drawing_font.take();
+        let text = Arc::clone(self.view.read(cx).doc().flat_text());
+        self.characters.clear();
+        text.add_new_characters(None, &mut self.characters);
+        self.text = Some(text);
         self.request_document_missing_fonts(cx);
         cx.notify();
     }
@@ -1549,6 +1581,56 @@ mod tests {
             state.pages.count
         );
         assert_eq!(state.words.document.pages, state.pages.count);
+    }
+
+    /// Text typed into a document asks the host for the fonts that draw its characters where
+    /// the loaded faces lack them, as an open does: Japanese typed into a blank document whose
+    /// only face is a Latin stand-in asks for the East Asian face that Word draws it in.
+    #[gpui::test]
+    fn typed_text_asks_for_the_faces_of_its_new_characters(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let base_ttf =
+            std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
+                .expect("system Liberation Sans TTF");
+        let mut db = FontDb::new();
+        let faces = db
+            .add_font(synthetic_ttf(&base_ttf, "Arimo CF"))
+            .expect("Arimo CF loads")
+            .len();
+        let families = font_families(&db);
+        let blank = EditorSession::blank()
+            .expect("blank session")
+            .to_docx_bytes()
+            .expect("blank docx");
+        let (doc, viewport) = super::open_document(&blank, db, faces).expect("blank opens");
+        let host = RecordingHost::default();
+        let fonts_needed = host.fonts_needed.clone();
+        let window = cx.add_window(move |window, cx| {
+            let hosted = hosted_view(doc, viewport, host, families, window, cx);
+            EditorShell::new(hosted, window, cx)
+        });
+        cx.run_until_parked();
+        let at_open = fonts_needed.borrow().clone();
+        for text in ["Hello", "日本語"] {
+            window
+                .update(cx, |shell, window, cx| {
+                    shell.run(
+                        Command::Editor(EditorCommand::InsertText(text.to_owned())),
+                        window,
+                        cx,
+                    );
+                })
+                .expect("window open");
+            cx.run_until_parked();
+        }
+        let after = fonts_needed.borrow().clone();
+        let asked: Vec<&String> = after.iter().skip(at_open.len()).collect();
+        // Word draws Japanese in a run whose East Asian font is Arial in MS Mincho; the faces
+        // after it are those in which the layout looks for a character that MS Mincho lacks.
+        assert_eq!(
+            (at_open.len(), asked.first().map(|family| family.as_str())),
+            (0, Some("MS Mincho"))
+        );
     }
 
     /// Rewrites the `name` table of a TrueType font to advertise `family` as its Windows family
