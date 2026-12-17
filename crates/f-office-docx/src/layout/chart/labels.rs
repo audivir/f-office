@@ -1570,6 +1570,33 @@ fn bar_leader_start(
     })
 }
 
+/// Resolves the `(from, to, position)` endpoints and effective label position of one bar.
+fn resolve_bar_label_span(
+    axis: &ValueAxis,
+    (spans, series, category, value): (&BarSpans, i64, i64, Decimal),
+    position: DataLabelPosition,
+) -> Option<(Decimal, Decimal, DataLabelPosition)> {
+    match spans {
+        BarSpans::Clustered => {
+            let resolved = if position == DataLabelPosition::Default {
+                DataLabelPosition::OutsideEnd
+            } else {
+                position
+            };
+            Some((axis.crossing, value, resolved))
+        }
+        BarSpans::Stacked(segments) => {
+            let (from, to) = segments.get(series, category)?;
+            let resolved = if position == DataLabelPosition::Default {
+                DataLabelPosition::Center
+            } else {
+                position
+            };
+            Some((from, to, resolved))
+        }
+    }
+}
+
 /// Places one bar's data label at `position` (`Default` resolves to `OutsideEnd` for clustered
 /// bars and `Center` for stacked/100%-stacked bars).
 fn bar_data_label_place(
@@ -1579,29 +1606,8 @@ fn bar_data_label_place(
     (position, turn, extent): (DataLabelPosition, DataLabelTurn, LabelExtent),
     box_look: (Edges<Length>, LabelLines),
 ) -> Option<(Length, Length)> {
-    let (from, to, resolved) = match spans {
-        BarSpans::Clustered => (
-            axis.crossing,
-            value,
-            if position == DataLabelPosition::Default {
-                DataLabelPosition::OutsideEnd
-            } else {
-                position
-            },
-        ),
-        BarSpans::Stacked(segments) => {
-            let (from, to) = segments.get(series, category)?;
-            (
-                from,
-                to,
-                if position == DataLabelPosition::Default {
-                    DataLabelPosition::Center
-                } else {
-                    position
-                },
-            )
-        }
-    };
+    let (from, to, resolved) =
+        resolve_bar_label_span(axis, (spans, series, category, value), position)?;
     let span = direction.values(plot);
     let from_px = axis.along(span, from)?;
     let to_px = axis.along(span, to)?;
@@ -1634,39 +1640,49 @@ fn bar_data_label_place(
         }
         _ => return None,
     };
-    let placed = if matches!(spans, BarSpans::Clustered)
-        && matches!(
-            resolved,
-            DataLabelPosition::InsideEnd | DataLabelPosition::Center
-        ) {
-        let base = data_label_place(
-            direction,
-            bar_run,
-            (from_px, beyond, frame),
-            (extent, turn),
-            box_look,
-        )?;
-        clamp_to_base(direction, beyond, place, base)
-    } else {
-        place
-    };
-    Some(placed)
+    clamp_clustered_inside(
+        (spans, resolved),
+        (direction, beyond),
+        place,
+        (bar_run, from_px, frame, (extent, turn), box_look),
+    )
 }
 
 /// Clamps a clustered bar's `InsideEnd` or `Center` data label so it never crosses closer to (or
 /// past) the bar's base than the corresponding `InsideBase` place along the value axis.
-fn clamp_to_base(
-    direction: BarDirection,
-    beyond: bool,
+fn clamp_clustered_inside(
+    (spans, resolved): (&BarSpans, DataLabelPosition),
+    (direction, beyond): (BarDirection, bool),
     place: (Length, Length),
-    base: (Length, Length),
-) -> (Length, Length) {
-    match (direction, beyond) {
+    (bar_run, from_px, frame, shape, box_look): (
+        (Length, Length),
+        Length,
+        Edges<Length>,
+        (LabelExtent, DataLabelTurn),
+        (Edges<Length>, LabelLines),
+    ),
+) -> Option<(Length, Length)> {
+    if !matches!(spans, BarSpans::Clustered)
+        || !matches!(
+            resolved,
+            DataLabelPosition::InsideEnd | DataLabelPosition::Center
+        )
+    {
+        return Some(place);
+    }
+    let base = data_label_place(
+        direction,
+        bar_run,
+        (from_px, beyond, frame),
+        shape,
+        box_look,
+    )?;
+    Some(match (direction, beyond) {
         (BarDirection::Up, true) => (place.0, place.1.min(base.1)),
         (BarDirection::Up, false) => (place.0, place.1.max(base.1)),
         (BarDirection::Right, true) => (place.0.max(base.0), place.1),
         (BarDirection::Right, false) => (place.0.min(base.0), place.1),
-    }
+    })
 }
 
 /// Where the text of a stacked bar segment's centered data label (`ctr` or default) starts and

@@ -11873,18 +11873,20 @@ fn clustered_inside_bar_labels_clamp_at_in_base_while_stacked_do_not() {
         overlap: 0,
         stacking: BarStacking::Clustered,
     };
+    let vals = ["-40", "-1", "0", "1", "40"];
     // Clustered vertical columns: short positive (0, 1) and negative (-1) inEnd & ctr clamp to inBase.
-    for val in ["0", "1", "-1"] {
-        let vals = ["-40", "-1", "0", "1", "40"];
+    let assert_clamped_y = |val: &str| {
         let base_y = place(&col, &vals, DataLabelPosition::InsideBase, val).1;
         assert_eq!(
             place(&col, &vals, DataLabelPosition::InsideEnd, val).1,
             base_y
         );
         assert_eq!(place(&col, &vals, DataLabelPosition::Center, val).1, base_y);
-    }
+    };
+    assert_clamped_y("0");
+    assert_clamped_y("1");
+    assert_clamped_y("-1");
     // Tall positive (40) stays above inBase; tall negative (-40) stays below inBase.
-    let vals = ["-40", "-1", "0", "1", "40"];
     assert!(
         place(&col, &vals, DataLabelPosition::InsideEnd, "40").1
             < place(&col, &vals, DataLabelPosition::InsideBase, "40").1
@@ -11899,14 +11901,16 @@ fn clustered_inside_bar_labels_clamp_at_in_base_while_stacked_do_not() {
         overlap: 0,
         stacking: BarStacking::Clustered,
     };
-    for val in ["0", "-1"] {
+    let assert_clamped_x = |val: &str| {
         let base_x = place(&bar, &vals, DataLabelPosition::InsideBase, val).0;
         assert_eq!(
             place(&bar, &vals, DataLabelPosition::InsideEnd, val).0,
             base_x
         );
         assert_eq!(place(&bar, &vals, DataLabelPosition::Center, val).0, base_x);
-    }
+    };
+    assert_clamped_x("0");
+    assert_clamped_x("-1");
     // Stacked columns do NOT clamp short/zero inEnd or ctr at inBase.
     let stacked = ChartGroup::Columns {
         gap: 150,
