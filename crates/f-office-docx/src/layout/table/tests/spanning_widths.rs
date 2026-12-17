@@ -33,15 +33,15 @@ fn sided_props(width: i64, (left, right): (i64, i64), size: i64) -> String {
     let lines = if size == 0 {
         String::new()
     } else {
-        let side = |name: &str| format!(r#"<w:{name} w:val="single" w:sz="{size}"/>"#);
+        let edge = |name: &str| format!(r#"<w:{name} w:val="single" w:sz="{size}"/>"#);
         format!(
             "<w:tblBorders>{}{}{}{}{}{}</w:tblBorders>",
-            side("top"),
-            side("left"),
-            side("bottom"),
-            side("right"),
-            side("insideH"),
-            side("insideV")
+            edge("top"),
+            edge("left"),
+            edge("bottom"),
+            edge("right"),
+            edge("insideH"),
+            edge("insideV")
         )
     };
     format!(
