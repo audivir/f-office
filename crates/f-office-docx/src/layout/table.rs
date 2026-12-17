@@ -9,6 +9,7 @@ mod frames;
 mod keeps;
 mod merges;
 mod nested;
+mod row_flow;
 mod row_starts;
 mod rows;
 mod shape;
@@ -33,6 +34,7 @@ pub(crate) use cell_slots::{CellAlone, CellItems, CellSlot};
 pub(super) use clips::CellClips;
 use keeps::Around;
 use merges::{FirstPart, Merges};
+pub(super) use row_flow::RowFlow;
 pub(super) use row_starts::{RowStart, RowStarts, RowVia};
 pub(super) use rows::CellFloor;
 use shape::{Shape, TableGrid};
@@ -716,12 +718,15 @@ impl Layout<'_> {
         let hides_rows = matches!(shown, Cow::Owned(_));
         let frame = self.table_frame((&shown, hides_rows), &start, narrowed);
         let rows = self.enter_table_rows(frame);
+        let flow = self.row_flow_of(&shape);
+        let outer_flow = std::mem::replace(&mut self.row_flow, flow);
         self.rows(&mut shape, (paging, paginate.then_some(around)));
         self.leave_table_rows(rows);
         // The rows stopped at the start of a page, from which the layout goes on with them.
         if self.row_starts.stopped() {
             return;
         }
+        self.end_row_flow(outer_flow);
         let moved = (self.output.pages.len(), self.column_index) != start_area;
         self.end_table(table, &shape, (outer, outer_table_prev), moved);
     }
@@ -794,6 +799,7 @@ impl Layout<'_> {
                 table_span,
                 table_height,
                 allow_side_shift: true,
+                whole_height: false,
             },
             &self.bands,
             &self.squares,
@@ -884,15 +890,7 @@ impl Layout<'_> {
         shape: &mut Shape,
         table_height: Length,
     ) -> Length {
-        let body_col = (
-            self.section.left,
-            self.section.width - self.section.left - self.section.right,
-        );
-        let (col_left, col_width) = self
-            .columns
-            .get(self.column_index)
-            .copied()
-            .unwrap_or(body_col);
+        let (col_left, col_width) = self.page_column();
         let mut dx = self.realign_table_to(shape, col_left, col_width, true);
         if self.page.is_some()
             || shape.grid.table.props.placement.is_some()
@@ -913,6 +911,7 @@ impl Layout<'_> {
                 table_span: (grid_start, grid_end),
                 table_height,
                 allow_side_shift: !self.uses_modern_floating_layout(),
+                whole_height: false,
             },
             &self.bands,
             &self.squares,
@@ -995,6 +994,7 @@ impl Layout<'_> {
                 table_span,
                 table_height,
                 allow_side_shift,
+                whole_height: false,
             },
             &bands,
             &squares,
@@ -1252,6 +1252,16 @@ impl Layout<'_> {
         self.table_number = outer;
     }
 
+    /// The left edge and the width of the page's column that the layout fills, or of the
+    /// section's text column where the page has no columns.
+    fn page_column(&self) -> (Length, Length) {
+        let body = (
+            self.section.left,
+            self.section.width - self.section.left - self.section.right,
+        );
+        self.columns.get(self.column_index).copied().unwrap_or(body)
+    }
+
     /// Realigns an inline body table's shape to `[left, left + width]`, optionally updating
     /// `self.column.origin`, and returns the horizontal shift of the table's left edge.
     fn realign_table_to(
@@ -1399,6 +1409,9 @@ struct TableWrapQuery {
     table_span: (Length, Length),
     table_height: Length,
     allow_side_shift: bool,
+    /// Whether a wrap meets the table where it overlaps any part of its height, rather than
+    /// only where it reaches the table's top.
+    whole_height: bool,
 }
 
 /// Resolved vertical top and optional narrowed column `(left, width)` for an inline table.
@@ -1431,7 +1444,12 @@ fn resolve_table_wraps(
     let mut y = query.start_y;
     let limit = bands.len() + squares.len() + 1;
     for _ in 0..limit {
-        if let Some(below) = intruding_band_below(bands, y, col_left, col_right) {
+        let reach = if query.whole_height {
+            query.table_height
+        } else {
+            Length::ZERO
+        };
+        if let Some(below) = intruding_band_below(bands, (y, reach), col_left, col_right) {
             if query.body_end.is_some_and(|end| below >= end) {
                 return ClearedTablePlace {
                     y: query.start_y,
@@ -1441,7 +1459,12 @@ fn resolve_table_wraps(
             y = below;
             continue;
         }
-        let intruding = intruding_squares(squares, y, query.table_height, col_left, col_right);
+        let intruding = intruding_squares(
+            squares,
+            (y, query.table_height, query.whole_height),
+            col_left,
+            col_right,
+        );
         if intruding.is_empty() {
             return ClearedTablePlace { y, narrowed: None };
         }
@@ -1480,35 +1503,41 @@ fn resolve_table_wraps(
     ClearedTablePlace { y, narrowed: None }
 }
 
-/// The lowest bottom of any band covering `y` that intrudes horizontally into `[col_left, col_right]`.
+/// The lowest bottom of any band covering `y`, or meeting the height `reach` below it where that
+/// is not zero, that intrudes horizontally into `[col_left, col_right]`.
 fn intruding_band_below(
     bands: &[super::Band],
-    y: Length,
+    (y, reach): (Length, Length),
     col_left: Length,
     col_right: Length,
 ) -> Option<Length> {
+    let end = y + reach.max(Length::from_units(1));
     bands
         .iter()
-        .filter(|b| b.top <= y && y < b.bottom)
+        .filter(|b| b.top < end && y < b.bottom)
         .filter(|b| b.right > col_left && b.left < col_right)
         .map(|b| b.bottom)
         .max()
 }
 
-/// Squares overlapping `y` (or `[y, y + table_height)` for floating tables) that intrude into
-/// `[col_left, col_right]`.
+/// Squares overlapping `y` (or `[y, y + table_height)` for floating tables, and for every square
+/// where `whole_height`) that intrude into `[col_left, col_right]`.
 fn intruding_squares(
     squares: &[super::floating::Square],
-    y: Length,
-    table_height: Length,
+    (y, table_height, whole_height): (Length, Length, bool),
     col_left: Length,
     col_right: Length,
 ) -> Vec<(&super::floating::Square, Length, Length)> {
-    let band = (y, y + Length::from_units(1));
+    let reach = if whole_height {
+        table_height
+    } else {
+        Length::ZERO
+    };
+    let band = (y, y + reach.max(Length::from_units(1)));
     squares
         .iter()
         .filter(|sq| {
-            let top_hit = if sq.table && table_height > Length::ZERO {
+            let top_hit = if (sq.table || whole_height) && table_height > Length::ZERO {
                 sq.top < y + table_height
             } else {
                 sq.top <= y

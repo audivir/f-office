@@ -174,6 +174,9 @@ pub(super) struct RowMark {
     endnotes: usize,
     flushed_endnotes: usize,
     note_numbers: usize,
+    /// The count of the wraps of the drawings outside their cells that the rows of the table
+    /// being laid out anchor ([`super::table::RowFlow`]).
+    row_wraps: Option<usize>,
 }
 
 /// The part of a [`Mark`] that the layout's output gives, but for its part in the
@@ -1092,6 +1095,8 @@ impl Layout<'_> {
             pre_wrap_column_end: _,
             cell_place: _,
             cell_top: _,
+            // Kept by the row mark (`Self::row_mark`), and set and put back by each table.
+            row_flow: _,
             cell_sides: _,
             cell_prev_style: _,
             cell_start: _,
@@ -1284,6 +1289,7 @@ impl Layout<'_> {
             endnotes: self.output.endnotes.len(),
             flushed_endnotes: self.output.flushed_endnotes,
             note_numbers: self.output.notes.count(),
+            row_wraps: self.row_flow.as_ref().map(super::table::RowFlow::wraps),
         }
     }
 
@@ -1314,6 +1320,7 @@ impl Layout<'_> {
             endnotes,
             flushed_endnotes,
             note_numbers,
+            row_wraps,
         } = mark;
         // A fill that went under an earlier row's content after the mark lies before the
         // mark: the fills come out first, the last first.
@@ -1340,6 +1347,9 @@ impl Layout<'_> {
         self.output.endnotes.truncate(*endnotes);
         self.output.flushed_endnotes = *flushed_endnotes;
         self.output.notes.take_back(*note_numbers);
+        if let (Some(flow), Some(count)) = (self.row_flow.as_mut(), row_wraps) {
+            flow.back_to(*count);
+        }
     }
 }
 

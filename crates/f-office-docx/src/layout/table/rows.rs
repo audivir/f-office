@@ -204,6 +204,22 @@ impl Layout<'_> {
         paginate: bool,
         merges: &mut Merges,
     ) {
+        // The row's drawings that lie outside their cells count from where it first lies.
+        let outer = self.start_row_top();
+        self.row_in_place(shape, index, paginate, merges);
+        self.end_row_top(outer);
+    }
+
+    /// Lays out a row at the current place, as [`Self::row`] says. A row that the wrap of a
+    /// drawing anchored in the table outside its cell meets moves beside or below the wrap,
+    /// and is laid out there again.
+    fn row_in_place(
+        &mut self,
+        shape: &mut Shape,
+        index: usize,
+        paginate: bool,
+        merges: &mut Merges,
+    ) {
         let mark = self.row_mark();
         let top = self.y;
         let rest = self.twips_here();
@@ -221,7 +237,9 @@ impl Layout<'_> {
         let below = shape.foot_border(index);
         // A row ends above the footnotes of its page, as a line does.
         let flow_capped = merges.start_flow_shift > Length::ZERO && index > 0;
-        let fits = !paginate || self.row_fits(merges, index, (top, height, below), carries);
+        let moved = self.row_move(shape, (top, height));
+        let fits = moved.is_none()
+            && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
         self.output.end_trial(trial, fits);
         if fits {
             self.move_to(top + height);
@@ -243,6 +261,11 @@ impl Layout<'_> {
         merges.open = open;
         merges.lines = lines_above;
         self.unframe_regions(&merges.open);
+        if let Some(moved) = moved {
+            let below_row = index > 0 && self.page_edges(index, merges).above == Above::Row;
+            self.move_row(shape, (index, top, below_row), &moved);
+            return self.row_in_place(shape, index, paginate, merges);
+        }
         // A region of turned text does not stay open over the page break: its text turns over
         // its part on this page, and its part on the next page holds none.
         merges.cut_turned();
@@ -314,10 +337,12 @@ impl Layout<'_> {
         self.row_here(shape, index, merges);
     }
 
-    /// Lays out row `index` at the current place, where it stays whole.
+    /// Lays out row `index` at the current place, where it stays whole and first lies.
     fn row_here(&mut self, shape: &Shape, index: usize, merges: &mut Merges) {
         let top = self.y;
+        let outer = self.start_row_top();
         let height = self.row_at(shape, index, top, merges, false);
+        self.end_row_top(outer);
         self.move_to(top + height);
         self.carry_row_twips();
     }
@@ -536,7 +561,7 @@ impl Layout<'_> {
         // below it, as the last row of the table does.
         if let Some(above) = index
             .checked_sub(1)
-            .filter(|_| shape.grid.spacing().is_none())
+            .filter(|_| shape.grid.spacing().is_none() && !self.row_part_closed(index))
         {
             self.page_foot_line(shape, above, top);
         }

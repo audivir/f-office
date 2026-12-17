@@ -1,0 +1,227 @@
+//! The rows of a table of the body whose cells anchor floating drawings laid out outside their
+//! cells, on a target that lays such a drawing out in the flow that holds the table: where the
+//! drawing counts its place down from, how its wrap moves the rows that it meets, and how it
+//! keeps the flow after the table out.
+
+use f_office_units::Length;
+
+use super::{Shape, TableWrapQuery, resolve_table_wraps};
+use crate::layout::floating::Square;
+use crate::layout::{Band, Layout, UpwardShape, decisions};
+
+/// The rows of a table of the body while they are laid out, where the target lays a drawing
+/// anchored in a cell but outside it out in the flow that holds the table.
+#[derive(Clone, Debug, Default)]
+pub(in crate::layout) struct RowFlow {
+    /// The top where the row being laid out first lies on its page, before a wrap moves it,
+    /// from which a drawing anchored in it outside its cell counts its place down.
+    top: Option<Length>,
+    /// The square and top and bottom wraps of the drawings outside their cells that the rows
+    /// anchor, each with its page.
+    wraps: Vec<(usize, UpwardShape)>,
+    /// Where the table's own grid lies while a wrap keeps rows in a gap beside it: the page and
+    /// the column index of the move, and the left edge and the width of the table's column.
+    home: Option<(usize, usize, Length, Length)>,
+    /// The page and the row whose part of the table above it a move closed, with the line below
+    /// the row above.
+    closed: Option<(usize, usize)>,
+}
+
+/// Where the wraps of the drawings outside their cells move a row: down to `y`, and across into
+/// the column `gap`, `(left, width)`, beside them or back to the table's own column.
+pub(super) struct RowMove {
+    y: Length,
+    gap: Option<(Length, Length)>,
+}
+
+impl RowFlow {
+    /// The number of wraps, for a mark of the layout.
+    pub(in crate::layout) const fn wraps(&self) -> usize {
+        self.wraps.len()
+    }
+
+    /// Takes back the wraps after the first `count`, to lay a row out again.
+    pub(in crate::layout) fn back_to(&mut self, count: usize) {
+        self.wraps.truncate(count);
+    }
+
+    /// The bands and the boxes of the wraps on `page`.
+    fn on_page(&self, page: usize) -> (Vec<Band>, Vec<Square>) {
+        let mut bands = Vec::new();
+        let mut squares = Vec::new();
+        for (on, wrap) in &self.wraps {
+            match wrap {
+                _ if *on != page => {}
+                UpwardShape::Band(band) => bands.push(*band),
+                UpwardShape::Square(square) => squares.push(square.clone()),
+            }
+        }
+        (bands, squares)
+    }
+}
+
+impl Layout<'_> {
+    /// The row flow of `shape`'s table: of an inline table of the body before compatibility mode
+    /// 15, where the target lays a drawing anchored in a cell but outside it out in the flow
+    /// that holds the table. `None` for any other table, whose drawings outside their cells
+    /// stay in the cells' flow.
+    pub(super) fn row_flow_of(&self, shape: &Shape) -> Option<RowFlow> {
+        let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
+        let legacy = body && shape.follows_column() && !self.uses_modern_floating_layout();
+        decisions::row_wrap(&self.context.quirks, RowFlow::default()).filter(|_| legacy)
+    }
+
+    /// Ends the row flow of a table after its rows and puts `outer`, the row flow of the flow
+    /// that holds the table, back. The wraps on the page where the table ends keep the lines
+    /// after the table out, as the wraps of drawings of that flow do.
+    pub(super) fn end_row_flow(&mut self, outer: Option<RowFlow>) {
+        let Some(flow) = std::mem::replace(&mut self.row_flow, outer) else {
+            return;
+        };
+        let (bands, squares) = flow.on_page(self.output.pages.len());
+        self.bands.extend(bands);
+        self.squares.extend(squares);
+    }
+
+    /// Notes that the row being laid out first lies at the current place, and gives the top of
+    /// the row that held it back, for [`Self::end_row_top`].
+    pub(super) fn start_row_top(&mut self) -> Option<Length> {
+        let y = self.y;
+        self.row_flow.as_mut().and_then(|flow| flow.top.replace(y))
+    }
+
+    /// Puts the top `outer` of the row that held the row just laid out back.
+    pub(super) fn end_row_top(&mut self, outer: Option<Length>) {
+        if let Some(flow) = &mut self.row_flow {
+            flow.top = outer;
+        }
+    }
+
+    /// The top that a drawing anchored in a cell but laid out outside it counts its place down
+    /// from where it follows its paragraph: the top where its row first lies, as the target
+    /// rounds it, in the row's part on its first page. `None` outside such a row.
+    pub(in crate::layout) fn outside_cell_origin(&self) -> Option<Length> {
+        let top = self.row_flow.as_ref()?.top?;
+        if self.filled_part().is_some_and(|part| part > 0) {
+            return None;
+        }
+        decisions::outside_cell_origin(&self.context.quirks, top)
+    }
+
+    /// Keeps `wrap`, the square or top and bottom wrap of a drawing anchored in a cell but laid
+    /// out outside it, for the rows of the table and the flow after it, where the table has a
+    /// row flow. Gives it back where the cell keeps it.
+    pub(in crate::layout) fn keep_row_wrap(&mut self, wrap: UpwardShape) -> Option<UpwardShape> {
+        let page = self.output.pages.len();
+        let Some(flow) = self.row_flow.as_mut() else {
+            return Some(wrap);
+        };
+        let wrap = match wrap {
+            UpwardShape::Square(square) => UpwardShape::Square(Square {
+                anchor_order: None,
+                ..square
+            }),
+            band @ UpwardShape::Band(_) => band,
+        };
+        flow.wraps.push((page, wrap));
+        None
+    }
+
+    /// The table's own column, `(left, width)`, where a wrap keeps rows in a gap beside it on
+    /// this page and in this column.
+    fn row_home(&self) -> Option<(Length, Length)> {
+        let (page, column, left, width) = self.row_flow.as_ref()?.home?;
+        ((page, column) == (self.output.pages.len(), self.column_index)).then_some((left, width))
+    }
+
+    /// Where the wraps on the page move a row of `shape`'s table that lies from `top` down by
+    /// `height`: where it meets them, across into the first gap beside them in the column that
+    /// is as wide as the table, or else down below them; where it meets none and the row before
+    /// lay in a gap, back to the table's own column. `None` where the row stays.
+    pub(super) fn row_move(
+        &self,
+        shape: &Shape,
+        (top, height): (Length, Length),
+    ) -> Option<RowMove> {
+        let (bands, squares) = self.row_flow.as_ref()?.on_page(self.output.pages.len());
+        let home = self
+            .row_home()
+            .filter(|&(left, _)| left != shape.column_left());
+        let at_home = RowMove { y: top, gap: home };
+        if bands.is_empty() && squares.is_empty() {
+            return home.map(|_| at_home);
+        }
+        let (&start, &end) = shape.grid.lines.first().zip(shape.grid.lines.last())?;
+        let (left, width) = self.page_column();
+        let cleared = resolve_table_wraps(
+            TableWrapQuery {
+                start_y: top,
+                body_end: None,
+                col: (left, left + width),
+                table_span: (start.min(end), start.max(end)),
+                table_height: height,
+                allow_side_shift: true,
+                whole_height: true,
+            },
+            &bands,
+            &squares,
+        );
+        let Some(gap) = cleared.narrowed else {
+            return (cleared.y != top || home.is_some()).then_some(RowMove {
+                y: cleared.y,
+                gap: home,
+            });
+        };
+        let gap = Some(gap).filter(|&(gap_left, _)| gap_left != shape.column_left());
+        (cleared.y != top || gap.is_some()).then_some(RowMove { y: cleared.y, gap })
+    }
+
+    /// Moves row `index`, which lay at `top` below the row before it on this page where
+    /// `below_row`, as `moved` says, for its layout again: its grid across into the gap or back
+    /// to the table's own column, and its top down. The row before it ends its part of the
+    /// table there with the line below it, as the last row of the table does. The drawings of
+    /// the row keep the places that its first top gives them.
+    pub(super) fn move_row(
+        &mut self,
+        shape: &mut Shape,
+        (index, top, below_row): (usize, Length, bool),
+        moved: &RowMove,
+    ) {
+        let page = self.output.pages.len();
+        if below_row && shape.grid.spacing().is_none() {
+            self.page_foot_line(shape, index.saturating_sub(1), top);
+            if let Some(flow) = &mut self.row_flow {
+                flow.closed = Some((page, index));
+            }
+        }
+        if let Some((left, width)) = moved.gap {
+            let own = (
+                page,
+                self.column_index,
+                shape.column_left(),
+                shape.column_width(),
+            );
+            let home = self.row_home();
+            if let Some(flow) = &mut self.row_flow {
+                flow.home = match home {
+                    Some((home_left, _)) if home_left == left => None,
+                    Some(_) => flow.home,
+                    None => Some(own),
+                };
+            }
+            self.realign_table_to(shape, left, width, false);
+        }
+        if moved.y != self.y {
+            self.move_to(moved.y);
+        }
+    }
+
+    /// Whether a move of row `index` on this page closed the part of the table above it with
+    /// the line below the row before it.
+    pub(super) fn row_part_closed(&self, index: usize) -> bool {
+        let page = self.output.pages.len();
+        self.row_flow
+            .as_ref()
+            .is_some_and(|flow| flow.closed == Some((page, index)))
+    }
+}

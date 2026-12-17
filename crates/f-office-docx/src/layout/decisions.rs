@@ -50,6 +50,7 @@ use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
+use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::RightToLeftCheckBoxPlace;
@@ -1970,6 +1971,32 @@ pub(in crate::layout) const fn aligns_at_cell_top(quirks: &Quirks) -> bool {
         CellDrawingBounds::Unbounded => false,
         // quirk: CellDrawingBounds::InsideCell (src/quirks.rs)
         CellDrawingBounds::InsideCell => true,
+    }
+}
+
+/// Where a floating drawing anchored in a table cell but laid out outside the cell counts its
+/// place down from when it follows its paragraph, in a row whose top first lay at `row_top`:
+/// that top on the nearest whole twip where the target lays such a drawing out in the flow that
+/// holds the table (`OutsideCellDrawings::RowFlow`); `None` where it counts from its paragraph.
+pub(in crate::layout) const fn outside_cell_origin(
+    quirks: &Quirks,
+    row_top: Length,
+) -> Option<Length> {
+    match quirks.outside_cell_drawings {
+        OutsideCellDrawings::CellFlow => None,
+        // quirk: OutsideCellDrawings::RowFlow (src/quirks.rs)
+        OutsideCellDrawings::RowFlow => Some(row_top.nearest_whole(Length::UNITS_PER_TWIP)),
+    }
+}
+
+/// The wrap `wrap` of a floating drawing anchored in a table cell but laid out outside the cell,
+/// which is a square or top and bottom wrap, where the target gives it to the rows of the table
+/// and to the flow after it (`OutsideCellDrawings::RowFlow`); `None` where it stays the cell's.
+pub(in crate::layout) fn row_wrap<T>(quirks: &Quirks, wrap: T) -> Option<T> {
+    match quirks.outside_cell_drawings {
+        OutsideCellDrawings::CellFlow => None,
+        // quirk: OutsideCellDrawings::RowFlow (src/quirks.rs)
+        OutsideCellDrawings::RowFlow => Some(wrap),
     }
 }
 

@@ -122,6 +122,8 @@ pub(super) struct Shape<'t> {
     slots: Vec<OnceCell<Vec<Slot<'t>>>>,
     /// `column.left` of the column this shape's grid lines currently sit in.
     column_left: Length,
+    /// `column.width` of that column.
+    column_width: Length,
     /// Whether the table follows `self.column` across column/page breaks (inline body table).
     follows_column: bool,
     /// Whether the grid lines moved from the column where the table started.
@@ -258,6 +260,7 @@ impl<'t> Shape<'t> {
             grid: TableGrid::new(table, style, column, *context, cells),
             slots: table.rows.iter().map(|_| OnceCell::new()).collect(),
             column_left: column.left,
+            column_width: column.width,
             follows_column: table.props.placement.is_none() && column.cell.is_none(),
             moved: false,
         }
@@ -271,6 +274,16 @@ impl<'t> Shape<'t> {
     /// Whether the grid lines moved from the column where the table started to another.
     pub(super) const fn moved(&self) -> bool {
         self.moved
+    }
+
+    /// The left edge of the column that the grid lines sit in now.
+    pub(super) const fn column_left(&self) -> Length {
+        self.column_left
+    }
+
+    /// The width of the column that the grid lines sit in now.
+    pub(super) const fn column_width(&self) -> Length {
+        self.column_width
     }
 
     /// Realigns an inline body table's grid lines and cached slots to `column` after moving to a
@@ -287,6 +300,7 @@ impl<'t> Shape<'t> {
             cell.take();
         }
         self.column_left = column.left;
+        self.column_width = column.width;
         self.moved = true;
         self.grid.left_edge() - old_left
     }

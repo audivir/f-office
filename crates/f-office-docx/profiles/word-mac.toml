@@ -563,6 +563,11 @@ value = "Unclipped"
 [quirks.CellDrawingBounds]
 value = "Unbounded"
 
+# A floating drawing laid out outside its table cell before mode 15 lies in the cell's flow:
+# placed down from its paragraph, its wrap keeping the cell's lines out.
+[quirks.OutsideCellDrawings]
+value = "CellFlow"
+
 # F-Office fills a table cell from its grid line to its grid line, under its side lines.
 [quirks.CellFillSides]
 value = "GridLines"

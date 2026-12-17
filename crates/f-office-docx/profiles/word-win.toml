@@ -1730,6 +1730,12 @@ value = "InsideLines"
 [quirks.CellDrawingBounds]
 value = "InsideCell"
 
+# Word for Windows lays out a floating drawing outside its table cell before mode 15 in the
+# flow that holds the table: placed down from its row's top, its square or top and bottom wrap
+# moving each row that it overlaps across or down, and keeping the flow after the table out.
+[quirks.OutsideCellDrawings]
+value = "RowFlow"
+
 # Word for Windows fills a table cell between its side lines on whole dots: each edge lies half
 # the width of the cell's own border, in whole twips rounded down, inside the place from which
 # the line there is centered, and at that place on a side without a border of its own.

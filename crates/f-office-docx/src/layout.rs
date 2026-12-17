@@ -1707,6 +1707,10 @@ pub struct Layout<'a> {
     /// drawing anchored in it and placed down from the margins counts from; `None` outside a
     /// cell.
     cell_top: Option<Length>,
+    /// While the rows of a table of the body are laid out, where the target lays a drawing
+    /// anchored in a cell but outside it out in the flow that holds the table: the top of the
+    /// row being laid out, and the wraps of such drawings; `None` otherwise.
+    row_flow: Option<table::RowFlow>,
     /// While a table cell is laid out, the inner edges of its side lines across, between which
     /// a drawing anchored in it that wraps text lies on a target that keeps it inside the cell;
     /// `None` outside a cell.
@@ -2050,6 +2054,7 @@ impl<'a> Layout<'a> {
             cell_carried: false,
             cell_floor: None,
             cell_top: None,
+            row_flow: None,
             cell_sides: None,
             cell_prev_style: None,
             cell_start: CellStart::Top,

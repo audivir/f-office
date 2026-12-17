@@ -486,6 +486,22 @@ impl Layout<'_> {
         (x, y)
     }
 
+    /// Whether `drawing` is anchored in a table cell but laid out outside the cell.
+    fn outside_its_cell(&self, drawing: &Floating) -> bool {
+        self.column.cell.is_some() && !self.lays_out_in_cell(drawing)
+    }
+
+    /// The top that `drawing`, anchored in a paragraph whose top is `paragraph`, counts its
+    /// place down from where it follows its paragraph: in a table cell but laid out outside the
+    /// cell, the top where its row first lies where the target lays it out in the flow that
+    /// holds the table; else the paragraph's top.
+    fn paragraph_origin(&self, drawing: &Floating, paragraph: Length) -> Length {
+        let origin = (drawing.v.from == Relative::Paragraph && self.outside_its_cell(drawing))
+            .then(|| self.outside_cell_origin())
+            .flatten();
+        origin.unwrap_or(paragraph)
+    }
+
     /// Whether the layout is in a table cell, in its part on the row's first page: where the
     /// row splits, the cell's text top bounds no drawing on a later page.
     fn on_cells_first_page(&self) -> bool {
@@ -556,7 +572,7 @@ impl Layout<'_> {
             (place_height, top, bottom),
             inset.1,
             &down,
-            paragraph,
+            self.paragraph_origin(drawing, paragraph),
             drawing.written_in == crate::floating::DrawingMarkup::Vml,
         );
         // In compatibility modes below 15, a drawing aligned across and placed down by an offset
@@ -755,15 +771,16 @@ impl Layout<'_> {
         let body = self.column.cell.is_none() && self.story.is_none() && self.page.is_none();
         let early = early_wrap(drawing) && self.column.cell.is_none();
         let page = (self.output.pages.len(), early);
-        let earlier = self
-            .story_earlier_wraps
-            .as_deref()
-            .unwrap_or(&self.context.earlier.wraps);
         let shape = self.floating_wrap_shape(
             drawing,
             (x, y, size, height),
             (body || self.column.cell.is_some()).then_some(para_order),
         );
+        let shape = self.cell_or_row_wrap(drawing, shape);
+        let earlier = self
+            .story_earlier_wraps
+            .as_deref()
+            .unwrap_or(&self.context.earlier.wraps);
         let new_early = match &shape {
             Some((_, super::UpwardShape::Band(band))) => keep_wrap(
                 page,
@@ -794,6 +811,27 @@ impl Layout<'_> {
                 (legacy_body, para_order),
             );
         }
+    }
+
+    /// The wrap `shape` of `drawing` where the layout keeps it, `None` where it has none or the
+    /// rows of the table keep it: the square or top and bottom wrap of a drawing anchored in a
+    /// table cell but laid out outside the cell goes to the rows of the table and the flow after
+    /// it, where the target lays such a drawing out in the flow that holds the table. A tight or
+    /// through wrap, and any other wrap, stays where the drawing lies.
+    fn cell_or_row_wrap(
+        &mut self,
+        drawing: &Floating,
+        shape: Option<(Length, super::UpwardShape)>,
+    ) -> Option<(Length, super::UpwardShape)> {
+        let square_or_band = matches!(
+            drawing.wrap,
+            Some(Wrap::TopAndBottom { .. } | Wrap::Beside { polygon: None, .. })
+        );
+        let (top, wrap) = shape?;
+        if !(square_or_band && self.outside_its_cell(drawing)) {
+            return Some((top, wrap));
+        }
+        self.keep_row_wrap(wrap).map(|wrap| (top, wrap))
     }
 
     /// Notes a paragraph- or line-anchored wrap that reaches above its anchor (`wrap_top <

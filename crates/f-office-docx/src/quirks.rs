@@ -5653,6 +5653,31 @@ pub enum CellDrawingBounds {
 }
 quirk!(CellDrawingBounds: Unbounded, InsideCell);
 
+/// Where a floating drawing lies, and what its wrap keeps out, when it is anchored in a table
+/// cell and laid out outside the cell: with `layoutInCell` off, before compatibility mode 15
+/// (`layout::floating`, `layout::table::rows`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutsideCellDrawings {
+    /// As a drawing in the cell's flow: placed down from its paragraph, and its wrap keeps the
+    /// lines of the cell out. This is F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    CellFlow,
+    /// In the flow that holds the table, row by row. A drawing placed down from its paragraph
+    /// counts from its row's top, on the nearest whole twip, where the row first lies. Its square
+    /// or top and bottom wrap keeps out no line of the cell: each row of the table that the wrap
+    /// overlaps moves across into the first gap beside the wrap that is as wide as the table, or
+    /// else down to the wrap's bottom, and the drawing keeps its place. The flow after the table
+    /// keeps out of the wrap as out of a drawing of the body. A tight or through wrap moves no
+    /// row and stays the cell's.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RowFlow,
+}
+quirk!(OutsideCellDrawings: CellFlow, RowFlow);
+
 /// Where the fill of a table cell starts and ends across, next to the cell's left and right
 /// lines, in a table without cell spacing (`layout/table/rows.rs`, the fills of a row's cells).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -9838,6 +9863,8 @@ pub struct Quirks {
     pub(crate) cell_clip: CellClip,
     /// See [`CellDrawingBounds`].
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
+    /// See [`OutsideCellDrawings`].
+    pub(crate) outside_cell_drawings: OutsideCellDrawings,
     /// See [`CellFillSides`].
     pub(crate) cell_fill_sides: CellFillSides,
     /// See [`CellFillRows`].
@@ -10534,6 +10561,7 @@ pub const NAMES: &[&str] = &[
     FromLine::NAME,
     CellClip::NAME,
     CellDrawingBounds::NAME,
+    OutsideCellDrawings::NAME,
     CellFillSides::NAME,
     CellFillRows::NAME,
     CellTopBand::NAME,
@@ -10983,6 +11011,7 @@ impl Quirks {
             from_line: one(variant)?,
             cell_clip: one(variant)?,
             cell_drawing_bounds: one(variant)?,
+            outside_cell_drawings: one(variant)?,
             cell_fill_sides: one(variant)?,
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
@@ -11400,6 +11429,7 @@ impl Quirks {
             chosen(self.from_line),
             chosen(self.cell_clip),
             chosen(self.cell_drawing_bounds),
+            chosen(self.outside_cell_drawings),
             chosen(self.cell_fill_sides),
             chosen(self.cell_fill_rows),
             chosen(self.cell_top_band),

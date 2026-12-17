@@ -345,6 +345,8 @@ impl Layout<'_> {
         if self.row_starts.stopped() {
             return;
         }
+        // A table of the body is held by no row.
+        self.end_row_flow(None);
         self.end_rows(&shape, frame.outer_table_number);
         self.end_table(
             table,
