@@ -316,7 +316,7 @@ impl Layout<'_> {
         let floor_depth = Clusters::of(chart, (gap, cluster_overlap(stacking)), width)
             .and_then(|clusters| column_depths(clusters.thickness, gap_depth, view))
             .map_or(Length::ZERO, |(_, fd, _)| fd);
-        let axis_depth = if view.turn > 180 && view.turn < 360 {
+        let axis_depth = if view.looks_from_left() {
             floor_depth
         } else {
             Length::ZERO
@@ -513,7 +513,7 @@ impl Layout<'_> {
         let floor_depth = Clusters::of(chart, (gap, cluster_overlap(stacking)), front_h)
             .and_then(|clusters| column_depths(clusters.thickness, gap_depth, view))
             .map_or(Length::ZERO, |(_, fd, _)| fd);
-        let axis_depth = if view.turn > 180 && view.turn < 360 {
+        let axis_depth = if view.looks_from_left() {
             floor_depth
         } else {
             Length::ZERO
@@ -1473,7 +1473,7 @@ impl ColumnPicture {
         let width = plot.right - plot.left;
         let corner = self.page_point(PixelLength::ZERO, PixelLength::ZERO)?;
         let right = self.page_point(pixels(width)?, PixelLength::ZERO)?;
-        let top = if view.perspective.is_some() && view.turn > 180 && view.turn < 360 {
+        let top = if view.looks_from_left() {
             let Scene::Columns(scene) = &self.picture.scene else {
                 return None;
             };

@@ -29,6 +29,9 @@ const LARGEST_ANGLE: i64 = QUARTER_TURN / DEGREE;
 /// A full turn in degrees (360), used for the front-hemisphere wrap of perspective `c:rotY`.
 const FULL_TURN_DEGREES: i64 = FULL_TURN / DEGREE;
 
+/// A half turn in degrees (180), the boundary where perspective `c:rotY` flips to the right side wall.
+const HALF_TURN_DEGREES: i64 = FULL_TURN_DEGREES / 2;
+
 /// Three quarters of a full turn in degrees (270), the lower bound of the left-side front
 /// hemisphere (`270..=360`) for perspective `c:rotY`.
 const THREE_QUARTER_TURN_DEGREES: i64 = FULL_TURN_DEGREES - LARGEST_ANGLE;
@@ -106,6 +109,14 @@ pub(crate) struct ColumnView {
     /// Perspective field-of-view parameter (`c:perspective`, `0..=240`) when right-angle axes are
     /// off (`c:rAngAx` off), or `None` for the right-angle oblique projection (`c:rAngAx` on).
     pub(crate) perspective: Option<i64>,
+}
+
+impl ColumnView {
+    /// Whether this perspective view looks from the left (`180° < rotY < 360°`), placing the
+    /// vertical side wall on the right and moving the left axis edge to `z = floor_depth`.
+    pub(crate) const fn looks_from_left(self) -> bool {
+        self.perspective.is_some() && self.turn > HALF_TURN_DEGREES && self.turn < FULL_TURN_DEGREES
+    }
 }
 
 /// The view of a 3-D column chart as its `c:view3D` writes it, before the target fills in omitted
