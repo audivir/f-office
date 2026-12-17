@@ -9280,3 +9280,38 @@ fn legacy_cross_run_kerning_boundaries() {
         ],
     );
 }
+
+#[test]
+fn counts_an_east_asian_default_by_its_font_table_entry_and_by_the_runs_that_take_it() {
+    use crate::props::FontRef;
+    let table = font_table(&[
+        ("Western", entry_parts("00", "auto", None)),
+        ("Chinese", entry_parts("86", "auto", None)),
+        ("Hebrew", entry_parts("B1", "auto", None)),
+        ("Bare", String::new()),
+    ]);
+    let theme = crate::styles::Theme::default();
+    let fonts = Only(&["Western"]);
+    let shaper = super::Shaper::new(&fonts, &theme, &table, &super::ShaperSettings::base());
+    let in_slot = |name: &str| RunProps {
+        font_east_asia: Some(Box::new(FontRef::Name(name.into()))),
+        ..RunProps::default()
+    };
+    // An entry counts unless it gives the Western character set; a font without an entry does
+    // not count.
+    let counted = |name: &str| shaper.table_names_east_asian_default(&in_slot(name));
+    assert!(!counted("Western"));
+    assert!(counted("Chinese"));
+    assert!(counted("Hebrew"));
+    assert!(counted("Bare"));
+    assert!(!counted("Missing"));
+    assert!(!shaper.table_names_east_asian_default(&RunProps::default()));
+    // A run takes the defaults' font when its own East Asian font is the same family, in any
+    // case; another font, or none, does not.
+    let defaults = in_slot("Western");
+    assert!(shaper.takes_east_asian_default(&in_slot("Western"), &defaults));
+    assert!(shaper.takes_east_asian_default(&in_slot("WESTERN"), &defaults));
+    assert!(!shaper.takes_east_asian_default(&in_slot("Chinese"), &defaults));
+    assert!(!shaper.takes_east_asian_default(&RunProps::default(), &defaults));
+    assert!(!shaper.takes_east_asian_default(&defaults, &RunProps::default()));
+}
