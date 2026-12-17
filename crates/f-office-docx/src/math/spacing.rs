@@ -228,6 +228,25 @@ impl PrevState {
         self.trailing_punct = TrailingPunct::None;
     }
 
+    /// Updates state after a character of a delimiter by its role, whatever the character is:
+    /// the opening character starts the delimiter's element as a part starts, with no operand
+    /// before what follows and no thin space before a fraction after it, and the closing
+    /// character ends an operand, after which a fraction takes its thin space. A separator
+    /// keeps the state of its character.
+    fn on_delimiter_character(&mut self, role: MathDelimiter) {
+        match role {
+            MathDelimiter::Open => {
+                self.operand = OperandState::None;
+                self.wants_fraction_space = false;
+            }
+            MathDelimiter::Close => {
+                self.operand = OperandState::Operand;
+                self.wants_fraction_space = !self.ends_with_math_space();
+            }
+            MathDelimiter::Separator | MathDelimiter::None => {}
+        }
+    }
+
     /// Updates state after the literal spaces of a run whose border shows or frames it, which
     /// stand as an edge of the equation: the math after them starts as at the equation's start,
     /// and they count as an operand for the class of an operator after them.
@@ -1627,6 +1646,7 @@ fn emit_delimiter_glyph(
     }
     runs.push(run);
     state.on_text(&shown_text, false);
+    state.on_delimiter_character(role);
 }
 
 fn emit_delimiter_elements(

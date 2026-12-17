@@ -575,6 +575,49 @@ fn grown_delimiter_after_fraction_and_space_does_not_add_second_thin_space() {
 }
 
 #[test]
+fn a_delimiter_character_acts_by_its_role() {
+    // The opening character of a delimiter starts its element as a part starts, and the closing
+    // one ends an operand, whatever the characters are: each pair spaces as parentheses do,
+    // grown or at its glyph's height.
+    let frac = "<m:f><m:fPr/><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    let y = "<m:r><m:t>y</m:t></m:r>";
+    let x = "<m:r><m:t>x</m:t></m:r>";
+    let signed = |letter: &str| format!("<m:r><m:t>\u{2212}{letter}</m:t></m:r>");
+    let cases = [
+        (y.to_owned(), frac.to_owned(), String::new()),
+        (y.to_owned(), signed("x"), String::new()),
+        (String::new(), x.to_owned(), frac.to_owned()),
+        (String::new(), x.to_owned(), signed("z")),
+    ];
+    let shown = |(open, close): (&str, &str),
+                 grow: &str,
+                 (before, element, after): &(String, String, String)| {
+        let xml = format!(
+            r#"{before}<m:d><m:dPr><m:begChr m:val="{open}"/><m:endChr m:val="{close}"/>{grow}</m:dPr><m:e>{element}</m:e></m:d>{after}"#
+        );
+        text(&runs(&xml)).replace(open, "").replace(close, "")
+    };
+    for pair in [
+        ("|", "|"),
+        ("\u{2016}", "\u{2016}"),
+        ("\u{2308}", "\u{2309}"),
+        ("\u{230A}", "\u{230B}"),
+        ("\u{27E6}", "\u{27E7}"),
+        ("]", "["),
+    ] {
+        for grow in ["", r#"<m:grow m:val="0"/>"#] {
+            for case in &cases {
+                assert_eq!(
+                    shown(pair, grow, case),
+                    shown(("(", ")"), grow, case),
+                    "{pair:?} {grow} {case:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn control_props_inherits_paragraph_default_size_from_leading_run() {
     // Leading run without explicit w:sz sets equation-level control size to None (paragraph default),
     // which must override a later fraction/radical/nary/bar/groupChr's own m:ctrlPr w:sz.
