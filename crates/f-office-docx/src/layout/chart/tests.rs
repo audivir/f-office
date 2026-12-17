@@ -7193,7 +7193,14 @@ fn scales_3d_pie_thickness_with_h_percent_and_keeps_high_perspective_leaders_on_
         panic!("expected 3-D pie image");
     };
     let drawn = f_office_effects::draw(&extreme.image.load_bytes().unwrap(), u64::MAX).unwrap();
-    assert!(drawn.pixels.chunks_exact(4).any(|px| px[3] == 255));
+    assert!(
+        drawn
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|px| px[3] == 255)
+    );
     // Leaders on a thick high-perspective pie (hPercent=200, fov=45°) remain attached on all 4 slices.
     let high_persp_leaders = lay_out_3d_pie_leaders(
         PieView {
