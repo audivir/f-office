@@ -16,11 +16,11 @@ use crate::layout::Column;
 use crate::layout::decisions::TableRules;
 use crate::mode::ModeRules;
 use crate::params::{
-    FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
-    MIN_TABLE_CELL_CONTENT,
+    FIXED_COLUMN_FLOOR_EXTRA, FIXED_GRID_DRIFT_TOLERANCE, FIXED_TABLE_GRID_TOLERANCE,
+    MAX_TABLE_UNBROKEN_CONTENT, MIN_TABLE_CELL_CONTENT,
 };
 use crate::styles::TableStyle;
-use crate::table::{PreferredWidth, Table, TableAlignment, TableLayout};
+use crate::table::{PreferredWidth, Row, Table, TableAlignment, TableLayout};
 
 /// 100% in OOXML fiftieths of a percent (`5,000`).
 const FULL_PERCENT: i64 =
@@ -2103,14 +2103,13 @@ impl TableGrid<'_> {
         widths
     }
 
-    /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row.
-    /// They start as the widest single-column cell over each column when every column has one,
-    /// else the grid (`fixed_start_columns`); a spanning cell that asks for more than its
-    /// columns, each counted as at least its floor, widens the last of them
-    /// (`widen_for_spanning_cells`). Unless a column widened, the grid stays when it is as wide
-    /// as the table, and percent cells resolve against it. Otherwise the columns scale to the
-    /// table's width (`scale_fixed_twips`), narrowing down to their floors
-    /// (`fixed_column_floors`).
+    /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row, as
+    /// the cells and the skipped parts of the rows need them (`fixed_columns_from_cells`). The
+    /// grid stays when it is as wide as the table and those columns are the grid, or when no
+    /// row's edge lies more than `FIXED_GRID_DRIFT_TOLERANCE` from the grid's
+    /// (`fixed_grid_drift`). When the columns are the grid otherwise, percent cells resolve
+    /// against it. Else the columns scale to the table's width (`scale_fixed_twips`), narrowing
+    /// down to their floors (`fixed_column_floors`).
     fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
         let table = self.preferred_table_width(room, rules).unwrap_or(room);
         let grid_sum: Length = self.table.grid.iter().copied().sum();
@@ -2122,15 +2121,20 @@ impl TableGrid<'_> {
             FIXED_TABLE_GRID_TOLERANCE
         };
         let floors = self.fixed_column_floors();
-        let mut base = self.fixed_start_columns(table, grid_sum);
-        let widened = self.widen_for_spanning_cells(&mut base, &floors);
-        if !widened {
-            if grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance {
-                return self.table.grid.clone();
-            }
-            if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
-                return scaled;
-            }
+        let base = self.fixed_columns_from_cells(table, &floors);
+        let grid_twips: Vec<i64> = self.table.grid.iter().map(|w| round_twip(*w)).collect();
+        let base_twips: Vec<i64> = base.iter().map(|w| round_twip(*w)).collect();
+        let grid_as_wide = grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance;
+        if grid_as_wide
+            && (base_twips == grid_twips
+                || self.fixed_grid_drift(table) <= FIXED_GRID_DRIFT_TOLERANCE)
+        {
+            return self.table.grid.clone();
+        }
+        if base_twips == grid_twips
+            && let Some(scaled) = self.scaled_percent_columns(self.columns, table)
+        {
+            return scaled;
         }
         let total: Length = base.iter().copied().sum();
         if total > Length::ZERO && total != table {
@@ -2141,76 +2145,110 @@ impl TableGrid<'_> {
         }
     }
 
-    /// The columns of a fixed table of width `table` before a spanning cell widens them or they
-    /// scale: the widest width that a single-column cell asks for over each column when every
-    /// column has one, else the grid, a column without a width taking an equal share of what
-    /// the others leave.
-    fn fixed_start_columns(&self, table: Length, grid_sum: Length) -> Vec<Length> {
-        let tcws: Vec<Length> = (0..self.columns)
-            .map(|col| self.widest_asked_width(col, table))
-            .collect();
-        let all_tcw = tcws.iter().all(|w| *w > Length::ZERO);
-        let mut base: Vec<Length> = (0..self.columns)
-            .map(|col| {
-                let grid_w = self.table.grid.get(col).copied().unwrap_or(Length::ZERO);
-                if grid_sum > Length::ZERO && !all_tcw {
-                    grid_w
-                } else {
-                    tcws.get(col)
-                        .copied()
-                        .filter(|w| *w > Length::ZERO)
-                        .unwrap_or(grid_w)
-                }
-            })
-            .collect();
-        fill_missing_columns(&mut base, table);
-        base
+    /// The parts of `row` of a fixed table of width `table`, in order: the skipped columns
+    /// before its cells (`w:gridBefore`), its cells and the skipped columns after them
+    /// (`w:gridAfter`), leaving out parts of no column. Each is its first grid column, the
+    /// column after its last, what it asks for (`w:wBefore`, `w:tcW` or `w:wAfter`: a length, or
+    /// a percent of the table's width; the sum of its grid columns when it asks for no length)
+    /// and whether it is a cell of one column.
+    fn fixed_row_parts(&self, row: &Row, table: Length) -> Vec<(usize, usize, Length, bool)> {
+        let grid = &self.table.grid;
+        let parts = std::iter::once((row.grid_before, row.width_before, false))
+            .chain(
+                row.cells
+                    .iter()
+                    .map(|cell| (cell.span.get(), cell.width, cell.span == NonZeroUsize::MIN)),
+            )
+            .chain(std::iter::once((row.grid_after, row.width_after, false)));
+        let mut first = 0;
+        let mut out = Vec::new();
+        for (count, width, single) in parts.filter(|(count, ..)| *count > 0) {
+            let end = first + count;
+            let grid_part: Length = grid
+                .get(first.min(grid.len())..end.min(grid.len()))
+                .map_or(Length::ZERO, |columns| columns.iter().copied().sum());
+            let asks = width
+                .and_then(|width| width.of(table))
+                .filter(|length| *length > Length::ZERO)
+                .unwrap_or(grid_part);
+            out.push((first, end, asks, single));
+            first = end;
+        }
+        out
     }
 
-    /// Widens `columns` for each spanning cell (`w:gridSpan` above 1) that asks for a length
-    /// (`w:tcW` of type `dxa`) above the sum of the columns that it spans, each column counted
-    /// as at least its floor of `floors` (whole twips, `fixed_column_floors`): the last of them
-    /// takes the excess. The cells over the fewest columns widen first, then those of the
-    /// earlier rows, then those further left, each against the columns as the cells before it
-    /// left them. A cell that asks for less, for a percent or for nothing changes nothing.
-    /// Returns whether a column widened.
-    fn widen_for_spanning_cells(&self, columns: &mut [Length], floors: &[i64]) -> bool {
-        let mut merged: Vec<(usize, usize, Length)> = self
-            .spans
+    /// The largest distance in whole twips of an edge of a row of a fixed table of width
+    /// `table` from the grid's edge at the same column: each edge of a row the running sum of
+    /// what its parts ask for (`fixed_row_parts`).
+    fn fixed_grid_drift(&self, table: Length) -> i64 {
+        let grid_edges: Vec<i64> = self
+            .table
+            .grid
             .iter()
-            .flatten()
-            .filter(|span| span.end - span.first > 1)
-            .filter_map(|span| {
-                let asks = span.cell.width.and_then(PreferredWidth::length)?;
-                Some((span.first, span.end, asks))
+            .scan(Length::ZERO, |edge, width| {
+                *edge += *width;
+                Some(round_twip(*edge))
             })
             .collect();
-        merged.sort_by_key(|(first, end, _)| end - first);
-        let mut widened = false;
-        for (first, end, asks) in merged {
-            let Some(spanned) = columns.get(first..end) else {
-                continue;
-            };
-            let counted: Length = spanned
-                .iter()
-                .zip(first..end)
-                .map(|(width, column)| {
-                    let floor = floors
-                        .get(column)
-                        .and_then(|twips| Length::from_twips(*twips))
-                        .unwrap_or(Length::ZERO);
-                    (*width).max(floor)
-                })
-                .sum();
-            let excess = asks - counted;
-            if excess > Length::ZERO
-                && let Some(last) = columns.get_mut(end - 1)
-            {
-                *last += excess;
-                widened = true;
+        let mut drift = 0;
+        for row in &self.table.rows {
+            let mut edge = Length::ZERO;
+            for (_, end, asks, _) in self.fixed_row_parts(row, table) {
+                edge += asks;
+                let grid_edge = grid_edges
+                    .get(end.min(grid_edges.len()).saturating_sub(1))
+                    .copied()
+                    .unwrap_or(0);
+                drift = drift.max((round_twip(edge) - grid_edge).abs());
             }
         }
-        widened
+        drift
+    }
+
+    /// The columns of a fixed table of width `table` before they scale. Each column, from the
+    /// first to the last, takes the largest width that a part of a row ending at it needs
+    /// (`fixed_row_parts`): what the part asks for less the columns before it in the part. A
+    /// column that no part ends at keeps its grid width, and one beyond the grid takes an equal
+    /// share of what the others leave. Then each column that a cell of its own covers rises to
+    /// its floor of `floors` (whole twips, `fixed_column_floors`).
+    fn fixed_columns_from_cells(&self, table: Length, floors: &[i64]) -> Vec<Length> {
+        let grid = &self.table.grid;
+        let mut ending: Vec<Vec<(usize, Length)>> = vec![Vec::new(); self.columns];
+        let mut own_cell = vec![false; self.columns];
+        for row in &self.table.rows {
+            for (first, end, asks, single) in self.fixed_row_parts(row, table) {
+                if let Some(parts_here) = ending.get_mut(end - 1) {
+                    parts_here.push((first, asks));
+                }
+                if single && let Some(own) = own_cell.get_mut(end - 1) {
+                    *own = true;
+                }
+            }
+        }
+        let mut columns: Vec<Length> = Vec::with_capacity(self.columns);
+        for (end, parts) in ending.iter().enumerate() {
+            let need = parts
+                .iter()
+                .map(|(first, asks)| {
+                    let before: Length = columns
+                        .get(*first..end)
+                        .unwrap_or(&[])
+                        .iter()
+                        .copied()
+                        .sum();
+                    *asks - before
+                })
+                .max()
+                .map(|need| need.max(Length::ZERO));
+            columns.push(need.unwrap_or_else(|| grid.get(end).copied().unwrap_or(Length::ZERO)));
+        }
+        fill_missing_columns(&mut columns, table);
+        for ((column, floor), own) in columns.iter_mut().zip(floors).zip(&own_cell) {
+            if *own && let Some(floor) = Length::from_twips(*floor) {
+                *column = (*column).max(floor);
+            }
+        }
+        columns
     }
 
     /// The floor of each column of a fixed table in whole twips: the width that it keeps while
@@ -2445,15 +2483,6 @@ impl TableGrid<'_> {
     /// The preferred width that a cell asks for which starts at a grid column and spans only it.
     fn asked_preferred(&self, column: usize) -> Option<PreferredWidth> {
         self.single_cell_widths(column).next()
-    }
-
-    /// The widest width that a cell which starts at a grid column and spans only it asks for,
-    /// with a percent of the table's width, or 0.
-    fn widest_asked_width(&self, column: usize, table: Length) -> Length {
-        self.single_cell_widths(column)
-            .filter_map(|width| width.of(table))
-            .max()
-            .unwrap_or(Length::ZERO)
     }
 
     /// The width that a cell asks for which starts at a grid column and spans only it, with a

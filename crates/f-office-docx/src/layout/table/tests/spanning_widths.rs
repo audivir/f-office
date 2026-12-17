@@ -136,22 +136,71 @@ fn narrow_columns_under_a_span(asks: i64) -> String {
 }
 
 #[test]
-fn spanning_cell_counts_a_column_narrower_than_its_floor_as_the_floor() {
-    // Each column keeps 236 twips (its two margins of 108, and 20 more): the two columns of 200
-    // count as 472. The spanning cell asks for 450, more than their 400 but less than 472, and
-    // the grid stays.
+fn column_of_a_single_cell_rises_to_its_floor_after_the_spanning_cells_widen() {
+    // The spanning cell asks for 450, 50 more than its columns of 200 and 200: the second column
+    // widens to 250. Then the first, whose cell keeps 236 twips (its two margins of 108, and 20
+    // more), rises to 236, and the columns 236, 250 and 4,100 narrow to 4,500 by what they hold
+    // above their floors (none, 14 and 3,864): 236, 250 and 4,014. Against floors counted in what
+    // the spanning cell asks for (472), nothing would widen: 236, 236 and 4,028.
     let body = narrow_columns_under_a_span(450);
-    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 200, 400]);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 236, 486]);
 }
 
 #[test]
-fn spanning_cell_widens_by_what_it_asks_beyond_the_floors_of_its_columns() {
-    // The spanning cell asks for 600, 128 more than the 472 of its columns' floors: the second
-    // column widens to 328, and the columns 200, 328 and 4,100 narrow to 4,500 by what they
-    // hold above their floors of 236 (none, 92 and 3,864): 200, 325 and 3,975. Against the
-    // columns' own 400 it would widen by 200: 200, 392 and 3,908.
+fn spanning_cell_widens_against_its_columns_before_they_rise_to_their_floors() {
+    // The spanning cell asks for 600, 200 more than its columns: the second column widens to
+    // 400 and the first rises to 236. The columns 236, 400 and 4,100 narrow to 4,500 by what
+    // they hold above their floors of 236 (none, 164 and 3,864): 236, 390 and 3,874.
     let body = narrow_columns_under_a_span(600);
-    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 200, 525]);
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 236, 626]);
+}
+
+#[test]
+fn columns_of_single_cells_rise_to_their_floors_without_a_spanning_cell_that_widens() {
+    // The spanning cell asks for its columns' sum. The two columns of 200 rise to their floors
+    // of 236 all the same, and the table of 4,000 takes the 572 twips from the wide column
+    // alone: 236, 236 and 3,528. Without the rise, the narrow columns would keep 200 (no width
+    // above their floors to give): 200, 200 and 3,600.
+    let rows = [
+        cell(2, 400, "a"),
+        cell(1, 4100, "b"),
+        cell(1, 200, "c"),
+        cell(1, 200, "d"),
+        cell(1, 4100, "e"),
+    ];
+    let first: [&str; 2] = [&rows[0], &rows[1]];
+    let second: [&str; 3] = [&rows[2], &rows[3], &rows[4]];
+    let body = table(
+        &props(4000, 108, 0),
+        &[200, 200, 4100],
+        &[("", &first), ("", &second)],
+    );
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 236, 472]);
+}
+
+#[test]
+fn column_without_a_cell_of_its_own_takes_what_a_spanning_cell_ending_at_it_needs() {
+    // No cell spans the second column alone. The first column takes the 1,700 that the second
+    // row's first cell asks for; the second, the 3,000 of the first row's spanning cell less
+    // 1,700: 1,300; the third, the most that a cell ending at it needs: the second row's
+    // spanning cell, 3,000 less 1,300, 1,700. The columns 1,700, 1,300 and 1,700 narrow to
+    // 4,500 above floors of 20: 1,627, 1,245 and 1,628.
+    let rows = [
+        cell(2, 3000, "a"),
+        cell(1, 1500, "b"),
+        cell(1, 1700, "c"),
+        cell(2, 3000, "d"),
+        cell(3, 4500, "e"),
+    ];
+    let first: [&str; 2] = [&rows[0], &rows[1]];
+    let second: [&str; 2] = [&rows[2], &rows[3]];
+    let third: [&str; 1] = [&rows[4]];
+    let body = table(
+        &props(4500, 0, 0),
+        &[1500, 1500, 1500],
+        &[("", &first), ("", &second), ("", &third)],
+    );
+    assert_near(&starts(&body, &['a', 'b', 'd']), &[0, 2872, 1627]);
 }
 
 #[test]
@@ -261,4 +310,46 @@ fn narrowing_column_keeps_the_larger_of_its_margins_and_its_half_lines_together(
         &[("", &only)],
     );
     assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 847, 2847]);
+}
+
+/// A table of 4,500 twips of three groups of three columns of 150 twips and a column of 3,150,
+/// without margins or lines. Its first row holds in each group a cell over the first two columns
+/// that asks for `excess` twips more and a cell over the third that asks for as much less, then
+/// the wide column's cell, so that its edges lie at most `excess` twips from the grid's; its
+/// second row holds a cell over each column that asks for its width.
+fn drifting_groups(excess: i64) -> String {
+    let mut first: Vec<String> = Vec::new();
+    for (pair, third) in [('a', 'b'), ('c', 'd'), ('e', 'f')] {
+        first.push(cell(2, 300 + excess, &pair.to_string()));
+        first.push(cell(1, 150 - excess, &third.to_string()));
+    }
+    first.push(cell(1, 3150, "g"));
+    let mut second: Vec<String> = "hijklmnop"
+        .chars()
+        .map(|letter| cell(1, 150, &letter.to_string()))
+        .collect();
+    second.push(cell(1, 3150, "q"));
+    let first: Vec<&str> = first.iter().map(String::as_str).collect();
+    let second: Vec<&str> = second.iter().map(String::as_str).collect();
+    let mut grid = vec![150; 9];
+    grid.push(3150);
+    table(&props(4500, 0, 0), &grid, &[("", &first), ("", &second)])
+}
+
+#[test]
+fn grid_stays_while_every_rows_edges_lie_near_it() {
+    // Each spanning cell asks for 3 twips more and the next cell for 3 fewer: no edge of the
+    // first row lies more than 3 twips from the grid's, and the grid stays. The columns of the
+    // spanning cells would otherwise widen by 3 twips each, and the wide column would start at
+    // 1,357.
+    assert_near(&starts(&drifting_groups(3), &['a', 'g']), &[0, 1350]);
+}
+
+#[test]
+fn rows_edges_far_from_the_grid_move_the_columns() {
+    // Each spanning cell asks for 10 twips more: the second column of each group widens to 160,
+    // and the columns narrow to 4,500 by what they hold above their floors of 20 twips (130,
+    // 140, 130, ... and 3,130): 1, 1, 1, ... and 22 twips, one twip left to the first column.
+    // The wide column starts at 1,372.
+    assert_near(&starts(&drifting_groups(10), &['a', 'g']), &[0, 1372]);
 }
