@@ -1644,7 +1644,7 @@ impl PiePicture {
         if self.orthographic {
             return Some(true);
         }
-        let unit = Length::from_units(1_000_000);
+        let unit = Length::from_units(DRAWING_WHOLE);
         let origin = Point {
             x: Length::ZERO,
             y: Length::ZERO,
@@ -1678,9 +1678,10 @@ impl PiePicture {
         }
         let sum_dx = dx_f + dx_b;
         let scale = i128::from(unit.units());
-        let max_exp_100 = 100 + i128::from(self.max_explosion);
-        let exp_100 = 100 + i128::from(explosion);
-        let zt_num = i128::from(CHART_PIE_3D_THICKNESS.0) * (max_exp_100 + 100);
+        let percent = i128::from(PERCENT);
+        let max_exp_100 = percent + i128::from(self.max_explosion);
+        let exp_100 = percent + i128::from(explosion);
+        let zt_num = i128::from(CHART_PIE_3D_THICKNESS.0) * (max_exp_100 + percent);
         let zt_den = 2 * i128::from(CHART_PIE_3D_THICKNESS.1) * exp_100;
         let lhs = (s45 * ct * sum_dx * zt_den + zt_num * st * scale * diff_dx) * ct * sa;
         let rhs = scale * scale * scale * scale * diff_dx * zt_den;
