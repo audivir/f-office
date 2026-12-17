@@ -2132,9 +2132,11 @@ impl TableGrid<'_> {
     /// The columns of a fixed table of width `table`, one set for every row, as the cells and
     /// the skipped parts of the rows need them (`fixed_columns_from_cells`). When they are the
     /// grid, the grid stays when it is as wide as the table, and percent cells resolve against
-    /// it otherwise. Else the columns scale to the table's width, narrowing down to their column
-    /// floors (`fixed_column_floors`), with the twips that the rounding leaves given one to each
-    /// column from the first on (`FixedRounding::Spread`).
+    /// it otherwise. When a part of a row asks for a percent of the table and the columns are
+    /// together wider than the table, the last column takes what the others leave
+    /// (`percent_cut_columns`). Else the columns scale to the table's width, narrowing down to
+    /// their column floors (`fixed_column_floors`), with the twips that the rounding leaves given
+    /// one to each column from the first on (`FixedRounding::Spread`).
     fn fixed_columns_of_rows(&self, table: Length) -> Vec<Length> {
         let floors = self.fixed_column_floors();
         let base = self.fixed_columns_from_cells(table, &floors);
@@ -2148,7 +2150,45 @@ impl TableGrid<'_> {
                 return scaled;
             }
         }
+        if let Some(cut) = self.percent_cut_columns(&base, &floors, table) {
+            return cut;
+        }
         scale_fixed_columns(base, &floors, table, FixedRounding::Spread)
+    }
+
+    /// The columns `columns` of a fixed table of width `table` whose rows have a part that asks
+    /// for a percent of the table, when they are together wider than the table: each keeps its
+    /// width but the last, which takes what the table's width leaves, when that is at least its
+    /// floor of `floors` (whole twips). `None` when they fit, when no part asks for a percent or
+    /// when the rest is below the last column's floor: then the columns scale.
+    fn percent_cut_columns(
+        &self,
+        columns: &[Length],
+        floors: &[i64],
+        table: Length,
+    ) -> Option<Vec<Length>> {
+        let total: Length = columns.iter().copied().sum();
+        if total <= table || !self.rows_ask_percents() {
+            return None;
+        }
+        let (_, others) = columns.split_last()?;
+        let rest = table - others.iter().copied().sum::<Length>();
+        let floor = floors
+            .last()
+            .and_then(|twips| Length::from_twips(*twips))
+            .unwrap_or(Length::ZERO);
+        (rest >= floor).then(|| others.iter().copied().chain([rest]).collect())
+    }
+
+    /// Whether a part of a row of the table asks for a percent of the table's width (`w:tcW`,
+    /// `w:wBefore` or `w:wAfter` of type `pct`).
+    fn rows_ask_percents(&self) -> bool {
+        self.table.rows.iter().any(|row| {
+            [row.width_before, row.width_after]
+                .into_iter()
+                .chain(row.cells.iter().map(|cell| cell.width))
+                .any(|width| matches!(width, Some(PreferredWidth::Percent(_))))
+        })
     }
 
     /// The columns of a fixed table of width `table` from its saved grid: the grid when it is as

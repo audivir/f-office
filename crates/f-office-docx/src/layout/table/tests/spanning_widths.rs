@@ -386,3 +386,48 @@ fn rows_edges_far_from_the_grid_move_the_columns() {
     // The wide column starts at 1,372.
     assert_near(&starts(&drifting_groups(10), &['a', 'g']), &[0, 1372]);
 }
+
+/// A cell that holds the paragraph `text` and asks for `fiftieths` of a percent of the table's
+/// width, over `span` grid columns.
+fn percent_cell(span: usize, fiftieths: i64, text: &str) -> String {
+    cell(span, 0, text).replace(
+        r#"<w:tcW w:w="0" w:type="dxa"/>"#,
+        &format!(r#"<w:tcW w:w="{fiftieths}" w:type="pct"/>"#),
+    )
+}
+
+#[test]
+fn cells_in_percents_ask_for_their_share_of_the_table() {
+    // Every row asks for 30 % and 70 % of a table of 9,000 twips whose grid is 4,500 and 4,500:
+    // the columns are 2,700 and 6,300.
+    let row = [percent_cell(1, 1500, "a"), percent_cell(1, 3500, "b")];
+    let cells: [&str; 2] = [&row[0], &row[1]];
+    let body = table(
+        &props(9000, 0, 0),
+        &[4500, 4500],
+        &[("", &cells), ("", &cells)],
+    );
+    assert_near(&starts(&body, &['a', 'b']), &[0, 2700]);
+}
+
+#[test]
+fn columns_too_wide_for_cells_in_percents_cut_the_last_column() {
+    // The first and last rows ask for 2,700, 2,700 and 3,600 twips, the second for 6,300 over
+    // the first two columns and 2,700, all in percents of 9,000. The columns need 2,700, 3,600
+    // and 3,600, 900 more than the table: they do not scale, and the last column takes what the
+    // others leave, 2,700.
+    let outer = [
+        percent_cell(1, 1500, "a"),
+        percent_cell(1, 1500, "b"),
+        percent_cell(1, 2000, "c"),
+    ];
+    let middle = [percent_cell(2, 3500, "d"), percent_cell(1, 1500, "e")];
+    let outer: [&str; 3] = [&outer[0], &outer[1], &outer[2]];
+    let middle: [&str; 2] = [&middle[0], &middle[1]];
+    let body = table(
+        &props(9000, 0, 0),
+        &[2700, 2700, 3600],
+        &[("", &outer), ("", &middle), ("", &outer)],
+    );
+    assert_near(&starts(&body, &['a', 'b', 'c', 'e']), &[0, 2700, 6300, 6300]);
+}
