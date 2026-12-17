@@ -3103,7 +3103,10 @@ fn stacks_pre_scripts_right_aligned_with_empty_placeholders() {
             &Content::Text("23".into()),
             &Content::Scripts(ScriptMark::End),
             &Content::Stack(StackMark::End),
-            &Content::Scripts(ScriptMark::PreBase(None)),
+            &Content::Scripts(ScriptMark::PreBase {
+                boxed: false,
+                delimited: false,
+            }),
             &Content::Text("\u{1D44B}".into()),
             &Content::Scripts(ScriptMark::PreEnd),
         ]

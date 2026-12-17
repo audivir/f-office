@@ -1494,7 +1494,7 @@ fn parse_sub_superscript(
     let settings = doc.child(node, M, "sSubSupPr");
     let control = make_control(reader, settings, script);
     let step = steps_in(reader, settings, script);
-    let start = base_box(doc, node).map(ScriptMark::BoxStart);
+    let start = box_start(doc, node);
     let base = doc
         .child(node, M, "e")
         .map(|b| parse_part(reader, b, script, None, true));
@@ -1543,7 +1543,7 @@ fn parse_script_structure(
         MathStep::Superscript
     };
     let size = control_size(reader, settings);
-    let start = base_box(doc, node).map(ScriptMark::BoxStart);
+    let start = box_start(doc, node);
     let control = make_control(reader, settings, script);
     let mut children = Vec::new();
     for child in doc.child_elements(node) {
@@ -1579,7 +1579,11 @@ fn parse_pre_scripts(reader: &mut PartReader, node: NodeId, script: MathScript) 
     let settings = doc.child(node, M, "sPrePr");
     let control = make_control(reader, settings, script);
     let step = steps_in(reader, settings, script);
-    let base_box = base_box(doc, node);
+    let (boxed, delimited) = match box_start(doc, node) {
+        Some(ScriptMark::BoxStart(BaseBox::Structure)) => (true, false),
+        Some(ScriptMark::BoxStart(BaseBox::Delimited)) => (true, true),
+        _ => (false, false),
+    };
     let lower_script = step(MathStep::Subscript);
     let upper_script = step(MathStep::SuperscriptBesideSubscript);
     let sub = doc
@@ -1594,7 +1598,8 @@ fn parse_pre_scripts(reader: &mut PartReader, node: NodeId, script: MathScript) 
     StructureAtom {
         control,
         kind: StructureKind::PreScript(PreScriptAtom {
-            base_box,
+            boxed,
+            delimited,
             sub,
             sub_script: lower_script,
             sup,
@@ -1604,10 +1609,10 @@ fn parse_pre_scripts(reader: &mut PartReader, node: NodeId, script: MathScript) 
     }
 }
 
-/// The kind of box that the base (`m:e`) of the script structure `node` is, or may be
-/// ([`BaseBox`]): when it holds a structure that is a box, or ends in delimiters or in a run of
-/// normal text; none for a base that is no box.
-fn base_box(doc: &Document, node: NodeId) -> Option<BaseBox> {
+/// The start of the base (`m:e`) of the script structure `node` when the base is a box, or may
+/// be one ([`BaseBox`]): when it holds a structure that is a box, or ends in delimiters or in a
+/// run of normal text.
+fn box_start(doc: &Document, node: NodeId) -> Option<ScriptMark> {
     let base = doc.child(node, M, "e")?;
     let structures: Vec<(&str, NodeId)> = doc
         .child_elements(base)
@@ -1630,7 +1635,7 @@ fn base_box(doc: &Document, node: NodeId) -> Option<BaseBox> {
             _ => return None,
         }
     };
-    Some(kind)
+    Some(ScriptMark::BoxStart(kind))
 }
 
 fn overbar(doc: &Document, node: NodeId) -> bool {

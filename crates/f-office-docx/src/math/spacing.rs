@@ -2412,7 +2412,10 @@ fn emit_pre_script(
     );
     runs.push(control.mark(Content::Scripts(ScriptMark::End)));
     runs.push(control.mark(Content::Stack(StackMark::End)));
-    runs.push(control.mark(Content::Scripts(ScriptMark::PreBase(p.base_box))));
+    runs.push(control.mark(Content::Scripts(ScriptMark::PreBase {
+        boxed: p.boxed,
+        delimited: p.delimited,
+    })));
     state.on_closed_mark(false);
     if let Some(base) = &p.base {
         emit_part_or_placeholder(
