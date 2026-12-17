@@ -5512,15 +5512,7 @@ impl<'a> Shaper<'a> {
             (false, true) => (low, -limits.subscript_baseline_drop_min),
         };
         let units = i64::from(edge) + i64::from(gap);
-        // The limits of an operator that does not grow keep their places against its variant,
-        // which the device's place of the operator moves.
-        let moved = if limit.grows {
-            Length::ZERO
-        } else {
-            self.settings
-                .display_nary_move(self.ink_to_axis(font, em, glyph, base)?)
-        };
-        Some((base * units).div_round(em) + moved)
+        Some((base * units).div_round(em))
     }
 
     /// The size, the rise, whether it stands in a fraction, and the rest of its shift and its
@@ -5559,31 +5551,10 @@ impl<'a> Shaper<'a> {
 
     /// The shift of the glyph of `ch` in the font `font`, with `em` units per em, at the size
     /// `size`, up positive, that puts the middle of its ink on the math axis: the axis height
-    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. An n-ary operator that
-    /// a display draws with the larger variant of its glyph (`large`) takes that variant's ink,
-    /// and the shift that the device's place of such an operator gives
-    /// (`ShaperSettings::display_nary_move`). Nothing when the font lacks the character
-    /// or the glyph has no ink.
-    fn axis_shift(
-        &self,
-        font: FontId,
-        em: i64,
-        (ch, large): (char, bool),
-        size: Length,
-    ) -> Option<Length> {
+    /// ([`crate::params::MATH_AXIS_HEIGHT`]) less the middle of the ink. Nothing when the font
+    /// lacks the character or the glyph has no ink.
+    fn axis_shift(&self, font: FontId, em: i64, ch: char, size: Length) -> Option<Length> {
         let glyph = self.fonts.glyph(font, ch)?;
-        if large {
-            let variant = self.fonts.display_variant(font, glyph).unwrap_or(glyph);
-            let to_axis = self.ink_to_axis(font, em, variant, size)?;
-            return Some(self.settings.display_nary_move(to_axis));
-        }
-        self.ink_to_axis(font, em, glyph, size)
-    }
-
-    /// The shift of the glyph `glyph` of the font `font`, with `em` units per em, at the size
-    /// `size`, up positive, that puts the middle of its ink on the math axis. Nothing when the
-    /// glyph has no ink.
-    fn ink_to_axis(&self, font: FontId, em: i64, glyph: u32, size: Length) -> Option<Length> {
         let (low, high) = self.font_ink(font, glyph)?;
         let (axis, axis_em) = crate::params::MATH_AXIS_HEIGHT;
         let middle = (size * (i64::from(low) + i64::from(high))).div_round(2 * em);

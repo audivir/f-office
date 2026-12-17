@@ -401,20 +401,6 @@ impl ShaperSettings {
         }
     }
 
-    /// How far a display moves an n-ary operator that does not grow, and its limits, up from
-    /// the baseline of its run, from the move `to_axis` that puts the middle of its variant's
-    /// ink on the math axis: none (`DisplayNaryPlace::Baseline`), or all of it
-    /// (`DisplayNaryPlace::Axis`).
-    #[must_use]
-    pub(super) fn display_nary_move(self, to_axis: Length) -> Length {
-        match self.quirks.display_nary_place {
-            // quirk: DisplayNaryPlace::Baseline (src/quirks.rs)
-            crate::quirks::DisplayNaryPlace::Baseline => Length::ZERO,
-            // quirk: DisplayNaryPlace::Axis (src/quirks.rs)
-            crate::quirks::DisplayNaryPlace::Axis => to_axis,
-        }
-    }
-
     /// The least height that the vertical variant of a growing n-ary operator must reach for an
     /// element whose need about the math axis is `need`, or none where the variant covers the
     /// element's ink instead (`NaryGrowth::Cover`).

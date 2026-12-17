@@ -299,10 +299,8 @@ pub(super) struct DrawnSteps<'a> {
 /// when they give one, and else from the run's own size. A superscript in a fraction's denominator,
 /// at any depth (including one beside a subscript), rises by the cramped shift, and so does a
 /// superscript in the element of a radical. A delimiter of
-/// `m:d` and an n-ary operator move further by the shift that `axis` gives for its character, and
-/// whether a display draws it with the larger variant of its glyph, at its size: inside a line,
-/// the shift that puts the middle of its glyph's ink on the math axis. The sum rounds to the
-/// nearest dot. Raised text
+/// `m:d` and an n-ary operator inside a line move further by the shift that `axis` gives for its character at its size, which puts the
+/// middle of its glyph's ink on the math axis. The sum rounds to the nearest dot. Raised text
 /// (`w:position`) moves by its own distance as well. The limits over and under an operator take
 /// their line raised and lowered, as the parts of a fraction do, so the flag that the function
 /// returns holds for them too. The last values are the shift rest, the sum less its nearest dot,
@@ -315,7 +313,7 @@ pub(super) fn math_size_and_rise(
     dot: Dot,
     drawn: DrawnSteps<'_>,
     limit: &dyn Fn(MathStep, Length) -> Option<Length>,
-    axis: &dyn Fn((char, bool), Length) -> Option<Length>,
+    axis: &dyn Fn(char, Length) -> Option<Length>,
 ) -> (Length, Length, bool, (Length, Length)) {
     let full = full_size(props);
     let mut style = script.outermost_style();
@@ -358,10 +356,10 @@ pub(super) fn math_size_and_rise(
     }
     let size = script.text_step(script.depth(), style).size(full);
     // A delimiter of `m:d` and an n-ary operator inside a line stand with the middle of their
-    // glyph's ink on the math axis, and a display's operator where the target puts it.
+    // glyph's ink on the math axis.
     let axis_shift = script
         .axis_character()
-        .and_then(|ch| axis((ch, script.is_large()), size))
+        .and_then(|ch| axis(ch, size))
         .unwrap_or(Length::ZERO);
     rise += axis_shift;
     drawn_rise += axis_shift;

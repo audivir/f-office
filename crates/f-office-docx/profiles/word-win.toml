@@ -1364,11 +1364,6 @@ value = "Exact"
 [quirks.SingleBoxRoom]
 value = "RoomBelow"
 
-# A display draws an n-ary operator that does not grow with the middle of its variant's ink on
-# the math axis, and its limits keep their places against the moved variant.
-[quirks.DisplayNaryPlace]
-value = "Axis"
-
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]

@@ -454,11 +454,6 @@ value = "Text"
 [quirks.GrownLimitRest]
 value = "Kept"
 
-# A display draws an n-ary operator that does not grow with the larger variant of its glyph on
-# the baseline of the operator's run.
-[quirks.DisplayNaryPlace]
-value = "Baseline"
-
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

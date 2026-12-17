@@ -118,16 +118,10 @@ impl ControlStyle {
         run_with_props(self.props_at(script), Content::Text(text.to_owned()))
     }
 
-    /// Creates a display-size large operator run with this structure's control properties. An
-    /// operator that does not grow (`grows`) draws its first character's variant on the math
-    /// axis where the target puts it there.
-    pub(super) fn large_operator(&self, operator: &str, grows: bool) -> Run {
+    /// Creates a display-size large operator run with this structure's control properties.
+    pub(super) fn large_operator(&self, operator: &str) -> Run {
         let mut run = self.symbol(operator);
-        let script = self.script.without_outermost().large();
-        run.props.math_script = Some(match operator.chars().next() {
-            Some(ch) if !grows => script.on_axis(ch),
-            _ => script,
-        });
+        run.props.math_script = Some(self.script.without_outermost().large());
         run
     }
 }

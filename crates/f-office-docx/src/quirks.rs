@@ -3673,27 +3673,6 @@ pub enum GrownLimitRest {
 }
 quirk!(GrownLimitRest: Kept, Whole, Exact);
 
-/// Where a display draws an n-ary operator of an equation (`m:nary`) that does not grow, with
-/// the larger variant of its glyph, against its baseline, and so where its limits stand: the
-/// limits keep their places against the variant's ink wherever the variant stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DisplayNaryPlace {
-    /// The variant stands on the baseline of the operator's run. This is F-Office's own
-    /// layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Baseline,
-    /// The variant stands with the middle of its ink on the math axis, as an operator inside a
-    /// line of text does: an operator whose variant's ink stands higher than the axis's middle
-    /// moves down, and one whose ink stands lower moves up.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    Axis,
-}
-quirk!(DisplayNaryPlace: Baseline, Axis);
-
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10597,8 +10576,6 @@ pub struct Quirks {
     pub(crate) single_box_room: SingleBoxRoom,
     /// See [`GrownLimitRest`].
     pub(crate) grown_limit_rest: GrownLimitRest,
-    /// See [`DisplayNaryPlace`].
-    pub(crate) display_nary_place: DisplayNaryPlace,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11390,7 +11367,6 @@ pub const NAMES: &[&str] = &[
     MatrixRowInk::NAME,
     SingleBoxRoom::NAME,
     GrownLimitRest::NAME,
-    DisplayNaryPlace::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11872,7 +11848,6 @@ impl Quirks {
             matrix_row_ink: one(variant)?,
             single_box_room: one(variant)?,
             grown_limit_rest: one(variant)?,
-            display_nary_place: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12322,7 +12297,6 @@ impl Quirks {
             |quirks| chosen(quirks.matrix_row_ink),
             |quirks| chosen(quirks.single_box_room),
             |quirks| chosen(quirks.grown_limit_rest),
-            |quirks| chosen(quirks.display_nary_place),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),
