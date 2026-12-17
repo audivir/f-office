@@ -3579,23 +3579,30 @@ mod tests {
         assert!(
             Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).even_and_odd_headers
         );
-        assert_eq!(settings.outside_page_border, OutsidePageBorder::default());
-        let doc = parse(&format!(
-            r#"<w:settings xmlns:w="{W}"><w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter w:val="0"/></w:settings>"#
-        ));
-        assert_eq!(
-            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).outside_page_border,
-            OutsidePageBorder {
-                header: true,
-                footer: false
-            }
-        );
         assert_eq!(settings.notes.endnotes.format, Format::LowerRoman);
         let doc = parse(&format!(
             r#"<w:settings xmlns:w="{W}"><w:endnotePr><w:numFmt w:val="decimal"/></w:endnotePr></w:settings>"#
         ));
         let settings = Settings::read(&mut PartReader::new(&doc), doc.root().unwrap());
         assert_eq!(settings.notes.endnotes.format, Format::Decimal);
+    }
+
+    #[test]
+    fn reads_the_settings_that_put_the_header_or_the_footer_outside_the_page_border() {
+        let outside = |settings: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}">{settings}</w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).outside_page_border
+        };
+        assert_eq!(outside(""), OutsidePageBorder::default());
+        assert_eq!(
+            outside(r#"<w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter w:val="0"/>"#),
+            OutsidePageBorder {
+                header: true,
+                footer: false
+            }
+        );
     }
 
     #[test]
