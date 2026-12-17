@@ -2441,7 +2441,9 @@ pub enum FixedTableColumns {
     /// - class: undocumented
     /// - status: derived
     SavedGrid,
-    /// One set of column edges for every row: each column, from the first to the last, takes
+    /// One set of column edges for every row, in a table whose width is first rounded to the
+    /// nearest whole twip, a half up, when a percent of the text column makes it a fraction of
+    /// a twip: each column, from the first to the last, takes
     /// the largest width that a part of a row ending at it (a cell, or the grid columns that the
     /// row skips before or after its cells) asks for beyond the columns before it in the part,
     /// where a cell that continues a merged cell over rows asks for nothing, and a column that

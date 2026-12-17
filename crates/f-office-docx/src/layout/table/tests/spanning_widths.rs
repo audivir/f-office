@@ -513,3 +513,37 @@ fn cell_that_continues_a_merge_over_rows_asks_for_nothing() {
         &[0, 3000, 6000, 3000],
     );
 }
+
+#[test]
+fn table_of_a_percent_takes_its_width_in_whole_twips_before_its_parts() {
+    // A table of 2,019 fiftieths of a text column of 9,360 twips is 3,779.568 twips wide, and
+    // takes 3,780. Each of its 40 narrow parts of 84 fiftieths is then 63.504 twips and rounds
+    // to 64, and the 20 twips over come off the first 20 columns, so the 21st starts at 1,260.
+    // From the width in fractions of a twip, each would be 63.497 twips and round to 63, the
+    // first 20 would take the 20 twips left, and the 21st would start at 1,280.
+    let props = props(0, 0, 0).replace(
+        r#"<w:tblW w:w="0" w:type="dxa"/>"#,
+        r#"<w:tblW w:w="2019" w:type="pct"/>"#,
+    );
+    let parts: Vec<String> = (0..41)
+        .map(|column| {
+            let text = match column {
+                0 => "a",
+                20 => "b",
+                40 => "c",
+                _ => "",
+            };
+            percent_cell(1, if column == 40 { 1640 } else { 84 }, text)
+        })
+        .collect();
+    let row: Vec<&str> = parts.iter().map(String::as_str).collect();
+    let over = percent_cell(41, 5000, "");
+    let grid: Vec<i64> = std::iter::repeat_n(63, 40).chain([1259]).collect();
+    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    let body = table(
+        &props,
+        &grid,
+        &[("", &row), ("", &[over.as_str()]), ("", &row)],
+    ) + page;
+    assert_near(&starts(&body, &['a', 'b', 'c']), &[0, 1260, 2540]);
+}

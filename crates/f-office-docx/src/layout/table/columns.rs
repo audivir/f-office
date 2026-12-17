@@ -2135,8 +2135,11 @@ impl TableGrid<'_> {
     /// says. Else the grid stays when they are the grid and it is as wide as the table, and the
     /// columns scale to the table's width otherwise, narrowing down to their column floors
     /// (`fixed_column_floors`), with the twips that the rounding leaves given one to each column
-    /// from the first on (`FixedRounding::Spread`).
+    /// from the first on (`FixedRounding::Spread`). A width that a percent of the text column
+    /// makes a fraction of a twip is first rounded to the nearest whole twip, a half up, and the
+    /// parts in percents resolve against that whole width.
     fn fixed_columns_of_rows(&self, table: Length) -> Vec<Length> {
+        let table = Length::from_twips(round_twip(table)).unwrap_or(table);
         let floors = self.fixed_column_floors();
         if self.rows_ask_percents() {
             return self.percent_columns_of_rows(table, &floors);
