@@ -12284,3 +12284,80 @@ fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
     let cat_minor = v_ticks.iter().filter(|r| r.height == min_h).count();
     assert_eq!((cat_major, cat_minor), (5, 5));
 }
+
+#[test]
+fn strokes_doughnut_slices_and_pie_legend_swatches_from_style_outlines() {
+    use f_office_drawingml::color::DrawColor;
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+
+    let mut chart = three_reds(ChartGroup::Doughnut {
+        first_angle: 0,
+        hole_size: 50,
+    });
+    chart.categories = 3;
+    chart.series.truncate(1);
+    chart.series[0].fill = SeriesFill::Points(vec![
+        DrawColor::rgb(Rgb {
+            r: 91,
+            g: 155,
+            b: 213,
+        }),
+        DrawColor::rgb(Rgb {
+            r: 237,
+            g: 125,
+            b: 49,
+        }),
+        DrawColor::rgb(Rgb {
+            r: 165,
+            g: 165,
+            b: 165,
+        }),
+    ]);
+    chart.series[0].values = vec![
+        Some(decimal("10")),
+        Some(decimal("20")),
+        Some(decimal("30")),
+    ];
+    chart.legend = Some(LegendPlace::Bottom);
+    chart.category_names = Some(vec!["A".into(), "B".into(), "C".into()]);
+    chart.series_outlines = vec![
+        Some(ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((Rgb::WHITE, Length::from_emus(6_350).unwrap())),
+        ));
+        3
+    ];
+    let mut items = Vec::new();
+    with_layout_on(
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartPies::Inscribed)
+        },
+        |layout| {
+            let frame = Edges {
+                left: Length::ZERO,
+                top: Length::ZERO,
+                right: points(300),
+                bottom: points(200),
+            };
+            items = layout.doughnut(&chart, (0, 50), frame).unwrap().0;
+        },
+    );
+    let white_paths = items
+        .iter()
+        .filter(|it| matches!(it, Item::Path(p) if p.color == Rgb::WHITE))
+        .count();
+    let white_swatch_rects = items
+        .iter()
+        .filter(|it| matches!(it, Item::Rect(r) if r.color == Rgb::WHITE))
+        .count();
+    assert_eq!(
+        white_paths, 3,
+        "each doughnut slice gets a white outline path"
+    );
+    assert_eq!(
+        white_swatch_rects, 12,
+        "each of the 3 legend swatches gets 4 white border edge rects"
+    );
+}

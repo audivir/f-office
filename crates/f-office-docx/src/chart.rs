@@ -23,8 +23,9 @@ use crate::params::{
     CHART_DATA_LABEL_INSETS, CHART_EXPONENT_LIMIT, CHART_GAP_WIDTH, CHART_OVERLAP,
     CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS,
     CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
-    CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE, CHART_TITLE_KERN,
-    CHART_TITLE_TEXT_SCALE, MAX_CHART_POINTS,
+    CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS,
+    CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE,
+    CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, MAX_CHART_POINTS,
 };
 use crate::props::{FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
@@ -3955,8 +3956,8 @@ struct ChartModel {
     blanks: BlankPoints,
     /// The chart area's fill and line (`c:spPr` of `c:chartSpace`).
     area: ElementLook,
-    /// Optional plot area fill and border (`c:spPr` of `c:plotArea`).
-    plot_area_look: Option<ShapeLook>,
+    /// Optional `<c:spPr>` node of `<c:plotArea>` for resolving explicit or style plot fill/border.
+    plot_area_props: Option<NodeId>,
     /// Normalized Office chart style (`1..=48`, with omitted style defaulting to `2` and
     /// Office 2010 `c14:style` `101..=148` mapped by subtracting 100) plus whether the part
     /// writes only a non-2 Office 2007 `c:style` without `c14:style` (`legacy_lines`), in which
@@ -4968,6 +4969,8 @@ struct ChartSeries {
     no_fill: bool,
     /// Per-point `<c:dPt>` fills read from bar/column series.
     point_fills: Vec<pie::PointFill>,
+    /// Optional `<c:spPr>` node on `<c:ser>` for inheriting style bar/area outlines.
+    sppr: Option<NodeId>,
     /// Optional explicit `<c:spPr><a:ln>` outline for bar/column series.
     outline: Option<ShapeLook>,
     /// The outer shadow of its properties (`a:outerShdw` of the effect list of its `c:spPr`),
@@ -5344,19 +5347,82 @@ pub(super) struct ChartStyleInfo {
     pub(super) legacy_lines: bool,
 }
 
-/// How bare chart lines (axes and gridlines) are colored under the chart style look.
+/// How bare chart lines (axes and gridlines) and chart area / data table defaults behave under
+/// the chart style look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StyleLineMode {
     /// No style look applied to bare elements.
     None,
-    /// Office 2010+ / default style look: `Dark1` tinted to `CHART_STYLE_LINE_TINT` (`#868686`).
+    /// Office 2010+ / default light-background style look (rows 0–4): `Dark1` tinted to
+    /// `CHART_STYLE_LINE_TINT` (`#868686`).
     Tinted,
-    /// Office 2007 non-2 `<c:style>` without `<c14:style>`: bare axes and gridlines use untinted
-    /// `Dark1` (`#000000`), while the chart area border stays tinted.
+    /// Office 2007 non-2 `<c:style>` without `<c14:style>` (rows 0–4): bare axes and gridlines
+    /// use untinted `Dark1` (`#000000`), while the chart area border stays tinted.
     LegacyDarkAxes,
-    /// Row 5 dark-background styles (`41..=48` / `141..=148`): bare chart area fills in `Dark1`
-    /// with white default text, while bare axes and gridlines stay tinted (`#898989`).
+    /// Row 5 dark-background `<c14:style>` (`141..=148`): bare chart area fills in `Dark1` with
+    /// no border, default text and data-table borders use `Light1`, and bare axes/gridlines use
+    /// `Dark1` tinted to `CHART_STYLE_LINE_TINT`.
     DarkTinted,
+    /// Row 5 dark-background plain Office 2007 `<c:style>` (`41..=48` without `<c14:style>`):
+    /// bare chart area fills in `Dark1` with no border, default text and data-table borders use
+    /// `Light1`, and bare axes/gridlines use untinted `Dark1`.
+    DarkLegacyAxes,
+}
+
+impl StyleLineMode {
+    /// Whether this mode is a row-5 dark-background style (`41..=48` / `141..=148`).
+    pub(super) const fn is_dark(self) -> bool {
+        matches!(self, Self::DarkTinted | Self::DarkLegacyAxes)
+    }
+
+    /// Whether bare axes and major gridlines draw in untinted `Dark1` (Office 2007 plain style).
+    const fn uses_legacy_dark_axes(self) -> bool {
+        matches!(self, Self::LegacyDarkAxes | Self::DarkLegacyAxes)
+    }
+}
+
+/// Visual row of an Office chart style (`1..=48`) in the 6×8 gallery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum StyleRow {
+    /// Rows 0, 2, and 3 (`1..=8`, `17..=24`, `25..=32`): flat solid fills on a light background.
+    Flat,
+    /// Row 1 (`9..=16`): flat fills with `Light1` (`lnStyleLst[0]`) outlines on bars, areas,
+    /// pies, doughnuts, and their legend swatches.
+    LightOutline,
+    /// Row 4 (`33..=40`): flat fills with darkened (`lnStyleLst[0]`) outlines and a 20%-tinted
+    /// Cartesian plot-area fill.
+    DarkOutline,
+    /// Row 5 (`41..=48`): `Dark1` chart area (no border), 95%-tinted `Dark1` Cartesian plot area,
+    /// `Light1` default text and data-table borders, and flat fills with no series outlines.
+    DarkBackground,
+}
+
+impl StyleRow {
+    /// Resolves the gallery row of `style` when `draws_style_look` is active, else [`Self::Flat`].
+    pub(super) fn of(style: Option<ChartStyleInfo>, draws_style_look: bool) -> Self {
+        if !draws_style_look {
+            return Self::Flat;
+        }
+        let Some(number) = style.map(|s| s.number) else {
+            return Self::Flat;
+        };
+        let Some(zero_based) = number.checked_sub(1) else {
+            return Self::Flat;
+        };
+        let rows = CHART_STYLE_MAX / CHART_STYLE_COLUMNS;
+        let row = zero_based / CHART_STYLE_COLUMNS;
+        if CHART_STYLE_FLAT_ROWS.contains(&row) {
+            Self::Flat
+        } else if row == 1 {
+            Self::LightOutline
+        } else if row + 2 == rows {
+            Self::DarkOutline
+        } else if row + 1 == rows {
+            Self::DarkBackground
+        } else {
+            Self::Flat
+        }
+    }
 }
 
 impl DrawnLines {
@@ -5383,6 +5449,20 @@ impl DrawnLines {
         (axis_lines, style): (bool, StyleLineMode),
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Self {
+        let area = if style.is_dark() {
+            let look = area.drawn_dark_area(doc);
+            warnings.extend(look.warnings, std::convert::identity);
+            look.value
+        } else {
+            let look = area.drawn_tinted(
+                doc,
+                style,
+                (Geometry::Rect, Some(DrawColor::scheme(SchemeSlot::Light1))),
+                CHART_STYLE_LINE_TINT,
+            );
+            warnings.extend(look.warnings, std::convert::identity);
+            look.value
+        };
         let mut drawn_with = |look: ElementLook, fill: Option<DrawColor>, tint: i64| {
             let geometry = if fill.is_some() {
                 Geometry::Rect
@@ -5392,15 +5472,6 @@ impl DrawnLines {
             let look = look.drawn_tinted(doc, style, (geometry, fill), tint);
             warnings.extend(look.warnings, std::convert::identity);
             look.value
-        };
-        let area = if !area.is_written() && style == StyleLineMode::DarkTinted {
-            ShapeLook::plain(Geometry::Rect, Some(f_office_paint::Rgb::BLACK), None)
-        } else {
-            drawn_with(
-                area,
-                Some(DrawColor::scheme(SchemeSlot::Light1)),
-                CHART_STYLE_LINE_TINT,
-            )
         };
         let gridlines = value
             .0
@@ -5499,6 +5570,48 @@ impl ElementLook {
         self.drawn_tinted(doc, style, (geometry, fill), CHART_STYLE_LINE_TINT)
     }
 
+    /// Resolves a row-5 dark-background chart area: `Dark1` fill with no border when bare, while
+    /// preserving explicit `<c:spPr>` fill/noFill and `<a:ln>` overrides.
+    fn drawn_dark_area(mut self, doc: &Document) -> Look<ShapeLook> {
+        let ElementSource::Props(props) = self.source else {
+            self.look
+                .warnings
+                .extend(self.extra_warnings, std::convert::identity);
+            return self.look;
+        };
+        let mut warnings = Warnings::new();
+        let look = ShapeLook::read_over_line_style(
+            doc,
+            props,
+            (Geometry::Rect, Some(DrawColor::scheme(SchemeSlot::Dark1))),
+            (DrawColor::scheme(SchemeSlot::Dark1), 0),
+            &mut warnings,
+        );
+        warnings.extend(self.extra_warnings, std::convert::identity);
+        Warned::new(look, warnings)
+    }
+
+    /// Resolves `self` over the theme's first line style in `color` (used for row-5 data-table
+    /// borders in `Light1` and row-1/row-4 series outlines).
+    fn drawn_in_color(mut self, doc: &Document, color: DrawColor) -> Look<ShapeLook> {
+        let ElementSource::Props(props) = self.source else {
+            self.look
+                .warnings
+                .extend(self.extra_warnings, std::convert::identity);
+            return self.look;
+        };
+        let mut warnings = Warnings::new();
+        let look = ShapeLook::read_over_line_style(
+            doc,
+            props,
+            (Geometry::Line, None),
+            (color, 1),
+            &mut warnings,
+        );
+        warnings.extend(self.extra_warnings, std::convert::identity);
+        Warned::new(look, warnings)
+    }
+
     /// Like [`Self::drawn`], using linear-light tint `tint` for bare tinted lines (e.g.
     /// [`CHART_STYLE_LINE_TINT`] for axes/major gridlines, [`CHART_STYLE_MINOR_GRID_TINT`] for
     /// minor gridlines).
@@ -5521,14 +5634,12 @@ impl ElementLook {
                 .extend(self.extra_warnings, std::convert::identity);
             return self.look;
         }
-        let color = if fill.is_none()
-            && tint == CHART_STYLE_LINE_TINT
-            && style == StyleLineMode::LegacyDarkAxes
-        {
-            DrawColor::scheme(SchemeSlot::Dark1)
-        } else {
-            DrawColor::scheme(SchemeSlot::Dark1).tinted(tint)
-        };
+        let color =
+            if fill.is_none() && tint == CHART_STYLE_LINE_TINT && style.uses_legacy_dark_axes() {
+                DrawColor::scheme(SchemeSlot::Dark1)
+            } else {
+                DrawColor::scheme(SchemeSlot::Dark1).tinted(tint)
+            };
         let mut warnings = Warnings::new();
         // The first line style of the theme's format scheme.
         let look = ShapeLook::read_over_line_style(
@@ -5589,21 +5700,30 @@ impl DataTableMarkup {
         style: StyleLineMode,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> DataTable {
-        let border_style = match style {
-            StyleLineMode::None => StyleLineMode::None,
-            StyleLineMode::Tinted | StyleLineMode::LegacyDarkAxes | StyleLineMode::DarkTinted => {
+        let border = if style.is_dark() {
+            self.border
+                .drawn_in_color(doc, DrawColor::scheme(SchemeSlot::Light1))
+        } else {
+            let border_style = match style {
+                StyleLineMode::None => StyleLineMode::None,
                 StyleLineMode::Tinted
-            }
+                | StyleLineMode::LegacyDarkAxes
+                | StyleLineMode::DarkTinted
+                | StyleLineMode::DarkLegacyAxes => StyleLineMode::Tinted,
+            };
+            self.border.drawn(doc, border_style, (Geometry::Line, None))
         };
-        let border = self.border.drawn(doc, border_style, (Geometry::Line, None));
         extend_warnings(warnings, [border.warnings, self.fill.warnings]);
+        let dark_text = style
+            .is_dark()
+            .then_some(DrawColor::scheme(SchemeSlot::Light1));
         DataTable {
             borders: self.borders,
             keys: self.keys,
             border: border.value,
             text_size: text.size(self.size),
             text_font: text.font(self.font),
-            text_fill: self.fill.value,
+            text_fill: self.fill.value.or(dark_text),
             bold: self.bold.unwrap_or_else(|| text.bold.unwrap_or(false)),
             italic: self.italic.unwrap_or(false),
             caps: TextCaps::drawn(self.caps, text.caps),
@@ -5724,7 +5844,7 @@ impl ChartModel {
         let legend = doc
             .child(chart, C, "legend")
             .map(|node| read_legend_markup(reader, node));
-        let plot_area_look = read_box_sppr(doc, plot);
+        let plot_area_props = doc.child(plot, C, "spPr");
         let area_props = doc.child(space, C, "spPr");
         let mut warnings = Warnings::new();
         let area = ShapeLook::read(doc, (area_props, None), &mut warnings);
@@ -5772,7 +5892,7 @@ impl ChartModel {
                 .map(|table| DataTableMarkup::read(reader, table)),
             blanks: BlankPoints::read(doc, chart),
             area,
-            plot_area_look,
+            plot_area_props,
             date_1904: Flag::of(doc, space, "date1904").is_on(),
         })
     }
@@ -6074,14 +6194,14 @@ impl ChartSeries {
             &format,
             &point_formats,
         );
-        let outline = doc
-            .child(ser, C, "spPr")
+        let sppr = doc.child(ser, C, "spPr");
+        let outline = sppr
             .filter(|&props| {
                 doc.child(props, A, "ln")
                     .is_some_and(|ln| doc.child(ln, A, "noFill").is_none())
             })
             .map(|props| ShapeLook::read_line(doc, Some(props), &mut Warnings::new()));
-        let shadow = doc.child(ser, C, "spPr").and_then(|props| {
+        let shadow = sppr.and_then(|props| {
             f_office_drawingml::effect::effects(doc, props, &mut Warnings::new())
         });
         Self {
@@ -6092,6 +6212,7 @@ impl ChartSeries {
             fill_written,
             no_fill,
             point_fills: Vec::new(),
+            sppr,
             outline,
             shadow,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
@@ -6496,37 +6617,42 @@ fn assign_marker_style_color(
     }
 }
 
-/// The series/slice color palette of a supported Office chart style (`1..=8`, `17..=24`,
-/// `25..=32` and their Office 2010 `c14:style` counterparts `101..=108`, `117..=124`, `125..=132`,
-/// plus omitted style = style 2).
+/// The series/slice color palette of a supported Office chart style (`1..=48` and their Office
+/// 2010 `c14:style` counterparts `101..=148`, plus omitted style = style 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StylePalette {
-    /// Column 0 (`1, 17, 25`): monochrome `dk1` cycling [`CHART_STYLE_DARK_TINTS`] across cycles
-    /// of six with the lightness ramp.
+    /// Column 0 of light-background rows (`1, 9, 17, 25, 33`): monochrome `dk1` cycling
+    /// [`CHART_STYLE_DARK_TINTS`] across cycles of six with the lightness ramp.
     DarkMono,
-    /// Column 1 (`2, 18, 26`, or omitted): colorful six-accent cycle (`ACCENTS`) across cycles of
-    /// six with the lightness ramp.
+    /// Column 0 of dark-background row 5 (`41`): monochrome `dk1` cycling
+    /// [`CHART_STYLE_ROW5_DARK_TINTS`] across cycles of six with the lightness ramp.
+    DarkMonoLight,
+    /// Column 1 (`2, 10, 18, 26, 34, 42`, or omitted): colorful six-accent cycle (`ACCENTS`)
+    /// across cycles of six with the lightness ramp.
     Colorful,
-    /// Columns 2–7 (`3..=8, 19..=24, 27..=32`): single theme accent stepped linearly across all
-    /// items with the lightness ramp.
+    /// Columns 2–7 (`3..=8, 11..=16, 19..=24, 27..=32, 35..=40, 43..=48`): single theme accent
+    /// stepped linearly across all items with the lightness ramp.
     AccentMono(SchemeSlot),
 }
 
 impl StylePalette {
     /// Resolves a normalized Office chart style number (`1..=48`) into its color palette when the
     /// target supports that style. Without `draws_style_look`, only style 2 resolves (`Colorful`).
-    /// Under `draws_style_look`, flat white-background rows 0, 2, and 3 (`1..=8`, `17..=24`,
-    /// `25..=32`) resolve by column `(n - 1) % 8`.
+    /// Under `draws_style_look`, all six style rows (`1..=48`) resolve by column `(n - 1) % 8`,
+    /// with dark-background row 5 column 0 (`41`) taking [`Self::DarkMonoLight`].
     pub(super) fn of(style_number: Option<u32>, draws_style_look: bool) -> Option<Self> {
         let number = style_number?;
         if !draws_style_look {
             return (number == 2).then_some(Self::Colorful);
         }
         let zero_based = number.checked_sub(1)?;
-        if !CHART_STYLE_FLAT_ROWS.contains(&(zero_based / CHART_STYLE_COLUMNS)) {
+        if number > CHART_STYLE_MAX {
             return None;
         }
+        let rows = CHART_STYLE_MAX / CHART_STYLE_COLUMNS;
+        let row = zero_based / CHART_STYLE_COLUMNS;
         match zero_based % CHART_STYLE_COLUMNS {
+            0 if row + 1 == rows => Some(Self::DarkMonoLight),
             0 => Some(Self::DarkMono),
             1 => Some(Self::Colorful),
             col => ACCENTS
@@ -6589,10 +6715,61 @@ pub(super) fn style_color_for(
             let step = style_ramp_step(index / accents, count / accents + 1)?;
             Some(apply_style_step(base, step))
         }
+        StylePalette::DarkMonoLight => {
+            let tint = *CHART_STYLE_ROW5_DARK_TINTS.get(index % accents)?;
+            let base = DrawColor::scheme(SchemeSlot::Dark1).tinted(tint * THOUSANDTHS);
+            let step = style_ramp_step(index / accents, count / accents + 1)?;
+            Some(apply_style_step(base, step))
+        }
         StylePalette::AccentMono(slot) => {
             let step = style_ramp_step(index, count)?;
             Some(apply_style_step(DrawColor::scheme(slot), step))
         }
+    }
+}
+
+/// The chart style's automatic outline color (drawn via theme `lnStyleLst[0]`) for filled chart
+/// geometry (bars, areas, pie/doughnut slices, and their legend swatches) at item `index` of
+/// `count` under `row` and `palette`, or `None` for flat rows without series outlines.
+pub(super) fn style_outline_color(
+    row: StyleRow,
+    palette: StylePalette,
+    index: usize,
+    count: usize,
+) -> Option<DrawColor> {
+    match row {
+        StyleRow::LightOutline => Some(DrawColor::scheme(SchemeSlot::Light1)),
+        StyleRow::DarkOutline => match palette {
+            StylePalette::DarkMono | StylePalette::DarkMonoLight => Some(
+                DrawColor::scheme(SchemeSlot::Dark1)
+                    .tinted(CHART_STYLE_DARK_TINTS[3] * THOUSANDTHS),
+            ),
+            StylePalette::Colorful => style_color_for(palette, index, count)
+                .map(|color| color.shaded(CHART_STYLE_ROW4_OUTLINE_SHADE)),
+            StylePalette::AccentMono(slot) => {
+                Some(DrawColor::scheme(slot).shaded(CHART_STYLE_ROW4_OUTLINE_SHADE))
+            }
+        },
+        StyleRow::Flat | StyleRow::DarkBackground => None,
+    }
+}
+
+/// The chart style's automatic Cartesian plot-area fill color under `row` and `palette`, or `None`
+/// for rows whose bare plot area is transparent.
+fn style_plot_fill(row: StyleRow, palette: Option<StylePalette>) -> Option<DrawColor> {
+    match row {
+        StyleRow::DarkOutline => match palette? {
+            StylePalette::DarkMono | StylePalette::DarkMonoLight | StylePalette::Colorful => {
+                Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(CHART_STYLE_ROW4_PLOT_TINT))
+            }
+            StylePalette::AccentMono(slot) => {
+                Some(DrawColor::scheme(slot).tinted(CHART_STYLE_ROW4_PLOT_TINT))
+            }
+        },
+        StyleRow::DarkBackground => {
+            Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(CHART_STYLE_ROW5_PLOT_TINT))
+        }
+        StyleRow::Flat | StyleRow::LightOutline => None,
     }
 }
 
@@ -6829,14 +7006,14 @@ impl Part {
     /// shows a data table, which F-Office does not draw, gives [`ChartReason::DataTable`] when
     /// it meets every other condition.
     fn of(doc: &Document, chart: ChartModel, rules: PlotRules) -> Result<Look<Self>, ChartReason> {
-        let (axis_lines, line_palette, style_palette, style) =
+        let (axis_lines, line_palette, style_palette, style_row, style) =
             chart_style_modes(chart.style, rules);
         let mut warnings = Warnings::new();
         let mut resolved = drawn_group(
             doc,
             chart.groups,
             &chart.axes,
-            (line_palette, style_palette),
+            (line_palette, style_palette, style_row),
             rules,
             &mut warnings,
         )?;
@@ -6875,7 +7052,14 @@ impl Part {
             doc,
             (resolved.series, resolved.vary_by_category),
             date_ctx,
-            (rules, plot_place, &chart.text, style_palette, style),
+            (
+                rules,
+                plot_place,
+                &chart.text,
+                style_palette,
+                style_row,
+                style,
+            ),
             &mut warnings,
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
@@ -6886,6 +7070,11 @@ impl Part {
             (axis_lines, style, &group),
             &mut warnings,
         );
+        let plot_area_look = resolve_plot_area_look(
+            doc,
+            chart.plot_area_props,
+            (axis_lines, style_row, style_palette),
+        );
         Ok(Self::assemble(
             (lines, category_label_fill, value_label_fill),
             (group, resolved, legend, axis_text),
@@ -6893,9 +7082,9 @@ impl Part {
             (
                 secondary_axis,
                 display_units,
-                chart.plot_area_look,
+                plot_area_look,
                 axis_lines,
-                style == StyleLineMode::DarkTinted,
+                style.is_dark(),
             ),
             warnings,
         ))
@@ -6932,8 +7121,7 @@ impl Part {
             &mut warnings,
             [legend.fill.warnings, axis_text.titles.warnings],
         );
-        let dark_text = dark_style.then_some(DrawColor::scheme(SchemeSlot::Light1));
-        let part = Self {
+        let mut part = Self {
             area: lines.area,
             columns: Columns {
                 other_labels: resolved.other_labels,
@@ -6971,7 +7159,7 @@ impl Part {
                 category_label_fill,
                 legend_font: legend.font,
                 legend_complex_font: legend.complex_font,
-                legend_fill: legend.fill.value.or(dark_text),
+                legend_fill: legend.fill.value,
                 legend_text: legend.text,
                 axis_forms,
                 secondary_axis,
@@ -6988,6 +7176,9 @@ impl Part {
                 empty_date_slots: resolved.empty_date_slots,
             },
         };
+        if dark_style {
+            apply_dark_text_defaults(&mut part.columns);
+        }
         Warned::new(part, warnings)
     }
 }
@@ -7019,11 +7210,12 @@ fn resolve_series_table(
         Option<DataTableMarkup>,
         bool,
     ),
-    (rules, plot_place, text, style_palette, style): (
+    (rules, plot_place, text, style_palette, style_row, style): (
         PlotRules,
         PlotPlace,
         &ChartText,
         Option<StylePalette>,
+        StyleRow,
         StyleLineMode,
     ),
     warnings: &mut Warnings<DrawingMlWarning>,
@@ -7039,7 +7231,12 @@ fn resolve_series_table(
         Vec::new()
     };
     let first_categories = first_categories(group, &drawn_series);
-    let series_outlines = bar_series_outlines(group, &mut drawn_series, rules);
+    let series_outlines = bar_series_outlines(
+        doc,
+        group,
+        &mut drawn_series,
+        (style_row, style_palette, rules),
+    );
     let series_shadows = series_shadows(
         drawn_series
             .iter()
@@ -7048,8 +7245,9 @@ fn resolve_series_table(
     );
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
-    let dark_text =
-        (style == StyleLineMode::DarkTinted).then_some(DrawColor::scheme(SchemeSlot::Light1));
+    let dark_text = style
+        .is_dark()
+        .then_some(DrawColor::scheme(SchemeSlot::Light1));
     let series_trendlines = trendlines::resolve_series_trendlines(
         doc,
         group,
@@ -7123,11 +7321,110 @@ fn box_look_when(enabled: bool, look: Option<ShapeLook>) -> Option<Box<ShapeLook
     enabled.then_some(look).flatten().map(Box::new)
 }
 
-/// Extracts per-series bar/column `<c:ser><c:spPr><a:ln>` outlines under `ChartStyleLook::StyleTwo`.
+/// Resolves the Cartesian plot-area `<c:spPr>` look, merging style rows 4 and 5's automatic plot
+/// fill underneath explicit plot-area properties (so explicit fills or `<a:noFill/>` win).
+fn resolve_plot_area_look(
+    doc: &Document,
+    props: Option<NodeId>,
+    (axis_lines, style_row, style_palette): (bool, StyleRow, Option<StylePalette>),
+) -> Option<ShapeLook> {
+    if !axis_lines {
+        return None;
+    }
+    if let Some(fill) = style_plot_fill(style_row, style_palette) {
+        let look = ShapeLook::read_over_line_style(
+            doc,
+            props,
+            (Geometry::Rect, Some(fill)),
+            (DrawColor::scheme(SchemeSlot::Dark1), 0),
+            &mut Warnings::new(),
+        );
+        return Some(columns_area(look));
+    }
+    props.map(|p| columns_area(ShapeLook::read(doc, (Some(p), None), &mut Warnings::new())))
+}
+
+/// Applies `fallback` to `text` and any styled run inside it whose own fill was omitted.
+fn fill_title_text_default(text: &mut TitleText, fallback: &DrawColor) {
+    if text.fill.is_none() {
+        text.fill = Some(fallback.clone());
+    }
+    if let Some(lines) = &mut text.styled_lines {
+        for para in lines {
+            for run in &mut para.runs {
+                if run.fill.is_none() {
+                    run.fill = Some(fallback.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Applies `fallback` to `label` and any custom point override whose own fill was omitted.
+fn fill_data_label_default(label: &mut DataLabelText, fallback: &DrawColor) {
+    if label.fill.is_none() {
+        label.fill = Some(fallback.clone());
+    }
+    for (_, item) in &mut label.point_overrides {
+        if let PointLabelOverride::Custom(spec) = item {
+            fill_data_label_default(&mut spec.label, fallback);
+        }
+    }
+}
+
+/// Fills `slot` with `fallback` when it is `None`.
+fn fill_default_color(slot: &mut Option<DrawColor>, fallback: &DrawColor) {
+    if slot.is_none() {
+        *slot = Some(fallback.clone());
+    }
+}
+
+/// Applies `fallback` to omitted text colors on a secondary right value axis.
+fn apply_dark_secondary_defaults(secondary: &mut SecondaryValueAxis, fallback: &DrawColor) {
+    fill_default_color(&mut secondary.label_fill, fallback);
+    if let Some(title) = &mut secondary.title {
+        fill_title_text_default(&mut title.title.text, fallback);
+    }
+    if let Some(label) = &mut secondary.unit_label {
+        fill_title_text_default(&mut label.text, fallback);
+    }
+}
+
+/// Applies dark-background row 5's automatic `lt1` text fill to every chart text element in
+/// `columns` whose own fill was omitted.
+pub(super) fn apply_dark_text_defaults(columns: &mut Columns) {
+    let fallback = DrawColor::scheme(SchemeSlot::Light1);
+    if let Some(text) = columns.title.as_mut().and_then(|t| t.text.as_mut()) {
+        fill_title_text_default(text, &fallback);
+    }
+    if let AxisTitles::Drawn { value, category } = &mut columns.axis_titles {
+        for title in [value, category].into_iter().flatten() {
+            fill_title_text_default(&mut title.text, &fallback);
+        }
+    }
+    if let Some(label) = &mut columns.unit_label {
+        fill_title_text_default(&mut label.text, &fallback);
+    }
+    fill_default_color(&mut columns.value_label_fill, &fallback);
+    fill_default_color(&mut columns.category_label_fill, &fallback);
+    fill_default_color(&mut columns.legend_fill, &fallback);
+    if let Some(secondary) = &mut columns.secondary_axis {
+        apply_dark_secondary_defaults(secondary, &fallback);
+    }
+    for ser in &mut columns.series {
+        if let SeriesLabels::Values(label) = &mut ser.labels {
+            fill_data_label_default(label, &fallback);
+        }
+    }
+}
+
+/// Extracts per-series bar/column `<c:ser><c:spPr><a:ln>` outlines under `ChartStyleLook::StyleTwo`,
+/// merging style rows 1 and 4's automatic outlines underneath omitted `<a:ln>` elements.
 fn bar_series_outlines(
+    doc: &Document,
     group: &ChartGroup,
     series: &mut [ChartSeries],
-    rules: PlotRules,
+    (style_row, style_palette, rules): (StyleRow, Option<StylePalette>, PlotRules),
 ) -> Vec<Option<ShapeLook>> {
     if !rules.draws_style_look() {
         return Vec::new();
@@ -7137,35 +7434,63 @@ fn bar_series_outlines(
         ChartGroup::Combo { bar_count, .. } => (*bar_count).min(series.len()),
         _ => return Vec::new(),
     };
+    let total = style_slot_count(series, 0);
     series
         .iter_mut()
         .take(count)
-        .map(|one| one.outline.take())
+        .enumerate()
+        .map(|(index, one)| {
+            let explicit = one.outline.take();
+            let style_color = style_palette.and_then(|palette| {
+                let slot = one.index.unwrap_or(index);
+                style_outline_color(style_row, palette, slot, total)
+            });
+            if let Some(color) = style_color {
+                let hidden = one
+                    .sppr
+                    .and_then(|props| doc.child(props, A, "ln"))
+                    .is_some_and(|ln| doc.child(ln, A, "noFill").is_some());
+                (!hidden).then(|| {
+                    ShapeLook::read_over_line_style(
+                        doc,
+                        one.sppr,
+                        (Geometry::Line, None),
+                        (color, 1),
+                        &mut Warnings::new(),
+                    )
+                })
+            } else {
+                explicit
+            }
+        })
         .collect()
 }
 
-/// Resolves style-look flags, palettes, and line mode for `style` under `rules`.
-fn chart_style_modes(
+/// Resolves style-look flags, palettes, style row, and line mode for `style` under `rules`.
+pub(super) fn chart_style_modes(
     style: Option<ChartStyleInfo>,
     rules: PlotRules,
 ) -> (
     bool,
     Option<StylePalette>,
     Option<StylePalette>,
+    StyleRow,
     StyleLineMode,
 ) {
     let axis_lines = rules.draws_style_look();
     let line_palette = StylePalette::of(style.map(|s| s.number), axis_lines);
     let style_palette = axis_lines.then_some(line_palette).flatten();
-    let mode = match (style_palette, style) {
-        (Some(_), Some(info)) if info.legacy_lines => StyleLineMode::LegacyDarkAxes,
-        (Some(_), _) => StyleLineMode::Tinted,
-        (None, Some(info)) if axis_lines && info.number > CHART_STYLE_MAX - CHART_STYLE_COLUMNS => {
-            StyleLineMode::DarkTinted
+    let row = StyleRow::of(style, axis_lines && style_palette.is_some());
+    let mode = match (style_palette, style, row) {
+        (Some(_), Some(info), StyleRow::DarkBackground) if info.legacy_lines => {
+            StyleLineMode::DarkLegacyAxes
         }
-        (None, _) => StyleLineMode::None,
+        (Some(_), _, StyleRow::DarkBackground) => StyleLineMode::DarkTinted,
+        (Some(_), Some(info), _) if info.legacy_lines => StyleLineMode::LegacyDarkAxes,
+        (Some(_), _, _) => StyleLineMode::Tinted,
+        (None, _, _) => StyleLineMode::None,
     };
-    (axis_lines, line_palette, style_palette, mode)
+    (axis_lines, line_palette, style_palette, row, mode)
 }
 
 /// Validates category count and resolves `data_table` when supported on the target and chart group.
@@ -7263,8 +7588,9 @@ fn drawn_lines(
         (axis_lines, style),
         warnings,
     );
-    let dark_text =
-        (style == StyleLineMode::DarkTinted).then_some(DrawColor::scheme(SchemeSlot::Light1));
+    let dark_text = style
+        .is_dark()
+        .then_some(DrawColor::scheme(SchemeSlot::Light1));
     (
         lines,
         category_axis.label_fill.value.or(dark_text.clone()),
@@ -7475,7 +7801,11 @@ fn drawn_group(
     doc: &Document,
     groups: Vec<Group>,
     axes: &[Axis],
-    (line_palette, style_palette): (Option<StylePalette>, Option<StylePalette>),
+    (line_palette, style_palette, style_row): (
+        Option<StylePalette>,
+        Option<StylePalette>,
+        StyleRow,
+    ),
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<DrawnGroup, ChartReason> {
@@ -7490,7 +7820,7 @@ fn drawn_group(
             return drawn_single_lines(doc, lines, line_palette, hidden_line, rules, warnings);
         }
         Ok([Group::Areas(areas)]) => {
-            return drawn_areas(doc, areas, style_palette, rules, warnings);
+            return drawn_areas(doc, areas, (style_palette, style_row), rules, warnings);
         }
         Ok([Group::Scatter(scatter)]) => {
             if !rules.draws_scatter() {
@@ -7627,12 +7957,12 @@ fn apply_group_axis_settings(group: &mut ChartGroup, category_axis: &Axis, value
     }
 }
 
-/// Resolves a 2-D `<c:areaChart>` group under `rules` and `style_palette`, failing closed on
-/// targets without the style look or with unknown grouping.
+/// Resolves a 2-D `<c:areaChart>` group under `rules`, `style_palette`, and `style_row`, failing
+/// closed on targets without the style look or with unknown grouping.
 fn drawn_areas(
     doc: &Document,
     areas: Areas,
-    style_palette: Option<StylePalette>,
+    (style_palette, style_row): (Option<StylePalette>, StyleRow),
     rules: PlotRules,
     warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<DrawnGroup, ChartReason> {
@@ -7641,8 +7971,8 @@ fn drawn_areas(
     }
     let stacking = rules.bar_stacking(areas.grouping)?;
     let mut series = areas.series;
+    let total = style_slot_count(&series, 0);
     if let Some(palette) = style_palette {
-        let total = style_slot_count(&series, 0);
         for (index, one) in series.iter_mut().enumerate() {
             if !one.fill_written {
                 let slot = one.index.unwrap_or(index);
@@ -7653,11 +7983,28 @@ fn drawn_areas(
         }
     }
     let mut outlines = Vec::with_capacity(areas.outlines.len());
-    for outline in areas.outlines {
+    for (index, outline) in areas.outlines.into_iter().enumerate() {
         let written = outline.is_written();
-        let resolved = outline.drawn(doc, StyleLineMode::None, (Geometry::Line, None));
-        extend_warnings(warnings, [resolved.warnings]);
-        outlines.push(written.then_some(resolved.value));
+        let style_color = style_palette.and_then(|palette| {
+            let slot = series.get(index).and_then(|s| s.index).unwrap_or(index);
+            style_outline_color(style_row, palette, slot, total)
+        });
+        if let Some(color) = style_color {
+            let hidden = matches!(
+                outline.source,
+                ElementSource::Props(Some(props))
+                    if doc
+                        .child(props, A, "ln")
+                        .is_some_and(|ln| doc.child(ln, A, "noFill").is_some())
+            );
+            let resolved = outline.drawn_in_color(doc, color);
+            extend_warnings(warnings, [resolved.warnings]);
+            outlines.push((!hidden).then_some(resolved.value));
+        } else {
+            let resolved = outline.drawn(doc, StyleLineMode::None, (Geometry::Line, None));
+            extend_warnings(warnings, [resolved.warnings]);
+            outlines.push(written.then_some(resolved.value));
+        }
     }
     let drop_lines = areas.drop_lines.map(|drop| {
         let resolved = drop.drawn(doc, StyleLineMode::Tinted, (Geometry::Line, None));

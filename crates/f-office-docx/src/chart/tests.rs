@@ -5018,12 +5018,12 @@ fn draws_label_keys_of_series_kinds_with_square_keys_only() {
 }
 
 #[test]
-fn resolves_flat_office_chart_style_palettes() {
+fn resolves_office_chart_style_palettes() {
     use super::{StylePalette, style_color_for};
     use f_office_drawingml::color::{DrawColor, SchemeSlot};
 
-    // Rows 0, 2, and 3 map to their column palettes; rows 1, 4, and 5 stay unsupported.
-    let expected_rows: Vec<_> = [1_u32, 17, 25]
+    // Light rows 0..=4 map to DarkMono/Colorful/AccentMono; row 5 col 0 uses DarkMonoLight.
+    let expected_light_rows: Vec<_> = [1_u32, 9, 17, 25, 33]
         .into_iter()
         .map(|base| {
             (
@@ -5035,7 +5035,7 @@ fn resolves_flat_office_chart_style_palettes() {
         })
         .collect();
     assert_eq!(
-        expected_rows,
+        expected_light_rows,
         vec![
             (
                 Some(StylePalette::DarkMono),
@@ -5043,24 +5043,36 @@ fn resolves_flat_office_chart_style_palettes() {
                 Some(StylePalette::AccentMono(SchemeSlot::Accent1)),
                 Some(StylePalette::AccentMono(SchemeSlot::Accent6)),
             );
-            3
+            5
         ]
     );
-    assert!(
-        [9, 10, 16, 33, 34, 41, 42, 48]
-            .into_iter()
-            .all(|n| StylePalette::of(Some(n), true).is_none())
+    assert_eq!(
+        (
+            StylePalette::of(Some(41), true),
+            StylePalette::of(Some(42), true),
+            StylePalette::of(Some(43), true),
+            StylePalette::of(Some(48), true),
+            StylePalette::of(Some(0), true),
+            StylePalette::of(Some(49), true),
+        ),
+        (
+            Some(StylePalette::DarkMonoLight),
+            Some(StylePalette::Colorful),
+            Some(StylePalette::AccentMono(SchemeSlot::Accent1)),
+            Some(StylePalette::AccentMono(SchemeSlot::Accent6)),
+            None,
+            None,
+        )
     );
     assert_eq!(
         (
             StylePalette::of(Some(2), false),
             StylePalette::of(Some(1), false),
             StylePalette::of(Some(26), false),
+            StylePalette::of(Some(42), false),
         ),
-        (Some(StylePalette::Colorful), None, None)
+        (Some(StylePalette::Colorful), None, None, None)
     );
-
-    // Monochrome Accent1 and Dark1 ramps match Word's measured steps.
     assert_eq!(
         (
             style_color_for(StylePalette::AccentMono(SchemeSlot::Accent1), 0, 1),
@@ -5073,24 +5085,235 @@ fn resolves_flat_office_chart_style_palettes() {
             Some(DrawColor::scheme(SchemeSlot::Accent1).tinted(77_000)),
         )
     );
+    let dk1 = |tint| DrawColor::scheme(SchemeSlot::Dark1).tinted(tint);
     assert_eq!(
         (
             style_color_for(StylePalette::DarkMono, 0, 5),
             style_color_for(StylePalette::DarkMono, 5, 6),
             style_color_for(StylePalette::DarkMono, 7, 8),
+            style_color_for(StylePalette::DarkMonoLight, 0, 4),
+            style_color_for(StylePalette::DarkMonoLight, 1, 4),
+            style_color_for(StylePalette::DarkMonoLight, 5, 6),
+            style_color_for(StylePalette::DarkMonoLight, 7, 8),
         ),
         (
-            Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(88_000)),
-            Some(
-                DrawColor::scheme(SchemeSlot::Dark1)
-                    .tinted(30_000)
-                    .shaded(76_000)
+            Some(dk1(88_000)),
+            Some(dk1(30_000).shaded(76_000)),
+            Some(dk1(55_000).tinted(77_000)),
+            Some(dk1(5_000)),
+            Some(dk1(55_000)),
+            Some(dk1(30_000).shaded(76_000)),
+            Some(dk1(55_000).tinted(77_000)),
+        )
+    );
+}
+
+#[test]
+fn resolves_chart_style_row_outlines_and_plot_fills() {
+    use super::{StylePalette, StyleRow, style_outline_color, style_plot_fill};
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+
+    assert_eq!(
+        (
+            style_outline_color(StyleRow::LightOutline, StylePalette::Colorful, 0, 4),
+            style_outline_color(StyleRow::DarkOutline, StylePalette::DarkMono, 0, 4),
+            style_outline_color(StyleRow::DarkOutline, StylePalette::Colorful, 1, 4),
+            style_outline_color(
+                StyleRow::DarkOutline,
+                StylePalette::AccentMono(SchemeSlot::Accent2),
+                0,
+                4,
             ),
-            Some(
-                DrawColor::scheme(SchemeSlot::Dark1)
-                    .tinted(55_000)
-                    .tinted(77_000)
+            style_outline_color(StyleRow::Flat, StylePalette::Colorful, 0, 4),
+            style_outline_color(StyleRow::DarkBackground, StylePalette::Colorful, 0, 4),
+        ),
+        (
+            Some(DrawColor::scheme(SchemeSlot::Light1)),
+            Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(92_000)),
+            Some(DrawColor::scheme(SchemeSlot::Accent2).shaded(50_000)),
+            Some(DrawColor::scheme(SchemeSlot::Accent2).shaded(50_000)),
+            None,
+            None,
+        )
+    );
+    assert_eq!(
+        (
+            style_plot_fill(StyleRow::Flat, Some(StylePalette::Colorful)),
+            style_plot_fill(StyleRow::LightOutline, Some(StylePalette::Colorful)),
+            style_plot_fill(StyleRow::DarkOutline, Some(StylePalette::Colorful)),
+            style_plot_fill(
+                StyleRow::DarkOutline,
+                Some(StylePalette::AccentMono(SchemeSlot::Accent1)),
             ),
+            style_plot_fill(
+                StyleRow::DarkBackground,
+                Some(StylePalette::AccentMono(SchemeSlot::Accent6)),
+            ),
+        ),
+        (
+            None,
+            None,
+            Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(20_000)),
+            Some(DrawColor::scheme(SchemeSlot::Accent1).tinted(20_000)),
+            Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(95_000)),
+        )
+    );
+}
+
+fn read_style_row_column_part(
+    style_xml: &str,
+    plot_sppr: &str,
+    ser0_sppr: &str,
+    ser1_sppr: &str,
+) -> (super::Part, f_office_drawingml::theme::ShapeTheme) {
+    use crate::quirks::{ChartPies, ChartStyleLook, ChartTitleText};
+    use crate::reader::settings::PlotRules;
+    use f_office_drawingml::theme::ShapeTheme;
+
+    let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(ChartStyleLook::StyleTwo)
+        .with_title_text(ChartTitleText::Drawn)
+        .with_pies(ChartPies::Inscribed);
+    let theme_xml = format!(
+        r#"<a:theme xmlns:a="{A}"><a:themeElements>
+          <a:clrScheme>
+            <a:dk1><a:srgbClr val="000000"/></a:dk1>
+            <a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+            <a:accent1><a:srgbClr val="5B9BD5"/></a:accent1>
+            <a:accent2><a:srgbClr val="ED7D31"/></a:accent2>
+          </a:clrScheme>
+          <a:fmtScheme><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst></a:fmtScheme>
+        </a:themeElements></a:theme>"#
+    );
+    let theme_doc = parse(&theme_xml);
+    let theme = ShapeTheme::read(
+        &theme_doc,
+        theme_doc.root().unwrap(),
+        &mut f_office_warnings::Warnings::new(),
+    );
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            xmlns:c14="http://schemas.microsoft.com/office/drawing/2007/8/2/chart">
+          {style_xml}
+          <c:chart>
+            <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>T</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>
+            <c:plotArea>
+              <c:barChart>
+                <c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>
+                <c:ser><c:idx val="0"/><c:order val="0"/>{ser0_sppr}
+                  <c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser>
+                <c:ser><c:idx val="1"/><c:order val="1"/>{ser1_sppr}
+                  <c:val><c:numRef><c:numCache><c:ptCount val="1"/><c:pt idx="0"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val>
+                </c:ser>
+                <c:axId val="1"/><c:axId val="2"/>
+              </c:barChart>
+              <c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/></c:catAx>
+              <c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/><c:crossAx val="1"/></c:valAx>
+              {plot_sppr}
+            </c:plotArea>
+            <c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend>
+          </c:chart>
+        </c:chartSpace>"#
+    );
+    let doc = parse(&xml);
+    let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
+    (part, theme)
+}
+
+#[test]
+fn reads_chart_style_rows_1_and_4_outlines_and_plot_fills() {
+    use f_office_paint::Rgb;
+
+    let c14 = |n: u32| {
+        format!(
+            r#"<mc:AlternateContent><mc:Choice Requires="c14"><c14:style val="{}"/></mc:Choice><mc:Fallback><c:style val="{n}"/></mc:Fallback></mc:AlternateContent>"#,
+            n + 100
+        )
+    };
+    let (r1, theme) = read_style_row_column_part(
+        &c14(10),
+        "",
+        r#"<c:spPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></c:spPr>"#,
+        r"<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>",
+    );
+    assert!(r1.columns.plot_area_look.is_none());
+    assert_eq!(
+        r1.columns.series_outlines[0]
+            .as_ref()
+            .and_then(|l| l.line(&theme))
+            .map(|(rgb, _, _)| rgb),
+        Some(Rgb::WHITE)
+    );
+    assert!(r1.columns.series_outlines[1].is_none());
+
+    let (r4, theme) = read_style_row_column_part(
+        &c14(34),
+        "",
+        r#"<c:spPr><a:solidFill><a:srgbClr val="C00000"/></a:solidFill></c:spPr>"#,
+        "",
+    );
+    let plot = r4.columns.plot_area_look.as_ref().unwrap();
+    assert!(plot.fill(&theme).is_some() && plot.line(&theme).is_none());
+    assert!(r4.columns.series_outlines.iter().all(Option::is_some));
+
+    let (r4_nofill, theme) =
+        read_style_row_column_part(&c14(34), r"<c:spPr><a:noFill/></c:spPr>", "", "");
+    assert!(
+        r4_nofill
+            .columns
+            .plot_area_look
+            .as_ref()
+            .and_then(|l| l.fill(&theme))
+            .is_none()
+    );
+}
+
+#[test]
+fn reads_chart_style_row_5_dark_area_plot_and_text_defaults() {
+    use f_office_drawingml::color::{DrawColor, SchemeSlot};
+    use f_office_paint::Rgb;
+
+    let (r5, theme) = read_style_row_column_part(
+        r#"<mc:AlternateContent><mc:Choice Requires="c14"><c14:style val="142"/></mc:Choice><mc:Fallback><c:style val="42"/></mc:Fallback></mc:AlternateContent>"#,
+        "",
+        "",
+        "",
+    );
+    let (r5_legacy, _) = read_style_row_column_part(r#"<c:style val="42"/>"#, "", "", "");
+    let light1 = Some(DrawColor::scheme(SchemeSlot::Light1));
+    let title_fill = r5
+        .columns
+        .title
+        .as_ref()
+        .and_then(|t| t.text.as_ref())
+        .and_then(|t| t.fill.clone());
+    assert_eq!(
+        (
+            r5.area.fill(&theme).map(|(rgb, _)| rgb),
+            r5.area.line(&theme).is_none(),
+            r5.columns
+                .plot_area_look
+                .as_ref()
+                .and_then(|l| l.fill(&theme))
+                .is_some(),
+            r5.columns.legend_fill,
+            title_fill,
+            r5.columns.series_outlines.iter().all(Option::is_none),
+            r5_legacy.columns.axis.line(&theme).map(|(rgb, _, _)| rgb),
+            r5.columns.axis.line(&theme).map(|(rgb, _, _)| rgb) != Some(Rgb::BLACK),
+        ),
+        (
+            Some(Rgb::BLACK),
+            true,
+            true,
+            light1.clone(),
+            light1,
+            true,
+            Some(Rgb::BLACK),
+            true,
         )
     );
 }

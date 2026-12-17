@@ -16,8 +16,9 @@ use super::{
     AxisTitles, BarPointFill, ChartGroup, ChartModel, ChartReason, ChartSeries, Columns,
     DataLabelPosition, DrawingMlWarning, DrawnLines, ElementLook, FILLS, Flag, Group, LabelMarkup,
     LeaderLines, LineJoin, Look, Part, PatternFill, PieLabelPlace, PlotRules, Series, SeriesDash,
-    SeriesFill, SetScale, SliceFill, SliceOutline, StyleLineMode, StylePalette, categories_of,
-    category_names, drawn_legend, drawn_title, plot_place, read_value, style_color_for,
+    SeriesFill, SetScale, SliceFill, SliceOutline, StyleLineMode, StylePalette, StyleRow,
+    apply_dark_text_defaults, categories_of, category_names, chart_style_modes, drawn_legend,
+    drawn_title, plot_place, read_value, style_color_for, style_outline_color,
 };
 use crate::ns::{A, C};
 use crate::params::{
@@ -55,43 +56,77 @@ pub(super) struct PieGroup {
     leader_lines: Option<Look<LeaderLines>>,
 }
 
+/// What a pie or doughnut series or point's `<c:spPr>` says about its slice outline.
+#[derive(Clone, Default)]
+enum WrittenSliceLine {
+    /// No `<a:ln>` element: inherit the chart style's automatic outline (if any).
+    #[default]
+    Inherit,
+    /// Explicit `<a:ln><a:noFill/></a:ln>`: suppress any inherited outline.
+    Hidden,
+    /// Explicit `<a:ln>` without `<a:noFill/>`: draw this outline.
+    Drawn(Box<SliceOutline>),
+}
+
 /// The outlines that a series of a pie and its points write in their shape properties
 /// (`c:spPr`).
 #[derive(Default)]
 struct WrittenOutlines {
-    /// The series' own: `None` when its properties write no line.
-    series: Option<Box<SliceOutline>>,
-    /// Those of the points that write shape properties of their own, by their index: `None`
-    /// when a point's properties write no line, so that its slice has none.
-    points: Vec<(usize, Option<SliceOutline>)>,
+    /// The series' own outline state.
+    series: WrittenSliceLine,
+    /// Those of the points that write shape properties of their own, by their index.
+    points: Vec<(usize, WrittenSliceLine)>,
 }
 
 impl WrittenOutlines {
     /// The outline of each of `count` slices: its point's own when the point writes shape
-    /// properties, else the series'.
-    fn slices(mut self, count: usize) -> Vec<Option<SliceOutline>> {
+    /// properties, else the series', falling back to `style_outline(index)` when the winning
+    /// `<c:spPr>` writes no `<a:ln>`.
+    fn slices(
+        mut self,
+        count: usize,
+        style_outline: impl Fn(usize) -> Option<SliceOutline>,
+    ) -> Vec<Option<SliceOutline>> {
         (0..count)
-            .map(
-                |index| match self.points.iter().position(|(at, _)| *at == index) {
+            .map(|index| {
+                let state = match self.points.iter().position(|(at, _)| *at == index) {
                     Some(found) => self.points.swap_remove(found).1,
-                    None => self.series.as_deref().cloned(),
-                },
-            )
+                    None => self.series.clone(),
+                };
+                match state {
+                    WrittenSliceLine::Drawn(outline) => Some(*outline),
+                    WrittenSliceLine::Hidden => None,
+                    WrittenSliceLine::Inherit => style_outline(index),
+                }
+            })
             .collect()
     }
 }
 
-/// The outline that the shape properties `props` write: their line (`a:ln`), read as a line's,
-/// with its join; `None` when they write no line or a line of no fill (`a:noFill`). The
-/// warnings of the reading are left out: the reader of the slice's fill reads the same
-/// properties and warns of what they hold, and an outline that F-Office does not draw warns
-/// where the layout leaves it out.
-fn outline_of(doc: &f_office_xml::Document, props: NodeId) -> Option<SliceOutline> {
-    let ln = doc.child(props, A, "ln")?;
-    if doc.child(ln, A, "noFill").is_some() {
-        return None;
+/// Builds a style-row automatic [`SliceOutline`] in `color` using theme `lnStyleLst[0]`.
+fn style_slice_outline(color: DrawColor) -> SliceOutline {
+    SliceOutline {
+        look: ShapeLook::in_line_style(Geometry::Line, None, (color, 1)),
+        join: LineJoin::Unwritten,
+        dashed: false,
+        solid_fill: true,
     }
-    Some(SliceOutline {
+}
+
+/// The outline that the shape properties `props` write: their line (`a:ln`), read as a line's,
+/// with its join; [`WrittenSliceLine::Inherit`] when they write no line, and
+/// [`WrittenSliceLine::Hidden`] when they write `<a:ln><a:noFill/></a:ln>`. The warnings of the
+/// reading are left out: the reader of the slice's fill reads the same properties and warns of
+/// what they hold, and an outline that F-Office does not draw warns where the layout leaves it
+/// out.
+fn outline_of(doc: &f_office_xml::Document, props: NodeId) -> WrittenSliceLine {
+    let Some(ln) = doc.child(props, A, "ln") else {
+        return WrittenSliceLine::Inherit;
+    };
+    if doc.child(ln, A, "noFill").is_some() {
+        return WrittenSliceLine::Hidden;
+    }
+    WrittenSliceLine::Drawn(Box::new(SliceOutline {
         look: ShapeLook::read_line(doc, Some(props), &mut Warnings::new()),
         join: if doc.child(ln, A, "round").is_some() {
             LineJoin::Round
@@ -108,7 +143,7 @@ fn outline_of(doc: &f_office_xml::Document, props: NodeId) -> Option<SliceOutlin
                 .and_then(|dash| doc.attribute(dash, None, "val"))
                 .is_some_and(|val| val != "solid"),
         solid_fill: doc.child(ln, A, "solidFill").is_some(),
-    })
+    }))
 }
 
 /// The view of a 3-D pie (`c:view3D` of the chart, ECMA-376 Part 1, 21.2.2.228).
@@ -467,8 +502,7 @@ fn points_of(reader: &mut PartReader, ser: NodeId) -> PiePoints {
     let mut outlines = WrittenOutlines {
         series: doc
             .child(ser, C, "spPr")
-            .and_then(|props| outline_of(doc, props))
-            .map(Box::new),
+            .map_or(WrittenSliceLine::Inherit, |props| outline_of(doc, props)),
         points: Vec::new(),
     };
     for point in doc.child_elements(ser).filter(|&n| doc.is(n, C, "dPt")) {
@@ -585,17 +619,17 @@ pub(super) fn part(
     if !pie.drawn(rules) {
         return Err(ChartReason::OtherGroup);
     }
-    let palette = rules
-        .draws_style_look()
-        .then(|| StylePalette::of(style.map(|s| s.number), true))
-        .flatten();
+    let (_, _, palette, style_row, line_mode) = chart_style_modes(style, rules);
     let style_look = palette.is_some();
-    let style = pie.slice_style(palette);
+    let slice_style = pie.slice_style(palette);
+    let uniform_colors = pie.uniform_colors;
+    let series_count = pie.series.len();
     let first = pie.series.into_iter().next().ok_or(ChartReason::NoSeries)?;
     let label_place = label_place(&first.labels, pie.label_position)?;
     let mut warnings = Warnings::new();
     let values = first.values.drawn((true, blanks), rules)?;
-    let slices = slice_explosions(values.len(), pie.series_explosion, &pie.point_explosions);
+    let slice_count = values.len();
+    let slices = slice_explosions(slice_count, pie.series_explosion, &pie.point_explosions);
     let explosion = rules.pie_explosion(pie.series_explosion, slices)?;
     let shadows = super::series_shadows(vec![super::SeriesShadows::of(
         first.shadow.clone(),
@@ -604,10 +638,18 @@ pub(super) fn part(
     let fills = pie_slice_fills(
         (first.fill, first.gradient),
         pie.point_fills,
-        (values.len(), style, rules.draws_style_look()),
+        (slice_count, slice_style, rules.draws_style_look()),
         &mut warnings,
     )?;
-    let outlines = pie.outlines.slices(values.len());
+    let outlines = pie.outlines.slices(slice_count, |index| {
+        let palette = palette?;
+        let (slot, total) = if uniform_colors {
+            (0, series_count)
+        } else {
+            (index, slice_count)
+        };
+        style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
+    });
     let labels = first.labels.drawn(
         (&PIE_LABEL_POSITIONS, true, true, rules),
         &text,
@@ -646,8 +688,8 @@ pub(super) fn part(
             area,
             text,
         },
-        (series, shadows, Some(first.categories), group),
-        (style_look, rules),
+        (series, Vec::new(), shadows, Some(first.categories), group),
+        (style_look, line_mode, rules),
         warnings,
     )
 }
@@ -681,14 +723,15 @@ pub(super) fn doughnut_part(
     if doughnut.series.is_empty() {
         return Err(ChartReason::NoSeries);
     }
-    let palette = rules
-        .draws_style_look()
-        .then(|| StylePalette::of(style.map(|s| s.number), true))
-        .flatten();
+    let (_, _, palette, style_row, line_mode) = chart_style_modes(style, rules);
     let style_look = palette.is_some();
     let mut warnings = Warnings::new();
-    let (series, shadows, first_categories) =
-        doughnut_series(doughnut, (blanks, palette, rules), &text, &mut warnings)?;
+    let rings = doughnut_series(
+        doughnut,
+        (blanks, palette, style_row, rules),
+        &text,
+        &mut warnings,
+    )?;
     radial_part(
         doc,
         RadialFrame {
@@ -699,8 +742,14 @@ pub(super) fn doughnut_part(
             area,
             text,
         },
-        (series, shadows, first_categories, group),
-        (style_look, rules),
+        (
+            rings.series,
+            rings.outlines,
+            rings.shadows,
+            rings.first_categories,
+            group,
+        ),
+        (style_look, line_mode, rules),
         warnings,
     )
 }
@@ -708,18 +757,32 @@ pub(super) fn doughnut_part(
 /// Cached categories of a series, as [`category_names`] accepts them.
 type CategoryTexts = Option<super::CategoryCache>;
 
+/// Resolved concentric rings of a doughnut chart.
+struct DoughnutRings {
+    series: Vec<Series>,
+    outlines: Vec<Option<ShapeLook>>,
+    shadows: Vec<super::SeriesShadows>,
+    first_categories: CategoryTexts,
+}
+
 /// Resolves every ring series of `doughnut` into drawn [`Series`] with per-point fills, returning
-/// the shadows of the rings ([`super::series_shadows`]) and the first series' category names
-/// alongside them.
+/// the first ring's per-slice outlines, the shadows of the rings ([`super::series_shadows`]), and
+/// the first series' category names alongside them.
 fn doughnut_series(
     doughnut: DoughnutGroup,
-    (blanks, palette, rules): (super::BlankPoints, Option<StylePalette>, PlotRules),
+    (blanks, palette, style_row, rules): (
+        super::BlankPoints,
+        Option<StylePalette>,
+        StyleRow,
+        PlotRules,
+    ),
     text: &super::ChartText,
     warnings: &mut Warnings<DrawingMlWarning>,
-) -> Result<(Vec<Series>, Vec<super::SeriesShadows>, CategoryTexts), ChartReason> {
+) -> Result<DoughnutRings, ChartReason> {
     let count = doughnut.series.len();
     let uniform = doughnut.uniform_colors;
     let mut first_categories = None;
+    let mut first_outlines = Vec::new();
     let mut drawn = Vec::with_capacity(count);
     let mut shadows = Vec::with_capacity(count);
     for (index, ring) in doughnut.series.into_iter().enumerate() {
@@ -734,6 +797,7 @@ fn doughnut_series(
             return Err(ChartReason::PieLabels);
         }
         let values = ring.series.values.drawn((true, blanks), rules)?;
+        let slice_count = values.len();
         let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
         shadows.push(super::SeriesShadows::of(
             ring.series.shadow.clone(),
@@ -742,7 +806,7 @@ fn doughnut_series(
         let fills = slice_fills(
             ring.series.fill,
             ring.points.fills,
-            (values.len(), style),
+            (slice_count, style),
             warnings,
         )?;
         let labels = ring.series.labels.drawn(
@@ -752,6 +816,21 @@ fn doughnut_series(
         );
         if index == 0 {
             first_categories = Some(ring.series.categories);
+            first_outlines = ring
+                .points
+                .outlines
+                .slices(slice_count, |slice_idx| {
+                    let palette = palette?;
+                    let (slot, total) = if uniform {
+                        (index, count)
+                    } else {
+                        (slice_idx, slice_count)
+                    };
+                    style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
+                })
+                .into_iter()
+                .map(|o| o.map(|slice| slice.look))
+                .collect();
         }
         drawn.push(Series {
             fill: SeriesFill::Points(fills),
@@ -760,7 +839,12 @@ fn doughnut_series(
             labels,
         });
     }
-    Ok((drawn, super::series_shadows(shadows), first_categories))
+    Ok(DoughnutRings {
+        series: drawn,
+        outlines: first_outlines,
+        shadows: super::series_shadows(shadows),
+        first_categories,
+    })
 }
 
 /// Style-color assignment for one ring of a doughnut group.
@@ -798,13 +882,14 @@ struct RadialFrame {
 fn radial_part(
     doc: &Document,
     frame: RadialFrame,
-    (series, series_shadows, first_categories, group): (
+    (series, series_outlines, series_shadows, first_categories, group): (
         Vec<Series>,
+        Vec<Option<ShapeLook>>,
         Vec<super::SeriesShadows>,
         CategoryTexts,
         ChartGroup,
     ),
-    (style_look, rules): (bool, PlotRules),
+    (style_look, line_mode, rules): (bool, StyleLineMode, PlotRules),
     mut warnings: Warnings<DrawingMlWarning>,
 ) -> Result<Look<Part>, ChartReason> {
     let categories = categories_of(&series, false, frame.data_table)?;
@@ -812,11 +897,6 @@ fn radial_part(
     let label_size = legend.size;
     let title = drawn_title(frame.title, rules, &frame.text, &mut warnings)?;
     let plot_place = plot_place(frame.plot_layout.as_ref());
-    let line_mode = if style_look {
-        StyleLineMode::Tinted
-    } else {
-        StyleLineMode::None
-    };
     let lines = DrawnLines::of(
         doc,
         frame.area,
@@ -827,7 +907,7 @@ fn radial_part(
     );
     warnings.extend(legend.fill.warnings, std::convert::identity);
     let none = || ShapeLook::plain(Geometry::Line, None, None);
-    let part = Part {
+    let mut part = Part {
         area: lines.area,
         columns: Columns {
             series,
@@ -878,13 +958,16 @@ fn radial_part(
                 .then_some(legend.box_look)
                 .flatten()
                 .map(Box::new),
-            series_outlines: Vec::new(),
+            series_outlines,
             series_shadows,
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
         },
     };
+    if line_mode.is_dark() {
+        apply_dark_text_defaults(&mut part.columns);
+    }
     Ok(Warned::new(part, warnings))
 }
 

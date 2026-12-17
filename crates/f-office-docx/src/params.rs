@@ -1651,12 +1651,37 @@ pub const CHART_STYLE_MARKER_LINES: i64 = 6;
 /// - status: measured
 pub const CHART_STYLE_SHADE_FLOOR: i64 = 30;
 /// The six base linear-light tint percentages of `dk1` that column-0 grayscale chart styles
-/// (`1, 17, 25` and `c14:style` `101, 117, 125`) cycle across items before applying the
-/// style lightness ramp ([`CHART_STYLE_SHADE_FLOOR`]).
+/// (`1, 9, 17, 25, 33` and `c14:style` `101, 109, 117, 125, 133`) cycle across items before
+/// applying the style lightness ramp ([`CHART_STYLE_SHADE_FLOOR`]).
 ///
 /// - unit: percent
 /// - status: measured
 pub const CHART_STYLE_DARK_TINTS: [i64; 6] = [88, 55, 78, 92, 70, 30];
+/// The six base linear-light tint percentages of `dk1` that row-5 column-0 dark-background
+/// grayscale chart style (`41` / `c14:style 141`) cycles across items before applying the
+/// style lightness ramp ([`CHART_STYLE_SHADE_FLOOR`]).
+///
+/// - unit: percent
+/// - status: measured
+pub const CHART_STYLE_ROW5_DARK_TINTS: [i64; 6] = [5, 55, 78, 15, 70, 30];
+/// Linear-light shade applied to each series/slice's base style color for row-4 (`33..=40`)
+/// bar, area, pie, and doughnut outlines (`50%` = `50_000` thousandths of a percent).
+///
+/// - unit: thousandths of a percent
+/// - status: measured
+pub const CHART_STYLE_ROW4_OUTLINE_SHADE: i64 = 50_000;
+/// Linear-light tint applied to `dk1` (columns 0–1) or the column accent (columns 2–7) for the
+/// bare Cartesian plot-area background fill of row-4 chart styles (`33..=40`).
+///
+/// - unit: thousandths of a percent
+/// - status: measured
+pub const CHART_STYLE_ROW4_PLOT_TINT: i64 = 20_000;
+/// Linear-light tint applied to `dk1` for the bare Cartesian plot-area background fill of row-5
+/// dark-background chart styles (`41..=48`).
+///
+/// - unit: thousandths of a percent
+/// - status: measured
+pub const CHART_STYLE_ROW5_PLOT_TINT: i64 = 95_000;
 /// The gallery rows (`(style - 1) / CHART_STYLE_COLUMNS`) that render with flat solid fills
 /// and no bar outlines or dark background: row 0 (`1..=8`), row 2 (`17..=24`), and row 3
 /// (`25..=32`).

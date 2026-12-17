@@ -8,6 +8,7 @@
 use f_office_drawingml::color::{DrawColor, SchemeColors};
 use f_office_drawingml::custom::circle_arc;
 use f_office_drawingml::gradient::LinearGradient;
+use f_office_drawingml::shape::ShapeLook;
 use f_office_effects::{
     Angle, GradientStop, Picture, Pie, PixelLength, Scene, Share, Slice, SliceGradient,
 };
@@ -227,6 +228,25 @@ impl Layout<'_> {
             .collect()
     }
 
+    /// How the target strokes the outline of each doughnut slice whose look is in `outlines`.
+    fn doughnut_strokes(&self, outlines: &[Option<ShapeLook>]) -> Vec<SliceStroke> {
+        let theme = &self.shaper.theme().shapes;
+        outlines
+            .iter()
+            .map(|look| {
+                look.as_ref()
+                    .and_then(|look| look.line(theme))
+                    .filter(|&(_, _, width)| width > Length::ZERO)
+                    .map_or(SliceStroke::None, |(rgb, alpha, width)| {
+                        SliceStroke::Round {
+                            paint: decisions::translucent_paint(&self.context.quirks, (rgb, alpha)),
+                            width,
+                        }
+                    })
+            })
+            .collect()
+    }
+
     /// The items of the doughnut `chart`, whose first slice starts at `first_angle` degrees and
     /// whose inner hole is `hole_size` percent of the outer diameter (`0` draws a solid circle),
     /// with one concentric ring per series from inside out and centered data labels at each
@@ -253,6 +273,7 @@ impl Layout<'_> {
         let mut items = Vec::with_capacity(chart.categories * chart.series.len() * 2 + 2);
         let mut shadows = Vec::new();
         let mut data_labels = true;
+        let strokes = self.doughnut_strokes(&chart.series_outlines);
         for (index, series) in chart.series.iter().enumerate() {
             let idx = i64::try_from(index).ok()?;
             let r_in = hole + band.checked_mul(idx)?.div_round(rings);
@@ -262,7 +283,7 @@ impl Layout<'_> {
                 return None;
             };
             let colors = self.slice_colors(fills)?;
-            let slices = doughnut_slices((center, r_in, r_out), &angles, &colors)?;
+            let slices = doughnut_slices((center, r_in, r_out), &angles, (&colors, &strokes))?;
             shadows.extend(self.slice_shadows(chart.series_shadows.get(index), &slices, frame));
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
             let zeros = vec![0_u32; angles.len()];
@@ -1398,13 +1419,13 @@ fn round_slice_outline(
 }
 
 /// The annular slices of one ring of a doughnut around `center` between `inner` and `outer`
-/// radii, whose starts and swings are `angles`, in `paints`, each with the index of its point;
-/// a slice of no swing has none. When `inner` is zero, each slice is drawn as a solid wedge
-/// from `center`.
+/// radii, whose starts and swings are `angles`, in `paints` with optional `strokes`, each with
+/// the index of its point; a slice of no swing has none. When `inner` is zero, each slice is
+/// drawn as a solid wedge from `center`.
 fn doughnut_slices(
     (center, inner, outer): (Point, Length, Length),
     angles: &[(i64, i64)],
-    paints: &[SolidPaint],
+    (paints, strokes): (&[SolidPaint], &[SliceStroke]),
 ) -> Option<Vec<(usize, Vec<Item>)>> {
     let mut slices = Vec::with_capacity(angles.len());
     for (index, (&(start, swing), &paint)) in angles.iter().zip(paints).enumerate() {
@@ -1412,9 +1433,68 @@ fn doughnut_slices(
             continue;
         }
         let wedge = annular_wedge((center, inner, outer), (start, swing), paint.color)?;
-        slices.push((index, vec![paint.layered_item(wedge)]));
+        let mut items = vec![paint.layered_item(wedge)];
+        if let Some(&SliceStroke::Round { paint, width }) = strokes.get(index) {
+            let half = width.div_toward_zero(2);
+            items.push(paint.layered_item(path(
+                round_annular_outline((center, inner, outer), (start, swing), half)?,
+                paint.color,
+            )));
+        }
+        slices.push((index, items));
     }
     Some(slices)
+}
+
+/// Appends the stroked band of a circular arc of `radius` around `center`, `half` thick on each
+/// side, onto `commands`.
+fn push_arc_band(
+    commands: &mut Vec<PathCommand>,
+    (center, radius): (Point, Length),
+    (start, swing): (i64, i64),
+    half: Length,
+) -> Option<()> {
+    let (outer_to, outer_arc) = circle_arc(center, radius + half, [start + swing, -swing])?;
+    commands.push(PathCommand::MoveTo(outer_to));
+    commands.extend(outer_arc);
+    let r_in = radius - half;
+    if r_in > Length::ZERO {
+        let (inner_from, inner_arc) = circle_arc(center, r_in, [start, swing])?;
+        commands.push(PathCommand::LineTo(inner_from));
+        commands.extend(inner_arc);
+    } else {
+        commands.push(PathCommand::LineTo(center));
+    }
+    commands.push(PathCommand::Close);
+    Some(())
+}
+
+/// The outline of an annular doughnut slice around `center` between `inner` and `outer` radii,
+/// `half` thick on each side of its edge, with round joins on its corners.
+fn round_annular_outline(
+    (center, inner, outer): (Point, Length, Length),
+    (start, swing): (i64, i64),
+    half: Length,
+) -> Option<Vec<PathCommand>> {
+    if inner <= Length::ZERO {
+        return round_slice_outline((center, outer), (start, swing), half);
+    }
+    let mut commands = Vec::new();
+    push_arc_band(&mut commands, (center, outer), (start, swing), half)?;
+    push_arc_band(&mut commands, (center, inner), (start, swing), half)?;
+    if swing < FULL_TURN {
+        let (outer_from, _) = circle_arc(center, outer, [start, swing])?;
+        let (outer_to, _) = circle_arc(center, outer, [start + swing, -swing])?;
+        let (inner_from, _) = circle_arc(center, inner, [start, swing])?;
+        let (inner_to, _) = circle_arc(center, inner, [start + swing, -swing])?;
+        for (a, b) in [(inner_from, outer_from), (inner_to, outer_to)] {
+            commands.extend(stroke::band(a, b, half).into_iter().flatten());
+        }
+        for corner in [outer_from, outer_to, inner_from, inner_to] {
+            commands.extend(stroke::disc(corner, half));
+        }
+    }
+    Some(commands)
 }
 
 /// One annular sector (or solid pie wedge when `inner == Length::ZERO`, or full-turn ring with

@@ -547,7 +547,7 @@ impl ShapeLook {
         let own = doc.child(props, A, "ln");
         let explicit_no_line = own.is_some_and(|ln| doc.child(ln, A, "noFill").is_some());
         let has_other_line_fill = own.is_some_and(|ln| other_fill(doc, ln).is_some());
-        if look.line.is_none() && !explicit_no_line && !has_other_line_fill {
+        if index > 0 && look.line.is_none() && !explicit_no_line && !has_other_line_fill {
             let (dash, cap, ends, _, _) = line_decorations(doc, own, Some(index), open, warnings);
             let width = own
                 .and_then(|ln| emus_of(doc, ln, "w", warnings))
@@ -815,7 +815,7 @@ impl ShapeLook {
             fill_gradient: None,
             fill_gradient_frame: None,
             fill_pattern: None,
-            line: Some(Stroke {
+            line: (index > 0).then_some(Stroke {
                 color,
                 gradient: None,
                 pattern: None,

@@ -753,9 +753,18 @@ impl Layout<'_> {
     }
 }
 
-/// Explicit series outline (`<c:ser><c:spPr><a:ln>`) for legend entry `index`, matching the
-/// series ordering of [`legend_order`].
+/// Explicit or style-row outline (`<c:ser><c:spPr><a:ln>`, slice outline, or chart style rows 1/4)
+/// for legend entry `index`, matching the series ordering of [`legend_order`].
 fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
+    match &chart.group {
+        ChartGroup::Pie { outlines, .. } => {
+            return outlines.get(index)?.as_ref().map(|outline| &outline.look);
+        }
+        ChartGroup::Doughnut { .. } => {
+            return chart.series_outlines.get(index)?.as_ref();
+        }
+        _ => {}
+    }
     let reversed = reverses_line_legend(chart)
         || matches!(
             chart.group,
