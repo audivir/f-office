@@ -1680,21 +1680,22 @@ impl PiePicture {
         let dx_f = i128::from(front.across.hundred_thousandths()) - half;
         let dx_b = i128::from(back.across.hundred_thousandths()) - half;
         let diff_dx = dx_f - dx_b;
-        let dx_0 = (i128::from(right.across.hundred_thousandths()) - half)
+        let right_dx = (i128::from(right.across.hundred_thousandths()) - half)
             * i128::from(self.picture.width);
-        let dy_0 =
+        let right_up =
             (half - i128::from(right.down.hundred_thousandths())) * i128::from(self.picture.height);
-        if diff_dx <= 0 || dx_0 <= 0 {
+        if diff_dx <= 0 || right_dx <= 0 {
             return Some(true);
         }
         let sum_dx = dx_f + dx_b;
         let scale = i128::from(unit.units());
         // (d - half_t * st) / r = s45 * ct * sum_dx / (scale^2 * diff_dx)
-        // (u0 + half_t * ct) / r = dy_0 / dx_0
-        // => (d * ct + u0 * st) / r = (s45 * ct^2 * sum_dx * dx_0 + st * dy_0 * scale^2 * diff_dx)
-        //                             / (scale^3 * diff_dx * dx_0)
-        let lhs = (s45 * ct * ct * sum_dx * dx_0 + st * dy_0 * scale * scale * diff_dx) * sa;
-        let rhs = scale * scale * scale * scale * diff_dx * dx_0;
+        // (u0 + half_t * ct) / r = right_up / right_dx
+        // => (d * ct + u0 * st) / r = (s45 * ct^2 * sum_dx * right_dx + st * right_up * scale^2 * diff_dx)
+        //                             / (scale^3 * diff_dx * right_dx)
+        let lhs =
+            (s45 * ct * ct * sum_dx * right_dx + st * right_up * scale * scale * diff_dx) * sa;
+        let rhs = scale * scale * scale * scale * diff_dx * right_dx;
         Some(lhs > rhs)
     }
 

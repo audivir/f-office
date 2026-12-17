@@ -3329,38 +3329,24 @@ fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
 
 #[test]
 fn reads_3d_pie_h_percent_bounds_and_odd_perspective_truncation() {
+    use crate::quirks::ChartPies3D;
+
     let read_view = |view_xml: &str| {
-        let xml = format!(
-            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
-              <c:chart>{view_xml}<c:plotArea>
-                <c:pie3DChart><c:ser><c:idx val="0"/><c:order val="0"/>
-                  <c:val><c:numRef><c:numCache>
-                    <c:pt idx="0"><c:v>10</c:v></c:pt>
-                  </c:numCache></c:numRef></c:val>
-                </c:ser></c:pie3DChart>
-              </c:plotArea></c:chart></c:chartSpace>"#
-        );
-        let mut reader = PartReader::new(&Document::parse(&xml).unwrap(), "");
-        let ChartGroup::Pie { view, .. } = read_chart(
-            &mut reader,
-            PlotRules {
-                pies_3d: ChartPies3D::Picture,
-                ..PlotRules::word()
-            },
-            StylePalette::word_2013(),
-            None,
-        )
-        .unwrap()
-        .columns
-        .group
-        else {
-            panic!("not a pie");
-        };
-        view.unwrap()
+        let xml = pie_chart("")
+            .replace("c:pieChart>", "c:pie3DChart>")
+            .replace("<c:plotArea>", &format!("{view_xml}<c:plotArea>"));
+        let doc = parse(&xml);
+        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_pies_3d(ChartPies3D::Picture);
+        let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
+        match part.columns.group {
+            ChartGroup::Pie { view, .. } => view.unwrap(),
+            _ => panic!("not a pie"),
+        }
     };
     assert_eq!(
         read_view(
-            r#"<c:view3D><c:rotX val="20"/><c:hPercent val="150"/><c:perspective val="45"/></c:view3D>"#
+            r#"<c:view3D><c:rotX val="20"/><c:hPercent val="150"/><c:perspective val="45"/></c:view3D>"#,
         ),
         super::PieView {
             tilt: 20,
@@ -3370,7 +3356,7 @@ fn reads_3d_pie_h_percent_bounds_and_odd_perspective_truncation() {
     );
     assert_eq!(
         read_view(
-            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="500%"/><c:perspective val="240"/></c:view3D>"#
+            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="500%"/><c:perspective val="240"/></c:view3D>"#,
         ),
         super::PieView {
             tilt: 30,
@@ -3390,7 +3376,7 @@ fn reads_3d_pie_h_percent_bounds_and_odd_perspective_truncation() {
     );
     assert_eq!(
         read_view(
-            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="200"/><c:rAngAx val="1"/><c:perspective val="0"/></c:view3D>"#
+            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="200"/><c:rAngAx val="1"/><c:perspective val="0"/></c:view3D>"#,
         ),
         super::PieView {
             tilt: 30,

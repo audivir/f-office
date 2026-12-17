@@ -7184,10 +7184,10 @@ fn scales_3d_pie_thickness_with_h_percent_and_keeps_high_perspective_leaders_on_
     };
     // Increasing hPercent raises the top-face center higher in the plot box and thickens the
     // cylinder linearly through hPercent = 500 (T = 1.20 > 1.0).
-    let hp50_top = make(50, 15).label_center(0, 0).unwrap().y;
-    let hp100_top = make(100, 15).label_center(0, 0).unwrap().y;
-    let hp500_top = make(500, 15).label_center(0, 0).unwrap().y;
-    assert!(hp500_top < hp100_top && hp100_top < hp50_top);
+    let thin_top = make(50, 15).label_center(0, 0).unwrap().y;
+    let default_top = make(100, 15).label_center(0, 0).unwrap().y;
+    let tall_top = make(500, 15).label_center(0, 0).unwrap().y;
+    assert!(tall_top < default_top && default_top < thin_top);
     // Extreme perspective (240 => 120° FOV) draws a valid pie inside the plot box.
     let Item::Image(extreme) = make(200, 120).item() else {
         panic!("expected 3-D pie image");
