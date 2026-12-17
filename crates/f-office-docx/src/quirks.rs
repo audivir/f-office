@@ -2448,6 +2448,12 @@ pub enum FixedTableColumns {
     /// stays only when these columns are the grid. Else the columns scale to the table's width,
     /// narrowing in proportion to their widths above their floors, each share rounded to the
     /// nearest twip, a half away from zero, and the twips left given one to each column from
+    /// the first on. When a part asks for a percent of the table's width, only such parts count
+    /// at a column that one ends at; columns too wide keep their widths from the first down to
+    /// the floors of the columns after them, and the last takes the rest; columns too narrow
+    /// widen the columns that no part in percents ends at, or, when one ends at every column,
+    /// each takes its share of their sum in whole fiftieths of a percent; each column is then
+    /// rounded to the nearest twip, a half up, and the twips left go one to each column from
     /// the first on.
     ///
     /// - class: undocumented

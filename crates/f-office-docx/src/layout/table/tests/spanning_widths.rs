@@ -431,3 +431,36 @@ fn columns_too_wide_for_cells_in_percents_cut_the_last_column() {
     );
     assert_near(&starts(&body, &['a', 'b', 'c', 'e']), &[0, 2700, 6300, 6300]);
 }
+
+#[test]
+fn columns_too_wide_for_cells_in_percents_keep_the_floor_of_the_last_column() {
+    // Every row asks for 60 %, 39.9 % and 30 % of 10,000 twips: 6,000, 3,990 and 3,000. The
+    // first keeps its width, the second keeps what leaves the last its floor of 20 twips (no
+    // margins, no lines), 3,980, and the last takes the 20 twips left.
+    let row = [
+        percent_cell(1, 3000, "a"),
+        percent_cell(1, 1995, "b"),
+        percent_cell(1, 1500, "c"),
+    ];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let body = table(
+        &props(10_000, 0, 0),
+        &[3334, 3333, 3333],
+        &[("", &cells), ("", &cells)],
+    );
+    assert_near(&starts(&body, &['a', 'b', 'c']), &[0, 6000, 9980]);
+}
+
+#[test]
+fn column_in_twips_beside_cells_in_percents_widens_to_fill_the_table() {
+    // Every row asks for 30 % of 9,000 twips and 2,000 twips: the column in percents keeps its
+    // 2,700 and the column in twips widens to the 6,300 that is left.
+    let row = [percent_cell(1, 1500, "a"), cell(1, 2000, "b")];
+    let cells: [&str; 2] = [&row[0], &row[1]];
+    let body = table(
+        &props(9000, 0, 0),
+        &[4500, 4500],
+        &[("", &cells), ("", &cells)],
+    );
+    assert_near(&starts(&body, &['a', 'b']), &[0, 2700]);
+}

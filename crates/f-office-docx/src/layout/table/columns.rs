@@ -2130,54 +2130,58 @@ impl TableGrid<'_> {
     }
 
     /// The columns of a fixed table of width `table`, one set for every row, as the cells and
-    /// the skipped parts of the rows need them (`fixed_columns_from_cells`). When they are the
-    /// grid, the grid stays when it is as wide as the table, and percent cells resolve against
-    /// it otherwise. When a part of a row asks for a percent of the table and the columns are
-    /// together wider than the table, the last column takes what the others leave
-    /// (`percent_cut_columns`). Else the columns scale to the table's width, narrowing down to
-    /// their column floors (`fixed_column_floors`), with the twips that the rounding leaves given
-    /// one to each column from the first on (`FixedRounding::Spread`).
+    /// the skipped parts of the rows need them (`fixed_columns_from_cells`). When a part of a row
+    /// asks for a percent of the table, they become whole twips as `percent_columns_of_rows`
+    /// says. Else the grid stays when they are the grid and it is as wide as the table, and the
+    /// columns scale to the table's width otherwise, narrowing down to their column floors
+    /// (`fixed_column_floors`), with the twips that the rounding leaves given one to each column
+    /// from the first on (`FixedRounding::Spread`).
     fn fixed_columns_of_rows(&self, table: Length) -> Vec<Length> {
         let floors = self.fixed_column_floors();
+        if self.rows_ask_percents() {
+            return self.percent_columns_of_rows(table, &floors);
+        }
         let base = self.fixed_columns_from_cells(table, &floors);
         let grid_twips: Vec<i64> = self.table.grid.iter().map(|w| round_twip(*w)).collect();
         let base_twips: Vec<i64> = base.iter().map(|w| round_twip(*w)).collect();
-        if base_twips == grid_twips {
-            if self.grid_fits(table) {
-                return self.table.grid.clone();
-            }
-            if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
-                return scaled;
-            }
-        }
-        if let Some(cut) = self.percent_cut_columns(&base, &floors, table) {
-            return cut;
+        if base_twips == grid_twips && self.grid_fits(table) {
+            return self.table.grid.clone();
         }
         scale_fixed_columns(base, &floors, table, FixedRounding::Spread)
     }
 
-    /// The columns `columns` of a fixed table of width `table` whose rows have a part that asks
-    /// for a percent of the table, when they are together wider than the table: each keeps its
-    /// width but the last, which takes what the table's width leaves, when that is at least its
-    /// floor of `floors` (whole twips). `None` when they fit, when no part asks for a percent or
-    /// when the rest is below the last column's floor: then the columns scale.
-    fn percent_cut_columns(
-        &self,
-        columns: &[Length],
-        floors: &[i64],
-        table: Length,
-    ) -> Option<Vec<Length>> {
+    /// The columns of a fixed table of width `table` whose rows have a part that asks for a
+    /// percent of the table, in whole twips: the columns that the parts need
+    /// (`fixed_columns_from_cells`, where at a column that a part in percents ends at only the
+    /// parts in percents count). Columns together wider than the table keep their widths from
+    /// the first while what is left holds the floors `floors` of the columns after them, and the
+    /// last takes the rest (`cut_from_first`). Columns together narrower than the table widen
+    /// the columns that no part in percents ends at, in proportion to their widths
+    /// (`widen_other_columns`); when a part in percents ends at every column, each column takes
+    /// its share of their sum in whole fiftieths of a percent as its share of the table
+    /// (`whole_fiftieths_twips`). Each column is then rounded to the nearest twip, a half up,
+    /// and the twips left go one to each column from the first on (`whole_twips`). The saved
+    /// grid gives only the columns that no part ends at.
+    fn percent_columns_of_rows(&self, table: Length, floors: &[i64]) -> Vec<Length> {
+        let columns = self.fixed_columns_from_cells(table, floors);
         let total: Length = columns.iter().copied().sum();
-        if total <= table || !self.rows_ask_percents() {
-            return None;
-        }
-        let (_, others) = columns.split_last()?;
-        let rest = table - others.iter().copied().sum::<Length>();
-        let floor = floors
-            .last()
-            .and_then(|twips| Length::from_twips(*twips))
-            .unwrap_or(Length::ZERO);
-        (rest >= floor).then(|| others.iter().copied().chain([rest]).collect())
+        let target = round_twip(table).max(0);
+        let twips = if total > table {
+            whole_twips(&cut_from_first(&columns, floors, table), target)
+        } else if total < table {
+            let ends: Vec<bool> = self
+                .parts_by_end(table)
+                .iter()
+                .map(|parts| parts.iter().any(|part| part.percent))
+                .collect();
+            widen_other_columns(&columns, &ends, table).map_or_else(
+                || whole_fiftieths_twips(&columns, target),
+                |widened| whole_twips(&widened, target),
+            )
+        } else {
+            whole_twips(&columns, target)
+        };
+        twips_to_lengths(twips)
     }
 
     /// Whether a part of a row of the table asks for a percent of the table's width (`w:tcW`,
@@ -2231,11 +2235,8 @@ impl TableGrid<'_> {
 
     /// The parts of `row` of a fixed table of width `table`, in order: the skipped columns
     /// before its cells (`w:gridBefore`), its cells and the skipped columns after them
-    /// (`w:gridAfter`), leaving out parts of no column. Each is its first grid column, the
-    /// column after its last, what it asks for (`w:wBefore`, `w:tcW` or `w:wAfter`: a length, or
-    /// a percent of the table's width; the sum of its grid columns when it asks for no length)
-    /// and whether it is a cell of one column.
-    fn fixed_row_parts(&self, row: &Row, table: Length) -> Vec<(usize, usize, Length, bool)> {
+    /// (`w:gridAfter`), leaving out parts of no column.
+    fn fixed_row_parts(&self, row: &Row, table: Length) -> Vec<RowPart> {
         let grid = &self.table.grid;
         let parts = std::iter::once((row.grid_before, row.width_before, false))
             .chain(
@@ -2255,52 +2256,53 @@ impl TableGrid<'_> {
                 .and_then(|width| width.of(table))
                 .filter(|length| *length > Length::ZERO)
                 .unwrap_or(grid_part);
-            out.push((first, end, asks, single));
+            out.push(RowPart {
+                first,
+                end,
+                asks,
+                single,
+                percent: matches!(width, Some(PreferredWidth::Percent(_))),
+            });
             first = end;
         }
         out
     }
 
+    /// The parts of the rows of a fixed table of width `table` (`fixed_row_parts`), for each
+    /// grid column the parts that end at it.
+    fn parts_by_end(&self, table: Length) -> Vec<Vec<RowPart>> {
+        let mut ending: Vec<Vec<RowPart>> = vec![Vec::new(); self.columns];
+        for part in self
+            .table
+            .rows
+            .iter()
+            .flat_map(|row| self.fixed_row_parts(row, table))
+        {
+            if let Some(parts_here) = part.end.checked_sub(1).and_then(|last| ending.get_mut(last)) {
+                parts_here.push(part);
+            }
+        }
+        ending
+    }
+
     /// The columns of a fixed table of width `table` before they scale. Each column, from the
-    /// first to the last, takes the largest width that a part of a row ending at it needs
-    /// (`fixed_row_parts`): what the part asks for less the columns before it in the part. A
+    /// first to the last, takes what the parts of rows ending at it need (`column_need`). A
     /// column that no part ends at keeps its grid width, and one beyond the grid takes an equal
     /// share of what the others leave. Then each column that a cell of its own covers rises to
     /// its floor of `floors` (whole twips, `fixed_column_floors`).
     fn fixed_columns_from_cells(&self, table: Length, floors: &[i64]) -> Vec<Length> {
         let grid = &self.table.grid;
-        let mut ending: Vec<Vec<(usize, Length)>> = vec![Vec::new(); self.columns];
-        let mut own_cell = vec![false; self.columns];
-        for row in &self.table.rows {
-            for (first, end, asks, single) in self.fixed_row_parts(row, table) {
-                if let Some(parts_here) = ending.get_mut(end - 1) {
-                    parts_here.push((first, asks));
-                }
-                if single && let Some(own) = own_cell.get_mut(end - 1) {
-                    *own = true;
-                }
-            }
-        }
+        let ending = self.parts_by_end(table);
         let mut columns: Vec<Length> = Vec::with_capacity(self.columns);
         for (end, parts) in ending.iter().enumerate() {
-            let need = parts
-                .iter()
-                .map(|(first, asks)| {
-                    let before: Length = columns
-                        .get(*first..end)
-                        .unwrap_or(&[])
-                        .iter()
-                        .copied()
-                        .sum();
-                    *asks - before
-                })
-                .max()
-                .map(|need| need.max(Length::ZERO));
+            let need = column_need(&columns, end, parts);
             columns.push(need.unwrap_or_else(|| grid.get(end).copied().unwrap_or(Length::ZERO)));
         }
         fill_missing_columns(&mut columns, table);
-        for ((column, floor), own) in columns.iter_mut().zip(floors).zip(&own_cell) {
-            if *own && let Some(floor) = Length::from_twips(*floor) {
+        for ((column, floor), parts) in columns.iter_mut().zip(floors).zip(&ending) {
+            if parts.iter().any(|part| part.single)
+                && let Some(floor) = Length::from_twips(*floor)
+            {
                 *column = (*column).max(floor);
             }
         }
@@ -2569,6 +2571,123 @@ fn fill_missing_columns(widths: &mut [Length], table: Length) {
     }
 }
 
+/// One part of a row of a fixed table (`TableGrid::fixed_row_parts`): the skipped columns before
+/// its cells (`w:gridBefore`), a cell, or the skipped columns after its cells (`w:gridAfter`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RowPart {
+    /// Its first grid column.
+    first: usize,
+    /// The grid column after its last.
+    end: usize,
+    /// What it asks for (`w:wBefore`, `w:tcW` or `w:wAfter`): a length, or a percent of the
+    /// table's width; the sum of its grid columns when it asks for no length.
+    asks: Length,
+    /// Whether it is a cell of one column.
+    single: bool,
+    /// Whether it asks for a percent of the table's width (`w:type="pct"`).
+    percent: bool,
+}
+
+/// What the grid column `end` of a fixed table needs, after the columns before it `columns`:
+/// the largest of what each part of `parts` (the parts of rows that end at it) asks for less
+/// the columns before it in the part, and at least 0. Where a part that asks for a percent ends
+/// at the column, only such parts count. `None` when no part ends at it.
+fn column_need(columns: &[Length], end: usize, parts: &[RowPart]) -> Option<Length> {
+    let percents = parts.iter().any(|part| part.percent);
+    parts
+        .iter()
+        .filter(|part| part.percent || !percents)
+        .map(|part| {
+            let before: Length = columns
+                .get(part.first..end)
+                .unwrap_or(&[])
+                .iter()
+                .copied()
+                .sum();
+            part.asks - before
+        })
+        .max()
+        .map(|need| need.max(Length::ZERO))
+}
+
+/// `columns` of a fixed table, together wider than its width `table`, kept from the first while
+/// what is left holds the floors `floors` (whole twips) of the columns after them; the last
+/// column takes the rest of the table.
+fn cut_from_first(columns: &[Length], floors: &[i64], table: Length) -> Vec<Length> {
+    let Some((_, kept)) = columns.split_last() else {
+        return Vec::new();
+    };
+    let mut used = Length::ZERO;
+    let mut out = Vec::with_capacity(columns.len());
+    for (place, column) in kept.iter().enumerate() {
+        let after: i64 = floors.get(place + 1..).map_or(0, |rest| rest.iter().sum());
+        let room = table - used - Length::from_twips(after).unwrap_or(Length::ZERO);
+        let width = (*column).min(room).max(Length::ZERO);
+        out.push(width);
+        used = used + width;
+    }
+    out.push(table - used);
+    out
+}
+
+/// `columns` of a fixed table, together narrower than its width `table`, with the columns that
+/// `ends` does not mark widened in proportion to their widths so that all fill the table. `None`
+/// when those columns have no width.
+fn widen_other_columns(columns: &[Length], ends: &[bool], table: Length) -> Option<Vec<Length>> {
+    let marked: Length = columns
+        .iter()
+        .zip(ends)
+        .filter(|(_, end)| **end)
+        .map(|(width, _)| *width)
+        .sum();
+    let total: Length = columns.iter().copied().sum();
+    let others = i128::from((total - marked).units());
+    let room = i128::from((table - marked).units());
+    (others > 0).then(|| {
+        columns
+            .iter()
+            .enumerate()
+            .map(|(column, width)| {
+                if ends.get(column).copied().unwrap_or(false) {
+                    *width
+                } else {
+                    let units = div_round_i128(i128::from(width.units()) * room, others);
+                    Length::from_units(f_office_units::saturated(units))
+                }
+            })
+            .collect()
+    })
+}
+
+/// `columns` each rounded to the nearest twip, a half up, with the twips left given one to each
+/// column from the first on (`spread_residual`) so that they fill `target` twips.
+fn whole_twips(columns: &[Length], target: i64) -> Vec<i64> {
+    let mut twips: Vec<i64> = columns.iter().map(|width| round_twip(*width)).collect();
+    spread_residual(&mut twips, target);
+    twips
+}
+
+/// `columns`, together narrower than their table of `target` twips, each as its share of their
+/// sum in fiftieths of a percent, rounded to a whole fiftieth, a half up, and that share of the
+/// table rounded to the nearest twip, a half up; the twips left go one to each column from the
+/// first on (`spread_residual`).
+fn whole_fiftieths_twips(columns: &[Length], target: i64) -> Vec<i64> {
+    let total: i128 = columns.iter().map(|width| i128::from(width.units())).sum();
+    if total <= 0 {
+        return whole_twips(columns, target);
+    }
+    let full = i128::from(FULL_PERCENT);
+    let mut twips: Vec<i64> = columns
+        .iter()
+        .map(|width| {
+            let fiftieths = div_round_i128(i128::from(width.units()) * full, total);
+            f_office_units::saturated(div_round_i128(fiftieths * i128::from(target), full))
+        })
+        .collect();
+    spread_residual(&mut twips, target);
+    twips
+}
+
 /// How the widths of a fixed table's columns round while they scale to the table's width, and
 /// where the twips go that the rounding leaves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2708,6 +2827,41 @@ mod tests {
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
+    }
+
+    #[test]
+    fn short_columns_take_whole_fiftieths_of_the_table() {
+        // 20 columns of 144 twips, 20 of 148 and one of 2,160 in a table of 10,000 twips: their
+        // shares of their sum are 90, 92.5 and 1,350 fiftieths, so the second 20 take 93
+        // fiftieths (186 twips) and the 20 twips over come off the first 20 columns.
+        let columns: Vec<Length> = std::iter::repeat_n(tw(144), 20)
+            .chain(std::iter::repeat_n(tw(148), 20))
+            .chain([tw(2160)])
+            .collect();
+        let expected: Vec<i64> = std::iter::repeat_n(179, 20)
+            .chain(std::iter::repeat_n(186, 20))
+            .chain([2700])
+            .collect();
+        assert_eq!(whole_fiftieths_twips(&columns, 10_000), expected);
+    }
+
+    #[test]
+    fn columns_too_wide_keep_their_widths_from_the_first_down_to_the_floors_after_them() {
+        let columns = [tw(6000), tw(3990), tw(3000)];
+        assert_eq!(
+            cut_from_first(&columns, &[20, 20, 20], tw(10_000)),
+            vec![tw(6000), tw(3980), tw(20)]
+        );
+    }
+
+    #[test]
+    fn columns_that_no_part_in_percents_ends_at_widen_to_fill_the_table() {
+        let columns = [tw(2700), tw(2000)];
+        assert_eq!(
+            widen_other_columns(&columns, &[true, false], tw(9000)),
+            Some(vec![tw(2700), tw(6300)])
+        );
+        assert_eq!(widen_other_columns(&columns, &[true, true], tw(9000)), None);
     }
 
     #[test]
