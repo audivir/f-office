@@ -3280,30 +3280,31 @@ fn reads_the_shape_of_each_series_of_3d_columns_and_draws_shapes_in_clustered_co
     }
 }
 
-#[test]
-fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
+fn read_3d_pie_view(view_xml: &str) -> Option<super::PieView> {
     use crate::quirks::ChartPies3D;
 
-    let read_view = |view_xml: &str| {
-        let xml = pie_chart("")
-            .replace("c:pieChart>", "c:pie3DChart>")
-            .replace("<c:plotArea>", &format!("{view_xml}<c:plotArea>"));
-        let doc = parse(&xml);
-        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_pies_3d(ChartPies3D::Picture);
-        let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
-        match part.columns.group {
-            ChartGroup::Pie { view, .. } => view,
-            _ => None,
-        }
-    };
+    let xml = pie_chart("")
+        .replace("c:pieChart>", "c:pie3DChart>")
+        .replace("<c:plotArea>", &format!("{view_xml}<c:plotArea>"));
+    let doc = parse(&xml);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_pies_3d(ChartPies3D::Picture);
+    let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
+    match part.columns.group {
+        ChartGroup::Pie { view, .. } => view,
+        _ => None,
+    }
+}
+
+#[test]
+fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
     assert_eq!(
         (
-            read_view(""),
-            read_view(
+            read_3d_pie_view(""),
+            read_3d_pie_view(
                 r#"<c:view3D><c:rotX val="30"/><c:rAngAx val="0"/><c:perspective val="0"/></c:view3D>"#,
             ),
-            read_view(
+            read_3d_pie_view(
                 r#"<c:view3D><c:rotX val="30"/><c:rAngAx val="1"/><c:perspective val="0"/></c:view3D>"#,
             ),
         ),
@@ -3329,60 +3330,48 @@ fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
 
 #[test]
 fn reads_3d_pie_h_percent_bounds_and_odd_perspective_truncation() {
-    use crate::quirks::ChartPies3D;
-
-    let read_view = |view_xml: &str| {
-        let xml = pie_chart("")
-            .replace("c:pieChart>", "c:pie3DChart>")
-            .replace("<c:plotArea>", &format!("{view_xml}<c:plotArea>"));
-        let doc = parse(&xml);
-        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_pies_3d(ChartPies3D::Picture);
-        let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules).unwrap();
-        match part.columns.group {
-            ChartGroup::Pie { view, .. } => view.unwrap(),
-            _ => panic!("not a pie"),
-        }
-    };
     assert_eq!(
-        read_view(
+        read_3d_pie_view(
             r#"<c:view3D><c:rotX val="20"/><c:hPercent val="150"/><c:perspective val="45"/></c:view3D>"#,
         ),
-        super::PieView {
+        Some(super::PieView {
             tilt: 20,
             field_of_view: 22,
             height_percent: 150,
-        }
+        })
     );
     assert_eq!(
-        read_view(
+        read_3d_pie_view(
             r#"<c:view3D><c:rotX val="30"/><c:hPercent val="500%"/><c:perspective val="240"/></c:view3D>"#,
         ),
-        super::PieView {
+        Some(super::PieView {
             tilt: 30,
             field_of_view: 120,
             height_percent: 500,
-        }
+        })
     );
     assert_eq!(
-        read_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="5"/></c:view3D>"#).height_percent,
+        read_3d_pie_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="5"/></c:view3D>"#)
+            .unwrap()
+            .height_percent,
         5
     );
     // Out-of-range hPercent falls back to 100; rAngAx keeps hPercent while forcing perspective 30.
     assert_eq!(
-        read_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="600"/></c:view3D>"#)
+        read_3d_pie_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="600"/></c:view3D>"#)
+            .unwrap()
             .height_percent,
         100
     );
     assert_eq!(
-        read_view(
+        read_3d_pie_view(
             r#"<c:view3D><c:rotX val="30"/><c:hPercent val="200"/><c:rAngAx val="1"/><c:perspective val="0"/></c:view3D>"#,
         ),
-        super::PieView {
+        Some(super::PieView {
             tilt: 30,
             field_of_view: 15,
             height_percent: 200,
-        }
+        })
     );
 }
 
