@@ -259,21 +259,13 @@ impl WrittenView {
         })
     }
 
-    /// Resolves omitted tilt/turn defaults and checks angle and depth ranges.
-    ///
-    /// For right-angle axes (`perspective: None`), omitted `rotX`/`rotY` take `missing` and both
-    /// must lie in `0..=90`. For perspective axes (`perspective: Some(_)`), Word defaults omitted
-    /// `rotX`/`rotY` to `(0, 0)`, `rotX` lies in `0..=90`, and `rotY` lies in the front
-    /// hemisphere (`0..=90` or `270..=360`).
+    /// Resolves omitted tilt/turn defaults via `missing` (from `ChartViewAngles`) and checks
+    /// angle and depth ranges. Right-angle views allow `rotX` and `rotY` in `0..=90`; perspective
+    /// views allow `rotX` in `0..=90` and `rotY` in the front hemisphere (`0..=90` or `270..=360`).
     fn seen(self, missing: (i64, i64)) -> Option<ColumnView> {
-        let (default_tilt, default_turn) = if self.perspective.is_some() {
-            (0, 0)
-        } else {
-            missing
-        };
         let (tilt, turn) = (
-            self.tilt.unwrap_or(default_tilt),
-            self.turn.unwrap_or(default_turn),
+            self.tilt.unwrap_or(missing.0),
+            self.turn.unwrap_or(missing.1),
         );
         let tilt_ok = (0..=LARGEST_ANGLE).contains(&tilt);
         let turn_ok = if self.perspective.is_some() {

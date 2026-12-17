@@ -3091,17 +3091,17 @@ fn reads_a_missing_tilt_and_turn_of_3d_columns_as_the_saving_application_says() 
     // flag: on in a later document, and off, in perspective, in an early one. The earlier
     // reading takes 0, and a missing c:rAngAx off, whatever saved the document.
     let cases = [
-        (right, EarlyWord, measured, Some((15, 20))),
-        (&tilt_30, EarlyWord, measured, Some((30, 20))),
-        (&turn_40, EarlyWord, measured, Some((15, 40))),
-        (&without_values, EarlyWord, measured, Some((15, 20))),
-        (right, Other, measured, Some((0, 0))),
-        (&tilt_30, Other, measured, Some((30, 0))),
-        (&without_values, Other, measured, Some((0, 0))),
-        (turned, Other, measured, Some((15, 20))),
-        (turned, EarlyWord, measured, None),
-        (right, EarlyWord, unknown, Some((0, 0))),
-        (turned, Other, unknown, None),
+        (right, EarlyWord, measured, Some((15, 20, None))),
+        (&tilt_30, EarlyWord, measured, Some((30, 20, None))),
+        (&turn_40, EarlyWord, measured, Some((15, 40, None))),
+        (&without_values, EarlyWord, measured, Some((15, 20, None))),
+        (right, Other, measured, Some((0, 0, None))),
+        (&tilt_30, Other, measured, Some((30, 0, None))),
+        (&without_values, Other, measured, Some((0, 0, None))),
+        (turned, Other, measured, Some((15, 20, None))),
+        (turned, EarlyWord, measured, Some((15, 20, Some(30)))),
+        (right, EarlyWord, unknown, Some((0, 0, None))),
+        (turned, Other, unknown, Some((15, 20, Some(30)))),
     ];
     for (inside, saving, (angles, flags), expected) in cases {
         let xml = columns_3d_chart(&format!("<c:view3D>{inside}</c:view3D>"), "", "");
@@ -3115,7 +3115,9 @@ fn reads_a_missing_tilt_and_turn_of_3d_columns_as_the_saving_application_says() 
         let group =
             super::read(&mut reader, doc.root().unwrap(), rules).map(|part| part.columns.group);
         let view = match group {
-            Ok(ChartGroup::Columns3D { view, .. }) => Some((view.tilt, view.turn)),
+            Ok(ChartGroup::Columns3D { view, .. }) => {
+                Some((view.tilt, view.turn, view.perspective))
+            }
             _ => None,
         };
         assert_eq!(view, expected, "{inside} in {saving:?}, {angles:?}");
