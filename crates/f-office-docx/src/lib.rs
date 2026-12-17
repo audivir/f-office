@@ -970,9 +970,10 @@ impl ParsedDocx {
             &options.hyphenation_patterns,
             reading.warnings,
         );
-        loaded
+        let upright_sections = loaded
             .body
             .place_pages(reader, loaded.settings.gutter_at_top);
+        warn_of_upright_sections(upright_sections, &main, reading.warnings);
         attach_parts(
             package,
             &image_loader,
@@ -1699,6 +1700,17 @@ fn stories_refer_to_styles(sections: &Sections<SectionLayout>) -> bool {
     sections
         .iter()
         .any(|s| stories(&s.headers) || stories(&s.footers))
+}
+
+/// Warns once for each of the `count` sections whose text runs down the page (`w:textDirection`
+/// `tbRl`) and which the target lays out upright.
+fn warn_of_upright_sections(count: usize, main: &str, warnings: &mut Warnings) {
+    for _ in 0..count {
+        warnings.push(Warning::FeatureNotSupported {
+            part: f_office_warnings::Name::new(main),
+            feature: Feature::SectionTextDirection,
+        });
+    }
 }
 
 /// Warns once for each section whose footnotes stand elsewhere than at the bottom of the page

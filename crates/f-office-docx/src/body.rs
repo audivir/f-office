@@ -1350,12 +1350,32 @@ impl Body {
     /// and each page side below the smallest side that the target prints that side. Then moves
     /// the gutter of every section to the top margin when `gutter_at_top`, as the setting
     /// `w:gutterAtTop` asks. A section whose grid snaps characters keeps its character cells
-    /// where the target lays them out, with its lines on the grid's line pitch.
-    pub(crate) fn place_pages(&mut self, reader: ReaderSettings, gutter_at_top: bool) {
+    /// where the target lays them out, with its lines on the grid's line pitch, and a section
+    /// whose text runs down the page keeps its turned page where the target lays it out so.
+    /// Gives the number of sections whose text runs down the page that the target lays out
+    /// upright.
+    pub(crate) fn place_pages(&mut self, reader: ReaderSettings, gutter_at_top: bool) -> usize {
         self.place_template_page(&reader.template_section());
         self.raise_page_sides(reader.smallest_page_side());
         self.place_gutters(gutter_at_top);
         self.place_snap_grids(reader);
+        self.place_turned_pages(reader)
+    }
+
+    /// Keeps the turned page of each section whose text runs down the page
+    /// (`Section::turned_page`) where the target of `reader` lays such a section out on a turned
+    /// page; else the section lays out upright. Gives the number of sections that lose their
+    /// turned page.
+    fn place_turned_pages(&mut self, reader: ReaderSettings) -> usize {
+        let mut upright = 0;
+        for part in &mut self.sections {
+            let section = &mut part.section;
+            if section.turned_page && !reader.turns_pages() {
+                section.turned_page = false;
+                upright += 1;
+            }
+        }
+        upright
     }
 
     /// Keeps the character cells of each section whose grid snaps characters

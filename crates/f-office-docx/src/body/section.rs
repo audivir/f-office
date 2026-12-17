@@ -3,7 +3,7 @@
 
 use f_office_paint::Orientation;
 use f_office_units::{Edges, Length};
-use f_office_xml::enumeration::{Values, another, own};
+use f_office_xml::enumeration::{Drawn, Values, another, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::note_setup::{ByNoteKind, NoteProps};
@@ -17,7 +17,7 @@ use crate::props::{
 };
 use crate::reader::PartReader;
 use crate::styles::SideMargins;
-use crate::table::turns_text;
+use crate::table::{TEXT_DIRECTION, TextDirection, turns_text};
 use crate::warnings::Feature;
 
 /// The relationship IDs of the headers or of the footers of a section.
@@ -94,6 +94,11 @@ pub struct Section {
     pub(crate) char_cells: Option<Length>,
     /// The numbers of the body lines in the left margin (`w:lnNumType`).
     pub line_numbers: Option<LineNumbers>,
+    /// Whether the section lays out its body on a turned page: its text direction is `tbRl`
+    /// (`rl` in the Strict schema) and the target lays such a section out so. Its lines run down
+    /// the page from the top margin and stack from the right margin to the left, with the glyphs
+    /// of the East Asian font side upright and the others turned with their line.
+    pub(crate) turned_page: bool,
 }
 
 /// The numbers that a section draws beside its body lines (`w:lnNumType`).
@@ -257,11 +262,13 @@ pub(super) const CHAPTER_SEPARATOR: &Values<ChapterSeparator> = &Values::new(&[
 ]);
 
 impl Section {
-    /// Whether this section shares the same physical page size and orientation as `other`.
+    /// Whether this section shares the same physical page size and orientation as `other`,
+    /// and lays out its body on a turned page where `other` does.
     pub(crate) fn same_page_size(&self, other: &Self) -> bool {
         self.width == other.width
             && self.height == other.height
             && self.orientation == other.orientation
+            && self.turned_page == other.turned_page
     }
 
     /// Writes a page number in the section's page number format.
@@ -278,6 +285,29 @@ impl Section {
         self.top = self.top.checked_add(self.gutter).unwrap_or(self.top);
         self.gutter = Length::ZERO;
         self
+    }
+
+    /// The section as its body lays out: for a section on a turned page
+    /// ([`Self::turned_page`]), the page turned a quarter to the left, as wide as the page is
+    /// high and as high as it is wide, with the page's top margin at its left, its right margin
+    /// at its top, its bottom margin at its right and its left margin, with the gutter, at its
+    /// bottom; its header and footer stay on the page and do not move its body. The section
+    /// itself otherwise.
+    pub(crate) const fn body_frame(&self) -> Self {
+        if !self.turned_page {
+            return *self;
+        }
+        Self {
+            width: self.height,
+            height: self.width,
+            top: self.right,
+            right: self.bottom,
+            bottom: self.left,
+            left: self.top,
+            gutter: Length::ZERO,
+            fixed: (true, true),
+            ..*self
+        }
     }
 
     /// The left and right margins of a page of the section for `mode` and page parity `even`:
@@ -346,6 +376,7 @@ impl Default for Section {
             indent_char_space: None,
             char_cells: None,
             line_numbers: None,
+            turned_page: false,
         }
     }
 }
@@ -692,9 +723,12 @@ pub(super) fn read_section_part(reader: &mut PartReader, node: NodeId, end: usiz
         .child(node, W, "pgNumType")
         .and_then(|n| doc.attribute(n, Some(W), "start"))
         .is_some();
-    warn_of_text_direction(reader, node);
+    let turned_page = read_text_direction(reader, node);
     SectionPart {
-        section: read_section(reader, node),
+        section: Section {
+            turned_page,
+            ..read_section(reader, node)
+        },
         headers: read_references(reader, node, "headerReference"),
         footers: read_references(reader, node, "footerReference"),
         start,
@@ -708,19 +742,30 @@ pub(super) fn read_section_part(reader: &mut PartReader, node: NodeId, end: usiz
     }
 }
 
-/// Warns when a section's text direction (`w:textDirection`) is a name of `ST_TextDirection`
-/// other than upright from left to right (`lrTb`, `tb` in the Strict schema): the section's
-/// text is laid out upright (ECMA-376 Part 1, `w:textDirection` of the section properties). A
-/// value outside the type counts as missing, with a warning, and changes nothing else.
-fn warn_of_text_direction(reader: &mut PartReader, node: NodeId) {
-    let turned = reader
+/// Reads a section's text direction (`w:textDirection`, ECMA-376 Part 1, of the section
+/// properties) as whether the section's text runs down the page in lines that stack from right
+/// to left (`tbRl`, `rl` in the Strict schema), which a target may lay out on a turned page.
+/// Warns when the direction is another name of `ST_TextDirection` that turns the text, which the
+/// section lays out upright. A value outside the type counts as missing, with a warning, and
+/// changes nothing else.
+fn read_text_direction(reader: &mut PartReader, node: NodeId) -> bool {
+    let Some(direction) = reader.doc.child(node, W, "textDirection") else {
+        return false;
+    };
+    let down = reader
         .doc
-        .child(node, W, "textDirection")
-        .and_then(|direction| reader.or_missing(direction, "val", turns_text))
+        .attribute(direction, Some(W), "val")
+        .and_then(|name| TEXT_DIRECTION.find(name))
+        .is_some_and(|(direction, _, drawn)| {
+            *direction == TextDirection::TopToBottom && drawn == Drawn::Own
+        });
+    let turned = reader
+        .or_missing(direction, "val", turns_text)
         .unwrap_or(false);
-    if turned {
+    if turned && !down {
         reader.feature_not_supported(Feature::SectionTextDirection);
     }
+    down
 }
 
 /// `ST_Border` of a side of a page border: the line styles that F-Office draws on a page, as it

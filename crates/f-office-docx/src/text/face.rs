@@ -464,6 +464,23 @@ impl Face {
         self.single_line.east_asian_room(&self.metrics)
     }
 
+    /// The room that a line of a turned frame gives the face above and below its text beyond
+    /// that of an upright line and beyond the share `share` of its size (a numerator and a
+    /// denominator) by which every turned line is taller: for a font made for East Asian text,
+    /// its East Asian room taken of its own line grown by that share, less the room of its own
+    /// line, at the line size; 0 for another font. Gives it as a length and, where it is a whole
+    /// number of them, in parts of `params::HEIGHT_PARTS_PER_POINT` of a point.
+    #[must_use]
+    pub(crate) fn turned_east_asian_room(&self, (part, whole): (i64, i64)) -> (Length, Option<i64>) {
+        let em = i64::from(self.metrics.units_per_em.max(1));
+        let grown = self.own_line() + div_round(em * part, whole.max(1));
+        let units = self.single_line.east_asian_room_of(&self.metrics, grown) - self.east_asian_extra();
+        let per_part = em * Length::UNITS_PER_POINT;
+        let scaled = units * self.line_size.units() * crate::params::HEIGHT_PARTS_PER_POINT;
+        let parts = (scaled % per_part == 0).then_some(scaled / per_part);
+        (self.scale_to(units, self.line_size), parts)
+    }
+
     /// The room that a font made for East Asian text gets below a line of `line` whole pixels,
     /// in whole pixels: [`crate::params::EAST_ASIAN_LINE_EXTRA`] of the line, rounded to the
     /// nearest pixel; 0 for another font.

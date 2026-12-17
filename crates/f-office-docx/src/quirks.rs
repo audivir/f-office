@@ -4390,6 +4390,32 @@ pub enum SnapToCharsGrid {
 }
 quirk!(SnapToCharsGrid: NoGrid, LinesAndCells);
 
+/// How the target lays out a section whose text direction runs its text down the page in lines
+/// that stack from right to left (`w:textDirection` `tbRl` of `w:sectPr`, `rl` in the Strict
+/// schema).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum VerticalSection {
+    /// Upright, as a section without a text direction, with the warning
+    /// `section-text-direction-not-supported`. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Across,
+    /// On a turned page: the body lays out upright in a frame as wide as the page is high and
+    /// as high as it is wide, with the page's top margin at its left, its right margin at its
+    /// top, its bottom margin at its right and its left margin at its bottom, and each page of
+    /// it turns a quarter to the right onto the page. The lines run down the page from the top
+    /// margin and stack from the right margin to the left, as the lines of a turned table cell
+    /// do, with the glyphs of the East Asian font side upright and the others turned with their
+    /// line, as in a text box of `eaVert`.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    TurnedPage,
+}
+quirk!(VerticalSection: Across, TurnedPage);
+
 /// The theme of the target's own default template. A document without a theme part takes its
 /// Latin fonts for its theme font references, among them the minor font that the template's run
 /// defaults name when the document has no `w:rPrDefault`, and its color scheme for its theme
@@ -10187,6 +10213,8 @@ pub struct Quirks {
     pub(crate) small_page_sides: SmallPageSides,
     /// See [`SnapToCharsGrid`].
     pub(crate) snap_to_chars_grid: SnapToCharsGrid,
+    /// See [`VerticalSection`].
+    pub(crate) vertical_section: VerticalSection,
     /// See [`TemplateTheme`].
     pub(crate) template_theme: TemplateTheme,
     /// See [`LinkedStyles`].
@@ -10804,6 +10832,7 @@ pub const NAMES: &[&str] = &[
     PageWithoutSection::NAME,
     SmallPageSides::NAME,
     SnapToCharsGrid::NAME,
+    VerticalSection::NAME,
     GlyphSegments::NAME,
     DeviceAdvance::NAME,
     ComputedFieldFormat::NAME,
@@ -11262,6 +11291,7 @@ impl Quirks {
             page_without_section: one(variant)?,
             small_page_sides: one(variant)?,
             snap_to_chars_grid: one(variant)?,
+            vertical_section: one(variant)?,
             glyph_segments: one(variant)?,
             device_advance: one(variant)?,
             computed_field_format: one(variant)?,
@@ -11688,6 +11718,7 @@ impl Quirks {
             |quirks| chosen(quirks.page_without_section),
             |quirks| chosen(quirks.small_page_sides),
             |quirks| chosen(quirks.snap_to_chars_grid),
+            |quirks| chosen(quirks.vertical_section),
             |quirks| chosen(quirks.glyph_segments),
             |quirks| chosen(quirks.device_advance),
             |quirks| chosen(quirks.computed_field_format),

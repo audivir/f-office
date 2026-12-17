@@ -1,7 +1,8 @@
 //! The text of a table cell with a turned text direction (`w:textDirection` of `btLr` or
-//! `tbRl`).
+//! `tbRl`), and the pages of a section whose body lays out on a turned page.
 
 use super::{Slot, align};
+use crate::body::Section;
 use crate::grid::TextObject;
 use crate::layout::{CellPlace, Column, Layout, LineTurn, TurnedGlyphs, Within, decisions};
 use crate::table::{TextDirection, VerticalAlign};
@@ -27,6 +28,34 @@ pub(in crate::layout) const DOWN: Turn = Turn {
 };
 
 impl Layout<'_> {
+    /// Turns the items `items` of the page `index`, and the records of the lines that it holds,
+    /// from the frame in which the body of a section on a turned page `page` lays out
+    /// ([`Section::body_frame`]) onto the page: a quarter to the right, the frame's top left
+    /// corner onto the page's top right corner, so that the frame's lines run down the page and
+    /// stack from its right side. A picture stays upright where the target draws a turned
+    /// cell's pictures upright, and turns with the frame otherwise. Does nothing for a section
+    /// that is not on a turned page.
+    pub(in crate::layout) fn turn_page(&mut self, items: &mut [Item], (index, page): (usize, &Section)) {
+        if !page.turned_page {
+            return;
+        }
+        let places = ((Length::ZERO, Length::ZERO), (page.width, Length::ZERO));
+        let images = if decisions::upright_picture(&self.context.quirks, ()).is_some() {
+            TurnedImages::MoveUpright
+        } else {
+            TurnedImages::TurnWithFrame
+        };
+        let object = TextObject::of(&self.device);
+        for item in items {
+            turn_item(item, places, DOWN, images);
+            write_across(item, &object);
+        }
+        for line in self.output.placed.iter_mut().filter(|line| line.page == index) {
+            let own = line.text.turn.as_deref().copied();
+            line.text.turn = Some(Box::new(turn_frame(own, places, DOWN)));
+        }
+    }
+
     /// Lays out the turned cells of a row from `top` to `bottom` ([`Self::turned_content`]).
     pub(super) fn turned_contents(&mut self, slots: &[Slot], (top, bottom): (Length, Length)) {
         for slot in slots.iter().filter(|slot| slot.turned()) {

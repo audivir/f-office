@@ -272,6 +272,12 @@ value = "Raised"
 [quirks.SnapToCharsGrid]
 value = "LinesAndCells"
 
+# Word for Windows lays out a section whose text runs down the page (tbRl) on a turned page: its
+# lines run down from the top margin and stack from the right margin to the left, its East Asian
+# glyphs upright and the others turned with their line.
+[quirks.VerticalSection]
+value = "TurnedPage"
+
 # The theme of the default template of Word for Windows without a signed-in account is the
 # Office theme of 2013 to 2022, with Calibri and Calibri Light: a document without default run
 # properties and without a theme part draws its text in Calibri, and its theme colors take the

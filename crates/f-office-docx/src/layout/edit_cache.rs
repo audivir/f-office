@@ -2360,8 +2360,8 @@ impl Layout<'_> {
             .then(super::style_refs::Record::default);
         self.east_asian_text = ckpt.east_asian_text;
         self.section = ckpt.section;
-        self.take_section_device();
         self.section_index = SectionIndex::from_raw(ckpt.section_index);
+        self.take_section_device();
         let pages_into_section = start_page.saturating_sub(ckpt.section_first_page);
         self.section_first_page = 0;
         self.section_title_page = ckpt

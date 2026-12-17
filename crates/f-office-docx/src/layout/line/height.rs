@@ -176,6 +176,11 @@ struct LineMetrics {
     face_room: (Length, Option<i64>),
     /// The largest font size that the line height of the faces that give the ascent uses.
     size: Length,
+    /// The most room that a line of a turned frame gives its faces made for East Asian text
+    /// above and below their text beyond the turned line room
+    /// ([`crate::text::Face::turned_east_asian_room`]), as a length and, where it is whole, in
+    /// parts of `params::HEIGHT_PARTS_PER_POINT` of a point; 0 outside a turned frame.
+    turned_east_asian: (Length, Option<i64>),
 }
 
 /// The height of a line of the spacing `n` in 240ths whose single line is `single` whole parts
@@ -493,12 +498,13 @@ impl Layout<'_> {
             shift_room,
             face_room,
             size,
+            turned_east_asian,
         } = self.line_metrics(line, mark, depth);
         let fit_room = decisions::fit_room(&self.context.quirks, || {
             self.fit_room(line, (ascent, descent), rule)
         });
         let (ascent, descent, whole_single) =
-            self.turned_room((ascent, descent, whole_single), size);
+            self.turned_room((ascent, descent, whole_single), (size, turned_east_asian));
         // On an aligned line (`w:textAlignment`), `top` may push above-win-top room past the
         // unaligned top, and vertical shifts may pull the deepest non-label bottom upward.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -873,21 +879,30 @@ impl Layout<'_> {
         })
     }
 
+    /// The share of the size by which a line of the text of the turned frame that the layout
+    /// fills is taller than an upright line, where the target's `TurnedLineRoom` is
+    /// `SizeShare` (`params::TURNED_LINE_ROOM`); `None` outside a turned frame and where the
+    /// target's turned lines keep their size.
+    fn turned_share(&self) -> Option<(i64, i64)> {
+        let turned = matches!(self.column.within, Within::TurnedFrame(..));
+        turned
+            .then(|| decisions::turned_line_room(&self.context.quirks))
+            .flatten()
+    }
+
     /// The ascent, the descent and the whole single line of a line whose font size is `size`,
     /// grown for a line of a turned frame's text where the target's `TurnedLineRoom` is
     /// `SizeShare`: by the share `params::TURNED_LINE_ROOM` of the size, half added to the
     /// ascent and half to the descent, and to the whole single line where the share is a whole
-    /// number of its parts, which a size in half points always gives.
+    /// number of its parts, which a size in half points always gives; then by the room
+    /// `east_asian` that the line's faces made for East Asian text take of their grown lines,
+    /// once above and once below.
     fn turned_room(
         &self,
         (ascent, descent, whole_single): (Length, Length, Option<i64>),
-        size: Length,
+        (size, (east_asian, whole_east_asian)): (Length, (Length, Option<i64>)),
     ) -> (Length, Length, Option<i64>) {
-        let turned = matches!(self.column.within, Within::TurnedFrame(..));
-        let Some((part, whole)) = turned
-            .then(|| decisions::turned_line_room(&self.context.quirks))
-            .flatten()
-        else {
+        let Some((part, whole)) = self.turned_share() else {
             return (ascent, descent, whole_single);
         };
         let room = size * part;
@@ -895,13 +910,33 @@ impl Layout<'_> {
         let parts = room.units() * params::HEIGHT_PARTS_PER_POINT;
         let per_part = whole * Length::UNITS_PER_POINT;
         let whole_room = (parts % per_part == 0).then_some(parts / per_part);
+        let whole_rooms = whole_room
+            .zip(whole_east_asian)
+            .map(|(room, east_asian)| room + 2 * east_asian);
         (
-            ascent + half,
-            descent + (room.div_round(whole) - half),
+            ascent + half + east_asian,
+            descent + (room.div_round(whole) - half) + east_asian,
             whole_single
-                .zip(whole_room)
+                .zip(whole_rooms)
                 .map(|(single, room)| single + room),
         )
+    }
+
+    /// The most room that the faces `faces` of a line of a turned frame take above and below
+    /// their text beyond the turned line room ([`crate::text::Face::turned_east_asian_room`]),
+    /// as a length and in the whole parts of the face that takes the most; 0 outside a turned
+    /// frame and where the target's turned lines keep their size.
+    fn turned_east_asian_room(&self, faces: &[FaceIndex]) -> (Length, Option<i64>) {
+        let Some(share) = self.turned_share() else {
+            return (Length::ZERO, Some(0));
+        };
+        faces
+            .iter()
+            .filter_map(|i| self.shaper.faces().get(*i))
+            .map(|face| face.turned_east_asian_room(share))
+            .fold((Length::ZERO, Some(0)), |most, room| {
+                if room.0 > most.0 { room } else { most }
+            })
     }
 
     /// The room of the paragraph's bottom border that the box of its last line (`last`) holds
@@ -1053,6 +1088,7 @@ impl Layout<'_> {
             shift_room,
             face_room: self.face_room(&text, whole_text),
             size,
+            turned_east_asian: self.turned_east_asian_room(&faces),
         };
         self.apply_object_run_metrics(&mut metrics, alone, &object_faces, object_depth);
         metrics

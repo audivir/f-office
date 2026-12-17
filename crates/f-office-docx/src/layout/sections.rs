@@ -162,7 +162,8 @@ impl Layout<'_> {
     /// same page size and orientation as the current section).
     pub(super) fn continues_on_same_page(&self, index: usize) -> bool {
         self.sections.get(index).is_some_and(|next| {
-            next.start == SectionStart::Continuous && self.section.same_page_size(&next.section)
+            next.start == SectionStart::Continuous
+                && self.section.same_page_size(&next.section.body_frame())
         })
     }
 
@@ -331,9 +332,9 @@ impl Layout<'_> {
         if restart != Some(LineNumberRestart::Continuous) {
             self.output.line_count.0 = 0;
         }
-        self.section = section;
-        self.take_section_device();
+        self.section = section.body_frame();
         self.section_index = SectionIndex(index);
+        self.take_section_device();
         self.section_first_page = self.output.pages.len();
         self.section_title_page = Some(self.output.pages.len());
         self.take_side_margins(&section);
@@ -400,21 +401,27 @@ impl Layout<'_> {
         }
     }
 
-    /// Lays out on the printer's dots of the current section's page size and orientation.
+    /// Lays out on the printer's dots of the page size and orientation of the section of the
+    /// page being filled, and outside a table cell in the frame that holds the section's body
+    /// ([`super::Within::of_body`]).
     pub(super) fn take_section_device(&mut self) {
-        self.device = self.device.with_page(
-            self.section.width,
-            self.section.height,
-            self.section.orientation,
-        );
+        let page = self.section_of(self.section_index);
+        self.device = self
+            .device
+            .with_page(page.width, page.height, page.orientation);
+        if self.column.cell.is_none() {
+            self.column.within = super::Within::of_body(&page);
+        }
     }
 
-    /// Gives the page being filled the side margins of `section` for its side.
+    /// Gives the page being filled the side margins of `section` for its side, as its body
+    /// lays out ([`Section::body_frame`]).
     pub(super) fn take_side_margins(&mut self, section: &Section) {
         let number = self.page_number(self.output.pages.len());
         let even = matches!(Parity::of(number), Parity::Even);
-        (self.section.left, self.section.right) =
-            section.side_margins(self.settings.side_margins, even);
+        (self.section.left, self.section.right) = section
+            .body_frame()
+            .side_margins(self.settings.side_margins, even);
     }
 }
 

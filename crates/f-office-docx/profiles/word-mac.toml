@@ -864,6 +864,10 @@ value = "AsWritten"
 [quirks.SnapToCharsGrid]
 value = "NoGrid"
 
+# A section whose text runs down the page (tbRl) lays out upright.
+[quirks.VerticalSection]
+value = "Across"
+
 # The theme of Word for Mac's default template is the Office theme since 2023, with Aptos and
 # Aptos Display: a document without default run properties and without a theme part draws its
 # text in Aptos, and its theme colors take the colors of that theme.

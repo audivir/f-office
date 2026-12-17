@@ -46,8 +46,8 @@ use crate::quirks::{
     NumberForms, OwnSeparatorSpacing, PageWithoutSection, ParagraphStyleReference,
     ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns, Quirks, RepeatedNoteId,
     RunStyleReference, SavedDateWithoutPicture, SectionEndFoot, SmallPageSides, SnapToCharsGrid,
-    TemplateTheme, TocLinkStyle, UnderlineForms, VmlPictureRoom, VmlPreviewRoom, VmlTextPath,
-    ZeroFontSize,
+    TemplateTheme, TocLinkStyle, UnderlineForms, VerticalSection, VmlPictureRoom, VmlPreviewRoom,
+    VmlTextPath, ZeroFontSize,
 };
 use crate::reader::PartReader;
 use crate::styles::{Styles, TemplateStyles, Theme};
@@ -75,6 +75,7 @@ pub(crate) struct ReaderSettings {
     page_without_section: PageWithoutSection,
     small_page_sides: SmallPageSides,
     snap_to_chars_grid: SnapToCharsGrid,
+    vertical_section: VerticalSection,
     repeated_note_id: RepeatedNoteId,
     body_field_results: BodyFieldResults,
     header_field_results: HeaderFieldResults,
@@ -128,6 +129,7 @@ impl ReaderSettings {
             page_without_section: quirks.page_without_section,
             small_page_sides: quirks.small_page_sides,
             snap_to_chars_grid: quirks.snap_to_chars_grid,
+            vertical_section: quirks.vertical_section,
             repeated_note_id: quirks.repeated_note_id,
             body_field_results: quirks.body_field_results,
             header_field_results: quirks.header_field_results,
@@ -273,6 +275,15 @@ impl ReaderSettings {
         }
     }
 
+    /// The settings with the quirk `VerticalSection` as `value`, as the tests choose it.
+    #[cfg(test)]
+    pub(crate) const fn with_vertical_section(self, value: VerticalSection) -> Self {
+        Self {
+            vertical_section: value,
+            ..self
+        }
+    }
+
     /// The settings with the quirk `RepeatedNoteId` as `value`, as the tests choose it.
     #[cfg(test)]
     pub(crate) const fn with_repeated_notes(self, value: RepeatedNoteId) -> Self {
@@ -402,6 +413,17 @@ impl ReaderSettings {
             SnapToCharsGrid::NoGrid => None,
             // quirk: SnapToCharsGrid::LinesAndCells (src/quirks.rs)
             SnapToCharsGrid::LinesAndCells => cells,
+        }
+    }
+
+    /// Whether the target lays out a section whose text runs down the page (`w:textDirection`
+    /// `tbRl`) on a turned page: under `VerticalSection::TurnedPage`, and not under `Across`,
+    /// where the section lays out upright.
+    pub(crate) const fn turns_pages(self) -> bool {
+        match self.vertical_section {
+            VerticalSection::Across => false,
+            // quirk: VerticalSection::TurnedPage (src/quirks.rs)
+            VerticalSection::TurnedPage => true,
         }
     }
 

@@ -1908,6 +1908,18 @@ enum TurnedGlyphs {
 }
 
 impl Within {
+    /// What holds the body of the section `section`: the page, or for a section on a turned
+    /// page ([`Section::turned_page`]) a frame that turns a quarter to the right onto the page,
+    /// whose lines lie on the frame's dots and whose glyphs of the East Asian font side stand
+    /// upright.
+    const fn of_body(section: &Section) -> Self {
+        if section.turned_page {
+            Self::TurnedFrame(true, table::DOWN, TurnedGlyphs::EastAsianUpright)
+        } else {
+            Self::Page
+        }
+    }
+
     /// The parts of the column's left edge in an upright table cell, or none outside one.
     const fn cell_edge(self) -> Option<CellEdgeParts> {
         match self {
@@ -1992,15 +2004,17 @@ impl<'a> Layout<'a> {
         shaper: Shaper<'a>,
         numbering: Numbering,
     ) -> Self {
-        let section = sections.first().section;
-        let (columns, column) = initial_columns(&section, &context.quirks);
+        let page = sections.first().section;
+        let section = page.body_frame();
+        let (columns, mut column) = initial_columns(&section, &context.quirks);
+        column.within = Within::of_body(&page);
         Self {
             context,
             stories,
             styles: context.styles,
             settings: context.settings,
             numbering,
-            device: section_device(context, &section),
+            device: section_device(context, &page),
             sections,
             section,
             shaper: shaper.with_east_asian_default(context.styles.default_run()),

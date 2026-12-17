@@ -1169,16 +1169,18 @@ impl<'a> Layout<'a> {
         self.output.page_numbers.push(page_text);
         self.output.body_areas.push(area);
         let cells = self.cell_slots_flat();
-        let (items, body_places) = self.placed_page_items();
+        let (mut items, body_places) = self.placed_page_items();
         self.place_cell_slots(cells, &body_places);
         self.output.page_body_places.push(body_places);
         // A page keeps its exact size; the target's PDF writer rounds it in the output stage.
-        // The page carries its section's orientation to the PDF writer's page offsets.
-        let section = &self.section;
+        // The page carries its section's orientation to the PDF writer's page offsets. The body
+        // of a section on a turned page turns onto it.
+        let page = self.section_of(self.section_index);
+        self.turn_page(&mut items, (index, &page));
         self.output.pages.push(Page::new(
-            section.width,
-            section.height,
-            section.orientation,
+            page.width,
+            page.height,
+            page.orientation,
             items,
         ));
         crate::work::count(crate::work::Counter::PagesLaidOut, 1);
