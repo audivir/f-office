@@ -840,9 +840,8 @@ impl Layout<'_> {
     }
 
     /// Measures `shape`'s height on this page when a wrap that meets the table over its height
-    /// starts below `self.y`: a floating table's wrap, or, where `whole`, any square or top and
-    /// bottom wrap but a tight or through one. Returns zero otherwise, so that the other inline
-    /// tables do no extra work.
+    /// starts below `self.y`: a floating table's wrap, or, where `whole`, any wrap. Returns zero
+    /// otherwise, so that the other inline tables do no extra work.
     fn measure_table_for_wraps(&mut self, shape: &mut Shape, whole: bool) -> Length {
         let y = self.y;
         let square_below = |sq: &super::floating::Square| sq.top > y && sq.meets_over_height(whole);
@@ -888,21 +887,21 @@ impl Layout<'_> {
     }
 
     /// Computes the remaining height of a continuation inline table starting from `from_index`
-    /// (with `already` height from a split row's continuation part) when at least one
-    /// floating-table wrap on the current page starts below `self.y`; returns zero otherwise.
+    /// (with `already` height from a split row's continuation part) when at least one wrap on
+    /// the current page that meets the table over its height starts below `self.y`: a
+    /// floating table's wrap, or any wrap where the whole table moves for such wraps
+    /// ([`WrapsInsideTable::Table`]). Returns zero otherwise.
     fn continuation_floating_height(
         &mut self,
         shape: &mut Shape,
         from_index: usize,
         already: Length,
     ) -> Length {
-        let Some(max_top) = self
-            .squares
-            .iter()
-            .filter(|sq| sq.kind == SquareKind::Table && sq.top > self.y)
-            .map(|sq| sq.top)
-            .max()
-        else {
+        let (y, whole) = (self.y, self.wraps_inside(shape) == WrapsInsideTable::Table);
+        let squares = self.squares.iter().filter(|sq| sq.meets_over_height(whole));
+        let bands = self.bands.iter().filter(|_| whole).map(|band| band.top);
+        let tops = squares.map(|sq| sq.top).chain(bands);
+        let Some(max_top) = tops.filter(|&top| top > y).max() else {
             return Length::ZERO;
         };
         let need = (max_top - self.y + Length::from_units(1)).saturating_sub(already);
@@ -911,9 +910,10 @@ impl Layout<'_> {
 
     /// Realigns `shape` to the new column/page and clears any floating wraps (such as header
     /// drawings or page-anchored floating tables) overlapping the continuation table at the top
-    /// of the page. Before mode 15, a narrow continuation table may shift beside a `wrapSquare`
-    /// drawing; in mode 15+, a continuation table keeps its horizontal place and moves below
-    /// overlapping wraps.
+    /// of the page, or inside its `table_height` where the whole table moves for such wraps
+    /// ([`WrapsInsideTable::Table`]). Before mode 15, a narrow continuation table may shift
+    /// beside a `wrapSquare` drawing; in mode 15+, a continuation table keeps its horizontal
+    /// place and moves below overlapping wraps.
     fn realign_and_clear_continuation(
         &mut self,
         shape: &mut Shape,
@@ -932,6 +932,7 @@ impl Layout<'_> {
             return dx;
         };
         let start_y = self.y;
+        let whole_height = self.wraps_inside(shape) == WrapsInsideTable::Table;
         let resolved = resolve_table_wraps(
             TableWrapQuery {
                 start_y,
@@ -940,7 +941,7 @@ impl Layout<'_> {
                 table_span: (grid_start, grid_end),
                 table_height,
                 allow_side_shift: !self.uses_modern_floating_layout(),
-                whole_height: false,
+                whole_height,
             },
             &self.bands,
             &self.squares,
@@ -1550,7 +1551,7 @@ fn intruding_band_below(
 }
 
 /// Squares overlapping `y` (or `[y, y + table_height)` for floating tables, and for every square
-/// but a tight or through one where `whole_height`) that intrude into `[col_left, col_right]`.
+/// where `whole_height`) that intrude into `[col_left, col_right]`.
 fn intruding_squares(
     squares: &[super::floating::Square],
     (y, table_height, whole_height): (Length, Length, bool),

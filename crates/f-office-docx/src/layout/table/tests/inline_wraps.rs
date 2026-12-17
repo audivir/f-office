@@ -1,13 +1,17 @@
-//! An inline table of the body against the square and top and bottom wraps of floating drawings
-//! that start below its top, inside its height. Where the target moves the table for them
-//! (`InlineTableWraps::InsideHeight`), such a wrap moves, before compatibility mode 15, each row
-//! that it meets across into a gap beside it or below it, and from mode 15 the whole table. A
-//! tight wrap moves nothing. Elsewhere (`InlineTableWraps::AtTop`) the table lies over it.
+//! An inline table of the body against the wraps of floating drawings that start below its top,
+//! inside its height. Where the target moves the table for them
+//! (`InlineTableWraps::InsideHeight`), a square or top and bottom wrap moves, before
+//! compatibility mode 15, each row that it meets across into a gap beside it or below it, and a
+//! tight wrap nothing; from mode 15 any wrap moves the whole table, and on each page where the
+//! table goes on, the table's part there. Elsewhere (`InlineTableWraps::AtTop`) the table lies
+//! over it.
 
 use f_office_paint::DisplayList;
 use f_office_units::Length;
 
-use crate::layout::testing::{AnchoredShape, NORMAL, SQUARE_WRAP, find, p, pass_with, table};
+use crate::layout::testing::{
+    AnchoredShape, NORMAL, SQUARE_WRAP, find, find_all, p, pass_with, table,
+};
 use crate::numbering::Numbering;
 use crate::quirks::InlineTableWraps;
 
@@ -55,11 +59,21 @@ fn body(drawing: &str, (cells, rows): (usize, usize)) -> String {
 /// The layout of `body` in compatibility mode `mode` where the wraps inside an inline table's
 /// height move it as `wraps` says.
 fn laid(body: &str, mode: u32, wraps: InlineTableWraps) -> DisplayList {
+    laid_with_header(body, None, mode, wraps)
+}
+
+/// The layout of `body` under the header `header`, as [`laid`] lays it out.
+fn laid_with_header(
+    body: &str,
+    header: Option<&str>,
+    mode: u32,
+    wraps: InlineTableWraps,
+) -> DisplayList {
     let target = crate::layout::testing::on_base_with(|p| p.with_variant(wraps));
     pass_with(
         body,
         (NORMAL, Some(mode)),
-        None,
+        header,
         Numbering::default(),
         target,
     )
@@ -129,13 +143,44 @@ fn moves_a_narrow_table_across_into_the_gap_beside_the_wrap() {
 }
 
 #[test]
-fn leaves_the_table_over_a_tight_wrap_inside_it() {
-    for mode in [14, 15] {
-        let moved = moves(
-            &body(&rectangle(150, 140, TIGHT_WRAP), (3, 1)),
-            mode,
-            "abcz",
-        );
-        assert_eq!(moved, [(0, 0); 4], "{mode}");
-    }
+fn leaves_the_rows_over_a_tight_wrap_inside_them_before_mode_15() {
+    let moved = moves(&body(&rectangle(150, 140, TIGHT_WRAP), (3, 1)), 14, "abcz");
+    assert_eq!(moved, [(0, 0); 4]);
+}
+
+#[test]
+fn moves_the_whole_table_below_a_tight_wrap_inside_it_from_mode_15() {
+    let square = moves(&body(&rectangle(150, 140, SQUARE_WRAP), (3, 1)), 15, "abcz");
+    let tight = moves(&body(&rectangle(150, 140, TIGHT_WRAP), (3, 1)), 15, "abcz");
+    assert!(tight[0].1 > 0, "{tight:?}");
+    assert_eq!(tight, square);
+}
+
+#[test]
+fn moves_the_part_of_the_table_on_each_page_below_a_wrap_inside_it_from_mode_15() {
+    // The header's rectangle from 650 to 680 pt lies inside the body of every page of 72 to
+    // 720 pt. A table of 20 rows of at least half an inch moves below it on the first page and
+    // keeps one row there; on each later page its part, which runs past the rectangle's top,
+    // moves below it again and keeps one row, until the rows left end above the rectangle.
+    let header = format!("<w:p><w:r>{}</w:r></w:p>", rectangle(150, 650, SQUARE_WRAP));
+    let letters: Vec<String> = ('a'..='t').map(|ch| p(&ch.to_string())).collect();
+    let cells: Vec<&str> = letters.iter().map(String::as_str).collect();
+    let row = r#"<w:trHeight w:val="720" w:hRule="atLeast"/>"#;
+    let rows: Vec<(&str, &[&str])> = cells
+        .iter()
+        .map(|cell| (row, std::slice::from_ref(cell)))
+        .collect();
+    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
+    let body = p("z") + &table("", &[6000], &rows) + page;
+    let pages = |wraps| {
+        let list = laid_with_header(&body, Some(&header), 15, wraps);
+        ('a'..='t')
+            .map(|ch| find_all(&list, ch)[0].0)
+            .collect::<Vec<_>>()
+    };
+    // From the fifth page the 16 rows left, of 36 pt each, end at 648 pt, above the rectangle.
+    let mut expected = vec![0, 1, 2, 3];
+    expected.resize(20, 4);
+    assert_eq!(pages(InlineTableWraps::InsideHeight), expected);
+    assert_eq!(pages(InlineTableWraps::AtTop)[1], 0);
 }

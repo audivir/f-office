@@ -2762,14 +2762,10 @@ fn inside_band(
 
 impl Square {
     /// Whether this wrap meets an inline table that it overlaps anywhere in the table's height,
-    /// rather than only where it covers the table's top: a floating table's wrap always, and a
-    /// square wrap where `whole`.
+    /// rather than only where it covers the table's top: a floating table's wrap always, and
+    /// every other wrap where `whole`.
     pub(super) const fn meets_over_height(&self, whole: bool) -> bool {
-        match self.kind {
-            SquareKind::Table => true,
-            SquareKind::Square => whole,
-            SquareKind::Polygon => false,
-        }
+        matches!(self.kind, SquareKind::Table) || whole
     }
 
     /// The left and right edges that a line from `top` to `bottom` keeps out of: the bounds

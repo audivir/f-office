@@ -6240,9 +6240,9 @@ pub enum OutsideCellDrawings {
 }
 quirk!(OutsideCellDrawings: CellFlow, RowFlow);
 
-/// Which square and top and bottom wraps of floating drawings, text boxes and frames move an
-/// inline table of the body: only those that cover the table's top, or also those that start
-/// below its top, inside its height (`layout::table`, `layout::table::row_flow`).
+/// Which wraps of floating drawings, text boxes and frames move an inline table of the body:
+/// only those that cover the table's top, or also those that start below its top, inside its
+/// height (`layout::table`, `layout::table::row_flow`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InlineTableWraps {
     /// Only a wrap that covers the table's top moves it, across beside the wrap or down below
@@ -6253,12 +6253,13 @@ pub enum InlineTableWraps {
     /// - class: undocumented
     /// - status: derived
     AtTop,
-    /// A square or top and bottom wrap that starts inside the table's height moves it too.
-    /// Before compatibility mode 15 it moves each row that it meets, as the row flow moves rows:
+    /// A wrap that starts inside the table's height moves it too. Before compatibility mode 15
+    /// a square or top and bottom wrap moves each row that it meets, as the row flow moves rows:
     /// across into the first gap beside it that is as wide as the table, or else down to its
-    /// bottom, while the rows above it stay. From mode 15 it moves the whole table so, as a
-    /// floating table's wrap does. A tight or through wrap moves the table only where it covers
-    /// the table's top.
+    /// bottom, while the rows above it stay; a tight or through wrap moves the table only where
+    /// it covers the table's top. From mode 15 any of these wraps moves the whole table so, as a
+    /// floating table's wrap does, and on each later page where the table goes on, its part
+    /// there.
     ///
     /// - class: undocumented
     /// - status: derived
