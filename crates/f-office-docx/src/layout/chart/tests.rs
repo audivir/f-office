@@ -12650,13 +12650,8 @@ fn lays_out_outer_manual_data_table_with_capped_wrapping_stub_and_factor_title()
 }
 
 #[test]
-fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppression() {
-    use crate::chart::{
-        CategoryLevels, ChartGroup, Marker, MarkerSymbol, StyleWidth, Trendline, TrendlineType,
-        VaryPoints,
-    };
-    use crate::quirks::ChartScatter;
-    use f_office_drawingml::shape::CompoundLine;
+fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
+    use crate::chart::{CategoryLevels, Trendline, TrendlineType, VaryPoints};
 
     // 1. Explicit-fill single-series bar chart with vary_points lists multi-level flattened categories.
     let mut bar = columns(150, 0);
@@ -12714,8 +12709,14 @@ fn lays_out_varied_single_series_legends_multilevel_scatter_and_trendline_suppre
     let tl_entries = super::legend::legend_entries(&bar_tl);
     let tl_names: Vec<_> = tl_entries.iter().map(|e| e.name.as_deref()).collect();
     assert_eq!(tl_names, vec![Some("Series 1"), Some("Linear (Series 1)")]);
+}
 
-    // 3. Single-series scatter with vary_points lists formatted X values and paints varied markers.
+#[test]
+fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
+    use crate::chart::{ChartGroup, Marker, MarkerSymbol, StyleWidth, VaryPoints};
+    use crate::quirks::ChartScatter;
+    use f_office_drawingml::shape::CompoundLine;
+
     let mut scatter = five_points(ChartGroup::Scatter {
         looks: vec![LineLook {
             width: Some(StyleWidth::Set(points(2))),

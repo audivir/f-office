@@ -1591,7 +1591,7 @@ impl Columns {
                         )) =>
             {
                 match &self.group {
-                    ChartGroup::Scatter { x_values, .. } => x_values.first().is_none(),
+                    ChartGroup::Scatter { x_values, .. } => x_values.is_empty(),
                     _ => self.category_names.is_none(),
                 }
             }
@@ -7480,50 +7480,13 @@ fn resolve_series_table(
         }
     }
     let is_date_expanded = date_expanded.is_some();
-    let (category_names, category_levels, date_label_skip, empty_date_slots) =
-        if let Some(expanded) = date_expanded {
-            (
-                Some(expanded.category_names),
-                None,
-                expanded.label_skip,
-                expanded.empty_date_slots,
-            )
-        } else {
-            let (names, levels) =
-                category_names_and_levels(first_categories, category_axis, categories, rules);
-            (names, levels, None, Vec::new())
-        };
+    let cat_labels = resolve_category_labels(
+        date_expanded,
+        (first_categories, category_axis, categories, rules),
+    );
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
-    let vary_points = if vary_by_category && series.len() == 1 && !is_date_expanded {
-        match group {
-            ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
-                let point_count = match group {
-                    ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
-                    _ => categories,
-                };
-                let colors = style_palette
-                    .and_then(|palette| {
-                        (0..point_count)
-                            .map(|k| style_color_for(palette, k, point_count))
-                            .collect::<Option<Vec<_>>>()
-                    })
-                    .unwrap_or_default();
-                Some(VaryPoints { colors, vary_line })
-            }
-            ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Columns3D { .. } => {
-                Some(VaryPoints {
-                    colors: Vec::new(),
-                    vary_line: false,
-                })
-            }
-            ChartGroup::Areas { .. }
-            | ChartGroup::Combo { .. }
-            | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => None,
-        }
-    } else {
-        None
-    };
+    let varied = vary_by_category && series.len() == 1 && !is_date_expanded;
+    let vary_points = resolve_vary_points(group, (varied, vary_line), (categories, style_palette));
     Ok(ResolvedSeries {
         series,
         other_labels,
@@ -7533,12 +7496,86 @@ fn resolve_series_table(
         series_trendlines,
         categories,
         data_table,
-        category_names,
-        category_levels,
-        date_label_skip,
-        empty_date_slots,
+        category_names: cat_labels.names,
+        category_levels: cat_labels.levels,
+        date_label_skip: cat_labels.date_label_skip,
+        empty_date_slots: cat_labels.empty_date_slots,
         vary_points,
     })
+}
+
+/// Resolved category label fields returned by [`resolve_category_labels`].
+struct ResolvedCategoryLabels {
+    names: Option<Vec<String>>,
+    levels: Option<CategoryLevels>,
+    date_label_skip: Option<u32>,
+    empty_date_slots: Vec<Vec<bool>>,
+}
+
+/// Resolves category labels, multi-level hierarchy, date skip step, and empty date-slot masks.
+fn resolve_category_labels(
+    date_expanded: Option<date_axis::ExpandedDateAxis>,
+    (first_categories, category_axis, categories, rules): (
+        Option<CategoryCache>,
+        &Axis,
+        usize,
+        PlotRules,
+    ),
+) -> ResolvedCategoryLabels {
+    if let Some(expanded) = date_expanded {
+        ResolvedCategoryLabels {
+            names: Some(expanded.category_names),
+            levels: None,
+            date_label_skip: expanded.label_skip,
+            empty_date_slots: expanded.empty_date_slots,
+        }
+    } else {
+        let (names, levels) =
+            category_names_and_levels(first_categories, category_axis, categories, rules);
+        ResolvedCategoryLabels {
+            names,
+            levels,
+            date_label_skip: None,
+            empty_date_slots: Vec::new(),
+        }
+    }
+}
+
+/// Resolves per-point color variation for a single-series bar, 3-D column, line, or scatter chart.
+fn resolve_vary_points(
+    group: &ChartGroup,
+    (active, vary_line): (bool, bool),
+    (categories, style_palette): (usize, Option<StylePalette>),
+) -> Option<VaryPoints> {
+    if !active {
+        return None;
+    }
+    match group {
+        ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
+            let point_count = match group {
+                ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
+                _ => categories,
+            };
+            let colors = style_palette
+                .and_then(|palette| {
+                    (0..point_count)
+                        .map(|k| style_color_for(palette, k, point_count))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or_default();
+            Some(VaryPoints { colors, vary_line })
+        }
+        ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Columns3D { .. } => {
+            Some(VaryPoints {
+                colors: Vec::new(),
+                vary_line: false,
+            })
+        }
+        ChartGroup::Areas { .. }
+        | ChartGroup::Combo { .. }
+        | ChartGroup::Pie { .. }
+        | ChartGroup::Doughnut { .. } => None,
+    }
 }
 
 /// Boxes an optional chart element `<c:spPr>` look when style looks are enabled.

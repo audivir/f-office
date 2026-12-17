@@ -3673,17 +3673,16 @@ impl Layout<'_> {
         for run in indexed.split(Option::is_none) {
             let mut prev: Option<Point> = None;
             for &(idx, drawn) in run.iter().flatten() {
-                if let Some(from) = prev {
-                    if let Some(seg_color) = colors.get(idx).and_then(|c| c.resolve(&theme.colors))
-                    {
-                        let paint = decisions::translucent_paint(&self.context.quirks, seg_color);
-                        items.extend(line_item(
-                            look,
-                            vec![from, drawn],
-                            Some(width),
-                            (paint, clip),
-                        )?);
-                    }
+                if let Some(from) = prev
+                    && let Some(seg_color) = colors.get(idx).and_then(|c| c.resolve(&theme.colors))
+                {
+                    let paint = decisions::translucent_paint(&self.context.quirks, seg_color);
+                    items.extend(line_item(
+                        look,
+                        vec![from, drawn],
+                        Some(width),
+                        (paint, clip),
+                    )?);
                 }
                 prev = Some(drawn);
             }
