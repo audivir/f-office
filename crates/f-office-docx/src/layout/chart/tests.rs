@@ -12114,11 +12114,8 @@ fn omits_zero_length_bars_even_when_plot_edge_is_off_device_grid() {
     );
 }
 
-#[test]
-fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
-    use crate::chart::{AxisTicks, ChartTicks, TickMark};
+fn tick_test_rects(ticks: crate::chart::ChartTicks) -> Vec<f_office_paint::Rect> {
     use f_office_drawingml::shape::{Geometry, ShapeLook};
-    use f_office_paint::Rect;
 
     let gray = Rgb {
         r: 0x89,
@@ -12149,16 +12146,7 @@ fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
     chart.scale.minor_unit = Some(decimal("5"));
     chart.value_axis = axis_line.clone();
     chart.axis = axis_line;
-    chart.ticks = ChartTicks {
-        category: AxisTicks {
-            major: TickMark::Cross,
-            minor: TickMark::Outside,
-        },
-        value: AxisTicks {
-            major: TickMark::Inside,
-            minor: TickMark::Cross,
-        },
-    };
+    chart.ticks = ticks;
     let mut items = Vec::new();
     with_layout_on(
         |p| p.with_variant(ChartPlotArea::FontLines),
@@ -12172,70 +12160,54 @@ fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
             items = layout.columns(&chart, frame).unwrap().0;
         },
     );
-    let rects: Vec<&Rect> = items
-        .iter()
+    items
+        .into_iter()
         .filter_map(|it| match it {
             Item::Rect(r) if r.color == gray => Some(r),
             _ => None,
         })
-        .collect();
-    // Primary value axis: 3 major inside ticks (len = top/3) + 9 minor cross ticks (len = 2 * top/4).
-    let h_ticks: Vec<&Rect> = rects
+        .collect()
+}
+
+#[test]
+fn draws_major_and_minor_axis_ticks_for_in_out_and_cross_forms() {
+    use crate::chart::{AxisTicks, ChartTicks, TickMark};
+
+    let rects = tick_test_rects(ChartTicks {
+        category: AxisTicks {
+            major: TickMark::Cross,
+            minor: TickMark::Outside,
+        },
+        value: AxisTicks {
+            major: TickMark::Inside,
+            minor: TickMark::Cross,
+        },
+    });
+    // Value axis: 3 major inside (top/3) + 9 minor cross (2 * top/4).
+    let h_ticks: Vec<_> = rects
         .iter()
-        .copied()
         .filter(|r| r.height < points(1) && r.width > points(1) && r.width < points(10))
         .collect();
-    assert_eq!(h_ticks.len(), 3 + 9, "3 major + 9 minor value-axis ticks");
+    assert_eq!(h_ticks.len(), 12);
     let min_w = h_ticks.iter().map(|r| r.width).min().unwrap();
     let max_w = h_ticks.iter().map(|r| r.width).max().unwrap();
-    assert!(
-        max_w > min_w,
-        "minor cross (2 * top/4) must exceed major in (top/3)"
-    );
-    let major_in: Vec<&Rect> = h_ticks
-        .iter()
-        .copied()
-        .filter(|r| r.width == min_w)
-        .collect();
-    let minor_cross: Vec<&Rect> = h_ticks
-        .iter()
-        .copied()
-        .filter(|r| r.width == max_w)
-        .collect();
-    assert_eq!(major_in.len(), 3);
-    assert_eq!(minor_cross.len(), 9);
-    // Minor cross ticks center symmetrically on the axis line (major_in.x == axis_x).
+    assert!(max_w > min_w);
+    let major_in: Vec<_> = h_ticks.iter().filter(|r| r.width == min_w).collect();
+    let minor_cross: Vec<_> = h_ticks.iter().filter(|r| r.width == max_w).collect();
+    assert_eq!((major_in.len(), minor_cross.len()), (3, 9));
     let axis_x = major_in[0].x;
     assert!(minor_cross[0].x < axis_x && minor_cross[0].x + minor_cross[0].width > axis_x);
 
-    // Category axis (4 bands): 5 major cross ticks (len = 2 * top/3) + 5 minor outside ticks
-    // (4 interval midpoints + far end, len = top/4).
-    let v_ticks: Vec<&Rect> = rects
+    // Category axis (4 bands): 5 major cross (2 * top/3) + 5 minor outside (4 midpoints + end).
+    let v_ticks: Vec<_> = rects
         .iter()
-        .copied()
         .filter(|r| r.width < points(1) && r.height > points(1) && r.height < points(10))
         .collect();
-    assert_eq!(
-        v_ticks.len(),
-        5 + 5,
-        "5 major cross + 5 minor outside category ticks"
-    );
+    assert_eq!(v_ticks.len(), 10);
     let min_h = v_ticks.iter().map(|r| r.height).min().unwrap();
     let max_h = v_ticks.iter().map(|r| r.height).max().unwrap();
-    assert!(
-        max_h > min_h,
-        "major cross (2 * top/3) must exceed minor out (top/4)"
-    );
-    let cat_major: Vec<&Rect> = v_ticks
-        .iter()
-        .copied()
-        .filter(|r| r.height == max_h)
-        .collect();
-    let cat_minor: Vec<&Rect> = v_ticks
-        .iter()
-        .copied()
-        .filter(|r| r.height == min_h)
-        .collect();
-    assert_eq!(cat_major.len(), 5);
-    assert_eq!(cat_minor.len(), 5);
+    assert!(max_h > min_h);
+    let cat_major = v_ticks.iter().filter(|r| r.height == max_h).count();
+    let cat_minor = v_ticks.iter().filter(|r| r.height == min_h).count();
+    assert_eq!((cat_major, cat_minor), (5, 5));
 }

@@ -4162,8 +4162,9 @@ impl Layout<'_> {
             outward_positive,
         ) {
             let mut minor_offsets: Vec<Length> = offsets
-                .windows(2)
-                .map(|pair| pair[0] + (pair[1] - pair[0]).div_toward_zero(2))
+                .iter()
+                .zip(offsets.iter().skip(1))
+                .map(|(&a, &b)| a + (b - a).div_toward_zero(2))
                 .collect();
             if let Some(&last) = offsets.last() {
                 minor_offsets.push(last);
