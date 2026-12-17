@@ -97,8 +97,73 @@ impl PageSize {
     }
 }
 
-/// What a blank document has: its page, whether the page lies on its side, and the margins on
-/// its four sides. The default is an upright A4 page with margins of 1 in.
+/// An East Asian language of a blank document's text, as a person's language gives it, with
+/// the font of its East Asian text: the body font of that language's script in Word's Office
+/// theme, the font of a new document of Word set up for that language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum EastAsianDefaults {
+    /// Japanese (`ja-JP`), in Yu Mincho.
+    Japanese,
+    /// Chinese in simplified characters (`zh-CN`), in `DengXian`.
+    SimplifiedChinese,
+    /// Chinese in traditional characters (`zh-TW`), in `PMingLiU`.
+    TraditionalChinese,
+    /// Korean (`ko-KR`), in Malgun Gothic.
+    Korean,
+}
+
+impl EastAsianDefaults {
+    /// The East Asian language of the language tag `tag` (BCP 47, such as a browser's
+    /// `ja-JP` or `zh-Hant-TW`), or none for a language that is not one: `ja` is Japanese, `ko`
+    /// Korean, `zh` with the script `Hant` or the region `TW`, `HK` or `MO` traditional Chinese,
+    /// and any other `zh` simplified Chinese.
+    #[must_use]
+    pub fn of_tag(tag: &str) -> Option<Self> {
+        let lower = tag.trim().replace('_', "-").to_ascii_lowercase();
+        let mut subtags = lower.split('-');
+        match subtags.next()? {
+            "ja" => Some(Self::Japanese),
+            "ko" => Some(Self::Korean),
+            "zh" => {
+                let traditional =
+                    subtags.any(|subtag| matches!(subtag, "hant" | "tw" | "hk" | "mo"));
+                Some(if traditional {
+                    Self::TraditionalChinese
+                } else {
+                    Self::SimplifiedChinese
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The language's tag in a document's `w:lang/@w:eastAsia`.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Japanese => "ja-JP",
+            Self::SimplifiedChinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::Korean => "ko-KR",
+        }
+    }
+
+    /// The font of the language's East Asian text, with its character set and family in the
+    /// font table.
+    const fn font(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Japanese => ("Yu Mincho", "80", "roman"),
+            Self::SimplifiedChinese => ("DengXian", "86", "auto"),
+            Self::TraditionalChinese => ("PMingLiU", "88", "roman"),
+            Self::Korean => ("Malgun Gothic", "81", "swiss"),
+        }
+    }
+}
+
+/// What a blank document has: its page, whether the page lies on its side, the margins on its
+/// four sides, and the East Asian language of its text. The default is an upright A4 page with
+/// margins of 1 in and English for East Asian text as for all text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct BlankDocument {
@@ -108,6 +173,9 @@ pub struct BlankDocument {
     pub landscape: bool,
     /// The margin on each side of the page, which the section writes in whole twips.
     pub margins: Length,
+    /// The East Asian language of the text, which the document defaults give its East Asian
+    /// text with that language's font; none gives it English and Arial, as all text.
+    pub east_asian: Option<EastAsianDefaults>,
 }
 
 impl Default for BlankDocument {
@@ -116,6 +184,7 @@ impl Default for BlankDocument {
             page: PageSize::A4,
             landscape: false,
             margins: Length::from_units(Length::UNITS_PER_INCH),
+            east_asian: None,
         }
     }
 }
@@ -196,9 +265,9 @@ impl BlankDocument {
             .map(|&(target, kind, id)| (id, kind, target))
             .collect();
         parts.push(("word/_rels/document.xml.rels", relationships(&named)));
-        parts.push(("word/styles.xml", styles()));
+        parts.push(("word/styles.xml", styles(self.east_asian)));
         parts.push(("word/settings.xml", settings()));
-        parts.push(("word/fontTable.xml", font_table()));
+        parts.push(("word/fontTable.xml", font_table(self.east_asian)));
         parts.push(("word/numbering.xml", numbering()));
         Ok(parts)
     }
@@ -335,13 +404,17 @@ pub(crate) fn format_abstract_num(id: u32, bullet: bool, ns_attr: &str) -> Strin
     )
 }
 
-/// The styles part: the document defaults of 11 pt text in [`FONT`], and the styles `Normal`,
+/// The styles part: the document defaults of 11 pt text in [`FONT`], East Asian text in the
+/// font and the language of `east_asian` when it gives one, and the styles `Normal`,
 /// `Title`, `Heading1` to `Heading3`, `Caption`, `ListParagraph` and `TableGrid`, with the
 /// default character, table and numbering styles. The first style of each type is the default
 /// of its type.
-fn styles() -> String {
+fn styles(east_asian: Option<EastAsianDefaults>) -> String {
+    let (east_font, east_tag) = east_asian.map_or((FONT, "en-US"), |language| {
+        (language.font().0, language.tag())
+    });
     let mut styles = format!(
-        r#"{DECLARATION}<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{FONT}" w:eastAsia="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#
+        r#"{DECLARATION}<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{FONT}" w:eastAsia="{east_font}" w:hAnsi="{FONT}" w:cs="{FONT}"/><w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:eastAsia="{east_tag}" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>"#
     );
     let mut types: Vec<&str> = Vec::new();
     let mut add = |kind: &'static str, id: &str, name: &str, content: &str| {
@@ -414,10 +487,17 @@ fn settings() -> String {
     )
 }
 
-/// The font table part, which describes [`FONT`].
-fn font_table() -> String {
+/// The font table part, which describes [`FONT`] and the font of `east_asian` when it gives
+/// one.
+fn font_table(east_asian: Option<EastAsianDefaults>) -> String {
+    let east = east_asian.map_or_else(String::new, |language| {
+        let (name, charset, family) = language.font();
+        format!(
+            r#"<w:font w:name="{name}"><w:charset w:val="{charset}"/><w:family w:val="{family}"/><w:pitch w:val="variable"/></w:font>"#
+        )
+    });
     format!(
-        r#"{DECLARATION}<w:fonts xmlns:w="{W}"><w:font w:name="{FONT}"><w:panose1 w:val="020B0604020202020204"/><w:charset w:val="00"/><w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font></w:fonts>"#
+        r#"{DECLARATION}<w:fonts xmlns:w="{W}"><w:font w:name="{FONT}"><w:panose1 w:val="020B0604020202020204"/><w:charset w:val="00"/><w:family w:val="swiss"/><w:pitch w:val="variable"/></w:font>{east}</w:fonts>"#
     )
 }
 

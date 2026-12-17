@@ -65,6 +65,9 @@ thread_local! {
     /// The fonts that the page named, with their count of faces, for the files that it loads
     /// later.
     static PAGE_FONTS: RefCell<Option<(FontDb, usize)>> = const { RefCell::new(None) };
+    /// The person's language when the editor started, which a new document's East Asian text
+    /// takes.
+    static PAGE_LOCALE: RefCell<Option<String>> = const { RefCell::new(None) };
     /// The active browser-reserved-key listener, removed on [`destroy_editor`].
     static KEY_GUARD: RefCell<Option<KeyGuard>> = const { RefCell::new(None) };
     /// The listeners that stamp the browser's events for the input ledger, removed on
@@ -501,6 +504,8 @@ pub async fn start_editor(
     let container = page_container(&host)?;
     let theme = page_theme(&host).map_err(|error| JsValue::from_str(&error))?;
     let unit = start_unit(&host).map_err(|error| JsValue::from_str(&error))?;
+    let locale = crate::host::web::page_locale(&host).map_err(|error| JsValue::from_str(&error))?;
+    PAGE_LOCALE.with(|slot| *slot.borrow_mut() = Some(locale));
     let host = WebHost::new(&host)?;
 
     let mut fonts = FontDb::new();
@@ -713,8 +718,18 @@ pub fn new_document_docx() -> Result<Uint8Array, JsValue> {
 }
 
 /// F-Office's blank document as a DOCX file, which the editor opens once, as any other file.
+/// Its East Asian text takes the language and the font of the person's language when that is
+/// Japanese, Chinese or Korean ([`f_office::EastAsianDefaults::of_tag`]), as a new document of
+/// Word set up for that language does: the page's `locale` when the editor started, or else
+/// the browser's first language.
 fn blank_docx() -> Result<Vec<u8>, JsValue> {
-    f_office::blank_document(&f_office::BlankDocument::default())
+    let locale = PAGE_LOCALE
+        .with(|slot| slot.borrow().clone())
+        .or_else(crate::host::web::browser_language)
+        .unwrap_or_default();
+    let mut options = f_office::BlankDocument::default();
+    options.east_asian = f_office::EastAsianDefaults::of_tag(&locale);
+    f_office::blank_document(&options)
         .map_err(|err| JsValue::from_str(&format!("cannot make a new document: {err}")))
 }
 

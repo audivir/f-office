@@ -1,7 +1,7 @@
 //! The blank document (**Blank document**): a new DOCX file of the parts that the DOCX crate
 //! writes, zipped by the package writer.
 
-pub use f_office_docx::blank::{BlankDocument, BlankError, PageSize};
+pub use f_office_docx::blank::{BlankDocument, BlankError, EastAsianDefaults, PageSize};
 use f_office_opc::{Limits, write_new_package};
 
 /// A new DOCX file of the blank document `options`: one empty paragraph in one section of its
@@ -121,6 +121,65 @@ mod tests {
         }
         options.margins = "4.2in".parse().unwrap();
         assert!(blank_document(&options).is_ok());
+    }
+
+    #[test]
+    fn takes_the_east_asian_language_of_a_language_tag() {
+        use super::EastAsianDefaults as L;
+        for (tag, language) in [
+            ("ja-JP", Some(L::Japanese)),
+            ("ja", Some(L::Japanese)),
+            ("ko-KR", Some(L::Korean)),
+            ("zh-CN", Some(L::SimplifiedChinese)),
+            ("zh-Hans-SG", Some(L::SimplifiedChinese)),
+            ("zh", Some(L::SimplifiedChinese)),
+            ("zh-TW", Some(L::TraditionalChinese)),
+            ("zh-HK", Some(L::TraditionalChinese)),
+            ("zh-Hant", Some(L::TraditionalChinese)),
+            ("zh_tw", Some(L::TraditionalChinese)),
+            ("en-US", None),
+            ("", None),
+        ] {
+            assert_eq!(L::of_tag(tag), language, "{tag}");
+        }
+    }
+
+    #[test]
+    fn writes_the_east_asian_text_defaults_and_font_of_its_language() {
+        use super::EastAsianDefaults as L;
+        // Each language writes the defaults of its East Asian text and its font, and the
+        // document has no finding of the package check.
+        for (language, font, tag) in [
+            (L::Japanese, "Yu Mincho", "ja-JP"),
+            (L::SimplifiedChinese, "DengXian", "zh-CN"),
+            (L::TraditionalChinese, "PMingLiU", "zh-TW"),
+            (L::Korean, "Malgun Gothic", "ko-KR"),
+        ] {
+            let mut options = BlankDocument::default();
+            options.east_asian = Some(language);
+            let docx = blank_document(&options).unwrap();
+            let package = Package::open(&docx, &Limits::default()).unwrap();
+            let part = |name| String::from_utf8(package.part(name).unwrap().to_vec()).unwrap();
+            let styles = part("word/styles.xml");
+            assert!(
+                styles.contains(&format!(
+                    r#"<w:rFonts w:ascii="Arial" w:eastAsia="{font}" w:hAnsi="Arial" w:cs="Arial"/>"#
+                )) && styles.contains(&format!(
+                    r#"<w:lang w:val="en-US" w:eastAsia="{tag}" w:bidi="ar-SA"/>"#
+                )),
+                "{styles}"
+            );
+            assert!(
+                part("word/fontTable.xml").contains(&format!(r#"<w:font w:name="{font}">"#)),
+                "{font}"
+            );
+            for target in crate::Target::all() {
+                let findings =
+                    crate::package_check::check(&docx, target, &crate::Limits::default());
+                assert_eq!(findings.unwrap(), [], "{language:?} {target}");
+            }
+            assert_eq!(opened(&options).page_count(), 1);
+        }
     }
 
     #[test]

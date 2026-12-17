@@ -25,7 +25,7 @@ mod search;
 pub mod suite;
 mod unlaid;
 
-pub use blank::{BlankDocument, BlankError, PageSize, blank_document};
+pub use blank::{BlankDocument, BlankError, EastAsianDefaults, PageSize, blank_document};
 pub use block_formats::block_formats;
 pub use fidelity::{
     FidelityLevel, FidelityReport, FontMatchKind, FontStatus, MissingGlyphGroup, Omission,

@@ -356,19 +356,28 @@ pub fn start_unit(state: &JsValue) -> Result<MeasurementUnit, String> {
     if let Some(unit) = page_unit(state)? {
         return Ok(unit);
     }
+    Ok(MeasurementUnit::from_locale(&page_locale(state)?))
+}
+
+/// The person's language: the page's `locale`, a language tag such as `ja-JP`, or else the
+/// browser's first language; empty when no language is known.
+///
+/// # Errors
+///
+/// The page's `locale` is not text.
+pub fn page_locale(state: &JsValue) -> Result<String, String> {
     let locale = field(state, "locale");
-    let locale = if locale.is_undefined() {
-        browser_language().unwrap_or_default()
+    if locale.is_undefined() {
+        Ok(browser_language().unwrap_or_default())
     } else {
         locale
             .as_string()
-            .ok_or_else(|| "the host gave a locale that is not text".to_owned())?
-    };
-    Ok(MeasurementUnit::from_locale(&locale))
+            .ok_or_else(|| "the host gave a locale that is not text".to_owned())
+    }
 }
 
 /// The browser's first language, as `navigator.languages` orders them, or `navigator.language`.
-fn browser_language() -> Option<String> {
+pub fn browser_language() -> Option<String> {
     let navigator = web_sys::window()?.navigator();
     navigator
         .languages()
