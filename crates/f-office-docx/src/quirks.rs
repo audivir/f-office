@@ -5459,6 +5459,31 @@ pub enum RightToLeftCenteredLine {
 }
 quirk!(RightToLeftCenteredLine: Exact, OnDots);
 
+/// Whether the letters of a word that lies in two neighbouring runs join across the runs'
+/// border, so that the letters on both sides take the forms that the joined word gives them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LetterJoins {
+    /// Only where the runs are measured as one text: their properties are equal but for those
+    /// that change no glyph. Each other run is shaped alone, and its first and last letters
+    /// take the forms of a word's start and end. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    OneText,
+    /// Also where the runs differ only in properties that Word draws on the glyphs without
+    /// changing them: the face hint, the East Asian face, the colour, the position, the kerning,
+    /// the underline and its colour, the strikethrough, the shading and the highlight, and, for
+    /// two runs of complex script formatting, the Latin face, bold, italic and size. Each run
+    /// keeps its own drawing, and its first and last letters take their forms from the letters
+    /// of the neighbouring run. A difference in the complex script face, bold, italic or size,
+    /// the scale, the character spacing or the direction still breaks the joining.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    DrawingDifferences,
+}
+quirk!(LetterJoins: OneText, DrawingDifferences);
+
 /// Where the spaces at the end of a line of a left-to-right paragraph lie that belong to runs
 /// with `w:rtl` right after the line's written text (`layout::bidi`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10142,6 +10167,8 @@ pub struct Quirks {
     pub(crate) right_to_left_count: RightToLeftCount,
     /// See [`RightToLeftCenteredLine`].
     pub(crate) right_to_left_centered_line: RightToLeftCenteredLine,
+    /// See [`LetterJoins`].
+    pub(crate) letter_joins: LetterJoins,
     /// See [`RightToLeftEndSpace`].
     pub(crate) right_to_left_end_space: RightToLeftEndSpace,
     /// See [`RightToLeftTrailingSpaceEnd`].
@@ -10739,6 +10766,7 @@ pub const NAMES: &[&str] = &[
     VerticalPlacements::NAME,
     RightToLeftCount::NAME,
     RightToLeftCenteredLine::NAME,
+    LetterJoins::NAME,
     RightToLeftEndSpace::NAME,
     RightToLeftTrailingSpaceEnd::NAME,
     RightToLeftEndSpaceObject::NAME,
@@ -11192,6 +11220,7 @@ impl Quirks {
             vertical_placements: one(variant)?,
             right_to_left_count: one(variant)?,
             right_to_left_centered_line: one(variant)?,
+            letter_joins: one(variant)?,
             right_to_left_end_space: one(variant)?,
             right_to_left_trailing_space_end: one(variant)?,
             right_to_left_end_space_object: one(variant)?,
@@ -11613,6 +11642,7 @@ impl Quirks {
             chosen(self.vertical_placements),
             chosen(self.right_to_left_count),
             chosen(self.right_to_left_centered_line),
+            chosen(self.letter_joins),
             chosen(self.right_to_left_end_space),
             chosen(self.right_to_left_trailing_space_end),
             chosen(self.right_to_left_end_space_object),

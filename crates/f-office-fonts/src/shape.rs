@@ -345,6 +345,29 @@ pub struct ShapeRequest<'a> {
     /// The language tag of the text, such as `fa-IR`, when it has one. A font can hold
     /// other glyphs for a language.
     pub language: Option<&'a str>,
+    /// The characters just around the text, which choose the joining forms of its first and
+    /// last letters.
+    pub context: ShapeContext<'a>,
+}
+
+/// The characters just before and just after a text to shape, in the order of the text. The
+/// shaper reads them only to choose the joining forms of the text's first and last letters, so
+/// that a word whose letters lie in two texts keeps them joined; no glyph stands for them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeContext<'a> {
+    /// The characters just before the text.
+    pub before: &'a str,
+    /// The characters just after the text.
+    pub after: &'a str,
+}
+
+impl<'a> ShapeContext<'a> {
+    /// The characters `before` and `after` a text.
+    #[must_use]
+    pub const fn new(before: &'a str, after: &'a str) -> Self {
+        Self { before, after }
+    }
 }
 
 /// One glyph of a shaped text, in font units.
@@ -414,6 +437,8 @@ impl FontDb {
         });
         buffer.set_script(Some(request.script.script()));
         buffer.set_language(request.language.and_then(Language::new));
+        buffer.set_pre_context(request.context.before);
+        buffer.set_post_context(request.context.after);
         let disable_kern = [Feature::new(Tag::new(b"kern"), 0, ..)];
         let options = if matches!(
             request.script,
@@ -448,7 +473,9 @@ impl FontDb {
 
 #[cfg(test)]
 mod tests {
-    use super::{ShapeDirection, ShapeFailure, ShapeRequest, ShapedScript, is_combining_mark};
+    use super::{
+        ShapeContext, ShapeDirection, ShapeFailure, ShapeRequest, ShapedScript, is_combining_mark,
+    };
     use crate::tests::CARLITO;
     use crate::{FontDb, FontId};
 
@@ -458,6 +485,7 @@ mod tests {
             script: ShapedScript::Arabic,
             direction,
             language: None,
+            context: ShapeContext::default(),
         }
     }
 

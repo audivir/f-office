@@ -4,6 +4,7 @@
 use std::num::NonZeroU32;
 use std::rc::Rc;
 
+use f_office_fonts::ShapeContext;
 use f_office_paint::Image;
 use f_office_units::{Edges, Length, div_round_i128};
 
@@ -257,6 +258,12 @@ struct Pending {
     /// Whether the first text of this pending batch began at the head of its `<w:r>` (false
     /// after an in-run tab or line break).
     starts_at_run_head: bool,
+    /// The text of the run just before, where its letters join the letters of this text across
+    /// the runs' border ([`decisions::letters_join`]): it chooses the joining forms of this
+    /// text's first letters. Empty elsewhere.
+    before: String,
+    /// The same for the text of the run just after, and this text's last letters.
+    after: String,
     /// Initial UTF-16 offset into the current text piece (`1` when continuing immediately after a
     /// `w:tab` with matching properties, revision IDs, and run record in the same text buffer).
     in_run_start: u32,
@@ -618,6 +625,12 @@ impl Pending {
         }
     }
 
+    /// The same text, whose first letters join the letters of `before`, the text of the run
+    /// just before it.
+    fn after_text(self, before: String) -> Self {
+        Self { before, ..self }
+    }
+
     /// The text `text` with the properties `props`, which no other text joins: the value
     /// of a field that layout computes.
     fn alone(props: &RunProps, text: String) -> Self {
@@ -636,6 +649,8 @@ impl Pending {
             runs: Vec::new(),
             starts_at_run_head: true,
             in_run_start: 0,
+            before: String::new(),
+            after: String::new(),
         }
     }
 }
@@ -3098,12 +3113,23 @@ impl Layout<'_> {
                 .take()
                 .is_some_and(|tab| tab.matches(props, run, reading)),
         );
-        self.measure_pending(pending.take(), pieces);
+        // The letters of a word in two runs that are not one text can still join across the
+        // runs' border: each run then shapes its letters with the other's as context.
+        let mut flushed = pending.take();
+        let before = match flushed.as_mut() {
+            Some(joined) if decisions::letters_join(&self.context.quirks, &joined.props, props) => {
+                text.clone_into(&mut joined.after);
+                joined.text.clone()
+            }
+            _ => String::new(),
+        };
+        self.measure_pending(flushed, pieces);
         *pending = Some(
             Pending::new(props, text, (run, index))
                 .at_run_head(first)
                 .with_in_run_start(in_run_start)
-                .reading(reading),
+                .reading(reading)
+                .after_text(before),
         );
     }
 
@@ -3593,11 +3619,14 @@ impl Layout<'_> {
             runs,
             starts_at_run_head,
             in_run_start,
+            before,
+            after,
             ..
         }) = pending
         else {
             return;
         };
+        let context = ShapeContext::new(&before, &after);
         let start = pieces.len();
         let is_fit_text = props.fit_text.is_some_and(|ft| ft.width > Length::ZERO);
         if is_fit_text {
@@ -3612,9 +3641,9 @@ impl Layout<'_> {
             || runs.iter().any(|&(at, _)| at > 0)
             || classes.iter().any(|&(at, _)| at > 0);
         let char_offsets = if needs_offsets {
-            self.measure_text_with_offsets(&text, &props, pieces)
+            self.measure_text_with_offsets((&text, context), &props, pieces)
         } else {
-            self.measure_text(&text, &props, pieces);
+            self.measure_text((&text, context), &props, pieces);
             Vec::new()
         };
         let offsets = ByteToGlyph::new(start, &text, char_offsets);
@@ -3910,7 +3939,9 @@ impl Layout<'_> {
 
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
         match content {
-            Content::Text(text) => self.measure_text(text, props, pieces),
+            Content::Text(text) => {
+                self.measure_text((text, ShapeContext::default()), props, pieces)
+            }
             Content::Tab => pieces.push(Piece::Tab(self.shaper.face(props, true))),
             Content::PositionTab { kind, leader } => {
                 let stop = self.position_stop(*kind, *leader);
@@ -4099,10 +4130,16 @@ impl Layout<'_> {
         }
     }
 
-    /// Measures text and joins its first glyph to the preceding glyph when no piece separates them.
-    fn measure_text(&mut self, text: &str, props: &RunProps, pieces: &mut Vec<Piece>) {
+    /// Measures text, with the letters around it that `context` gives, and joins its first glyph
+    /// to the preceding glyph when no piece separates them.
+    fn measure_text(
+        &mut self,
+        (text, context): (&str, ShapeContext<'_>),
+        props: &RunProps,
+        pieces: &mut Vec<Piece>,
+    ) {
         let mut glyphs = Vec::new();
-        self.shaper.measure(props, text, &mut glyphs);
+        self.shaper.measure_in(props, (text, context), &mut glyphs);
         self.push_measured_glyphs(glyphs, crate::text::KernRun::of(props), pieces);
     }
 
@@ -4110,14 +4147,14 @@ impl Layout<'_> {
     /// the number of glyphs emitted before that character.
     fn measure_text_with_offsets(
         &mut self,
-        text: &str,
+        (text, context): (&str, ShapeContext<'_>),
         props: &RunProps,
         pieces: &mut Vec<Piece>,
     ) -> Vec<usize> {
         let mut glyphs = Vec::new();
         let offsets = self
             .shaper
-            .measure_with_char_offsets(props, text, &mut glyphs);
+            .measure_with_char_offsets(props, (text, context), &mut glyphs);
         self.push_measured_glyphs(glyphs, crate::text::KernRun::of(props), pieces);
         offsets
     }
@@ -6319,7 +6356,11 @@ mod tests {
         let mut shaper = Shaper::new(&Fake, &theme, &table, &shaper_settings);
         for (text, props) in &cases {
             let mut glyphs = Vec::new();
-            let char_offsets = shaper.measure_with_char_offsets(props, text, &mut glyphs);
+            let char_offsets = shaper.measure_with_char_offsets(
+                props,
+                (text, f_office_fonts::ShapeContext::default()),
+                &mut glyphs,
+            );
             let start = 7;
             let map = super::ByteToGlyph::new(start, text, char_offsets);
             for byte in 0..=text.len() + 2 {

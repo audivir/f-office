@@ -76,6 +76,57 @@ impl Fonts for LamAlef {
     }
 }
 
+/// The fake fonts with a shaper that marks the letters at the ends of a text that no context
+/// joins: the glyph of the first character is its code plus [`UNJOINED_START`] when the context
+/// before the text is empty, and that of the last character its code plus [`UNJOINED_END`] when
+/// the context after it is empty. Every other character is its own glyph.
+pub(super) struct Joining;
+
+/// What [`Joining`] adds to the glyph of a text's first character without a context before it.
+pub(super) const UNJOINED_START: u32 = 0x10_0000;
+
+/// What [`Joining`] adds to the glyph of a text's last character without a context after it.
+pub(super) const UNJOINED_END: u32 = 0x20_0000;
+
+impl Fonts for Joining {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+        Fake.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+        Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        Fake.advance(font, glyph)
+    }
+
+    fn shape(
+        &self,
+        _font: FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let last = request.text.char_indices().last().map(|(at, _)| at);
+        Ok((request.text.char_indices())
+            .map(|(at, ch)| {
+                let mut glyph = u32::from(ch);
+                if at == 0 && request.context.before.is_empty() {
+                    glyph += UNJOINED_START;
+                }
+                if Some(at) == last && request.context.after.is_empty() {
+                    glyph += UNJOINED_END;
+                }
+                f_office_fonts::ShapedGlyph {
+                    glyph,
+                    advance: 500,
+                    offset: (0, 0),
+                    cluster: at,
+                }
+            })
+            .collect())
+    }
+}
+
 /// The family that the fake fonts make for East Asian text.
 pub(super) const EAST_ASIAN_FAKE: &str = "Fake Mincho";
 

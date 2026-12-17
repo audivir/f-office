@@ -68,7 +68,8 @@ pub use crate::math::{
 pub use crate::metrics::{Decoration, FontMetrics, LineMetrics, Os2Metrics, ScriptMetrics};
 pub use crate::script_glyphs::{NumberForm, NumberSpacing, ScriptLevel};
 pub use crate::shape::{
-    ShapeDirection, ShapeFailure, ShapeRequest, ShapedGlyph, ShapedScript, is_combining_mark,
+    ShapeContext, ShapeDirection, ShapeFailure, ShapeRequest, ShapedGlyph, ShapedScript,
+    is_combining_mark,
 };
 pub use crate::symbol_map::SymbolFont;
 

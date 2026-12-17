@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use f_office_fonts::{
-    FaceStyle, FamilyName, FontId, OutlineError, ShapeFailure, ShapeRequest, ShapedGlyph,
-    ShapedScript, is_combining_mark,
+    FaceStyle, FamilyName, FontId, OutlineError, ShapeContext, ShapeFailure, ShapeRequest,
+    ShapedGlyph, ShapedScript, is_combining_mark,
 };
 use f_office_units::Length;
 
@@ -3072,15 +3072,27 @@ impl<'a> Shaper<'a> {
 
     /// Measures text into glyphs. Hidden text has no glyphs.
     pub fn measure(&mut self, props: &RunProps, text: &str, out: &mut Vec<Glyph>) {
+        self.measure_in(props, (text, ShapeContext::default()), out);
+    }
+
+    /// Measures text into glyphs as [`Self::measure`] does, with the characters just around it
+    /// that `context` gives, which choose the joining forms of its first and last letters.
+    pub(crate) fn measure_in(
+        &mut self,
+        props: &RunProps,
+        text: (&str, ShapeContext<'_>),
+        out: &mut Vec<Glyph>,
+    ) {
         self.measure_as(props, text, out, Measure::Glyphs, None);
     }
 
-    /// Measures text into glyphs and returns, for each character index `0..=chars.len()`,
-    /// how many glyphs were emitted before that character. Hidden text returns an empty table.
+    /// Measures text, with the characters around it that its context gives, into glyphs and
+    /// returns, for each character index `0..=chars.len()`, how many glyphs were emitted before
+    /// that character. Hidden text returns an empty table.
     pub(crate) fn measure_with_char_offsets(
         &mut self,
         props: &RunProps,
-        text: &str,
+        text: (&str, ShapeContext<'_>),
         out: &mut Vec<Glyph>,
     ) -> Vec<usize> {
         let mut offsets = Vec::new();
@@ -3091,14 +3103,21 @@ impl<'a> Shaper<'a> {
     /// Chooses the faces of the characters of `text` in a run with `props` as [`Self::measure`]
     /// does, with its notes of the faces that it looks for, without measuring the glyphs.
     fn choose_faces(&mut self, props: &RunProps, text: &str) {
-        self.measure_as(props, text, &mut Vec::new(), Measure::Faces, None);
+        self.measure_as(
+            props,
+            (text, ShapeContext::default()),
+            &mut Vec::new(),
+            Measure::Faces,
+            None,
+        );
     }
 
-    /// Measures text as `measure` says into `out`. Hidden text has no glyphs.
+    /// Measures text, with the characters around it that its context gives, as `measure` says
+    /// into `out`. Hidden text has no glyphs.
     fn measure_as(
         &mut self,
         props: &RunProps,
-        text: &str,
+        (text, context): (&str, ShapeContext<'_>),
         out: &mut Vec<Glyph>,
         measure: Measure,
         offsets: Option<&mut Vec<usize>>,
@@ -3152,7 +3171,7 @@ impl<'a> Shaper<'a> {
             });
             if let Some(stretch) = starts {
                 self.measure_stretch(
-                    &chars,
+                    (&chars, context),
                     (stretch, measure),
                     &faces,
                     props,
@@ -3566,10 +3585,12 @@ impl<'a> Shaper<'a> {
     /// the font's layout tables give for it, in the order of the text, in the face of its first
     /// shaped character. When the caller cannot shape the text, each character takes the glyph
     /// of the character map, and the shaper keeps the cause. A measure of faces alone keeps the
-    /// glyph of the first shaped character in that face ([`Measure::Faces`]).
+    /// glyph of the first shaped character in that face ([`Measure::Faces`]). The characters
+    /// around the text that `context` gives are the context of a stretch at the text's start or
+    /// end.
     fn measure_stretch(
         &mut self,
-        chars: &[char],
+        (chars, context): (&[char], ShapeContext<'_>),
         (stretch, measure): (&Stretch, Measure),
         faces: &RunFaces,
         props: &RunProps,
@@ -3618,6 +3639,18 @@ impl<'a> Shaper<'a> {
             script: stretch.script,
             direction: stretch.script.direction(),
             language: None,
+            context: ShapeContext::new(
+                if stretch.range.start == 0 {
+                    context.before
+                } else {
+                    ""
+                },
+                if stretch.range.end == chars.len() {
+                    context.after
+                } else {
+                    ""
+                },
+            ),
         };
         match self.fonts.shape(font, &request) {
             Ok(glyphs) => self.push_shaped(

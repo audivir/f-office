@@ -1441,6 +1441,7 @@ fn gives_the_missing_glyph_of_a_symbol_stand_in_face_the_widths_of_the_files_mis
             script: ShapedScript::Arabic,
             direction: ShapeDirection::LeftToRight,
             language: None,
+            context: f_office_fonts::ShapeContext::default(),
         };
         let shaped = choice.shape(font, &request).unwrap();
         let glyphs: Vec<_> = shaped.iter().map(|g| (g.glyph, g.advance)).collect();
@@ -1471,6 +1472,7 @@ fn shapes_the_codes_of_a_symbol_stand_in_face_without_substitutions() {
             script: ShapedScript::Arabic,
             direction: ShapeDirection::RightToLeft,
             language: None,
+            context: f_office_fonts::ShapeContext::default(),
         };
         let shaped = choice.shape(font, &request).unwrap();
         let glyphs: Vec<_> = (shaped.iter())

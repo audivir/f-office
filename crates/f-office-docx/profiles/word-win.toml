@@ -867,6 +867,13 @@ value = "RightEnd"
 [quirks.RightToLeftCenteredLine]
 value = "OnDots"
 
+# The letters of a word that lies in two runs join across their border where the runs differ
+# only in how Word draws the same glyphs: the face hint, the East Asian face, the colour, the
+# position, the kerning, the underline, the strikethrough, the shading or the highlight, or, in
+# runs of complex script formatting, only in their Latin properties.
+[quirks.LetterJoins]
+value = "DrawingDifferences"
+
 # The spaces at the end of a line of a left-to-right paragraph that belong to runs with w:rtl
 # keep their runs' right-to-left level on a line that also holds text of a run without w:rtl:
 # they lie at the left of the run's last word on the line and count as its written text, which a

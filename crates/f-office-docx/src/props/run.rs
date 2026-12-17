@@ -1673,6 +1673,39 @@ impl RunProps {
         *self == measured_alike
     }
 
+    /// Whether a run with the properties `other` draws the glyphs of its letters as a run with
+    /// these does, only coloured, placed or marked in another way: the properties are those that
+    /// [`Self::joins`] measures alike but for the face hint, the East Asian face, the colour, the
+    /// position, the kerning, the underline and its colour, the strikethrough, the shading and
+    /// the highlight; two runs of complex script formatting compare their complex script
+    /// properties ([`Self::complex_script`]) in place of the others. The letters of a word in
+    /// two such runs join across their border on a target whose quirk `LetterJoins` says so.
+    #[must_use]
+    pub(crate) fn draws_same_glyphs(&self, other: &Self) -> bool {
+        let drawn = |props: &Self| {
+            if props.uses_complex_formatting() {
+                props.complex_script()
+            } else {
+                props.clone()
+            }
+        };
+        let (mine, theirs) = (drawn(self), drawn(other));
+        let alike = Self {
+            east_asian_hint: theirs.east_asian_hint,
+            font_east_asia: theirs.font_east_asia.clone(),
+            color: theirs.color,
+            position: theirs.position,
+            kern: theirs.kern,
+            underline: theirs.underline,
+            underline_color: theirs.underline_color,
+            strike: theirs.strike,
+            shading: theirs.shading,
+            highlight: theirs.highlight,
+            ..mine
+        };
+        alike.joins(&theirs)
+    }
+
     /// The bit of the code page of the script of the run's bidi language, its own or the document
     /// defaults', in the code pages of a font signature (`w:csb0`); `None` for a run that names
     /// none and for a language of another script ([`BidiScript::code_page_bit`]).

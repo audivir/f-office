@@ -28,6 +28,7 @@ use crate::quirks::EquationEndItalic;
 use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
+use crate::quirks::LetterJoins;
 use crate::quirks::MarkupPaper;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
@@ -3684,6 +3685,17 @@ pub(in crate::layout) fn multiple_bottom_from_text_edge(
 pub(in crate::layout) fn bottom_border_space_after_joined(quirks: &Quirks) -> bool {
     // quirk: BottomBorderSpaceAfter::Joined (src/quirks.rs)
     quirks.bottom_border_space_after == BottomBorderSpaceAfter::Joined
+}
+
+/// Whether the letters of two neighbouring runs with the properties `before` and `after`, which
+/// are not measured as one text, join across their border: never under `LetterJoins::OneText`,
+/// and under `DrawingDifferences` where the runs draw the same glyphs, only coloured, placed or
+/// marked in another way ([`RunProps::draws_same_glyphs`]).
+pub(crate) fn letters_join(quirks: &Quirks, before: &RunProps, after: &RunProps) -> bool {
+    match quirks.letter_joins {
+        LetterJoins::OneText => false,
+        LetterJoins::DrawingDifferences => before.draws_same_glyphs(after),
+    }
 }
 
 /// Gives the last glyph of an equation that ends its paragraph its italic correction, by

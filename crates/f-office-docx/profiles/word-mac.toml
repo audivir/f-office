@@ -1048,6 +1048,9 @@ value = "LeftEdge"
 [quirks.RightToLeftCenteredLine]
 value = "Exact"
 
+[quirks.LetterJoins]
+value = "OneText"
+
 [quirks.RightToLeftEndSpace]
 value = "ParagraphLevel"
 

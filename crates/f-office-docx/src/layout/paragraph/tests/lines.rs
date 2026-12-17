@@ -1562,6 +1562,65 @@ fn a_ligature_of_right_to_left_text_writes_the_letters_of_its_group_in_their_ord
 }
 
 #[test]
+fn the_letters_of_two_runs_join_across_their_border_where_the_runs_draw_the_same_glyphs() {
+    use crate::layout::testing::{Joining, UNJOINED_END, UNJOINED_START};
+    use crate::quirks::LetterJoins;
+    // A right-to-left word of four Arabic letters in two runs whose second run is red, bold or
+    // the same. The shaper marks a run's first letter without the letters before it as context,
+    // and its last letter without the letters after it. The word's outer letters never have a
+    // context; the letters at the runs' border have the other run's letters as their context
+    // where the runs join their letters.
+    let word = |second: &str| {
+        format!(
+            "<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:rtl/></w:rPr><w:t>{}</w:t></w:r><w:r><w:rPr>{second}<w:rtl/></w:rPr><w:t>{}</w:t></w:r></w:p>",
+            "\u{0628}\u{062A}", "\u{062B}\u{0633}"
+        )
+    };
+    let glyphs = |body: &str, value: LetterJoins| {
+        let (device, quirks) = on_base_with(|p| p.with_variant(value));
+        let settings = crate::text::ShaperSettings::base_with(|p| p.with_variant(value));
+        let pass = crate::layout::testing::pass_on(
+            body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&Joining as &dyn crate::Fonts, settings),
+        );
+        let mut ids = Vec::new();
+        for item in pass.list.pages()[0].items() {
+            if let Item::Glyphs(run) = item {
+                ids.extend(run.glyphs.iter().map(|glyph| glyph.id));
+            }
+        }
+        ids.sort_unstable();
+        ids
+    };
+    let outer = [0x0628 + UNJOINED_START, 0x0633 + UNJOINED_END];
+    let joined = {
+        let mut ids = vec![0x062A, 0x062B];
+        ids.extend(outer);
+        ids.sort_unstable();
+        ids
+    };
+    let split = {
+        let mut ids = vec![0x062A + UNJOINED_END, 0x062B + UNJOINED_START];
+        ids.extend(outer);
+        ids.sort_unstable();
+        ids
+    };
+    let red = word(r#"<w:color w:val="FF0000"/>"#);
+    let bold = word("<w:b/><w:bCs/>");
+    let same = word("");
+    assert_eq!(glyphs(&red, LetterJoins::DrawingDifferences), joined);
+    assert_eq!(glyphs(&red, LetterJoins::OneText), split);
+    assert_eq!(glyphs(&bold, LetterJoins::DrawingDifferences), split);
+    for value in [LetterJoins::OneText, LetterJoins::DrawingDifferences] {
+        assert_eq!(glyphs(&same, value), joined);
+    }
+}
+
+#[test]
 fn east_asian_auto_space_uses_average_width_half_for_non_east_asian_faces() {
     use crate::layout::decisions::east_asian_auto_space;
     use crate::quirks::EastAsianAutoSpace;

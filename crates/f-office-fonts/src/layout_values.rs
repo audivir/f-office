@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::{
-    FontDb, FontId, KerningSource, MathCorner, ScriptLevel, ShapeRequest, ShapedScript,
-    StretchDirection,
+    FontDb, FontId, KerningSource, MathCorner, ScriptLevel, ShapeContext, ShapeRequest,
+    ShapedScript, StretchDirection,
 };
 
 mod compare;
@@ -625,6 +625,7 @@ impl Reader<'_> {
                     script,
                     direction: script.direction(),
                     language: None,
+                    context: ShapeContext::default(),
                 };
                 let Ok(glyphs) = self.db.shape(self.id, &request) else {
                     continue;
