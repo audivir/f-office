@@ -30,6 +30,7 @@ mod floating_lefts;
 mod floating_tables;
 mod floating_tops;
 mod frames;
+mod inline_wraps;
 mod keeps;
 mod line_fills;
 mod nested_foot;

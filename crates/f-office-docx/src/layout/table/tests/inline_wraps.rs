@@ -1,0 +1,141 @@
+//! An inline table of the body against the square and top and bottom wraps of floating drawings
+//! that start below its top, inside its height. Where the target moves the table for them
+//! (`InlineTableWraps::InsideHeight`), such a wrap moves, before compatibility mode 15, each row
+//! that it meets across into a gap beside it or below it, and from mode 15 the whole table. A
+//! tight wrap moves nothing. Elsewhere (`InlineTableWraps::AtTop`) the table lies over it.
+
+use f_office_paint::DisplayList;
+use f_office_units::Length;
+
+use crate::layout::testing::{AnchoredShape, NORMAL, SQUARE_WRAP, find, p, pass_with, table};
+use crate::numbering::Numbering;
+use crate::quirks::InlineTableWraps;
+
+/// One point in EMU.
+const PT: i64 = 12_700;
+
+/// A tight wrap whose polygon is the drawing's box.
+const TIGHT_WRAP: &str = r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
+
+/// A rectangle of 100 by 30 pt, `across` points right of the column and `down` points down the
+/// page, with the wrap `wrap`.
+fn rectangle(across: i64, down: i64, wrap: &str) -> String {
+    AnchoredShape {
+        across: ("column", across * PT),
+        down: ("page", down * PT),
+        size: (100 * PT, 30 * PT),
+        wrap,
+        outline: None,
+        text: None,
+    }
+    .drawing()
+}
+
+/// Three body lines "p", "q" and "r", the second anchoring `drawing`, a table at the margin of
+/// `cells` cells of 100 pt in `rows` rows of at least 1 inch, holding "a", "b" and "c" in its
+/// first row and "d", "e" and "f" in its second, and four body lines "w", "x", "y" and "z".
+fn body(drawing: &str, (cells, rows): (usize, usize)) -> String {
+    let row = r#"<w:trHeight w:val="1440" w:hRule="atLeast"/>"#;
+    let texts = [[p("a"), p("b"), p("c")], [p("d"), p("e"), p("f")]];
+    let refs: Vec<Vec<&str>> = texts
+        .iter()
+        .take(rows)
+        .map(|row| row.iter().take(cells).map(String::as_str).collect())
+        .collect();
+    let rows: Vec<(&str, &[&str])> = refs.iter().map(|cells| (row, &cells[..])).collect();
+    let anchor = format!("<w:p><w:r>{drawing}</w:r><w:r><w:t>q</w:t></w:r></w:p>");
+    let lines = |text: &str| {
+        text.chars()
+            .map(|ch| p(&ch.to_string()))
+            .collect::<String>()
+    };
+    lines("p") + &anchor + &lines("r") + &table("", &vec![2000; cells], &rows) + &lines("wxyz")
+}
+
+/// The layout of `body` in compatibility mode `mode` where the wraps inside an inline table's
+/// height move it as `wraps` says.
+fn laid(body: &str, mode: u32, wraps: InlineTableWraps) -> DisplayList {
+    let target = crate::layout::testing::on_base_with(|p| p.with_variant(wraps));
+    pass_with(
+        body,
+        (NORMAL, Some(mode)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list
+}
+
+/// How far each of `chars` lies across, in units, and down, in dots, where the wraps inside
+/// the table's height move it, less where they do not.
+fn moves(body: &str, mode: u32, chars: &str) -> Vec<(i64, i64)> {
+    let at_top = laid(body, mode, InlineTableWraps::AtTop);
+    let inside = laid(body, mode, InlineTableWraps::InsideHeight);
+    chars
+        .chars()
+        .map(|ch| {
+            let ((_, x0, y0), (_, x1, y1)) = (find(&at_top, ch), find(&inside, ch));
+            (x1 - x0, y1 - y0)
+        })
+        .collect()
+}
+
+#[test]
+fn moves_the_rows_that_a_wrap_inside_the_table_meets_before_mode_15() {
+    // A rectangle 200 pt down the page meets the second row only, and no gap beside it is as
+    // wide as the table: the first row stays, the second row and the lines after the table go
+    // down.
+    for wrap in [SQUARE_WRAP, "<wp:wrapTopAndBottom/>"] {
+        let moved = moves(&body(&rectangle(150, 200, wrap), (3, 2)), 14, "abcdefzr");
+        assert_eq!(moved[..3], [(0, 0); 3]);
+        for (ch, (dx, dy)) in "defz".chars().zip(&moved[3..7]) {
+            assert_eq!(*dx, 0, "{ch}");
+            assert!(*dy > 0, "{ch} {dy}");
+        }
+        assert_eq!(moved[7], (0, 0));
+    }
+}
+
+#[test]
+fn moves_the_whole_table_from_mode_15() {
+    let moved = moves(
+        &body(&rectangle(150, 200, SQUARE_WRAP), (3, 2)),
+        15,
+        "abcdefr",
+    );
+    let down = moved[0].1;
+    assert!(down > 0, "{down}");
+    // The rows of the moved table may round to dots of their own, one dot apart.
+    for (ch, (dx, dy)) in "abcdef".chars().zip(&moved) {
+        assert_eq!(*dx, 0, "{ch}");
+        assert!((dy - down).abs() <= 1, "{ch} {dy} {down}");
+    }
+    assert_eq!(moved[6], (0, 0));
+}
+
+#[test]
+fn moves_a_narrow_table_across_into_the_gap_beside_the_wrap() {
+    // A rectangle at the margin, 140 pt down the page, over the row of a table of 200 pt: the
+    // gap right of it is wide enough, so the row moves right by the rectangle's width.
+    let hundred = Length::from_points(100).unwrap().units();
+    for mode in [14, 15] {
+        let moved = moves(&body(&rectangle(0, 140, SQUARE_WRAP), (2, 1)), mode, "abz");
+        for (ch, (dx, dy)) in "ab".chars().zip(&moved) {
+            assert!((dx - hundred).abs() < hundred / 100, "{ch} {mode} {dx}");
+            assert_eq!(*dy, 0, "{ch} {mode}");
+        }
+        assert_eq!(moved[2], (0, 0), "{mode}");
+    }
+}
+
+#[test]
+fn leaves_the_table_over_a_tight_wrap_inside_it() {
+    for mode in [14, 15] {
+        let moved = moves(
+            &body(&rectangle(150, 140, TIGHT_WRAP), (3, 1)),
+            mode,
+            "abcz",
+        );
+        assert_eq!(moved, [(0, 0); 4], "{mode}");
+    }
+}

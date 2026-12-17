@@ -6240,6 +6240,32 @@ pub enum OutsideCellDrawings {
 }
 quirk!(OutsideCellDrawings: CellFlow, RowFlow);
 
+/// Which square and top and bottom wraps of floating drawings, text boxes and frames move an
+/// inline table of the body: only those that cover the table's top, or also those that start
+/// below its top, inside its height (`layout::table`, `layout::table::row_flow`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineTableWraps {
+    /// Only a wrap that covers the table's top moves it, across beside the wrap or down below
+    /// it; a wrap that starts below the table's top lies over the table. A floating table's wrap
+    /// moves it over its whole height. This is F-Office's layout before the rule of the other
+    /// variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AtTop,
+    /// A square or top and bottom wrap that starts inside the table's height moves it too.
+    /// Before compatibility mode 15 it moves each row that it meets, as the row flow moves rows:
+    /// across into the first gap beside it that is as wide as the table, or else down to its
+    /// bottom, while the rows above it stay. From mode 15 it moves the whole table so, as a
+    /// floating table's wrap does. A tight or through wrap moves the table only where it covers
+    /// the table's top.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    InsideHeight,
+}
+quirk!(InlineTableWraps: AtTop, InsideHeight);
+
 /// Where the fill of a table cell starts and ends across, next to the cell's left and right
 /// lines, in a table without cell spacing (`layout/table/rows.rs`, the fills of a row's cells).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -10531,6 +10557,8 @@ pub struct Quirks {
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
     /// See [`OutsideCellDrawings`].
     pub(crate) outside_cell_drawings: OutsideCellDrawings,
+    /// See [`InlineTableWraps`].
+    pub(crate) inline_table_wraps: InlineTableWraps,
     /// See [`CellFillSides`].
     pub(crate) cell_fill_sides: CellFillSides,
     /// See [`CellFillRows`].
@@ -11261,6 +11289,7 @@ pub const NAMES: &[&str] = &[
     CellClip::NAME,
     CellDrawingBounds::NAME,
     OutsideCellDrawings::NAME,
+    InlineTableWraps::NAME,
     CellFillSides::NAME,
     CellFillRows::NAME,
     CellTopBand::NAME,
@@ -11736,6 +11765,7 @@ impl Quirks {
             cell_clip: one(variant)?,
             cell_drawing_bounds: one(variant)?,
             outside_cell_drawings: one(variant)?,
+            inline_table_wraps: one(variant)?,
             cell_fill_sides: one(variant)?,
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
@@ -12179,6 +12209,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_clip),
             |quirks| chosen(quirks.cell_drawing_bounds),
             |quirks| chosen(quirks.outside_cell_drawings),
+            |quirks| chosen(quirks.inline_table_wraps),
             |quirks| chosen(quirks.cell_fill_sides),
             |quirks| chosen(quirks.cell_fill_rows),
             |quirks| chosen(quirks.cell_top_band),

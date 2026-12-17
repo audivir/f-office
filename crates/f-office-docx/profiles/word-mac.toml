@@ -641,6 +641,11 @@ value = "Unbounded"
 [quirks.OutsideCellDrawings]
 value = "CellFlow"
 
+# Only a wrap that covers an inline table's top moves the table; a wrap that starts below its
+# top lies over it.
+[quirks.InlineTableWraps]
+value = "AtTop"
+
 # F-Office fills a table cell from its grid line to its grid line, under its side lines.
 [quirks.CellFillSides]
 value = "GridLines"

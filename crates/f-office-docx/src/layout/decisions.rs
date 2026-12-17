@@ -59,6 +59,7 @@ use crate::quirks::FixedTableColumns;
 use crate::quirks::HorizontalRuns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
+use crate::quirks::InlineTableWraps;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::NarrowBaseText;
 use crate::quirks::OpeningHalfAfterTab;
@@ -2205,6 +2206,36 @@ pub(in crate::layout) fn row_wrap<T>(quirks: &Quirks, wrap: T) -> Option<T> {
         OutsideCellDrawings::CellFlow => None,
         // quirk: OutsideCellDrawings::RowFlow (src/quirks.rs)
         OutsideCellDrawings::RowFlow => Some(wrap),
+    }
+}
+
+/// What a square or top and bottom wrap of a floating drawing, a text box or a frame that starts
+/// below the top of an inline table of the body, inside its height, moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum WrapsInsideTable {
+    /// Nothing: only a wrap that covers the table's top moves the table.
+    Nothing,
+    /// Each row that the wrap meets, across beside it or down below it, while the rows above it
+    /// stay.
+    Rows,
+    /// The whole table, as a floating table's wrap does.
+    Table,
+}
+
+/// What a wrap that starts inside the height of an inline table of the body moves, in a
+/// document whose floating drawings take the layout of compatibility mode 15 where `modern`:
+/// nothing where only a wrap that covers the table's top moves it (`InlineTableWraps::AtTop`),
+/// else the rows that it meets before mode 15 and the whole table from it
+/// (`InlineTableWraps::InsideHeight`).
+pub(in crate::layout) const fn wraps_inside_table(
+    quirks: &Quirks,
+    modern: bool,
+) -> WrapsInsideTable {
+    match quirks.inline_table_wraps {
+        InlineTableWraps::AtTop => WrapsInsideTable::Nothing,
+        // quirk: InlineTableWraps::InsideHeight (src/quirks.rs)
+        InlineTableWraps::InsideHeight if modern => WrapsInsideTable::Table,
+        InlineTableWraps::InsideHeight => WrapsInsideTable::Rows,
     }
 }
 

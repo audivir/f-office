@@ -4,7 +4,7 @@ use f_office_units::{Edges, Length};
 
 use super::{Paging, Shape, TableGrid};
 use crate::floating::WrapSides;
-use crate::layout::floating::{Square, StartPastWrap, keep_wrap};
+use crate::layout::floating::{Square, SquareKind, StartPastWrap, keep_wrap};
 use crate::layout::{Column, Layout, decisions};
 use crate::params::NARROWEST_WRAP;
 use crate::props::{Align, Anchor};
@@ -345,7 +345,7 @@ impl Layout<'_> {
             outline: None,
             narrowest: NARROWEST_WRAP,
             start_past,
-            table: true,
+            kind: SquareKind::Table,
             anchor_order: None,
         };
         let end_square = make_square(end_top, end_bottom);
@@ -384,7 +384,7 @@ impl Layout<'_> {
         while let Some(next) = self
             .squares
             .iter()
-            .filter(|sq| sq.table && sq.right > left && sq.left < right)
+            .filter(|sq| sq.kind == SquareKind::Table && sq.right > left && sq.left < right)
             .filter(|sq| sq.top <= top && top < sq.bottom)
             .map(|sq| sq.below)
             .max()

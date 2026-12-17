@@ -8,7 +8,7 @@ use crate::lines::Line;
 use crate::params::{FRAME_NARROWEST_PIECE, NARROWEST_WRAP};
 use crate::props::{Align, Anchor, FramePr, FrameWrap};
 
-use super::floating::{Square, StartPastWrap};
+use super::floating::{Square, SquareKind, StartPastWrap};
 use super::{Layout, PlacedLine, Previous, Resolved, decisions};
 
 /// A frame's content and its place across: the section of one column whose margins are the
@@ -335,7 +335,7 @@ impl Layout<'_> {
             } else {
                 StartPastWrap::Whole
             },
-            table: false,
+            kind: SquareKind::Square,
             anchor_order: None,
         }
     }

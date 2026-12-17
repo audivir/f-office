@@ -1872,6 +1872,12 @@ value = "InsideCell"
 [quirks.OutsideCellDrawings]
 value = "RowFlow"
 
+# Word for Windows moves an inline table of the body for a square or top and bottom wrap that
+# starts inside the table's height too: before mode 15 the rows that it meets, from mode 15 the
+# whole table.
+[quirks.InlineTableWraps]
+value = "InsideHeight"
+
 # Word for Windows fills a table cell between its side lines on whole dots: each edge lies half
 # the width of the cell's own border, in whole twips rounded down, inside the place from which
 # the line there is centered, and at that place on a side without a border of its own.

@@ -26,7 +26,9 @@ use f_office_units::Length;
 
 use super::decisions::{
     self, CellGaps, CellParts, DeletedTableAtTop, RowAlignmentSource, TableRules,
+    WrapsInsideTable,
 };
+use super::floating::SquareKind;
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
 use crate::body::Block;
 use crate::props::{Anchor, Border, Color};
@@ -796,9 +798,10 @@ impl Layout<'_> {
         let table_span = (grid_start.min(grid_end), grid_start.max(grid_end));
         let col = (outer.left, outer.left + outer.width);
         let start_y = self.y;
-        // When a floating-table wrap starts below `self.y`, measure this inline table's height so
-        // it fits above the floating table only if its whole height clears `sq.top`.
-        let table_height = self.measure_table_for_floating_wraps(shape);
+        // Where a wrap that starts below `self.y` meets the table over its height, measure the
+        // table's height, so that it stays only where it clears the wrap's top.
+        let whole = self.wraps_inside(shape) == WrapsInsideTable::Table;
+        let table_height = self.measure_table_for_wraps(shape, whole);
         let body_end =
             (self.column.cell.is_none() && self.page_has_no_line()).then(|| self.body_end());
         let resolved = resolve_table_wraps(
@@ -809,7 +812,7 @@ impl Layout<'_> {
                 table_span,
                 table_height,
                 allow_side_shift: true,
-                whole_height: false,
+                whole_height: whole,
             },
             &self.bands,
             &self.squares,
@@ -825,18 +828,34 @@ impl Layout<'_> {
         false
     }
 
-    /// Measures `shape`'s whole height when at least one floating-table wrap starts below
-    /// `self.y`; returns zero otherwise so ordinary inline tables do no extra work.
-    fn measure_table_for_floating_wraps(&mut self, shape: &mut Shape) -> Length {
-        if !self.squares.iter().any(|sq| sq.table && sq.top > self.y) {
+    /// What a wrap that starts inside the height of `shape`'s table moves: for an inline table
+    /// of the body, what the target says ([`decisions::wraps_inside_table`]); nothing for any
+    /// other table.
+    fn wraps_inside(&self, shape: &Shape) -> WrapsInsideTable {
+        let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
+        if !(body && shape.follows_column()) {
+            return WrapsInsideTable::Nothing;
+        }
+        decisions::wraps_inside_table(&self.context.quirks, self.uses_modern_floating_layout())
+    }
+
+    /// Measures `shape`'s height on this page when a wrap that meets the table over its height
+    /// starts below `self.y`: a floating table's wrap, or, where `whole`, any square or top and
+    /// bottom wrap but a tight or through one. Returns zero otherwise, so that the other inline
+    /// tables do no extra work.
+    fn measure_table_for_wraps(&mut self, shape: &mut Shape, whole: bool) -> Length {
+        let y = self.y;
+        let square_below = |sq: &super::floating::Square| sq.top > y && sq.meets_over_height(whole);
+        let band_below = whole && self.bands.iter().any(|band| band.top > y);
+        if !(band_below || self.squares.iter().any(square_below)) {
             return Length::ZERO;
         }
         let mark = self.mark();
-        let before = self.y;
         self.rows(shape, (Paging::Whole, None));
-        let height = (self.y - before).max(Length::ZERO);
+        let height = (self.y - y).max(Length::ZERO);
         self.rewind(&mark);
-        height
+        // The part of the table on this page ends at the bottom of the page's body.
+        height.min(self.page_bottom() - y)
     }
 
     /// Measures the combined height of rows `from_index..` of `shape`, stopping once `height`
@@ -880,7 +899,7 @@ impl Layout<'_> {
         let Some(max_top) = self
             .squares
             .iter()
-            .filter(|sq| sq.table && sq.top > self.y)
+            .filter(|sq| sq.kind == SquareKind::Table && sq.top > self.y)
             .map(|sq| sq.top)
             .max()
         else {
@@ -1033,7 +1052,7 @@ impl Layout<'_> {
             .wraps
             .squares
             .iter()
-            .filter(|(p, sq)| *p == next_page && sq.table && sq.top > start_y)
+            .filter(|(p, sq)| *p == next_page && sq.kind == SquareKind::Table && sq.top > start_y)
             .map(|(_, sq)| sq.top)
             .max()?;
         let (&grid_start, &grid_end) = shape.grid.lines.first().zip(shape.grid.lines.last())?;
@@ -1419,8 +1438,8 @@ struct TableWrapQuery {
     table_span: (Length, Length),
     table_height: Length,
     allow_side_shift: bool,
-    /// Whether a wrap meets the table where it overlaps any part of its height, rather than
-    /// only where it reaches the table's top.
+    /// Whether a square or top and bottom wrap but a tight or through one meets the table where
+    /// it overlaps any part of its height, rather than only where it reaches the table's top.
     whole_height: bool,
 }
 
@@ -1531,7 +1550,7 @@ fn intruding_band_below(
 }
 
 /// Squares overlapping `y` (or `[y, y + table_height)` for floating tables, and for every square
-/// where `whole_height`) that intrude into `[col_left, col_right]`.
+/// but a tight or through one where `whole_height`) that intrude into `[col_left, col_right]`.
 fn intruding_squares(
     squares: &[super::floating::Square],
     (y, table_height, whole_height): (Length, Length, bool),
@@ -1547,7 +1566,8 @@ fn intruding_squares(
     squares
         .iter()
         .filter(|sq| {
-            let top_hit = if (sq.table || whole_height) && table_height > Length::ZERO {
+            let over_height = sq.meets_over_height(whole_height);
+            let top_hit = if over_height && table_height > Length::ZERO {
                 sq.top < y + table_height
             } else {
                 sq.top <= y

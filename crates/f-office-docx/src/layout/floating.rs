@@ -753,7 +753,11 @@ impl Layout<'_> {
                     outline,
                     narrowest: NARROWEST_WRAP,
                     start_past: StartPastWrap::FirstLineIndent,
-                    table: false,
+                    kind: if has_polygon {
+                        SquareKind::Polygon
+                    } else {
+                        SquareKind::Square
+                    },
                     anchor_order,
                 };
                 Some((square.top, super::UpwardShape::Square(square)))
@@ -2617,11 +2621,23 @@ pub(super) struct Square {
     pub(super) narrowest: Length,
     /// What a line on its right keeps of its own start past its wrap edge.
     pub(super) start_past: StartPastWrap,
-    /// Whether this wrap box belongs to a floating table (rather than a drawing or frame).
-    pub(super) table: bool,
+    /// What made this wrap box: a square wrap, a wrap polygon or a floating table.
+    pub(super) kind: SquareKind,
     /// The body paragraph order that anchored this drawing wrap, or `None` for non-body wraps,
     /// floating tables, and frames.
     pub(super) anchor_order: Option<usize>,
+}
+
+/// What made a wrap box ([`Square`]), which decides what it moves besides lines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SquareKind {
+    /// The square wrap of a floating drawing or a text box, or the wrap of a frame that text
+    /// flows around.
+    Square,
+    /// The tight or through wrap of a drawing, which follows its wrap polygon.
+    Polygon,
+    /// The wrap of a floating table.
+    Table,
 }
 
 /// What a line keeps of its own start past the wrap edge of a wrap on its left, which moves
@@ -2745,6 +2761,17 @@ fn inside_band(
 }
 
 impl Square {
+    /// Whether this wrap meets an inline table that it overlaps anywhere in the table's height,
+    /// rather than only where it covers the table's top: a floating table's wrap always, and a
+    /// square wrap where `whole`.
+    pub(super) const fn meets_over_height(&self, whole: bool) -> bool {
+        match self.kind {
+            SquareKind::Table => true,
+            SquareKind::Square => whole,
+            SquareKind::Polygon => false,
+        }
+    }
+
     /// The left and right edges that a line from `top` to `bottom` keeps out of: the bounds
     /// with the wrap distances, or the outline's on the line's band. `None` where the line
     /// does not meet the outline.

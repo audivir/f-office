@@ -1,18 +1,28 @@
-//! The rows of a table of the body whose cells anchor floating drawings laid out outside their
-//! cells, on a target that lays such a drawing out in the flow that holds the table: where the
-//! drawing counts its place down from, how its wrap moves the rows that it meets, and how it
-//! keeps the flow after the table out.
+//! The rows of an inline table of the body before compatibility mode 15, which the wraps that
+//! they meet move one by one: the wraps of the drawings that the cells anchor but lay out
+//! outside them, on a target that lays such a drawing out in the flow that holds the table, and
+//! the body's own square and top and bottom wraps that start inside the table's height, on a
+//! target where those move the rows. It says where a drawing outside its cell counts its place
+//! down from, how a wrap moves the rows that it meets, and how the wraps of the drawings outside
+//! their cells keep the flow after the table out.
 
 use f_office_units::Length;
 
 use super::{Shape, TableWrapQuery, resolve_table_wraps};
-use crate::layout::floating::Square;
+use crate::layout::decisions::WrapsInsideTable;
+use crate::layout::floating::{Square, SquareKind};
 use crate::layout::{Band, Layout, UpwardShape, decisions};
 
-/// The rows of a table of the body while they are laid out, where the target lays a drawing
-/// anchored in a cell but outside it out in the flow that holds the table.
+/// The rows of an inline table of the body before compatibility mode 15 while they are laid
+/// out, where the target moves them one by one for the wraps that they meet.
 #[derive(Clone, Debug, Default)]
 pub(in crate::layout) struct RowFlow {
+    /// Whether the rows keep the square and top and bottom wraps of the drawings that the
+    /// cells anchor but lay out outside them.
+    outside_cells: bool,
+    /// Whether the body's own square and top and bottom wraps on the page, but those of
+    /// floating tables, move the rows that they meet.
+    body: bool,
     /// The top where the row being laid out first lies on its page, before a wrap moves it,
     /// from which a drawing anchored in it outside its cell counts its place down.
     top: Option<Length>,
@@ -45,7 +55,7 @@ impl RowFlow {
         self.wraps.truncate(count);
     }
 
-    /// The bands and the boxes of the wraps on `page`.
+    /// The bands and the boxes of the wraps of the drawings outside their cells on `page`.
     fn on_page(&self, page: usize) -> (Vec<Band>, Vec<Square>) {
         let mut bands = Vec::new();
         let mut squares = Vec::new();
@@ -63,12 +73,18 @@ impl RowFlow {
 impl Layout<'_> {
     /// The row flow of `shape`'s table: of an inline table of the body before compatibility mode
     /// 15, where the target lays a drawing anchored in a cell but outside it out in the flow
-    /// that holds the table. `None` for any other table, whose drawings outside their cells
-    /// stay in the cells' flow.
+    /// that holds the table, or moves the rows that the body's wraps meet inside the table's
+    /// height. `None` for any other table, whose drawings outside their cells stay in the
+    /// cells' flow.
     pub(super) fn row_flow_of(&self, shape: &Shape) -> Option<RowFlow> {
         let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
         let legacy = body && shape.follows_column() && !self.uses_modern_floating_layout();
-        decisions::row_wrap(&self.context.quirks, RowFlow::default()).filter(|_| legacy)
+        let flow = RowFlow {
+            outside_cells: decisions::row_wrap(&self.context.quirks, ()).is_some(),
+            body: self.wraps_inside(shape) == WrapsInsideTable::Rows,
+            ..RowFlow::default()
+        };
+        (legacy && (flow.outside_cells || flow.body)).then_some(flow)
     }
 
     /// Ends the row flow of a table after its rows and puts `outer`, the row flow of the flow
@@ -113,7 +129,7 @@ impl Layout<'_> {
     /// row flow. Gives it back where the cell keeps it.
     pub(in crate::layout) fn keep_row_wrap(&mut self, wrap: UpwardShape) -> Option<UpwardShape> {
         let page = self.output.pages.len();
-        let Some(flow) = self.row_flow.as_mut() else {
+        let Some(flow) = self.row_flow.as_mut().filter(|flow| flow.outside_cells) else {
             return Some(wrap);
         };
         let wrap = match wrap {
@@ -134,16 +150,35 @@ impl Layout<'_> {
         ((page, column) == (self.output.pages.len(), self.column_index)).then_some((left, width))
     }
 
+    /// The bands and the boxes of the wraps on the page that move the rows: those of the
+    /// drawings outside their cells, and where the flow says so the body's own square and top
+    /// and bottom wraps but those of tight or through wraps and of floating tables, whose wraps
+    /// move the whole table.
+    fn row_wraps(&self, flow: &RowFlow) -> (Vec<Band>, Vec<Square>) {
+        let (mut bands, mut squares) = flow.on_page(self.output.pages.len());
+        if flow.body {
+            bands.extend(self.bands.iter().copied());
+            let moving = self
+                .squares
+                .iter()
+                .filter(|sq| sq.kind == SquareKind::Square);
+            squares.extend(moving.cloned());
+        }
+        (bands, squares)
+    }
+
     /// Where the wraps on the page move a row of `shape`'s table that lies from `top` down by
-    /// `height`: where it meets them, across into the first gap beside them in the column that
-    /// is as wide as the table, or else down below them; where it meets none and the row before
-    /// lay in a gap, back to the table's own column. `None` where the row stays.
+    /// `height`, as far as the page's body reaches: where it meets them, across into the first
+    /// gap beside them in the column that is as wide as the table, or else down below them;
+    /// where it meets none and the row before lay in a gap, back to the table's own column.
+    /// `None` where the row stays.
     pub(super) fn row_move(
         &self,
         shape: &Shape,
         (top, height): (Length, Length),
     ) -> Option<RowMove> {
-        let (bands, squares) = self.row_flow.as_ref()?.on_page(self.output.pages.len());
+        let (bands, squares) = self.row_wraps(self.row_flow.as_ref()?);
+        let height = height.min(self.page_bottom() - top);
         let home = self
             .row_home()
             .filter(|&(left, _)| left != shape.column_left());
