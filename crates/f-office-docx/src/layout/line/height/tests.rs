@@ -171,3 +171,22 @@ fn keeps_the_baseline_of_a_bordered_low_line_at_most_a_dot_below_its_smaller_par
     let above = Some(line_bottom + at(12, 0));
     assert_eq!(baseline(&within, at(10, 55), &size(past, above)), 19);
 }
+
+#[test]
+fn gives_a_moved_limit_of_a_grown_operator_the_rest_that_its_variant_says() {
+    use crate::quirks::GrownLimitRest;
+
+    let device = |variant: GrownLimitRest| Device::per_inch_with(600, |p| p.with_variant(variant));
+    let dot = device(GrownLimitRest::Kept).dots(1).units();
+    let units = Length::from_units;
+    // The limit's rest before the move, which its line's room adds to its drawn place, is a
+    // fifth of a dot; the move takes its glyphs 3 dots down and its exact place 3.4 dots down,
+    // so that its exact place lies a fifth of a dot below its drawn one after the move.
+    let rest = units(dot / 5);
+    let by = units(-3 * dot);
+    let exact = by - units(2 * dot / 5);
+    let after = |variant| device(variant).grown_limit_rest(rest, (by, exact));
+    assert_eq!(after(GrownLimitRest::Kept), rest);
+    assert_eq!(after(GrownLimitRest::Whole), Length::ZERO);
+    assert_eq!(after(GrownLimitRest::Exact), units(dot / 5 - 2 * dot / 5));
+}
