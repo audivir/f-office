@@ -40,11 +40,11 @@ use crate::layout::Layout;
 use crate::layout::decisions::{self, SliceStroke, SolidPaint};
 use crate::layout::shadow::ChartShadow;
 use crate::params::{
-    CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP, CHART_LEADER_WIDTH,
-    CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_MARGIN, CHART_PIE_3D_PIXELS_PER_INCH,
-    CHART_PIE_3D_THICKNESS, CHART_PIE_INNER_END_GAP, CHART_PIE_OUTER_END_ACROSS,
-    CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE, CHART_PIE_OUTER_END_WIDTH,
-    CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
+    CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
+    CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_MARGIN,
+    CHART_PIE_3D_PIXELS_PER_INCH, CHART_PIE_3D_THICKNESS, CHART_PIE_INNER_END_GAP,
+    CHART_PIE_OUTER_END_ACROSS, CHART_PIE_OUTER_END_DOWN, CHART_PIE_OUTER_END_SLIDE,
+    CHART_PIE_OUTER_END_WIDTH, CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT, CHART_TITLE_TOP,
 };
 
 /// The fills and the outlines of a pie's slices, in the order of its points.
@@ -105,7 +105,13 @@ impl Layout<'_> {
                     PieSlices::of(&angles, &explosion.slices, PieLabelFills::Slices(fills)),
                     frame,
                 ),
-                (PieLabelPlace::BestFit, None),
+                (
+                    PieLabelPlace::BestFit,
+                    leaders.map(|lines| PieLeaders {
+                        lines,
+                        surface: PieLeaderSurface::Picture(&picture),
+                    }),
+                ),
                 |(bisector, _), pull, room, eff| {
                     picture.label_box_center(eff, bisector, pull, room.size)
                 },
@@ -133,7 +139,7 @@ impl Layout<'_> {
                     PieLabelPlace::BestFit,
                     leaders.map(|lines| PieLeaders {
                         lines,
-                        circle: (center, radius),
+                        surface: PieLeaderSurface::Circle(center, radius),
                     }),
                 ),
                 |(bisector, swing), pull, room, eff| {
@@ -453,7 +459,7 @@ impl Layout<'_> {
             .filter(|_| moved)
             .and_then(|leaders| {
                 let points = leaders.points(slice, label)?;
-                self.leader_items(leaders.lines, &points, CHART_LEADER_WIDTH)
+                self.leader_items(leaders.lines, &points, leaders.default_width())
             })
             .unwrap_or_default()
     }
@@ -519,12 +525,20 @@ fn place_pie_point_label(
     })
 }
 
-/// The leader lines of a 2-D pie's moved data labels: their look, and the pie's circle, whose
-/// center each pulled-out slice moves along its bisector.
+/// The geometry surface from which a pie's leader lines start.
+#[derive(Clone, Copy)]
+enum PieLeaderSurface<'a> {
+    /// A 2-D pie's circle, whose center each pulled-out slice moves along its bisector.
+    Circle(Point, Length),
+    /// A 3-D pie's projected picture, whose leader lines start on the outer silhouette rim.
+    Picture(&'a PiePicture),
+}
+
+/// The leader lines of a pie's moved data labels: their look and the pie surface they start on.
 #[derive(Clone, Copy)]
 struct PieLeaders<'a> {
     lines: &'a LeaderLines,
-    circle: (Point, Length),
+    surface: PieLeaderSurface<'a>,
 }
 
 /// The text of a moved data label that a leader line joins to its slice.
@@ -544,9 +558,18 @@ struct LeaderLabel<'a> {
 }
 
 impl PieLeaders<'_> {
-    /// The points of the leader line ([`leader_points`]) from the slice whose bisector lies at
-    /// `bisector` and that is pulled out by `pull` percent to the text of `label`; `None` when
-    /// the target draws no line.
+    /// The default width of leader lines when `<c:leaderLines>` writes no `<a:ln>`: `1.00 pt` on
+    /// 2-D pies and `0.50 pt` on 3-D pies.
+    fn default_width(self) -> Length {
+        match self.surface {
+            PieLeaderSurface::Circle(_, _) => CHART_LEADER_WIDTH,
+            PieLeaderSurface::Picture(_) => CHART_BAR_LEADER_WIDTH,
+        }
+    }
+
+    /// The points of the leader line ([`leader_points`] or [`leader_polyline`]) from the slice
+    /// whose bisector lies at `bisector` and that is pulled out by `pull` percent to the text of
+    /// `label`; `None` when the target draws no line.
     fn points(self, (bisector, pull): (i64, u32), label: LeaderLabel<'_>) -> Option<Vec<Point>> {
         let LeaderLabel {
             place,
@@ -555,8 +578,6 @@ impl PieLeaders<'_> {
             spans,
             insets,
         } = label;
-        let (center, radius) = self.circle;
-        let circle = (slice_center(center, radius, bisector, pull)?, radius);
         let top = place.1 - lines.single_top;
         let count = i64::try_from(spans.len()).ok()?;
         let min_left = spans
@@ -598,7 +619,17 @@ impl PieLeaders<'_> {
             };
             line_boxes.push((line, baseline));
         }
-        leader_points(circle, bisector, (text, text_box), &line_boxes)
+        match self.surface {
+            PieLeaderSurface::Circle(center, radius) => {
+                let circle = (slice_center(center, radius, bisector, pull)?, radius);
+                leader_points(circle, bisector, (text, text_box), &line_boxes)
+            }
+            PieLeaderSurface::Picture(picture) => {
+                let start = picture.leader_start(bisector, pull)?;
+                let center = picture.top_point_at(bisector, Share::ratio(0, 1)?, pull)?;
+                leader_polyline(start, center, text, &line_boxes)
+            }
+        }
     }
 }
 
@@ -628,6 +659,19 @@ pub(super) fn leader_points(
     if rect_meets_disc(text_box, (center, radius)) {
         return None;
     }
+    leader_polyline(start, center, text, lines)
+}
+
+/// The leader polyline from `start` (on a pie's outer rim, whose slice center is `center`) to a
+/// moved data label whose text stands in `text` and whose lines stand in `lines`, or `None` when
+/// the bend does not point outward from `center` or `start` lies nearer than
+/// [`CHART_LEADER_LEAST_GAPS`] to `text`.
+fn leader_polyline(
+    start: Point,
+    center: Point,
+    text: Edges<Length>,
+    lines: &[(Edges<Length>, Length)],
+) -> Option<Vec<Point>> {
     let (end, out) = leader_end(start, text, lines)?;
     let bend = Point {
         x: end.x + CHART_LEADER_BEND.checked_mul(out.0)?,
@@ -1562,6 +1606,21 @@ impl PiePicture {
             x: at(plot.left, plot.right - plot.left, point.across)?,
             y: at(plot.top, plot.bottom - plot.top, point.down)?,
         })
+    }
+
+    /// Projected point on a slice's outer rim where its leader line starts: the bottom silhouette
+    /// rim strictly on the front half (`0 < bisector mod 360° < 180°`) and the top-face rim on
+    /// the back half and horizontal equator (`0°`, `180°`).
+    fn leader_start(&self, bisector: i64, explosion: u32) -> Option<Point> {
+        let normalized = bisector.rem_euclid(FULL_TURN);
+        if normalized > 0 && normalized < FULL_TURN / 2 {
+            self.plot_point(
+                self.picture
+                    .slice_rim_point(Angle::from_sixty_thousandths(bisector), explosion)?,
+            )
+        } else {
+            self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)
+        }
     }
 
     /// Projected point on a slice's top face at `reach` of its radius along `bisector`.
