@@ -189,6 +189,17 @@ pub enum LineRounding {
     SixtyFourths,
 }
 
+/// Where the rows of a matrix take the ink of their glyphs and bars, which sets the distance
+/// between two rows and the matrix's place on the axis ([`Device::matrix_row_ink`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowInk {
+    /// Each glyph and bar at its drawn baseline, in whole dots of the device.
+    Drawn,
+    /// Each glyph and bar at its exact place: its drawn baseline with its shift rest. The row
+    /// takes the room of its ink on the line there too.
+    Exact,
+}
+
 /// The ink from which a gap rule of a stacked fraction measures the gap of a part from the bar
 /// ([`Device::fraction_gap_minimum`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -406,6 +417,31 @@ impl Device {
                 let up = self.dots(self.count(size, Rounding::Up));
                 (self.snap((up * units).div_round(em)), GapInk::OnDrawnRow)
             }
+        }
+    }
+
+    /// Where the rows of a matrix take the ink of their glyphs and bars, by the device's
+    /// `MatrixRowInk`: at the glyphs' drawn baselines or at their exact places.
+    #[must_use]
+    pub const fn matrix_row_ink(self) -> RowInk {
+        match self.quirks.matrix_row_ink {
+            // quirk: MatrixRowInk::Drawn (src/quirks.rs)
+            crate::quirks::MatrixRowInk::Drawn => RowInk::Drawn,
+            // quirk: MatrixRowInk::Exact (src/quirks.rs)
+            crate::quirks::MatrixRowInk::Exact => RowInk::Exact,
+        }
+    }
+
+    /// The part of `room`, the room that a line of single spacing takes below its text, that
+    /// the box in which its baseline rounds holds in its descent, by the device's
+    /// `SingleBoxRoom`: none, or all of it.
+    #[must_use]
+    pub const fn single_box_room(self, room: Length) -> Length {
+        match self.quirks.single_box_room {
+            // quirk: SingleBoxRoom::Text (src/quirks.rs)
+            crate::quirks::SingleBoxRoom::Text => Length::ZERO,
+            // quirk: SingleBoxRoom::RoomBelow (src/quirks.rs)
+            crate::quirks::SingleBoxRoom::RoomBelow => room,
         }
     }
 

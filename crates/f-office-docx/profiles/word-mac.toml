@@ -441,6 +441,15 @@ value = "FirstFace"
 [quirks.RootSignPlace]
 value = "Nearest"
 
+# The rows of a matrix measure their ink at the drawn baselines of their glyphs.
+[quirks.MatrixRowInk]
+value = "Drawn"
+
+# The box of a single line in which its baseline rounds holds its text alone; the room below the
+# text follows it.
+[quirks.SingleBoxRoom]
+value = "Text"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

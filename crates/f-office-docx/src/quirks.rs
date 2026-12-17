@@ -3606,6 +3606,47 @@ pub enum RootSignPlace {
 }
 quirk!(RootSignPlace: Nearest, WholeDots);
 
+/// Where the rows of a matrix (`m:m`), and of an equation array laid out as one, measure the ink
+/// of their glyphs and bars, which sets the distance between two rows and the place of the
+/// matrix on the axis: at each glyph's drawn baseline in whole dots, or at its exact place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatrixRowInk {
+    /// Each glyph and bar of a row at its drawn baseline, in whole dots of the layout device.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Drawn,
+    /// Each glyph and bar of a row at its exact place: its drawn baseline with its shift rest,
+    /// where a gap rule or a script's shift leaves the glyph off its whole-dot baseline.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Exact,
+}
+quirk!(MatrixRowInk: Drawn, Exact);
+
+/// What the box of a line that the rules of single spacing place holds below its text, for the
+/// rounding of its baseline, where the ink of an equation's parts, scripts or n-ary operators
+/// reaches below the text's descent and the line takes that room below its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SingleBoxRoom {
+    /// The text alone: the baseline rounds in the box of the text's ascent and descent, and the
+    /// room below the text follows the box.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Text,
+    /// The text and the room below it: the room joins the descent of the box in which the
+    /// baseline rounds, so that a box whose whole height rounds up puts the baseline the
+    /// rounded descent and room above its rounded bottom, and one that rounds down puts it the
+    /// ascent less half the cut below its rounded top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RoomBelow,
+}
+quirk!(SingleBoxRoom: Text, RoomBelow);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10503,6 +10544,10 @@ pub struct Quirks {
     pub(crate) gap_row: GapRow,
     /// See [`RootSignPlace`].
     pub(crate) root_sign_place: RootSignPlace,
+    /// See [`MatrixRowInk`].
+    pub(crate) matrix_row_ink: MatrixRowInk,
+    /// See [`SingleBoxRoom`].
+    pub(crate) single_box_room: SingleBoxRoom,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11291,6 +11336,8 @@ pub const NAMES: &[&str] = &[
     FractionGapMinimum::NAME,
     GapRow::NAME,
     RootSignPlace::NAME,
+    MatrixRowInk::NAME,
+    SingleBoxRoom::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11769,6 +11816,8 @@ impl Quirks {
             fraction_gap_minimum: one(variant)?,
             gap_row: one(variant)?,
             root_sign_place: one(variant)?,
+            matrix_row_ink: one(variant)?,
+            single_box_room: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12215,6 +12264,8 @@ impl Quirks {
             |quirks| chosen(quirks.fraction_gap_minimum),
             |quirks| chosen(quirks.gap_row),
             |quirks| chosen(quirks.root_sign_place),
+            |quirks| chosen(quirks.matrix_row_ink),
+            |quirks| chosen(quirks.single_box_room),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),

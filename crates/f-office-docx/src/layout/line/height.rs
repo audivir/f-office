@@ -38,9 +38,10 @@ pub(in crate::layout) struct LineBox {
     pub(in crate::layout) text_bottom: Length,
     /// The ascent and the descent of the box whose rules of single spacing place its baseline,
     /// which then depend on the paragraph's own space before on the first line (see
-    /// [`rested_boxed_baseline`]): its text's, or on a line whose height a taller inline object
-    /// sets, the object's height and the text's descent ([`Layout::tall_object_box`]).
-    /// `None` where other rules place it.
+    /// [`rested_boxed_baseline`]): its text's, with the room below the text in the descent
+    /// where the device's `SingleBoxRoom` holds it ([`Device::single_box_room`]), or on a line
+    /// whose height a taller inline object sets, the object's height and the text's descent
+    /// ([`Layout::tall_object_box`]). `None` where other rules place it.
     pub(in crate::layout) single: Option<(Length, Length)>,
     /// Whether the page places its baseline up from its bottom, and for which kind of line.
     pub(in crate::layout) from_bottom: FromBottom,
@@ -1958,7 +1959,12 @@ impl Layout<'_> {
                 LineSpacing::AtLeast(h) => h <= text + drop && self.grid_pitch.is_none(),
                 LineSpacing::Exact(_) => false,
             })
-        .then_some((ascent, descent))
+        // The room below the text joins the descent of the box in which the baseline rounds
+        // where the device says so.
+        .then(|| {
+            let room = self.device.single_box_room(below_text(rule, excess, drop));
+            (ascent, descent + room)
+        })
         .or_else(|| self.tall_object_box(line, rule, (excess, spaced, depth), (height, baseline)));
         let multiple = !smartart_tall
             && excess <= Length::ZERO

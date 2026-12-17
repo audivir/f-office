@@ -5,12 +5,12 @@ use std::ops::Range;
 
 use f_office_units::Length;
 
-use super::gap_minimums::{ink, lift_part_with_leading};
+use super::gap_minimums::{exact_ink, ink, lift_part_with_leading, move_part_exactly};
 use super::structures::last_italic_correction;
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
 };
-use crate::grid::Device;
+use crate::grid::{Device, RowInk};
 use crate::lines::{Piece, advance};
 use crate::params;
 use crate::props::{MathStyle, RunProps};
@@ -119,8 +119,10 @@ fn rows_line(matrix: &OpenMatrix, size: Length, line: Length) -> Length {
 /// Places the cells of the matrix `matrix`, which are the last of `pieces`, and ends the matrix
 /// after its widest row. A centered matrix in a raised or lowered part, such as a numerator,
 /// stands on the axis above that part's baseline. In a smaller part its rows' line and the gap
-/// that their ink keeps are those of the rows' own size. Each row takes the room of its ink
-/// on the line, with the `MathLeading` at the equation's size above it.
+/// that their ink keeps are those of the rows' own size. The ink of a row that sets the rows'
+/// distance and the matrix's place lies where the device takes it ([`Device::matrix_row_ink`]).
+/// Each row takes the room of its ink on the line, with the `MathLeading` at the equation's
+/// size above it.
 fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix: &OpenMatrix) {
     let Some(face) = matrix.face.and_then(|face| shaper.faces().get(face)) else {
         return;
@@ -147,7 +149,13 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
     let rows = row_ranges(&matrix.cells, &ranges);
     let inks: Vec<Option<(Length, Length)>> = rows
         .iter()
-        .map(|range| ink(shaper, &device, pieces.get(range.clone()).unwrap_or(&[])))
+        .map(|range| {
+            let row = pieces.get(range.clone()).unwrap_or(&[]);
+            match device.matrix_row_ink() {
+                RowInk::Drawn => ink(shaper, &device, row),
+                RowInk::Exact => exact_ink(shaper, row),
+            }
+        })
         .collect();
     let (settings, spacing) = (shaper.settings(), matrix.settings.rows);
     let baselines = baselines(|need| settings.row_pitch(spacing, line, need), gap, &inks);
@@ -159,7 +167,14 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
     for (range, baseline) in rows.into_iter().zip(baselines) {
         if let Some(row) = pieces.get_mut(range) {
             let leading = matrix.equation_leading.unwrap_or(Length::ZERO);
-            lift_part_with_leading((shaper, device), row, by + baseline, leading);
+            let exact = by + baseline;
+            lift_part_with_leading((shaper, device), row, exact, leading);
+            // A row measured at the exact places of its glyphs takes the room of its ink there
+            // on the line too: its rest from the nearest dot joins its glyphs' shift rests.
+            if device.matrix_row_ink() == RowInk::Exact {
+                let rest = exact - device.snap(exact);
+                move_part_exactly(shaper, row, (Length::ZERO, rest, Length::ZERO));
+            }
         }
     }
 }

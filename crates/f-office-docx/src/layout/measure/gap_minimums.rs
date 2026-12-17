@@ -493,7 +493,7 @@ pub(super) fn lift_part_with_leading(
 /// places move by `exact`: each glyph, bar of a fraction or a radical and strut among them takes
 /// its face moved by the dots, its shift rest grown by `exact` less them and its drawn lift
 /// changed by `change` ([`Shaper::moved_by_gap`]).
-fn move_part_exactly(
+pub(super) fn move_part_exactly(
     shaper: &mut Shaper,
     pieces: &mut [Piece],
     (by, exact, change): (Length, Length, Length),
