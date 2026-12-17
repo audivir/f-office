@@ -9297,21 +9297,23 @@ fn counts_an_east_asian_default_by_its_font_table_entry_and_by_the_runs_that_tak
         font_east_asia: Some(Box::new(FontRef::Name(name.into()))),
         ..RunProps::default()
     };
-    // An entry counts unless it gives the Western character set; a font without an entry does
-    // not count.
-    let counted = |name: &str| shaper.table_names_east_asian_default(&in_slot(name));
-    assert!(!counted("Western"));
-    assert!(counted("Chinese"));
-    assert!(counted("Hebrew"));
-    assert!(counted("Bare"));
-    assert!(!counted("Missing"));
-    assert!(!shaper.table_names_east_asian_default(&RunProps::default()));
+    // An entry counts unless it gives the Western character set; a font without an entry, and
+    // defaults that name no font, do not count.
+    let counted: Vec<bool> = ["Western", "Chinese", "Hebrew", "Bare", "Missing"]
+        .into_iter()
+        .map(|name| shaper.table_names_east_asian_default(&in_slot(name)))
+        .chain([shaper.table_names_east_asian_default(&RunProps::default())])
+        .collect();
+    assert_eq!(counted, [false, true, true, true, false, false]);
     // A run takes the defaults' font when its own East Asian font is the same family, in any
-    // case; another font, or none, does not.
+    // case; another font, or none, does not, and defaults that name no font are never taken.
     let defaults = in_slot("Western");
-    assert!(shaper.takes_east_asian_default(&in_slot("Western"), &defaults));
-    assert!(shaper.takes_east_asian_default(&in_slot("WESTERN"), &defaults));
-    assert!(!shaper.takes_east_asian_default(&in_slot("Chinese"), &defaults));
-    assert!(!shaper.takes_east_asian_default(&RunProps::default(), &defaults));
-    assert!(!shaper.takes_east_asian_default(&defaults, &RunProps::default()));
+    let taken = [
+        shaper.takes_east_asian_default(&in_slot("Western"), &defaults),
+        shaper.takes_east_asian_default(&in_slot("WESTERN"), &defaults),
+        shaper.takes_east_asian_default(&in_slot("Chinese"), &defaults),
+        shaper.takes_east_asian_default(&RunProps::default(), &defaults),
+        shaper.takes_east_asian_default(&defaults, &RunProps::default()),
+    ];
+    assert_eq!(taken, [true, true, false, false, false]);
 }
