@@ -1420,14 +1420,18 @@ enum EntryCharset {
     EastAsian(EastAsianCharset),
     /// The character set of a suffixed font name.
     Suffix(SuffixCharset),
-    /// Any other explicit `w:charset` (such as `00` ANSI or `B2` Arabic).
+    /// The Western character set `00` (ANSI).
+    Western,
+    /// Any other explicit `w:charset` (such as `B2` Arabic).
     Other,
 }
 
 impl EntryCharset {
     /// The character set of a `w:charset` value.
     fn of(value: &str) -> Option<Self> {
-        let _ = numbers::hex(value)?;
+        if numbers::hex(value)? == 0 {
+            return Some(Self::Western);
+        }
         Some(
             EastAsianCharset::of(value)
                 .map(Self::EastAsian)
@@ -1588,7 +1592,9 @@ impl FontTable {
     pub fn east_asian_charset(&self, name: &FamilyName) -> Option<EastAsianCharset> {
         match self.charsets.get(name) {
             Some(EntryCharset::EastAsian(set)) => Some(*set),
-            Some(EntryCharset::Suffix(_) | EntryCharset::Other) | None => None,
+            Some(EntryCharset::Suffix(_) | EntryCharset::Western | EntryCharset::Other) | None => {
+                None
+            }
         }
     }
 
@@ -1598,9 +1604,18 @@ impl FontTable {
     pub(crate) fn declares_east_asian_charset(&self, name: &FamilyName) -> Option<bool> {
         match self.charsets.get(name) {
             Some(EntryCharset::EastAsian(_)) => Some(true),
-            Some(EntryCharset::Suffix(_) | EntryCharset::Other) => Some(false),
+            Some(EntryCharset::Suffix(_) | EntryCharset::Western | EntryCharset::Other) => {
+                Some(false)
+            }
             None => None,
         }
+    }
+
+    /// Whether the font table has an entry for `name` that gives it no character set, or one
+    /// other than the Western `00`.
+    #[must_use]
+    pub(crate) fn names_beyond_western(&self, name: &FamilyName) -> bool {
+        self.classes.contains_key(name) && self.charsets.get(name) != Some(&EntryCharset::Western)
     }
 
     /// The character set of a suffixed font name that the font table's entry for a font names.
@@ -1608,7 +1623,8 @@ impl FontTable {
     pub fn suffix_charset(&self, name: &FamilyName) -> Option<SuffixCharset> {
         match self.charsets.get(name) {
             Some(EntryCharset::Suffix(set)) => Some(*set),
-            Some(EntryCharset::EastAsian(_) | EntryCharset::Other) | None => None,
+            Some(EntryCharset::EastAsian(_) | EntryCharset::Western | EntryCharset::Other)
+            | None => None,
         }
     }
 

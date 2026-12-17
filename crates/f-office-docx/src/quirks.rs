@@ -8718,6 +8718,27 @@ pub enum OpeningHalfAfterTab {
 }
 quirk!(OpeningHalfAfterTab: Counts, LikeLineStart);
 
+/// Which East Asian font of the document defaults, named by its name and made for East Asian
+/// text, lets justified lines spread their room over the gaps between ideographs and compress
+/// their punctuation, as lines of East Asian text; a font that does not justifies them as lines
+/// of Western text, whose spaces alone stretch or shrink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EastAsianDefaultUse {
+    /// Every such font. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Always,
+    /// A font that the document uses: a run of a story takes it as its East Asian font, by its
+    /// own properties, its styles or the defaults, whatever its text, or the font table has an
+    /// entry for it with no character set or one other than the Western `00`.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    InDocument,
+}
+quirk!(EastAsianDefaultUse: Always, InDocument);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10559,6 +10580,8 @@ pub struct Quirks {
     pub(crate) arabic_stretch_neutrals: ArabicStretchNeutrals,
     /// See [`OpeningHalfAfterTab`].
     pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
+    /// See [`EastAsianDefaultUse`].
+    pub(crate) east_asian_default_use: EastAsianDefaultUse,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -10974,6 +10997,7 @@ pub const NAMES: &[&str] = &[
     LineFitUnit::NAME,
     ArabicStretchNeutrals::NAME,
     OpeningHalfAfterTab::NAME,
+    EastAsianDefaultUse::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -11429,6 +11453,7 @@ impl Quirks {
             line_fit_unit: one(variant)?,
             arabic_stretch_neutrals: one(variant)?,
             opening_half_after_tab: one(variant)?,
+            east_asian_default_use: one(variant)?,
         })
     }
 }
@@ -11852,6 +11877,7 @@ impl Quirks {
             |quirks| chosen(quirks.line_fit_unit),
             |quirks| chosen(quirks.arabic_stretch_neutrals),
             |quirks| chosen(quirks.opening_half_after_tab),
+            |quirks| chosen(quirks.east_asian_default_use),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

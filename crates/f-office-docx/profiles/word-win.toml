@@ -2475,6 +2475,13 @@ value = "EveryLine"
 [quirks.OpeningHalfAfterTab]
 value = "LikeLineStart"
 
+# Under document defaults that name an East Asian font by its name, justified lines spread their room
+# over the gaps between ideographs and compress their punctuation only when the document uses that
+# font: a run of a story takes it, or the font table has an entry for it that is not of the Western
+# character set 00. Otherwise their spaces alone stretch or shrink, as in Western text.
+[quirks.EastAsianDefaultUse]
+value = "InDocument"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

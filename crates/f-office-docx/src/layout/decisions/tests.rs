@@ -4,10 +4,10 @@ use super::{
     ChartUnits, GridTies, SingleUnderline, SliceStroke, SolidPaint, TableRules,
     aligned_check_box_end, area_share, chart_unit_label, chart_units, check_box_cross,
     check_box_square_top, check_box_strokes, check_box_top, end_space_fit, grid_single_parts,
-    inline_picture_cut, kept_end_spaces, lowered_picture_ascent, opening_without_half,
-    own_size_share, play_emf, play_wmf, property_date, screen_form_share, share_size,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    vinculum_rounding, vml_metafile_shift,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, lowered_picture_ascent,
+    opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
+    share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
+    translucent_paint, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -21,11 +21,12 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop, InlinePictureClip,
-    LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
+    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
     UnderlineRoom, UnderlineSize, VmlPictureRoom, WmfForm,
 };
+use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
@@ -428,6 +429,29 @@ fn an_opening_mark_first_after_a_tab_gives_no_half_only_under_like_line_start() 
         OpeningWithoutHalf::LineOrTabStart
     );
     assert_eq!(opening_without_half(&counts), OpeningWithoutHalf::LineStart);
+}
+
+#[test]
+fn an_unused_east_asian_default_justifies_as_western_text_only_under_in_document() {
+    let base = Profile::base();
+    let in_document = base.with_variant(EastAsianDefaultUse::InDocument).quirks();
+    let always = base.with_variant(EastAsianDefaultUse::Always).quirks();
+    for literal in [
+        EastAsianDefault::LiteralEastAsian,
+        EastAsianDefault::LiteralNonEastAsianCharset,
+    ] {
+        assert!(!justifies_east_asian(&in_document, literal, false));
+        assert!(justifies_east_asian(&in_document, literal, true));
+        assert!(justifies_east_asian(&always, literal, false));
+    }
+    for quirks in [&in_document, &always] {
+        assert!(justifies_east_asian(
+            quirks,
+            EastAsianDefault::ThemeSlot,
+            false
+        ));
+        assert!(!justifies_east_asian(quirks, EastAsianDefault::None, true));
+    }
 }
 
 #[test]

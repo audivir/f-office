@@ -1927,6 +1927,12 @@ value = "JustifiedLines"
 [quirks.OpeningHalfAfterTab]
 value = "Counts"
 
+# Under document defaults that name an East Asian font by its name, justified lines spread their room
+# over the gaps between ideographs and compress their punctuation, whether the document uses that
+# font or not.
+[quirks.EastAsianDefaultUse]
+value = "Always"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when

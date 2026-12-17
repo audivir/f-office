@@ -50,6 +50,7 @@ use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
+use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
@@ -103,6 +104,7 @@ use crate::quirks::{
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
+use crate::text::EastAsianDefault;
 
 #[cfg(test)]
 mod tests;
@@ -535,6 +537,30 @@ pub(in crate::layout) fn opening_without_half(quirks: &Quirks) -> OpeningWithout
     match quirks.opening_half_after_tab {
         OpeningHalfAfterTab::Counts => OpeningWithoutHalf::LineStart,
         OpeningHalfAfterTab::LikeLineStart => OpeningWithoutHalf::LineOrTabStart,
+    }
+}
+
+/// Whether justified lines spread their room over the gaps between ideographs and compress
+/// their punctuation, as lines of East Asian text, under document defaults that declare
+/// `default` in their East Asian font slot: a theme slot always does, a font made for East
+/// Asian text named by its name does under `EastAsianDefaultUse::Always`, and under
+/// `EastAsianDefaultUse::InDocument` only when the document uses it (`in_use`); defaults that
+/// name no such font never do.
+pub(in crate::layout) fn justifies_east_asian(
+    quirks: &Quirks,
+    default: EastAsianDefault,
+    in_use: bool,
+) -> bool {
+    match default {
+        EastAsianDefault::None => false,
+        EastAsianDefault::ThemeSlot => true,
+        EastAsianDefault::LiteralEastAsian | EastAsianDefault::LiteralNonEastAsianCharset => {
+            // quirk: EastAsianDefaultUse::InDocument (src/quirks.rs)
+            match quirks.east_asian_default_use {
+                EastAsianDefaultUse::Always => true,
+                EastAsianDefaultUse::InDocument => in_use,
+            }
+        }
     }
 }
 

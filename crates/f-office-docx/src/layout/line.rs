@@ -419,14 +419,25 @@ impl Layout<'_> {
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
     /// active for this document: `w:characterSpacingControl` is compressed with `w:useFELayout`,
-    /// `w:docDefaults` names an East Asian font, and the document's East Asian script is not
-    /// Korean (`ko-KR`).
+    /// its justified lines justify as lines of East Asian text ([`Self::justifies_east_asian`]),
+    /// and the document's East Asian script is not Korean (`ko-KR`).
     pub(super) fn compresses_punctuation(&self) -> bool {
         self.settings.punctuation == crate::styles::Punctuation::Compressed
-            && self
-                .shaper
-                .names_east_asian_default(self.styles.default_run())
+            && self.justifies_east_asian()
             && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
+    }
+
+    /// Whether the document's justified lines spread their room over the gaps between
+    /// ideographs and may compress their punctuation, as lines of East Asian text: from what
+    /// `w:docDefaults` declares in its East Asian font slot and whether the document uses that
+    /// font.
+    pub(super) fn justifies_east_asian(&self) -> bool {
+        decisions::justifies_east_asian(
+            &self.context.quirks,
+            self.shaper
+                .east_asian_default_kind(self.styles.default_run()),
+            self.shaper.east_asian_default_in_use(),
+        )
     }
 
     /// Whether shrinkable spaces shrink down to a quarter of their scaled face size on every
@@ -607,11 +618,7 @@ impl Layout<'_> {
         if let Some(steps) = Self::thai_distribute_steps(line, props, shift.spread) {
             return steps;
         }
-        if self
-            .shaper
-            .names_east_asian_default(self.styles.default_run())
-            || line.hung
-        {
+        if self.justifies_east_asian() || line.hung {
             let pre_mode15_cap =
                 (!self.uses_width_share_mode()).then(|| self.pre_mode15_space_spread_cap(line));
             let (auto_space, gap_extra, space_spread) = east_asian_gap_spread(

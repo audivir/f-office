@@ -1571,6 +1571,11 @@ pub struct Shaper<'a> {
     /// Whether the document's default run properties name an East Asian font or East Asian theme
     /// slot in `w:eastAsia` / `w:eastAsiaTheme` ([`Self::names_east_asian_default`]).
     east_asian_default: bool,
+    /// Whether the document uses the East Asian font that its default run properties name: a run
+    /// of a story takes it, or the font table's entry for it gives it no character set or one
+    /// other than the Western `00` ([`Self::set_east_asian_default_in_use`]); true until the
+    /// layout of a body finds otherwise.
+    east_asian_default_in_use: bool,
     /// Sticky East Asian fallback family from the immediately preceding glyph in the current
     /// paragraph (paired with the primary East Asian face it fell back from), so consecutive
     /// glyphs missing from the primary face stay in that fallback font until a non-fallback glyph
@@ -1592,6 +1597,7 @@ pub(crate) struct ShaperState {
     settings: ShaperSettings,
     label: bool,
     east_asian_default: bool,
+    east_asian_default_in_use: bool,
 }
 
 impl<'a> Shaper<'a> {
@@ -1608,6 +1614,7 @@ impl<'a> Shaper<'a> {
             settings: self.settings,
             label: self.label,
             east_asian_default: self.east_asian_default,
+            east_asian_default_in_use: self.east_asian_default_in_use,
         }
     }
 
@@ -1634,6 +1641,7 @@ impl<'a> Shaper<'a> {
             settings: state.settings,
             label: state.label,
             east_asian_default: state.east_asian_default,
+            east_asian_default_in_use: state.east_asian_default_in_use,
             sticky_ea_fallback: None,
             found_faces: std::collections::HashMap::new(),
         }
@@ -1815,6 +1823,7 @@ impl<'a> Shaper<'a> {
             settings: *settings,
             label: false,
             east_asian_default: false,
+            east_asian_default_in_use: true,
             sticky_ea_fallback: None,
             found_faces: std::collections::HashMap::new(),
         }
@@ -1830,6 +1839,18 @@ impl<'a> Shaper<'a> {
     pub(crate) fn with_east_asian_default(mut self, defaults: &RunProps) -> Self {
         self.east_asian_default = self.names_east_asian_default(defaults);
         self
+    }
+
+    /// Records whether the document uses the East Asian font that its default run properties
+    /// name, which a fork of the shaper keeps.
+    pub(crate) const fn set_east_asian_default_in_use(&mut self, in_use: bool) {
+        self.east_asian_default_in_use = in_use;
+    }
+
+    /// Whether the document uses the East Asian font that its default run properties name
+    /// ([`Self::set_east_asian_default_in_use`]).
+    pub(crate) const fn east_asian_default_in_use(&self) -> bool {
+        self.east_asian_default_in_use
     }
 
     /// Sets the East Asian default-run flag directly (used by unit tests).
@@ -2255,6 +2276,7 @@ impl<'a> Shaper<'a> {
         let mut forked = Self::new(self.fonts, self.theme, self.table, &self.settings);
         forked.theme_override.clone_from(&self.theme_override);
         forked.east_asian_default = self.east_asian_default;
+        forked.east_asian_default_in_use = self.east_asian_default_in_use;
         forked
     }
 
@@ -5722,6 +5744,30 @@ impl<'a> Shaper<'a> {
     /// theme slot in their East Asian font slot.
     pub(crate) fn names_east_asian_default(&self, defaults: &RunProps) -> bool {
         self.east_asian_default_kind(defaults) != EastAsianDefault::None
+    }
+
+    /// Whether the font table has an entry for the East Asian font that `defaults` name that
+    /// gives it no character set, or one other than the Western `00`.
+    pub(crate) fn table_names_east_asian_default(&self, defaults: &RunProps) -> bool {
+        let Some(slot) = defaults.font_east_asia.as_deref() else {
+            return false;
+        };
+        self.default_east_asian_family(slot, defaults.east_asian_script())
+            .is_some_and(|written| self.table.names_beyond_western(&FamilyName::new(written)))
+    }
+
+    /// Whether `props`, the properties of a run after the cascade, take the East Asian font that
+    /// `defaults`, the document's default run properties, name.
+    pub(crate) fn takes_east_asian_default(&self, props: &RunProps, defaults: &RunProps) -> bool {
+        let Some(slot) = defaults.font_east_asia.as_deref() else {
+            return false;
+        };
+        let default = self.default_east_asian_family(slot, defaults.east_asian_script());
+        let own = (props.font_east_asia.as_deref())
+            .and_then(|own| self.theme_family(own, props.east_asian_script()));
+        default
+            .zip(own)
+            .is_some_and(|(default, own)| FamilyName::new(default) == FamilyName::new(own))
     }
 
     /// Which width unit balanced spaces and East Asian auto-space use for a run with `metrics`

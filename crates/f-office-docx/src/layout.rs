@@ -13,6 +13,7 @@ mod columns;
 mod cursor;
 mod dashes;
 mod decisions;
+mod east_asian_use;
 mod edit_cache;
 mod edit_route;
 mod endnotes;
@@ -2123,6 +2124,7 @@ impl<'a> Layout<'a> {
         } else {
             BodyEastAsian::Absent
         };
+        self.record_east_asian_default_use(default_kind, &body.blocks);
         // Only the headers and footers read the styled text of the pages.
         self.output.styled =
             crate::stories_read_styled_text(&self.sections).then(style_refs::Record::default);
