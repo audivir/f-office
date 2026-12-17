@@ -3365,6 +3365,27 @@ pub enum LeadingFont {
 }
 quirk!(LeadingFont: ScriptsOnly, EquationMathFont);
 
+/// Which font's `MATH` table and operator glyph place a limit of a display's n-ary operator
+/// (`m:nary`) whose run is in a font without a `MATH` table, such as normal text (`m:nor`) in a
+/// font of text: over or under the operator, or beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitFont {
+    /// The run's own font: without a `MATH` table it gives no limit shift, and the limit rises
+    /// or drops as a superscript or a subscript of the operator's size, onto the operator's
+    /// glyph. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    OwnFont,
+    /// The equation's math font: the limit stands where a limit of a math run stands, by the
+    /// ink of the operator's display glyph in that font and its limit constants.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    EquationMathFont,
+}
+quirk!(LimitFont: OwnFont, EquationMathFont);
+
 /// The size of an inline VML object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -9827,6 +9848,8 @@ pub struct Quirks {
     pub(crate) script_room: ScriptRoom,
     /// See [`LeadingFont`].
     pub(crate) leading_font: LeadingFont,
+    /// See [`LimitFont`].
+    pub(crate) limit_font: LimitFont,
     /// See [`VmlObjectSize`].
     pub(crate) vml_object_size: VmlObjectSize,
     /// See [`GridSingleLine`].
@@ -10569,6 +10592,7 @@ pub const NAMES: &[&str] = &[
     NaryGrowth::NAME,
     ScriptRoom::NAME,
     LeadingFont::NAME,
+    LimitFont::NAME,
     VmlObjectSize::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
@@ -11021,6 +11045,7 @@ impl Quirks {
             nary_growth: one(variant)?,
             script_room: one(variant)?,
             leading_font: one(variant)?,
+            limit_font: one(variant)?,
             vml_object_size: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
@@ -11441,6 +11466,7 @@ impl Quirks {
             chosen(self.nary_growth),
             chosen(self.script_room),
             chosen(self.leading_font),
+            chosen(self.limit_font),
             chosen(self.vml_object_size),
             chosen(self.grid_single_line),
             chosen(self.grid_multiple_line),

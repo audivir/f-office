@@ -29,11 +29,11 @@ use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
     DisplayFractionRoom, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine,
     HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths,
-    LatinAlternate, LeadingFont, LigatureSteps, LineFitUnit, LineHeight, MirroredBracketText,
-    MissingComplexFont, MissingComplexOthers, MissingFontFallback, MissingFontSets,
-    MissingWhiteSpaceGlyph, NonBreakingHyphen, ScriptPlacement, ScriptRoom, ScriptSize,
-    ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText, SyntheticBoldWidth,
-    TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
+    LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight,
+    MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
+    MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, ScriptPlacement, ScriptRoom,
+    ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
+    SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
     EntrySet, FontClass, FontEntry, FullWidthSpacing, PunctuationKerning, SetSource, Settings,
@@ -976,6 +976,27 @@ impl ShaperSettings {
             Some(leading) => MathRoom::Ink { leading },
             None if part => MathRoom::InkBelow,
             None => MathRoom::Lines,
+        }
+    }
+
+    /// The font that places a limit of a display's n-ary operator: the run's own math font
+    /// `own` when it has a `MATH` table (`own_has_table`), and for a run in another font, such
+    /// as normal text, the equation's math font that `equation` gives where the target's
+    /// `LimitFont` takes it (`EquationMathFont`), or else the run's own font, which gives no
+    /// limit shift (`OwnFont`).
+    pub(super) fn limit_font<T>(
+        self,
+        (own, own_has_table): (T, bool),
+        equation: impl FnOnce() -> Option<T>,
+    ) -> T {
+        if own_has_table {
+            return own;
+        }
+        match self.quirks.limit_font {
+            // quirk: LimitFont::OwnFont (src/quirks.rs)
+            LimitFont::OwnFont => own,
+            // quirk: LimitFont::EquationMathFont (src/quirks.rs)
+            LimitFont::EquationMathFont => equation().unwrap_or(own),
         }
     }
 

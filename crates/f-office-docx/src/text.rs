@@ -2758,7 +2758,8 @@ impl<'a> Shaper<'a> {
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
         let (size, rise, in_fraction, (shift_rest, drawn_lift)) =
             if let Some(script) = props.math_script {
-                let limit = |step, base| self.limit_shift(math_font, math_em, step, base);
+                let limit_font = || self.limit_font(props, (math_font, math_em));
+                let limit = |step, base| self.limit_shift(&limit_font, step, base);
                 let axis = |ch, size| self.axis_shift(math_font, math_em, ch, size);
                 let size = |base| self.settings.math_shift_size(base);
                 let round = |shift| self.settings.math_drawn_step(shift);
@@ -5108,12 +5109,11 @@ impl<'a> Shaper<'a> {
     /// the math font's `UpperLimitBaselineRiseMin`, and one under it drops from the bottom by
     /// `LowerLimitBaselineDropMin`. A limit beside the operator rises to the top of the ink less
     /// `SuperscriptBaselineDropMax`, or drops to the bottom less `SubscriptBaselineDropMin`.
-    /// Nothing for another step, or when the font of the limit, `font` with `em` units per em,
-    /// lacks the operator or its `MATH` table.
+    /// Nothing for another step, or when the font that places the limit, which `font` gives with
+    /// its units per em, lacks the operator or its `MATH` table.
     fn limit_shift(
         &self,
-        font: FontId,
-        em: i64,
+        font: &dyn Fn() -> (FontId, i64),
         step: crate::props::MathStep,
         base: Length,
     ) -> Option<Length> {
@@ -5123,6 +5123,7 @@ impl<'a> Shaper<'a> {
             MathStep::LowerLimit(limit) => (limit, false),
             _ => return None,
         };
+        let (font, em) = font();
         let limits = self.fonts.math_limits(font)?;
         let glyph = self.fonts.glyph(font, limit.operator)?;
         let glyph = self.fonts.display_variant(font, glyph).unwrap_or(glyph);
@@ -5135,6 +5136,18 @@ impl<'a> Shaper<'a> {
         };
         let units = i64::from(edge) + i64::from(gap);
         Some((base * units).div_round(em))
+    }
+
+    /// The font, with its units per em, that places a limit of a display's n-ary operator in a
+    /// run with `props` whose math font is `own`: `own` when it has a `MATH` table, and else, as
+    /// for a run of normal text in a font of text, the equation's math font where the target's
+    /// `LimitFont` takes it.
+    fn limit_font(&self, props: &RunProps, own: (FontId, i64)) -> (FontId, i64) {
+        let own_has_table = self.fonts.math_limits(own.0).is_some();
+        self.settings.limit_font((own, own_has_table), || {
+            self.math_font_base(props)
+                .map(|(font, metrics)| (font, i64::from(metrics.units_per_em.max(1))))
+        })
     }
 
     /// The shift of the glyph of `ch` in the font `font`, with `em` units per em, at the size

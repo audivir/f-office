@@ -1279,6 +1279,11 @@ value = "Ink"
 [quirks.LeadingFont]
 value = "EquationMathFont"
 
+# A limit of a display's n-ary operator in a font without a MATH table stands where a limit of a
+# math run stands, by the operator's glyph and the limit constants of the equation's math font.
+[quirks.LimitFont]
+value = "EquationMathFont"
+
 # Before mode 15, an explicit indent fixes the first cell's text start, also in a table with
 # cell spacing.
 [quirks.TableIndent]

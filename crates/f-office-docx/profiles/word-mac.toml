@@ -416,6 +416,11 @@ value = "FontLines"
 [quirks.LeadingFont]
 value = "ScriptsOnly"
 
+# A limit of a display's n-ary operator in a font without a MATH table takes no limit shift, and
+# rises or drops as a superscript or a subscript.
+[quirks.LimitFont]
+value = "OwnFont"
+
 [quirks.VmlObjectSize]
 value = "TakesStyleSize"
 

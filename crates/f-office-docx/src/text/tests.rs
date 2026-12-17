@@ -13,8 +13,8 @@ use crate::props::{
     VerticalAlign,
 };
 use crate::quirks::{
-    DisplayFractionRoom, HighlightColors, LeadingFont, LineHeight, MirroredBracketText, ScriptRoom,
-    ShapedGlyphText, SymbolText, TextOutlineColor,
+    DisplayFractionRoom, HighlightColors, LeadingFont, LimitFont, LineHeight, MirroredBracketText,
+    ScriptRoom, ShapedGlyphText, SymbolText, TextOutlineColor,
 };
 
 /// One dot of a layout device with `dots` per inch.
@@ -6402,6 +6402,111 @@ fn keeps_the_own_room_of_a_part_and_a_limit_of_normal_text_under_scripts_only() 
             leading: hundredths(150),
         }
     );
+}
+
+/// Fonts with the family `Text`, without a `MATH` table, and the math font `Cambria Math`, whose
+/// glyphs, ink, display variants and `MATH` table are those of [`Operators`].
+struct TextAndOperators;
+
+impl crate::Fonts for TextAndOperators {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Only(&["Text", crate::math::MATH_FONT]).face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Operators.glyph(font, ch)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Operators.advance(font, glyph)
+    }
+
+    fn ink(
+        &self,
+        font: f_office_fonts::FontId,
+        glyph: u32,
+    ) -> Result<Option<(i32, i32)>, f_office_fonts::OutlineError> {
+        Operators.ink(font, glyph)
+    }
+
+    fn math_limits(&self, font: f_office_fonts::FontId) -> Option<f_office_fonts::MathLimits> {
+        (font.index() == 1)
+            .then(|| Operators.math_limits(font))
+            .flatten()
+    }
+
+    fn display_variant(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u32> {
+        Operators.display_variant(font, glyph)
+    }
+}
+
+/// The rise of a run in the font `Text`, of normal text or else of math (`math`), at `step` of
+/// a display's sum, under the limit font `limit_font`.
+fn rise_in_text(limit_font: LimitFont, math: bool, step: MathStep) -> Length {
+    use crate::props::FontRef;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let settings = super::ShaperSettings::base_with(|p| p.with_variant(limit_font));
+    let mut shaper = super::Shaper::new(&TextAndOperators, &theme, &table, &settings);
+    let text = Some(FontRef::Name("Text".into()));
+    let props = RunProps {
+        font_ascii: text.clone(),
+        font_hansi: text,
+        math: Some(math),
+        ..math_run(MathScript::display().inside(step, None))
+    };
+    let face = shaper.face(&props, true).unwrap();
+    shaper.faces[face.0].rise
+}
+
+#[test]
+fn places_a_limit_of_normal_text_by_the_equation_math_font_under_its_limit_font() {
+    let sum = Limit {
+        operator: '\u{2211}',
+        beside: false,
+    };
+    let (upper, lower) = (MathStep::UpperLimit(sum), MathStep::LowerLimit(sum));
+    // Under `LimitFont::EquationMathFont`, a limit of normal text in a font without a `MATH`
+    // table stands where a limit of a math run stands: the upper one's baseline 1250 + 250
+    // units of 12 pt above the operator's, 18 pt, and the lower one's 700 + 500 units below it,
+    // 14.4 pt.
+    let borrowed = LimitFont::EquationMathFont;
+    assert_eq!(rise_in_text(borrowed, false, upper), hundredths(1800));
+    assert_eq!(rise_in_text(borrowed, false, lower), hundredths(-1440));
+    // Beside the operator, 1250 - 290 units above it, 11.52 pt.
+    let beside = MathStep::UpperLimit(Limit {
+        beside: true,
+        ..sum
+    });
+    assert_eq!(rise_in_text(borrowed, false, beside), hundredths(1152));
+    // A limit of a math run in that font takes the math font under both variants.
+    let own = LimitFont::OwnFont;
+    assert_eq!(rise_in_text(own, true, upper), hundredths(1800));
+    assert_eq!(rise_in_text(borrowed, true, upper), hundredths(1800));
+}
+
+#[test]
+fn moves_a_limit_of_normal_text_as_a_script_under_its_own_font() {
+    let sum = Limit {
+        operator: '\u{2211}',
+        beside: false,
+    };
+    // Under `LimitFont::OwnFont`, a limit of normal text in a font without a `MATH` table gets
+    // no limit shift: it rises as a superscript and drops as a subscript.
+    let own = LimitFont::OwnFont;
+    let superscript = rise_in_text(own, false, MathStep::Superscript);
+    let subscript = rise_in_text(own, false, MathStep::Subscript);
+    assert_eq!(
+        rise_in_text(own, false, MathStep::UpperLimit(sum)),
+        superscript
+    );
+    assert_eq!(
+        rise_in_text(own, false, MathStep::LowerLimit(sum)),
+        subscript
+    );
+    assert!(superscript < hundredths(1800) && subscript > hundredths(-1440));
 }
 
 #[test]
