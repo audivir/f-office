@@ -8480,100 +8480,91 @@ fn inherits_chart_style_without_ln_and_on_partial_line_extras() {
     );
 }
 
-#[test]
-fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
-    use super::{AxisTicks, MissingFlags, TickMark};
+fn read_test_ticks(
+    cat_ticks: &str,
+    val_ticks: &str,
+    missing: super::MissingFlags,
+) -> super::ChartTicks {
     use crate::quirks::ChartStyleLook;
     use crate::reader::settings::PlotRules;
 
     let rules =
         PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo);
-    let read = |cat_ticks: &str, val_ticks: &str, missing: MissingFlags| {
-        let xml = bare_chart()
-            .replaced(
-                r#"<c:catAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
-                &format!(r#"<c:catAx><c:delete val="0"/>{cat_ticks}"#),
-            )
-            .replaced(
-                r#"<c:valAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
-                &format!(r#"<c:valAx><c:delete val="0"/>{val_ticks}"#),
-            );
-        let doc = parse(&xml);
-        let mut reader = PartReader::new(&doc).with_missing_chart_flags(missing);
-        super::read(&mut reader, doc.root().unwrap(), rules)
-            .unwrap()
-            .columns
-            .ticks
+    let xml = bare_chart()
+        .replaced(
+            r#"<c:catAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
+            &format!(r#"<c:catAx><c:delete val="0"/>{cat_ticks}"#),
+        )
+        .replaced(
+            r#"<c:valAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
+            &format!(r#"<c:valAx><c:delete val="0"/>{val_ticks}"#),
+        );
+    let doc = parse(&xml);
+    let mut reader = PartReader::new(&doc).with_missing_chart_flags(missing);
+    super::read(&mut reader, doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+        .ticks
+}
+
+#[test]
+fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
+    use super::{AxisTicks, ChartTicks, MissingFlags, TickMark};
+
+    let cross_both = AxisTicks {
+        major: TickMark::Cross,
+        minor: TickMark::Cross,
     };
+    let early_out = AxisTicks {
+        major: TickMark::Outside,
+        minor: TickMark::None,
+    };
+    let empty = "<c:majorTickMark/><c:minorTickMark/>";
 
-    // Modern / Other writers (MissingFlags::On): omitted and empty tags default to Cross/Cross.
-    let modern_omitted = read("", "", MissingFlags::On);
+    // Modern/Other writers default omitted and empty tags to Cross/Cross; EarlyWord to Out/None.
     assert_eq!(
-        modern_omitted.value,
-        AxisTicks {
-            major: TickMark::Cross,
-            minor: TickMark::Cross,
-        }
-    );
-    assert_eq!(
-        modern_omitted.category,
-        AxisTicks {
-            major: TickMark::Cross,
-            minor: TickMark::Cross,
-        }
-    );
-    assert_eq!(
-        read(
-            "<c:majorTickMark/><c:minorTickMark/>",
-            "<c:majorTickMark/><c:minorTickMark/>",
-            MissingFlags::On,
+        (
+            read_test_ticks("", "", MissingFlags::On),
+            read_test_ticks(empty, empty, MissingFlags::On),
+            read_test_ticks("", "", MissingFlags::Off),
+            read_test_ticks(empty, empty, MissingFlags::Off),
         ),
-        modern_omitted
-    );
-
-    // Word 2007 / EarlyWord (MissingFlags::Off): omitted and empty tags default to Outside/None.
-    let early_omitted = read("", "", MissingFlags::Off);
-    assert_eq!(
-        early_omitted.value,
-        AxisTicks {
-            major: TickMark::Outside,
-            minor: TickMark::None,
-        }
-    );
-    assert_eq!(
-        early_omitted.category,
-        AxisTicks {
-            major: TickMark::Outside,
-            minor: TickMark::None,
-        }
-    );
-    assert_eq!(
-        read(
-            "<c:majorTickMark/><c:minorTickMark/>",
-            "<c:majorTickMark/><c:minorTickMark/>",
-            MissingFlags::Off,
-        ),
-        early_omitted
+        (
+            ChartTicks {
+                category: cross_both,
+                value: cross_both,
+            },
+            ChartTicks {
+                category: cross_both,
+                value: cross_both,
+            },
+            ChartTicks {
+                category: early_out,
+                value: early_out,
+            },
+            ChartTicks {
+                category: early_out,
+                value: early_out,
+            },
+        )
     );
 
     // Explicit in/cross/out/none combinations work regardless of saving application.
-    let explicit = read(
-        r#"<c:majorTickMark val="in"/><c:minorTickMark val="out"/>"#,
-        r#"<c:majorTickMark val="none"/><c:minorTickMark val="in"/>"#,
-        MissingFlags::Off,
-    );
     assert_eq!(
-        explicit.category,
-        AxisTicks {
-            major: TickMark::Inside,
-            minor: TickMark::Outside,
-        }
-    );
-    assert_eq!(
-        explicit.value,
-        AxisTicks {
-            major: TickMark::None,
-            minor: TickMark::Inside,
+        read_test_ticks(
+            r#"<c:majorTickMark val="in"/><c:minorTickMark val="out"/>"#,
+            r#"<c:majorTickMark val="none"/><c:minorTickMark val="in"/>"#,
+            MissingFlags::Off,
+        ),
+        ChartTicks {
+            category: AxisTicks {
+                major: TickMark::Inside,
+                minor: TickMark::Outside,
+            },
+            value: AxisTicks {
+                major: TickMark::None,
+                minor: TickMark::Inside,
+            },
         }
     );
 }
