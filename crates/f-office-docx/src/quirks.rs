@@ -8698,6 +8698,26 @@ pub enum MarkShrinkBefore15 {
 }
 quirk!(MarkShrinkBefore15: JustifiedLines, EveryLine);
 
+/// Whether an opening mark that stands first after a tab gives its blank half to a line's
+/// compressed punctuation, when the line decides whether its marks shrink so that it takes one
+/// more word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningHalfAfterTab {
+    /// It gives its blank half as a mark inside the line does; only an opening mark that starts
+    /// the line gives none. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Counts,
+    /// It gives none, as an opening mark that starts the line gives none: the part of the line
+    /// after its last tab starts as a line does.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    LikeLineStart,
+}
+quirk!(OpeningHalfAfterTab: Counts, LikeLineStart);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10537,6 +10557,8 @@ pub struct Quirks {
     pub(crate) line_fit_unit: LineFitUnit,
     /// See [`ArabicStretchNeutrals`].
     pub(crate) arabic_stretch_neutrals: ArabicStretchNeutrals,
+    /// See [`OpeningHalfAfterTab`].
+    pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -10951,6 +10973,7 @@ pub const NAMES: &[&str] = &[
     HighlightColors::NAME,
     LineFitUnit::NAME,
     ArabicStretchNeutrals::NAME,
+    OpeningHalfAfterTab::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -11405,6 +11428,7 @@ impl Quirks {
             highlight_colors: one(variant)?,
             line_fit_unit: one(variant)?,
             arabic_stretch_neutrals: one(variant)?,
+            opening_half_after_tab: one(variant)?,
         })
     }
 }
@@ -11827,6 +11851,7 @@ impl Quirks {
             |quirks| chosen(quirks.highlight_colors),
             |quirks| chosen(quirks.line_fit_unit),
             |quirks| chosen(quirks.arabic_stretch_neutrals),
+            |quirks| chosen(quirks.opening_half_after_tab),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

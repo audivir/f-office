@@ -2639,6 +2639,7 @@ impl Layout<'_> {
             } else {
                 crate::lines::ShrinkCap::EachHalf
             },
+            opening_without_half: decisions::opening_without_half(&self.context.quirks),
         })
     }
 

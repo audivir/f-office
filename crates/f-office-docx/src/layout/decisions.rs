@@ -14,7 +14,9 @@ use crate::body::{Content, Run};
 use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
-use crate::lines::{EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, Piece, VinculumOf};
+use crate::lines::{
+    EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, OpeningWithoutHalf, Piece, VinculumOf,
+};
 use crate::mode::ModeRules;
 use crate::params;
 use crate::props::{
@@ -51,6 +53,7 @@ use crate::quirks::DepthShades;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
+use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
@@ -521,6 +524,18 @@ pub(in crate::layout) fn punctuation_shrink(
 /// justified line shrinks them.
 pub(in crate::layout) fn shrinks_marks_of_every_line(quirks: &Quirks, rules: ModeRules) -> bool {
     punctuation_shrink(quirks, rules) == PunctuationShrink::EveryLine
+}
+
+/// Where an opening mark gives no blank half to a line with compressed punctuation, when the line
+/// decides whether its marks shrink so that it takes one more word: where it starts the line,
+/// and under `OpeningHalfAfterTab::LikeLineStart` also where it stands first after the line's
+/// last tab.
+pub(in crate::layout) fn opening_without_half(quirks: &Quirks) -> OpeningWithoutHalf {
+    // quirk: OpeningHalfAfterTab::LikeLineStart (src/quirks.rs)
+    match quirks.opening_half_after_tab {
+        OpeningHalfAfterTab::Counts => OpeningWithoutHalf::LineStart,
+        OpeningHalfAfterTab::LikeLineStart => OpeningWithoutHalf::LineOrTabStart,
+    }
 }
 
 /// What the target's line breaking does with tabs and footnote references, in a document of the

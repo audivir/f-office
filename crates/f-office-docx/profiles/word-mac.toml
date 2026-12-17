@@ -1922,6 +1922,11 @@ value = "Digits"
 [quirks.MarkShrinkBefore15]
 value = "JustifiedLines"
 
+# Under compressPunctuation an opening mark that stands first after a tab gives its blank half to
+# the line, as a mark inside the line does; only one that starts the line gives none.
+[quirks.OpeningHalfAfterTab]
+value = "Counts"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when

@@ -2470,6 +2470,11 @@ value = "TwipCorners"
 [quirks.MarkShrinkBefore15]
 value = "EveryLine"
 
+# Under compressPunctuation an opening mark that stands first after a tab, as after a list
+# label, gives no blank half to the line, as one that starts the line gives none.
+[quirks.OpeningHalfAfterTab]
+value = "LikeLineStart"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

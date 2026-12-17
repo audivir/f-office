@@ -1147,6 +1147,20 @@ pub struct Compression {
     pub trailing_trim: TrailingTrim,
     /// How far the blank halves may shrink in all.
     pub cap: ShrinkCap,
+    /// Where an opening mark gives no blank half to the line.
+    pub opening_without_half: OpeningWithoutHalf,
+}
+
+/// Where an opening mark of a line with compressed punctuation gives no blank half, when the line
+/// decides whether its marks shrink so that it takes one more word. Only spaces may stand
+/// before the mark there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpeningWithoutHalf {
+    /// Where it starts the line.
+    LineStart,
+    /// Where it starts the line, and where it stands first after the line's last tab, where the
+    /// part of the line that a justified line stretches starts.
+    LineOrTabStart,
 }
 
 /// How far the blank halves of a line's punctuation marks may shrink in all, so that the line
@@ -4021,17 +4035,31 @@ impl Breaker<'_> {
 
     /// Whether the blank half of `piece`, the piece just placed, counts on this line: an opening
     /// mark that starts the line (including after leading ASCII spaces) never gives up its blank
-    /// half.
+    /// half, and under [`OpeningWithoutHalf::LineOrTabStart`] neither does one that stands first
+    /// after the line's last tab.
     fn blank_counts(&self, piece: &Piece) -> bool {
-        let opens_line = matches!(piece, Piece::Glyph(g) if opening_mark(g.ch))
-            && self
-                .line
-                .placed
-                .iter()
-                .rev()
-                .skip(1)
-                .all(|p| is_space(&p.piece));
-        !opens_line
+        if !matches!(piece, Piece::Glyph(g) if opening_mark(g.ch)) {
+            return true;
+        }
+        let at_tab_start = self
+            .frame
+            .punctuation
+            .is_some_and(|c| c.opening_without_half == OpeningWithoutHalf::LineOrTabStart);
+        let opens = self
+            .line
+            .placed
+            .iter()
+            .rev()
+            .skip(1)
+            .take_while(|p| {
+                !(at_tab_start
+                    && matches!(
+                        p.piece,
+                        Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..)
+                    ))
+            })
+            .all(|p| is_space(&p.piece));
+        !opens
     }
 }
 
@@ -5471,6 +5499,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -5488,6 +5517,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::NonTraditionalCentered,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -6855,6 +6885,7 @@ mod tests {
             ratio: 32,
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
+            opening_without_half: super::OpeningWithoutHalf::LineStart,
             cap: super::ShrinkCap::EachHalf,
         };
         let u = Length::from_units;
@@ -6888,6 +6919,7 @@ mod tests {
             ratio: 32,
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
+            opening_without_half: super::OpeningWithoutHalf::LineStart,
             cap,
         };
         // Three halves of half an em each give up 1,500 in all, with room or without.
@@ -6917,6 +6949,7 @@ mod tests {
             ratio,
             marks: super::BlankMarks::All,
             trailing_trim: super::TrailingTrim::None,
+            opening_without_half: super::OpeningWithoutHalf::LineStart,
             cap: super::ShrinkCap::EachHalf,
         };
         let cases = [
@@ -7318,6 +7351,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap,
             }),
             ..frame(width)
@@ -7355,6 +7389,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -7381,6 +7416,39 @@ mod tests {
             texts(&break_lines(&inner, &f(99))),
             ["永永「永永永永永永永"]
         );
+    }
+
+    #[test]
+    fn opening_mark_first_after_a_tab_gives_up_nothing_only_like_a_line_start() {
+        let f = |opening_without_half| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::FREE),
+            punctuation: Some(super::Compression {
+                ratio: 32,
+                marks: super::BlankMarks::All,
+                trailing_trim: super::TrailingTrim::None,
+                opening_without_half,
+                cap: super::ShrinkCap::EachHalf,
+            }),
+            ..frame(124)
+        };
+        let after_tab = |text: &str| {
+            let mut pieces = glyphs("永");
+            pieces.push(Piece::Tab(None));
+            pieces.extend(glyphs(text));
+            pieces
+        };
+        // The tab ends at 25 and the text after it at 125: the last ideograph needs 1 more.
+        let first = after_tab("「永永永永永永永永永");
+        let counts = f(super::OpeningWithoutHalf::LineStart);
+        let line_like = f(super::OpeningWithoutHalf::LineOrTabStart);
+        // The bracket's half takes the overrun where it counts, and gives nothing where the part
+        // after the tab starts as a line does.
+        assert_eq!(break_lines(&first, &counts).len(), 1);
+        assert_eq!(break_lines(&first, &line_like).len(), 2);
+        // A bracket after another character of that part gives its half either way.
+        let inner = after_tab("永「永永永永永永永永");
+        assert_eq!(break_lines(&inner, &counts).len(), 1);
+        assert_eq!(break_lines(&inner, &line_like).len(), 1);
     }
 
     #[test]
@@ -7460,6 +7528,7 @@ mod tests {
                 ratio: 2,
                 marks: super::BlankMarks::Traditional,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             overflow_punct,
@@ -7699,6 +7768,7 @@ mod tests {
                 ratio: 32,
                 marks,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(36)
@@ -7724,6 +7794,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -7758,6 +7829,7 @@ mod tests {
                     super::BlankMarks::All
                 },
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(46)
@@ -7781,6 +7853,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             tabs: crate::tabs::Tabs::new([], u(40), None),
@@ -7851,6 +7924,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -7891,6 +7965,7 @@ mod tests {
                 ratio: 0,
                 marks: super::BlankMarks::All,
                 trailing_trim,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8808,6 +8883,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::Closing,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(pt(30).units())
@@ -8975,6 +9051,7 @@ mod tests {
                 ratio: 32,
                 marks: super::BlankMarks::All,
                 trailing_trim: super::TrailingTrim::None,
+                opening_without_half: super::OpeningWithoutHalf::LineStart,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(w)
@@ -9053,6 +9130,7 @@ mod tests {
                     ratio: 32,
                     marks,
                     trailing_trim: super::TrailingTrim::None,
+                    opening_without_half: super::OpeningWithoutHalf::LineStart,
                     cap: super::ShrinkCap::EachHalf,
                 }),
                 ..frame(width)
