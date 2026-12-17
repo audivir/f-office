@@ -25,6 +25,11 @@ fn cell(span: usize, twips: i64, text: &str) -> String {
 /// margins of `margin` twips and single lines of `size` eighths of a point on every side, none
 /// for 0.
 fn props(width: i64, margin: i64, size: i64) -> String {
+    sided_props(width, (margin, margin), size)
+}
+
+/// As [`props`], with the cells' left and right margins `left` and `right` twips.
+fn sided_props(width: i64, (left, right): (i64, i64), size: i64) -> String {
     let lines = if size == 0 {
         String::new()
     } else {
@@ -40,7 +45,7 @@ fn props(width: i64, margin: i64, size: i64) -> String {
         )
     };
     format!(
-        r#"<w:tblW w:w="{width}" w:type="dxa"/>{lines}<w:tblCellMar><w:left w:w="{margin}" w:type="dxa"/><w:right w:w="{margin}" w:type="dxa"/></w:tblCellMar>"#
+        r#"<w:tblW w:w="{width}" w:type="dxa"/>{lines}<w:tblCellMar><w:left w:w="{left}" w:type="dxa"/><w:right w:w="{right}" w:type="dxa"/></w:tblCellMar>"#
     )
 }
 
@@ -141,8 +146,8 @@ fn narrowest_spanning_cell_widens_first() {
 #[test]
 fn narrowing_column_keeps_the_larger_of_margin_and_half_line() {
     // Nothing widens: the spanning cell asks for its columns' sum. The columns 1,200, 3,000
-    // and 4,800 narrow to 6,000; with margins of 108 and lines of 3 pt each keeps 108 on each
-    // side and 20 more, 236 twips: 851, 2,000 and 3,149 (by the margins alone, 847, 2,000 and
+    // and 4,800 narrow to 6,000; with margins of 108 and lines of 3 pt each keeps its two
+    // margins, 216 twips, and 20 more, 236 twips: 851, 2,000 and 3,149 (by the margins alone, 847, 2,000 and
     // 3,153).
     let rows = [
         cell(2, 4200, "a"),
@@ -163,11 +168,28 @@ fn narrowing_column_keeps_the_larger_of_margin_and_half_line() {
 
 #[test]
 fn narrowing_column_without_margins_keeps_half_its_lines() {
-    // Margins of 0 and lines of 3 pt (60 twips): each column keeps 30 on each side and 20
-    // more, 80 twips. The columns 1,200, 3,000 and 4,800 narrow to 6,000: 816, 2,000 and
+    // Margins of 0 and lines of 3 pt (60 twips): each column keeps its two half lines, 60
+    // twips, and 20 more, 80 twips. The columns 1,200, 3,000 and 4,800 narrow to 6,000: 816, 2,000 and
     // 3,184.
     let rows = [cell(1, 1200, "c"), cell(1, 3000, "d"), cell(1, 4800, "e")];
     let only: [&str; 3] = [&rows[0], &rows[1], &rows[2]];
     let body = table(&props(6000, 0, 24), &[1200, 3000, 4800], &[("", &only)]);
     assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 816, 2816]);
+}
+
+#[test]
+fn narrowing_column_keeps_the_larger_of_its_margins_and_its_half_lines_together() {
+    // Margins of 0 on the left and 200 on the right and lines of 3 pt (60 twips): each column
+    // keeps the larger of its margins together (200) and its half lines together (60), and 20
+    // more, 220 twips. The columns 1,200, 3,000 and 4,800 narrow to 6,000: 847, 2,000 and
+    // 3,153. The larger of margin and half line on each side apart would keep 250: 855, 2,000
+    // and 3,145.
+    let rows = [cell(1, 1200, "c"), cell(1, 3000, "d"), cell(1, 4800, "e")];
+    let only: [&str; 3] = [&rows[0], &rows[1], &rows[2]];
+    let body = table(
+        &sided_props(6000, (0, 200), 24),
+        &[1200, 3000, 4800],
+        &[("", &only)],
+    );
+    assert_near(&starts(&body, &['c', 'd', 'e']), &[0, 847, 2847]);
 }

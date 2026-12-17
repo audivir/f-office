@@ -2200,9 +2200,10 @@ impl TableGrid<'_> {
     }
 
     /// The floor of each column of a fixed table in whole twips: the width that it keeps while
-    /// the columns narrow to `w:tblW` (`scale_fixed_twips`). On each side the larger of the
-    /// cell's margin and half its line, and `FIXED_COLUMN_FLOOR_EXTRA` for the column, from the
-    /// first cell that spans only the column; a column without one takes the table's margins.
+    /// the columns narrow to `w:tblW` (`scale_fixed_twips`). The larger of its cell's left and
+    /// right margins together and half its cell's left and right lines together, and
+    /// `FIXED_COLUMN_FLOOR_EXTRA`, from the first cell that spans only the column; a column
+    /// without one takes the table's margins.
     fn fixed_column_floors(&self) -> Vec<i64> {
         let unset_side = (!self.style.resolved)
             .then(|| self.table_rules.unset_side_margin())
@@ -2231,10 +2232,10 @@ impl TableGrid<'_> {
                 {
                     let margins = self.own_margins(row_idx, span);
                     let lines = self.own_borders(row_idx, span, PageEdges::default());
-                    let side = |margin: Length, line: Length| margin.max(line.div_toward_zero(2));
-                    let floor = side(margins.left, width(lines.left))
-                        + side(margins.right, width(lines.right))
-                        + FIXED_COLUMN_FLOOR_EXTRA;
+                    let half_lines = width(lines.left).div_toward_zero(2)
+                        + width(lines.right).div_toward_zero(2);
+                    let floor =
+                        (margins.left + margins.right).max(half_lines) + FIXED_COLUMN_FLOOR_EXTRA;
                     *slot = Some(round_twip(floor).max(0));
                 }
             }
