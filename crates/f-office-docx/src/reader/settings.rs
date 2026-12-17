@@ -45,8 +45,9 @@ use crate::quirks::{
     InsertionRevision, LargeGapBorders, LinkedStyles, ListLevelReading, Markup, MoveMarks,
     NumberForms, OwnSeparatorSpacing, PageWithoutSection, ParagraphStyleReference,
     ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns, Quirks, RepeatedNoteId,
-    RunStyleReference, SavedDateWithoutPicture, SectionEndFoot, SmallPageSides, TemplateTheme,
-    TocLinkStyle, UnderlineForms, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    RunStyleReference, SavedDateWithoutPicture, SectionEndFoot, SmallPageSides, SnapToCharsGrid,
+    TemplateTheme, TocLinkStyle, UnderlineForms, VmlPictureRoom, VmlPreviewRoom, VmlTextPath,
+    ZeroFontSize,
 };
 use crate::reader::PartReader;
 use crate::styles::{Styles, TemplateStyles, Theme};
@@ -73,6 +74,7 @@ pub(crate) struct ReaderSettings {
     line_kinds: LineKinds,
     page_without_section: PageWithoutSection,
     small_page_sides: SmallPageSides,
+    snap_to_chars_grid: SnapToCharsGrid,
     repeated_note_id: RepeatedNoteId,
     body_field_results: BodyFieldResults,
     header_field_results: HeaderFieldResults,
@@ -125,6 +127,7 @@ impl ReaderSettings {
             line_kinds: LineKinds::of(quirks),
             page_without_section: quirks.page_without_section,
             small_page_sides: quirks.small_page_sides,
+            snap_to_chars_grid: quirks.snap_to_chars_grid,
             repeated_note_id: quirks.repeated_note_id,
             body_field_results: quirks.body_field_results,
             header_field_results: quirks.header_field_results,
@@ -261,6 +264,15 @@ impl ReaderSettings {
         }
     }
 
+    /// The settings with the quirk `SnapToCharsGrid` as `value`, as the tests choose it.
+    #[cfg(test)]
+    pub(crate) const fn with_snap_to_chars_grid(self, value: SnapToCharsGrid) -> Self {
+        Self {
+            snap_to_chars_grid: value,
+            ..self
+        }
+    }
+
     /// The settings with the quirk `RepeatedNoteId` as `value`, as the tests choose it.
     #[cfg(test)]
     pub(crate) const fn with_repeated_notes(self, value: RepeatedNoteId) -> Self {
@@ -379,6 +391,17 @@ impl ReaderSettings {
                     ..section
                 }
             }
+        }
+    }
+
+    /// The character cells `cells` of a section whose grid snaps characters, as the target
+    /// lays them out: kept under `SnapToCharsGrid::LinesAndCells`, none under `NoGrid`, where
+    /// the section lays out as one without a grid.
+    pub(crate) const fn snap_grid_cells(self, cells: Option<Length>) -> Option<Length> {
+        match self.snap_to_chars_grid {
+            SnapToCharsGrid::NoGrid => None,
+            // quirk: SnapToCharsGrid::LinesAndCells (src/quirks.rs)
+            SnapToCharsGrid::LinesAndCells => cells,
         }
     }
 

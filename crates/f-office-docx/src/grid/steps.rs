@@ -1465,7 +1465,8 @@ fn exact_restart_place(
 /// glyph's width: a justified space's share at the scale of the edge check's exact places
 /// ([`Device::exact_scale`]) to the nearest dot, a half dot up, a character spacing alone
 /// as the quirk `DeviceAdvance` says, a share with a spacing summed or each on its own as it
-/// says, and any section character-grid pitch truncated toward zero.
+/// says, any section character-grid pitch truncated toward zero, and the rooms of character
+/// cells before and after a stretch of other glyphs, each as a character spacing alone.
 fn extra_dots(device: &Device, extra: GlyphExtra, share_excess: Exact) -> Length {
     let base = match (extra.share != Length::ZERO, extra.spacing != Length::ZERO) {
         (false, false) => Length::ZERO,
@@ -1493,7 +1494,13 @@ fn extra_dots(device: &Device, extra: GlyphExtra, share_excess: Exact) -> Length
     } else {
         device.dots(device.count(extra.grid_pitch, Rounding::TowardZero))
     };
-    base + doubled + pitch
+    let (before, after) = extra.cell_sides;
+    let sides = [before, after]
+        .into_iter()
+        .filter(|side| *side != Length::ZERO)
+        .map(|side| spacing_dots(device, side))
+        .sum::<Length>();
+    base + doubled + pitch + sides
 }
 
 /// A justified space's share `length` (with any counted-share `excess` under
@@ -1541,6 +1548,10 @@ pub struct GlyphExtra {
     /// Whether `grid_pitch` spans two half-cells (`FullWidthSpacing::Twice` on a full-width
     /// character-grid cell), stepping as `2 * trunc(grid_pitch / 2)`.
     grid_pitch_doubled: bool,
+    /// The rooms of character cells before and after a stretch of glyphs that are not
+    /// full-width cells, on a grid that snaps characters to cells, each stepped in whole dots on
+    /// its own, as a character spacing alone.
+    cell_sides: (Length, Length),
 }
 
 impl GlyphExtra {
@@ -1551,6 +1562,7 @@ impl GlyphExtra {
         doubled_cell: Length::ZERO,
         grid_pitch: Length::ZERO,
         grid_pitch_doubled: false,
+        cell_sides: (Length::ZERO, Length::ZERO),
     };
 
     /// A run's character spacing alone, which steps on its own.
@@ -1582,6 +1594,7 @@ impl GlyphExtra {
             doubled_cell: Length::ZERO,
             grid_pitch: Length::ZERO,
             grid_pitch_doubled: false,
+            cell_sides: (Length::ZERO, Length::ZERO),
         }
     }
 
@@ -1610,10 +1623,23 @@ impl GlyphExtra {
         self
     }
 
+    /// Attaches the rooms of character cells `(before, after)` a stretch of glyphs that are not
+    /// full-width cells, each stepped in whole dots on its own.
+    #[must_use]
+    pub const fn with_cell_sides(mut self, sides: (Length, Length)) -> Self {
+        self.cell_sides = sides;
+        self
+    }
+
     /// The length of the extra.
     #[must_use]
     pub fn length(self) -> Length {
-        self.share + self.spacing + self.doubled_cell * 2 + self.grid_pitch
+        self.share
+            + self.spacing
+            + self.doubled_cell * 2
+            + self.grid_pitch
+            + self.cell_sides.0
+            + self.cell_sides.1
     }
 }
 

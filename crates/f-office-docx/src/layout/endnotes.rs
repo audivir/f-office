@@ -355,6 +355,7 @@ impl Layout<'_> {
             self.section.spacing_line_pitch.take(),
             self.section.char_pitch.take(),
             self.section.indent_char_space.take(),
+            self.section.char_cells.take(),
         );
         self.blocks(&separator);
         (
@@ -362,6 +363,7 @@ impl Layout<'_> {
             self.section.spacing_line_pitch,
             self.section.char_pitch,
             self.section.indent_char_space,
+            self.section.char_cells,
         ) = saved_grid;
         if let Some(previous) = self.previous.take() {
             self.advance_space(previous.after);

@@ -860,6 +860,10 @@ value = "Letter"
 [quirks.SmallPageSides]
 value = "AsWritten"
 
+# A grid that snaps characters lays out as no grid.
+[quirks.SnapToCharsGrid]
+value = "NoGrid"
+
 # The theme of Word for Mac's default template is the Office theme since 2023, with Aptos and
 # Aptos Display: a document without default run properties and without a theme part draws its
 # text in Aptos, and its theme colors take the colors of that theme.

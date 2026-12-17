@@ -87,6 +87,11 @@ pub struct Section {
     /// The character space (`w:docGrid` `w:charSpace`) added to the unit of `<w:ind>` `*Chars`
     /// attributes on `linesAndChars` and `snapToChars` grids, regardless of `w:snapToGrid`.
     pub(crate) indent_char_space: Option<Length>,
+    /// The character space (`w:docGrid` `w:charSpace`, as `char_pitch` reads it) of a grid
+    /// that snaps characters to cells (`w:docGrid` of the type `snapToChars`), on a target that
+    /// lays its cells out: a cell is the column's width divided by the whole number of cells of
+    /// the `Normal` size plus this space that fit in it. `None` for every other grid.
+    pub(crate) char_cells: Option<Length>,
     /// The numbers of the body lines in the left margin (`w:lnNumType`).
     pub line_numbers: Option<LineNumbers>,
 }
@@ -339,6 +344,7 @@ impl Default for Section {
             spacing_line_pitch: None,
             char_pitch: None,
             indent_char_space: None,
+            char_cells: None,
             line_numbers: None,
         }
     }
@@ -981,6 +987,7 @@ fn read_section(reader: &mut PartReader, node: NodeId) -> Section {
         });
     section.char_pitch = char_space.filter(|_| kind == DocGrid::LinesAndChars);
     section.indent_char_space = char_space;
+    section.char_cells = char_space.filter(|_| kind == DocGrid::SnapToChars);
     // Vertical justification (`both`) is not done yet, and keeps the body at the top.
     section.vertical = doc
         .child(node, W, "vAlign")

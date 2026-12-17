@@ -731,6 +731,8 @@ impl Glyph {
             kerning: Length::ZERO,
             auto_space: Length::ZERO,
             trailing_auto_space: Length::ZERO,
+            cell_lead: Length::ZERO,
+            cell_trail: Length::ZERO,
             ea_space_shrink: Length::ZERO,
             grid_pitch: Length::ZERO,
             counted: Length::ZERO,
@@ -961,6 +963,17 @@ pub struct Glyph {
     ///
     /// quirk: `DeviceAdvance` (src/quirks.rs)
     pub grid_pitch: Length,
+    /// The room of its character cells before the glyph, on a section whose grid snaps
+    /// characters to cells (`Section::char_cells`), where it starts a stretch of glyphs that
+    /// are not full-width cells: `advance` holds it, and the glyph lies that far right of its
+    /// place, in whole dots. The device steps it in whole dots on its own. Zero for every other
+    /// glyph.
+    pub(crate) cell_lead: Length,
+    /// The room of its character cells after the glyph, on a section whose grid snaps
+    /// characters to cells, where it ends a stretch of glyphs that are not full-width cells:
+    /// `advance` holds it, and the device steps it in whole dots on its own. Zero for every
+    /// other glyph.
+    pub(crate) cell_trail: Length,
     /// What line breaking counts beside `advance` when it tests whether the glyph fits, at the
     /// nominal size: one font unit of a synthetic bold face, the font size over its units per
     /// em, a space too, except a later part of a ligature, on a target that counts it; else

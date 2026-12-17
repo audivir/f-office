@@ -266,6 +266,12 @@ value = "A4"
 [quirks.SmallPageSides]
 value = "Raised"
 
+# Word for Windows lays out a grid that snaps characters with its lines on the line pitch and
+# each line in whole character cells, each full-width character and each stretch of other text
+# in the middle of its cells.
+[quirks.SnapToCharsGrid]
+value = "LinesAndCells"
+
 # The theme of the default template of Word for Windows without a signed-in account is the
 # Office theme of 2013 to 2022, with Calibri and Calibri Light: a document without default run
 # properties and without a theme part draws its text in Calibri, and its theme colors take the

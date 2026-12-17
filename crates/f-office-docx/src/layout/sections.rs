@@ -199,6 +199,7 @@ impl Layout<'_> {
                 self.section.spacing_line_pitch = next.spacing_line_pitch;
                 self.section.char_pitch = next.char_pitch;
                 self.section.indent_char_space = next.indent_char_space;
+                self.section.char_cells = next.char_cells;
                 self.adopt_continuous_line_numbers(&next);
                 self.set_columns();
                 self.section_top = if self.columns.len() > 1 {

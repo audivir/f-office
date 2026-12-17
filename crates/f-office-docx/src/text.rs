@@ -4337,6 +4337,23 @@ impl<'a> Shaper<'a> {
         glyph.advance += added;
     }
 
+    /// Adds the rooms of character cells `(before, after)` a glyph that starts or ends a stretch
+    /// of glyphs that are not full-width cells, on a section whose grid snaps characters to
+    /// cells: its advance holds both, and under `DeviceAdvance::ExtrasOnTheirOwn` the glyph keeps
+    /// its own written width and records them in `glyph.cell_lead` and `glyph.cell_trail`, so
+    /// that the device steps each in whole dots on its own.
+    pub(crate) fn add_cell_sides(&self, glyph: &mut Glyph, (before, after): (Length, Length)) {
+        if before == Length::ZERO && after == Length::ZERO {
+            return;
+        }
+        if let Some((before, after)) = self.settings.spacing_on_its_own((before, after)) {
+            self.keep_own_width(glyph);
+            glyph.cell_lead += before;
+            glyph.cell_trail += after;
+        }
+        glyph.advance += before + after;
+    }
+
     /// Gives a glyph without a written width of the target's its own advance, rounded to whole
     /// thousandths of an em, as its written width, before kerning or character spacing changes
     /// the advance: the PDF writer writes the font's width of the glyph and puts the change
@@ -6418,6 +6435,8 @@ fn text_glyph(
         kerning: Length::ZERO,
         auto_space: Length::ZERO,
         trailing_auto_space: Length::ZERO,
+        cell_lead: Length::ZERO,
+        cell_trail: Length::ZERO,
         ea_space_shrink: Length::ZERO,
         grid_pitch: Length::ZERO,
         counted: Length::ZERO,

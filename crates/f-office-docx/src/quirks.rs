@@ -4327,6 +4327,32 @@ pub enum SmallPageSides {
 }
 quirk!(SmallPageSides: AsWritten, Raised);
 
+/// How the target lays out a section whose document grid snaps characters
+/// (`w:docGrid w:type="snapToChars"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapToCharsGrid {
+    /// As a section without a grid: its lines keep their own heights and its characters their
+    /// own widths, and its character space adds only to the unit of `*Chars` indents. This is
+    /// F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NoGrid,
+    /// Its lines lie on the grid's line pitch as on a `linesAndChars` grid, and each line is cut
+    /// into character cells: the column's width divided by the whole number of cells of the
+    /// `Normal` size plus the character space that fit in it. Each full-width character of a run
+    /// that snaps to the grid, and each stretch of the other glyphs between them, takes the
+    /// fewest whole cells that hold it and stands in their middle, and no East Asian auto-space
+    /// comes between two glyphs of runs that snap. A full-width character that fits in one cell
+    /// takes the room as a grid pitch after it; a wider one, and a stretch of other glyphs, takes
+    /// half of the room before it and the rest after it, each in whole dots on its own.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    LinesAndCells,
+}
+quirk!(SnapToCharsGrid: NoGrid, LinesAndCells);
+
 /// The theme of the target's own default template. A document without a theme part takes its
 /// Latin fonts for its theme font references, among them the minor font that the template's run
 /// defaults name when the document has no `w:rPrDefault`, and its color scheme for its theme
@@ -10120,6 +10146,8 @@ pub struct Quirks {
     pub(crate) page_without_section: PageWithoutSection,
     /// See [`SmallPageSides`].
     pub(crate) small_page_sides: SmallPageSides,
+    /// See [`SnapToCharsGrid`].
+    pub(crate) snap_to_chars_grid: SnapToCharsGrid,
     /// See [`TemplateTheme`].
     pub(crate) template_theme: TemplateTheme,
     /// See [`LinkedStyles`].
@@ -10735,6 +10763,7 @@ pub const NAMES: &[&str] = &[
     OffPageObjects::NAME,
     PageWithoutSection::NAME,
     SmallPageSides::NAME,
+    SnapToCharsGrid::NAME,
     GlyphSegments::NAME,
     DeviceAdvance::NAME,
     ComputedFieldFormat::NAME,
@@ -11191,6 +11220,7 @@ impl Quirks {
             off_page_objects: one(variant)?,
             page_without_section: one(variant)?,
             small_page_sides: one(variant)?,
+            snap_to_chars_grid: one(variant)?,
             glyph_segments: one(variant)?,
             device_advance: one(variant)?,
             computed_field_format: one(variant)?,
@@ -11615,6 +11645,7 @@ impl Quirks {
             |quirks| chosen(quirks.off_page_objects),
             |quirks| chosen(quirks.page_without_section),
             |quirks| chosen(quirks.small_page_sides),
+            |quirks| chosen(quirks.snap_to_chars_grid),
             |quirks| chosen(quirks.glyph_segments),
             |quirks| chosen(quirks.device_advance),
             |quirks| chosen(quirks.computed_field_format),

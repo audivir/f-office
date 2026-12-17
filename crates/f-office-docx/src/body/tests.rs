@@ -4,7 +4,7 @@ use crate::ns::{A, PIC, R, V, W, WP};
 use crate::quirks::{
     BodyFieldResults, ContinuousSectionEnd, ElementsInText, HeaderFieldResults, NumberForms,
     PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SectionEndFoot,
-    SmallPageSides,
+    SmallPageSides, SnapToCharsGrid,
 };
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
@@ -1037,6 +1037,29 @@ fn reads_the_character_pitch_of_a_character_grid() {
         (snap.char_pitch, snap.indent_char_space),
         (None, Length::from_points(10))
     );
+}
+
+#[test]
+fn lays_a_grid_that_snaps_characters_out_as_the_target_does() {
+    // A `snapToChars` grid of 312 twips with a character space of 1 pt: where the target lays
+    // its cells out, its lines take the line pitch and its sections the character space of the
+    // cells; where it does not, neither.
+    let xml = format!(
+        r#"{TWO_PARAGRAPHS}<w:sectPr><w:docGrid w:type="snapToChars" w:linePitch="312" w:charSpace="4096"/></w:sectPr>"#
+    );
+    for (grid, expected) in [
+        (SnapToCharsGrid::NoGrid, (None, None)),
+        (
+            SnapToCharsGrid::LinesAndCells,
+            (Length::from_twips(312), Length::from_points(1)),
+        ),
+    ] {
+        let mut with = body(&xml);
+        let reader = crate::reader::settings::ReaderSettings::base().with_snap_to_chars_grid(grid);
+        with.place_pages(reader, false);
+        let section = with.sections.last().section;
+        assert_eq!((section.line_pitch, section.char_cells), expected);
+    }
 }
 
 #[test]

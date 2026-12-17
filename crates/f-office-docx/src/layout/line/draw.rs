@@ -616,6 +616,7 @@ impl Layout<'_> {
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice
             && !glyph.punctuation_half.is_shortened()
             && self.shaper.is_full_width_cell(glyph);
+        let extra = extra.with_cell_sides((glyph.cell_lead, glyph.cell_trail));
         if doubled_pitch {
             extra.with_doubled_grid_pitch(glyph.grid_pitch)
         } else {
@@ -659,7 +660,11 @@ impl Layout<'_> {
             self.shaper
                 .scaled_device_width(glyph, (size.units(), per_em), without_bias)
         {
-            let alone = glyph.advance - self.steps_extra(glyph) - glyph.grid_pitch;
+            let alone = glyph.advance
+                - self.steps_extra(glyph)
+                - glyph.grid_pitch
+                - glyph.cell_lead
+                - glyph.cell_trail;
             Some((dots, alone))
         } else {
             self.shaper
@@ -1057,7 +1062,7 @@ impl Layout<'_> {
             x,
             advance: placed.advance + stretch,
             stretch,
-            spacing: self.steps_extra(&glyph),
+            spacing: self.steps_extra(&glyph) + glyph.cell_lead + glyph.cell_trail,
             grid_pitch: glyph.grid_pitch,
             device: self.device_step(&glyph, self.size_of(&glyph)),
             legacy_dash: false,
@@ -1280,7 +1285,7 @@ impl Layout<'_> {
                 x,
                 advance,
                 stretch,
-                spacing: self.steps_extra(&glyph),
+                spacing: self.steps_extra(&glyph) + glyph.cell_lead + glyph.cell_trail,
                 grid_pitch: glyph.grid_pitch,
                 device: self.device_step(&glyph, self.size_of(&glyph)),
                 legacy_dash: level % 2 == 1 && self.legacy_rtl_dash(glyph.ch),
@@ -5600,6 +5605,8 @@ mod tests {
             kerning: Length::ZERO,
             auto_space: Length::ZERO,
             trailing_auto_space: Length::ZERO,
+            cell_lead: Length::ZERO,
+            cell_trail: Length::ZERO,
             ea_space_shrink: Length::ZERO,
             grid_pitch: Length::ZERO,
             counted: Length::ZERO,

@@ -1349,11 +1349,27 @@ impl Body {
     /// a body without section properties the section that the target gives such a document,
     /// and each page side below the smallest side that the target prints that side. Then moves
     /// the gutter of every section to the top margin when `gutter_at_top`, as the setting
-    /// `w:gutterAtTop` asks.
+    /// `w:gutterAtTop` asks. A section whose grid snaps characters keeps its character cells
+    /// where the target lays them out, with its lines on the grid's line pitch.
     pub(crate) fn place_pages(&mut self, reader: ReaderSettings, gutter_at_top: bool) {
         self.place_template_page(&reader.template_section());
         self.raise_page_sides(reader.smallest_page_side());
         self.place_gutters(gutter_at_top);
+        self.place_snap_grids(reader);
+    }
+
+    /// Keeps the character cells of each section whose grid snaps characters
+    /// (`Section::char_cells`) where the target of `reader` lays them out, and puts the lines
+    /// of such a section on its grid's line pitch; else the section loses its cells and lays
+    /// out as one without a grid.
+    fn place_snap_grids(&mut self, reader: ReaderSettings) {
+        for part in &mut self.sections {
+            let section = &mut part.section;
+            section.char_cells = reader.snap_grid_cells(section.char_cells);
+            if section.char_cells.is_some() {
+                section.line_pitch = section.spacing_line_pitch;
+            }
+        }
     }
 
     /// Raises each page width and height of the sections below `smallest`, the smallest page

@@ -87,6 +87,7 @@ mod radicals;
 mod rubies;
 mod scripts;
 mod slashes;
+mod snap_cells;
 mod structures;
 
 use gap_minimums::Stacked;
@@ -1204,6 +1205,12 @@ impl EquationEdges {
 }
 
 /// Gives each glyph of a paragraph's `pieces` its place in the paragraph's text.
+/// Whether `glyph` snaps to the section's character grid: its run is not one of the runs that
+/// `off_grid` lists, which turn `w:snapToGrid` off.
+fn snaps_to_grid(glyph: &crate::text::Glyph, off_grid: &[u32]) -> bool {
+    !glyph.place.run.is_some_and(|run| off_grid.contains(&run))
+}
+
 pub(super) fn place_in_paragraph(pieces: &mut [Piece]) {
     let mut in_paragraph = 0;
     for piece in pieces {
@@ -2141,6 +2148,10 @@ impl Layout<'_> {
         fit_text::apply(&mut self.shaper, &mut pieces, offset, &measured.fit_runs);
         rubies::place_all(&mut pieces, offset, &measured.rubies);
         self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
+        self.snap_cells(
+            pieces.get_mut(offset..).unwrap_or_default(),
+            &measured.off_grid,
+        );
         if let (Some(rules), Some(runs)) = (rules, runs) {
             pieces = hyphen_points::with_points(
                 pieces,
@@ -2243,7 +2254,7 @@ impl Layout<'_> {
         latin: bool,
         off_grid: &[u32],
     ) -> Option<(Length, Length)> {
-        if a.gap_island != b.gap_island {
+        if a.gap_island != b.gap_island || self.both_in_cells((a, b), off_grid) {
             return None;
         }
         let spaced = match (
@@ -2261,7 +2272,7 @@ impl Layout<'_> {
         let char_pitch = self
             .section
             .char_pitch
-            .filter(|_| !a.place.run.is_some_and(|run| off_grid.contains(&run)))
+            .filter(|_| snaps_to_grid(a, off_grid))
             .unwrap_or(Length::ZERO);
         let spacing_pitch = if balanced {
             a.run_spacing * 2
@@ -2279,6 +2290,20 @@ impl Layout<'_> {
             )
         });
         Some((space.advance, space.extra))
+    }
+
+    /// Whether glyphs `a` and `b` both lie in the character cells of a section whose grid snaps
+    /// characters to cells (`Section::char_cells`): both of runs that snap to the grid, which
+    /// `off_grid` does not list. The cells space such glyphs, and no East Asian auto-space comes
+    /// between them.
+    fn both_in_cells(
+        &self,
+        (a, b): (&crate::text::Glyph, &crate::text::Glyph),
+        off_grid: &[u32],
+    ) -> bool {
+        self.section.char_cells.is_some()
+            && snaps_to_grid(a, off_grid)
+            && snaps_to_grid(b, off_grid)
     }
 
     /// Marks each no-break space of a paragraph's runs (`pieces`) as one that a justified line
@@ -2321,7 +2346,7 @@ impl Layout<'_> {
         };
         for piece in pieces {
             if let Piece::Glyph(glyph) = piece
-                && !glyph.place.run.is_some_and(|run| off_grid.contains(&run))
+                && snaps_to_grid(glyph, off_grid)
             {
                 let added = if self.is_full_grid_cell(glyph) {
                     pitch
@@ -2331,6 +2356,53 @@ impl Layout<'_> {
                 };
                 self.shaper.add_grid_pitch(glyph, added);
             }
+        }
+    }
+
+    /// Puts the glyphs of a paragraph's `pieces` in the character cells of a section whose grid
+    /// snaps characters to cells (`Section::char_cells`): the column's width divided by the
+    /// whole number of cells of the `Normal` size plus the grid's character space that fit in
+    /// it. Each full-width cell character of a run that snaps to the grid
+    /// (`w:rPr/w:snapToGrid`, on by default; runs listed in `off_grid` turned it off), and each
+    /// stretch of the other glyphs between them, takes the fewest whole cells that hold it and
+    /// stands in their middle ([`Self::snap_stretch`]).
+    fn snap_cells(&self, pieces: &mut [Piece], off_grid: &[u32]) {
+        let Some(space) = self.section.char_cells else {
+            return;
+        };
+        let Some(cell) =
+            snap_cells::cell_width(self.column.width, self.styles.default_font_size() + space)
+        else {
+            return;
+        };
+        let stretches = snap_cells::stretches(pieces, |glyph| {
+            snaps_to_grid(glyph, off_grid) && self.shaper.is_full_width_cell(glyph)
+        });
+        for stretch in stretches {
+            self.snap_stretch(pieces, stretch, cell);
+        }
+    }
+
+    /// Puts `stretch` of `pieces` in the middle of the fewest whole cells `cell` wide that hold
+    /// it: its first glyph lies half of the room that the cells leave right of its place, in
+    /// whole dots of the device. A full-width character that fits in one cell takes the whole
+    /// room after it as a grid pitch, which the device steps in whole dots toward zero; a wider
+    /// one, and a stretch of other glyphs, takes the half before it into its first glyph's
+    /// advance and the rest into its last glyph's, each of which the device steps in whole dots
+    /// on its own.
+    fn snap_stretch(&self, pieces: &mut [Piece], stretch: snap_cells::Stretch, cell: Length) {
+        let (before, after) = snap_cells::sides(stretch.width, cell);
+        let lead = self.device.snap_half_away(before);
+        if let Some(Piece::Glyph(glyph)) = pieces.get_mut(stretch.first) {
+            glyph.offset.0 += lead;
+            if stretch.full_width && stretch.width <= cell {
+                self.shaper.add_grid_pitch(glyph, before + after);
+                return;
+            }
+            self.shaper.add_cell_sides(glyph, (before, Length::ZERO));
+        }
+        if let Some(Piece::Glyph(glyph)) = pieces.get_mut(stretch.last) {
+            self.shaper.add_cell_sides(glyph, (Length::ZERO, after));
         }
     }
 

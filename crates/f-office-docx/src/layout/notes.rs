@@ -409,6 +409,7 @@ impl<'a> Layout<'a> {
             spacing_line_pitch: None,
             char_pitch: None,
             indent_char_space: None,
+            char_cells: None,
             ..self.note_section()
         }
     }
