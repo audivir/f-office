@@ -6259,7 +6259,8 @@ pub enum InlineTableWraps {
     /// bottom, while the rows above it stay; a tight or through wrap moves the table only where
     /// it covers the table's top. From mode 15 any of these wraps moves the whole table so, as a
     /// floating table's wrap does, and on each later page where the table goes on, its part
-    /// there.
+    /// there; but where the place below a wrap that starts below the table's top lies at or past
+    /// the end of the page's body, the table stays where it lies.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -6287,6 +6288,27 @@ pub enum TurnedWrapBox {
     Turned,
 }
 quirk!(TurnedWrapBox: Frame, Turned);
+
+/// Which widths an inline table of the body keeps where the wraps of the page move it across
+/// into a gap beside them: those that the gap gives, or those that its own column gives
+/// (`layout::table`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapTableWidths {
+    /// The table is laid out again for the gap, so that a width in percent of the column, or a
+    /// width that fits the column, takes the gap's width. This is F-Office's layout before the
+    /// rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Gap,
+    /// The table keeps the widths that its own column gives, and moves into the gap, aligned
+    /// there as in its column.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Column,
+}
+quirk!(GapTableWidths: Gap, Column);
 
 /// Where the fill of a table cell starts and ends across, next to the cell's left and right
 /// lines, in a table without cell spacing (`layout/table/rows.rs`, the fills of a row's cells).
@@ -10583,6 +10605,8 @@ pub struct Quirks {
     pub(crate) inline_table_wraps: InlineTableWraps,
     /// See [`TurnedWrapBox`].
     pub(crate) turned_wrap_box: TurnedWrapBox,
+    /// See [`GapTableWidths`].
+    pub(crate) gap_table_widths: GapTableWidths,
     /// See [`CellFillSides`].
     pub(crate) cell_fill_sides: CellFillSides,
     /// See [`CellFillRows`].
@@ -11315,6 +11339,7 @@ pub const NAMES: &[&str] = &[
     OutsideCellDrawings::NAME,
     InlineTableWraps::NAME,
     TurnedWrapBox::NAME,
+    GapTableWidths::NAME,
     CellFillSides::NAME,
     CellFillRows::NAME,
     CellTopBand::NAME,
@@ -11792,6 +11817,7 @@ impl Quirks {
             outside_cell_drawings: one(variant)?,
             inline_table_wraps: one(variant)?,
             turned_wrap_box: one(variant)?,
+            gap_table_widths: one(variant)?,
             cell_fill_sides: one(variant)?,
             cell_fill_rows: one(variant)?,
             cell_top_band: one(variant)?,
@@ -12237,6 +12263,7 @@ impl Quirks {
             |quirks| chosen(quirks.outside_cell_drawings),
             |quirks| chosen(quirks.inline_table_wraps),
             |quirks| chosen(quirks.turned_wrap_box),
+            |quirks| chosen(quirks.gap_table_widths),
             |quirks| chosen(quirks.cell_fill_sides),
             |quirks| chosen(quirks.cell_fill_rows),
             |quirks| chosen(quirks.cell_top_band),

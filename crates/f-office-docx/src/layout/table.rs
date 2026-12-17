@@ -704,7 +704,7 @@ impl Layout<'_> {
         let narrowed =
             self.page.is_none() && self.clear_table_wraps(&mut shape, &outer, &mut table_column);
         if narrowed {
-            shape = Shape::new(table, style, &table_column, &self.shape_context(), &least);
+            shape = self.shape_in_gap((table, style), (&outer, &table_column), &least, &shape);
         }
         let around = Around {
             column: &table_column,
@@ -813,6 +813,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift: true,
                 whole_height: whole,
+                inside_end: whole.then(|| self.body_end()),
             },
             &self.bands,
             &self.squares,
@@ -826,6 +827,28 @@ impl Layout<'_> {
             return true;
         }
         false
+    }
+
+    /// The shape of `table` with `style` that the wraps of the page moved across from the column
+    /// `outer` into the gap `gap`, where `before` was its shape in `outer`: built for the column
+    /// whose width gives its widths ([`decisions::gap_table_column`]) and aligned in the gap. A
+    /// table that does not follow the body's column is built for the gap.
+    fn shape_in_gap<'t>(
+        &self,
+        (table, style): (&'t Table, TableStyle),
+        (outer, gap): (&Column, &Column),
+        least: &[Vec<columns::CellContent>],
+        before: &Shape<'t>,
+    ) -> Shape<'t> {
+        let context = self.shape_context();
+        let widths = if before.follows_column() {
+            decisions::gap_table_column(&self.context.quirks, (outer, gap))
+        } else {
+            gap
+        };
+        let mut shape = Shape::new(table, style, widths, &context, least);
+        shape.realign_to(gap, &context);
+        shape
     }
 
     /// What a wrap that starts inside the height of `shape`'s table moves: for an inline table
@@ -942,6 +965,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift: !self.uses_modern_floating_layout(),
                 whole_height,
+                inside_end: whole_height.then(|| self.body_end()),
             },
             &self.bands,
             &self.squares,
@@ -1025,6 +1049,7 @@ impl Layout<'_> {
                 table_height,
                 allow_side_shift,
                 whole_height: false,
+                inside_end: None,
             },
             &bands,
             &squares,
@@ -1442,6 +1467,22 @@ struct TableWrapQuery {
     /// Whether a square or top and bottom wrap but a tight or through one meets the table where
     /// it overlaps any part of its height, rather than only where it reaches the table's top.
     whole_height: bool,
+    /// Where the body ends for wraps that start below the table's top: such wraps leave the
+    /// table where it lies when the place below them reaches that end.
+    inside_end: Option<Length>,
+}
+
+impl TableWrapQuery {
+    /// Where the table stays, rather than move down to `below` from `y`: at `start_y` on an empty
+    /// page whose body ends at or above `below` (`body_end`), and at `y` where every wrap that
+    /// moves it starts below `y` (`inside`) and the body ends at or above `below`
+    /// (`inside_end`).
+    fn stays(&self, y: Length, below: Length, inside: bool) -> Option<Length> {
+        if self.body_end.is_some_and(|end| below >= end) {
+            return Some(self.start_y);
+        }
+        (inside && self.inside_end.is_some_and(|end| below >= end)).then_some(y)
+    }
 }
 
 /// Resolved vertical top and optional narrowed column `(left, width)` for an inline table.
@@ -1479,12 +1520,10 @@ fn resolve_table_wraps(
         } else {
             Length::ZERO
         };
-        if let Some(below) = intruding_band_below(bands, (y, reach), col_left, col_right) {
-            if query.body_end.is_some_and(|end| below >= end) {
-                return ClearedTablePlace {
-                    y: query.start_y,
-                    narrowed: None,
-                };
+        if let Some((below, inside)) = intruding_band_below(bands, (y, reach), col_left, col_right)
+        {
+            if let Some(y) = query.stays(y, below, inside) {
+                return ClearedTablePlace { y, narrowed: None };
             }
             y = below;
             continue;
@@ -1522,11 +1561,9 @@ fn resolve_table_wraps(
         else {
             return ClearedTablePlace { y, narrowed: None };
         };
-        if query.body_end.is_some_and(|end| below >= end) {
-            return ClearedTablePlace {
-                y: query.start_y,
-                narrowed: None,
-            };
+        let inside = intruding.iter().all(|&(sq, _, _)| sq.top > y);
+        if let Some(y) = query.stays(y, below, inside) {
+            return ClearedTablePlace { y, narrowed: None };
         }
         y = below;
     }
@@ -1534,20 +1571,23 @@ fn resolve_table_wraps(
 }
 
 /// The lowest bottom of any band covering `y`, or meeting the height `reach` below it where that
-/// is not zero, that intrudes horizontally into `[col_left, col_right]`.
+/// is not zero, that intrudes horizontally into `[col_left, col_right]`, and whether every such
+/// band starts below `y`.
 fn intruding_band_below(
     bands: &[super::Band],
     (y, reach): (Length, Length),
     col_left: Length,
     col_right: Length,
-) -> Option<Length> {
+) -> Option<(Length, bool)> {
     let end = y + reach.max(Length::from_units(1));
-    bands
-        .iter()
-        .filter(|b| b.top < end && y < b.bottom)
-        .filter(|b| b.right > col_left && b.left < col_right)
-        .map(|b| b.bottom)
-        .max()
+    let meeting = || {
+        bands
+            .iter()
+            .filter(|b| b.top < end && y < b.bottom)
+            .filter(|b| b.right > col_left && b.left < col_right)
+    };
+    let below = meeting().map(|b| b.bottom).max()?;
+    Some((below, meeting().all(|b| b.top > y)))
 }
 
 /// Squares overlapping `y` (or `[y, y + table_height)` for floating tables, and for every square

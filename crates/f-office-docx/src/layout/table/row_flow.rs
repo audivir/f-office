@@ -197,6 +197,7 @@ impl Layout<'_> {
                 table_height: height,
                 allow_side_shift: true,
                 whole_height: true,
+                inside_end: None,
             },
             &bands,
             &squares,

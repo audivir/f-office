@@ -1883,6 +1883,12 @@ value = "InsideHeight"
 [quirks.TurnedWrapBox]
 value = "Turned"
 
+# Word for Windows keeps the widths that an inline table's own column gives where the wraps of
+# the page move the table across into a gap beside them, so that a table half the column wide
+# stays so.
+[quirks.GapTableWidths]
+value = "Column"
+
 # Word for Windows fills a table cell between its side lines on whole dots: each edge lies half
 # the width of the cell's own border, in whole twips rounded down, inside the place from which
 # the line there is centered, and at that place on a side without a border of its own.

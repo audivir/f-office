@@ -651,6 +651,11 @@ value = "AtTop"
 [quirks.TurnedWrapBox]
 value = "Frame"
 
+# An inline table that the wraps of the page move across into a gap beside them is laid out
+# again for the gap, so that a width in percent of the column takes the gap's width.
+[quirks.GapTableWidths]
+value = "Gap"
+
 # F-Office fills a table cell from its grid line to its grid line, under its side lines.
 [quirks.CellFillSides]
 value = "GridLines"

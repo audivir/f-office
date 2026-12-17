@@ -13,7 +13,7 @@ use crate::layout::testing::{
     AnchoredShape, NORMAL, SQUARE_WRAP, find, find_all, p, pass_with, table,
 };
 use crate::numbering::Numbering;
-use crate::quirks::InlineTableWraps;
+use crate::quirks::{GapTableWidths, InlineTableWraps};
 
 /// One point in EMU.
 const PT: i64 = 12_700;
@@ -38,7 +38,12 @@ fn rectangle(across: i64, down: i64, wrap: &str) -> String {
 /// Three body lines "p", "q" and "r", the second anchoring `drawing`, a table at the margin of
 /// `cells` cells of 100 pt in `rows` rows of at least 1 inch, holding "a", "b" and "c" in its
 /// first row and "d", "e" and "f" in its second, and four body lines "w", "x", "y" and "z".
-fn body(drawing: &str, (cells, rows): (usize, usize)) -> String {
+fn body(drawing: &str, shape: (usize, usize)) -> String {
+    body_with("", drawing, shape)
+}
+
+/// The body of [`body`] whose table has the properties `props`.
+fn body_with(props: &str, drawing: &str, (cells, rows): (usize, usize)) -> String {
     let row = r#"<w:trHeight w:val="1440" w:hRule="atLeast"/>"#;
     let texts = [[p("a"), p("b"), p("c")], [p("d"), p("e"), p("f")]];
     let refs: Vec<Vec<&str>> = texts
@@ -53,7 +58,7 @@ fn body(drawing: &str, (cells, rows): (usize, usize)) -> String {
             .map(|ch| p(&ch.to_string()))
             .collect::<String>()
     };
-    lines("p") + &anchor + &lines("r") + &table("", &vec![2000; cells], &rows) + &lines("wxyz")
+    lines("p") + &anchor + &lines("r") + &table(props, &vec![2000; cells], &rows) + &lines("wxyz")
 }
 
 /// The layout of `body` in compatibility mode `mode` where the wraps inside an inline table's
@@ -183,4 +188,55 @@ fn moves_the_part_of_the_table_on_each_page_below_a_wrap_inside_it_from_mode_15(
     expected.resize(20, 4);
     assert_eq!(pages(InlineTableWraps::InsideHeight), expected);
     assert_eq!(pages(InlineTableWraps::AtTop)[1], 0);
+}
+
+/// How far "b" lies right of "a", in units, in the layout of `body` in mode 15 where the wraps
+/// inside an inline table's height move it and a table moved into a gap keeps the widths that
+/// `widths` says.
+fn cell_step(body: &str, widths: GapTableWidths) -> i64 {
+    let target = crate::layout::testing::on_base_with(|p| {
+        p.with_variant(InlineTableWraps::InsideHeight)
+            .with_variant(widths)
+    });
+    let list = pass_with(body, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+    find(&list, 'b').1 - find(&list, 'a').1
+}
+
+#[test]
+fn keeps_the_widths_of_a_table_that_a_wrap_moves_into_a_gap_where_the_target_does() {
+    // A table half the column wide, of two cells, beside a rectangle 300 pt right of the
+    // column: the gap left of the rectangle holds the table but is narrower than half the
+    // column.
+    let half = r#"<w:tblW w:w="2500" w:type="pct"/>"#;
+    let beside = body_with(half, &rectangle(300, 140, SQUARE_WRAP), (2, 1));
+    let alone = cell_step(&body_with(half, "", (2, 1)), GapTableWidths::Column);
+    assert_eq!(cell_step(&beside, GapTableWidths::Column), alone);
+    let narrowed = cell_step(&beside, GapTableWidths::Gap);
+    assert!(narrowed < alone, "{narrowed} {alone}");
+}
+
+#[test]
+fn leaves_the_table_where_no_room_is_left_below_a_wrap_inside_it_from_mode_15() {
+    // The header's rectangle from 700 to 730 pt lies across the bottom of the body at 720 pt.
+    // A table of 20 rows of at least half an inch keeps its first 17 rows on the first page,
+    // above the rectangle, as it does where the wrap does not move it.
+    let header = format!("<w:p><w:r>{}</w:r></w:p>", rectangle(150, 700, SQUARE_WRAP));
+    let letters: Vec<String> = ('a'..='t').map(|ch| p(&ch.to_string())).collect();
+    let cells: Vec<&str> = letters.iter().map(String::as_str).collect();
+    let row = r#"<w:trHeight w:val="720" w:hRule="atLeast"/>"#;
+    let rows: Vec<(&str, &[&str])> = cells
+        .iter()
+        .map(|cell| (row, std::slice::from_ref(cell)))
+        .collect();
+    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
+    let body = p("z") + &table("", &[6000], &rows) + page;
+    let pages = |wraps| {
+        let list = laid_with_header(&body, Some(&header), 15, wraps);
+        ('a'..='t')
+            .map(|ch| find_all(&list, ch)[0].0)
+            .collect::<Vec<_>>()
+    };
+    let inside = pages(InlineTableWraps::InsideHeight);
+    assert_eq!(inside[0], 0);
+    assert_eq!(inside, pages(InlineTableWraps::AtTop));
 }

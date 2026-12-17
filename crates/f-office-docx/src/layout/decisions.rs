@@ -56,6 +56,7 @@ use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
+use crate::quirks::GapTableWidths;
 use crate::quirks::HorizontalRuns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
@@ -2257,6 +2258,20 @@ pub(in crate::layout) const fn turned_wrap_box(
             height,
             width,
         )),
+    }
+}
+
+/// The column whose width gives the widths of an inline table of the body that the wraps of the
+/// page move across into the gap `gap` from its own column `own`: its own column, so that it
+/// keeps its widths there (`GapTableWidths::Column`), or the gap (`GapTableWidths::Gap`).
+pub(in crate::layout) const fn gap_table_column<'c>(
+    quirks: &Quirks,
+    (own, gap): (&'c super::Column, &'c super::Column),
+) -> &'c super::Column {
+    match quirks.gap_table_widths {
+        GapTableWidths::Gap => gap,
+        // quirk: GapTableWidths::Column (src/quirks.rs)
+        GapTableWidths::Column => own,
     }
 }
 
