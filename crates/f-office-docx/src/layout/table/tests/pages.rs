@@ -1951,3 +1951,131 @@ fn recut_vmerge_keeps_first_line_when_row_is_shorter_than_line() {
         (0, 1, 0, 1)
     );
 }
+
+/// Lays out `body` for each target whose content of a merged cell goes on page by page, with
+/// that rule and with the rule that carries the rest of the content to the next page only,
+/// and checks each pair of layouts with `check`.
+fn on_each_page_target(body: &str, check: impl Fn(&DisplayList, &DisplayList)) {
+    use crate::quirks::MergedContentPages;
+    let mut checked = 0;
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).expect("the profile reads");
+        if profile.quirks().merged_content_pages != MergedContentPages::EachPage {
+            continue;
+        }
+        checked += 1;
+        let lay = |rule| {
+            let ruled = profile.with_variant(rule);
+            let target = (ruled.device(), ruled.quirks());
+            pass_with(body, (NORMAL, None), None, Numbering::default(), target).list
+        };
+        check(
+            &lay(MergedContentPages::EachPage),
+            &lay(MergedContentPages::NextPage),
+        );
+    }
+    assert!(checked > 0);
+}
+
+/// A cell that starts a merged cell of `count` lines, each `x` but the characters of `marks`
+/// at their indexes.
+fn merged_lines(count: usize, marks: &[(usize, char)]) -> String {
+    let content: String = (0..count)
+        .map(|index| {
+            let mark = marks.iter().find(|(at, _)| *at == index);
+            p(&mark.map_or('x', |(_, ch)| *ch).to_string())
+        })
+        .collect();
+    format!(r#"<w:tcPr><w:vMerge w:val="restart"/></w:tcPr>{content}"#)
+}
+
+#[test]
+fn goes_on_with_the_content_of_a_merged_cell_page_after_page_on_a_target_that_does() {
+    // The table starts at 13840 twips: two lines of the merged cell fit above 14400 beside its
+    // two rows, 64 lines fill the next page, and the last 10 stand on the page after it.
+    let merged = merged_lines(76, &[(2, 'b'), (66, 'c'), (75, 'd')]);
+    let rows: &[(&str, &[&str])] = &[
+        ("", &[&p("e"), &merged]),
+        ("", &[&p("g"), MERGE_ON]),
+        ("", &[&p("h"), &p("i")]),
+    ];
+    let body = filler(62) + &table("", &[2000, 2000], rows);
+    on_each_page_target(&body, |each, next| {
+        let (b, c, d, h) = (
+            place(each, 'b'),
+            place(each, 'c'),
+            place(each, 'd'),
+            place(each, 'h'),
+        );
+        assert_eq!((b.0, c.0, d.0, h.0), (1, 2, 2, 2));
+        // Each page's part starts at the page's top, the next row stands below its last line,
+        // and every line stands once.
+        assert_eq!(b.1, c.1);
+        assert!(h.1 > d.1);
+        assert_eq!(find_all(each, 'x').len(), 73);
+        // Carried to the next page only, all the rest stands there, below its foot.
+        assert_eq!(place(next, 'c').0, 1);
+    });
+}
+
+#[test]
+fn splits_the_last_row_of_a_merged_cell_that_starts_a_page_on_a_target_that_goes_on_page_by_page() {
+    // The merged cell runs beside 67 rows of one line: two on the first page and 64 on the
+    // next. Its last row starts the third page, where it splits beside 64 more of its lines,
+    // and its last 10 lines and the row after it stand on the fourth page.
+    let merged = merged_lines(140, &[(130, 'c'), (139, 'd')]);
+    let cells: Vec<[String; 2]> = (0..67)
+        .map(|row| {
+            let second = if row == 0 {
+                merged.clone()
+            } else {
+                MERGE_ON.to_owned()
+            };
+            [p("g"), second]
+        })
+        .chain(std::iter::once([p("h"), p("i")]))
+        .collect();
+    let refs: Vec<[&str; 2]> = cells
+        .iter()
+        .map(|[a, b]| [a.as_str(), b.as_str()])
+        .collect();
+    let rows: Vec<(&str, &[&str])> = refs.iter().map(|cells| ("", &cells[..])).collect();
+    let body = filler(62) + &table("", &[2000, 2000], &rows);
+    on_each_page_target(&body, |each, next| {
+        let (c, d, h) = (place(each, 'c'), place(each, 'd'), place(each, 'h'));
+        assert_eq!((c.0, d.0, h.0), (3, 3, 3));
+        assert!(h.1 > d.1);
+        assert_eq!(find_all(each, 'x').len(), 138);
+        assert_eq!(place(next, 'c').0, 1);
+    });
+}
+
+#[test]
+fn goes_on_with_a_merged_cell_of_a_table_in_a_cell_over_the_parts_of_its_row() {
+    // As on the pages of the body, the merged cell of the table in the cell keeps two lines
+    // on the first page, 64 on the next and 10 on the page after it, and the line after the
+    // table in the cell stands below them.
+    let merged = merged_lines(76, &[(2, 'b'), (66, 'c'), (75, 'd')]);
+    let inner = table(
+        "",
+        &[1000, 1000],
+        &[("", &[&merged, &p("g")]), ("", &[MERGE_ON, &p("i")])],
+    );
+    let holder = inner + &p("k");
+    let outer = table("", &[2000, 2000], &[("", &[&holder, &p("o")])]);
+    on_each_page_target(&(filler(62) + &outer), |each, next| {
+        let (b, c, d, k) = (
+            place(each, 'b'),
+            place(each, 'c'),
+            place(each, 'd'),
+            place(each, 'k'),
+        );
+        assert_eq!((b.0, c.0, d.0, k.0), (1, 2, 2, 2));
+        assert_eq!(b.1, c.1);
+        assert!(k.1 > d.1);
+        assert_eq!(find_all(each, 'x').len(), 73);
+        // Carried to the next page only, the merged cell's content stays beside the first row
+        // of the table in the cell.
+        assert_eq!(place(next, 'c').0, 0);
+    });
+}

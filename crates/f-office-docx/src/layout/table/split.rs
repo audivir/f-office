@@ -66,20 +66,25 @@ pub(super) struct PartLimits {
     /// bottom of a line, as for a merged region laid out again whose parts on the pages
     /// before are placed; the parts after them follow `next_top` and the areas from the
     /// next column or page on. Empty for every other cell.
-    pub(super) filled: Vec<FilledPart>,
+    pub(super) placed: Vec<PlacedPart>,
 }
 
-/// A part of a cell of a row that splits that is fixed already: the top of its content and
-/// the lowest bottom of a line in it.
+/// A placed part: a part of a cell of a row that splits that is fixed already, with the top of
+/// its content and the lowest bottom of a line in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FilledPart {
+pub(super) struct PlacedPart {
     pub(super) top: Length,
     pub(super) limit: Length,
 }
 
 impl PartLimits {
     /// Creates fixed-bound limits (e.g. for a merged region or single-break probe).
-    pub(super) fn fixed(limit: Length, next_top: Length, later_limit: Length, base_notes: Length) -> Self {
+    pub(super) fn fixed(
+        limit: Length,
+        next_top: Length,
+        later_limit: Length,
+        base_notes: Length,
+    ) -> Self {
         Self {
             limit,
             next_top,
@@ -93,7 +98,7 @@ impl PartLimits {
             band_span: None,
             keep_first_line: false,
             fn_caps: Vec::new(),
-            filled: Vec::new(),
+            placed: Vec::new(),
         }
     }
 
@@ -700,7 +705,7 @@ impl Layout<'_> {
             band_span: None,
             keep_first_line: false,
             fn_caps: Vec::new(),
-            filled: Vec::new(),
+            placed: Vec::new(),
         };
         (limits, later_above)
     }
@@ -914,12 +919,12 @@ impl Layout<'_> {
     }
 
     /// Content top for part `step` (`step >= 1`) of a fragment with `limits`: the top of a
-    /// filled part, and after the filled parts the top of the area that the part reaches.
+    /// placed part, and after the placed parts the top of the area that the part reaches.
     fn fragment_top_at(&self, limits: &PartLimits, step: usize) -> Length {
-        if let Some(part) = filled_part(limits, step) {
+        if let Some(part) = placed_part(limits, step) {
             return part.top;
         }
-        let step = step.saturating_sub(limits.filled.len());
+        let step = step.saturating_sub(limits.placed.len());
         if step == 1 {
             return limits.next_top;
         }
@@ -942,13 +947,13 @@ impl Layout<'_> {
                 .limit
                 .saturating_sub(self.notes_height() - limits.base_notes);
         }
-        if let Some(part) = filled_part(limits, step) {
+        if let Some(part) = placed_part(limits, step) {
             return part.limit;
         }
         if limits.later_limit == NO_LIMIT {
             return NO_LIMIT;
         }
-        self.area_bottom_at(limits.base_step + step - limits.filled.len())
+        self.area_bottom_at(limits.base_step + step - limits.placed.len())
             .saturating_sub(limits.bottom_inset)
             .saturating_sub(self.notes_height())
     }
@@ -958,13 +963,13 @@ impl Layout<'_> {
         if step == 0 {
             return limits.limit + limits.base_notes;
         }
-        if let Some(part) = filled_part(limits, step) {
+        if let Some(part) = placed_part(limits, step) {
             return part.limit;
         }
         if limits.later_limit == NO_LIMIT {
             return NO_LIMIT;
         }
-        self.area_bottom_at(limits.base_step + step - limits.filled.len())
+        self.area_bottom_at(limits.base_step + step - limits.placed.len())
             .saturating_sub(limits.bottom_inset)
     }
 
@@ -977,15 +982,20 @@ impl Layout<'_> {
             later_limit: self.fragment_limit_at(&holder.limits, step + 1),
             top_inset: holder.limits.top_inset,
             bottom_inset: holder.limits.bottom_inset,
-            base_step: holder.limits.base_step + step.saturating_sub(holder.limits.filled.len()),
+            base_step: holder.limits.base_step + step.saturating_sub(holder.limits.placed.len()),
             wrap_tops: holder.limits.wrap_tops,
             base_notes: self.notes_height(),
             defer_first_notes: holder.limits.defer_first_notes && step == 0,
             band_span: holder.limits.band_span,
             keep_first_line: holder.limits.keep_first_line && step == 0,
             fn_caps: Vec::new(),
-            // The holder's filled parts after the one being filled are the table's.
-            filled: holder.limits.filled.get(step..).unwrap_or_default().to_vec(),
+            // The holder's placed parts after the one being filled are the table's.
+            placed: holder
+                .limits
+                .placed
+                .get(step..)
+                .unwrap_or_default()
+                .to_vec(),
         }
     }
 
@@ -1187,7 +1197,7 @@ impl Layout<'_> {
             band_span: (!slot.floating).then_some((slot.left, slot.right)),
             keep_first_line: row_limits.keep_first_line,
             fn_caps: row_limits.cell_fn_caps(slot.margins.bottom),
-            filled: Vec::new(),
+            placed: Vec::new(),
         };
         let (first, drawn) = (self.items.len(), self.items.count());
         let (bottom, fragment) = self.fragment_content(slot, top, limits, moved_on);
@@ -1731,9 +1741,10 @@ impl Layout<'_> {
     }
 }
 
-/// The filled part of `limits` for part `step`, the first filled part being that of step 1.
-fn filled_part(limits: &PartLimits, step: usize) -> Option<&FilledPart> {
-    step.checked_sub(1).and_then(|index| limits.filled.get(index))
+/// The placed part of `limits` for part `step`, the first placed part being that of step 1.
+fn placed_part(limits: &PartLimits, step: usize) -> Option<&PlacedPart> {
+    step.checked_sub(1)
+        .and_then(|index| limits.placed.get(index))
 }
 
 /// Whether a row splits with its cells as `cells` lay them out: some line goes on on the next

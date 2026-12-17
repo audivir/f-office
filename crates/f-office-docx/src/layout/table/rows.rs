@@ -7,11 +7,9 @@ use f_office_units::{Edges, Length};
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
-use super::merges::{
-    Carried, ContentStart, FirstCut, Merges, Open, RegionCut, RegionStart, Regions,
-};
-use super::split::NO_LIMIT;
+use super::merges::{Carried, FirstCut, Merges, Open, RegionCut, RegionStart, Regions, StartState};
 use super::shape::{Above, HeaderRoom, PageEdges};
+use super::split::NO_LIMIT;
 use super::{
     RowVia, Shape, Sides, Slot, align, exact_row_margin, least_row_height, outside_rule,
     row_height, width,
@@ -59,7 +57,7 @@ struct RowContents {
     counters: Vec<Option<Box<(ListCounters, ListCounters)>>>,
     /// For each cell that starts a merged region whose content breaks at the page's foot, the
     /// state that the layout of its content started from.
-    laid_from: Vec<Option<ContentStart>>,
+    laid_from: Vec<Option<StartState>>,
 }
 
 /// What the layout of the content of one table cell gives: its entries, its two bottoms, its
@@ -73,7 +71,7 @@ pub(super) struct LaidCell {
     pub(super) notes: bool,
     pub(super) line_fills: Vec<Item>,
     carried: Option<Carried>,
-    laid_from: Option<ContentStart>,
+    laid_from: Option<StartState>,
 }
 
 /// The lowest bottoms of the drawings anchored in a table cell that are placed from their
@@ -788,7 +786,9 @@ impl Layout<'_> {
     /// The index of the page, or of the part of the cell that holds the table, that the rows of
     /// `merges` fill now.
     pub(super) fn area_index(&self, merges: &Merges) -> usize {
-        merges.holder.map_or(self.output.pages.len(), |part| part.step)
+        merges
+            .holder
+            .map_or(self.output.pages.len(), |part| part.step)
     }
 
     /// Lays out the cells of a row with its top at `top`, draws its borders and returns its
@@ -1061,9 +1061,8 @@ impl Layout<'_> {
             base,
             in_cell: merges.holder.is_some(),
         };
-        let (new_bottom, new_carried) = self.layout_without_warnings(|layout| {
-            layout.recut_region_content(slot, start.top, cut)
-        });
+        let (new_bottom, new_carried) = self
+            .layout_without_warnings(|layout| layout.recut_region_content(slot, start.top, cut));
         self.numbering.restore_counters(&counters);
         let new_items = new_items_start..self.items.len();
         let new_records = new_records_start..self.output.placed.len();
@@ -1078,7 +1077,7 @@ impl Layout<'_> {
             open.start = Some(RegionStart {
                 records: new_records,
                 rests: CellRests::default(),
-                laid_from: (start.laid_from).map(|from| ContentStart {
+                laid_from: (start.laid_from).map(|from| StartState {
                     twips: TableTwips::default(),
                     ..from
                 }),
@@ -1376,7 +1375,7 @@ impl Layout<'_> {
         self.table_twips.moved = moved;
         // The content of a merged region that breaks at the page's foot may be laid out again
         // from the state that its layout starts from.
-        let laid_from = (carry.is_some() && starts_region).then(|| ContentStart {
+        let laid_from = (carry.is_some() && starts_region).then(|| StartState {
             twips: self.table_twips,
             counters: self.numbering.counters().clone(),
         });

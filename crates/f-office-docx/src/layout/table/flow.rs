@@ -14,7 +14,7 @@ use f_office_paint::Item;
 use f_office_units::Length;
 
 use super::merges::{Carried, LaterPart, Merges, RegionStart};
-use super::split::{FilledPart, NO_LIMIT, Part, PartLimits, SplitCell, carried_cell};
+use super::split::{NO_LIMIT, Part, PartLimits, PlacedPart, SplitCell, carried_cell};
 use super::{Shape, Slot, move_items_by};
 use crate::layout::notes::PageNotes;
 use crate::layout::{Layout, PlacedLine, decisions};
@@ -58,8 +58,8 @@ impl RegionStart {
             },
         };
         limits.keep_first_line = self.first_cut.keeps_first;
-        limits.filled = (self.later.iter())
-            .map(|part| FilledPart {
+        limits.placed = (self.later.iter())
+            .map(|part| PlacedPart {
                 top: part.top,
                 limit: part.limit,
             })
@@ -72,13 +72,17 @@ impl Layout<'_> {
     /// The lowest bottom of a line on the page, or in the part of the cell that holds the
     /// table, that the rows of `merges` fill now.
     fn area_limit(&self, merges: &Merges) -> Length {
-        merges.holder.map_or_else(|| self.body_end(), |part| part.limit)
+        merges
+            .holder
+            .map_or_else(|| self.body_end(), |part| part.limit)
     }
 
     /// The top of the next page's body, or of the content of the next part of the cell that
     /// holds the table, below which the content that the rows of `merges` carry is laid out.
     fn next_area(&self, merges: &Merges) -> Length {
-        merges.holder.map_or_else(|| self.next_area_top(), |part| part.next_top)
+        merges
+            .holder
+            .map_or_else(|| self.next_area_top(), |part| part.next_top)
     }
 
     /// The start of the merged region `merges.open[at]` and its first cell, where the target's
@@ -94,8 +98,9 @@ impl Layout<'_> {
             return None;
         }
         let open = merges.open.get(at)?;
-        let start = (open.start.clone())
-            .filter(|start| start.base.is_some() && !start.has_notes && start.laid_from.is_some())?;
+        let start = (open.start.clone()).filter(|start| {
+            start.base.is_some() && !start.has_notes && start.laid_from.is_some()
+        })?;
         let slots = shape.slots_at(start.row, self.page_edges(start.row, merges));
         let slot = slots.iter().find(|slot| slot.first == open.first)?.clone();
         Some((start, slot))
@@ -126,7 +131,8 @@ impl Layout<'_> {
         let last = parts.len();
         let laid = (parts.into_iter().enumerate().skip(from.saturating_sub(1)))
             .map(|(index, part)| LaidPart {
-                records: (self.output.placed.get(part.records)).map_or_else(Vec::new, <[_]>::to_vec),
+                records: (self.output.placed.get(part.records))
+                    .map_or_else(Vec::new, <[_]>::to_vec),
                 items: part.items,
                 // A part before the last ends with the cell's bottom margin.
                 bottom: if index + 1 < last {
@@ -425,7 +431,11 @@ impl Layout<'_> {
             ..carried_from(next, limits.next_top)
         };
         let margin = slot.margins.bottom;
-        Some(carried_cell((margin, end), (&part, limits.next_top), carried))
+        Some(carried_cell(
+            (margin, end),
+            (&part, limits.next_top),
+            carried,
+        ))
     }
 }
 

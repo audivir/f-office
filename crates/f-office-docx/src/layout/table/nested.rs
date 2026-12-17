@@ -55,7 +55,7 @@ impl Layout<'_> {
         // A row at the top of a part for a later page splits also with `w:cantSplit`: it is
         // taller than the page. A row with vertically merged cells stays whole, unless it ends
         // a merged region whose content goes on.
-        let joined = !carries && self.joined_row(shape, index, merges);
+        let joined = !carries && Self::joined_row(shape, index, merges);
         let whole = shape
             .grid
             .table
@@ -89,7 +89,7 @@ impl Layout<'_> {
 
     /// Whether row `index` of `shape` goes on with a merged region of `merges` or has a cell that
     /// starts or goes on with one.
-    fn joined_row(&self, shape: &Shape, index: usize, merges: &Merges) -> bool {
+    fn joined_row(shape: &Shape, index: usize, merges: &Merges) -> bool {
         let slots = shape.slots(index);
         !merges.open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below)
     }
@@ -195,7 +195,7 @@ impl Layout<'_> {
             band_span: holder_limits.band_span,
             keep_first_line: holder_limits.keep_first_line,
             fn_caps: Vec::new(),
-            filled: Vec::new(),
+            placed: Vec::new(),
         };
         let had_note_split = self.page_notes.part.is_some();
         let mut carried = Vec::new();
@@ -255,7 +255,9 @@ impl Layout<'_> {
         }
         self.move_to(end);
         // The regions that the row ends close with it.
-        merges.open.retain(|open| !(slots.iter()).any(|slot| slot.first == open.first));
+        merges
+            .open
+            .retain(|open| !(slots.iter()).any(|slot| slot.first == open.first));
         true
     }
 

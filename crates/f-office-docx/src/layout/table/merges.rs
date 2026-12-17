@@ -69,15 +69,15 @@ pub(super) struct RegionStart {
     pub(super) base: Option<Length>,
     pub(super) has_notes: bool,
     pub(super) rests: CellRests,
-    pub(super) laid_from: Option<ContentStart>,
+    pub(super) laid_from: Option<StartState>,
     pub(super) first_cut: FirstCut,
     pub(super) later: Vec<LaterPart>,
 }
 
-/// The state that the layout of the content of a merged region's first cell started from: the
-/// rests of the table row ([`TableTwips`]) and the list counters.
+/// The start state of the content of a merged region's first cell: the state that its layout
+/// started from, the rests of the table row ([`TableTwips`]) and the list counters.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct ContentStart {
+pub(super) struct StartState {
     pub(super) twips: TableTwips,
     pub(super) counters: ListCounters,
 }
