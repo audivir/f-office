@@ -16,7 +16,7 @@ use crate::text::OPERATOR_BREAK_SPACE;
 
 use super::atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ControlStyle, DelimiterAtom, EquationKind, FractionAtom,
-    FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, LimitAtom, LimitBaseSpace,
+    FractionKind, FunctionAtom, GridAtom, GroupChrAtom, Letters, LimitAtom, LimitBaseSpace,
     MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout, ParsedEquation,
     PhantomAtom, PhantomHide, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts,
     ScriptedPart, StructureAtom, StructureKind, symbol, text_run,
@@ -674,7 +674,7 @@ fn emit_math_run(
     };
     let next_takes_comma_space = next_run_swallows_comma_space(next_item, next_tail, part_end);
     let (mut shown_text, omitted_comma_space) =
-        styled(text, run.style, ctx, run.script, next_takes_comma_space);
+        styled(text, run.letters, ctx, run.script, next_takes_comma_space);
     let prev_char = state.last_char;
     update_math_run_state(
         &mut shown_text,
@@ -2438,18 +2438,17 @@ fn emit_pre_script(
 fn first_item_char(item: &MathItem) -> Option<(char, bool)> {
     match item {
         MathItem::NormalRun(_) => Some(('x', false)),
-        MathItem::MathRun(run) => {
-            let bold_digits = matches!(run.style, LetterStyle::Bold | LetterStyle::BoldItalic);
-            run.text.chars().next().map(|c| {
-                let c = shown(c);
-                let mapped = if bold_digits && c.is_ascii_digit() {
-                    letter(c, LetterStyle::Bold)
-                } else {
-                    c
-                };
-                (mapped, false)
-            })
-        }
+        MathItem::MathRun(run) => run.text.chars().next().map(|c| {
+            // A digit stands in the form of the run's letters, such as a bold digit, which is
+            // no digit of a decimal number.
+            let c = shown(c);
+            let mapped = if c.is_ascii_digit() {
+                letter(c, run.letters)
+            } else {
+                c
+            };
+            (mapped, false)
+        }),
         MathItem::Structure(s) => first_structure_char(s),
         _ => None,
     }
@@ -2788,7 +2787,7 @@ struct RunContext {
 
 fn styled(
     text: &str,
-    style: LetterStyle,
+    letters: Letters,
     ctx: RunContext,
     script: MathScript,
     next_takes_comma_space: bool,
@@ -2824,7 +2823,7 @@ fn styled(
         } else {
             emit_math_char(
                 &mut out,
-                (style, script, ctx),
+                (letters, script, ctx),
                 &chars,
                 index,
                 (after_operand, after_ellipsis, unary_sign),
@@ -2930,7 +2929,7 @@ fn next_after_in_run(chars: &[char], index: usize, after_run: NextAfter) -> Next
 
 fn emit_math_char(
     out: &mut String,
-    (style, script, ctx): (LetterStyle, MathScript, RunContext),
+    (letters, script, ctx): (Letters, MathScript, RunContext),
     chars: &[char],
     index: usize,
     (after_operand, after_ellipsis, unary_sign): (bool, bool, bool),
@@ -2953,7 +2952,7 @@ fn emit_math_char(
             );
             1
         }
-        _ => operand_char(out, (style, script, ctx), chars, index, after_operand),
+        _ => operand_char(out, (letters, script, ctx), chars, index, after_operand),
     }
 }
 
@@ -2993,7 +2992,7 @@ fn between(
 
 fn operand_char(
     out: &mut String,
-    (style, script, ctx): (LetterStyle, MathScript, RunContext),
+    (letters, script, ctx): (Letters, MathScript, RunContext),
     chars: &[char],
     index: usize,
     after_operand: bool,
@@ -3005,7 +3004,7 @@ fn operand_char(
     if ellipsis && after_operand {
         out.push(THIN_SPACE);
     }
-    out.push(letter(ch, style));
+    out.push(letter(ch, letters));
     if ch == ',' && swallows_clause_space(chars, index + 1, ctx) {
         let step = 1 + 2;
         if chars.get(index + step).is_some() || ctx.after.emits_clause_space() {
@@ -3025,7 +3024,7 @@ fn operand_char(
         return 2;
     }
     if (ellipsis && ellipsis_space_after(chars, index, ctx))
-        || punctuation_space((script, style), chars, index, ctx.prev_char)
+        || punctuation_space((script, letters), chars, index, ctx.prev_char)
         || (ch == '\u{2061}'
             && chars
                 .get(index + 1)
@@ -3081,7 +3080,7 @@ fn ellipsis_space_after(chars: &[char], index: usize, ctx: RunContext) -> bool {
 }
 
 fn punctuation_space(
-    (script, style): (MathScript, LetterStyle),
+    (script, letters): (MathScript, Letters),
     chars: &[char],
     index: usize,
     prev_char: Option<char>,
@@ -3105,9 +3104,9 @@ fn punctuation_space(
     }
     let before = index
         .checked_sub(1)
-        .and_then(|before| chars.get(before).copied().map(|c| letter(c, style)))
+        .and_then(|before| chars.get(before).copied().map(|c| letter(c, letters)))
         .or(prev_char);
-    !decimal(before, ch, letter(next, style))
+    !decimal(before, ch, letter(next, letters))
 }
 
 // ---------------------------------------------------------------------------

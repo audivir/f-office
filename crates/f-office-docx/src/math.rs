@@ -29,8 +29,8 @@ pub(crate) use spacing::{EquationChain, emit_equation};
 
 use atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ChangeSpan, ControlStyle, DelimiterAtom, EquationKind,
-    FractionAtom, FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, LimitAtom,
-    MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout, PhantomAtom, PhantomHide,
+    FractionAtom, FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, Letters,
+    LimitAtom, MathAlphabet, MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout, PhantomAtom, PhantomHide,
     PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts, ScriptedPart, StructureAtom,
     StructureKind, SubSupParts, math_props, run_with_props,
 };
@@ -693,6 +693,10 @@ fn parse_run(
         .and_then(|p| doc.child(p, M, "sty"))
         .and_then(|s| reader.enumeration_or(s, (Some(M), "val"), LETTER_STYLE, "p"))
         .unwrap_or(LetterStyle::Italic);
+    let alphabet = math
+        .and_then(|p| doc.child(p, M, "scr"))
+        .and_then(|s| reader.enumeration_or(s, (Some(M), "val"), MATH_ALPHABET, "roman"))
+        .unwrap_or(MathAlphabet::Roman);
     let mut props = doc
         .child(node, W, "rPr")
         .map_or_default(|rpr| RunProps::read(reader, rpr));
@@ -733,7 +737,7 @@ fn parse_run(
             MathRunPart::Text(text) => {
                 part.items.push(MathItem::MathRun(Box::new(MathRunAtom {
                     text,
-                    style,
+                    letters: Letters { alphabet, style },
                     props: props.clone(),
                     script,
                     unary_leading_sign: unary_leading_sign && idx == 0,
@@ -1716,32 +1720,191 @@ fn shown(ch: char) -> char {
     }
 }
 
-/// A letter in a math run's style (`m:sty`): italic, bold, bold italic or plain, from the
-/// Mathematical Alphanumeric Symbols block, Greek letters by [`greek`].
-fn letter(ch: char, style: LetterStyle) -> char {
-    if let Some(greek) = greek(ch, style) {
-        return greek;
-    }
-    let offset = |base: char, first: char| {
-        char::from_u32(u32::from(base) + (u32::from(ch) - u32::from(first))).unwrap_or(ch)
-    };
-    match (style, ch) {
-        (LetterStyle::Bold, 'a'..='z') => offset('\u{1D41A}', 'a'),
-        (LetterStyle::Bold, 'A'..='Z') => offset('\u{1D400}', 'A'),
-        (LetterStyle::Bold | LetterStyle::BoldItalic, '0'..='9') => offset('\u{1D7CE}', '0'),
-        (LetterStyle::BoldItalic, 'a'..='z') => offset('\u{1D482}', 'a'),
-        (LetterStyle::BoldItalic, 'A'..='Z') => offset('\u{1D468}', 'A'),
-        (LetterStyle::Italic, 'h') => '\u{210E}',
-        (LetterStyle::Italic, 'a'..='z') => offset('\u{1D44E}', 'a'),
-        (LetterStyle::Italic, 'A'..='Z') => offset('\u{1D434}', 'A'),
-        _ => ch,
-    }
+/// A Latin letter, digit or Greek letter of a math run in the run's alphabet (`m:scr`) and
+/// style (`m:sty`): its character of the Mathematical Alphanumeric Symbols block, or of the
+/// Letterlike Symbols block where that block holds it, such as the italic small h or the
+/// double-struck capital R. An alphabet without the style's form of the character takes the
+/// form of the first of the style's fallbacks ([`LetterStyle::fallbacks`]) that it has, such as
+/// the script letters for italic script letters; an alphabet without any form of it, such as
+/// the script alphabet for digits, gives the roman form in the same way. Plain roman letters
+/// are the characters themselves.
+fn letter(ch: char, letters: Letters) -> char {
+    [letters.alphabet, MathAlphabet::Roman]
+        .into_iter()
+        .find_map(|alphabet| {
+            letters
+                .style
+                .fallbacks()
+                .iter()
+                .find_map(|&style| alphabet_form(ch, alphabet, style))
+        })
+        .unwrap_or(ch)
 }
+
+/// The form of `ch` in `alphabet` and `style`, when the block has one.
+fn alphabet_form(ch: char, alphabet: MathAlphabet, style: LetterStyle) -> Option<char> {
+    let forms = ALPHABET_FORMS
+        .iter()
+        .find(|forms| forms.alphabet == alphabet && forms.style == style)?;
+    let after = |first: char, start: char| {
+        char::from_u32(u32::from(first) + (u32::from(ch) - u32::from(start)))
+    };
+    let form = match ch {
+        'A'..='Z' => after(forms.latin.0, 'A'),
+        'a'..='z' => after(forms.latin.1, 'a'),
+        '0'..='9' => after(forms.digits?, '0'),
+        _ => greek(ch, forms.greek?),
+    }?;
+    Some(
+        LETTERLIKE
+            .iter()
+            .find(|&&(free, _)| free == form)
+            .map_or(form, |&(_, letterlike)| letterlike),
+    )
+}
+
+/// The forms of one alphabet in one style in the Mathematical Alphanumeric Symbols block: its
+/// first capital and first small Latin letter, its first digit and its Greek letters, where the
+/// block has them.
+struct AlphabetForms {
+    alphabet: MathAlphabet,
+    style: LetterStyle,
+    latin: (char, char),
+    digits: Option<char>,
+    greek: Option<&'static GreekForms>,
+}
+
+/// The alphabets and styles that the block has, all but the plain roman letters, which are the
+/// characters themselves.
+const ALPHABET_FORMS: [AlphabetForms; 13] = [
+    AlphabetForms {
+        alphabet: MathAlphabet::Roman,
+        style: LetterStyle::Bold,
+        latin: ('\u{1D400}', '\u{1D41A}'),
+        digits: Some('\u{1D7CE}'),
+        greek: Some(&BOLD_GREEK),
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Roman,
+        style: LetterStyle::Italic,
+        latin: ('\u{1D434}', '\u{1D44E}'),
+        digits: None,
+        greek: Some(&ITALIC_GREEK),
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Roman,
+        style: LetterStyle::BoldItalic,
+        latin: ('\u{1D468}', '\u{1D482}'),
+        digits: None,
+        greek: Some(&BOLD_ITALIC_GREEK),
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Script,
+        style: LetterStyle::Plain,
+        latin: ('\u{1D49C}', '\u{1D4B6}'),
+        digits: None,
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Script,
+        style: LetterStyle::Bold,
+        latin: ('\u{1D4D0}', '\u{1D4EA}'),
+        digits: None,
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Fraktur,
+        style: LetterStyle::Plain,
+        latin: ('\u{1D504}', '\u{1D51E}'),
+        digits: None,
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Fraktur,
+        style: LetterStyle::Bold,
+        latin: ('\u{1D56C}', '\u{1D586}'),
+        digits: None,
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::DoubleStruck,
+        style: LetterStyle::Plain,
+        latin: ('\u{1D538}', '\u{1D552}'),
+        digits: Some('\u{1D7D8}'),
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::SansSerif,
+        style: LetterStyle::Plain,
+        latin: ('\u{1D5A0}', '\u{1D5BA}'),
+        digits: Some('\u{1D7E2}'),
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::SansSerif,
+        style: LetterStyle::Bold,
+        latin: ('\u{1D5D4}', '\u{1D5EE}'),
+        digits: Some('\u{1D7EC}'),
+        greek: Some(&SANS_BOLD_GREEK),
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::SansSerif,
+        style: LetterStyle::Italic,
+        latin: ('\u{1D608}', '\u{1D622}'),
+        digits: None,
+        greek: None,
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::SansSerif,
+        style: LetterStyle::BoldItalic,
+        latin: ('\u{1D63C}', '\u{1D656}'),
+        digits: None,
+        greek: Some(&SANS_BOLD_ITALIC_GREEK),
+    },
+    AlphabetForms {
+        alphabet: MathAlphabet::Monospace,
+        style: LetterStyle::Plain,
+        latin: ('\u{1D670}', '\u{1D68A}'),
+        digits: Some('\u{1D7F6}'),
+        greek: None,
+    },
+];
+
+/// The places of Latin letters that the Mathematical Alphanumeric Symbols block leaves free,
+/// each with the letter of the Letterlike Symbols block that stands for it.
+const LETTERLIKE: [(char, char); 24] = [
+    ('\u{1D455}', '\u{210E}'),
+    ('\u{1D49D}', '\u{212C}'),
+    ('\u{1D4A0}', '\u{2130}'),
+    ('\u{1D4A1}', '\u{2131}'),
+    ('\u{1D4A3}', '\u{210B}'),
+    ('\u{1D4A4}', '\u{2110}'),
+    ('\u{1D4A7}', '\u{2112}'),
+    ('\u{1D4A8}', '\u{2133}'),
+    ('\u{1D4AD}', '\u{211B}'),
+    ('\u{1D4BA}', '\u{212F}'),
+    ('\u{1D4BC}', '\u{210A}'),
+    ('\u{1D4C4}', '\u{2134}'),
+    ('\u{1D506}', '\u{212D}'),
+    ('\u{1D50B}', '\u{210C}'),
+    ('\u{1D50C}', '\u{2111}'),
+    ('\u{1D515}', '\u{211C}'),
+    ('\u{1D51D}', '\u{2128}'),
+    ('\u{1D53A}', '\u{2102}'),
+    ('\u{1D53F}', '\u{210D}'),
+    ('\u{1D545}', '\u{2115}'),
+    ('\u{1D547}', '\u{2119}'),
+    ('\u{1D548}', '\u{211A}'),
+    ('\u{1D549}', '\u{211D}'),
+    ('\u{1D551}', '\u{2124}'),
+];
 
 const GREEK_VARIANTS: [char; 6] = [
     '\u{03F5}', '\u{03D1}', '\u{03F0}', '\u{03D5}', '\u{03F1}', '\u{03D6}',
 ];
 
+/// The Greek letters of one alphabet and style: the first capital, the nabla, the first small
+/// letter, the partial differential and the first of the variant forms ([`GREEK_VARIANTS`]).
 struct GreekForms {
     capitals: char,
     nabla: char,
@@ -1774,13 +1937,24 @@ const BOLD_ITALIC_GREEK: GreekForms = GreekForms {
     variants: '\u{1D750}',
 };
 
-fn greek(ch: char, style: LetterStyle) -> Option<char> {
-    let forms = match style {
-        LetterStyle::Plain => return None,
-        LetterStyle::Bold => &BOLD_GREEK,
-        LetterStyle::Italic => &ITALIC_GREEK,
-        LetterStyle::BoldItalic => &BOLD_ITALIC_GREEK,
-    };
+const SANS_BOLD_GREEK: GreekForms = GreekForms {
+    capitals: '\u{1D756}',
+    nabla: '\u{1D76F}',
+    small: '\u{1D770}',
+    partial: '\u{1D789}',
+    variants: '\u{1D78A}',
+};
+
+const SANS_BOLD_ITALIC_GREEK: GreekForms = GreekForms {
+    capitals: '\u{1D790}',
+    nabla: '\u{1D7A9}',
+    small: '\u{1D7AA}',
+    partial: '\u{1D7C3}',
+    variants: '\u{1D7C4}',
+};
+
+/// The form of the Greek letter, nabla or partial differential `ch` among `forms`.
+fn greek(ch: char, forms: &GreekForms) -> Option<char> {
     let after = |first: char, steps: u32| char::from_u32(u32::from(first) + steps);
     let from = |first: char, start: char| after(first, u32::from(ch) - u32::from(start));
     match ch {
@@ -1800,6 +1974,15 @@ const LETTER_STYLE: &Values<LetterStyle> = &Values::new(&[
     own("b", LetterStyle::Bold),
     own("i", LetterStyle::Italic),
     own("bi", LetterStyle::BoldItalic),
+]);
+
+const MATH_ALPHABET: &Values<MathAlphabet> = &Values::new(&[
+    own("roman", MathAlphabet::Roman),
+    own("script", MathAlphabet::Script),
+    own("fraktur", MathAlphabet::Fraktur),
+    own("double-struck", MathAlphabet::DoubleStruck),
+    own("sans-serif", MathAlphabet::SansSerif),
+    own("monospace", MathAlphabet::Monospace),
 ]);
 
 #[cfg(test)]

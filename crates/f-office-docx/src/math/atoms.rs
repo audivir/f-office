@@ -73,8 +73,9 @@ pub(super) enum MathItem {
 pub(super) struct MathRunAtom {
     /// Raw text concatenated from `<m:t>` children (non-empty).
     pub(super) text: String,
-    /// Math letter style (`m:sty`, defaulting to italic).
-    pub(super) style: LetterStyle,
+    /// Math letters: their alphabet (`m:scr`, defaulting to roman) and style (`m:sty`,
+    /// defaulting to italic).
+    pub(super) letters: Letters,
     /// Pre-resolved run properties (including math font and script depth).
     pub(super) props: RunProps,
     /// Resolved [`MathScript`] for this run.
@@ -405,6 +406,44 @@ pub(super) enum LetterStyle {
     /// Bold italic (`bi`).
     BoldItalic,
 }
+
+impl LetterStyle {
+    /// The styles whose form of a character stands in for this style's, in the order that
+    /// they are tried: the style itself, then without italic, then without bold, then plain.
+    pub(super) const fn fallbacks(self) -> &'static [Self] {
+        match self {
+            Self::Plain => &[Self::Plain],
+            Self::Bold => &[Self::Bold, Self::Plain],
+            Self::Italic => &[Self::Italic, Self::Plain],
+            Self::BoldItalic => &[Self::BoldItalic, Self::Bold, Self::Italic, Self::Plain],
+        }
+    }
+}
+
+/// The alphabet of the letters of a math run (`m:scr`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MathAlphabet {
+    /// Roman (`roman`), the alphabet of a run without `m:scr`.
+    Roman,
+    /// Script (`script`).
+    Script,
+    /// Fraktur (`fraktur`).
+    Fraktur,
+    /// Double-struck (`double-struck`).
+    DoubleStruck,
+    /// Sans-serif (`sans-serif`).
+    SansSerif,
+    /// Monospace (`monospace`).
+    Monospace,
+}
+
+/// The letters of a math run: their alphabet (`m:scr`) and their style (`m:sty`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Letters {
+    pub(super) alphabet: MathAlphabet,
+    pub(super) style: LetterStyle,
+}
+
 
 impl MathItem {
     /// Whether this item draws non-space content (a structure, normal run, equation, or math run
