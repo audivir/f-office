@@ -6290,26 +6290,30 @@ impl crate::Fonts for TextAndMath {
     }
 }
 
-#[test]
-fn gives_a_script_of_normal_text_the_room_of_its_ink_with_the_leading_of_the_math_font() {
+/// The room that a run of normal text in a font without a `MATH` table takes at `script`, under
+/// `settings`, in an equation whose math font has a `MathLeading` of 125/1000.
+fn room_of_normal_text(settings: &super::ShaperSettings, script: MathScript) -> MathRoom {
     use crate::props::FontRef;
     let (theme, table) = (
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let settings = super::ShaperSettings::base_with(|p| p.with_variant(ScriptRoom::Ink));
-    let room = |script: MathScript| {
-        let mut shaper = super::Shaper::new(&TextAndMath, &theme, &table, &settings);
-        let text = Some(FontRef::Name("Text".into()));
-        let props = RunProps {
-            font_ascii: text.clone(),
-            font_hansi: text,
-            math: Some(false),
-            ..math_run(script)
-        };
-        let face = shaper.face(&props, true).unwrap();
-        shaper.faces[face.0].math.room
+    let mut shaper = super::Shaper::new(&TextAndMath, &theme, &table, settings);
+    let text = Some(FontRef::Name("Text".into()));
+    let props = RunProps {
+        font_ascii: text.clone(),
+        font_hansi: text,
+        math: Some(false),
+        ..math_run(script)
     };
+    let face = shaper.face(&props, true).unwrap();
+    shaper.faces[face.0].math.room
+}
+
+#[test]
+fn gives_a_script_of_normal_text_the_room_of_its_ink_with_the_leading_of_the_math_font() {
+    let settings = super::ShaperSettings::base_with(|p| p.with_variant(ScriptRoom::Ink));
+    let room = |script: MathScript| room_of_normal_text(&settings, script);
     // On a target whose variant is `ScriptRoom::Ink`, a superscript and a subscript of normal
     // text in a font without a `MATH` table take the room of their font's lines and of their
     // ink, with the MathLeading of the equation's math font at the equation's size over it:
@@ -6329,69 +6333,75 @@ fn gives_a_script_of_normal_text_the_room_of_its_ink_with_the_leading_of_the_mat
     assert_eq!(room(in_fraction), MathRoom::InkBelow);
 }
 
-#[test]
-fn gives_a_part_and_a_limit_of_normal_text_the_leading_of_the_math_font_under_its_leading_font() {
-    use crate::props::FontRef;
-    let (theme, table) = (
-        crate::styles::Theme::default(),
-        crate::styles::FontTable::default(),
-    );
-    let room = |leading: LeadingFont, script: MathScript| {
-        let settings = super::ShaperSettings::base_with(|p| {
-            p.with_variant(ScriptRoom::Ink)
-                .with_variant(DisplayFractionRoom::Ink)
-                .with_variant(leading)
-        });
-        let mut shaper = super::Shaper::new(&TextAndMath, &theme, &table, &settings);
-        let text = Some(FontRef::Name("Text".into()));
-        let props = RunProps {
-            font_ascii: text.clone(),
-            font_hansi: text,
-            math: Some(false),
-            ..math_run(script)
-        };
-        let face = shaper.face(&props, true).unwrap();
-        shaper.faces[face.0].math.room
-    };
+/// The room of a run of normal text in a font without a `MATH` table at `script`, under
+/// `ScriptRoom::Ink`, `DisplayFractionRoom::Ink` and the leading font `leading`.
+fn room_of_normal_text_under(leading: LeadingFont, script: MathScript) -> MathRoom {
+    let settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(ScriptRoom::Ink)
+            .with_variant(DisplayFractionRoom::Ink)
+            .with_variant(leading)
+    });
+    room_of_normal_text(&settings, script)
+}
+
+/// A numerator of an inline fraction, a superscript inside it, a denominator of a display
+/// fraction and an upper limit of a display's sum, in that order.
+fn parts_and_a_limit() -> [MathScript; 4] {
     let (inline, display) = (MathScript::default(), MathScript::display());
     let numerator = inline.inside(MathStep::Numerator, None);
-    let script_in_part = numerator.inside(MathStep::Superscript, None);
-    let display_part = display.inside(MathStep::Denominator, None);
-    let limit = display.inside(
-        MathStep::UpperLimit(Limit {
-            operator: '\u{2211}',
-            beside: false,
-        }),
-        None,
-    );
+    let limit = MathStep::UpperLimit(Limit {
+        operator: '\u{2211}',
+        beside: false,
+    });
+    [
+        numerator,
+        numerator.inside(MathStep::Superscript, None),
+        display.inside(MathStep::Denominator, None),
+        display.inside(limit, None),
+    ]
+}
+
+#[test]
+fn gives_a_part_and_a_limit_of_normal_text_the_leading_of_the_math_font_under_its_leading_font() {
     // Under `LeadingFont::EquationMathFont`, a part of an inline or a display fraction, a script
     // inside a part and a limit of a display's operator, in a font without a `MATH` table, take
     // the room of their ink with the MathLeading of the equation's math font over it: 125/1000
-    // of 12 pt, 1.5 pt.
+    // of 12 pt, 1.5 pt. A script outside a fraction keeps the room of its font's lines and ink.
     let ink = MathRoom::Ink {
         leading: hundredths(150),
     };
-    let borrowed = LeadingFont::EquationMathFont;
-    for script in [numerator, script_in_part, display_part, limit] {
-        assert_eq!(room(borrowed, script), ink);
-    }
-    // Under `ScriptsOnly`, only a script outside a fraction takes it: the parts of an inline
-    // fraction keep the room of their ink below the line, and a part of a display's fraction
-    // and a limit the room of their font's lines.
-    let own = LeadingFont::ScriptsOnly;
-    assert_eq!(room(own, numerator), MathRoom::InkBelow);
-    assert_eq!(room(own, script_in_part), MathRoom::InkBelow);
-    assert_eq!(room(own, display_part), MathRoom::Lines);
-    assert_eq!(room(own, limit), MathRoom::Lines);
-    let both = MathRoom::LinesAndInk {
-        leading: hundredths(150),
-    };
-    for leading in [own, borrowed] {
+    for script in parts_and_a_limit() {
         assert_eq!(
-            room(leading, inline.inside(MathStep::Superscript, None)),
-            both
+            room_of_normal_text_under(LeadingFont::EquationMathFont, script),
+            ink
         );
     }
+    let superscript = MathScript::default().inside(MathStep::Superscript, None);
+    assert_eq!(
+        room_of_normal_text_under(LeadingFont::EquationMathFont, superscript),
+        MathRoom::LinesAndInk {
+            leading: hundredths(150),
+        }
+    );
+}
+
+#[test]
+fn keeps_the_own_room_of_a_part_and_a_limit_of_normal_text_under_scripts_only() {
+    // Under `LeadingFont::ScriptsOnly`, only a script outside a fraction takes the MathLeading of
+    // the equation's math font: the parts of an inline fraction keep the room of their ink below
+    // the line, and a part of a display's fraction and a limit the room of their font's lines.
+    let [numerator, script_in_part, display_part, limit] = parts_and_a_limit();
+    let room = |script| room_of_normal_text_under(LeadingFont::ScriptsOnly, script);
+    assert_eq!(room(numerator), MathRoom::InkBelow);
+    assert_eq!(room(script_in_part), MathRoom::InkBelow);
+    assert_eq!(room(display_part), MathRoom::Lines);
+    assert_eq!(room(limit), MathRoom::Lines);
+    assert_eq!(
+        room(MathScript::default().inside(MathStep::Superscript, None)),
+        MathRoom::LinesAndInk {
+            leading: hundredths(150),
+        }
+    );
 }
 
 #[test]
