@@ -411,6 +411,11 @@ value = "Cover"
 [quirks.ScriptRoom]
 value = "FontLines"
 
+# A run of normal text in a font without a MATH table takes the MathLeading of the equation's
+# math font only in a script outside a fraction.
+[quirks.LeadingFont]
+value = "ScriptsOnly"
+
 [quirks.VmlObjectSize]
 value = "TakesStyleSize"
 

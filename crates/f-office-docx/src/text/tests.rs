@@ -13,7 +13,7 @@ use crate::props::{
     VerticalAlign,
 };
 use crate::quirks::{
-    DisplayFractionRoom, HighlightColors, LineHeight, MirroredBracketText, ScriptRoom,
+    DisplayFractionRoom, HighlightColors, LeadingFont, LineHeight, MirroredBracketText, ScriptRoom,
     ShapedGlyphText, SymbolText, TextOutlineColor,
 };
 
@@ -6327,6 +6327,71 @@ fn gives_a_script_of_normal_text_the_room_of_its_ink_with_the_leading_of_the_mat
         .inside(MathStep::Numerator, None)
         .inside(MathStep::Superscript, None);
     assert_eq!(room(in_fraction), MathRoom::InkBelow);
+}
+
+#[test]
+fn gives_a_part_and_a_limit_of_normal_text_the_leading_of_the_math_font_under_its_leading_font() {
+    use crate::props::FontRef;
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let room = |leading: LeadingFont, script: MathScript| {
+        let settings = super::ShaperSettings::base_with(|p| {
+            p.with_variant(ScriptRoom::Ink)
+                .with_variant(DisplayFractionRoom::Ink)
+                .with_variant(leading)
+        });
+        let mut shaper = super::Shaper::new(&TextAndMath, &theme, &table, &settings);
+        let text = Some(FontRef::Name("Text".into()));
+        let props = RunProps {
+            font_ascii: text.clone(),
+            font_hansi: text,
+            math: Some(false),
+            ..math_run(script)
+        };
+        let face = shaper.face(&props, true).unwrap();
+        shaper.faces[face.0].math.room
+    };
+    let (inline, display) = (MathScript::default(), MathScript::display());
+    let numerator = inline.inside(MathStep::Numerator, None);
+    let script_in_part = numerator.inside(MathStep::Superscript, None);
+    let display_part = display.inside(MathStep::Denominator, None);
+    let limit = display.inside(
+        MathStep::UpperLimit(Limit {
+            operator: '\u{2211}',
+            beside: false,
+        }),
+        None,
+    );
+    // Under `LeadingFont::EquationMathFont`, a part of an inline or a display fraction, a script
+    // inside a part and a limit of a display's operator, in a font without a `MATH` table, take
+    // the room of their ink with the MathLeading of the equation's math font over it: 125/1000
+    // of 12 pt, 1.5 pt.
+    let ink = MathRoom::Ink {
+        leading: hundredths(150),
+    };
+    let borrowed = LeadingFont::EquationMathFont;
+    for script in [numerator, script_in_part, display_part, limit] {
+        assert_eq!(room(borrowed, script), ink);
+    }
+    // Under `ScriptsOnly`, only a script outside a fraction takes it: the parts of an inline
+    // fraction keep the room of their ink below the line, and a part of a display's fraction
+    // and a limit the room of their font's lines.
+    let own = LeadingFont::ScriptsOnly;
+    assert_eq!(room(own, numerator), MathRoom::InkBelow);
+    assert_eq!(room(own, script_in_part), MathRoom::InkBelow);
+    assert_eq!(room(own, display_part), MathRoom::Lines);
+    assert_eq!(room(own, limit), MathRoom::Lines);
+    let both = MathRoom::LinesAndInk {
+        leading: hundredths(150),
+    };
+    for leading in [own, borrowed] {
+        assert_eq!(
+            room(leading, inline.inside(MathStep::Superscript, None)),
+            both
+        );
+    }
 }
 
 #[test]

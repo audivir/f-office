@@ -3321,6 +3321,29 @@ pub enum ScriptRoom {
 }
 quirk!(ScriptRoom: FontLines, Ink);
 
+/// Whose `MathLeading` a run of an equation in a font without a `MATH` table, such as normal
+/// text (`m:nor`) in a font of text, takes where a run of the math font takes the room of its ink
+/// with `MathLeading` above it: in a part of a stacked fraction, in a script, and in a limit of a
+/// display's n-ary operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeadingFont {
+    /// That of the equation's math font for a run in a superscript or a subscript outside a
+    /// stacked fraction, and none elsewhere, so that a part of a fraction or a limit keeps the
+    /// room of its font's lines, or in a part of an inline fraction the room of its ink below
+    /// the line. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ScriptsOnly,
+    /// That of the equation's math font at the equation's size wherever the run's room asks for
+    /// one, so that the run takes the room that a run of the math font takes there.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    EquationMathFont,
+}
+quirk!(LeadingFont: ScriptsOnly, EquationMathFont);
+
 /// The size of an inline VML object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -9779,6 +9802,8 @@ pub struct Quirks {
     pub(crate) nary_growth: NaryGrowth,
     /// See [`ScriptRoom`].
     pub(crate) script_room: ScriptRoom,
+    /// See [`LeadingFont`].
+    pub(crate) leading_font: LeadingFont,
     /// See [`VmlObjectSize`].
     pub(crate) vml_object_size: VmlObjectSize,
     /// See [`GridSingleLine`].
@@ -10519,6 +10544,7 @@ pub const NAMES: &[&str] = &[
     GrownDelimiters::NAME,
     NaryGrowth::NAME,
     ScriptRoom::NAME,
+    LeadingFont::NAME,
     VmlObjectSize::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
@@ -10969,6 +10995,7 @@ impl Quirks {
             grown_delimiters: one(variant)?,
             nary_growth: one(variant)?,
             script_room: one(variant)?,
+            leading_font: one(variant)?,
             vml_object_size: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
@@ -11387,6 +11414,7 @@ impl Quirks {
             chosen(self.grown_delimiters),
             chosen(self.nary_growth),
             chosen(self.script_room),
+            chosen(self.leading_font),
             chosen(self.vml_object_size),
             chosen(self.grid_single_line),
             chosen(self.grid_multiple_line),

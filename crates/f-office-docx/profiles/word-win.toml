@@ -1269,6 +1269,11 @@ value = "AxisShare"
 [quirks.ScriptRoom]
 value = "Ink"
 
+# A run of normal text in a font without a MATH table takes the MathLeading of the equation's
+# math font wherever a run of the math font takes the room of its ink.
+[quirks.LeadingFont]
+value = "EquationMathFont"
+
 # Before mode 15, an explicit indent fixes the first cell's text start, also in a table with
 # cell spacing.
 [quirks.TableIndent]

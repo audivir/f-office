@@ -5431,6 +5431,45 @@ fn raises_the_superscript_of_a_base_that_ends_in_normal_text_by_the_box_of_the_b
 }
 
 #[test]
+fn keeps_the_pre_scripts_of_a_base_that_starts_with_normal_text_clear_of_the_box_of_the_base() {
+    use testing::FakeMathText;
+    // At 10 pt, the pre-subscript 1 and the pre-superscript 2 before a base. A base whose first
+    // run, beside the pre-scripts, is normal text (`m:nor`) in a font without a `MATH` table is
+    // a box, whatever its last run is: the pre-superscript rises clear of the top of C, whose
+    // ink reaches 7 pt up, and the pre-subscript drops clear of the bottom of g, whose ink of
+    // normal text reaches 2 pt down. A base whose first run is a math run, or normal text in
+    // the math font, is no box by its normal text, and its pre-scripts keep the places of a
+    // math run's.
+    let places = |base: &str| {
+        let equation = format!(
+            "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{base}</m:e></m:sPre>",
+            math_run("1"),
+            math_run("2")
+        );
+        let list = equation_list(&equation, &FakeMathText);
+        let line = find(&list, 'A').2;
+        (line - find(&list, '2').2, find(&list, '1').2 - line)
+    };
+    let normal = |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let (math_rise, math_drop) = places(&math_run("C"));
+    for base in [normal("C"), normal("gC"), normal("C") + &math_run("x")] {
+        let (rise, _) = places(&base);
+        assert!(math_rise < rise, "{base}: {math_rise} {rise}");
+    }
+    for base in [normal("g"), normal("g") + &math_run("x")] {
+        let (_, drop) = places(&base);
+        assert!(math_drop < drop, "{base}: {math_drop} {drop}");
+    }
+    for base in [
+        math_run("x") + &normal("C"),
+        math_run("x") + &normal("C") + &math_run("x"),
+        r#"<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr><m:t>C</m:t></m:r>"#.to_owned(),
+    ] {
+        assert_eq!(places(&base), (math_rise, math_drop), "{base}");
+    }
+}
+
+#[test]
 fn ends_a_script_after_the_italic_correction_of_its_last_glyph() {
     use testing::{FakeScripts, MATH_X};
     // x to the power of x, and x to the power of 2, each followed by a plus sign: the glyphs
