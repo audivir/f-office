@@ -3381,7 +3381,7 @@ pub enum LimitFont {
     /// ink of the operator's display glyph in that font and its limit constants.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     EquationMathFont,
 }
 quirk!(LimitFont: OwnFont, EquationMathFont);
