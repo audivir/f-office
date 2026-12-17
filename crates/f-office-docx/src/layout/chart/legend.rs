@@ -62,11 +62,12 @@ impl Keys {
     /// a dash; for a markers-alone scatter chart (all series without lines), square-sized areas
     /// holding each series' marker.
     pub(super) fn of(chart: &Columns) -> Self {
+        let has_trendlines = chart.series_trendlines.iter().any(|v| !v.is_empty());
         match &chart.group {
             ChartGroup::Lines { looks, .. }
             | ChartGroup::Combo { looks, .. }
             | ChartGroup::Scatter { looks, .. } => {
-                if looks.iter().all(|look| look.width.is_none()) {
+                if looks.iter().all(|look| look.width.is_none()) && !has_trendlines {
                     Self::Squares
                 } else {
                     Self::line_keys(looks)
@@ -77,7 +78,13 @@ impl Keys {
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. }
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => Self::Squares,
+            | ChartGroup::Doughnut { .. } => {
+                if has_trendlines {
+                    Self::Lines(CHART_LINE_KEY_AREA)
+                } else {
+                    Self::Squares
+                }
+            }
         }
     }
 
@@ -533,6 +540,12 @@ impl Layout<'_> {
                 },
                 items,
             ),
+            KeyEntry::Trendline(look) => {
+                if let Some(look) = look {
+                    self.push_trendline_key(look, (center, middle), area, items);
+                }
+                Some(())
+            }
             KeyEntry::WideBar => {
                 let width = Length::from_units(
                     area.units()
@@ -560,6 +573,42 @@ impl Layout<'_> {
                 Some(())
             }
         }
+    }
+
+    /// Appends a horizontal trendline stroke key centered at `(center, middle)`.
+    fn push_trendline_key(
+        &self,
+        look: &ShapeLook,
+        (center, middle): (Length, Length),
+        area: Length,
+        items: &mut Vec<Item>,
+    ) {
+        let theme = &self.shaper.theme().shapes;
+        let Some((rgb, alpha, width)) = look.line(theme) else {
+            return;
+        };
+        let Some(stroke_len) = area
+            .units()
+            .checked_mul(CHART_LINE_KEY_STROKE.units())
+            .and_then(|v| v.checked_div(CHART_LINE_KEY_AREA.units()))
+            .map(Length::from_units)
+        else {
+            return;
+        };
+        let half = stroke_len.div_toward_zero(2);
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        let pts = [
+            Point {
+                x: center - half,
+                y: middle,
+            },
+            Point {
+                x: center + half,
+                y: middle,
+            },
+        ];
+        let commands = f_office_paint::stroke::round_line(&pts, width.div_toward_zero(2));
+        items.push(paint.layered_item(path(commands, paint.color)));
     }
 
     /// Appends a line+marker key's items, or nothing when `fill` is [`KeyFill::None`].
@@ -785,12 +834,24 @@ fn horizontal_legend_box(
 enum KeyEntry<'a> {
     /// A line series key.
     Line(&'a LineLook),
-    /// A bar series key in a combination chart.
+    /// A bar series key in a combination or trendlined bar chart.
     WideBar,
+    /// A trendline key (`None` when `<a:ln><a:noFill/></a:ln>` hides the stroke).
+    Trendline(Option<&'a ShapeLook>),
 }
 
-/// Resolves the key entry at legend position `index` for a line, scatter, or combination chart.
+/// Resolves the key entry at legend position `index` for a line, scatter, combination, or
+/// trendlined chart.
 fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
+    let series_count = chart.series.len();
+    if index >= series_count {
+        let tl = chart
+            .series_trendlines
+            .iter()
+            .flatten()
+            .nth(index - series_count)?;
+        return Some(KeyEntry::Trendline(tl.look.as_ref()));
+    }
     match &chart.group {
         ChartGroup::Lines { looks, .. } => {
             let slot = if reverses_line_legend(chart) {
@@ -809,6 +870,9 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             } else {
                 looks.get(index - *bar_count).map(KeyEntry::Line)
             }
+        }
+        ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Areas { .. } => {
+            Some(KeyEntry::WideBar)
         }
         _ => None,
     }
@@ -995,18 +1059,22 @@ pub(super) struct ShownLegendEntry<'a> {
 /// chart's series in the legend's order ([`legend_order`]), with `<c:legendEntry>` deletions
 /// removed and per-entry `<c:txPr>` style overrides attached.
 pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
-    let raw: Vec<(Option<&str>, KeyFill<'_>)> = if let Some(fills) = category_legend_fills(chart) {
-        let names = chart.category_names.as_deref().unwrap_or_default();
-        (0..fills.len())
-            .zip(fills)
-            .map(|(index, fill)| (names.get(index).map(String::as_str), fill))
-            .collect()
-    } else {
-        legend_order(chart)
-            .into_iter()
-            .filter_map(|series| Some((series.name.as_deref(), KeyFill::of(&series.fill)?)))
-            .collect()
-    };
+    let mut raw: Vec<(Option<&str>, KeyFill<'_>)> =
+        if let Some(fills) = category_legend_fills(chart) {
+            let names = chart.category_names.as_deref().unwrap_or_default();
+            (0..fills.len())
+                .zip(fills)
+                .map(|(index, fill)| (names.get(index).map(String::as_str), fill))
+                .collect()
+        } else {
+            legend_order(chart)
+                .into_iter()
+                .filter_map(|series| Some((series.name.as_deref(), KeyFill::of(&series.fill)?)))
+                .collect()
+        };
+    for tl in chart.series_trendlines.iter().flatten() {
+        raw.push((Some(tl.display_name.as_str()), KeyFill::None));
+    }
     raw.into_iter()
         .enumerate()
         .filter_map(|(raw_index, (name, fill))| {

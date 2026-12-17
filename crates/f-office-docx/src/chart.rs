@@ -273,6 +273,9 @@ pub struct Columns {
     /// Per-series resolved error bars (`<c:ser><c:errBars>`), in series order, drawn under
     /// `ChartStyleLook::StyleTwo`.
     pub series_error_bars: Vec<Option<ErrorBars>>,
+    /// Per-series resolved trendlines (`<c:ser><c:trendline>`), in series order, drawn under
+    /// `ChartStyleLook::StyleTwo`.
+    pub(crate) series_trendlines: Vec<Vec<Trendline>>,
     /// Per-series mask of unpopulated calendar slots expanded from a serial numeric `<c:dateAx>`,
     /// used so line series connect across calendar gaps while still breaking on explicit blank
     /// values. Empty for non-date axes.
@@ -377,6 +380,11 @@ impl Columns {
             series.divide_by(unit)?;
             if let Some(Some(eb)) = chart.series_error_bars.get_mut(index) {
                 eb.divide_by(unit)?;
+            }
+            if let Some(tls) = chart.series_trendlines.get_mut(index) {
+                for tl in tls {
+                    tl.divide_by(unit)?;
+                }
             }
         }
         chart.divide_axes_by(primary, secondary)?;
@@ -4960,6 +4968,8 @@ struct ChartSeries {
     shadow: Option<OuterShadow>,
     /// Unresolved `<c:errBars>` children on this series.
     error_bars: Vec<error_bars::ErrorBarsMarkup>,
+    /// Unresolved `<c:trendline>` children on this series.
+    trendlines: Vec<trendlines::TrendlineMarkup>,
     /// Its name, as [`series_name`] reads it.
     name: Option<String>,
     /// Its cached values (`c:numCache` of `c:val`), as [`cached_values`] reads them.
@@ -5312,6 +5322,9 @@ pub(super) enum StyleLineMode {
     /// Office 2007 non-2 `<c:style>` without `<c14:style>`: bare axes and gridlines use untinted
     /// `Dark1` (`#000000`), while the chart area border stays tinted.
     LegacyDarkAxes,
+    /// Row 5 dark-background styles (`41..=48` / `141..=148`): bare chart area fills in `Dark1`
+    /// with white default text, while bare axes and gridlines stay tinted (`#898989`).
+    DarkTinted,
 }
 
 impl DrawnLines {
@@ -5347,11 +5360,15 @@ impl DrawnLines {
             warnings.extend(look.warnings, std::convert::identity);
             look.value
         };
-        let area = drawn_with(
-            area,
-            Some(DrawColor::scheme(SchemeSlot::Light1)),
-            CHART_STYLE_LINE_TINT,
-        );
+        let area = if !area.written && style == StyleLineMode::DarkTinted {
+            ShapeLook::plain(Geometry::Rect, Some(f_office_paint::Rgb::BLACK), None)
+        } else {
+            drawn_with(
+                area,
+                Some(DrawColor::scheme(SchemeSlot::Light1)),
+                CHART_STYLE_LINE_TINT,
+            )
+        };
         let gridlines = value
             .0
             .map(|look| drawn_with(look, None, CHART_STYLE_LINE_TINT));
@@ -5823,11 +5840,9 @@ impl Scatter {
         (series, group_labels): (Vec<NodeId>, Option<NodeId>),
     ) -> Self {
         let doc = reader.doc;
-        let extras = series.iter().any(|&ser| {
-            ["trendline", "errBars"]
-                .iter()
-                .any(|name| doc.child(ser, C, name).is_some())
-        });
+        let extras = series
+            .iter()
+            .any(|&ser| doc.child(ser, C, "errBars").is_some());
         let x_formats = series
             .iter()
             .map(|&ser| cache_format(doc, ser, "xVal"))
@@ -5878,6 +5893,7 @@ impl Scatter {
             (
                 match self.style {
                     Some(ScatterStyle::LineMarker) => true,
+                    Some(ScatterStyle::Marker) => rules.draws_style_look(),
                     Some(ScatterStyle::SmoothMarker) => rules.draws_smooth_lines(),
                     _ => false,
                 },
@@ -5998,6 +6014,7 @@ impl ChartSeries {
             outline,
             shadow,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
+            trendlines: trendlines::TrendlineMarkup::read_all(reader, ser),
             name: series_name(doc, ser),
             values: cached_values(reader, ser, values),
             format,
@@ -6781,6 +6798,7 @@ impl Part {
                 display_units,
                 chart.plot_area_look,
                 axis_lines,
+                style == StyleLineMode::DarkTinted,
             ),
             warnings,
         ))
@@ -6800,10 +6818,11 @@ impl Part {
             Option<CategoryCrossing>,
             Option<LabelFormat>,
         ),
-        (secondary_axis, display_units, plot_area_look, axis_lines): (
+        (secondary_axis, display_units, plot_area_look, axis_lines, dark_style): (
             Option<Box<SecondaryValueAxis>>,
             Option<DisplayUnits>,
             Option<ShapeLook>,
+            bool,
             bool,
         ),
         mut warnings: Warnings<DrawingMlWarning>,
@@ -6816,6 +6835,7 @@ impl Part {
             &mut warnings,
             [legend.fill.warnings, axis_text.titles.warnings],
         );
+        let dark_text = dark_style.then_some(DrawColor::scheme(SchemeSlot::Light1));
         let part = Self {
             area: lines.area,
             columns: Columns {
@@ -6854,7 +6874,7 @@ impl Part {
                 category_label_fill,
                 legend_font: legend.font,
                 legend_complex_font: legend.complex_font,
-                legend_fill: legend.fill.value,
+                legend_fill: legend.fill.value.or(dark_text),
                 legend_text: legend.text,
                 axis_forms,
                 secondary_axis,
@@ -6867,6 +6887,7 @@ impl Part {
                 series_outlines: resolved.series_outlines,
                 series_shadows: resolved.series_shadows,
                 series_error_bars: resolved.series_error_bars,
+                series_trendlines: resolved.series_trendlines,
                 empty_date_slots: resolved.empty_date_slots,
             },
         };
@@ -6881,6 +6902,7 @@ struct ResolvedSeries {
     series_outlines: Vec<Option<ShapeLook>>,
     series_shadows: Vec<SeriesShadows>,
     series_error_bars: Vec<Option<ErrorBars>>,
+    series_trendlines: Vec<Vec<Trendline>>,
     categories: usize,
     data_table: Option<Box<DataTable>>,
     category_names: Option<Vec<String>>,
@@ -6928,6 +6950,14 @@ fn resolve_series_table(
     );
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(group, &mut drawn_series, rules, warnings);
+    let dark_text =
+        (style == StyleLineMode::DarkTinted).then_some(DrawColor::scheme(SchemeSlot::Light1));
+    let series_trendlines = trendlines::resolve_series_trendlines(
+        group,
+        &mut drawn_series,
+        (rules, text, dark_text),
+        warnings,
+    );
     let mut series = drawn_series_of(
         drawn_series,
         vary_by_category,
@@ -6945,12 +6975,19 @@ fn resolve_series_table(
     } else {
         None
     };
-    let (categories, data_table) = resolve_categories_and_data_table(
+    let (mut categories, data_table) = resolve_categories_and_data_table(
         &series,
         data_table_markup,
         (rules, plot_place, group, text, style),
         warnings,
     )?;
+    let extra_fwd = trendlines::extra_forward_categories(group, &series_trendlines);
+    if extra_fwd > 0 {
+        categories = categories.saturating_add(extra_fwd);
+        for ser in &mut series {
+            ser.values.resize(categories, None);
+        }
+    }
     let (category_names, category_levels, date_label_skip, empty_date_slots) =
         if let Some(expanded) = date_expanded {
             (
@@ -6971,6 +7008,7 @@ fn resolve_series_table(
         series_outlines,
         series_shadows,
         series_error_bars,
+        series_trendlines,
         categories,
         data_table,
         category_names,
@@ -7022,6 +7060,9 @@ fn chart_style_modes(
     let mode = match (style_palette, style) {
         (Some(_), Some(info)) if info.legacy_lines => StyleLineMode::LegacyDarkAxes,
         (Some(_), _) => StyleLineMode::Tinted,
+        (None, Some(info)) if axis_lines && info.number > CHART_STYLE_MAX - CHART_STYLE_COLUMNS => {
+            StyleLineMode::DarkTinted
+        }
         (None, _) => StyleLineMode::None,
     };
     (axis_lines, line_palette, style_palette, mode)
@@ -7119,10 +7160,12 @@ fn drawn_lines(
         (axis_lines, style),
         warnings,
     );
+    let dark_text =
+        (style == StyleLineMode::DarkTinted).then_some(DrawColor::scheme(SchemeSlot::Light1));
     (
         lines,
-        category_axis.label_fill.value,
-        value_axis.label_fill.value,
+        category_axis.label_fill.value.or(dark_text.clone()),
+        value_axis.label_fill.value.or(dark_text),
     )
 }
 
@@ -9276,6 +9319,7 @@ impl Columns {
             series_outlines: Vec::new(),
             series_shadows: Vec::new(),
             series_error_bars: Vec::new(),
+            series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
         }
     }
@@ -9286,11 +9330,13 @@ mod date_axis;
 mod error_bars;
 mod label_format;
 mod pie;
+mod trendlines;
 pub(crate) mod user_shapes;
 
 pub(crate) use columns_3d::{BarShape, ColumnView, WallLook};
 pub use error_bars::{ErrorBarType, ErrorBarValue, ErrorBars};
 pub(crate) use pie::PieView;
+pub(crate) use trendlines::{Trendline, TrendlineLabel, TrendlineRichRun, TrendlineType};
 
 pub(crate) use label_format::all_digits;
 pub use label_format::{LabelFormat, LabelPiece, LabelPlace, WrittenLabel};

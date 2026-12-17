@@ -258,6 +258,15 @@ impl ValueAxis {
                 &chart.series,
                 &chart.series_error_bars,
             ));
+            let scatter_xs = match &chart.group {
+                ChartGroup::Scatter { x_values, .. } => Some(x_values.as_slice()),
+                _ => None,
+            };
+            all.extend(trendlines::trendline_axis_values(
+                &chart.series,
+                scatter_xs,
+                &chart.series_trendlines,
+            ));
             return Self::over(all.into_iter(), chart.scale, most);
         }
         let clamp_unit = [chart.group.stacking(), chart.group.line_stacking()]
@@ -1167,6 +1176,11 @@ fn axis_bar_values(chart: &Columns, stacked: bool) -> Option<Vec<Decimal>> {
         chart.bar_series(),
         &chart.series_error_bars,
     ));
+    vals.extend(trendlines::trendline_axis_values(
+        chart.bar_series(),
+        None,
+        &chart.series_trendlines,
+    ));
     Some(vals)
 }
 
@@ -1229,6 +1243,7 @@ fn axis_line_values(chart: &Columns, stacked: bool) -> Option<Vec<Decimal>> {
         _ => 0,
     };
     let err_slice = chart.series_error_bars.get(offset..).unwrap_or(&[]);
+    let tl_slice = chart.series_trendlines.get(offset..).unwrap_or(&[]);
     let mut vals: Vec<Decimal> = chart
         .line_series()
         .iter()
@@ -1237,6 +1252,11 @@ fn axis_line_values(chart: &Columns, stacked: bool) -> Option<Vec<Decimal>> {
     vals.extend(error_bars::error_bar_axis_values(
         chart.line_series(),
         err_slice,
+    ));
+    vals.extend(trendlines::trendline_axis_values(
+        chart.line_series(),
+        None,
+        tl_slice,
     ));
     Some(vals)
 }
@@ -2179,8 +2199,15 @@ impl Layout<'_> {
         )?;
         items.extend(group);
         items.extend(self.ticks_across(chart, across, plot, crossing));
+        let (tl_strokes, tl_labels) = self.chart_trendlines(
+            chart,
+            (&axis, secondary.as_ref(), across),
+            (plot, frame, up),
+        );
+        items.extend(tl_strokes);
         let all_data_labels = holds_all_data_labels(chart, data_labels.is_some());
         items.extend(data_labels.into_iter().flatten());
+        items.extend(tl_labels);
         // Only the plot area of the font's lines draws the axis labels, the title and the
         // legend.
         // quirk: ChartPlotArea::FontLines (src/quirks.rs)
@@ -4671,4 +4698,5 @@ mod smooth;
 #[cfg(test)]
 mod tests;
 mod title;
+mod trendlines;
 mod wrap;
