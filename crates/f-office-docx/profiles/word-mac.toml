@@ -1222,6 +1222,11 @@ value = "Exact"
 [quirks.PercentCellRounding]
 value = "EachCell"
 
+# A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
+# table, and else scales the widths of its cells of one column, or its grid, to its width.
+[quirks.FixedTableColumns]
+value = "SavedGrid"
+
 # Before mode 15, a cell whose left margin is less than half its left line starts its text
 # exactly half the line right of its left grid line.
 [quirks.HalfLineText]

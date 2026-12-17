@@ -51,6 +51,7 @@ use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
+use crate::quirks::FixedTableColumns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
@@ -1594,6 +1595,18 @@ impl TableRules {
                     .map(|(width, j)| width + residual.signum() * (rounds + i64::from(j < rest)))
                     .collect()
             }
+        }
+    }
+
+    /// Whether a table of fixed layout with an explicit width takes its columns from what the
+    /// parts of its rows ask for, with column floors and the rounding residual given one twip to
+    /// each column from the first on (`FixedTableColumns::RowNeeds`), rather than from its saved
+    /// grid and the cells of one column.
+    pub(in crate::layout) fn fixed_columns_from_rows(self) -> bool {
+        match self.0.fixed_table_columns {
+            FixedTableColumns::SavedGrid => false,
+            // quirk: FixedTableColumns::RowNeeds (src/quirks.rs)
+            FixedTableColumns::RowNeeds => true,
         }
     }
 

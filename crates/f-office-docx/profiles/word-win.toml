@@ -1313,6 +1313,12 @@ value = "UpToTwip"
 [quirks.PercentCellRounding]
 value = "SpreadFromFirst"
 
+# A table of fixed layout with an explicit width takes one set of column edges from what the
+# cells and skipped columns of its rows ask for, each column at least its floor, and scales them
+# to its width when they are not its saved grid.
+[quirks.FixedTableColumns]
+value = "RowNeeds"
+
 # Before mode 15, a cell whose left margin is less than half its left line starts its text half
 # the line rounded down to a whole twip right of its left grid line: one twip less than half a
 # line of an odd number of whole twips.

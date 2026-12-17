@@ -4972,7 +4972,6 @@ pub const FIXED_TABLE_GRID_TOLERANCE: i64 = 16;
 ///
 /// - unit: twips
 /// - status: fitted
-/// - targets: all
 pub const FIXED_COLUMN_FLOOR_EXTRA: Length = points(1);
 
 /// Maximum nesting depth visited when recursively measuring nested tables for autofit column

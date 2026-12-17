@@ -5,8 +5,9 @@
 use f_office_units::Length;
 
 use crate::grid::DOT;
-use crate::layout::testing::{find, on_base, p, pass_with, table};
+use crate::layout::testing::{find, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
+use crate::quirks::FixedTableColumns;
 
 /// A cell that holds the paragraph `text` and asks for `twips`, over `span` grid columns.
 fn cell(span: usize, twips: i64, text: &str) -> String {
@@ -49,9 +50,16 @@ fn sided_props(width: i64, (left, right): (i64, i64), size: i64) -> String {
     )
 }
 
-/// The x of each letter of `letters` in a pass of `body` in mode 15, from the x of the first.
+/// The x of each letter of `letters` in a pass of `body` in mode 15, from the x of the first,
+/// where the columns of a fixed table come from what its rows ask for.
 fn starts(body: &str, letters: &[char]) -> Vec<i64> {
-    let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), on_base());
+    starts_with(FixedTableColumns::RowNeeds, body, letters)
+}
+
+/// [`starts`] where the columns of a fixed table come as `columns` says.
+fn starts_with(columns: FixedTableColumns, body: &str, letters: &[char]) -> Vec<i64> {
+    let target = on_base_with(|profile| profile.with_variant(columns));
+    let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), target);
     let xs: Vec<i64> = letters.iter().map(|ch| find(&pass.list, *ch).1).collect();
     xs.iter().map(|x| x - xs[0]).collect()
 }
@@ -90,6 +98,30 @@ fn spanning_cell_that_asks_for_more_moves_every_rows_edges() {
     assert_near(
         &starts(&body, &['c', 'd', 'e', 'b']),
         &[0, 1436, 3064, 3064],
+    );
+}
+
+#[test]
+fn saved_grid_as_wide_as_the_table_stays_whatever_its_cells_ask_for() {
+    // As in the test above, but the columns come from the saved grid: it is as wide as the
+    // table, so it stays, and the spanning cell's 200 twips more change nothing.
+    let rows = [
+        cell(2, 3200, "a"),
+        cell(1, 1500, "b"),
+        cell(1, 1500, "c"),
+        cell(1, 1500, "d"),
+        cell(1, 1500, "e"),
+    ];
+    let first: [&str; 2] = [&rows[0], &rows[1]];
+    let second: [&str; 3] = [&rows[2], &rows[3], &rows[4]];
+    let body = table(
+        &props(4500, 0, 0),
+        &[1500, 1500, 1500],
+        &[("", &first), ("", &second)],
+    );
+    assert_near(
+        &starts_with(FixedTableColumns::SavedGrid, &body, &['c', 'd', 'e', 'b']),
+        &[0, 1500, 3000, 3000],
     );
 }
 

@@ -2428,6 +2428,34 @@ pub enum PercentCellRounding {
 }
 quirk!(PercentCellRounding: EachCell, SpreadFromFirst);
 
+/// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
+/// its columns (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FixedTableColumns {
+    /// The saved grid when it is as wide as the table; else the widths that the first cells of
+    /// one column ask for, when every column has one, or the grid, scaled to the table's width.
+    /// While they narrow, the columns keep their cells' margins, each share rounds to the
+    /// nearest twip, a half up, and the twips left go to the first column. A spanning cell
+    /// changes nothing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    SavedGrid,
+    /// One set of column edges for every row: each column, from the first to the last, takes
+    /// the largest width that a part of a row ending at it (a cell, or the grid columns that the
+    /// row skips before or after its cells) asks for beyond the columns before it in the part,
+    /// and a column that a cell of its own covers rises to its column floor. The saved grid
+    /// stays only when these columns are the grid. Else the columns scale to the table's width,
+    /// narrowing in proportion to their widths above their floors, each share rounded to the
+    /// nearest twip, a half away from zero, and the twips left given one to each column from
+    /// the first on.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RowNeeds,
+}
+quirk!(FixedTableColumns: SavedGrid, RowNeeds);
+
 /// How far right of its left grid line the upright text of a cell without cell spacing starts
 /// before the edge-aligned mode, where the cell's left margin is less than half its left line
 /// ([`CellTextRoom::CombinedBorderMinimum`], `layout/decisions.rs`).
@@ -9854,6 +9882,8 @@ pub struct Quirks {
     pub(crate) indent_line_room: IndentLineRoom,
     /// See [`PercentCellRounding`].
     pub(crate) percent_cell_rounding: PercentCellRounding,
+    /// See [`FixedTableColumns`].
+    pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
     pub(crate) half_line_text: HalfLineText,
     /// See [`RightToLeftEdge`].
@@ -10677,6 +10707,7 @@ pub const NAMES: &[&str] = &[
     TableIndent::NAME,
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
+    FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
     HiddenLastMark::NAME,
@@ -11134,6 +11165,7 @@ impl Quirks {
             table_indent: one(variant)?,
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
+            fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
             hidden_last_mark: one(variant)?,
@@ -11559,6 +11591,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_indent),
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),
+            |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),
             |quirks| chosen(quirks.hidden_last_mark),

@@ -11,7 +11,7 @@ use std::num::NonZeroUsize;
 use f_office_units::{Length, div_round, div_round_i128};
 
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
-use super::{Slot, Span, width};
+use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
 use crate::layout::decisions::TableRules;
 use crate::mode::ModeRules;
@@ -19,6 +19,7 @@ use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
     MIN_TABLE_CELL_CONTENT,
 };
+use crate::props::Border;
 use crate::styles::TableStyle;
 use crate::table::{PreferredWidth, Row, Table, TableAlignment, TableLayout};
 
@@ -2103,40 +2104,89 @@ impl TableGrid<'_> {
         widths
     }
 
-    /// The columns of a fixed table with an explicit width `w:tblW`: one set for every row, as
-    /// the cells and the skipped parts of the rows need them (`fixed_columns_from_cells`). When
-    /// they are the grid, the grid stays when it is as wide as the table, and percent cells
-    /// resolve against it otherwise. Else the columns scale to the table's width
-    /// (`scale_fixed_twips`), narrowing down to their floors (`fixed_column_floors`).
+    /// The columns of a fixed table with an explicit width `w:tblW`: from what the parts of its
+    /// rows ask for, where the target takes them so (`TableRules::fixed_columns_from_rows`,
+    /// `fixed_columns_of_rows`), else from the saved grid and the cells of one column
+    /// (`fixed_columns_of_grid`).
     fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
         let table = self.preferred_table_width(room, rules).unwrap_or(room);
+        if self.table_rules.fixed_columns_from_rows() {
+            self.fixed_columns_of_rows(table)
+        } else {
+            self.fixed_columns_of_grid(table)
+        }
+    }
+
+    /// Whether the saved grid is as wide as the fixed table's width `table`: to the twip for a
+    /// width of a length, within `FIXED_TABLE_GRID_TOLERANCE` for a percent.
+    fn grid_fits(&self, table: Length) -> bool {
         let grid_sum: Length = self.table.grid.iter().copied().sum();
-        let table_t = round_twip(table);
-        let grid_t = round_twip(grid_sum);
         let tolerance = if matches!(self.props.width, Some(PreferredWidth::Length(_))) {
             0
         } else {
             FIXED_TABLE_GRID_TOLERANCE
         };
+        grid_sum > Length::ZERO && (round_twip(grid_sum) - round_twip(table)).abs() <= tolerance
+    }
+
+    /// The columns of a fixed table of width `table`, one set for every row, as the cells and
+    /// the skipped parts of the rows need them (`fixed_columns_from_cells`). When they are the
+    /// grid, the grid stays when it is as wide as the table, and percent cells resolve against
+    /// it otherwise. Else the columns scale to the table's width, narrowing down to their column
+    /// floors (`fixed_column_floors`), with the twips that the rounding leaves given one to each
+    /// column from the first on (`FixedRounding::Spread`).
+    fn fixed_columns_of_rows(&self, table: Length) -> Vec<Length> {
         let floors = self.fixed_column_floors();
         let base = self.fixed_columns_from_cells(table, &floors);
         let grid_twips: Vec<i64> = self.table.grid.iter().map(|w| round_twip(*w)).collect();
         let base_twips: Vec<i64> = base.iter().map(|w| round_twip(*w)).collect();
         if base_twips == grid_twips {
-            if grid_sum > Length::ZERO && (grid_t - table_t).abs() <= tolerance {
+            if self.grid_fits(table) {
                 return self.table.grid.clone();
             }
             if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
                 return scaled;
             }
         }
-        let total: Length = base.iter().copied().sum();
-        if total > Length::ZERO && total != table {
-            let weights: Vec<i64> = base.iter().map(|w| round_twip(*w).max(0)).collect();
-            twips_to_lengths(scale_fixed_twips(&weights, &floors, table_t.max(0)))
-        } else {
-            base
+        scale_fixed_columns(base, &floors, table, FixedRounding::Spread)
+    }
+
+    /// The columns of a fixed table of width `table` from its saved grid: the grid when it is as
+    /// wide as the table, else the percent cells resolved against it, else the widths that the
+    /// first cells of one column ask for, when every column has one, or the grid, scaled to the
+    /// table's width. While they narrow, the columns keep their cells' margins
+    /// (`fixed_column_pads`), and the twips that the rounding leaves go to the first column
+    /// (`FixedRounding::FirstColumn`). A spanning cell changes nothing.
+    fn fixed_columns_of_grid(&self, table: Length) -> Vec<Length> {
+        if self.grid_fits(table) {
+            return self.table.grid.clone();
         }
+        if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
+            return scaled;
+        }
+        let grid_sum: Length = self.table.grid.iter().copied().sum();
+        let asked: Vec<Length> = (0..self.columns)
+            .map(|col| self.asked_width(col, table))
+            .collect();
+        let every_column_asks = asked.iter().all(|w| *w > Length::ZERO);
+        let mut base: Vec<Length> = (0..self.columns)
+            .map(|col| {
+                let grid_w = self.table.grid.get(col).copied().unwrap_or(Length::ZERO);
+                let own = asked.get(col).copied().filter(|w| *w > Length::ZERO);
+                if grid_sum > Length::ZERO && !every_column_asks {
+                    grid_w
+                } else {
+                    own.unwrap_or(grid_w)
+                }
+            })
+            .collect();
+        fill_missing_columns(&mut base, table);
+        scale_fixed_columns(
+            base,
+            &self.fixed_column_pads(),
+            table,
+            FixedRounding::FirstColumn,
+        )
     }
 
     /// The parts of `row` of a fixed table of width `table`, in order: the skipped columns
@@ -2223,24 +2273,36 @@ impl TableGrid<'_> {
     /// `FIXED_COLUMN_FLOOR_EXTRA`, from the first cell that spans only the column; a column
     /// without one takes the table's margins.
     fn fixed_column_floors(&self) -> Vec<i64> {
+        self.floors_of_columns(FIXED_COLUMN_FLOOR_EXTRA, |margins, lines| {
+            let half_lines =
+                width(lines.left).div_toward_zero(2) + width(lines.right).div_toward_zero(2);
+            (margins.left + margins.right).max(half_lines) + FIXED_COLUMN_FLOOR_EXTRA
+        })
+    }
+
+    /// The left and right margins together, in whole twips, of each column of a fixed table:
+    /// the width that it keeps while the columns narrow to `w:tblW` in `fixed_columns_of_grid`,
+    /// from the first cell that spans only the column; a column without one takes the table's
+    /// margins.
+    fn fixed_column_pads(&self) -> Vec<i64> {
+        self.floors_of_columns(Length::ZERO, |margins, _| margins.left + margins.right)
+    }
+
+    /// For each column of a fixed table, in whole twips and at least 0: `of_cell` of the own
+    /// margins and lines of the first cell that spans only the column, or the table's left and
+    /// right margins and `extra` for a column without one.
+    fn floors_of_columns(
+        &self,
+        extra: Length,
+        of_cell: impl Fn(Sides<Length>, Sides<Option<Border>>) -> Length,
+    ) -> Vec<i64> {
         let unset_side = (!self.style.resolved)
             .then(|| self.table_rules.unset_side_margin())
             .flatten();
-        let default_floor = round_twip(
-            self.props
-                .margins
-                .left
-                .or(unset_side)
-                .unwrap_or(Length::ZERO)
-                + self
-                    .props
-                    .margins
-                    .right
-                    .or(unset_side)
-                    .unwrap_or(Length::ZERO)
-                + FIXED_COLUMN_FLOOR_EXTRA,
-        )
-        .max(0);
+        let side = |margin: Option<Length>| margin.or(unset_side).unwrap_or(Length::ZERO);
+        let default_floor =
+            round_twip(side(self.props.margins.left) + side(self.props.margins.right) + extra)
+                .max(0);
         let mut floors = vec![None; self.columns];
         for (row_idx, row) in self.spans.iter().enumerate() {
             for &span in row {
@@ -2250,11 +2312,7 @@ impl TableGrid<'_> {
                 {
                     let margins = self.own_margins(row_idx, span);
                     let lines = self.own_borders(row_idx, span, PageEdges::default());
-                    let half_lines = width(lines.left).div_toward_zero(2)
-                        + width(lines.right).div_toward_zero(2);
-                    let floor =
-                        (margins.left + margins.right).max(half_lines) + FIXED_COLUMN_FLOOR_EXTRA;
-                    *slot = Some(round_twip(floor).max(0));
+                    *slot = Some(round_twip(of_cell(margins, lines)).max(0));
                 }
             }
         }
@@ -2471,13 +2529,74 @@ fn fill_missing_columns(widths: &mut [Length], table: Length) {
     }
 }
 
+/// How the widths of a fixed table's columns round while they scale to the table's width, and
+/// where the twips go that the rounding leaves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FixedRounding {
+    /// Each width or share rounded to the nearest twip, a half up, and the twips left to the
+    /// first column (`fixed_columns_of_grid`).
+    FirstColumn,
+    /// Each width or share rounded to the nearest twip, a half away from zero, and the twips
+    /// left one to each column from the first on (`fixed_columns_of_rows`, `spread_residual`).
+    Spread,
+}
+
+impl FixedRounding {
+    /// `numerator / denominator` (`denominator` above 0) rounded to a whole twip.
+    fn divide(self, numerator: i128, denominator: i128) -> i64 {
+        f_office_units::saturated(match self {
+            Self::FirstColumn => div_round_i128(numerator, denominator),
+            Self::Spread => div_round_half_away(numerator, denominator),
+        })
+    }
+
+    /// Brings the sum of `widths` to `target`.
+    fn give_back(self, widths: &mut [i64], target: i64) {
+        match self {
+            Self::FirstColumn => {
+                let assigned: i64 = widths.iter().sum();
+                if let Some(first) = widths.first_mut() {
+                    *first = (*first + target - assigned).max(0);
+                }
+            }
+            Self::Spread => spread_residual(widths, target),
+        }
+    }
+}
+
+/// The columns `columns` of a fixed table scaled to the table's width `table` when they are not
+/// as wide as it (`scale_fixed_twips` with `floors` and `rounding`), else as they are.
+fn scale_fixed_columns(
+    columns: Vec<Length>,
+    floors: &[i64],
+    table: Length,
+    rounding: FixedRounding,
+) -> Vec<Length> {
+    let total: Length = columns.iter().copied().sum();
+    if total > Length::ZERO && total != table {
+        let weights: Vec<i64> = columns.iter().map(|w| round_twip(*w).max(0)).collect();
+        twips_to_lengths(scale_fixed_twips(
+            &weights,
+            floors,
+            round_twip(table).max(0),
+            rounding,
+        ))
+    } else {
+        columns
+    }
+}
+
 /// Scales fixed-table column widths `weights` (in whole twips) to `target`. Widening, each
 /// width in proportion to its width; narrowing (`target < sum`), each width less its share of
 /// the reduction in proportion to its width above its floor (`weight - floor`), so that each
-/// column keeps its floor. Each width or share is rounded to the nearest twip, a half away from
-/// zero, and the twips that the rounding leaves go one to each column from the first on
-/// (`spread_residual`).
-fn scale_fixed_twips(weights: &[i64], floors: &[i64], target: i64) -> Vec<i64> {
+/// column keeps its floor. Each width or share is rounded, and the twips that the rounding
+/// leaves are given back, as `rounding` says.
+fn scale_fixed_twips(
+    weights: &[i64],
+    floors: &[i64],
+    target: i64,
+    rounding: FixedRounding,
+) -> Vec<i64> {
     let sum: i64 = weights.iter().sum();
     if weights.is_empty() || sum <= 0 || sum == target {
         return weights.to_vec();
@@ -2498,24 +2617,16 @@ fn scale_fixed_twips(weights: &[i64], floors: &[i64], target: i64) -> Vec<i64> {
             .iter()
             .zip(&content)
             .map(|(&w, &c)| {
-                w + f_office_units::saturated(div_round_half_away(
-                    i128::from(c) * i128::from(delta),
-                    i128::from(content_sum),
-                ))
+                w + rounding.divide(i128::from(c) * i128::from(delta), i128::from(content_sum))
             })
             .collect()
     } else {
         weights
             .iter()
-            .map(|&w| {
-                f_office_units::saturated(div_round_half_away(
-                    i128::from(w) * i128::from(target),
-                    i128::from(sum),
-                ))
-            })
+            .map(|&w| rounding.divide(i128::from(w) * i128::from(target), i128::from(sum)))
             .collect()
     };
-    spread_residual(&mut out, target);
+    rounding.give_back(&mut out, target);
     out
 }
 
@@ -2571,27 +2682,52 @@ mod tests {
         let pads = [216; 4];
         // +1 twip when no column reaches 0.5 goes to column 0 even when column 0 is narrowest.
         assert_eq!(
-            scale_fixed_twips(&[601, 3000, 2004, 1404], &pads, 7010),
+            scale_fixed_twips(
+                &[601, 3000, 2004, 1404],
+                &pads,
+                7010,
+                FixedRounding::FirstColumn
+            ),
             vec![602, 3000, 2004, 1404]
         );
         // +2 twips rounds columns 1 and 2 up, leaving 0 residual for column 0.
         assert_eq!(
-            scale_fixed_twips(&[601, 3000, 2004, 1404], &pads, 7011),
+            scale_fixed_twips(
+                &[601, 3000, 2004, 1404],
+                &pads,
+                7011,
+                FixedRounding::FirstColumn
+            ),
             vec![601, 3001, 2005, 1404]
         );
         // +3 twips across four near-equal columns rounds all 4 up, so -1 residual hits column 0.
         assert_eq!(
-            scale_fixed_twips(&[1501, 1500, 1500, 1500], &pads, 6004),
+            scale_fixed_twips(
+                &[1501, 1500, 1500, 1500],
+                &pads,
+                6004,
+                FixedRounding::FirstColumn
+            ),
             vec![1501, 1501, 1501, 1501]
         );
         // Shrinking distributes proportionally to content width (weight - pad) with residual on col 0.
         assert_eq!(
-            scale_fixed_twips(&[602, 3000, 2004, 1404], &pads, 7000),
+            scale_fixed_twips(
+                &[602, 3000, 2004, 1404],
+                &pads,
+                7000,
+                FixedRounding::FirstColumn
+            ),
             vec![602, 2995, 2001, 1402]
         );
         // Large widening (+100 twips) scales total widths without subtracting padding.
         assert_eq!(
-            scale_fixed_twips(&[601, 3000, 2004, 1404], &pads, 7109),
+            scale_fixed_twips(
+                &[601, 3000, 2004, 1404],
+                &pads,
+                7109,
+                FixedRounding::FirstColumn
+            ),
             vec![609, 3043, 2033, 1424]
         );
     }
@@ -2604,7 +2740,10 @@ mod tests {
         let mut expected: Vec<i64> = [149, 152].repeat(4);
         expected.extend([150, 153].repeat(6));
         expected.push(5978);
-        assert_eq!(scale_fixed_twips(&weights, &[40; 21], 9000), expected);
+        assert_eq!(
+            scale_fixed_twips(&weights, &[40; 21], 9000, FixedRounding::Spread),
+            expected
+        );
     }
 
     #[test]
@@ -2613,7 +2752,7 @@ mod tests {
         // 7.5 twips, which rounds to 8; the shares then leave 2 twips for the first two columns.
         let weights: Vec<i64> = [850, 166].repeat(5).into_iter().chain([4000]).collect();
         assert_eq!(
-            scale_fixed_twips(&weights, &[40; 11], 9000),
+            scale_fixed_twips(&weights, &[40; 11], 9000, FixedRounding::Spread),
             vec![843, 166, 842, 165, 842, 165, 842, 165, 842, 165, 3963]
         );
     }
