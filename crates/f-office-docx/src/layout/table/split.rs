@@ -62,11 +62,24 @@ pub(super) struct PartLimits {
     pub(super) keep_first_line: bool,
     /// Per-step line-bottom caps imposed by legacy (`mode < 15`) footnote-overflow retries.
     pub(super) fn_caps: Vec<(usize, Length)>,
+    /// The parts for steps 1 and on that are fixed already, each with its top and its lowest
+    /// bottom of a line, as for a merged region laid out again whose parts on the pages
+    /// before are placed; the parts after them follow `next_top` and the areas from the
+    /// next column or page on. Empty for every other cell.
+    pub(super) filled: Vec<FilledPart>,
+}
+
+/// A part of a cell of a row that splits that is fixed already: the top of its content and
+/// the lowest bottom of a line in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FilledPart {
+    pub(super) top: Length,
+    pub(super) limit: Length,
 }
 
 impl PartLimits {
     /// Creates fixed-bound limits (e.g. for a merged region or single-break probe).
-    fn fixed(limit: Length, next_top: Length, later_limit: Length, base_notes: Length) -> Self {
+    pub(super) fn fixed(limit: Length, next_top: Length, later_limit: Length, base_notes: Length) -> Self {
         Self {
             limit,
             next_top,
@@ -80,6 +93,7 @@ impl PartLimits {
             band_span: None,
             keep_first_line: false,
             fn_caps: Vec::new(),
+            filled: Vec::new(),
         }
     }
 
@@ -208,6 +222,16 @@ impl Fragment {
         }
     }
 
+    /// The cell's parts for the pages after the one where it starts, the next page's first,
+    /// once it stopped there; none where all of it stays there.
+    pub(super) fn into_parts(self) -> Vec<Part> {
+        if self.stop.is_some() {
+            self.parts
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Whether the cell has stopped on this page and moved on to a later part.
     pub(super) const fn moved_on(&self) -> bool {
         self.stop.is_some()
@@ -267,7 +291,7 @@ enum PartEnd {
 
 /// A part of a cell on a later page: its items, the records of its lines, its bottom, and
 /// the footnotes referenced in it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct Part {
     pub(super) items: Vec<Item>,
     pub(super) records: Range<usize>,
@@ -360,6 +384,7 @@ impl Layout<'_> {
         let above = self.page_edges(index, merges).above;
         let (mut row_limits, later_above) =
             self.split_row_limits(shape, index, merges, next_start, headers, defer_first_notes);
+        self.cut_for_split(shape, index, merges, &row_limits);
         let next_above = later_above.unwrap_or(Above::Row);
         let Some(SplitTrial {
             mut cells,
@@ -675,6 +700,7 @@ impl Layout<'_> {
             band_span: None,
             keep_first_line: false,
             fn_caps: Vec::new(),
+            filled: Vec::new(),
         };
         (limits, later_above)
     }
@@ -887,8 +913,13 @@ impl Layout<'_> {
         }
     }
 
-    /// Content top for part `step` (`step >= 1`) of a fragment with `limits`.
+    /// Content top for part `step` (`step >= 1`) of a fragment with `limits`: the top of a
+    /// filled part, and after the filled parts the top of the area that the part reaches.
     fn fragment_top_at(&self, limits: &PartLimits, step: usize) -> Length {
+        if let Some(part) = filled_part(limits, step) {
+            return part.top;
+        }
+        let step = step.saturating_sub(limits.filled.len());
         if step == 1 {
             return limits.next_top;
         }
@@ -911,10 +942,13 @@ impl Layout<'_> {
                 .limit
                 .saturating_sub(self.notes_height() - limits.base_notes);
         }
+        if let Some(part) = filled_part(limits, step) {
+            return part.limit;
+        }
         if limits.later_limit == NO_LIMIT {
             return NO_LIMIT;
         }
-        self.area_bottom_at(limits.base_step + step)
+        self.area_bottom_at(limits.base_step + step - limits.filled.len())
             .saturating_sub(limits.bottom_inset)
             .saturating_sub(self.notes_height())
     }
@@ -924,10 +958,13 @@ impl Layout<'_> {
         if step == 0 {
             return limits.limit + limits.base_notes;
         }
+        if let Some(part) = filled_part(limits, step) {
+            return part.limit;
+        }
         if limits.later_limit == NO_LIMIT {
             return NO_LIMIT;
         }
-        self.area_bottom_at(limits.base_step + step)
+        self.area_bottom_at(limits.base_step + step - limits.filled.len())
             .saturating_sub(limits.bottom_inset)
     }
 
@@ -940,23 +977,32 @@ impl Layout<'_> {
             later_limit: self.fragment_limit_at(&holder.limits, step + 1),
             top_inset: holder.limits.top_inset,
             bottom_inset: holder.limits.bottom_inset,
-            base_step: holder.limits.base_step + step,
+            base_step: holder.limits.base_step + step.saturating_sub(holder.limits.filled.len()),
             wrap_tops: holder.limits.wrap_tops,
             base_notes: self.notes_height(),
             defer_first_notes: holder.limits.defer_first_notes && step == 0,
             band_span: holder.limits.band_span,
             keep_first_line: holder.limits.keep_first_line && step == 0,
             fn_caps: Vec::new(),
+            // The holder's filled parts after the one being filled are the table's.
+            filled: holder.limits.filled.get(step..).unwrap_or_default().to_vec(),
         }
     }
 
     /// The lowest bottom of a line of a row's part on the column/page after the one where the row
     /// splits. A row without merged cells goes on over as many pages as its content needs; a
-    /// row with merged cells has no such limit, and its rest stays on the next page.
+    /// row with merged cells has no such limit, and its rest stays on the next page, but on a
+    /// target whose content of a merged cell goes on page by page only a row that a merged
+    /// cell goes on below.
     fn later_limit(&self, shape: &Shape, index: usize, merges: &Merges) -> Length {
         let slots = shape.slots(index);
-        let joined =
-            !merges.open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below);
+        // On a target whose content of a merged cell goes on page by page, a row that ends
+        // the merged cells that it goes on with splits over the pages that it needs too.
+        let joined = if decisions::merged_content_pages(&self.context.quirks) {
+            slots.iter().any(|s| s.merged_below)
+        } else {
+            !merges.open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below)
+        };
         if joined {
             NO_LIMIT
         } else {
@@ -1141,6 +1187,7 @@ impl Layout<'_> {
             band_span: (!slot.floating).then_some((slot.left, slot.right)),
             keep_first_line: row_limits.keep_first_line,
             fn_caps: row_limits.cell_fn_caps(slot.margins.bottom),
+            filled: Vec::new(),
         };
         let (first, drawn) = (self.items.len(), self.items.count());
         let (bottom, fragment) = self.fragment_content(slot, top, limits, moved_on);
@@ -1235,19 +1282,20 @@ impl Layout<'_> {
             self.notes_height(),
         );
         limits.keep_first_line = internal_cut;
-        let records = self.output.placed.len();
         let (bottom, mut fragment) = self.fragment_content_bottom(slot, top, limits, moved_on);
         let Some(stop) = fragment.stop else {
             return (bottom, None);
         };
-        // The region's content has no later limit, so the part that goes on is its last.
+        // The region's content has no later limit, so the part that goes on is its last, and
+        // the records of its lines are the last of the cell's.
         let last_part = fragment.parts.pop().unwrap_or_default();
         let part = Carried {
             items: last_part.items,
             base,
             bottom: bottom.row,
-            records: records..self.output.placed.len(),
+            records: last_part.records,
             notes: last_part.notes,
+            later: Vec::new(),
         };
         let stop_bottom = if internal_cut {
             stop.y
@@ -1265,7 +1313,7 @@ impl Layout<'_> {
 
     /// Lays out the content of a cell below `top`, as [`Self::content`] does, as a cell of a
     /// row that splits, returning its [`super::rows::CellBottom`] and [`Fragment`].
-    fn fragment_content_bottom(
+    pub(super) fn fragment_content_bottom(
         &mut self,
         slot: &Slot,
         top: Length,
@@ -1676,6 +1724,11 @@ impl Layout<'_> {
     }
 }
 
+/// The filled part of `limits` for part `step`, the first filled part being that of step 1.
+fn filled_part(limits: &PartLimits, step: usize) -> Option<&FilledPart> {
+    step.checked_sub(1).and_then(|index| limits.filled.get(index))
+}
+
 /// Whether a row splits with its cells as `cells` lay them out: some line goes on on the next
 /// page, and each cell that goes on there keeps a line on this page. A row moves whole when
 /// one of its cells that goes on on the next page keeps nothing on this page. A row splits
@@ -1735,6 +1788,14 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
     let mut items = part.items.clone();
     move_items(&mut items, dy);
     carried.extend(items);
+    // The parts for the pages after the next stand at their places there, and end with the
+    // bottom margin of the region's last cell.
+    let later = (part.later.iter())
+        .map(|later| Part {
+            bottom: later.bottom + close_margin,
+            ..later.clone()
+        })
+        .collect();
     SplitCell {
         end: open.bottom,
         next_end: part.bottom + dy + close_margin,
@@ -1742,7 +1803,7 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
         continues: true,
         page_part: None,
         next_notes: part.notes.clone(),
-        later: Vec::new(),
+        later,
         carried_from: 0,
         fn_overflow: None,
         fn_note_floors: Vec::new(),

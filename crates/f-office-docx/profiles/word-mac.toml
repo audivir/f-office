@@ -1147,6 +1147,10 @@ value = "AddsTopMargin"
 [quirks.LaterPartWidows]
 value = "Ignored"
 
+# The content of a merged cell that goes on stands whole on the next page.
+[quirks.MergedContentPages]
+value = "NextPage"
+
 # The parts of a row that splits fill none of its cells.
 [quirks.SplitRowFills]
 value = "Unfilled"

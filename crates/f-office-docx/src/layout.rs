@@ -1406,7 +1406,7 @@ struct MovedTop {
 /// that its vertical alignment moved (`moved`); and whether the cell being laid out carries
 /// its text top's rest from its row (`carried`), where a cell that starts its rest anew leaves
 /// it `false`.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TableTwips {
     row: Option<RowRests>,
     cell: CellRests,

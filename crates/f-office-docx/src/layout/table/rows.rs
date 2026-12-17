@@ -7,7 +7,8 @@ use f_office_units::{Edges, Length};
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
-use super::merges::{Carried, Merges, Open, RegionStart, Regions};
+use super::merges::{Carried, ContentStart, FirstCut, Merges, Open, RegionStart, Regions};
+use super::split::NO_LIMIT;
 use super::shape::{Above, HeaderRoom, PageEdges};
 use super::{
     RowVia, Shape, Sides, Slot, align, exact_row_margin, least_row_height, outside_rule,
@@ -18,7 +19,9 @@ use crate::layout::decisions;
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
-use crate::layout::{CellRests, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TwipsRest};
+use crate::layout::{
+    CellRests, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TableTwips, TwipsRest,
+};
 use crate::numbering::ListCounters;
 use crate::quirks::Quirks;
 use crate::styles::Styles;
@@ -52,6 +55,9 @@ struct RowContents {
     /// The list counters before and after each cell whose content changed them, where the
     /// layout notes cell slots ([`Layout::cell_slots_on`]).
     counters: Vec<Option<Box<(ListCounters, ListCounters)>>>,
+    /// For each cell that starts a merged region whose content breaks at the page's foot, the
+    /// state that the layout of its content started from.
+    laid_from: Vec<Option<ContentStart>>,
 }
 
 /// What the layout of the content of one table cell gives: its entries, its two bottoms, its
@@ -65,6 +71,7 @@ pub(super) struct LaidCell {
     pub(super) notes: bool,
     pub(super) line_fills: Vec<Item>,
     carried: Option<Carried>,
+    laid_from: Option<ContentStart>,
 }
 
 /// The lowest bottoms of the drawings anchored in a table cell that are placed from their
@@ -330,8 +337,9 @@ impl Layout<'_> {
             merges.moved_whole = Some(((self.output.pages.len(), self.column_index), shifted));
         }
         // A row that is taller than the page splits at the top of the new page, also
-        // with `w:cantSplit`.
-        if self.page_has_no_line() {
+        // with `w:cantSplit`, and so does a row that ends a merged region whose content goes
+        // on from this page to the next.
+        if self.page_has_no_line() || merges.ends_carried(shape.slots(index)) {
             return self.row(shape, index, paginate, merges);
         }
         self.row_here(shape, index, merges);
@@ -617,7 +625,7 @@ impl Layout<'_> {
                 .then_some((index, Above::Nothing)),
         };
         let base = self.y + Shape::top_part(&shape.slots_at(index, self.page_edges(index, merges)));
-        self.place_carried(merges, base, dx);
+        self.place_carried((&*shape, index), merges, base, dx);
     }
 
     /// Draws the line below row `above` at `top`, where the row ends its table's part on a page
@@ -839,7 +847,7 @@ impl Layout<'_> {
             (&slots, index, row_top, inner),
             &mut row_contents,
             regions.started,
-            carry.map(|(_, base)| base),
+            carry,
             merges,
         );
         let laid = std::mem::take(&mut row_contents.laid);
@@ -976,13 +984,14 @@ impl Layout<'_> {
         let Some(open) = merges.open.get(idx) else {
             return false;
         };
-        let Some(start) = open
-            .start
-            .clone()
-            .filter(|s| s.pages == page && !s.has_notes)
-        else {
+        let Some(start) = open.start.clone().filter(|s| !s.has_notes) else {
             return false;
         };
+        // A region whose content goes on from an earlier page is cut on this page where the
+        // target's content of a merged cell goes on page by page.
+        if start.pages != page {
+            return self.recut_page_part(shape, merges, idx, top);
+        }
         let Some(base) = start.base else {
             return false;
         };
@@ -1012,9 +1021,15 @@ impl Layout<'_> {
         );
         let new_items_start = self.items.len();
         let new_records_start = self.output.placed.len();
+        // The content numbers its lists again from the counters before it.
+        let counters = self.numbering.counters().clone();
+        if let Some(from) = &start.laid_from {
+            self.numbering.restore_counters(&from.counters);
+        }
         let (new_bottom, new_carried) = self.layout_without_warnings(|layout| {
             layout.recut_region_content(slot, start.top, (top, base))
         });
+        self.numbering.restore_counters(&counters);
         let new_items = new_items_start..self.items.len();
         let new_records = new_records_start..self.output.placed.len();
         (self.y, self.column, self.previous, self.table_twips) = (y, column, previous, table_twips);
@@ -1023,10 +1038,19 @@ impl Layout<'_> {
             open.bottom = new_bottom.row;
             open.align_bottom = new_bottom.align;
             open.carried = new_carried;
-            // The content laid out again starts its rests anew, so its move takes none.
+            // The content laid out again starts its rests anew, so its move takes none, and it
+            // breaks at the row's bottom, keeping its first line.
             open.start = Some(RegionStart {
                 records: new_records,
                 rests: CellRests::default(),
+                laid_from: (start.laid_from).map(|from| ContentStart {
+                    twips: TableTwips::default(),
+                    ..from
+                }),
+                first_cut: FirstCut {
+                    limit: top,
+                    keeps_first: true,
+                },
                 ..start
             });
         }
@@ -1039,37 +1063,26 @@ impl Layout<'_> {
         if records.is_empty() || records.end > self.output.placed.len() {
             return;
         }
-        let removed = records.len();
         self.output.placed.drain(records.clone());
-        let shift = |r: &mut Range<usize>| {
-            if r.start >= records.end {
-                r.start -= removed;
-                r.end -= removed;
-            }
-        };
-        for open in &mut merges.open {
-            if let Some(start) = open.start.as_mut() {
-                shift(&mut start.records);
-            }
-            if let Some(carried) = open.carried.as_mut() {
-                shift(&mut carried.records);
-            }
-        }
+        super::flow::shift_records(merges, records.end, records.start);
     }
 
-    /// Opens each merged region that row `index` started in `merges.open`.
+    /// Opens each merged region that row `index` started in `merges.open`, whose content broke
+    /// at the lowest bottom of a line on the page and the top of the next page `carry`, where
+    /// the table breaks across pages.
     fn open_started_regions(
         &self,
         (slots, index, row_top, inner): (&[Slot], usize, RowTop, Length),
         contents: &mut RowContents,
         started: Vec<(usize, Length)>,
-        base: Option<Length>,
+        carry: Option<(Length, Length)>,
         merges: &mut Merges,
     ) {
         for (i, bottom) in started {
             if let (Some(slot), Some((items, _))) = (slots.get(i), contents.laid.get(i)) {
                 let (records, has_notes) =
                     contents.records.get(i).cloned().unwrap_or((0..0, false));
+                let laid_from = contents.laid_from.get_mut(i).and_then(Option::take);
                 merges.open.push(Open {
                     first: slot.first,
                     bottom,
@@ -1087,9 +1100,16 @@ impl Layout<'_> {
                         top: inner,
                         pages: self.output.pages.len(),
                         records,
-                        base,
+                        base: carry.map(|(_, base)| base),
                         has_notes,
                         rests: contents.rests.get(i).copied().unwrap_or_default(),
+                        laid_from,
+                        // The content breaks above the cell's bottom margin there.
+                        first_cut: FirstCut {
+                            limit: carry.map_or(NO_LIMIT, |(limit, _)| limit - slot.margins.bottom),
+                            keeps_first: false,
+                        },
+                        later: Vec::new(),
                     }),
                 });
             }
@@ -1272,6 +1292,7 @@ impl Layout<'_> {
             rests: Vec::new(),
             records: Vec::new(),
             counters: Vec::new(),
+            laid_from: Vec::new(),
         };
         let noted = self.cell_slots_on();
         for (i, slot) in slots.iter().enumerate() {
@@ -1296,6 +1317,7 @@ impl Layout<'_> {
             contents.line_fills.push(laid.line_fills);
             contents.align.push(laid.bottom.align);
             contents.carried.push(laid.carried);
+            contents.laid_from.push(laid.laid_from);
         }
         contents
     }
@@ -1316,6 +1338,12 @@ impl Layout<'_> {
         let starts_region = slot.merged_below && !slot.merged_above() && slot.upright();
         self.table_twips.cell = CellRests::default();
         self.table_twips.moved = moved;
+        // The content of a merged region that breaks at the page's foot may be laid out again
+        // from the state that its layout starts from.
+        let laid_from = (carry.is_some() && starts_region).then(|| ContentStart {
+            twips: self.table_twips,
+            counters: self.numbering.counters().clone(),
+        });
         let (bottom, carried) = match carry.filter(|_| starts_region) {
             Some(limits) => self.region_content(slot, top, limits, moved_on),
             None => (self.content(slot, top, moved_on), None),
@@ -1334,6 +1362,7 @@ impl Layout<'_> {
             // The lines of a merged region that go on to a later page wait for it.
             line_fills: self.line_fills(slot, lines, stays_here),
             carried,
+            laid_from,
         }
     }
 

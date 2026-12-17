@@ -2847,6 +2847,27 @@ pub enum LaterPartWidows {
 }
 quirk!(LaterPartWidows: Ignored, Applied);
 
+/// Where the content of a merged cell (`w:vMerge`) goes when it does not fit on the page after
+/// the one where it starts either (`layout/table/split.rs`, `layout/table/rows.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergedContentPages {
+    /// All of the content that goes on stands on the next page, also below its foot.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NextPage,
+    /// The content goes on page by page: on each page it is cut at the bottom of the merged
+    /// cell's rows there, at the limit of a row that splits where one of them splits and at
+    /// the bottom of the page's last row of the cell where the next row moves whole, and the
+    /// rest starts the merged cell's part on the next page. The merged cell's last row grows
+    /// and splits on each page that the content reaches.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    EachPage,
+}
+quirk!(MergedContentPages: NextPage, EachPage);
+
 /// Whether the filled cells (`w:shd`) of a row that splits between pages are filled in the
 /// parts of the row (`layout/table/split.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9758,6 +9779,8 @@ pub struct Quirks {
     pub(crate) floating_table_breaks: FloatingTableBreaks,
     /// See [`LaterPartWidows`].
     pub(crate) later_part_widows: LaterPartWidows,
+    /// See [`MergedContentPages`].
+    pub(crate) merged_content_pages: MergedContentPages,
     /// See [`SplitRowFills`].
     pub(crate) split_row_fills: SplitRowFills,
     /// See [`CellPaintOrder`].
@@ -10517,6 +10540,7 @@ pub const NAMES: &[&str] = &[
     NestedPartTop::NAME,
     FloatingTableBreaks::NAME,
     LaterPartWidows::NAME,
+    MergedContentPages::NAME,
     SplitRowFills::NAME,
     CellPaintOrder::NAME,
     PagePartJunctions::NAME,
@@ -10968,6 +10992,7 @@ impl Quirks {
             nested_part_top: one(variant)?,
             floating_table_breaks: one(variant)?,
             later_part_widows: one(variant)?,
+            merged_content_pages: one(variant)?,
             split_row_fills: one(variant)?,
             cell_paint_order: one(variant)?,
             page_part_junctions: one(variant)?,
@@ -11387,6 +11412,7 @@ impl Quirks {
             chosen(self.nested_part_top),
             chosen(self.floating_table_breaks),
             chosen(self.later_part_widows),
+            chosen(self.merged_content_pages),
             chosen(self.split_row_fills),
             chosen(self.cell_paint_order),
             chosen(self.page_part_junctions),

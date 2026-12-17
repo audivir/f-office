@@ -86,7 +86,7 @@ use crate::quirks::{
     HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
     LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
     LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
-    MergedCellLines, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
+    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
     NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround,
     PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PatternFills, PictureLinePlace,
@@ -2160,6 +2160,17 @@ pub(in crate::layout) fn later_part_limit<T>(quirks: &Quirks, later: T) -> Optio
         LaterPartWidows::Ignored => None,
         // quirk: LaterPartWidows::Applied (src/quirks.rs)
         LaterPartWidows::Applied => Some(later),
+    }
+}
+
+/// Whether the content of a merged cell goes on page by page, cut on each page at the bottom of
+/// the merged cell's rows there (`MergedContentPages::EachPage`), rather than whole on the next
+/// page.
+pub(in crate::layout) fn merged_content_pages(quirks: &Quirks) -> bool {
+    match quirks.merged_content_pages {
+        MergedContentPages::NextPage => false,
+        // quirk: MergedContentPages::EachPage (src/quirks.rs)
+        MergedContentPages::EachPage => true,
     }
 }
 

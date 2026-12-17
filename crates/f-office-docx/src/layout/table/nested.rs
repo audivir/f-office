@@ -173,6 +173,7 @@ impl Layout<'_> {
             band_span: holder_limits.band_span,
             keep_first_line: holder_limits.keep_first_line,
             fn_caps: Vec::new(),
+            filled: Vec::new(),
         };
         let had_note_split = self.page_notes.part.is_some();
         let mut carried = Vec::new();

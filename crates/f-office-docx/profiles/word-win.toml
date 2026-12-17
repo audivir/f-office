@@ -1164,6 +1164,11 @@ value = "AddsBottomMargin"
 [quirks.LaterPartWidows]
 value = "Applied"
 
+# The content of a merged cell that does not fit on the next page either goes on page by page,
+# cut at the bottom of the merged cell's rows on each page.
+[quirks.MergedContentPages]
+value = "EachPage"
+
 # Each part of a row that splits fills its filled cells, as a whole row does.
 [quirks.SplitRowFills]
 value = "EachPart"

@@ -7,9 +7,11 @@ use f_office_units::Length;
 
 use super::clips::RegionClip;
 use super::shape::Above;
-use super::{Slot, move_items_by};
+use super::split::Part;
+use super::{Shape, Slot, move_items_by};
 use crate::layout::page_items::FillsEntry;
-use crate::layout::{CellRests, FirstItem, Layout, decisions};
+use crate::layout::{CellRests, FirstItem, Layout, TableTwips, decisions};
+use crate::numbering::ListCounters;
 use crate::table::VerticalAlign;
 
 /// A merged region that is still open below the current row.
@@ -48,10 +50,14 @@ pub(super) struct Open {
 }
 
 /// Where the content of a merged region was laid out: the region's first row, that row's top
-/// with its border and below it, the grid lines on the sides of its first cell, the count of the pages then, the line records pushed for it, the next-page
-/// top used when paginating, whether its layout added footnotes on that page, and the rests
-/// that the region's first cell had there, from which its text top takes the rests of its move
-/// for its alignment.
+/// with its border and below it, the grid lines on the sides of its first cell, the count of
+/// the pages then, the line records of its lines from its part on the current page on, the
+/// next-page top used when paginating, whether its layout added footnotes on that page, and
+/// the rests that the region's first cell had there, from which its text top takes the rests
+/// of its move for its alignment. With them, what a target whose content of a merged cell goes
+/// on page by page (`decisions::merged_content_pages`) lays the content out again from: the
+/// state that its layout started from, its cut on the region's first page, and its parts on
+/// the pages after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RegionStart {
     pub(super) row: usize,
@@ -63,6 +69,38 @@ pub(super) struct RegionStart {
     pub(super) base: Option<Length>,
     pub(super) has_notes: bool,
     pub(super) rests: CellRests,
+    pub(super) laid_from: Option<ContentStart>,
+    pub(super) first_cut: FirstCut,
+    pub(super) later: Vec<LaterPart>,
+}
+
+/// The state that the layout of the content of a merged region's first cell started from: the
+/// rests of the table row ([`TableTwips`]) and the list counters.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct ContentStart {
+    pub(super) twips: TableTwips,
+    pub(super) counters: ListCounters,
+}
+
+/// Where the content of a merged region is cut on the region's first page: the lowest bottom of
+/// a line there, and whether the first line stays there whatever its height, as where the cut
+/// is the bottom of the page's last row of the region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FirstCut {
+    pub(super) limit: Length,
+    pub(super) keeps_first: bool,
+}
+
+/// The part of a merged region's content on a page after the region's first page: the index of
+/// that page, the top of the part's content and the lowest bottom of a line in it where the
+/// layout lays the part out, and the move of its items from there to the page, across and
+/// down.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LaterPart {
+    pub(super) page: usize,
+    pub(super) top: Length,
+    pub(super) limit: Length,
+    pub(super) moved: (Length, Length),
 }
 
 /// The part of a merged region's content that goes on on the next page.
@@ -80,6 +118,10 @@ pub(super) struct Carried {
     pub(super) records: Range<usize>,
     /// Footnotes referenced by the carried part of the region.
     pub(super) notes: crate::layout::notes::PageNotes,
+    /// The parts of the content for the pages after the next one, each at its place there with
+    /// the bottom of its content, where the row that splits and ends the region gave them on a
+    /// target whose content of a merged cell goes on page by page.
+    pub(super) later: Vec<Part>,
 }
 
 /// The merged regions that are open, the left edge and bottom of each vertical line of the
@@ -240,27 +282,46 @@ impl Merges {
 
 impl Layout<'_> {
     /// Places on this page the lines that the open regions carry on, below `base`, the top of
-    /// the regions' part on this page, shifted right by `dx` when the table moved to a new column
-    /// or mirrored page, and gives each region its bottom there.
-    pub(super) fn place_carried(&mut self, merges: &mut Merges, base: Length, dx: Length) {
-        for open in &mut merges.open {
-            open.fills = Some(self.items.open_fills());
+    /// the regions' part on this page, which row `index` of `shape` starts, shifted right by
+    /// `dx` when the table moved to a new column or mirrored page, and gives each region its
+    /// bottom there. On a target whose content of a merged cell goes on page by page, the lines
+    /// that do not fit on this page either go on to the next ([`Self::carried_page_part`]).
+    pub(super) fn place_carried(
+        &mut self,
+        (shape, index): (&Shape, usize),
+        merges: &mut Merges,
+        base: Length,
+        dx: Length,
+    ) {
+        for at in 0..merges.open.len() {
+            let fills = Some(self.items.open_fills());
             let start = self.items.len();
-            let Some(carried) = open.carried.take() else {
-                open.bottom = base;
-                open.items = start..start;
+            let carried = merges.open.get_mut(at).and_then(|open| {
+                open.fills = fills;
+                open.carried.take()
+            });
+            let Some(carried) = carried else {
+                if let Some(open) = merges.open.get_mut(at) {
+                    open.bottom = base;
+                    open.items = start..start;
+                }
                 continue;
             };
             // The region's bottom, which sets the height of its rows, keeps the exact move.
             let exact = base - carried.base;
             let dy = decisions::carried_merge_move(&self.context.quirks, &self.device, exact);
-            let mut items = carried.items;
+            let (here, rest) =
+                self.carried_page_part((shape, index), merges, at, (carried, (dx, dy)));
+            let mut items = here.items;
             move_items_by(&mut items, dx, dy);
             self.items.extend(items);
-            self.carried_records(carried.records, (dx, dy));
-            self.merge_page_notes(carried.notes);
-            open.bottom = carried.bottom + exact;
-            open.items = start..self.items.len();
+            self.carried_records(here.records, (dx, dy));
+            self.merge_page_notes(here.notes);
+            if let Some(open) = merges.open.get_mut(at) {
+                open.bottom = here.bottom + exact;
+                open.items = start..self.items.len();
+                open.carried = rest;
+            }
         }
     }
 
