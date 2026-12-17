@@ -2499,7 +2499,7 @@ impl Layout<'_> {
                 .checked_mul(CHART_VALUE_LABEL_GAP)?
                 .div_toward_zero(THOUSANDTHS);
         let right = frame.right - CHART_PLOT_RIGHT;
-        let title_height = self.title_block_height(title, frame)?;
+        let title_height = self.title_block_height(title, &chart.font, frame)?;
         let below_title = CHART_TITLE_TOP + title_height;
         let below_label = CHART_TITLE_LABEL_TOP
             + self
@@ -2991,7 +2991,7 @@ impl Layout<'_> {
             return Some(sides.untitled_edge());
         };
         let half_line = sides.left_half_line();
-        let title_height = self.title_block_height(title, frame)?;
+        let title_height = self.title_block_height(title, &chart.font, frame)?;
         Some(title_height + CHART_TITLE_TOP.max(CHART_LINES_TITLE_LABEL_TOP + half_line))
     }
 

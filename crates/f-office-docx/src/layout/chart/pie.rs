@@ -1872,7 +1872,7 @@ impl Layout<'_> {
     /// The room of the title `title` above a pie's plot area: its lines in its own face and style
     /// plus [`CHART_TITLE_TOP`].
     fn pie_title_room(&mut self, title: &Title, frame: Edges<Length>) -> Option<Length> {
-        Some(self.title_block_height(title, frame)? + CHART_TITLE_TOP)
+        Some(self.title_block_height(title, &title.font, frame)? + CHART_TITLE_TOP)
     }
 }
 

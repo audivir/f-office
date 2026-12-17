@@ -594,10 +594,12 @@ impl Layout<'_> {
     }
 
     /// Total height of the chart's title `title` in `frame`, measured in each line's own face and
-    /// style (`bold`/`italic`), including any script-fallback growth.
+    /// style (`bold`/`italic`), including any taller complex-script line growth. Falls back to
+    /// `fallback_font` when the target does not draw the title's text (`title.text` is `None`).
     pub(super) fn title_block_height(
         &mut self,
         title: &Title,
+        fallback_font: &crate::props::FontRef,
         frame: Edges<Length>,
     ) -> Option<Length> {
         if let Some(styled) = title
@@ -617,8 +619,8 @@ impl Layout<'_> {
         let line = match title.text.as_ref() {
             Some(text) => self.line_of(&title_props(title.size, title.exact_size, text))?,
             None => self.line_of(&RunProps {
-                font_ascii: Some(title.font.clone()),
-                font_hansi: Some(title.font.clone()),
+                font_ascii: Some(fallback_font.clone()),
+                font_hansi: Some(fallback_font.clone()),
                 exact_size: Some(title.size_length()),
                 ..RunProps::default()
             })?,

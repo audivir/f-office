@@ -2020,7 +2020,11 @@ fn takes_the_line_of_an_arabic_title_from_its_faces_and_the_title_face() {
             // it, and the face of the Arabic letters 14 pt and 4.2 pt: the Arabic title stands
             // 2.8 pt lower, and its line is 4.2 pt taller.
             assert_eq!(baseline(&arabic) - baseline(&latin), thousandths(2_800));
-            let mut height = |title: &Title| layout.title_block_height(title, frame).unwrap();
+            let mut height = |title: &Title| {
+                layout
+                    .title_block_height(title, &title.font, frame)
+                    .unwrap()
+            };
             assert_eq!(height(&arabic) - height(&latin), thousandths(4_200));
         },
     );
@@ -2440,7 +2444,9 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         |layout| {
             let h18 = layout.chart_line(&chart, 36).unwrap();
             let h10 = layout.chart_line(&chart, 20).unwrap();
-            let block = layout.title_block_height(&styled_title, frame).unwrap();
+            let block = layout
+                .title_block_height(&styled_title, &chart.font, frame)
+                .unwrap();
             assert_eq!(block, h18 + h10);
             assert_eq!(layout.chart_title(&styled_title, frame).unwrap().len(), 4);
             let (left_room, bottom_room) = layout.axis_title_rooms(&chart).unwrap();
@@ -7874,7 +7880,6 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
     let t14 = make(28, None);
     let t14_4 = make(29, Some(exact_14_4));
     let t14_5 = make(29, None);
-    let chart = columns(219, -27);
     let frame = axis_title_frame();
 
     let mut out = None;
@@ -7886,9 +7891,13 @@ fn sizes_chart_title_at_sub_half_point_exact_length() {
             let Item::Glyphs(run) = &items[0] else {
                 panic!("expected glyph run for exact-sized title");
             };
-            let h14 = layout.title_block_height(&t14, frame).unwrap();
-            let h14_4 = layout.title_block_height(&t14_4, frame).unwrap();
-            let h14_5 = layout.title_block_height(&t14_5, frame).unwrap();
+            let h14 = layout.title_block_height(&t14, &t14.font, frame).unwrap();
+            let h14_4 = layout
+                .title_block_height(&t14_4, &t14_4.font, frame)
+                .unwrap();
+            let h14_5 = layout
+                .title_block_height(&t14_5, &t14_5.font, frame)
+                .unwrap();
             out = Some((run.size, h14, h14_4, h14_5));
         },
     );
@@ -11687,6 +11696,86 @@ fn uses_automatic_plot_height_for_manual_inner_value_axis_room_units() {
                 .unwrap();
             assert_eq!(inner_axis.unit, auto_axis.unit);
             assert_eq!(inner_axis.high, auto_axis.high);
+        },
+    );
+}
+
+#[test]
+fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
+    use crate::chart::{ComplexText, TitleParagraph, TitleRun, TitleText};
+
+    let tall_font = FontRef::Name(TALL.family.to_owned());
+    let plain_title = |font: FontRef, styled_lines: Option<Vec<TitleParagraph>>| Title {
+        lines: 1,
+        size: 28,
+        exact_size: None,
+        font: font.clone(),
+        text: Some(TitleText {
+            kern: 0,
+            lines: vec!["Title".to_owned()],
+            font,
+            complex: ComplexText::default(),
+            bold: false,
+            italic: false,
+            caps: crate::chart::TextCaps::None,
+            fill: None,
+            styled_lines,
+        }),
+        corner: None,
+        overlay: false,
+    };
+    let make_run = |text: &str, font: FontRef| TitleRun {
+        text: text.to_owned(),
+        size: 28,
+        exact_size: None,
+        kern: 0,
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+        font,
+        complex: ComplexText::default(),
+        fill: None,
+    };
+    let mixed_para = TitleParagraph {
+        runs: vec![
+            make_run("Base ", FontRef::MinorLatin),
+            make_run("Tall", tall_font.clone()),
+        ],
+        default_size: 28,
+        default_exact_size: None,
+    };
+
+    let base_chart = tall_complex_columns();
+    let base_titled = Columns {
+        title: Some(plain_title(FontRef::MinorLatin, None)),
+        ..base_chart.clone()
+    };
+    let tall_titled = Columns {
+        title: Some(plain_title(tall_font, None)),
+        ..base_chart.clone()
+    };
+    let mixed_titled = Columns {
+        title: Some(plain_title(FontRef::MinorLatin, Some(vec![mixed_para]))),
+        ..base_chart
+    };
+    let frame = test_frame();
+
+    crate::layout::testing::with_layout_of(
+        &TALL,
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let axis = ValueAxis::of(&base_titled).unwrap();
+            let base_plot = layout.font_line_plot(&base_titled, &axis, frame).unwrap();
+            let tall_plot = layout.font_line_plot(&tall_titled, &axis, frame).unwrap();
+            let mixed_plot = layout.font_line_plot(&mixed_titled, &axis, frame).unwrap();
+            let delta = thousandths(4_200);
+            assert_eq!(
+                (
+                    tall_plot.top - base_plot.top,
+                    mixed_plot.top - base_plot.top
+                ),
+                (delta, delta)
+            );
         },
     );
 }

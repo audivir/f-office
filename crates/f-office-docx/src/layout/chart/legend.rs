@@ -392,7 +392,7 @@ impl Layout<'_> {
         let Some(title) = chart.title.as_ref().filter(|title| !title.overlay) else {
             return Some(frame.top);
         };
-        let title_lines = self.title_block_height(title, frame)?;
+        let title_lines = self.title_block_height(title, &chart.font, frame)?;
         Some(frame.top + title_lines + CHART_LEGEND_AREA_TITLE)
     }
 
