@@ -1,11 +1,12 @@
 use super::{drawing_id, read};
 use crate::body::Block;
-use crate::floating::{Floating, TextAnchor};
+use crate::floating::{Floating, TextAnchor, TextTurn};
 use crate::ns::{A, C, CDR, R};
 use crate::props::{Color, FontRef};
 use crate::reader::PartReader;
 use crate::smartart::tests::{parse, theme};
 use f_office_units::Length;
+use f_office_units::scale::QUARTER_TURN;
 
 /// A frame of 432 by 252 pt, as wide as Word's default chart.
 fn frame() -> (Length, Length) {
@@ -237,4 +238,151 @@ fn reads_a_connector_and_a_picture_in_their_boxes() {
     );
     let picture = found[1].2.picture.as_ref().expect("a picture");
     assert_eq!(picture.embed, "rId1");
+}
+
+#[test]
+fn swaps_anchor_box_about_center_for_odd_quarter_turn_rotations() {
+    // Anchor [0.1, 0.2] to [0.2, 0.6] in 432 x 252 pt -> left=43.2, top=50.4, w=43.2, h=100.8.
+    // Center is (64.8, 100.8); swapped box is left=14.4, top=79.2, w=100.8, h=43.2.
+    let unswapped = [
+        points_of(432),
+        points_of(504),
+        points_of(432),
+        points_of(1008),
+    ];
+    let swapped = [
+        points_of(144),
+        points_of(792),
+        points_of(1008),
+        points_of(432),
+    ];
+    for (rot, expected) in [
+        (0, unswapped),
+        (2_640_000, unswapped),  // 44°
+        (2_700_000, swapped),    // 45°
+        (5_400_000, swapped),    // 90°
+        (8_040_000, swapped),    // 134°
+        (8_100_000, unswapped),  // 135°
+        (10_800_000, unswapped), // 180°
+        (13_500_000, swapped),   // 225°
+        (16_200_000, swapped),   // 270°
+        (18_900_000, unswapped), // 315°
+    ] {
+        let xfrm = format!(r#"<a:xfrm rot="{rot}"/>"#);
+        let found = shapes(&relative(
+            ("0.1", "0.2"),
+            ("0.2", "0.6"),
+            &rectangle(&xfrm, ""),
+        ));
+        assert_eq!(place(&found[0]), expected, "rot={rot}");
+    }
+
+    // cdr:absSizeAnchor swaps (cx, cy) about its center the same way.
+    let abs_anchor = format!(
+        r#"<cdr:absSizeAnchor><cdr:from><cdr:x>0.2</cdr:x><cdr:y>0.5</cdr:y></cdr:from><cdr:ext cx="457200" cy="914400"/>{}</cdr:absSizeAnchor>"#,
+        rectangle(r#"<a:xfrm rot="16200000"/>"#, "")
+    );
+    let abs_found = shapes(&abs_anchor);
+    assert_eq!(
+        place(&abs_found[0]),
+        [
+            points_of(684),
+            points_of(1440),
+            points_of(720),
+            points_of(360)
+        ]
+    );
+
+    // Rotated connector swaps its anchor box too.
+    let cxn = r#"<cdr:cxnSp><cdr:nvCxnSpPr><cdr:cNvPr id="2" name="Cxn"/><cdr:cNvCxnSpPr/></cdr:nvCxnSpPr><cdr:spPr><a:xfrm rot="5400000"/><a:prstGeom prst="straightConnector1"/></cdr:spPr></cdr:cxnSp>"#;
+    let cxn_found = shapes(&relative(("0.1", "0.2"), ("0.2", "0.6"), cxn));
+    assert_eq!(place(&cxn_found[0]), swapped);
+}
+
+#[test]
+fn does_not_swap_rotated_group_child_dimensions() {
+    let child = r#"<cdr:sp><cdr:nvSpPr><cdr:cNvPr id="3" name="Child"/><cdr:cNvSpPr/></cdr:nvSpPr><cdr:spPr><a:xfrm rot="16200000"><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="rect"/></cdr:spPr></cdr:sp>"#;
+    let group = format!(
+        r#"<cdr:grpSp><cdr:nvGrpSpPr><cdr:cNvPr id="2" name="Group"/><cdr:cNvGrpSpPr/></cdr:nvGrpSpPr><cdr:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/><a:chOff x="0" y="0"/><a:chExt cx="914400" cy="457200"/></a:xfrm></cdr:grpSpPr>{child}</cdr:grpSp>"#
+    );
+    let found = shapes(&relative(("0.1", "0.5"), ("0.3", "0.7"), &group));
+    assert_eq!(
+        place(&found[0]),
+        [
+            points_of(432),
+            points_of(1260),
+            points_of(864),
+            points_of(504)
+        ]
+    );
+}
+
+#[test]
+fn reads_text_turn_and_rotation_carrier_for_rotated_and_vertical_shapes() {
+    let cases = [
+        (
+            r#"<a:xfrm rot="16200000"/>"#,
+            r#"wrap="square""#,
+            TextTurn::WithShape,
+            Some(3 * QUARTER_TURN),
+        ),
+        (
+            r#"<a:xfrm rot="16200000" flipV="1"/>"#,
+            r#"wrap="square""#,
+            TextTurn::WithShape,
+            Some(QUARTER_TURN),
+        ),
+        (
+            r#"<a:xfrm rot="16200000"/>"#,
+            r#"upright="1" wrap="square""#,
+            TextTurn::UprightSwapped(3),
+            Some(3 * QUARTER_TURN),
+        ),
+        (
+            "",
+            r#"vert="vert" wrap="square""#,
+            TextTurn::Down { with_shape: false },
+            None,
+        ),
+        (
+            "",
+            r#"vert="vert270" wrap="square""#,
+            TextTurn::Up { with_shape: false },
+            None,
+        ),
+        (
+            "",
+            r#"vert="eaVert" wrap="square""#,
+            TextTurn::EastAsianDown { with_shape: false },
+            None,
+        ),
+        (
+            r#"<a:xfrm rot="10800000"/>"#,
+            r#"vert="vert" upright="1" wrap="square""#,
+            TextTurn::Down { with_shape: false },
+            Some(2 * QUARTER_TURN),
+        ),
+    ];
+    for (xfrm, body_attrs, expected_turn, expected_rot) in cases {
+        let found = shapes(&relative(
+            ("0.1", "0.2"),
+            ("0.2", "0.6"),
+            &rectangle(xfrm, &text(body_attrs, "", "")),
+        ));
+        assert_eq!(found.len(), 2);
+        assert_eq!(place(&found[0]), place(&found[1]));
+        let text_box = &found[1].2;
+        assert_eq!(
+            text_box.text_turn, expected_turn,
+            "xfrm={xfrm} body={body_attrs}"
+        );
+        assert_eq!(
+            text_box
+                .look
+                .as_ref()
+                .map(f_office_drawingml::shape::ShapeLook::text_rotation),
+            expected_rot,
+            "xfrm={xfrm} body={body_attrs}"
+        );
+    }
 }

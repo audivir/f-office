@@ -847,8 +847,8 @@ impl Layout<'_> {
     /// insets and the margins of its preset's text rectangle in a box of `size`, rounded up to
     /// a whole twip; its left edge and height stay. Another drawing keeps `size`.
     fn fitted(&mut self, drawing: &Floating, size: Size) -> Size {
-        let body_turned = body_turn(drawing.text_turn).is_some();
-        if !drawing.fits_width || drawing.blocks.is_empty() || body_turned {
+        let turned = body_turn(drawing.text_turn).is_some() || shape_text_turn(drawing).is_some();
+        if !drawing.fits_width || drawing.blocks.is_empty() || turned {
             return size;
         }
         // The lines are measured in the text box's own story, as the box lays them out. In a

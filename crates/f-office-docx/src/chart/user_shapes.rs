@@ -222,8 +222,7 @@ fn shape(
     let text_rotation = look.text_rotation();
     let body_node = doc.child(sp, CDR, "txBody");
     let turn = body_node
-        .map(|text| text_turn(reader, doc.child(text, A, "bodyPr"), Some(&look)))
-        .unwrap_or_default();
+        .map_or_default(|text| text_turn(reader, doc.child(text, A, "bodyPr"), Some(&look)));
     parts.push((
         place.left,
         place.top,

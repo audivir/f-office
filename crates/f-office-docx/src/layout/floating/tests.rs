@@ -3232,3 +3232,45 @@ fn an_earlier_pass_seen_from_a_page_counts_the_pages_from_there() {
     }
     assert_eq!(pass.seen_from_page(0).unwrap().wraps.end_page(), 2);
 }
+
+#[test]
+fn fitted_keeps_box_width_when_text_rotates_with_shape() {
+    use crate::body::{Block, Content, Paragraph, Run};
+    use crate::floating::TextTurn;
+    use crate::props::RunProps;
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+    use f_office_units::scale::QUARTER_TURN;
+    let mut shape = Floating {
+        width: Length::from_points(180).unwrap(),
+        height: Length::from_points(40).unwrap(),
+        fits_width: true,
+        text_turn: TextTurn::WithShape,
+        look: Some(ShapeLook::plain(Geometry::Rect, None, None).turned(3 * QUARTER_TURN)),
+        blocks: vec![Block::Paragraph(Paragraph {
+            runs: vec![Run::new(
+                RunProps {
+                    size: Some(22),
+                    ..RunProps::default()
+                },
+                vec![Content::Text("Short".to_owned())],
+            )],
+            ..Paragraph::empty()
+        })],
+        ..Floating::default()
+    };
+    let (styles, settings) = (Styles::default(), Settings::default());
+    let (theme, fonts) = (Theme::default(), FontTable::default());
+    let context = base_context(&styles, &settings);
+    let stories = context.for_stories();
+    let sections = Sections::one(SectionLayout::plain(&Section::default(), 0));
+    let mut layout = Layout::new(
+        (&context, &stories),
+        &sections,
+        Shaper::new(&Fake, &theme, &fonts, &ShaperSettings::base()),
+    );
+    let orig = Size::of(&shape);
+    let kept = layout.fitted(&shape, orig);
+    assert_eq!((kept.width, kept.height), (orig.width, orig.height));
+    shape.text_turn = TextTurn::Upright;
+    assert!(layout.fitted(&shape, orig).width < orig.width);
+}
