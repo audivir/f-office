@@ -3528,9 +3528,16 @@ impl Layout<'_> {
         match self.space_balance_mode() {
             decisions::SpaceBalance::None => {}
             decisions::SpaceBalance::ConsecutiveAndLeading { width_share_mode } => {
+                // A line that justifies as Western text stretches and shrinks a balanced space
+                // as a plain one; only a line that justifies as East Asian text keeps it out.
+                let plain = !self.justifies_east_asian();
                 Self::apply_balanced_spaces(pieces, page_fields, equations, |glyph, between_ea| {
                     let mark_unwidened = !width_share_mode || between_ea;
+                    let kind = glyph.space;
                     self.shaper.balance_space_width(glyph, true, mark_unwidened);
+                    if plain {
+                        glyph.space = kind;
+                    }
                 });
             }
             decisions::SpaceBalance::PreMode15Native => {
