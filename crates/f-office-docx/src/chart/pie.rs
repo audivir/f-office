@@ -117,9 +117,10 @@ pub(crate) struct PieView {
     /// How far the view looks down onto the pie, in degrees from its side (`c:rotX`), 0 when
     /// it does not read.
     pub(crate) tilt: i64,
-    /// The view's perspective (`c:perspective`, `0..=240`, twice the vertical field of view in
-    /// degrees), [`CHART_VIEW_DEFAULT_PERSPECTIVE`] when it does not read.
-    pub(crate) perspective: i64,
+    /// The view's vertical field of view, in whole degrees (`c:perspective / 2`, integer division
+    /// matching Word's truncation of odd perspectives), [`CHART_VIEW_DEFAULT_PERSPECTIVE`]` / 2`
+    /// when it does not read.
+    pub(crate) field_of_view: i64,
     /// The pie's cylinder thickness as a percentage of the default 3-D pie thickness
     /// (`c:hPercent`, `5..=500`), `100` when it does not read.
     pub(crate) height_percent: i64,
@@ -138,7 +139,7 @@ impl PieView {
             return (
                 Self {
                     tilt: CHART_VIEW_DEFAULT_TILT,
-                    perspective: CHART_VIEW_DEFAULT_PERSPECTIVE,
+                    field_of_view: CHART_VIEW_DEFAULT_PERSPECTIVE / 2,
                     height_percent: PERCENT,
                 },
                 0,
@@ -162,10 +163,11 @@ impl PieView {
             read_value(reader, view, "hPercent", f_office_drawingml::chart_percent)
                 .filter(|h| (CHART_HEIGHT_PERCENTS.0..=CHART_HEIGHT_PERCENTS.1).contains(h))
                 .unwrap_or(PERCENT);
+        let field_of_view = perspective / 2;
         (
             Self {
                 tilt,
-                perspective,
+                field_of_view,
                 height_percent,
             },
             turn,

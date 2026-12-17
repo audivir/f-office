@@ -3735,7 +3735,7 @@ fn draws_a_3d_pie_as_one_picture_of_its_plot_area() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let colors = [
@@ -3776,7 +3776,7 @@ fn shrinks_the_picture_of_a_3d_pie_whose_labels_may_stand_outside() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
@@ -3939,7 +3939,7 @@ fn centers_the_labels_of_a_3d_pie_on_its_top_face() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
@@ -3967,7 +3967,7 @@ fn shifts_a_3d_pie_label_center_outward_when_its_slice_is_pulled_out() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let angles = [(-5_400_000, 10_800_000), (5_400_000, 10_800_000)];
@@ -3996,7 +3996,7 @@ fn places_3d_pie_labels_at_inner_end_and_outer_end() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
@@ -7103,7 +7103,7 @@ fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
     };
     let persp = PieView {
         tilt: 25,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     assert_eq!(lay_out_3d_pie_leaders(persp, 44, None).len(), 0);
@@ -7141,7 +7141,7 @@ fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
     );
     let ortho = PieView {
         tilt: 25,
-        perspective: 0,
+        field_of_view: 0,
         height_percent: 100,
     };
     let ortho_leaders = lay_out_3d_pie_leaders(ortho, 44, shown());
@@ -7152,6 +7152,62 @@ fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
         ortho_s2_y - ortho_s0_y > points(15),
         "orthographic 179° start y ({ortho_s2_y:?}) should drop to bottom rim below 359° ({ortho_s0_y:?})"
     );
+}
+
+#[test]
+fn scales_3d_pie_thickness_with_h_percent_and_keeps_high_perspective_leaders_on_rim() {
+    use crate::chart::{LeaderLines, PieView};
+    let plot = Edges {
+        left: points(83),
+        top: points(122),
+        right: points(493),
+        bottom: points(338),
+    };
+    let angles = [(-5_400_000, 21_600_000)];
+    let colors = [Rgb {
+        r: 68,
+        g: 114,
+        b: 196,
+    }];
+    let make = |height_percent, field_of_view| {
+        plain_pie_picture(
+            plot,
+            PieView {
+                tilt: 30,
+                field_of_view,
+                height_percent,
+            },
+            &angles,
+            &colors,
+            &[0],
+        )
+    };
+    // Increasing hPercent raises the top-face center higher in the plot box and thickens the
+    // cylinder linearly through hPercent = 500 (T = 1.20 > 1.0).
+    let hp50_top = make(50, 15).label_center(0, 0).unwrap().y;
+    let hp100_top = make(100, 15).label_center(0, 0).unwrap().y;
+    let hp500_top = make(500, 15).label_center(0, 0).unwrap().y;
+    assert!(hp500_top < hp100_top && hp100_top < hp50_top);
+    // Extreme perspective (240 => 120° FOV) draws a valid pie inside the plot box.
+    let Item::Image(extreme) = make(200, 120).item() else {
+        panic!("expected 3-D pie image");
+    };
+    let drawn = f_office_effects::draw(&extreme.image.load_bytes().unwrap(), u64::MAX).unwrap();
+    assert!(drawn.pixels.chunks_exact(4).any(|px| px[3] == 255));
+    // Leaders on a thick high-perspective pie (hPercent=200, fov=45°) remain attached on all 4 slices.
+    let high_persp_leaders = lay_out_3d_pie_leaders(
+        PieView {
+            tilt: 30,
+            field_of_view: 45,
+            height_percent: 200,
+        },
+        44,
+        Some(LeaderLines {
+            look: None,
+            dash: None,
+        }),
+    );
+    assert_eq!(high_persp_leaders.len(), 4);
 }
 
 #[test]
@@ -7374,7 +7430,7 @@ fn places_3d_pie_outer_end_at_equator_on_bottom_silhouette_rim() {
     };
     let view = PieView {
         tilt: 30,
-        perspective: 30,
+        field_of_view: 15,
         height_percent: 100,
     };
     let angles = [(-5_400_000, 21_600_000)];
@@ -9786,7 +9842,7 @@ fn draws_3d_pie_slice_outlines_under_round_joins_and_skips_under_unknown() {
         first_angle: 0,
         view: Some(PieView {
             tilt: 30,
-            perspective: 0,
+            field_of_view: 0,
             height_percent: 100,
         }),
         fills: vec![
@@ -10742,7 +10798,7 @@ fn paints_gradient_pie_slices_3d_pies_and_line_markers() {
     if let ChartGroup::Pie { view, .. } = &mut pie3d.group {
         *view = Some(PieView {
             tilt: 30,
-            perspective: 30,
+            field_of_view: 15,
             height_percent: 100,
         });
     }

@@ -3035,7 +3035,7 @@ fn reads_a_3d_pie_with_its_view() {
         view,
         Some(super::PieView {
             tilt: 50,
-            perspective: 40,
+            field_of_view: 20,
             height_percent: 100,
         })
     );
@@ -3048,8 +3048,8 @@ fn reads_a_3d_pie_with_its_view() {
         panic!("not a pie");
     };
     assert_eq!(
-        view.map(|view| (view.perspective, view.height_percent)),
-        Some((30, 100))
+        view.map(|view| (view.field_of_view, view.height_percent)),
+        Some((15, 100))
     );
     // Not on a target that draws no 3-D pie, nor from the side (present view3D without rotX).
     assert_eq!(
@@ -3310,20 +3310,93 @@ fn reads_orthographic_and_omitted_view3d_on_3d_pies() {
         (
             Some(super::PieView {
                 tilt: 15,
-                perspective: 30,
+                field_of_view: 15,
                 height_percent: 100,
             }),
             Some(super::PieView {
                 tilt: 30,
-                perspective: 0,
+                field_of_view: 0,
                 height_percent: 100,
             }),
             Some(super::PieView {
                 tilt: 30,
-                perspective: 30,
+                field_of_view: 15,
                 height_percent: 100,
             }),
         )
+    );
+}
+
+#[test]
+fn reads_3d_pie_h_percent_bounds_and_odd_perspective_truncation() {
+    let read_view = |view_xml: &str| {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+              <c:chart>{view_xml}<c:plotArea>
+                <c:pie3DChart><c:ser><c:idx val="0"/><c:order val="0"/>
+                  <c:val><c:numRef><c:numCache>
+                    <c:pt idx="0"><c:v>10</c:v></c:pt>
+                  </c:numCache></c:numRef></c:val>
+                </c:ser></c:pie3DChart>
+              </c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let mut reader = PartReader::new(&Document::parse(&xml).unwrap(), "");
+        let ChartGroup::Pie { view, .. } = read_chart(
+            &mut reader,
+            PlotRules {
+                pies_3d: ChartPies3D::Picture,
+                ..PlotRules::word()
+            },
+            StylePalette::word_2013(),
+            None,
+        )
+        .unwrap()
+        .columns
+        .group
+        else {
+            panic!("not a pie");
+        };
+        view.unwrap()
+    };
+    assert_eq!(
+        read_view(
+            r#"<c:view3D><c:rotX val="20"/><c:hPercent val="150"/><c:perspective val="45"/></c:view3D>"#
+        ),
+        super::PieView {
+            tilt: 20,
+            field_of_view: 22,
+            height_percent: 150,
+        }
+    );
+    assert_eq!(
+        read_view(
+            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="500%"/><c:perspective val="240"/></c:view3D>"#
+        ),
+        super::PieView {
+            tilt: 30,
+            field_of_view: 120,
+            height_percent: 500,
+        }
+    );
+    assert_eq!(
+        read_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="5"/></c:view3D>"#).height_percent,
+        5
+    );
+    // Out-of-range hPercent falls back to 100; rAngAx keeps hPercent while forcing perspective 30.
+    assert_eq!(
+        read_view(r#"<c:view3D><c:rotX val="30"/><c:hPercent val="600"/></c:view3D>"#)
+            .height_percent,
+        100
+    );
+    assert_eq!(
+        read_view(
+            r#"<c:view3D><c:rotX val="30"/><c:hPercent val="200"/><c:rAngAx val="1"/><c:perspective val="0"/></c:view3D>"#
+        ),
+        super::PieView {
+            tilt: 30,
+            field_of_view: 15,
+            height_percent: 200,
+        }
     );
 }
 

@@ -1458,7 +1458,7 @@ pub(super) struct PiePicture {
     picture: Picture,
     /// The view's tilt in degrees (`c:rotX`), used to tell which slice side walls face the camera.
     tilt_deg: i64,
-    /// Whether the view projects orthographically (`perspective == 0`).
+    /// Whether the view projects orthographically (`field_of_view == 0`).
     orthographic: bool,
 }
 
@@ -1564,7 +1564,7 @@ impl PiePicture {
         )?;
         let scene = Scene::Pie(Pie {
             tilt: Angle::from_sixty_thousandths(view.tilt.checked_mul(DEGREE)?),
-            angle_of_view: Angle::from_sixty_thousandths(view.perspective.checked_mul(DEGREE / 2)?),
+            angle_of_view: Angle::from_sixty_thousandths(view.field_of_view.checked_mul(DEGREE)?),
             thickness,
             margin: Share::ratio(CHART_PIE_3D_MARGIN.0, CHART_PIE_3D_MARGIN.1)?,
             slices,
@@ -1577,7 +1577,7 @@ impl PiePicture {
                 scene,
             },
             tilt_deg: view.tilt,
-            orthographic: view.perspective == 0,
+            orthographic: view.field_of_view == 0,
         })
     }
 
@@ -1674,14 +1674,14 @@ impl PiePicture {
             whole,
             explosion,
         )?;
-        let right = self
-            .picture
-            .slice_top_point(Angle::from_sixty_thousandths(0), whole, explosion)?;
+        let right =
+            self.picture
+                .slice_top_point(Angle::from_sixty_thousandths(0), whole, explosion)?;
         let dx_f = i128::from(front.across.hundred_thousandths()) - half;
         let dx_b = i128::from(back.across.hundred_thousandths()) - half;
         let diff_dx = dx_f - dx_b;
-        let dx_0 =
-            (i128::from(right.across.hundred_thousandths()) - half) * i128::from(self.picture.width);
+        let dx_0 = (i128::from(right.across.hundred_thousandths()) - half)
+            * i128::from(self.picture.width);
         let dy_0 =
             (half - i128::from(right.down.hundred_thousandths())) * i128::from(self.picture.height);
         if diff_dx <= 0 || dx_0 <= 0 {

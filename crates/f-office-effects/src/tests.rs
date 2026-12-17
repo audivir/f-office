@@ -159,6 +159,39 @@ fn places_outer_rim_on_bottom_in_front_and_top_in_back() {
 }
 
 #[test]
+fn fits_closed_form_frustum_across_tilts_thicknesses_and_high_perspectives() {
+    let full = Share::ratio(1, 1).unwrap();
+    for (tilt, fov, thickness_pct) in [
+        (10, 15, 24),
+        (30, 15, 120),
+        (30, 75, 24),
+        (30, 120, 48),
+        (80, 15, 24),
+    ] {
+        let mut pic = picture();
+        if let Scene::Pie(pie) = &mut pic.scene {
+            pie.tilt = Angle(tilt * DEGREE);
+            pie.angle_of_view = Angle(fov * DEGREE);
+            pie.thickness = Share::ratio(thickness_pct, 100).unwrap();
+        }
+        // Every rim point on both top and bottom circles projects strictly inside the frame.
+        for deg in [0, 90, 180, 270] {
+            let top = pic.top_point(Angle(deg * DEGREE), full).unwrap();
+            let rim = pic.slice_rim_point(Angle(deg * DEGREE), 0).unwrap();
+            for pt in [top, rim] {
+                assert!(
+                    (1..100_000).contains(&pt.across.hundred_thousandths())
+                        && (1..100_000).contains(&pt.down.hundred_thousandths()),
+                    "tilt={tilt} fov={fov} t={thickness_pct} deg={deg}: {pt:?}"
+                );
+            }
+        }
+        let Rgba { pixels, .. } = draw(&pic.encode(), u64::MAX).unwrap();
+        assert!(alphas(&pixels).contains(&255));
+    }
+}
+
+#[test]
 fn draws_orthographic_3d_pie_and_projects_top_points_symmetrically() {
     let mut ortho = picture();
     if let Scene::Pie(pie) = &mut ortho.scene {
