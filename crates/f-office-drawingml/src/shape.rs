@@ -514,6 +514,63 @@ impl ShapeLook {
         Self::read_with(doc, (props, None), Geometry::Line, None, warnings)
     }
 
+    /// Reads `props` (`spPr`) as a shape of `geometry` whose omitted `<a:ln>`, or `<a:ln>`
+    /// without an explicit fill or `<a:noFill/>`, inherits theme line style `index` in `color`
+    /// (preserving explicit `<a:ln>` width, dash, cap, and ends), and whose omitted shape fill
+    /// inherits `fill`.
+    #[must_use]
+    pub fn read_over_line_style(
+        doc: &Document,
+        props: Option<NodeId>,
+        (geometry, fill): (Geometry, Option<DrawColor>),
+        (color, index): (DrawColor, usize),
+        warnings: &mut Warnings<Warning>,
+    ) -> Self {
+        let Some(props) = props else {
+            return Self::in_line_style(geometry, fill, (color, index));
+        };
+        let open = matches!(geometry, Geometry::Line | Geometry::Custom(_));
+        let mut look = Self::read_with(doc, (Some(props), None), geometry, None, warnings);
+        let has_fill = [
+            "noFill",
+            "solidFill",
+            "gradFill",
+            "blipFill",
+            "pattFill",
+            "grpFill",
+        ]
+        .iter()
+        .any(|name| doc.child(props, A, name).is_some());
+        if !has_fill {
+            look.fill = fill;
+        }
+        let own = doc.child(props, A, "ln");
+        let explicit_no_line = own.is_some_and(|ln| doc.child(ln, A, "noFill").is_some());
+        let has_other_line_fill = own.is_some_and(|ln| other_fill(doc, ln).is_some());
+        if look.line.is_none() && !explicit_no_line && !has_other_line_fill {
+            let (dash, cap, ends, _, _) = line_decorations(doc, own, Some(index), open, warnings);
+            let width = own
+                .and_then(|ln| emus_of(doc, ln, "w", warnings))
+                .map_or(Width::Style(index), Width::Exact);
+            let in_style = if own.is_some() {
+                LineStyleColor::Style(index)
+            } else {
+                LineStyleColor::Required(index)
+            };
+            look.line = Some(Stroke {
+                color,
+                gradient: None,
+                pattern: None,
+                width,
+                in_style,
+                dash,
+                cap,
+                ends,
+            });
+        }
+        look
+    }
+
     /// Reads the background (`wpc:bg`) and whole-canvas formatting (`wpc:whole`) of a drawing
     /// canvas (`wpc:wpc`) as a rectangle shape: the fill from `bg`, and the line, compound line
     /// and outer shadow from `whole`.
@@ -967,6 +1024,18 @@ impl ShapeLook {
         }
         .or_else(|| Length::from_emus(DEFAULT_LINE_EMUS))?;
         Some((rgb, alpha, width))
+    }
+
+    /// Whether this shape's line uses a non-solid dash pattern (its own or from `theme`).
+    #[must_use]
+    pub fn has_line_dash(&self, theme: &ShapeTheme) -> bool {
+        let Some(stroke) = &self.line else {
+            return false;
+        };
+        match &stroke.dash {
+            StrokeDash::Own(dash) => dash.is_some(),
+            StrokeDash::Style(index) => theme.line_dash(*index).is_some(),
+        }
     }
 
     /// Whether [`Self::items`] draws the shape's own compound line as one line of its full

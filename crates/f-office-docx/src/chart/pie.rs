@@ -10,7 +10,7 @@ use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::shape::{Geometry, ShapeLook};
 use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, QUARTER_TURN};
 use f_office_warnings::{Warned, Warnings};
-use f_office_xml::NodeId;
+use f_office_xml::{Document, NodeId};
 
 use super::{
     AxisTitles, BarPointFill, ChartGroup, ChartModel, ChartReason, ChartSeries, Columns,
@@ -551,7 +551,11 @@ fn slice_explosions(count: usize, series: u32, points: &[(usize, u32)]) -> Vec<u
 /// properties takes the style look as a column chart's does. The size of its text is the
 /// legend's, or the chart text's without a legend. Any other chart gives the reason of the first
 /// condition that it does not meet.
-pub(super) fn part(chart: ChartModel, rules: PlotRules) -> Result<Look<Part>, ChartReason> {
+pub(super) fn part(
+    doc: &Document,
+    chart: ChartModel,
+    rules: PlotRules,
+) -> Result<Look<Part>, ChartReason> {
     let ChartModel {
         groups,
         legend,
@@ -622,6 +626,7 @@ pub(super) fn part(chart: ChartModel, rules: PlotRules) -> Result<Look<Part>, Ch
         leaders,
     };
     radial_part(
+        doc,
         RadialFrame {
             legend,
             title,
@@ -642,6 +647,7 @@ pub(super) fn part(chart: ChartModel, rules: PlotRules) -> Result<Look<Part>, Ch
 /// its slice fills in [`SeriesFill::Points`], and default or centered data labels on each ring's
 /// midpoint. Non-zero slice explosions and non-center data label positions are left out.
 pub(super) fn doughnut_part(
+    doc: &Document,
     chart: ChartModel,
     rules: PlotRules,
 ) -> Result<Look<Part>, ChartReason> {
@@ -673,6 +679,7 @@ pub(super) fn doughnut_part(
     let (series, shadows, first_categories) =
         doughnut_series(doughnut, (blanks, palette, rules), &text, &mut warnings)?;
     radial_part(
+        doc,
         RadialFrame {
             legend,
             title,
@@ -778,6 +785,7 @@ struct RadialFrame {
 /// Builds the drawn [`Part`] for a radial chart (pie or doughnut) once its `series` and `group`
 /// have been resolved.
 fn radial_part(
+    doc: &Document,
     frame: RadialFrame,
     (series, series_shadows, first_categories, group): (
         Vec<Series>,
@@ -799,6 +807,7 @@ fn radial_part(
         StyleLineMode::None
     };
     let lines = DrawnLines::of(
+        doc,
         frame.area,
         (None, None, ElementLook::none(), None),
         (None, None, ElementLook::none(), None),

@@ -2,17 +2,15 @@
 //! vertical (`Columns`, `Lines`, `Combo`) and horizontal (`Bars`) 2-D series.
 
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_paint::Rgb;
-use f_office_units::Length;
-use f_office_warnings::{Warned, Warnings};
+use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use super::{
-    BarStacking, CachedValues, ChartGroup, ChartSeries, Decimal, ElementLook, FILLS, Flag,
-    StyleLineMode, cached_values, line_look, val_case, value,
+    BarStacking, CachedValues, ChartGroup, ChartSeries, Decimal, ElementLook, Flag, StyleLineMode,
+    cached_values, line_look, val_case, value,
 };
-use crate::ns::{A, C};
+use crate::ns::C;
 use crate::reader::PartReader;
 use crate::reader::settings::PlotRules;
 use crate::warnings::DrawingMlWarning;
@@ -145,7 +143,7 @@ impl ErrorBarsMarkup {
         let missing = reader.missing_chart_flags();
         let no_end_cap = Flag::of(reader.doc, node, "noEndCap").reads_on(missing, false);
         let value = read_error_value(reader, node, val_type)?;
-        let look = read_error_look(reader.doc, node);
+        let look = line_look(reader.doc, node);
         Some(Self {
             dir,
             bar_type,
@@ -157,10 +155,10 @@ impl ErrorBarsMarkup {
 
     /// Resolves `self` under `StyleLineMode::LegacyDarkAxes` (bare `<c:errBars>` paints in
     /// untinted `Dark1` using the theme's first line style).
-    fn resolve(self, warnings: &mut Warnings<DrawingMlWarning>) -> ErrorBars {
+    fn resolve(self, doc: &Document, warnings: &mut Warnings<DrawingMlWarning>) -> ErrorBars {
         let look = self
             .look
-            .drawn(StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
+            .drawn(doc, StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
         warnings.extend(look.warnings, |w| w);
         ErrorBars {
             bar_type: self.bar_type,
@@ -175,6 +173,7 @@ impl ErrorBarsMarkup {
 /// `ChartStyleLook::StyleTwo`, selecting `y`/omitted error bars on vertical groups and
 /// `x`/omitted error bars on horizontal bars.
 pub(super) fn resolve_series_error_bars(
+    doc: &Document,
     group: &ChartGroup,
     series: &mut [ChartSeries],
     rules: PlotRules,
@@ -210,7 +209,7 @@ pub(super) fn resolve_series_error_bars(
             let list = std::mem::take(&mut one.error_bars);
             list.into_iter()
                 .find(|eb| eb.dir.is_none() || eb.dir == Some(expected))
-                .map(|eb| eb.resolve(warnings))
+                .map(|eb| eb.resolve(doc, warnings))
         })
         .collect();
     if resolved.iter().all(Option::is_none) {
@@ -252,42 +251,5 @@ fn read_custom_side(reader: &mut PartReader, node: NodeId, name: &str) -> Vec<Op
     match cached_values(reader, node, name) {
         CachedValues::Points(points) => points,
         CachedValues::Uncached | CachedValues::Unread => Vec::new(),
-    }
-}
-
-fn read_error_look(doc: &Document, node: NodeId) -> ElementLook {
-    let Some(props) = doc.child(node, C, "spPr") else {
-        return style_look();
-    };
-    let Some(ln) = doc.child(props, A, "ln") else {
-        return style_look();
-    };
-    let has_fill = FILLS.iter().any(|name| doc.child(ln, A, name).is_some());
-    if !has_fill {
-        let width = doc
-            .attribute(ln, None, "w")
-            .and_then(|w| w.parse::<i64>().ok())
-            .and_then(Length::from_emus);
-        if let Some(width) = width {
-            return ElementLook {
-                look: Warned::new(
-                    ShapeLook::plain(Geometry::Line, None, Some((Rgb::BLACK, width))),
-                    Warnings::new(),
-                ),
-                written: true,
-            };
-        }
-        return style_look();
-    }
-    line_look(doc, node)
-}
-
-fn style_look() -> ElementLook {
-    ElementLook {
-        look: Warned::new(
-            ShapeLook::plain(Geometry::Line, None, None),
-            Warnings::new(),
-        ),
-        written: false,
     }
 }

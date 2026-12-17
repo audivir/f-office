@@ -264,6 +264,7 @@ impl TrendlineMarkup {
 
     fn resolve(
         self,
+        doc: &Document,
         series_name: Option<&str>,
         text: &ChartText,
         default_fill: Option<DrawColor>,
@@ -280,7 +281,7 @@ impl TrendlineMarkup {
                 (DrawColor::scheme(SchemeSlot::Dark1), 1),
             )),
             StrokeMarkup::Explicit(el) => {
-                let resolved = el.drawn(StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
+                let resolved = el.drawn(doc, StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
                 warnings.extend(resolved.warnings, std::convert::identity);
                 Some(resolved.value)
             }
@@ -468,6 +469,7 @@ fn push_split_rich_run(
 /// Resolves per-series `<c:trendline>` markup on supported 2-D Cartesian charts under
 /// `ChartStyleLook::StyleTwo`.
 pub(super) fn resolve_series_trendlines(
+    doc: &Document,
     group: &ChartGroup,
     drawn_series: &mut [super::ChartSeries],
     (rules, text, default_fill): (PlotRules, &ChartText, Option<DrawColor>),
@@ -492,7 +494,15 @@ pub(super) fn resolve_series_trendlines(
             let ser_name = ser.name.clone();
             std::mem::take(&mut ser.trendlines)
                 .into_iter()
-                .map(|tl| tl.resolve(ser_name.as_deref(), text, default_fill.clone(), warnings))
+                .map(|tl| {
+                    tl.resolve(
+                        doc,
+                        ser_name.as_deref(),
+                        text,
+                        default_fill.clone(),
+                        warnings,
+                    )
+                })
                 .collect()
         })
         .collect();

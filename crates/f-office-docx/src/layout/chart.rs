@@ -4171,6 +4171,18 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
+        if !has_gradient_stroke(look, theme) && look.has_line_dash(theme) {
+            return self.chart_dashed_line(
+                look,
+                Edges {
+                    left: x,
+                    top,
+                    right: x,
+                    bottom,
+                },
+                (rgb, alpha, width),
+            );
+        }
         let rect = Rect {
             x: x - width.div_toward_zero(2),
             y: top,
@@ -4193,6 +4205,18 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
+        if !has_gradient_stroke(look, theme) && look.has_line_dash(theme) {
+            return self.chart_dashed_line(
+                look,
+                Edges {
+                    left,
+                    top: y,
+                    right,
+                    bottom: y,
+                },
+                (rgb, alpha, width),
+            );
+        }
         let rect = Rect {
             x: left,
             y: y - width.div_toward_zero(2),
@@ -4201,6 +4225,26 @@ impl Layout<'_> {
             color: Rgb::BLACK,
         };
         self.chart_rect_line(look, &rect, (rgb, alpha))
+    }
+
+    /// Paints a dashed axis-aligned chart line across `frame` using `look`'s resolved dash pattern.
+    fn chart_dashed_line(
+        &self,
+        look: &ShapeLook,
+        frame: Edges<Length>,
+        (rgb, alpha, width): (Rgb, Opacity, Length),
+    ) -> Vec<Item> {
+        let theme = &self.shaper.theme().shapes;
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        let Ok(drawn) = look.drawn_with_theme(theme, frame, None, Some((paint.color, width)), &[1])
+        else {
+            return Vec::new();
+        };
+        drawn
+            .line
+            .into_iter()
+            .map(|item| paint.layered_item(item))
+            .collect()
     }
 
     /// Paints a single axis-aligned chart line rectangle `rect` using `look`'s gradient stroke

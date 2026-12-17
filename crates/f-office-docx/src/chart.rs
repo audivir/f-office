@@ -3920,9 +3920,9 @@ pub(crate) fn read(
     let mut model = ChartModel::read(reader, space)?;
     model.title = model.title.decided(rules);
     let drawn = match model.groups.as_slice() {
-        [Group::Pie(_)] => pie::part(model, rules)?,
-        [Group::Doughnut(_)] => pie::doughnut_part(model, rules)?,
-        _ => Part::of(model, rules)?,
+        [Group::Pie(_)] => pie::part(reader.doc, model, rules)?,
+        [Group::Doughnut(_)] => pie::doughnut_part(reader.doc, model, rules)?,
+        _ => Part::of(reader.doc, model, rules)?,
     };
     rules.rule(&drawn.value.columns)?;
     reader
@@ -4712,20 +4712,19 @@ impl LineExtraMarkup {
     }
 
     /// Resolves `self` to a drawable [`ShapeLook`], failing closed on unsupported stroke features.
-    fn resolve(self, warnings: &mut Warnings<DrawingMlWarning>) -> Result<ShapeLook, ChartReason> {
+    fn resolve(
+        self,
+        doc: &Document,
+        warnings: &mut Warnings<DrawingMlWarning>,
+    ) -> Result<ShapeLook, ChartReason> {
         if self.unsupported {
             return Err(ChartReason::LineExtras);
         }
-        if self.look.written {
-            warnings.extend(self.look.look.warnings, std::convert::identity);
-            Ok(self.look.look.value)
-        } else {
-            Ok(ShapeLook::in_line_style(
-                Geometry::Line,
-                None,
-                (DrawColor::scheme(SchemeSlot::Dark1), 1),
-            ))
-        }
+        let resolved = self
+            .look
+            .drawn(doc, StyleLineMode::LegacyDarkAxes, (Geometry::Line, None));
+        warnings.extend(resolved.warnings, std::convert::identity);
+        Ok(resolved.value)
     }
 }
 
@@ -4755,6 +4754,7 @@ impl LineExtrasMarkup {
     /// Resolves drop and high-low lines when allowed by `rules` and not inside a combo chart.
     fn resolve(
         self,
+        doc: &Document,
         allowed: bool,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Result<Option<Box<LineExtras>>, ChartReason> {
@@ -4762,8 +4762,8 @@ impl LineExtrasMarkup {
         if self.up_down_bars || (has_lines && !allowed) {
             return Err(ChartReason::LineExtras);
         }
-        let drop_lines = self.drops.map(|e| e.resolve(warnings)).transpose()?;
-        let hi_low_lines = self.hi_lows.map(|e| e.resolve(warnings)).transpose()?;
+        let drop_lines = self.drops.map(|e| e.resolve(doc, warnings)).transpose()?;
+        let hi_low_lines = self.hi_lows.map(|e| e.resolve(doc, warnings)).transpose()?;
         Ok((drop_lines.is_some() || hi_low_lines.is_some()).then(|| {
             Box::new(LineExtras {
                 drop_lines,
@@ -5341,6 +5341,7 @@ impl DrawnLines {
     /// line and the tick marks only when the target draws them (`axis_lines`). Their warnings go
     /// to `warnings`.
     fn of(
+        doc: &Document,
         area: ElementLook,
         category: (
             Option<ElementLook>,
@@ -5363,11 +5364,11 @@ impl DrawnLines {
             } else {
                 Geometry::Line
             };
-            let look = look.drawn_tinted(style, (geometry, fill), tint);
+            let look = look.drawn_tinted(doc, style, (geometry, fill), tint);
             warnings.extend(look.warnings, std::convert::identity);
             look.value
         };
-        let area = if !area.written && style == StyleLineMode::DarkTinted {
+        let area = if !area.is_written() && style == StyleLineMode::DarkTinted {
             ShapeLook::plain(Geometry::Rect, Some(f_office_paint::Rgb::BLACK), None)
         } else {
             drawn_with(
@@ -5421,14 +5422,24 @@ const FILLS: [&str; 6] = [
     "grpFill",
 ];
 
-/// The look of a chart element as its properties (`c:spPr`) give it, and whether it has
-/// properties: an element without them takes its chart style's look on a target that draws
-/// the style look ([`ElementLook::drawn`]).
+/// How a chart element's properties (`c:spPr`) relate to its chart style defaults.
+enum ElementSource {
+    /// Element draws no line regardless of style (e.g. a deleted axis).
+    Suppressed,
+    /// Element's optional `<c:spPr>` node, merged over the chart style look when resolved.
+    Props(Option<NodeId>),
+}
+
+/// The look of a chart element as its properties (`c:spPr`) give it, together with its optional
+/// `<c:spPr>` node so omitted fill or line properties inherit the chart style's look on a target
+/// that draws the style look ([`ElementLook::drawn`]).
 struct ElementLook {
     /// The look that its properties give, or the look without properties.
     look: Look<ShapeLook>,
-    /// Whether the element has properties (`c:spPr`).
-    written: bool,
+    /// Optional `<c:spPr>` node (or suppressed) for resolving missing style properties.
+    source: ElementSource,
+    /// Element-level warnings (e.g. chart area shadow or picture fill) kept when resolving style.
+    extra_warnings: Warnings<DrawingMlWarning>,
 }
 
 impl ElementLook {
@@ -5439,43 +5450,71 @@ impl ElementLook {
                 ShapeLook::plain(Geometry::Line, None, None),
                 Warnings::new(),
             ),
-            written: true,
+            source: ElementSource::Suppressed,
+            extra_warnings: Warnings::new(),
         }
     }
 
-    /// The look that the element draws: its own, or, in the style look (`style`) for an
-    /// element without properties, the theme's first line style in the text color tinted to
+    /// Whether the element wrote `<c:spPr>`.
+    const fn is_written(&self) -> bool {
+        matches!(self.source, ElementSource::Props(Some(_)))
+    }
+
+    /// The look that the element draws: its own, or, in the style look (`style`), its properties
+    /// merged over the theme's first line style in the text color tinted to
     /// [`CHART_STYLE_LINE_TINT`] (or untinted `Dark1` for axes/gridlines under
     /// [`StyleLineMode::LegacyDarkAxes`]), filled with `fill` or not filled, as a shape of
     /// `geometry`.
     fn drawn(
         self,
+        doc: &Document,
         style: StyleLineMode,
         (geometry, fill): (Geometry, Option<DrawColor>),
     ) -> Look<ShapeLook> {
-        self.drawn_tinted(style, (geometry, fill), CHART_STYLE_LINE_TINT)
+        self.drawn_tinted(doc, style, (geometry, fill), CHART_STYLE_LINE_TINT)
     }
 
     /// Like [`Self::drawn`], using linear-light tint `tint` for bare tinted lines (e.g.
     /// [`CHART_STYLE_LINE_TINT`] for axes/major gridlines, [`CHART_STYLE_MINOR_GRID_TINT`] for
     /// minor gridlines).
     fn drawn_tinted(
-        self,
+        mut self,
+        doc: &Document,
         style: StyleLineMode,
         (geometry, fill): (Geometry, Option<DrawColor>),
         tint: i64,
     ) -> Look<ShapeLook> {
-        if self.written || style == StyleLineMode::None {
+        let ElementSource::Props(props) = self.source else {
+            self.look
+                .warnings
+                .extend(self.extra_warnings, std::convert::identity);
+            return self.look;
+        };
+        if style == StyleLineMode::None {
+            self.look
+                .warnings
+                .extend(self.extra_warnings, std::convert::identity);
             return self.look;
         }
-        let color = if fill.is_none() && style == StyleLineMode::LegacyDarkAxes {
+        let color = if fill.is_none()
+            && tint == CHART_STYLE_LINE_TINT
+            && style == StyleLineMode::LegacyDarkAxes
+        {
             DrawColor::scheme(SchemeSlot::Dark1)
         } else {
             DrawColor::scheme(SchemeSlot::Dark1).tinted(tint)
         };
+        let mut warnings = Warnings::new();
         // The first line style of the theme's format scheme.
-        let look = ShapeLook::in_line_style(geometry, fill, (color, 1));
-        Warned::new(look, Warnings::new())
+        let look = ShapeLook::read_over_line_style(
+            doc,
+            props,
+            (geometry, fill),
+            (color, 1),
+            &mut warnings,
+        );
+        warnings.extend(self.extra_warnings, std::convert::identity);
+        Warned::new(look, warnings)
     }
 }
 
@@ -5520,11 +5559,18 @@ impl DataTableMarkup {
     /// Resolves `self` against chart text defaults and `style`, appending any look/fill warnings.
     fn resolve(
         self,
+        doc: &Document,
         text: &ChartText,
         style: StyleLineMode,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> DataTable {
-        let border = self.border.drawn(style, (Geometry::Line, None));
+        let border_style = match style {
+            StyleLineMode::None => StyleLineMode::None,
+            StyleLineMode::Tinted | StyleLineMode::LegacyDarkAxes | StyleLineMode::DarkTinted => {
+                StyleLineMode::Tinted
+            }
+        };
+        let border = self.border.drawn(doc, border_style, (Geometry::Line, None));
         extend_warnings(warnings, [border.warnings, self.fill.warnings]);
         DataTable {
             borders: self.borders,
@@ -5658,18 +5704,20 @@ impl ChartModel {
         let mut warnings = Warnings::new();
         let area = ShapeLook::read(doc, (area_props, None), &mut warnings);
         // F-Office does not draw a picture fill of a chart area, nor its shadow.
+        let mut extra_warnings = Warnings::new();
         if area.shadow().is_some() {
-            warnings.push(DrawingMlWarning::FeatureNotSupported {
+            extra_warnings.push(DrawingMlWarning::FeatureNotSupported {
                 feature: DrawingMlFeature::Shadow,
             });
         }
-        warnings.extend(
+        extra_warnings.extend(
             picture_fill_warning(doc, area_props),
             std::convert::identity,
         );
         let area = ElementLook {
             look: Warned::new(area, warnings),
-            written: area_props.is_some(),
+            source: ElementSource::Props(area_props),
+            extra_warnings,
         };
         let space_size_hundredths = text_size_hundredths(reader, space);
         Ok(Self {
@@ -5893,6 +5941,7 @@ impl Scatter {
     /// fill draws its markers alone.
     fn drawn(
         self,
+        doc: &Document,
         palette: Option<StylePalette>,
         rules: PlotRules,
     ) -> Result<(ChartGroup, Vec<ChartSeries>, FormatCode), ChartReason> {
@@ -5938,7 +5987,7 @@ impl Scatter {
         let mut unused = Warnings::new();
         let ResolvedLines { looks, series, .. } =
             self.lines
-                .drawn(palette, HiddenLine::MarkersAlone, rules, &mut unused)?;
+                .drawn(doc, palette, HiddenLine::MarkersAlone, rules, &mut unused)?;
         Ok((
             ChartGroup::Scatter {
                 looks,
@@ -6272,12 +6321,13 @@ impl Lines {
     /// color.
     fn drawn(
         self,
+        doc: &Document,
         palette: Option<StylePalette>,
         hidden: HiddenLine,
         rules: PlotRules,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Result<ResolvedLines, ChartReason> {
-        self.drawn_with(palette, hidden, rules, None, warnings)
+        self.drawn_with(doc, palette, hidden, rules, None, warnings)
     }
 
     /// Resolves a line group, optionally using `(offset, total)` from a combination chart so
@@ -6285,6 +6335,7 @@ impl Lines {
     /// count.
     fn drawn_with(
         mut self,
+        doc: &Document,
         palette: Option<StylePalette>,
         hidden: HiddenLine,
         rules: PlotRules,
@@ -6297,9 +6348,11 @@ impl Lines {
         let stacking = rules
             .bar_stacking(self.grouping)
             .map_err(|_| ChartReason::StackedLines)?;
-        let extras = self
-            .extras
-            .resolve(rules.draws_style_look() && combo_colors.is_none(), warnings)?;
+        let extras = self.extras.resolve(
+            doc,
+            rules.draws_style_look() && combo_colors.is_none(),
+            warnings,
+        )?;
         if !rules.draws_smooth_lines() && self.settings.iter().any(|line| line.smooth) {
             return Err(ChartReason::SmoothLines);
         }
@@ -6742,11 +6795,12 @@ impl Part {
     /// every chart draws its value axis' line and its tick marks outside the axes. A chart that
     /// shows a data table, which F-Office does not draw, gives [`ChartReason::DataTable`] when
     /// it meets every other condition.
-    fn of(chart: ChartModel, rules: PlotRules) -> Result<Look<Self>, ChartReason> {
+    fn of(doc: &Document, chart: ChartModel, rules: PlotRules) -> Result<Look<Self>, ChartReason> {
         let (axis_lines, line_palette, style_palette, style) =
             chart_style_modes(chart.style, rules);
         let mut warnings = Warnings::new();
         let mut resolved = drawn_group(
+            doc,
             chart.groups,
             &chart.axes,
             (line_palette, style_palette),
@@ -6762,6 +6816,7 @@ impl Part {
         let legend = drawn_legend(chart.legend, &chart.text);
         group_limits(resolved.x_format.as_ref(), &category_axis)?;
         let secondary_axis = build_secondary_axis(
+            doc,
             secondary_val_axis,
             (&resolved.group, &resolved.series),
             (&chart.text, rules, axis_lines, style),
@@ -6784,6 +6839,7 @@ impl Part {
             chart.date_1904,
         );
         let resolved = resolve_series_table(
+            doc,
             (resolved.series, resolved.vary_by_category),
             date_ctx,
             (rules, plot_place, &chart.text, style_palette, style),
@@ -6791,6 +6847,7 @@ impl Part {
         )?;
         let (scale, display_units) = (value_axis.set_scale(), value_axis.display_units);
         let (lines, category_label_fill, value_label_fill) = drawn_lines(
+            doc,
             chart.area,
             (category_axis, value_axis),
             (axis_lines, style, &group),
@@ -6920,6 +6977,7 @@ struct ResolvedSeries {
 
 /// Resolves drawn series, bar outlines, category labels, and optional data table for a chart part.
 fn resolve_series_table(
+    doc: &Document,
     (mut drawn_series, vary_by_category): (Vec<ChartSeries>, bool),
     (group, category_axis, blanks, data_table_markup, date_1904): (
         &ChartGroup,
@@ -6956,10 +7014,11 @@ fn resolve_series_table(
             .collect(),
     );
     let mut series_error_bars =
-        error_bars::resolve_series_error_bars(group, &mut drawn_series, rules, warnings);
+        error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
     let dark_text =
         (style == StyleLineMode::DarkTinted).then_some(DrawColor::scheme(SchemeSlot::Light1));
     let series_trendlines = trendlines::resolve_series_trendlines(
+        doc,
         group,
         &mut drawn_series,
         (rules, text, dark_text),
@@ -6983,6 +7042,7 @@ fn resolve_series_table(
         None
     };
     let (mut categories, data_table) = resolve_categories_and_data_table(
+        doc,
         &series,
         data_table_markup,
         (rules, plot_place, group, text, style),
@@ -7077,6 +7137,7 @@ fn chart_style_modes(
 
 /// Validates category count and resolves `data_table` when supported on the target and chart group.
 fn resolve_categories_and_data_table(
+    doc: &Document,
     series: &[Series],
     data_table: Option<DataTableMarkup>,
     (rules, plot_place, group, text, style): (
@@ -7110,7 +7171,7 @@ fn resolve_categories_and_data_table(
             ChartGroup::Scatter { .. } | ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. }
         );
     let categories = categories_of(series, unequal, data_table.is_some() && !supported)?;
-    let resolved = data_table.map(|table| Box::new(table.resolve(text, style, warnings)));
+    let resolved = data_table.map(|table| Box::new(table.resolve(doc, text, style, warnings)));
     Ok((categories, resolved))
 }
 
@@ -7126,6 +7187,7 @@ fn extend_warnings<const N: usize>(
 
 /// Resolves the chart area, axis, gridline, tick strokes, and axis label fills for the primary axes.
 fn drawn_lines(
+    doc: &Document,
     area: ElementLook,
     (category_axis, value_axis): (Axis, Axis),
     (axis_lines, style, group): (bool, StyleLineMode, &ChartGroup),
@@ -7156,6 +7218,7 @@ fn drawn_lines(
         .then_some(value_axis.minor_gridlines)
         .flatten();
     let lines = DrawnLines::of(
+        doc,
         area,
         (x_gridlines, x_minor_gridlines, cat_line, cat_ticks),
         (
@@ -7344,6 +7407,7 @@ fn secondary_val_axis_id(axes: &[Axis]) -> Option<String> {
 
 /// Resolves a single `<c:lineChart>` group into [`DrawnGroup`].
 fn drawn_single_lines(
+    doc: &Document,
     lines: Lines,
     line_palette: Option<StylePalette>,
     hidden_line: HiddenLine,
@@ -7355,7 +7419,7 @@ fn drawn_single_lines(
         stacking,
         extras,
         series,
-    } = lines.drawn(line_palette, hidden_line, rules, warnings)?;
+    } = lines.drawn(doc, line_palette, hidden_line, rules, warnings)?;
     Ok(DrawnGroup {
         group: ChartGroup::Lines {
             looks,
@@ -7375,6 +7439,7 @@ fn drawn_single_lines(
 /// ([`Lines::drawn`]), scatter points on a target that does not draw them (`rules`,
 /// [`PlotRules::draws_scatter`]) or that are not a drawn case's ([`Scatter::drawn`]).
 fn drawn_group(
+    doc: &Document,
     groups: Vec<Group>,
     axes: &[Axis],
     (line_palette, style_palette): (Option<StylePalette>, Option<StylePalette>),
@@ -7389,16 +7454,16 @@ fn drawn_group(
     let bars = match <[Group; 1]>::try_from(groups) {
         Ok([Group::Bars(bars)]) => bars,
         Ok([Group::Lines(lines)]) => {
-            return drawn_single_lines(lines, line_palette, hidden_line, rules, warnings);
+            return drawn_single_lines(doc, lines, line_palette, hidden_line, rules, warnings);
         }
         Ok([Group::Areas(areas)]) => {
-            return drawn_areas(areas, style_palette, rules, warnings);
+            return drawn_areas(doc, areas, style_palette, rules, warnings);
         }
         Ok([Group::Scatter(scatter)]) => {
             if !rules.draws_scatter() {
                 return Err(ChartReason::Scatter);
             }
-            let (group, series, x_format) = scatter.drawn(line_palette, rules)?;
+            let (group, series, x_format) = scatter.drawn(doc, line_palette, rules)?;
             return Ok(DrawnGroup {
                 group,
                 series,
@@ -7412,6 +7477,7 @@ fn drawn_group(
         Err(groups) => {
             let sec_val_id = secondary_val_axis_id(axes);
             return drawn_combo(
+                doc,
                 groups,
                 (line_palette, style_palette),
                 sec_val_id.as_deref(),
@@ -7531,6 +7597,7 @@ fn apply_group_axis_settings(group: &mut ChartGroup, category_axis: &Axis, value
 /// Resolves a 2-D `<c:areaChart>` group under `rules` and `style_palette`, failing closed on
 /// targets without the style look or with unknown grouping.
 fn drawn_areas(
+    doc: &Document,
     areas: Areas,
     style_palette: Option<StylePalette>,
     rules: PlotRules,
@@ -7554,13 +7621,13 @@ fn drawn_areas(
     }
     let mut outlines = Vec::with_capacity(areas.outlines.len());
     for outline in areas.outlines {
-        let written = outline.written;
-        let resolved = outline.drawn(StyleLineMode::None, (Geometry::Line, None));
+        let written = outline.is_written();
+        let resolved = outline.drawn(doc, StyleLineMode::None, (Geometry::Line, None));
         extend_warnings(warnings, [resolved.warnings]);
         outlines.push(written.then_some(resolved.value));
     }
     let drop_lines = areas.drop_lines.map(|drop| {
-        let resolved = drop.drawn(StyleLineMode::Tinted, (Geometry::Line, None));
+        let resolved = drop.drawn(doc, StyleLineMode::Tinted, (Geometry::Line, None));
         extend_warnings(warnings, [resolved.warnings]);
         Box::new(resolved.value)
     });
@@ -7582,6 +7649,7 @@ fn drawn_areas(
 /// `c:lineChart` standard lines) under `rules`, returning `ChartReason::NotOneGroup` for any
 /// other multi-group plot area or when the target does not draw combination charts.
 fn drawn_combo(
+    doc: &Document,
     groups: Vec<Group>,
     (line_palette, style_palette): (Option<StylePalette>, Option<StylePalette>),
     secondary_val_id: Option<&str>,
@@ -7594,6 +7662,7 @@ fn drawn_combo(
         }
         Ok([Group::Lines(first), Group::Lines(second)]) => {
             return drawn_dual_lines(
+                doc,
                 (first, second),
                 line_palette,
                 secondary_val_id,
@@ -7641,6 +7710,7 @@ fn drawn_combo(
         series: line_series,
         ..
     } = lines.drawn_with(
+        doc,
         line_palette,
         hidden_line,
         rules,
@@ -7669,6 +7739,7 @@ fn drawn_combo(
 /// secondary right `valAx`) under `ChartStyleLook::StyleTwo`, ordering primary lines before
 /// secondary lines regardless of XML element order.
 fn drawn_dual_lines(
+    doc: &Document,
     (first, second): (Lines, Lines),
     line_palette: Option<StylePalette>,
     secondary_val_id: Option<&str>,
@@ -7689,6 +7760,7 @@ fn drawn_dual_lines(
     let total = pri_count + secondary.series.len();
     let line_ax_ids = secondary.ax_ids.clone();
     let pri = primary.drawn_with(
+        doc,
         line_palette,
         HiddenLine::MarkersAlone,
         rules,
@@ -7696,6 +7768,7 @@ fn drawn_dual_lines(
         warnings,
     )?;
     let sec = secondary.drawn_with(
+        doc,
         line_palette,
         HiddenLine::MarkersAlone,
         rules,
@@ -8237,6 +8310,7 @@ fn axis_ids_of(doc: &Document, node: NodeId) -> Vec<String> {
 
 /// Builds a [`SecondaryValueAxis`] from the optional parsed secondary right `valAx`.
 fn build_secondary_axis(
+    doc: &Document,
     sec: Option<Axis>,
     (group, series): (&ChartGroup, &[ChartSeries]),
     (text, rules, axis_lines, style): (&ChartText, PlotRules, bool, StyleLineMode),
@@ -8256,7 +8330,7 @@ fn build_secondary_axis(
     let scale = sec.set_scale();
     let (sec_line, sec_ticks) = shown_axis_line(sec.deleted, sec.line, sec.tick_marks);
     let line = if axis_lines {
-        let drawn = sec_line.drawn(style, (Geometry::Line, None));
+        let drawn = sec_line.drawn(doc, style, (Geometry::Line, None));
         warnings.extend(drawn.warnings, std::convert::identity);
         drawn.value
     } else {
@@ -8479,7 +8553,8 @@ fn line_look(doc: &Document, node: NodeId) -> ElementLook {
     let look = ShapeLook::read_line(doc, props, &mut warnings);
     ElementLook {
         look: Warned::new(look, warnings),
-        written: props.is_some(),
+        source: ElementSource::Props(props),
+        extra_warnings: Warnings::new(),
     }
 }
 
