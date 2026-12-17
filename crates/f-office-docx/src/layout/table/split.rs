@@ -17,7 +17,7 @@ use f_office_paint::Item;
 use f_office_units::Length;
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
-use super::merges::{Carried, Merges, Open};
+use super::merges::{Carried, Merges, Open, RegionCut};
 use super::rows::{cell_fills, stays_here};
 use super::shape::{Above, PageEdges};
 use super::{Shape, Slot, align, move_items, move_items_by};
@@ -1238,38 +1238,39 @@ impl Layout<'_> {
     }
 
     /// Lays out the content of the first cell of a merged region below `top`, as a cell of a
-    /// row that splits: the lines that end below `limit`, with the cell's bottom margin, go on
-    /// below `base` on the next page. Gives the bottom of the content on this page, and the
-    /// part that goes on. `moved_on` is as for [`Self::content`].
+    /// row that splits: the lines that end below the limit of `cut`, with the cell's bottom
+    /// margin, go on below its base on the next page. Gives the bottom of the content on this
+    /// page, and the part that goes on. `moved_on` is as for [`Self::content`].
     pub(super) fn region_content(
         &mut self,
         slot: &Slot,
         top: Length,
-        (limit, base): (Length, Length),
+        cut: RegionCut,
         moved_on: bool,
     ) -> (super::rows::CellBottom, Option<Carried>) {
-        self.region_content_with(slot, top, (limit, base), (moved_on, false))
+        self.region_content_with(slot, top, cut, (moved_on, false))
     }
 
-    /// Re-fragments a vertically merged region at the bottom `row_bottom` of the last row on this
-    /// page without deducting bottom cell margin at the internal row boundary and while keeping at
-    /// least the first line on this page unless widow control moves it.
+    /// Re-fragments a vertically merged region at the limit of `cut`, the bottom of the last row
+    /// on this page, without deducting bottom cell margin at the internal row boundary and while
+    /// keeping at least the first line on this page unless widow control moves it.
     pub(super) fn recut_region_content(
         &mut self,
         slot: &Slot,
         top: Length,
-        (row_bottom, base): (Length, Length),
+        cut: RegionCut,
     ) -> (super::rows::CellBottom, Option<Carried>) {
-        self.region_content_with(slot, top, (row_bottom, base), (false, true))
+        self.region_content_with(slot, top, cut, (false, true))
     }
 
     fn region_content_with(
         &mut self,
         slot: &Slot,
         top: Length,
-        (limit, base): (Length, Length),
+        cut: RegionCut,
         (moved_on, internal_cut): (bool, bool),
     ) -> (super::rows::CellBottom, Option<Carried>) {
+        let RegionCut { limit, base, .. } = cut;
         let first_limit = if internal_cut {
             limit
         } else {
@@ -1288,7 +1289,13 @@ impl Layout<'_> {
         };
         // The region's content has no later limit, so the part that goes on is its last, and
         // the records of its lines are the last of the cell's.
-        let last_part = fragment.parts.pop().unwrap_or_default();
+        let mut last_part = fragment.parts.pop().unwrap_or_default();
+        // In a cell's part, the records of the lines that go on leave until their part is
+        // placed, which lays them out again.
+        if cut.in_cell && last_part.records.end == self.output.placed.len() {
+            self.output.placed.truncate(last_part.records.start);
+            last_part.records = last_part.records.start..last_part.records.start;
+        }
         let part = Carried {
             items: last_part.items,
             base,
@@ -1784,6 +1791,17 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
             fn_note_floors: Vec::new(),
         };
     };
+    carried_cell((close_margin, open.bottom), (part, next), carried)
+}
+
+/// The cell of a row that splits whose merged region's content goes on with `part` below
+/// `next` on the next page: the cell's part on this page ends at `end`, the items for the next
+/// page go to `carried`, and each part of the cell ends `close_margin` below its content.
+pub(super) fn carried_cell(
+    (close_margin, end): (Length, Length),
+    (part, next): (&Carried, Length),
+    carried: &mut Vec<Item>,
+) -> SplitCell {
     let dy = next - part.base;
     let mut items = part.items.clone();
     move_items(&mut items, dy);
@@ -1797,14 +1815,14 @@ fn region_part(slot: &Slot, open: &Open, next: Length, carried: &mut Vec<Item>) 
         })
         .collect();
     SplitCell {
-        end: open.bottom,
+        end,
         next_end: part.bottom + dy + close_margin,
         keeps: true,
         continues: true,
         page_part: None,
         next_notes: part.notes.clone(),
         later,
-        carried_from: 0,
+        carried_from: part.records.start,
         fn_overflow: None,
         fn_note_floors: Vec::new(),
     }

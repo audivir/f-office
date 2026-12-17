@@ -7,7 +7,9 @@ use f_office_units::{Edges, Length};
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
-use super::merges::{Carried, ContentStart, FirstCut, Merges, Open, RegionStart, Regions};
+use super::merges::{
+    Carried, ContentStart, FirstCut, Merges, Open, RegionCut, RegionStart, Regions,
+};
 use super::split::NO_LIMIT;
 use super::shape::{Above, HeaderRoom, PageEdges};
 use super::{
@@ -759,6 +761,36 @@ impl Layout<'_> {
         })
     }
 
+    /// Where the content of a merged region that row `index` of `shape` starts breaks: at the
+    /// page's foot as the lines of a row do, with the lines below it going on on the next page;
+    /// in a table in a cell of a row that splits, at the foot of the cell's part where the
+    /// target's content of a merged cell goes on page by page and the region ends in a row that
+    /// starts or goes on with no other region. None where the content stays whole.
+    fn region_cut(&self, shape: &Shape, index: usize, merges: &Merges) -> Option<RegionCut> {
+        let below = shape.bottom_border(index);
+        if merges.paginate && self.fragment.is_none() {
+            return Some(RegionCut {
+                limit: self.body_end() - below,
+                base: self.next_area_top(),
+                in_cell: false,
+            });
+        }
+        let part = merges.holder.filter(|_| {
+            decisions::merged_content_pages(&self.context.quirks) && shape.regions_end_alone(index)
+        })?;
+        Some(RegionCut {
+            limit: part.limit - below,
+            base: part.next_top,
+            in_cell: true,
+        })
+    }
+
+    /// The index of the page, or of the part of the cell that holds the table, that the rows of
+    /// `merges` fill now.
+    pub(super) fn area_index(&self, merges: &Merges) -> usize {
+        merges.holder.map_or(self.output.pages.len(), |part| part.step)
+    }
+
     /// Lays out the cells of a row with its top at `top`, draws its borders and returns its
     /// height. The top border comes first. Below it, the row is as tall as its tallest cell,
     /// within the limits of the row height rule. A cell that is not at the top of its column
@@ -783,14 +815,7 @@ impl Layout<'_> {
         };
         let mark = self.row_mark();
         let row_rests = self.table_twips.row;
-        // The content of a merged region breaks at the page's foot as the lines of a row do,
-        // and the lines below it go on on the next page.
-        let carry = (merges.paginate && self.fragment.is_none()).then(|| {
-            (
-                self.body_end() - shape.bottom_border(index),
-                self.next_area_top(),
-            )
-        });
+        let carry = self.region_cut(shape, index, merges);
         // A cell that moves for its vertical alignment is laid out again, which gives its
         // warnings again.
         let trial = self.output.start_trial();
@@ -962,8 +987,13 @@ impl Layout<'_> {
     /// Re-cuts open vertically merged regions that started on this page and overflowed below `top`
     /// (the bottom of this page's last fitted row), returning the indices in `merges.open` that
     /// were re-cut.
-    fn recut_open_merges(&mut self, shape: &Shape, merges: &mut Merges, top: Length) -> Vec<usize> {
-        let page = self.output.pages.len();
+    pub(super) fn recut_open_merges(
+        &mut self,
+        shape: &Shape,
+        merges: &mut Merges,
+        top: Length,
+    ) -> Vec<usize> {
+        let page = self.area_index(merges);
         let mut recut = Vec::new();
         for idx in 0..merges.open.len() {
             if self.recut_one_open_merge(shape, merges, idx, page, top) {
@@ -1026,8 +1056,13 @@ impl Layout<'_> {
         if let Some(from) = &start.laid_from {
             self.numbering.restore_counters(&from.counters);
         }
+        let cut = RegionCut {
+            limit: top,
+            base,
+            in_cell: merges.holder.is_some(),
+        };
         let (new_bottom, new_carried) = self.layout_without_warnings(|layout| {
-            layout.recut_region_content(slot, start.top, (top, base))
+            layout.recut_region_content(slot, start.top, cut)
         });
         self.numbering.restore_counters(&counters);
         let new_items = new_items_start..self.items.len();
@@ -1075,9 +1110,10 @@ impl Layout<'_> {
         (slots, index, row_top, inner): (&[Slot], usize, RowTop, Length),
         contents: &mut RowContents,
         started: Vec<(usize, Length)>,
-        carry: Option<(Length, Length)>,
+        carry: Option<RegionCut>,
         merges: &mut Merges,
     ) {
+        let area = self.area_index(merges);
         for (i, bottom) in started {
             if let (Some(slot), Some((items, _))) = (slots.get(i), contents.laid.get(i)) {
                 let (records, has_notes) =
@@ -1098,15 +1134,15 @@ impl Layout<'_> {
                         row_top: row_top.at,
                         sides: (slot.left, slot.right),
                         top: inner,
-                        pages: self.output.pages.len(),
+                        pages: area,
                         records,
-                        base: carry.map(|(_, base)| base),
+                        base: carry.map(|cut| cut.base),
                         has_notes,
                         rests: contents.rests.get(i).copied().unwrap_or_default(),
                         laid_from,
                         // The content breaks above the cell's bottom margin there.
                         first_cut: FirstCut {
-                            limit: carry.map_or(NO_LIMIT, |(limit, _)| limit - slot.margins.bottom),
+                            limit: carry.map_or(NO_LIMIT, |cut| cut.limit - slot.margins.bottom),
                             keeps_first: false,
                         },
                         later: Vec::new(),
@@ -1280,7 +1316,7 @@ impl Layout<'_> {
         slots: &[Slot],
         inner: Length,
         shifts: &[(Length, Option<MovedTop>)],
-        (carry, moved_on): (Option<(Length, Length)>, bool),
+        (carry, moved_on): (Option<RegionCut>, bool),
     ) -> RowContents {
         let mut contents = RowContents {
             laid: Vec::new(),
@@ -1330,7 +1366,7 @@ impl Layout<'_> {
         &mut self,
         slot: &Slot,
         (top, moved): (Length, Option<MovedTop>),
-        (carry, moved_on): (Option<(Length, Length)>, bool),
+        (carry, moved_on): (Option<RegionCut>, bool),
     ) -> LaidCell {
         let start = self.items.len();
         let lines = self.output.placed.len();

@@ -8,7 +8,7 @@ use std::ops::Range;
 use f_office_units::Length;
 
 use super::borders::RowTop;
-use super::merges::Merges;
+use super::merges::{HolderPart, Merges};
 use super::shape::Above;
 use super::split::{Fragment, Part, SplitCell, keeps_lines};
 use super::{Shape, Slot, align};
@@ -24,6 +24,7 @@ impl Layout<'_> {
         merges: &mut Merges,
         holder: &mut Fragment,
     ) {
+        merges.holder = Some(self.holder_part(holder));
         let mark = self.mark();
         let open = merges.open.clone();
         let top = self.y;
@@ -39,9 +40,12 @@ impl Layout<'_> {
         if let Some(above) = first {
             merges.page_start = Some((index, above));
         }
+        // A row that ends a merged region whose content goes on splits, so that its parts hold
+        // the rest of the content.
+        let carries = merges.ends_carried(shape.slots(index));
         let height = self.row_at(shape, index, top, merges, holder.moved_on());
         let limit = self.part_limits_of(holder).limit;
-        if top + height + shape.foot_border(index) <= limit {
+        if !carries && top + height + shape.foot_border(index) <= limit {
             self.move_to(top + height);
             holder.keep_inner_row();
             return;
@@ -49,9 +53,9 @@ impl Layout<'_> {
         self.rewind(&mark);
         merges.open.clone_from(&open);
         // A row at the top of a part for a later page splits also with `w:cantSplit`: it is
-        // taller than the page. A row with vertically merged cells stays whole.
-        let slots = shape.slots(index);
-        let joined = !open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below);
+        // taller than the page. A row with vertically merged cells stays whole, unless it ends
+        // a merged region whose content goes on.
+        let joined = !carries && self.joined_row(shape, index, merges);
         let whole = shape
             .grid
             .table
@@ -67,7 +71,7 @@ impl Layout<'_> {
         if !joined
             && (new || !whole)
             && minimum
-            && self.split_carried_row(shape, (index, top), (first, later), holder)
+            && self.split_carried_row(shape, (index, top), (first, later), (holder, merges))
         {
             return;
         }
@@ -83,8 +87,27 @@ impl Layout<'_> {
         self.carried_row(shape, index, merges, holder);
     }
 
+    /// Whether row `index` of `shape` goes on with a merged region of `merges` or has a cell that
+    /// starts or goes on with one.
+    fn joined_row(&self, shape: &Shape, index: usize, merges: &Merges) -> bool {
+        let slots = shape.slots(index);
+        !merges.open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below)
+    }
+
+    /// The part of the cell `holder` that the rows of a table in the cell fill now.
+    fn holder_part(&self, holder: &Fragment) -> HolderPart {
+        let limits = self.part_limits_of(holder);
+        HolderPart {
+            step: holder.step(),
+            limit: limits.limit,
+            next_top: limits.next_top,
+        }
+    }
+
     /// Closes the active part of `holder` before nested row `index` at `top`, advances to the
-    /// next part, and resets open vertical merges to start at that new part's top.
+    /// next part, and starts the open vertical merges at that new part's top. Where the
+    /// target's content of a merged cell goes on page by page, the content of a region is cut
+    /// at `top` and goes on there.
     fn finish_carried_part(
         &mut self,
         shape: &Shape,
@@ -95,6 +118,7 @@ impl Layout<'_> {
         holder: &mut Fragment,
     ) {
         let foot = self.carried_part_foot(shape, index, top);
+        self.recut_open_merges(shape, merges, top);
         // On a target that aligns a merged cell in its part on the page, the content of a
         // region that stays on this part takes its alignment in the region's rows here.
         if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
@@ -106,16 +130,13 @@ impl Layout<'_> {
         self.end_turned_regions(shape, merges, top);
         self.move_to(foot);
         self.end_part(holder, self.output.placed.len());
+        merges.holder = Some(self.holder_part(holder));
         // The part after it fills page items of its own: each region that goes on resets its
         // bounds to this part's top (so its closing row measures from this part rather than the
-        // previous page's bottom) and opens a fills entry before the row for its later cells.
+        // previous page's bottom), with the content that it carries there, and opens a fills
+        // entry before the row for its later cells.
         let base = self.y + Shape::top_part(&Self::next_page_slots(shape, index, later));
-        for open in &mut merges.open {
-            open.fills = Some(self.items.open_fills());
-            let start = self.items.len();
-            open.bottom = base;
-            open.items = start..start;
-        }
+        self.place_carried((shape, index), merges, base, Length::ZERO);
     }
 
     /// Draws the line below the row before row `index`, now the last of its part of the cell, at
@@ -142,14 +163,15 @@ impl Layout<'_> {
     /// Splits row `index` of a table in a cell between the part of the cell that is being
     /// filled and the parts after it, as [`Self::split_row`] splits a row between pages, with
     /// what lies above its part here and above its later parts (`first`, `later`; the row before
-    /// it where none). Says whether a line of each cell that goes on stays in the part being
-    /// filled.
+    /// it where none). A cell that ends a merged region of `merges` whose content goes on holds
+    /// that content over the parts, and the region ends with the row. Says whether a line of
+    /// each cell that goes on stays in the part being filled.
     fn split_carried_row(
         &mut self,
         shape: &Shape,
         (index, top): (usize, Length),
         (first, later): (Option<Above>, Option<Above>),
-        holder: &mut Fragment,
+        (holder, merges): (&mut Fragment, &mut Merges),
     ) -> bool {
         let holder_limits = self.part_limits_of(holder);
         let records = self.output.placed.len();
@@ -183,7 +205,12 @@ impl Layout<'_> {
         for slot in slots {
             let from = self.output.placed.len();
             let bounds = (top + border, &row_limits);
-            cells.push(self.split_cell(slot, bounds, &mut carried, moved_on));
+            let region = (shape, slot);
+            let cell = match self.carried_region_cell(region, merges, &row_limits, &mut carried) {
+                Some(cell) => cell,
+                None => self.split_cell(slot, bounds, &mut carried, moved_on),
+            };
+            cells.push(cell);
             spans.push(from..self.output.placed.len());
         }
         let min_end = (top + Self::minimum(shape, index)).min(row_limits.limit);
@@ -227,6 +254,8 @@ impl Layout<'_> {
             self.cell_borders(slot, (RowTop::without_rest(top), end), last);
         }
         self.move_to(end);
+        // The regions that the row ends close with it.
+        merges.open.retain(|open| !(slots.iter()).any(|slot| slot.first == open.first));
         true
     }
 

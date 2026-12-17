@@ -103,6 +103,29 @@ pub(super) struct LaterPart {
     pub(super) moved: (Length, Length),
 }
 
+/// Where the content of a merged region breaks as the region's first row lays it out: the
+/// lowest bottom of a line of its part there, and the top that the part after it is laid out
+/// below. In a table in a cell of a row that splits (`in_cell`), the records of the lines of
+/// each part of the cell stand together, so the records of the lines that go on leave the
+/// records until their part is placed, which lays them out again; on the pages of the body,
+/// they wait in their place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RegionCut {
+    pub(super) limit: Length,
+    pub(super) base: Length,
+    pub(super) in_cell: bool,
+}
+
+/// The part of the cell of a row that splits that the rows of a table in the cell fill: its
+/// index among the cell's parts, the lowest bottom of a line in it, and the top of the content
+/// of the part after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct HolderPart {
+    pub(super) step: usize,
+    pub(super) limit: Length,
+    pub(super) next_top: Length,
+}
+
 /// The part of a merged region's content that goes on on the next page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Carried {
@@ -163,6 +186,9 @@ pub(super) struct Merges {
     /// Whether the rows go on past the end of the column or page where they start, or stop
     /// there for a trial that measures the table's part there.
     pub(super) first_part: FirstPart,
+    /// For a table in a cell of a row that splits, the part of that cell that its rows fill
+    /// now; none for a table whose rows fill pages.
+    pub(super) holder: Option<HolderPart>,
 }
 
 /// Whether the rows of a table go on past the end of the column or page where they start, as a

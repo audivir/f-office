@@ -313,6 +313,25 @@ impl<'t> Shape<'t> {
         })
     }
 
+    /// Whether each merged region that row `index` starts ends in a row that starts or goes on
+    /// with no other merged region: a row with no cell that a merged cell goes on below.
+    pub(super) fn regions_end_alone(&self, index: usize) -> bool {
+        (self.slots(index).iter())
+            .filter(|slot| slot.merged_below && !slot.merged_above())
+            .all(|slot| {
+                self.region_end(index, slot.first)
+                    .is_some_and(|end| self.slots(end).iter().all(|cell| !cell.merged_below))
+            })
+    }
+
+    /// The row below row `index` where the merged region whose first grid column is `first`
+    /// ends: its cell there has no merged cell below it.
+    fn region_end(&self, index: usize, first: usize) -> Option<usize> {
+        (index + 1..self.grid.table.rows.len()).find(|&row| {
+            (self.slots(row).iter()).any(|cell| cell.first == first && !cell.merged_below)
+        })
+    }
+
     /// The cells of a row with their grid lines, margins and borders, where the row stands at
     /// the page's edges `edges`: the kept slots between two rows on one page, and slots built
     /// for the row at a page's top or foot.

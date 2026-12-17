@@ -4,7 +4,9 @@
 //! bottom of the page's last row of the region where the next row moves whole to the next page,
 //! and at the limits of the row that ends the region where that row splits. The layout lays the
 //! content out again from its start each time its cut on a page changes, with its parts on the
-//! pages before as they stand there, so that the lines stay as they are laid out once.
+//! pages before as they stand there, so that the lines stay as they are laid out once. A table
+//! in a cell of a row that splits does the same over the parts of the cell; there the records of
+//! a part's lines stand together, so a part's records come with its layout when it is placed.
 
 use std::ops::Range;
 
@@ -12,7 +14,7 @@ use f_office_paint::Item;
 use f_office_units::Length;
 
 use super::merges::{Carried, LaterPart, Merges, RegionStart};
-use super::split::{FilledPart, NO_LIMIT, Part, PartLimits};
+use super::split::{FilledPart, NO_LIMIT, Part, PartLimits, SplitCell, carried_cell};
 use super::{Shape, Slot, move_items_by};
 use crate::layout::notes::PageNotes;
 use crate::layout::{Layout, PlacedLine, decisions};
@@ -67,6 +69,18 @@ impl RegionStart {
 }
 
 impl Layout<'_> {
+    /// The lowest bottom of a line on the page, or in the part of the cell that holds the
+    /// table, that the rows of `merges` fill now.
+    fn area_limit(&self, merges: &Merges) -> Length {
+        merges.holder.map_or_else(|| self.body_end(), |part| part.limit)
+    }
+
+    /// The top of the next page's body, or of the content of the next part of the cell that
+    /// holds the table, below which the content that the rows of `merges` carry is laid out.
+    fn next_area(&self, merges: &Merges) -> Length {
+        merges.holder.map_or_else(|| self.next_area_top(), |part| part.next_top)
+    }
+
     /// The start of the merged region `merges.open[at]` and its first cell, where the target's
     /// content of a merged cell goes on page by page and the region's content was laid out
     /// with a limit on its first page, without footnotes.
@@ -130,24 +144,29 @@ impl Layout<'_> {
         laid
     }
 
-    /// Puts the records of the lines of `parts` in the place of `old`, the records of the same
-    /// lines from the layout before, and gives each part with its items, the range of its
-    /// records and the bottom of its content, and the range of all their records. The same
-    /// lines give as many records; where they do not, the records after `old` move, and so do
-    /// the ranges of `merges` that name them.
+    /// Puts the records of the lines of the first `kept` of `parts` in the place of `old`, the
+    /// records of the same lines from the layout before, and gives each part with its items,
+    /// the range of its records (empty for a part after the first `kept`) and the bottom of its
+    /// content, and the range of all their records. The same lines give as many records; where
+    /// they do not, the records after `old` move, and so do the ranges of `merges` that name
+    /// them.
     fn placed_parts(
         &mut self,
         merges: &mut Merges,
-        old: Range<usize>,
+        (old, kept): (Range<usize>, usize),
         parts: Vec<LaidPart>,
     ) -> (Vec<Part>, Range<usize>) {
         let count = self.output.placed.len();
         let old = old.start.min(count)..old.end.min(count);
-        let lengths: Vec<usize> = parts.iter().map(|part| part.records.len()).collect();
         let mut records = Vec::new();
-        let mut parts: Vec<(Vec<Item>, Length)> = (parts.into_iter())
-            .map(|mut part| {
-                records.append(&mut part.records);
+        let mut lengths = Vec::with_capacity(parts.len());
+        let mut parts: Vec<(Vec<Item>, Length)> = (parts.into_iter().enumerate())
+            .map(|(index, mut part)| {
+                let keeps = index < kept;
+                lengths.push(if keeps { part.records.len() } else { 0 });
+                if keeps {
+                    records.append(&mut part.records);
+                }
                 (part.items, part.bottom)
             })
             .collect();
@@ -189,22 +208,30 @@ impl Layout<'_> {
         };
         let margin = slot.margins.bottom;
         // The lowest bottom of a line on this page, where the part lies before its move.
-        let limit = self.body_end() - shape.bottom_border(index) - margin - moved.1;
+        let limit = self.area_limit(merges) - shape.bottom_border(index) - margin - moved.1;
         start.later.push(LaterPart {
-            page: self.output.pages.len(),
+            page: self.area_index(merges),
             top: carried.base + slot.margins.top,
             limit,
             moved,
         });
         start.records = carried.records.clone();
-        if carried.bottom <= limit && carried.later.is_empty() {
-            set_start(merges, at, start);
-            return (carried, None);
-        }
+        // In a cell's part, the part's records come with its layout again, after the records
+        // so far there.
+        let tail = self.output.placed.len();
+        let old = match merges.holder {
+            Some(_) => tail..tail,
+            None if carried.bottom <= limit && carried.later.is_empty() => {
+                set_start(merges, at, start);
+                return (carried, None);
+            }
+            None => carried.records.clone(),
+        };
         let step = start.later.len();
-        let next = self.next_area_top();
+        let next = self.next_area(merges);
         let parts = self.relaid_parts(&slot, &start, (Rest::NextPage(next), step));
-        let (parts, records) = self.placed_parts(merges, carried.records.clone(), parts);
+        let kept = kept_records(merges);
+        let (parts, records) = self.placed_parts(merges, (old, kept), parts);
         start.records = records;
         set_start(merges, at, start);
         let mut parts = parts.into_iter();
@@ -231,7 +258,7 @@ impl Layout<'_> {
         at: usize,
         top: Length,
     ) -> bool {
-        let page = self.output.pages.len();
+        let page = self.area_index(merges);
         let Some((mut start, slot)) = self.flowing_region(shape, merges, at) else {
             return false;
         };
@@ -251,9 +278,10 @@ impl Layout<'_> {
         // The cut at a row's bottom takes no bottom margin: the region goes on below.
         part.limit = top - part.moved.1;
         let moved = part.moved;
-        let next = self.next_area_top();
+        let next = self.next_area(merges);
         let parts = self.relaid_parts(&slot, &start, (Rest::NextPage(next), start.later.len()));
-        let (parts, records) = self.placed_parts(merges, start.records.clone(), parts);
+        let old = (start.records.clone(), kept_records(merges));
+        let (parts, records) = self.placed_parts(merges, old, parts);
         start.records = records;
         let mut parts = parts.into_iter();
         let here = parts.next().unwrap_or_default();
@@ -337,18 +365,13 @@ impl Layout<'_> {
         if carried.bottom + moved <= limit && carried.later.is_empty() {
             return;
         }
-        // The region's part on this page is the last of its parts so far.
-        let page = self.output.pages.len();
-        let step = if start.pages == page {
-            0
-        } else {
-            start.later.len()
-        };
+        let step = self.page_step(merges, &start);
         let parts = self.relaid_parts(&slot, &start, (Rest::Split(limits), step + 1));
         if parts.is_empty() {
             return;
         }
-        let (parts, records) = self.placed_parts(merges, carried.records.clone(), parts);
+        let old = (carried.records.clone(), usize::MAX);
+        let (parts, records) = self.placed_parts(merges, old, parts);
         start.records = start.records.start..records.end;
         let mut parts = parts.into_iter();
         let next = parts.next().unwrap_or_default();
@@ -360,6 +383,60 @@ impl Layout<'_> {
             open.carried = Some(rest);
             open.start = Some(start);
         }
+    }
+
+    /// The index among the parts of the content of the merged region `start` of its part on
+    /// the page, or in the part of the cell that holds the table, that the rows of `merges`
+    /// fill now: the last of its parts so far.
+    fn page_step(&self, merges: &Merges, start: &RegionStart) -> usize {
+        if start.pages == self.area_index(merges) {
+            0
+        } else {
+            start.later.len()
+        }
+    }
+
+    /// The cell `slot` of a row of a table in a cell of a row that splits, the row of `shape`
+    /// that ends a merged region whose content goes on, with the limits of the row's cells over
+    /// its parts `limits`: the region's content laid out over those parts, as
+    /// [`Self::cut_region_for_split`] lays it out over the parts of a row of the body, with its
+    /// items for the next part going to `carried` and the records of its lines there and after
+    /// following the records so far. None where the cell ends no such region.
+    pub(super) fn carried_region_cell(
+        &mut self,
+        (shape, slot): (&Shape, &Slot),
+        merges: &mut Merges,
+        limits: &PartLimits,
+        carried: &mut Vec<Item>,
+    ) -> Option<SplitCell> {
+        let ends = slot.merged_above() && !slot.merged_below;
+        let at = (merges.open.iter())
+            .position(|open| ends && open.first == slot.first && open.carried.is_some())?;
+        let (start, first) = self.flowing_region(shape, merges, at)?;
+        let end = merges.open.get(at)?.bottom;
+        let step = self.page_step(merges, &start);
+        let parts = self.relaid_parts(&first, &start, (Rest::Split(limits), step + 1));
+        let tail = self.output.placed.len();
+        let (parts, _) = self.placed_parts(merges, (tail..tail, usize::MAX), parts);
+        let mut parts = parts.into_iter();
+        let next = parts.next().unwrap_or_default();
+        let part = Carried {
+            later: parts.collect(),
+            ..carried_from(next, limits.next_top)
+        };
+        let margin = slot.margins.bottom;
+        Some(carried_cell((margin, end), (&part, limits.next_top), carried))
+    }
+}
+
+/// How many parts of a merged region's content laid out again keep the records of their lines
+/// among the records: all of them on the pages of the body, where they wait in their place; in
+/// a part of the cell that holds the table, only the part placed there.
+fn kept_records(merges: &Merges) -> usize {
+    if merges.holder.is_some() {
+        1
+    } else {
+        usize::MAX
     }
 }
 
