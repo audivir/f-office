@@ -5104,8 +5104,10 @@ struct Axis {
     gridlines: Option<ElementLook>,
     /// The line of the axis itself (`c:spPr`).
     line: ElementLook,
-    /// Major and minor tick marks (`c:majorTickMark`, `c:minorTickMark`), defaulting to
-    /// [`TickMark::Cross`] when omitted or empty (ECMA-376 Part 1, §21.2.2.97, §21.2.2.109).
+    /// Major and minor tick marks (`c:majorTickMark`, `c:minorTickMark`). When omitted or empty,
+    /// Word 2007 (`MissingFlags::Off`) defaults to `(Outside, None)`, later/other writers
+    /// (`MissingFlags::On`) default to ECMA-376 `(Cross, Cross)`, and `MissingFlags::Unknown`
+    /// keeps `(None, None)`.
     tick_marks: AxisTicks,
     /// Where the axis crosses the other axis (`c:crosses` or `c:crossesAt`).
     crosses: Crossing,
@@ -6669,6 +6671,11 @@ impl Axis {
         let orientation = scaling
             .and_then(|s| val_case(reader, s, "orientation", ORIENTATION))
             .unwrap_or(Orientation::MinMax);
+        let (default_major, default_minor) = match reader.missing_chart_flags() {
+            MissingFlags::Off => (TickMark::Outside, TickMark::None),
+            MissingFlags::On => (TickMark::Cross, TickMark::Cross),
+            MissingFlags::Unknown => (TickMark::None, TickMark::None),
+        };
         let (display_units, unit_label) = DisplayUnits::read(reader, node).unzip();
         Self {
             kind,
@@ -6702,10 +6709,8 @@ impl Axis {
                 .map(|lines| line_look(doc, lines)),
             line: line_look(doc, node),
             tick_marks: AxisTicks {
-                major: val_case(reader, node, "majorTickMark", TICK_MARK)
-                    .unwrap_or(TickMark::Cross),
-                minor: val_case(reader, node, "minorTickMark", TICK_MARK)
-                    .unwrap_or(TickMark::Cross),
+                major: val_case(reader, node, "majorTickMark", TICK_MARK).unwrap_or(default_major),
+                minor: val_case(reader, node, "minorTickMark", TICK_MARK).unwrap_or(default_minor),
             },
             crosses: if doc.child(node, C, "crossesAt").is_some() {
                 Crossing::At(read_value(reader, node, "crossesAt", Decimal::parse))

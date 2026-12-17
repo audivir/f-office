@@ -8482,13 +8482,13 @@ fn inherits_chart_style_without_ln_and_on_partial_line_extras() {
 
 #[test]
 fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
-    use super::{AxisTicks, TickMark};
+    use super::{AxisTicks, MissingFlags, TickMark};
     use crate::quirks::ChartStyleLook;
     use crate::reader::settings::PlotRules;
 
     let rules =
         PlotRules::with_area(ChartPlotArea::FontLines).with_style_look(ChartStyleLook::StyleTwo);
-    let read = |cat_ticks: &str, val_ticks: &str| {
+    let read = |cat_ticks: &str, val_ticks: &str, missing: MissingFlags| {
         let xml = bare_chart()
             .replaced(
                 r#"<c:catAx><c:delete val="0"/><c:majorTickMark val="out"/>"#,
@@ -8499,38 +8499,68 @@ fn reads_major_and_minor_tick_marks_with_ecma_cross_defaults() {
                 &format!(r#"<c:valAx><c:delete val="0"/>{val_ticks}"#),
             );
         let doc = parse(&xml);
-        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        let mut reader = PartReader::new(&doc).with_missing_chart_flags(missing);
+        super::read(&mut reader, doc.root().unwrap(), rules)
             .unwrap()
             .columns
             .ticks
     };
 
-    // Omitted elements and empty elements both default to Cross (ECMA-376 §21.2.2.97 / §21.2.2.109).
-    let omitted = read("", "");
+    // Modern / Other writers (MissingFlags::On): omitted and empty tags default to Cross/Cross.
+    let modern_omitted = read("", "", MissingFlags::On);
     assert_eq!(
-        omitted.value,
+        modern_omitted.value,
         AxisTicks {
             major: TickMark::Cross,
             minor: TickMark::Cross,
         }
     );
     assert_eq!(
-        omitted.category,
+        modern_omitted.category,
         AxisTicks {
             major: TickMark::Cross,
             minor: TickMark::Cross,
         }
     );
-    let empty_tags = read(
-        "<c:majorTickMark/><c:minorTickMark/>",
-        "<c:majorTickMark/><c:minorTickMark/>",
+    assert_eq!(
+        read(
+            "<c:majorTickMark/><c:minorTickMark/>",
+            "<c:majorTickMark/><c:minorTickMark/>",
+            MissingFlags::On,
+        ),
+        modern_omitted
     );
-    assert_eq!(empty_tags, omitted);
 
-    // Explicit in/cross/out/none combinations.
+    // Word 2007 / EarlyWord (MissingFlags::Off): omitted and empty tags default to Outside/None.
+    let early_omitted = read("", "", MissingFlags::Off);
+    assert_eq!(
+        early_omitted.value,
+        AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        }
+    );
+    assert_eq!(
+        early_omitted.category,
+        AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        }
+    );
+    assert_eq!(
+        read(
+            "<c:majorTickMark/><c:minorTickMark/>",
+            "<c:majorTickMark/><c:minorTickMark/>",
+            MissingFlags::Off,
+        ),
+        early_omitted
+    );
+
+    // Explicit in/cross/out/none combinations work regardless of saving application.
     let explicit = read(
         r#"<c:majorTickMark val="in"/><c:minorTickMark val="out"/>"#,
         r#"<c:majorTickMark val="none"/><c:minorTickMark val="in"/>"#,
+        MissingFlags::Off,
     );
     assert_eq!(
         explicit.category,
