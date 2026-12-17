@@ -3528,6 +3528,26 @@ pub enum ScriptRoom {
 }
 quirk!(ScriptRoom: FontLines, Ink);
 
+/// Which bases of a pre-script (`m:sPre`) are a box whose ink the pre-scripts keep clear of, as
+/// the scripts after a base that is a box keep clear of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreScriptBox {
+    /// A base that holds a radical, a fraction, scripts or an overbar, and a base that ends in
+    /// delimiters whose closing delimiter draws a grown glyph; a base of normal text is no box,
+    /// and its pre-scripts stand where those of a math run stand. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    StructureOrDelimiters,
+    /// Those, and a base whose first run, beside the pre-scripts, is normal text (`m:nor`) in a
+    /// font without a `MATH` table, whatever its last run is.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FirstRunNormalText,
+}
+quirk!(PreScriptBox: StructureOrDelimiters, FirstRunNormalText);
+
 /// Whose `MathLeading` a run of an equation in a font without a `MATH` table, such as normal
 /// text (`m:nor`) in a font of text, takes where a run of the math font takes the room of its ink
 /// with `MathLeading` above it: in a part of a stacked fraction, in a script, and in a limit of a
@@ -10208,6 +10228,8 @@ pub struct Quirks {
     pub(crate) bar_structure_dots: BarStructureDots,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
+    /// See [`PreScriptBox`].
+    pub(crate) pre_script_box: PreScriptBox,
     /// See [`NaryGrowth`].
     pub(crate) nary_growth: NaryGrowth,
     /// See [`ScriptRoom`].
@@ -10977,6 +10999,7 @@ pub const NAMES: &[&str] = &[
     FractionBarEdges::NAME,
     BarStructureDots::NAME,
     GrownDelimiters::NAME,
+    PreScriptBox::NAME,
     NaryGrowth::NAME,
     ScriptRoom::NAME,
     LeadingFont::NAME,
@@ -11444,6 +11467,7 @@ impl Quirks {
             fraction_bar_edges: one(variant)?,
             bar_structure_dots: one(variant)?,
             grown_delimiters: one(variant)?,
+            pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
             script_room: one(variant)?,
             leading_font: one(variant)?,
@@ -11879,6 +11903,7 @@ impl Quirks {
             |quirks| chosen(quirks.fraction_bar_edges),
             |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.grown_delimiters),
+            |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),
             |quirks| chosen(quirks.script_room),
             |quirks| chosen(quirks.leading_font),

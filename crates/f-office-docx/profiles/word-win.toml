@@ -1319,6 +1319,11 @@ value = "GlyphBoxes"
 [quirks.GrownDelimiters]
 value = "Variant"
 
+# The base of a pre-script whose first run is normal text in a font without a MATH table is a
+# box too, and its pre-scripts keep clear of the ink of the whole base.
+[quirks.PreScriptBox]
+value = "FirstRunNormalText"
+
 # An n-ary operator with m:grow on draws the first MATH variant whose height reaches 0.9 of its
 # element's need, twice the larger of the element's ink above and below the math axis.
 [quirks.NaryGrowth]

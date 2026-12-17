@@ -5140,7 +5140,8 @@ fn equation_list(equation: &str, fonts: &dyn crate::Fonts) -> DisplayList {
 }
 
 /// The display list of a 10 pt line of text with the equation `equation`, with the fonts
-/// `fonts`, on the base target with the quirk variants of `change`.
+/// `fonts`, on the base target with the quirk variants of `change`, in the layout and in the
+/// shaper alike.
 fn equation_list_on(
     equation: &str,
     fonts: &dyn crate::Fonts,
@@ -5149,9 +5150,13 @@ fn equation_list_on(
     let body = format!(
         r#"<w:p><w:r><w:t>A</w:t></w:r><m:oMath xmlns:m="{MATH}">{equation}</m:oMath></w:p>"#
     );
-    let (device, quirks) = testing::on_base_with(change);
-    let target = (device, quirks, crate::layout::EarlierPass::default());
-    let fonts = (fonts, ShaperSettings::base());
+    let profile = change(&crate::profile::Profile::base());
+    let target = (
+        profile.device(),
+        profile.quirks(),
+        crate::layout::EarlierPass::default(),
+    );
+    let fonts = (fonts, ShaperSettings::base_with(|_| profile.clone()));
     testing::pass_on(
         &body,
         ("", None),
@@ -5485,6 +5490,77 @@ fn raises_the_superscript_of_a_base_that_ends_in_normal_text_by_the_box_of_the_b
         } else {
             assert_eq!(rise, math, "{base}");
         }
+    }
+}
+
+/// The rise of the pre-superscript 2 and the drop of the pre-subscript 1 before the base `base`,
+/// from the line of a 10 pt line of text, under the pre-script box `variant`.
+fn pre_script_places(base: &str, variant: crate::quirks::PreScriptBox) -> (i64, i64) {
+    let equation = format!(
+        "<m:sPre><m:sub>{}</m:sub><m:sup>{}</m:sup><m:e>{base}</m:e></m:sPre>",
+        math_run("1"),
+        math_run("2")
+    );
+    let list = equation_list_on(&equation, &testing::FakeMathText, |p| {
+        p.with_variant(variant)
+    });
+    let line = find(&list, 'A').2;
+    (line - find(&list, '2').2, find(&list, '1').2 - line)
+}
+
+/// A run of normal text (`m:nor`) of `text` in the run's own font, which has no `MATH` table.
+fn normal_run(text: &str) -> String {
+    format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>")
+}
+
+#[test]
+fn boxes_a_pre_script_base_that_starts_with_normal_text_under_its_variant() {
+    use crate::quirks::PreScriptBox::FirstRunNormalText;
+    // At 10 pt, a base whose first run, beside the pre-scripts, is normal text in a font without
+    // a `MATH` table is a box, whatever its last run is: the pre-superscript rises clear of the
+    // top of C, whose ink reaches 7 pt up, and the pre-subscript drops clear of the bottom of g,
+    // whose ink of normal text reaches 2 pt down. A base whose first run is a math run, or
+    // normal text in the math font, is no box by its normal text.
+    let (math_rise, math_drop) = pre_script_places(&math_run("C"), FirstRunNormalText);
+    for base in [
+        normal_run("C"),
+        normal_run("gC"),
+        normal_run("C") + &math_run("x"),
+    ] {
+        let (rise, _) = pre_script_places(&base, FirstRunNormalText);
+        assert!(math_rise < rise, "{base}: {math_rise} {rise}");
+    }
+    for base in [normal_run("g"), normal_run("g") + &math_run("x")] {
+        let (_, drop) = pre_script_places(&base, FirstRunNormalText);
+        assert!(math_drop < drop, "{base}: {math_drop} {drop}");
+    }
+    for base in [
+        math_run("x") + &normal_run("C"),
+        math_run("x") + &normal_run("C") + &math_run("x"),
+        r#"<m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/></w:rPr><m:t>C</m:t></m:r>"#.to_owned(),
+    ] {
+        let places = pre_script_places(&base, FirstRunNormalText);
+        assert_eq!(places, (math_rise, math_drop), "{base}");
+    }
+}
+
+#[test]
+fn boxes_no_pre_script_base_of_normal_text_under_structure_or_delimiters() {
+    use crate::quirks::PreScriptBox::StructureOrDelimiters;
+    // Under `StructureOrDelimiters`, a base of normal text is no box, and its pre-scripts stand
+    // where those of a math run stand, whatever its first or last run is.
+    let math = pre_script_places(&math_run("C"), StructureOrDelimiters);
+    for base in [
+        normal_run("C"),
+        normal_run("g"),
+        normal_run("gC"),
+        normal_run("C") + &math_run("x"),
+    ] {
+        assert_eq!(
+            pre_script_places(&base, StructureOrDelimiters),
+            math,
+            "{base}"
+        );
     }
 }
 

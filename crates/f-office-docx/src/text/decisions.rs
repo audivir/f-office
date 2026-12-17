@@ -16,7 +16,7 @@ use super::{
     ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
-use crate::body::RowSpacing;
+use crate::body::{BaseBox, RowSpacing};
 use crate::font_choice::HELVETICA;
 use crate::params::{
     ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF, OUTLINE_THEME_COLOR,
@@ -32,8 +32,8 @@ use crate::quirks::{
     HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths,
     LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight,
     MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
-    MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, ScriptPlacement, ScriptRoom,
-    ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
+    MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox, ScriptPlacement,
+    ScriptRoom, ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
     SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
 };
 use crate::styles::{
@@ -1069,6 +1069,20 @@ impl ShaperSettings {
             RowSpacing::HalfLines(halves) => ((line * halves).div_round(2), true),
         };
         if grows { distance.max(need) } else { distance }
+    }
+
+    /// The kind of box that the base of a pre-script (`m:sPre`) may be, of the kind `kind` that its
+    /// reader found: a base whose first run is normal text ([`BaseBox::NormalText`]) may be one
+    /// only where the target's `PreScriptBox` takes it (`FirstRunNormalText`); a base that holds
+    /// a structure or ends in delimiters keeps its kind.
+    pub(crate) fn pre_base_box(self, kind: BaseBox) -> Option<BaseBox> {
+        match (kind, self.quirks.pre_script_box) {
+            // quirk: PreScriptBox::StructureOrDelimiters (src/quirks.rs)
+            (BaseBox::NormalText, PreScriptBox::StructureOrDelimiters) => None,
+            // quirk: PreScriptBox::FirstRunNormalText (src/quirks.rs)
+            (BaseBox::NormalText, PreScriptBox::FirstRunNormalText)
+            | (BaseBox::Structure | BaseBox::Delimited, _) => Some(kind),
+        }
     }
 
     /// The character that the target writes for a symbol `ch` of a symbol font `font`, drawn

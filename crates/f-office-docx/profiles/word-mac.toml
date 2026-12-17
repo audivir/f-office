@@ -427,6 +427,11 @@ value = "Exact"
 [quirks.GrownDelimiters]
 value = "BaseGlyph"
 
+# The base of a pre-script is a box by a structure in it or by delimiters that end it only; a
+# base of normal text is no box.
+[quirks.PreScriptBox]
+value = "StructureOrDelimiters"
+
 # An n-ary operator with m:grow on draws the first MATH variant whose ink on its baseline covers
 # its element's ink within the limit gaps of the font.
 [quirks.NaryGrowth]

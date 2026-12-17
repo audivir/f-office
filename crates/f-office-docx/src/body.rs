@@ -719,13 +719,10 @@ pub enum ScriptMark {
     /// leaves `SpaceAfterScript` before the pre-scripts.
     PreStart,
     /// The start of the base (`m:e`) of a pre-sub-superscript (`m:sPre`), right after its
-    /// pre-script stack.
-    PreBase {
-        /// Whether the base is a box whose vertical extent pushes the pre-scripts apart.
-        boxed: bool,
-        /// Whether the base is a box only when its closing delimiter draws a grown glyph.
-        delimited: bool,
-    },
+    /// pre-script stack, with the kind of box that the base may be, whose extent pushes the
+    /// pre-scripts apart, as the base of scripts after it ([`ScriptMark::BoxStart`]); none for a
+    /// base that is no box.
+    PreBase(Option<BaseBox>),
     /// The end of a pre-sub-superscript (`m:sPre`), after its base (`m:e`).
     PreEnd,
     /// The end of the scripts.
