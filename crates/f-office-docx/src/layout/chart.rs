@@ -3473,6 +3473,9 @@ impl Layout<'_> {
     ) -> Option<((Length, Length), (Length, Length))> {
         let start = clusters.start((category, index))?;
         let (from_val, to_val) = spans.endpoints((index, category), (axis.crossing, value))?;
+        if from_val.cmp(&to_val).is_eq() {
+            return None;
+        }
         let span = direction.values(plot);
         let snap = |at: Length| if exact { at } else { self.device.snap(at) };
         let from_px = if from_val == axis.crossing {
