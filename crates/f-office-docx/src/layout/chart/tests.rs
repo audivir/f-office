@@ -7015,6 +7015,140 @@ fn joins_a_moved_pie_label_to_its_slice_with_a_leader_line_only_where_the_pie_sh
 }
 
 #[test]
+fn draws_3d_pie_leader_lines_at_half_point_default_and_camera_facing_rim() {
+    use crate::chart::{
+        ChartGroup, DataLabelPosition, LeaderLines, PieLabelPlace, PieView, PointLabelLayout,
+        PointLabelOverride, PointLabelSpec,
+    };
+    let moved = |idx: usize, (dx, dy): (&str, &str)| {
+        (
+            idx,
+            PointLabelOverride::Custom(Box::new(PointLabelSpec {
+                label: pie_value_label(DataLabelPosition::OutsideEnd),
+                rich_lines: None,
+                layout: PointLabelLayout::Offset {
+                    dx: decimal(dx),
+                    dy: decimal(dy),
+                },
+            })),
+        )
+    };
+    let mut labels = pie_value_label(DataLabelPosition::OutsideEnd);
+    // Four equal slices rotated by 44° -> bisectors at 359° (back-facing), 89° (front),
+    // 179° (near-equator: back-facing in perspective, front-facing in orthographic), 269° (back).
+    labels.point_overrides = vec![
+        moved(0, ("0.10", "-0.04")),
+        moved(1, ("0.02", "0.11")),
+        moved(2, ("-0.10", "0.04")),
+        moved(3, ("-0.02", "-0.11")),
+    ];
+    let run = |view: PieView, first_angle: i64, leaders: Option<LeaderLines>| {
+        let mut chart = pie_columns(
+            &[25, 25, 25, 25],
+            labels.clone(),
+            PieLabelPlace::OuterEnd,
+            leaders,
+        );
+        if let ChartGroup::Pie {
+            first_angle: angle,
+            view: pie_view,
+            ..
+        } = &mut chart.group
+        {
+            *angle = first_angle;
+            *pie_view = Some(view);
+        }
+        let frame = Edges {
+            left: Length::ZERO,
+            top: Length::ZERO,
+            right: points(432),
+            bottom: points(252),
+        };
+        let mut found = Vec::new();
+        with_layout_on(
+            |quirks| {
+                quirks
+                    .with_variant(ChartPlotArea::FontLines)
+                    .with_variant(crate::quirks::ChartPies::Inscribed)
+                    .with_variant(crate::quirks::ChartPies3D::Picture)
+                    .with_variant(ChartDataLabels::OuterEnd)
+            },
+            |layout| {
+                let (items, drawn) = layout.columns(&chart, frame).unwrap();
+                assert!(drawn.data_labels);
+                found = items
+                    .into_iter()
+                    .filter_map(|item| match item {
+                        Item::Path(path) if path.color == crate::params::CHART_LEADER_COLOR => {
+                            Some(path)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            },
+        );
+        found
+    };
+    let shown = || {
+        Some(LeaderLines {
+            look: None,
+            dash: None,
+        })
+    };
+    let persp = PieView {
+        tilt: 25,
+        field_of_view: 15,
+    };
+    assert!(run(persp, 44, None).is_empty());
+    let persp_leaders = run(persp, 44, shown());
+    assert_eq!(persp_leaders.len(), 4);
+    // Verify the horizontal tail thickness on slice 0 equals the 0.50 pt 3-D default width
+    // (half of the 1.00 pt 2-D pie leader width).
+    let tail_thickness = |path: &f_office_paint::PathItem| {
+        let pts: Vec<Point> = path
+            .commands
+            .iter()
+            .filter_map(|cmd| match *cmd {
+                f_office_paint::PathCommand::MoveTo(pt)
+                | f_office_paint::PathCommand::LineTo(pt) => Some(pt),
+                _ => None,
+            })
+            .collect();
+        let max_x = pts.iter().map(|p| p.x).max().unwrap();
+        let ys: Vec<Length> = pts.iter().filter(|p| p.x == max_x).map(|p| p.y).collect();
+        ys.iter().copied().max().unwrap() - ys.iter().copied().min().unwrap()
+    };
+    assert_eq!(
+        tail_thickness(&persp_leaders[0]),
+        crate::params::CHART_BAR_LEADER_WIDTH
+    );
+    let start_y = |path: &f_office_paint::PathItem| match path.commands.first() {
+        Some(f_office_paint::PathCommand::MoveTo(pt)) => pt.y,
+        other => panic!("expected MoveTo, got {other:?}"),
+    };
+    // Under perspective (tilt=25, fov=15), slice 2 (179°) has a back-facing side wall so its
+    // leader starts near slice 0's (359°) top-rim y, well above an orthographic 179° bottom rim.
+    let persp_s0_y = start_y(&persp_leaders[0]);
+    let persp_s2_y = start_y(&persp_leaders[2]);
+    assert!(
+        (persp_s2_y - persp_s0_y).units().abs() < points(5).units(),
+        "perspective 179° start y ({persp_s2_y:?}) should sit on top rim near 359° ({persp_s0_y:?})"
+    );
+    let ortho = PieView {
+        tilt: 25,
+        field_of_view: 0,
+    };
+    let ortho_leaders = run(ortho, 44, shown());
+    assert_eq!(ortho_leaders.len(), 4);
+    let ortho_s0_y = start_y(&ortho_leaders[0]);
+    let ortho_s2_y = start_y(&ortho_leaders[2]);
+    assert!(
+        ortho_s2_y - ortho_s0_y > points(15),
+        "orthographic 179° start y ({ortho_s2_y:?}) should drop to bottom rim below 359° ({ortho_s0_y:?})"
+    );
+}
+
+#[test]
 fn bends_a_leader_line_before_the_text_and_leaves_out_lines_that_turn_inward_or_start_near_it() {
     use super::pie::leader_points;
     let point = |x: i64, y: i64| Point {

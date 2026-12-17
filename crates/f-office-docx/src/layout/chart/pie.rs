@@ -1455,6 +1455,12 @@ pub(super) struct PiePicture {
     plot: Edges<Length>,
     /// The picture, whose scene is the pie.
     picture: Picture,
+    /// The view's tilt in degrees (`c:rotX`), used to tell which slice side walls face the camera.
+    tilt_deg: i64,
+    /// Whether the view projects orthographically (`field_of_view == 0`).
+    orthographic: bool,
+    /// Maximum slice explosion percentage across the pie's drawn slices.
+    max_explosion: u32,
 }
 
 /// Converts a 2-D [`LinearGradient`] on a 3-D pie slice `(start, swing)` into a
@@ -1553,6 +1559,7 @@ impl PiePicture {
                 })
             })
             .collect::<Option<Vec<_>>>()?;
+        let max_explosion = slices.iter().map(|s| s.explosion).max().unwrap_or(0);
         let scene = Scene::Pie(Pie {
             tilt: Angle::from_sixty_thousandths(view.tilt.checked_mul(DEGREE)?),
             angle_of_view: Angle::from_sixty_thousandths(view.field_of_view.checked_mul(DEGREE)?),
@@ -1567,6 +1574,9 @@ impl PiePicture {
                 height: pixels(plot.bottom - plot.top)?,
                 scene,
             },
+            tilt_deg: view.tilt,
+            orthographic: view.field_of_view == 0,
+            max_explosion,
         })
     }
 
@@ -1609,11 +1619,11 @@ impl PiePicture {
     }
 
     /// Projected point on a slice's outer rim where its leader line starts: the bottom silhouette
-    /// rim strictly on the front half (`0 < bisector mod 360° < 180°`) and the top-face rim on
-    /// the back half and horizontal equator (`0°`, `180°`).
+    /// rim where the slice's vertical side wall faces the camera (`d * cos(tilt) * sin(bisector) > r`),
+    /// and the top-face rim elsewhere (back half, horizontal equator, and near-equator perspective
+    /// angles where the side wall is back-facing).
     fn leader_start(&self, bisector: i64, explosion: u32) -> Option<Point> {
-        let normalized = bisector.rem_euclid(FULL_TURN);
-        if normalized > 0 && normalized < FULL_TURN / 2 {
+        if self.wall_faces_camera(bisector, explosion)? {
             self.plot_point(
                 self.picture
                     .slice_rim_point(Angle::from_sixty_thousandths(bisector), explosion)?,
@@ -1621,6 +1631,60 @@ impl PiePicture {
         } else {
             self.top_point_at(bisector, Share::ratio(1, 1)?, explosion)
         }
+    }
+
+    /// Whether the vertical cylinder wall at `bisector` (pulled out by `explosion` percent) faces
+    /// the camera: `d * cos(tilt) * sin(bisector) > r` in perspective projection, or `sin > 0`
+    /// under orthographic projection.
+    fn wall_faces_camera(&self, bisector: i64, explosion: u32) -> Option<bool> {
+        let normalized = bisector.rem_euclid(FULL_TURN);
+        if normalized == 0 || normalized >= FULL_TURN / 2 {
+            return Some(false);
+        }
+        if self.orthographic {
+            return Some(true);
+        }
+        let unit = Length::from_units(1_000_000);
+        let origin = Point {
+            x: Length::ZERO,
+            y: Length::ZERO,
+        };
+        let (a_pt, _) = circle_arc(origin, unit, [normalized, 0])?;
+        let sa = i128::from(a_pt.y.units());
+        if sa <= 0 {
+            return Some(false);
+        }
+        let (t_pt, _) = circle_arc(origin, unit, [self.tilt_deg.checked_mul(DEGREE)?, 0])?;
+        let (ct, st) = (i128::from(t_pt.x.units()), i128::from(t_pt.y.units()));
+        let (diag_pt, _) = circle_arc(origin, unit, [QUARTER_TURN / 2, 0])?;
+        let s45 = i128::from(diag_pt.y.units());
+        let whole = Share::ratio(1, 1)?;
+        let half = i128::from(whole.hundred_thousandths()) / 2;
+        let front = self.picture.slice_top_point(
+            Angle::from_sixty_thousandths(QUARTER_TURN / 2),
+            whole,
+            explosion,
+        )?;
+        let back = self.picture.slice_top_point(
+            Angle::from_sixty_thousandths(FULL_TURN - QUARTER_TURN / 2),
+            whole,
+            explosion,
+        )?;
+        let dx_f = i128::from(front.across.hundred_thousandths()) - half;
+        let dx_b = i128::from(back.across.hundred_thousandths()) - half;
+        let diff_dx = dx_f - dx_b;
+        if diff_dx <= 0 {
+            return Some(true);
+        }
+        let sum_dx = dx_f + dx_b;
+        let scale = i128::from(unit.units());
+        let max_exp_100 = 100 + i128::from(self.max_explosion);
+        let exp_100 = 100 + i128::from(explosion);
+        let zt_num = i128::from(CHART_PIE_3D_THICKNESS.0) * (max_exp_100 + 100);
+        let zt_den = 2 * i128::from(CHART_PIE_3D_THICKNESS.1) * exp_100;
+        let lhs = (s45 * ct * sum_dx * zt_den + zt_num * st * scale * diff_dx) * ct * sa;
+        let rhs = scale * scale * scale * scale * diff_dx * zt_den;
+        Some(lhs > rhs)
     }
 
     /// Projected point on a slice's top face at `reach` of its radius along `bisector`.
