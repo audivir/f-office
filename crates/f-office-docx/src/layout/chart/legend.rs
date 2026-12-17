@@ -521,10 +521,10 @@ impl Layout<'_> {
         let theme = &self.shaper.theme().shapes;
         let top = middle - side.div_toward_zero(2);
         if let Some(KeyEntry::Line(look)) = line_key_entry(chart, index) {
-            let point_color = chart
-                .vary_points
-                .as_ref()
-                .and_then(|v| v.colors.get(index));
+            let point_color = category_legend_fills(chart)
+                .is_some()
+                .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
+                .flatten();
             return self.push_line_key_items(
                 look,
                 fill,
@@ -571,10 +571,10 @@ impl Layout<'_> {
         let center = left - side.div_toward_zero(2) + area.div_toward_zero(2);
         match line_key_entry(chart, index)? {
             KeyEntry::Line(look) => {
-                let point_color = chart
-                    .vary_points
-                    .as_ref()
-                    .and_then(|v| v.colors.get(index));
+                let point_color = category_legend_fills(chart)
+                    .is_some()
+                    .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
+                    .flatten();
                 self.push_line_key_items(
                     look,
                     fill,
@@ -902,7 +902,7 @@ enum KeyEntry<'a> {
 /// Resolves the key entry at legend position `index` for a line, scatter, combination, or
 /// trendlined chart.
 fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
-    if chart.vary_points.is_some() && chart.series.len() == 1 {
+    if category_legend_fills(chart).is_some() && chart.series.len() == 1 {
         match &chart.group {
             ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => {
                 return looks.first().map(KeyEntry::Line);
@@ -1086,6 +1086,9 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
         | ChartGroup::Combo { .. } => {}
+    }
+    if chart.series_trendlines.iter().any(|v| !v.is_empty()) {
+        return None;
     }
     match chart.series.as_slice() {
         [one] => {

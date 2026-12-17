@@ -1579,15 +1579,16 @@ impl Columns {
         }
         let missing_legend_name = match self.series.as_slice() {
             [one]
-                if self.vary_points.is_some()
-                    || matches!(
-                        one.fill,
-                        SeriesFill::Points(_)
-                            | SeriesFill::BarPoints {
-                                vary_legend: true,
-                                ..
-                            }
-                    ) =>
+                if self.series_trendlines.iter().all(Vec::is_empty)
+                    && (self.vary_points.is_some()
+                        || matches!(
+                            one.fill,
+                            SeriesFill::Points(_)
+                                | SeriesFill::BarPoints {
+                                    vary_legend: true,
+                                    ..
+                                }
+                        )) =>
             {
                 match &self.group {
                     ChartGroup::Scatter { x_values, .. } => x_values.first().is_none(),
@@ -6652,8 +6653,7 @@ impl Lines {
         let count = self.series.len();
         let vary_by_category = combo_colors.is_none()
             && palette.is_some()
-            && rules.bar_color_mode(self.uniform_colors, count) == BarColorMode::ByCategory
-            && self.series[0].trendlines.is_empty();
+            && rules.bar_color_mode(self.uniform_colors, count) == BarColorMode::ByCategory;
         let mut vary_line = false;
         let (offset, style_count) = match combo_colors {
             Some((offset, total)) => (offset, total),
@@ -7494,11 +7494,7 @@ fn resolve_series_table(
             (names, levels, None, Vec::new())
         };
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
-    let vary_points = if vary_by_category
-        && series.len() == 1
-        && !is_date_expanded
-        && series_trendlines.iter().all(Vec::is_empty)
-    {
+    let vary_points = if vary_by_category && series.len() == 1 && !is_date_expanded {
         match group {
             ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
                 let point_count = match group {
@@ -8111,13 +8107,8 @@ fn drawn_group(
     let mut series = bars.series;
     // In the style look, a series without a fill of its own takes the chart style's color of
     // its place (or per-category colors for a single-series bar chart whose colors vary).
-    let has_trendline = series.len() == 1 && !series[0].trendlines.is_empty();
     let vary_by_category = if let Some(palette) = style_palette {
-        let mode = match rules.bar_color_mode(bars.uniform_colors, series.len()) {
-            BarColorMode::ByCategory if has_trendline => BarColorMode::BySeries,
-            mode => mode,
-        };
-        match mode {
+        match rules.bar_color_mode(bars.uniform_colors, series.len()) {
             BarColorMode::BySeries => {
                 let total = style_slot_count(&series, 0);
                 for (index, one) in series.iter_mut().enumerate() {
