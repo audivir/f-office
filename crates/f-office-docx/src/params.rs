@@ -2139,7 +2139,7 @@ pub const UNDERLINE_DOUBLE_GAP: Length = point_parts(96, PERCENT);
 /// part of them, by which the box exceeds its room.
 ///
 /// - unit: parts of the box
-/// - status: derived
+/// - status: measured
 pub const UNDERLINE_THIN_BOX_PARTS: i64 = 3;
 
 /// The row of a dotted underline, and of the heavy one in the band of a thick underline: a dot

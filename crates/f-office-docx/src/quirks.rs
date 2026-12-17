@@ -1309,7 +1309,7 @@ pub enum UnderlineRoom {
     /// at least one dot thick.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     PixelDepth,
 }
 quirk!(UnderlineRoom: Unbounded, PixelDepth);
