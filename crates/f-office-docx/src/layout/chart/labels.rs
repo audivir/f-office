@@ -1640,12 +1640,15 @@ fn bar_data_label_place(
         }
         _ => return None,
     };
-    clamp_clustered_inside(
-        (spans, resolved),
-        (direction, beyond),
-        place,
-        (bar_run, from_px, frame, (extent, turn), box_look),
-    )
+    clamp_clustered_inside((spans, resolved), (direction, beyond), place, || {
+        data_label_place(
+            direction,
+            bar_run,
+            (from_px, beyond, frame),
+            (extent, turn),
+            box_look,
+        )
+    })
 }
 
 /// Clamps a clustered bar's `InsideEnd` or `Center` data label so it never crosses closer to (or
@@ -1654,13 +1657,7 @@ fn clamp_clustered_inside(
     (spans, resolved): (&BarSpans, DataLabelPosition),
     (direction, beyond): (BarDirection, bool),
     place: (Length, Length),
-    (bar_run, from_px, frame, shape, box_look): (
-        (Length, Length),
-        Length,
-        Edges<Length>,
-        (LabelExtent, DataLabelTurn),
-        (Edges<Length>, LabelLines),
-    ),
+    in_base: impl FnOnce() -> Option<(Length, Length)>,
 ) -> Option<(Length, Length)> {
     if !matches!(spans, BarSpans::Clustered)
         || !matches!(
@@ -1670,13 +1667,7 @@ fn clamp_clustered_inside(
     {
         return Some(place);
     }
-    let base = data_label_place(
-        direction,
-        bar_run,
-        (from_px, beyond, frame),
-        shape,
-        box_look,
-    )?;
+    let base = in_base()?;
     Some(match (direction, beyond) {
         (BarDirection::Up, true) => (place.0, place.1.min(base.1)),
         (BarDirection::Up, false) => (place.0, place.1.max(base.1)),
