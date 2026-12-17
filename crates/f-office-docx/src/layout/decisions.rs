@@ -1996,14 +1996,14 @@ pub(in crate::layout) fn nested_page_corners(quirks: &Quirks) -> bool {
 /// The top and the bottom edge from which a page border measured from the text counts the space
 /// of its top and its bottom side, each as its distance from the page's top: the top and the
 /// bottom margin `margins`; or (`PageBorderSurround::Surrounds`) the header's and the footer's
-/// edge `distances` where it lies outside the margin, so that the border surrounds them, and
-/// where the settings put the header or the footer outside the border (`outside`), the top or
-/// the end of the page's body `body`.
+/// edge `shown`, where the page shows a header or a footer, so that the border surrounds it, and
+/// the margin where it shows none; where the settings put the header or the footer outside the
+/// border (`outside`), the top or the end of the page's body `body`.
 pub(in crate::layout) fn page_border_text_edges(
     quirks: &Quirks,
     outside: OutsidePageBorder,
     margins: (Length, Length),
-    (distances, body): ((Length, Length), (Length, Length)),
+    (shown, body): ((Option<Length>, Option<Length>), (Length, Length)),
 ) -> (Length, Length) {
     match quirks.page_border_surround {
         PageBorderSurround::Margins => margins,
@@ -2012,12 +2012,12 @@ pub(in crate::layout) fn page_border_text_edges(
             if outside.header {
                 body.0
             } else {
-                margins.0.min(distances.0)
+                shown.0.unwrap_or(margins.0)
             },
             if outside.footer {
                 body.1
             } else {
-                margins.1.max(distances.1)
+                shown.1.unwrap_or(margins.1)
             },
         ),
     }

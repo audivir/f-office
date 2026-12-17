@@ -2150,7 +2150,9 @@ pub enum PageBorderLines {
     /// - status: derived
     Nearest,
     /// Each part, a line or a gap, is rounded down to whole dots, at least one, as a paragraph
-    /// border's parts are, and the parts lie one after the other from the side's outer edge.
+    /// border's parts are, and the parts lie one after the other from the side's outer edge. The
+    /// side is as wide as the sum of its parts: measured from the text, its inner edge lies on
+    /// the dot of its space from the text and its outer edge that sum out from it.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -2194,12 +2196,13 @@ pub enum PageBorderSurround {
     /// - class: undocumented
     /// - status: derived
     Margins,
-    /// A top side counts its space from the header distance where it is smaller than the top
-    /// margin, so that the border surrounds the header, and a bottom side from the footer
-    /// distance where it is smaller than the bottom margin. Where the settings put the header
-    /// or the footer outside the border, the side counts from the top or the end of the page's
-    /// body instead, which a header or a footer that reaches past its margin moves. The left
-    /// and the right side keep the margins.
+    /// Where the page shows a header, a top side counts its space from the header distance,
+    /// smaller or larger than the top margin, so that the border surrounds the header; where it
+    /// shows none, from the top margin. A bottom side counts from the footer distance where the
+    /// page shows a footer, and from the bottom margin otherwise. Where the settings put the
+    /// header or the footer outside the border, the side counts from the top or the end of the
+    /// page's body instead, which a header or a footer that reaches past its margin moves. The
+    /// left and the right side keep the margins.
     ///
     /// - class: undocumented
     /// - status: derived

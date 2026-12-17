@@ -312,14 +312,16 @@ impl<'a> Layout<'a> {
                     decisions::page_border_dash(quirks, dash)
                 }),
             };
+            // The edges of the header and the footer that the page shows.
+            let shown = (
+                headers.get(kind).map(|_| section.header),
+                footers.get(kind).map(|_| section.height - section.footer),
+            );
             let (top, bottom) = decisions::page_border_text_edges(
                 quirks,
                 self.settings.outside_page_border,
                 (section.top, section.height - section.bottom),
-                (
-                    (section.header, section.height - section.footer),
-                    (body.top, body.end),
-                ),
+                (shown, (body.top, body.end)),
             );
             let text = Edges {
                 left: section.left,

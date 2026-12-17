@@ -699,10 +699,14 @@ fn lays_a_side_of_several_lines_measured_from_the_text_out_from_its_inner_dot() 
 
 /// The top of the page border's top side and the bottom of its bottom side, in hundredths of a
 /// point, on the first page of a Letter document with margins of one inch whose header and
-/// footer, each two lines exactly 20 pt high, lie 0.5 inch from the page's edges, with a border
-/// of single lines of 1 pt 4 pt from the text and the settings `settings`, laid out with the
-/// quirk `PageBorderSurround` `variant`.
-fn surround_sides(settings: &str, variant: &str) -> (i64, i64) {
+/// footer, each two lines exactly 20 pt high, lie `distance` twips from the page's edges where
+/// the section shows them (`shown`), with a border of single lines of 1 pt 4 pt from the text and
+/// the settings `settings`, laid out with the quirk `PageBorderSurround` `variant`.
+fn surround_sides(
+    (settings, variant): (&str, &str),
+    shown: (bool, bool),
+    distance: u32,
+) -> (i64, i64) {
     let lines = |label: &str| {
         let line = format!(
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>{label}</w:t></w:r></w:p>"#
@@ -711,8 +715,14 @@ fn surround_sides(settings: &str, variant: &str) -> (i64, i64) {
     };
     let side =
         |name: &str| format!(r#"<w:{name} w:val="single" w:sz="8" w:space="4" w:color="000000"/>"#);
+    let header = if shown.0 { HEADER_REFERENCE } else { "" };
+    let footer = if shown.1 {
+        r#"<w:footerReference w:type="default" r:id="f1"/>"#
+    } else {
+        ""
+    };
     let section = format!(
-        r#"<w:sectPr>{HEADER_REFERENCE}<w:footerReference w:type="default" r:id="f1"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:pgBorders>{}{}</w:pgBorders></w:sectPr>"#,
+        r#"<w:sectPr>{header}{footer}<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="{distance}" w:footer="{distance}" w:gutter="0"/><w:pgBorders>{}{}</w:pgBorders></w:sectPr>"#,
         side("top"),
         side("bottom")
     );
@@ -760,14 +770,40 @@ fn surrounds_the_header_and_the_footer_unless_the_settings_put_them_outside_the_
     let none = "";
     let header = "<w:bordersDoNotSurroundHeader/>";
     let both = "<w:bordersDoNotSurroundHeader/><w:bordersDoNotSurroundFooter/>";
+    let parts = (true, true);
     // At the margins: 5 pt above 72 pt and below 720 pt, whatever the settings say.
-    near(surround_sides(both, "Margins"), (6700, 72500));
+    near(surround_sides((both, "Margins"), parts, 720), (6700, 72500));
     // Around the header and the footer: 5 pt above 36 pt and below 756 pt.
-    near(surround_sides(none, "Surrounds"), (3100, 76100));
+    near(
+        surround_sides((none, "Surrounds"), parts, 720),
+        (3100, 76100),
+    );
     // Outside the border, the header moves the top side to 5 pt above the body's top at 76 pt,
     // and the footer the bottom side to 5 pt below the body's end at 716 pt.
-    near(surround_sides(header, "Surrounds"), (7100, 76100));
-    near(surround_sides(both, "Surrounds"), (7100, 72100));
+    near(
+        surround_sides((header, "Surrounds"), parts, 720),
+        (7100, 76100),
+    );
+    near(
+        surround_sides((both, "Surrounds"), parts, 720),
+        (7100, 72100),
+    );
+    // A page without a header or a footer keeps the margins; one with a header only surrounds
+    // the header.
+    near(
+        surround_sides((none, "Surrounds"), (false, false), 720),
+        (6700, 72500),
+    );
+    near(
+        surround_sides((none, "Surrounds"), (true, false), 720),
+        (3100, 72500),
+    );
+    // Distances of 90 pt, larger than the margins, move the sides in to 5 pt above 90 pt and
+    // below 702 pt.
+    near(
+        surround_sides((none, "Surrounds"), parts, 1800),
+        (8500, 70700),
+    );
 }
 
 #[test]
