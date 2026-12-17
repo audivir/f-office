@@ -11779,3 +11779,74 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
         },
     );
 }
+
+#[test]
+fn wrapped_horizontal_legend_balances_columns_across_rows() {
+    let base = Columns {
+        title: None,
+        legend: Some(LegendPlace::Bottom),
+        ..named_columns()
+    };
+    let (_, lines) = font_line_items(&base);
+    let side = lines.of_line(450).unwrap();
+    let entry_w = name_widths(&base, &["Series_001"])[0] + side + side;
+    let frame_for_most = |most: i64| {
+        let cap = entry_w.checked_mul(most).unwrap() + entry_w.div_toward_zero(2);
+        cap.checked_mul(1_000).unwrap().div_toward_zero(900)
+    };
+    let row_counts = |names: &[&str], most: i64| {
+        let mut chart = named_columns();
+        chart.legend = Some(LegendPlace::Bottom);
+        chart.series = names
+            .iter()
+            .map(|name| Series {
+                name: Some((*name).into()),
+                ..black_series(&["10", "20"])
+            })
+            .collect();
+        let mut items = Vec::new();
+        with_layout_on(
+            |p| p.with_variant(ChartPlotArea::FontLines),
+            |layout| {
+                let frame = Edges {
+                    left: Length::ZERO,
+                    top: Length::ZERO,
+                    right: frame_for_most(most),
+                    bottom: points(288),
+                };
+                items = layout.columns(&chart, frame).unwrap().0;
+            },
+        );
+        let mut rows: Vec<(Length, usize)> = Vec::new();
+        for (text, _, y) in runs_of(&items) {
+            if !names.contains(&text) {
+                continue;
+            }
+            if let Some((_, count)) = rows.iter_mut().find(|(ry, _)| *ry == y) {
+                *count += 1;
+            } else {
+                rows.push((y, 1));
+            }
+        }
+        rows.sort_by_key(|(y, _)| *y);
+        rows.into_iter().map(|(_, n)| n).collect::<Vec<_>>()
+    };
+
+    let nine = [
+        "Series_001",
+        "Series_002",
+        "Series_003",
+        "Series_004",
+        "Series_005",
+        "Series_006",
+        "Series_007",
+        "Series_008",
+        "Series_009",
+    ];
+    // most = 3: n=4 balances to 2+2 (not 3+1).
+    assert_eq!(row_counts(&nine[..4], 3), vec![2, 2]);
+    // most = 4: n=5 -> 3+2 (not 4+1), n=6 -> 3+3 (not 4+2), n=9 -> 3+3+3 (not 4+4+1).
+    assert_eq!(row_counts(&nine[..5], 4), vec![3, 2]);
+    assert_eq!(row_counts(&nine[..6], 4), vec![3, 3]);
+    assert_eq!(row_counts(&nine, 4), vec![3, 3, 3]);
+}
