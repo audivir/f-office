@@ -1584,3 +1584,75 @@ fn resolves_translucent_unordered_gradient_stroke_over_expanded_stroke_box() {
     // Expanded stroke box top/bottom spans [97, 193] pt.
     assert_eq!((start.y, end.y), (pt(97), pt(193)));
 }
+
+#[test]
+fn read_over_line_style_merges_partial_sppr_and_reports_dash() {
+    use crate::color::{DrawColor, SchemeSlot};
+
+    let parse_xml = |xml: &str| Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let theme_doc = parse_xml(&format!(r#"<a:root xmlns:a="{A}">{STYLED_THEME}</a:root>"#));
+    let theme = ShapeTheme::read(
+        &theme_doc,
+        theme_doc
+            .child(theme_doc.root().unwrap(), A, "theme")
+            .unwrap(),
+        &mut Warnings::new(),
+    );
+    let read_over = |sp_body: &str, geom: Geometry, fill: Option<DrawColor>| {
+        let xml = format!(r#"<a:spPr xmlns:a="{A}">{sp_body}</a:spPr>"#);
+        let doc = parse_xml(&xml);
+        let mut warnings = Warnings::new();
+        let look = ShapeLook::read_over_line_style(
+            &doc,
+            doc.root().ok(),
+            (geom, fill),
+            (DrawColor::scheme(SchemeSlot::Accent1), 1),
+            &mut warnings,
+        );
+        (
+            warnings.iter().count(),
+            look.fill(&theme).map(|(c, _)| c),
+            look.line(&theme).map(|(c, _, w)| (c, w)),
+            look.has_line_dash(&theme),
+        )
+    };
+    let accent = rgb(0x44, 0x72, 0xC4);
+    let emu = |n| Length::from_emus(n).unwrap();
+    let white = Some(DrawColor::rgb(rgb(0xFF, 0xFF, 0xFF)));
+
+    assert_eq!(
+        [
+            read_over(
+                r#"<a:ln w="12700"><a:prstDash val="lgDash"/></a:ln>"#,
+                Geometry::Line,
+                None,
+            ),
+            read_over(
+                r#"<a:ln><a:prstDash val="dot"/></a:ln>"#,
+                Geometry::Line,
+                None,
+            ),
+            read_over(r"<a:noFill/>", Geometry::Line, None),
+            read_over(r"<a:ln><a:noFill/></a:ln>", Geometry::Line, None),
+            read_over(
+                r#"<a:ln w="25400"><a:prstDash val="dash"/></a:ln>"#,
+                Geometry::Rect,
+                white.clone(),
+            ),
+            read_over(r"<a:noFill/>", Geometry::Rect, white),
+        ],
+        [
+            (0, None, Some((accent, emu(12_700))), true),
+            (0, None, Some((accent, emu(6_350))), true),
+            (0, None, Some((accent, emu(6_350))), false),
+            (0, None, None, false),
+            (
+                0,
+                Some(rgb(0xFF, 0xFF, 0xFF)),
+                Some((accent, emu(25_400))),
+                true,
+            ),
+            (0, None, Some((accent, emu(6_350))), false),
+        ]
+    );
+}

@@ -8303,3 +8303,176 @@ fn reads_scatter_marker_trendlines() {
         (2, 1, TrendlineType::Linear)
     );
 }
+
+fn partial_style_test_theme() -> f_office_drawingml::theme::ShapeTheme {
+    let theme_xml = r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:themeElements><a:clrScheme name="T"><a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="44546A"/></a:dk2><a:lt2><a:srgbClr val="E7E6E6"/></a:lt2><a:accent1><a:srgbClr val="5B9BD5"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent4><a:srgbClr val="FFC000"/></a:accent4><a:accent5><a:srgbClr val="4472C4"/></a:accent5><a:accent6><a:srgbClr val="70AD47"/></a:accent6><a:hlink><a:srgbClr val="0563C1"/></a:hlink><a:folHlink><a:srgbClr val="954F72"/></a:folHlink></a:clrScheme><a:fmtScheme name="T"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>"#;
+    let theme_doc = parse(theme_xml);
+    f_office_drawingml::theme::ShapeTheme::read(
+        &theme_doc,
+        theme_doc.root().unwrap(),
+        &mut f_office_warnings::Warnings::new(),
+    )
+}
+
+fn partial_style_chart_xml() -> String {
+    bare_chart()
+        .replacen(
+            "</c:catAx>",
+            r#"<c:spPr><a:ln w="3175"/></c:spPr></c:catAx>"#,
+            1,
+        )
+        .replacen(
+            "<c:majorGridlines></c:majorGridlines>",
+            r#"<c:majorGridlines><c:spPr><a:ln w="12700"><a:prstDash val="lgDash"/></a:ln></c:spPr></c:majorGridlines><c:minorGridlines><c:spPr><a:ln><a:prstDash val="dot"/></a:ln></c:spPr></c:minorGridlines>"#,
+            1,
+        )
+        .replacen(
+            "</c:valAx>",
+            r#"<c:spPr><a:ln w="25400"/></c:spPr></c:valAx>"#,
+            1,
+        )
+        .replacen(
+            "</c:plotArea>",
+            r#"<c:dTable><c:showHorzBorder val="1"/><c:showVertBorder val="1"/><c:showOutline val="1"/><c:spPr><a:ln w="19050"><a:prstDash val="sysDot"/></a:ln></c:spPr></c:dTable></c:plotArea>"#,
+            1,
+        )
+        .replacen(
+            "</c:chartSpace>",
+            r#"<c:spPr><a:ln w="25400"><a:prstDash val="dash"/></a:ln></c:spPr></c:chartSpace>"#,
+            1,
+        )
+}
+
+#[test]
+fn inherits_chart_style_on_partial_sppr_and_legacy_dark_axes() {
+    use f_office_paint::Rgb;
+    use f_office_units::Length;
+
+    let (rules, _) = partial_line_rules();
+    let theme = partial_style_test_theme();
+    let emu = |n| Length::from_emus(n).unwrap();
+    let line_of = |look: &f_office_drawingml::shape::ShapeLook| {
+        (
+            look.line(&theme).map(|(c, _, w)| (c, w)),
+            look.has_line_dash(&theme),
+        )
+    };
+    let tinted = Rgb {
+        r: 0x89,
+        g: 0x89,
+        b: 0x89,
+    };
+    let minor_tinted = Rgb {
+        r: 0xBC,
+        g: 0xBC,
+        b: 0xBC,
+    };
+
+    let partial_xml = partial_style_chart_xml();
+    let part = read_chart_with_rules(&partial_xml, rules).unwrap();
+    let legacy_xml = partial_xml.replacen("<c:chart>", r#"<c:style val="3"/><c:chart>"#, 1);
+    let legacy = read_chart_with_rules(&legacy_xml, rules).unwrap();
+
+    assert_eq!(
+        (
+            line_of(&part.columns.axis),
+            line_of(&part.columns.value_axis),
+            line_of(part.columns.gridlines.as_ref().unwrap()),
+            line_of(part.columns.minor_gridlines.as_ref().unwrap()),
+            line_of(&part.columns.data_table.as_ref().unwrap().border),
+            part.area.fill(&theme).map(|(c, _)| c),
+            line_of(&part.area),
+        ),
+        (
+            (Some((tinted, emu(3_175))), false),
+            (Some((tinted, emu(25_400))), false),
+            (Some((tinted, emu(12_700))), true),
+            (Some((minor_tinted, emu(6_350))), true),
+            (Some((tinted, emu(19_050))), true),
+            Some(Rgb::WHITE),
+            (Some((tinted, emu(25_400))), true),
+        )
+    );
+    assert_eq!(
+        (
+            line_of(&legacy.columns.axis),
+            line_of(legacy.columns.gridlines.as_ref().unwrap()),
+            line_of(legacy.columns.minor_gridlines.as_ref().unwrap()),
+            line_of(&legacy.columns.data_table.as_ref().unwrap().border),
+        ),
+        (
+            (Some((Rgb::BLACK, emu(3_175))), false),
+            (Some((Rgb::BLACK, emu(12_700))), true),
+            (Some((minor_tinted, emu(6_350))), true),
+            (Some((tinted, emu(19_050))), true),
+        )
+    );
+}
+
+#[test]
+fn inherits_chart_style_without_ln_and_on_partial_line_extras() {
+    use f_office_paint::Rgb;
+    use f_office_units::Length;
+
+    let (rules, _) = partial_line_rules();
+    let theme = partial_style_test_theme();
+    let emu = |n| Length::from_emus(n).unwrap();
+    let tinted = Rgb {
+        r: 0x89,
+        g: 0x89,
+        b: 0x89,
+    };
+
+    let nofill_xml = bare_chart()
+        .replacen("</c:catAx>", r"<c:spPr><a:noFill/></c:spPr></c:catAx>", 1)
+        .replacen(
+            "</c:valAx>",
+            r"<c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:valAx>",
+            1,
+        )
+        .replacen(
+            "</c:chartSpace>",
+            r"<c:spPr><a:noFill/></c:spPr></c:chartSpace>",
+            1,
+        );
+    let nofill = read_chart_with_rules(&nofill_xml, rules).unwrap();
+
+    let drop_xml = line_chart().replacen(
+        "</c:lineChart>",
+        r#"<c:dropLines><c:spPr><a:ln w="19050"/></c:spPr></c:dropLines><c:hiLowLines><c:spPr><a:ln w="9525"/></c:spPr></c:hiLowLines></c:lineChart>"#,
+        1,
+    );
+    let drop_part = read_chart_with_rules(&drop_xml, rules).unwrap();
+    let super::ChartGroup::Lines {
+        extras: Some(extras),
+        ..
+    } = &drop_part.columns.group
+    else {
+        panic!("expected line chart with extras");
+    };
+
+    assert_eq!(
+        (
+            nofill.columns.axis.line(&theme).map(|(c, _, w)| (c, w)),
+            nofill.columns.value_axis.line(&theme),
+            nofill.area.fill(&theme),
+            nofill.area.line(&theme).map(|(c, _, w)| (c, w)),
+            extras
+                .drop_lines
+                .as_ref()
+                .and_then(|l| l.line(&theme).map(|(c, _, w)| (c, w))),
+            extras
+                .hi_low_lines
+                .as_ref()
+                .and_then(|l| l.line(&theme).map(|(c, _, w)| (c, w))),
+        ),
+        (
+            Some((tinted, emu(6_350))),
+            None,
+            None,
+            Some((tinted, emu(6_350))),
+            Some((Rgb::BLACK, emu(19_050))),
+            Some((Rgb::BLACK, emu(9_525))),
+        )
+    );
+}
