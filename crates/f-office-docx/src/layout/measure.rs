@@ -81,6 +81,7 @@ mod gap_minimums;
 mod group_chrs;
 mod grown_delimiters;
 mod horizontal_rules;
+mod horizontal_runs;
 mod hyphen_points;
 mod limits;
 mod matrices;
@@ -2158,6 +2159,11 @@ impl Layout<'_> {
             pieces.get_mut(offset..).unwrap_or_default(),
             &measured.off_grid,
         );
+        horizontal_runs::stand(
+            self.shaper.faces(),
+            &self.device,
+            pieces.get_mut(offset..).unwrap_or_default(),
+        );
         if let (Some(rules), Some(runs)) = (rules, runs) {
             pieces = hyphen_points::with_points(
                 pieces,
@@ -2198,7 +2204,8 @@ impl Layout<'_> {
     /// (`GapIsland::Equation`) do not receive automatic spacing across their boundary with outer
     /// text while keeping automatic spacing between adjacent glyphs inside the equation; and
     /// zero-width custom-mark footnote anchors (`Piece::Note(_, 0)`) are transparent so the
-    /// following custom-mark text keeps automatic spacing.
+    /// following custom-mark text keeps automatic spacing. A horizontal run that stands upright
+    /// takes none on either side.
     fn auto_space(
         &self,
         pieces: &mut [Piece],
@@ -2260,7 +2267,10 @@ impl Layout<'_> {
         latin: bool,
         off_grid: &[u32],
     ) -> Option<(Length, Length)> {
-        if a.gap_island != b.gap_island || self.both_in_cells((a, b), off_grid) {
+        if a.gap_island != b.gap_island
+            || self.both_in_cells((a, b), off_grid)
+            || a.horizontal.or(b.horizontal).is_some()
+        {
             return None;
         }
         let spaced = match (
@@ -3102,6 +3112,9 @@ impl Layout<'_> {
             record_off_grid(&mut out.off_grid, index, &props);
             automatic_color(&mut props, (behind, self.story_text_color()));
             self.drawn_effects(&mut props);
+            if self.stands_horizontal(&props) {
+                props.unsupported.horizontal_run_drawn();
+            }
             features.add(&props, || run.content.iter().any(draws_text));
             let mut first = true;
             for content in &run.content {
@@ -3807,6 +3820,22 @@ impl Layout<'_> {
             in_run_start,
             props.uses_complex_formatting(),
         );
+        if self.stands_horizontal(&props) {
+            let run = u32::try_from(start).unwrap_or(u32::MAX);
+            horizontal_runs::mark(pieces.get_mut(start..).unwrap_or_default(), run);
+        }
+    }
+
+    /// Whether the text of a run with the properties `props` is a horizontal run that stands
+    /// upright in a vertical line of the frame, one that stands its East Asian glyphs upright,
+    /// on a target whose horizontal runs stand (`HorizontalRuns::Upright`).
+    fn stands_horizontal(&self, props: &RunProps) -> bool {
+        props.horizontal == Some(true)
+            && matches!(
+                self.column.within,
+                Within::TurnedFrame(_, _, super::TurnedGlyphs::EastAsianUpright)
+            )
+            && decisions::stands_horizontal_runs(&self.context.quirks)
     }
 
     /// Marks every no-break space (`U+00A0`) in `slice` that does not continue a non-East-Asian

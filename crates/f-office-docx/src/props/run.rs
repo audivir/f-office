@@ -204,6 +204,9 @@ pub struct RunProps {
     pub(crate) border: Option<Box<RunBorderSpec>>,
     /// Run fit-to-width (`w:rPr/w:fitText`), when explicitly set at this cascade level.
     pub(crate) fit_text: Option<FitText>,
+    /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
+    /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
+    pub(crate) horizontal: Option<bool>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
     /// on Word for Windows when adjacent runs differ.
     pub no_proof: Option<bool>,
@@ -1517,6 +1520,7 @@ impl RunProps {
             snap_to_grid,
             border,
             fit_text,
+            horizontal,
             no_proof,
         );
     }
@@ -1667,12 +1671,19 @@ impl RunProps {
         } else {
             other.fit_text
         };
+        let stands = |props: &Self| props.horizontal.unwrap_or(false);
+        let horizontal = if stands(self) == stands(other) {
+            self.horizontal
+        } else {
+            other.horizontal
+        };
         if self.bidi_class == other.bidi_class
             && self.unsupported == other.unsupported
             && other.math == math
             && other.east_asian_hint == east_asian_hint
             && other.snap_to_grid == snap_to_grid
             && other.fit_text == fit_text
+            && other.horizontal == horizontal
         {
             return self == other;
         }
@@ -1683,6 +1694,7 @@ impl RunProps {
             east_asian_hint,
             snap_to_grid,
             fit_text,
+            horizontal,
             ..other.clone()
         };
         *self == measured_alike
@@ -1795,6 +1807,7 @@ impl RunProps {
                 self.border = Some(Box::new(read_run_border(reader, child)));
             }
             "fitText" => self.fit_text = read_fit_text(reader, child),
+            "eastAsianLayout" => self.read_east_asian_layout(reader, child),
             "lang" => {
                 if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
                     self.east_asian_language = Some(EastAsianLanguage::of(lang));
@@ -1844,6 +1857,21 @@ impl RunProps {
 
     /// Reads the underline kind (`w:val`) and color (`w:color`, `w:themeColor`, `w:themeTint`,
     /// `w:themeShade`) of a `w:u` element independently so omitted attributes inherit on overlay.
+    /// Reads whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), and
+    /// keeps it among the unsupported properties until the layout stands it upright.
+    fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
+        let vert = reader
+            .doc
+            .attribute(node, Some(W), "vert")
+            .and_then(on_off::read)
+            == Some(true);
+        self.horizontal = Some(vert);
+        self.unsupported.set(
+            UnsupportedProperty::HorizontalRun,
+            SetIn::read(vert, reader),
+        );
+    }
+
     fn read_underline(&mut self, reader: &mut PartReader, child: NodeId) {
         if let Some(under) = reader.enumeration(child, "val", UNDERLINE) {
             warn_of_underline_form(reader, child, under);
@@ -2172,8 +2200,7 @@ const EMPHASIS_MARKS: [&str; 4] = ["dot", "comma", "circle", "underDot"];
 /// `local`, if it is one, and whether it shows its feature: an outline, a shadow, an emboss or
 /// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), a
 /// double strike that is on where the part's target draws it as a single strike (17.3.2.9), an
-/// emphasis mark (17.3.2.12), and two lines in one or
-/// text turned in its line (17.3.2.10).
+/// emphasis mark (17.3.2.12), and two lines in one (17.3.2.10).
 fn unsupported_property(
     reader: &mut PartReader,
     node: NodeId,
@@ -2197,9 +2224,9 @@ fn unsupported_property(
         ),
         "eastAsianLayout" => (
             UnsupportedProperty::EastAsianLayout,
-            ["combine", "vert"].into_iter().any(|name| {
-                doc.attribute(node, Some(W), name).and_then(on_off::read) == Some(true)
-            }),
+            doc.attribute(node, Some(W), "combine")
+                .and_then(on_off::read)
+                == Some(true),
         ),
         _ => return None,
     };
@@ -2397,8 +2424,11 @@ pub enum UnsupportedProperty {
     DoubleStrike,
     /// An emphasis mark (`w:em`).
     Emphasis,
-    /// Two lines in one or text turned in its line (`w:eastAsianLayout`).
+    /// Two lines in one (`w:eastAsianLayout` with `w:combine` on).
     EastAsianLayout,
+    /// A horizontal run (`w:eastAsianLayout` with `w:vert` on), which F-Office draws only in a
+    /// vertical line where the target stands it upright.
+    HorizontalRun,
     /// A text effect of Word 2010.
     Effect(TextEffect),
     /// A fill of the text (`w14:textFill`), which F-Office draws in the run's color.
@@ -2410,7 +2440,7 @@ pub enum UnsupportedProperty {
 impl UnsupportedProperty {
     /// Every unsupported property, which the tests read each of.
     #[cfg(test)]
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Outline,
         Self::Shadow,
         Self::Emboss,
@@ -2418,6 +2448,7 @@ impl UnsupportedProperty {
         Self::DoubleStrike,
         Self::Emphasis,
         Self::EastAsianLayout,
+        Self::HorizontalRun,
         Self::Effect(TextEffect::Glow),
         Self::Effect(TextEffect::Shadow),
         Self::Effect(TextEffect::Reflection),
@@ -2435,7 +2466,9 @@ impl UnsupportedProperty {
                 Feature::TextEffect
             }
             Self::DoubleStrike => Feature::DoubleStrike,
-            Self::Emphasis | Self::EastAsianLayout => Feature::EastAsianLayout,
+            Self::Emphasis | Self::EastAsianLayout | Self::HorizontalRun => {
+                Feature::EastAsianLayout
+            }
             Self::TextFill => Feature::TextFill,
             Self::TextOutlineFill => Feature::TextOutlineFill,
         }
@@ -2477,6 +2510,13 @@ impl UnsupportedProperties {
     pub(crate) fn reflection_drawn(&mut self) {
         let reflection = UnsupportedProperty::Effect(TextEffect::Reflection);
         self.0.retain(|(set, _)| *set != reflection);
+    }
+
+    /// Leaves the horizontal run (`w:eastAsianLayout` with `w:vert` on) out, as one that F-Office
+    /// draws upright in a vertical line.
+    pub(crate) fn horizontal_run_drawn(&mut self) {
+        self.0
+            .retain(|(set, _)| *set != UnsupportedProperty::HorizontalRun);
     }
 
     /// Leaves drawn legacy WordprocessingML text effects (`w:shadow`, `w:outline`, `w:emboss`,

@@ -626,6 +626,11 @@ value = "DrawnDots"
 [quirks.UprightForms]
 value = "VerticalAlternates"
 
+# A horizontal run (w:eastAsianLayout w:vert) of a vertical line stands upright as one block,
+# centred across the line, and takes the single line of its face along it.
+[quirks.HorizontalRuns]
+value = "Upright"
+
 # An inline picture of a turned cell's text stays upright on the page: on its line it takes its
 # height along and its width across, and for btLr it lies at the mirror place of its room along
 # the cell.

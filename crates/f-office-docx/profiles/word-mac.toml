@@ -324,6 +324,11 @@ value = "Exact"
 [quirks.UprightForms]
 value = "CharacterMap"
 
+# A horizontal run (w:eastAsianLayout w:vert) of a vertical line turns with the line, as other
+# Latin text.
+[quirks.HorizontalRuns]
+value = "Turned"
+
 # An inline picture of a turned cell's text stays upright where the frame drew it.
 [quirks.TurnedPicture]
 value = "InFrame"

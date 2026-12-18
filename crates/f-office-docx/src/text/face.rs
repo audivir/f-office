@@ -834,6 +834,7 @@ impl Glyph {
             symbol_source: None,
             unsticky_ea_face: None,
             source: GlyphSource::Text,
+            horizontal: None,
         }
     }
 }
@@ -987,8 +988,9 @@ pub enum LineSizing {
     /// Sizes the line by its face metrics without expanding ascent/descent for its character
     /// border (a contiguous same-face bordered run that starts with leading whitespace).
     ByFaceNoBorderRoom,
-    /// It sizes no line: an en or em space that its slot's face lacks and a substitute face
-    /// draws.
+    /// It sizes no line by its face: an en or em space that its slot's face lacks and a
+    /// substitute face draws, and a glyph of a horizontal run that stands upright, whose width
+    /// gives its line room instead ([`Glyph::horizontal`]).
     Nothing,
 }
 
@@ -1179,6 +1181,38 @@ pub struct Glyph {
     pub(crate) unsticky_ea_face: Option<FaceIndex>,
     /// Where the glyph comes from: the document's text, or a kashida that a justified line adds.
     pub(crate) source: GlyphSource,
+    /// Where the glyph lies across its vertical line when it is of a horizontal run that stands
+    /// upright there; else none.
+    pub(crate) horizontal: Option<HorizontalPlace>,
+}
+
+/// Where a glyph of a horizontal run (`w:eastAsianLayout` with `w:vert` on) lies in its vertical
+/// line, where the run stands upright as one block: its glyphs side by side across the line,
+/// from the run's left side, on one baseline along the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HorizontalPlace {
+    /// The run that the glyph belongs to: the index of its first piece among the pieces of its
+    /// paragraph when it was measured, the same for each glyph of the run.
+    pub(crate) run: u32,
+    /// The run's width across the line: the sum of its glyphs' advances.
+    pub(crate) width: Length,
+    /// The glyph's distance across from the run's left side.
+    pub(crate) from_left: Length,
+    /// The distance along the line from the run's start to its baseline.
+    pub(crate) baseline: Length,
+    /// The distance along the line from the run's start to the place that the line gives the
+    /// glyph: none for the run's first glyph, which takes the run's length as its advance, and
+    /// that length for the others.
+    pub(crate) along: Length,
+}
+
+impl HorizontalPlace {
+    /// Whether the glyphs `a` and `b` are of one horizontal run that stands upright.
+    pub(crate) fn same_run(a: &Glyph, b: &Glyph) -> bool {
+        a.horizontal
+            .zip(b.horizontal)
+            .is_some_and(|(a, b)| a.run == b.run)
+    }
 }
 
 /// Whether a glyph is a letter of a phonetic guide (`w:ruby`), of its base text or its guide

@@ -23,8 +23,8 @@ use crate::lines::{Line, Piece, Placed, Step, is_space, is_trailing_space};
 use crate::params;
 use crate::props::TabKind;
 use crate::text::{
-    DrawnTextFill, Face, FaceIndex, FontSide, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
-    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, TextRelief,
+    DrawnTextFill, Face, FaceIndex, FontSide, HorizontalPlace, LINE_END_HYPHEN,
+    NON_BREAKING_HYPHEN, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, TextRelief,
 };
 
 /// The visual order of a line's pieces as [`crate::layout::bidi::visual`] produced it, along
@@ -331,7 +331,7 @@ impl Layout<'_> {
             if parts.take(&glyph, rtl.get(index) == Some(&true), run.as_mut()) {
                 continue;
             }
-            if run.as_ref().is_some_and(|r| r.face != glyph.face) {
+            if run.as_ref().is_some_and(|r| !r.takes(&glyph)) {
                 edge_steps.finish(run.as_mut());
                 self.flush(run.take(), origin, Some(&mut line_marks));
                 drawn = None;
@@ -528,6 +528,7 @@ impl Layout<'_> {
         left_ends.write_before(index, (line, placed), builder);
         let glyph_of_piece = (glyph.ch, self.shaper.drawn_id(glyph).0, Some(index));
         builder.push(glyph_of_piece, at, placed, trailing);
+        builder.horizontal.extend(glyph.horizontal);
         builder.shift_last(self.placement(glyph, (placed.advance, size), right_to_left));
         parts.join_to(builder);
     }
@@ -2028,6 +2029,8 @@ impl Layout<'_> {
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
         let pieces = std::mem::take(&mut run.pieces);
+        let horizontal = std::mem::take(&mut run.horizontal);
+        let pushed = run.device_xs.first().copied().unwrap_or(Length::ZERO);
         let mut glyphs = run.finish(&self.device, &face, baseline, filled);
         let places = pieces.into_iter().zip(&glyphs.glyphs);
         self.glyph_places
@@ -2035,6 +2038,19 @@ impl Layout<'_> {
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs {
             match (self.east_asian_axis, self.column.within) {
+                (Some(axis), Within::TurnedFrame(_, turn, _)) if !horizontal.is_empty() => {
+                    let width = horizontal.first().map_or(Length::ZERO, |place| place.width);
+                    let across = decisions::horizontal_across(
+                        &self.context.quirks,
+                        &self.device,
+                        (width, glyphs.size, axis),
+                    );
+                    let along = horizontal
+                        .first()
+                        .map_or(pushed, |place| pushed - place.along + place.baseline);
+                    let stood = stand_horizontal(glyphs, &horizontal, (along, across), turn);
+                    self.items.push(Item::Glyphs(stood));
+                }
                 (Some(axis), Within::TurnedFrame(_, turn, _)) => {
                     let bold_shift = if face.standing.synthetic_bold {
                         self.shaper.upright_bold_shift(face.size)
@@ -2297,13 +2313,16 @@ impl Layout<'_> {
 
     /// The axis of `line` where the turned frame stands the glyphs of the East Asian font side
     /// upright ([`TurnedGlyphs::EastAsianUpright`]): half the largest win ascent less the largest
-    /// win descent of its faces above its baseline.
-    fn east_asian_axis(&self, line: &Line) -> Option<Length> {
+    /// win descent of its faces above its baseline. The faces of horizontal runs that stand
+    /// upright do not count.
+    pub(super) fn east_asian_axis(&self, line: &Line) -> Option<Length> {
         let Within::TurnedFrame(_, _, TurnedGlyphs::EastAsianUpright) = self.column.within else {
             return None;
         };
         let faces = line.placed.iter().filter_map(|placed| match placed.piece {
-            Piece::Glyph(glyph) => self.shaper.faces().get(glyph.face),
+            Piece::Glyph(glyph) if glyph.horizontal.is_none() => {
+                self.shaper.faces().get(glyph.face)
+            }
             _ => None,
         });
         let (top, bottom) = faces.fold((Length::ZERO, Length::ZERO), |(top, bottom), face| {
@@ -2352,17 +2371,10 @@ fn upright_east_asian(
     if !run.glyphs.iter().any(upright) {
         return vec![run];
     }
-    // A quarter turn's inverse is its transpose.
-    let back = Turn {
-        xx: turn.xx,
-        yx: turn.xy,
-        xy: turn.yx,
-        yy: turn.yy,
-    };
     // The upright glyph's origin lies `top_of(glyph)` along the line from the glyph's origin, and
     // its left edge `across` below the baseline, which in a line that runs down the page lies
     // down the frame.
-    let stood = Some(run.turn.map_or(back, |own| after(back, own)));
+    let stood = Some(stood_turn(run.turn, turn));
     let template = GlyphRun {
         text: String::new(),
         glyphs: Vec::new(),
@@ -2405,6 +2417,47 @@ fn upright_east_asian(
             }
         })
         .collect()
+}
+
+/// The turn of a glyph of a run turned by `own` in a frame turned onto the page by `turn`, that
+/// stands upright on the page: turned back by `turn`'s inverse, which for a quarter turn is its
+/// transpose.
+fn stood_turn(own: Option<Turn>, turn: Turn) -> Turn {
+    let back = Turn {
+        xx: turn.xx,
+        yx: turn.xy,
+        xy: turn.yx,
+        yy: turn.yy,
+    };
+    own.map_or(back, |own| after(back, own))
+}
+
+/// The run that draws `run`, a horizontal run of a vertical line in a frame turned onto the page
+/// by `turn`, upright on the page as one block: each glyph turned back, with its baseline at
+/// `along` on the line, and across the line from the run's left side, which lies `across` from
+/// the baseline toward the descent ([`decisions::horizontal_across`]), at its place's distance
+/// `places` from it.
+fn stand_horizontal(
+    run: GlyphRun,
+    places: &[HorizontalPlace],
+    (along, across): (Length, Length),
+    turn: Turn,
+) -> GlyphRun {
+    let glyphs = run
+        .glyphs
+        .iter()
+        .zip(places)
+        .map(|(glyph, place)| PaintGlyph {
+            x: along,
+            y: glyph.y + across - place.from_left,
+            ..glyph.clone()
+        })
+        .collect();
+    GlyphRun {
+        glyphs,
+        turn: Some(stood_turn(run.turn, turn)),
+        ..run
+    }
 }
 
 /// The pieces that can lie between two drawn glyphs, from the weakest to the strongest: the
@@ -2878,6 +2931,9 @@ struct RunBuilder {
     /// For each glyph, the index of its piece in the line, or none for a glyph of a tab's
     /// leader.
     pieces: Vec<Option<usize>>,
+    /// For each glyph of a horizontal run that stands upright, its place across the line; empty
+    /// for a run of other glyphs.
+    horizontal: Vec<HorizontalPlace>,
 }
 
 impl RunBuilder {
@@ -2894,7 +2950,16 @@ impl RunBuilder {
             starts_with_space: false,
             ends_with_space: false,
             pieces: Vec::new(),
+            horizontal: Vec::new(),
         }
+    }
+
+    /// Whether the run takes `glyph`: a glyph of its face, and of its horizontal run that stands
+    /// upright where it holds one, else of none.
+    fn takes(&self, glyph: &crate::text::Glyph) -> bool {
+        self.face == glyph.face
+            && self.horizontal.first().map(|place| place.run)
+                == glyph.horizontal.map(|place| place.run)
     }
 
     /// The span of the run's fill and lines: its extent, when it has some width.
@@ -5649,6 +5714,7 @@ mod tests {
             symbol_source: None,
             unsticky_ea_face: None,
             source: crate::text::GlyphSource::Text,
+            horizontal: None,
         }
     }
 

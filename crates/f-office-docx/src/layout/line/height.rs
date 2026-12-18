@@ -504,6 +504,8 @@ impl Layout<'_> {
         });
         let (ascent, descent, whole_single) =
             self.turned_room((ascent, descent, whole_single), turned_room);
+        let (ascent, descent, whole_single) =
+            self.horizontal_room(line, (ascent, descent, whole_single));
         // On an aligned line (`w:textAlignment`), `top` may push above-win-top room past the
         // unaligned top, and vertical shifts may pull the deepest non-label bottom upward.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -919,6 +921,32 @@ impl Layout<'_> {
                 .zip(whole_rooms)
                 .map(|(single, room)| single + room),
         )
+    }
+
+    /// The ascent, the descent and the whole single line of `line`, grown where a horizontal run
+    /// stands upright in it: each side of the line's axis takes at least half the width of its
+    /// widest such run, and a line that grows has no whole single line.
+    fn horizontal_room(
+        &self,
+        line: &Line,
+        (ascent, descent, whole_single): (Length, Length, Option<i64>),
+    ) -> (Length, Length, Option<i64>) {
+        let half = line
+            .placed
+            .iter()
+            .filter_map(|placed| match placed.piece {
+                Piece::Glyph(glyph) => glyph.horizontal,
+                _ => None,
+            })
+            .map(|place| place.width.div_toward_zero(2))
+            .max();
+        let Some((half, axis)) = half.zip(self.east_asian_axis(line)) else {
+            return (ascent, descent, whole_single);
+        };
+        let (grown_ascent, grown_descent) = (ascent.max(axis + half), descent.max(half - axis));
+        let whole_single =
+            whole_single.filter(|_| (grown_ascent, grown_descent) == (ascent, descent));
+        (grown_ascent, grown_descent, whole_single)
     }
 
     /// The most room that the faces `faces` of a line of a turned frame take above and below

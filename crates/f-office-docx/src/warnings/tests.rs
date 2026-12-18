@@ -2155,6 +2155,9 @@ fn warns_of_each_unsupported_run_property_with_its_feature() {
         UnsupportedProperty::EastAsianLayout => {
             r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#.to_owned()
         }
+        UnsupportedProperty::HorizontalRun => {
+            r#"<w:eastAsianLayout w:id="1" w:vert="1"/>"#.to_owned()
+        }
         UnsupportedProperty::Effect(TextEffect::Glow) => {
             format!(r#"<w14:glow w14:rad="63500">{black}</w14:glow>"#)
         }

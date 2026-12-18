@@ -1152,15 +1152,17 @@ pub(in crate::layout) enum GapSpreadMode {
     ThaiDistribute,
 }
 
-/// Whether the adjacent pieces `left` and `right` belong to the same `w:fitText` span.
-fn same_fit_text(line: &Line, left: usize, right: usize) -> bool {
+/// Whether the adjacent pieces `left` and `right` belong to the same `w:fitText` span or to the
+/// same horizontal run that stands upright, which take no gap between their glyphs.
+fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
     matches!(
         (
             line.placed.get(left).map(|p| p.piece),
             line.placed.get(right).map(|p| p.piece),
         ),
         (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
-            if a.fit_text.is_some() && a.fit_text == b.fit_text
+            if (a.fit_text.is_some() && a.fit_text == b.fit_text)
+                || crate::text::HorizontalPlace::same_run(&a, &b)
     )
 }
 
@@ -1170,7 +1172,7 @@ pub(in crate::layout) fn spread_gap_in(line: &Line, index: usize, mode: GapSprea
     if !inner_piece(line, index)
         || labeled_glyph(line, index - 1)
         || labeled_glyph(line, index)
-        || same_fit_text(line, index - 1, index)
+        || same_whole_span(line, index - 1, index)
     {
         return false;
     }
@@ -1277,7 +1279,7 @@ pub(in crate::layout) fn auto_space_before(line: &Line, index: usize) -> Length 
     if !inner_piece(line, index)
         || labeled_glyph(line, index - 1)
         || labeled_glyph(line, index)
-        || same_fit_text(line, index - 1, index)
+        || same_whole_span(line, index - 1, index)
     {
         return Length::ZERO;
     }

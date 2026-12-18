@@ -3324,13 +3324,15 @@ impl Breaker<'_> {
     }
 
     /// Whether `word` holds a span that a line never splits by its letters: a fitted span
-    /// (`w:fitText`), a phonetic guide or text of an equation.
+    /// (`w:fitText`), a phonetic guide, text of an equation or a horizontal run that stands
+    /// upright.
     fn holds_unsplit_span(word: &[Piece]) -> bool {
         word.iter().any(|p| {
             matches!(p, Piece::Glyph(g)
                 if g.fit_text.is_some()
                     || g.phonetic_guide == crate::text::PhoneticGuide::Inside
-                    || g.equation_text == EquationText::Inside)
+                    || g.equation_text == EquationText::Inside
+                    || g.horizontal.is_some())
         })
     }
 
@@ -4680,6 +4682,13 @@ fn kinsoku_joins_spaces(
     )
 }
 
+/// Whether the glyphs `before` and `next` lie in one span that a line never breaks inside: one
+/// fitted span (`w:fitText`) or one horizontal run that stands upright.
+fn one_unsplit_span(before: &Glyph, next: &Glyph) -> bool {
+    (before.fit_text.is_some() && before.fit_text == next.fit_text)
+        || crate::text::HorizontalPlace::same_run(before, next)
+}
+
 /// Whether a word ends after a glyph: after a breaking dash (unless East Asian `kinsoku`
 /// `no_start` forbids breaking before the next glyph in mode 15+), or where East Asian text
 /// may break before the next piece.
@@ -4690,8 +4699,7 @@ fn ends_word_after(
     dash_break: DashBreak,
 ) -> bool {
     if let Some(Piece::Glyph(next_glyph)) = next
-        && before.fit_text.is_some()
-        && before.fit_text == next_glyph.fit_text
+        && one_unsplit_span(before, next_glyph)
     {
         return false;
     }

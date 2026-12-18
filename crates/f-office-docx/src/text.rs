@@ -844,8 +844,8 @@ pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GlyphSource,
-    NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak,
-    SlashBreak, TrailingItalic,
+    HorizontalPlace, NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak,
+    ShapedBreak, SlashBreak, TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -6524,5 +6524,6 @@ fn text_glyph(
         symbol_source: None,
         unsticky_ea_face: None,
         source: face::GlyphSource::Text,
+        horizontal: None,
     }
 }

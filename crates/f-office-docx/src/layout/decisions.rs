@@ -54,6 +54,7 @@ use crate::quirks::CheckBoxTop;
 use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
+use crate::quirks::HorizontalRuns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
@@ -3982,11 +3983,46 @@ pub(in crate::layout) fn upright_across(
         // quirk: UprightAcross::DrawnDots (src/quirks.rs)
         UprightAcross::DrawnDots => {
             let drawn = device.snap(size);
-            let drawn_axis = axis
-                .checked_mul(drawn.units())
-                .and_then(|scaled| scaled.checked_div_round(size.units()))
-                .unwrap_or(axis);
-            device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis)
+            device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis(device, (size, axis)))
+        }
+    }
+}
+
+/// The axis `axis` of a line, above its baseline, at the drawn size of a run of `size`: scaled
+/// by the size in whole dots over the size.
+fn drawn_axis(device: &Device, (size, axis): (Length, Length)) -> Length {
+    let drawn = device.snap(size);
+    axis.checked_mul(drawn.units())
+        .and_then(|scaled| scaled.checked_div_round(size.units()))
+        .unwrap_or(axis)
+}
+
+/// Whether a horizontal run (`w:eastAsianLayout` with `w:vert` on) of a vertical line whose
+/// East Asian glyphs stand upright stands upright as one block (`HorizontalRuns::Upright`), or
+/// turns with the line.
+pub(in crate::layout) fn stands_horizontal_runs(quirks: &Quirks) -> bool {
+    match quirks.horizontal_runs {
+        HorizontalRuns::Turned => false,
+        // quirk: HorizontalRuns::Upright (src/quirks.rs)
+        HorizontalRuns::Upright => true,
+    }
+}
+
+/// How far across its line the left side of a horizontal run that stands upright lies from the
+/// baseline toward the descent, where the run is `width` wide, its glyphs are of `size` and the
+/// line's axis lies `axis` above the baseline: half the width less the axis, at that exact
+/// distance, or each in whole dots, the axis at the run's drawn size, as for an upright East
+/// Asian glyph (`UprightAcross::DrawnDots`).
+pub(in crate::layout) fn horizontal_across(
+    quirks: &Quirks,
+    device: &Device,
+    (width, size, axis): (Length, Length, Length),
+) -> Length {
+    match quirks.upright_across {
+        UprightAcross::Exact => width.div_toward_zero(2) - axis,
+        // quirk: UprightAcross::DrawnDots (src/quirks.rs)
+        UprightAcross::DrawnDots => {
+            device.snap(width.div_toward_zero(2)) - device.snap(drawn_axis(device, (size, axis)))
         }
     }
 }

@@ -2132,6 +2132,28 @@ pub enum UprightForms {
 }
 quirk!(UprightForms: CharacterMap, VerticalAlternates);
 
+/// How a horizontal run (`w:eastAsianLayout` with `w:vert` on) lies in a vertical line, where a
+/// turned frame stands its East Asian glyphs upright (`layout::measure`, `layout::line`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HorizontalRuns {
+    /// Its glyphs turn with the line, as other Latin text.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Turned,
+    /// It stands upright as one block: its glyphs side by side across the line at their
+    /// advances, centred on the line's axis; along the line it takes the single line of its
+    /// face to the nearest whole dot, with its baseline the face's descent, rounded up to a
+    /// whole dot, before its end. Each side of the line's room is at least half the run's
+    /// width, and the run's face gives the line no other room. It never breaks and takes no
+    /// space between East Asian and Latin text around it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Upright,
+}
+quirk!(HorizontalRuns: Turned, Upright);
+
 /// Where an inline picture of a turned cell's text is drawn (`layout::table::turned`): the
 /// text of a cell whose text direction is `btLr` or `tbRl` is laid out upright in a frame that
 /// is then turned onto the cell.
@@ -10032,6 +10054,8 @@ pub struct Quirks {
     pub(crate) upright_across: UprightAcross,
     /// See [`UprightForms`].
     pub(crate) upright_forms: UprightForms,
+    /// See [`HorizontalRuns`].
+    pub(crate) horizontal_runs: HorizontalRuns,
     /// See [`TurnedPicture`].
     pub(crate) turned_picture: TurnedPicture,
     /// See [`BorderDashes`].
@@ -10849,6 +10873,7 @@ pub const NAMES: &[&str] = &[
     TurnedAcrossDots::NAME,
     UprightAcross::NAME,
     UprightForms::NAME,
+    HorizontalRuns::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
     ThreeDBorders::NAME,
@@ -11313,6 +11338,7 @@ impl Quirks {
             turned_across_dots: one(variant)?,
             upright_across: one(variant)?,
             upright_forms: one(variant)?,
+            horizontal_runs: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
             three_d_borders: one(variant)?,
@@ -11745,6 +11771,7 @@ impl Quirks {
             |quirks| chosen(quirks.turned_across_dots),
             |quirks| chosen(quirks.upright_across),
             |quirks| chosen(quirks.upright_forms),
+            |quirks| chosen(quirks.horizontal_runs),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),
             |quirks| chosen(quirks.three_d_borders),

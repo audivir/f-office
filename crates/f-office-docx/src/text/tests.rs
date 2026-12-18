@@ -7363,6 +7363,7 @@ fn kern_test_glyph(ch: char, id: u32, side: super::FontSide) -> super::Glyph {
         symbol_source: None,
         unsticky_ea_face: None,
         source: super::GlyphSource::Text,
+        horizontal: None,
     }
 }
 
