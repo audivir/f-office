@@ -9,7 +9,7 @@ use f_office_drawingml::color::SchemeColors;
 use f_office_drawingml::shape::{Geometry, ShapeLook};
 use f_office_paint::{FillRule, Item, PathCommand, Point, stroke};
 use f_office_units::fixed;
-use f_office_units::scale::{DEGREE, FULL_TURN};
+use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, TENTHS};
 use f_office_units::{Edges, Length};
 
 use super::best_fit::best_fit;
@@ -22,7 +22,10 @@ use crate::chart::{
 };
 use crate::layout::Layout;
 use crate::layout::decisions::{self, SliceStroke};
-use crate::params::{CHART_DATA_LABEL_INSETS, CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT};
+use crate::params::{
+    CHART_DATA_LABEL_INSETS, CHART_OF_PIE_AUTO_SPLIT_DIVISOR, CHART_OF_PIE_INSIDE_LABEL_RADIUS,
+    CHART_PIE_OUTSIDE_LABEL_SHARE, CHART_PLOT_RIGHT,
+};
 
 /// Point indices partitioned between the primary pie and the secondary pie or bar.
 struct SplitIndices {
@@ -60,7 +63,7 @@ fn scaled_mags(values: &[Option<Decimal>]) -> Option<(Vec<i128>, i128, i32)> {
 
 fn scale_decimal(d: Decimal, target_exp: i32) -> Option<i128> {
     let diff = d.exponent.checked_sub(target_exp)?;
-    let factor = 10_i128.checked_pow(u32::try_from(diff).ok()?)?;
+    let factor = i128::from(TENTHS).checked_pow(u32::try_from(diff).ok()?)?;
     i128::from(d.digits).checked_mul(factor)
 }
 
@@ -88,19 +91,21 @@ fn percent_less_than(mag: i128, total: i128, pct: Decimal) -> bool {
     if pct.digits <= 0 {
         return false;
     }
+    let pct_scale = i128::from(PERCENT);
     if pct.exponent >= 0 {
         let Some(p) = scale_decimal(pct, 0) else {
             return false;
         };
-        mag.saturating_mul(100) < total.saturating_mul(p)
+        mag.saturating_mul(pct_scale) < total.saturating_mul(p)
     } else {
         let Ok(shift) = u32::try_from(-pct.exponent) else {
             return false;
         };
-        let Some(pow) = 10_i128.checked_pow(shift) else {
+        let Some(pow) = i128::from(TENTHS).checked_pow(shift) else {
             return false;
         };
-        mag.saturating_mul(100).saturating_mul(pow) < total.saturating_mul(i128::from(pct.digits))
+        mag.saturating_mul(pct_scale).saturating_mul(pow)
+            < total.saturating_mul(i128::from(pct.digits))
     }
 }
 
@@ -113,7 +118,10 @@ fn partition_points(
     let n = values.len();
     let mut is_secondary = vec![false; n];
     match split {
-        OfPieSplit::Auto => mark_trailing(&mut is_secondary, n.div_ceil(3)),
+        OfPieSplit::Auto => mark_trailing(
+            &mut is_secondary,
+            n.div_ceil(CHART_OF_PIE_AUTO_SPLIT_DIVISOR),
+        ),
         OfPieSplit::Pos(k) => mark_trailing(&mut is_secondary, (*k).min(n)),
         OfPieSplit::Val(threshold) => {
             for (flag, &v) in is_secondary.iter_mut().zip(values) {
@@ -239,15 +247,16 @@ fn of_pie_radii(
     } else {
         (plot.width(), plot.height().div_toward_zero(2))
     };
+    let two_pct = i128::from(PERCENT) * 2;
     let wf200 = match of_pie.of_type {
         OfPieType::Pie => {
-            400 + 2 * i128::from(of_pie.gap_width) + 4 * i128::from(of_pie.second_pie_size)
+            2 * (two_pct + i128::from(of_pie.gap_width) + 2 * i128::from(of_pie.second_pie_size))
         }
         OfPieType::Bar => {
-            400 + i128::from(of_pie.gap_width) + 2 * i128::from(of_pie.second_pie_size)
+            2 * two_pct + i128::from(of_pie.gap_width) + 2 * i128::from(of_pie.second_pie_size)
         }
     };
-    let r1_by_w = rounded_len(i128::from(effective_w.units()) * 200, wf200)?;
+    let r1_by_w = rounded_len(i128::from(effective_w.units()) * two_pct, wf200)?;
     let r1 = max_r_by_h.min(r1_by_w);
     (r1 > Length::ZERO).then_some((r1, wf200))
 }
@@ -256,10 +265,11 @@ fn secondary_geometry(of_pie: &OfPieGroup, c1: Point, r1: Length) -> Option<Seco
     let r1_u = i128::from(r1.units());
     let gap = i128::from(of_pie.gap_width);
     let sec = i128::from(of_pie.second_pie_size);
+    let pct = i128::from(PERCENT);
     match of_pie.of_type {
         OfPieType::Pie => {
-            let r2 = rounded_len(r1_u * sec, 100)?;
-            let gap_len = rounded_len(r1_u * gap, 100)?;
+            let r2 = rounded_len(r1_u * sec, pct)?;
+            let gap_len = rounded_len(r1_u * gap, pct)?;
             Some(SecondaryGeom::Pie {
                 center: Point {
                     x: c1.x + r1 + gap_len + r2,
@@ -269,9 +279,9 @@ fn secondary_geometry(of_pie: &OfPieGroup, c1: Point, r1: Length) -> Option<Seco
             })
         }
         OfPieType::Bar => {
-            let bar_w = rounded_len(r1_u * sec, 100)?;
+            let bar_w = rounded_len(r1_u * sec, pct)?;
             let bar_h = bar_w * 2;
-            let gap_len = rounded_len(r1_u * gap, 200)?;
+            let gap_len = rounded_len(r1_u * gap, pct * 2)?;
             let left = c1.x + r1 + gap_len;
             let top = c1.y - bar_w;
             Some(SecondaryGeom::Bar(Edges {
@@ -292,7 +302,7 @@ fn of_pie_centers(
     (has_other, other_sum, total): (bool, i128, i128),
 ) -> Option<(Point, Length, i64, SecondaryGeom)> {
     let (r1, wf200) = of_pie_radii(of_pie, plot, frame, auto_labels)?;
-    let total_w = rounded_len(i128::from(r1.units()) * wf200, 200)?;
+    let total_w = rounded_len(i128::from(r1.units()) * wf200, i128::from(PERCENT) * 2)?;
     let mid_x = plot.left + plot.width().div_toward_zero(2);
     let cy = plot.top + plot.height().div_toward_zero(2);
     let c1 = Point {
@@ -707,7 +717,10 @@ impl Layout<'_> {
             exponent: min_exp,
         }
         .normalized();
-        let other_pct = format!("{}%", fixed::rounded(other_sum * 100, total));
+        let other_pct = format!(
+            "{}%",
+            fixed::rounded(other_sum * i128::from(PERCENT), total)
+        );
         let Some((text, own_color)) = format_label_parts(
             labels,
             &LabelPoint {
@@ -804,7 +817,8 @@ impl Layout<'_> {
             return Some(pt);
         }
         let [sin_b, cos_b] = fixed::sin_cos(i128::from(bisector) * fixed::ONE);
-        let dist = i128::from(radius.units()) * 3 / 5;
+        let (num, den) = CHART_OF_PIE_INSIDE_LABEL_RADIUS;
+        let dist = i128::from(radius.units()) * i128::from(num) / i128::from(den);
         let dx = Length::from_units(i64::try_from(fixed::product(dist, cos_b)).ok()?);
         let dy = Length::from_units(i64::try_from(fixed::product(dist, sin_b)).ok()?);
         let _ = DEGREE;

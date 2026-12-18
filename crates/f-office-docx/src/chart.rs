@@ -20,12 +20,13 @@ use crate::floating::{Floating, body_insets};
 use crate::lengths::KernedSize;
 use crate::ns::{A, C, C15, R};
 use crate::params::{
-    CHART_DATA_LABEL_INSETS, CHART_EXPONENT_LIMIT, CHART_GAP_WIDTH, CHART_OVERLAP,
-    CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET, CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS,
-    CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT, CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT,
-    CHART_STYLE_ROW4_OUTLINE_SHADE, CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS,
-    CHART_STYLE_ROW5_PLOT_TINT, CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE,
-    CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, MAX_CHART_POINTS,
+    CHART_DATA_LABEL_INSETS, CHART_DOWN_BAR_FILL, CHART_EXPONENT_LIMIT, CHART_GAP_WIDTH,
+    CHART_LARGEST_GAP, CHART_OVERLAP, CHART_QUOTIENT_DIGITS, CHART_STYLE_C14_OFFSET,
+    CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT,
+    CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT, CHART_STYLE_ROW4_OUTLINE_SHADE,
+    CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS, CHART_STYLE_ROW5_PLOT_TINT,
+    CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE, CHART_TITLE_KERN,
+    CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
@@ -5096,7 +5097,7 @@ impl UpDownBarsMarkup {
     fn read(doc: &Document, node: NodeId) -> Self {
         let gap_width = value(doc, node, "gapWidth")
             .and_then(f_office_drawingml::chart_percent)
-            .filter(|&v| (0..=500).contains(&v))
+            .filter(|&v| (0..=CHART_LARGEST_GAP).contains(&v))
             .unwrap_or(CHART_GAP_WIDTH);
         let up = doc
             .child(node, C, "upBars")
@@ -5112,10 +5113,10 @@ impl UpDownBarsMarkup {
     }
 
     fn resolve(self) -> UpDownBars {
-        let default_box = |r: u8, g: u8, b: u8| {
+        let default_box = |fill: f_office_paint::Rgb| {
             ShapeLook::plain(
                 Geometry::Rect,
-                Some(f_office_paint::Rgb { r, g, b }),
+                Some(fill),
                 Some((
                     f_office_paint::Rgb::BLACK,
                     Length::from_units(Length::UNITS_PER_POINT / 2),
@@ -5124,8 +5125,10 @@ impl UpDownBarsMarkup {
         };
         UpDownBars {
             gap_width: self.gap_width,
-            up: self.up.unwrap_or_else(|| default_box(249, 249, 249)),
-            down: self.down.unwrap_or_else(|| default_box(63, 63, 63)),
+            up: self.up.unwrap_or_else(|| default_box(CHART_UP_BAR_FILL)),
+            down: self
+                .down
+                .unwrap_or_else(|| default_box(CHART_DOWN_BAR_FILL)),
         }
     }
 }

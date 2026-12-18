@@ -37,8 +37,8 @@ use crate::params::{
     CHART_LINES_VALUE_BASELINE_DESCENTS, CHART_LINES_VALUE_BASELINE_PARTS,
     CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_STYLE_LINE_STYLES,
     CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP,
-    CHART_TURNED_LABEL_LEFT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
-    MAX_CHART_MINOR_GRIDLINES,
+    CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP,
+    CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -2215,7 +2215,7 @@ fn marker_symbol_items(
         MarkerSymbol::Dash | MarkerSymbol::Dot => {
             let (a, b) = span(MarkerPart::Whole);
             let m = middle((a, b));
-            let hh = (b.y - a.y).div_toward_zero(10);
+            let hh = (b.y - a.y).div_toward_zero(TENTHS);
             let x0 = if symbol == MarkerSymbol::Dash {
                 a.x
             } else {
@@ -4523,8 +4523,8 @@ impl Layout<'_> {
             .get(line_series.len() - 1)
             .map_or(last_s.values.as_slice(), Vec::as_slice);
         let slot_units = plot.width().units() / i64::try_from(chart.categories).ok()?;
-        let denom = 100 + ud.gap_width.max(0);
-        let bar_w = Length::from_units(slot_units * 100 / denom);
+        let denom = PERCENT + ud.gap_width.max(0);
+        let bar_w = Length::from_units(slot_units * PERCENT / denom);
         let half_w = bar_w.div_toward_zero(2);
         let looks = (&self.shaper.theme().shapes, &self.context.quirks);
         let mut up_items = Vec::new();
@@ -4552,7 +4552,7 @@ impl Layout<'_> {
             } else {
                 let down_rect = if rect.bottom <= rect.top {
                     Edges {
-                        bottom: rect.top + Length::from_units(Length::UNITS_PER_POINT * 12 / 100),
+                        bottom: rect.top + CHART_UP_DOWN_ZERO_HEIGHT,
                         ..rect
                     }
                 } else {

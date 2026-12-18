@@ -1772,6 +1772,108 @@ pub const MAX_CHART_MINOR_GRIDLINES: i64 = 200;
 /// - unit: half-EMU
 /// - status: measured
 pub const CHART_ERROR_BAR_CAP_HALF: Length = point_parts(9, 4);
+/// Default `<c:gapWidth>` percentage on `<c:ofPieChart>` (ECMA-376 Part 1, 21.2.2.75): 100%.
+///
+/// - unit: percent
+/// - status: specified
+pub const CHART_OF_PIE_GAP_WIDTH: i64 = 100;
+/// Default `<c:secondPieSize>` percentage on `<c:ofPieChart>` (ECMA-376 Part 1, 21.2.2.165): 75%.
+///
+/// - unit: percent
+/// - status: specified
+pub const CHART_OF_PIE_SECOND_SIZE: i64 = 75;
+/// Valid `<c:secondPieSize>` percentage bounds (`ST_SecondPieSize`, ECMA-376 Part 1, 21.2.3.41):
+/// 5% to 200%.
+///
+/// - unit: percent
+/// - status: specified
+pub const CHART_OF_PIE_SECOND_SIZE_BOUNDS: (i64, i64) = (5, 200);
+/// Divisor of Word's automatic `<c:ofPieChart>` split: the trailing `ceil(n / 3)` points move to
+/// the secondary chart.
+///
+/// - unit: count
+/// - status: measured
+pub const CHART_OF_PIE_AUTO_SPLIT_DIVISOR: usize = 3;
+/// Fallback mid-gray fill for an unstyled `<c:ofPieChart>` "Other" wedge when no style palette or
+/// series fill applies.
+///
+/// - unit: color
+/// - status: derived
+pub const CHART_OF_PIE_FALLBACK_OTHER: Rgb = Rgb {
+    r: 0x80,
+    g: 0x80,
+    b: 0x80,
+};
+/// Fallback radial fraction for inside `<c:ofPieChart>` data labels when best-fit does not place
+/// the label: 3/5 of the slice radius.
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_OF_PIE_INSIDE_LABEL_RADIUS: (i64, i64) = (3, 5);
+/// Default style-2 `<c:upBars>` fill (`#F9F9F9`) on `<c:stockChart>` and `<c:lineChart>`.
+///
+/// - unit: color
+/// - status: measured
+pub const CHART_UP_BAR_FILL: Rgb = Rgb {
+    r: 249,
+    g: 249,
+    b: 249,
+};
+/// Default style-2 `<c:downBars>` fill (`#3F3F3F`) on `<c:stockChart>` and `<c:lineChart>`.
+///
+/// - unit: color
+/// - status: measured
+pub const CHART_DOWN_BAR_FILL: Rgb = Rgb {
+    r: 63,
+    g: 63,
+    b: 63,
+};
+/// Minimum bar height drawn for a zero-spread (`open == close`) `<c:upDownBars>` rectangle so its
+/// border remains visible: 0.12 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_UP_DOWN_ZERO_HEIGHT: Length = point_parts(12, PERCENT);
+/// Minimum number of spokes required to draw a closed `<c:radarChart>` polygon: 3.
+///
+/// - unit: spokes
+/// - status: specified
+pub const CHART_RADAR_MIN_SPOKES: usize = 3;
+/// Multiplier applied to the category label line height in Word's automatic `<c:radarChart>`
+/// vertical plot-box inset (`max(0, 5/4 * cat_line - 5.25 pt)`).
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_RADAR_TOP_INSET_SHARE: (i64, i64) = (5, 4);
+/// Constant subtracted from `5/4 * cat_line` in Word's automatic `<c:radarChart>` vertical
+/// plot-box inset: 5.25 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_RADAR_TOP_INSET_TRIM: Length = point_parts(525, PERCENT);
+/// Horizontal padding added beyond the widest side category label in Word's automatic
+/// `<c:radarChart>` plot-box inset: 6 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_RADAR_SIDE_INSET_PAD: Length = points(6);
+/// Horizontal gap between the 12 o'clock spoke and right-aligned value-axis labels on
+/// `<c:radarChart>`: 10.1 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_RADAR_VALUE_LABEL_GAP: Length = point_parts(1_010, PERCENT);
+/// Radial gap outside the outer web ring where `<c:radarChart>` category labels anchor: 2/49 of
+/// the web radius.
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_RADAR_CATEGORY_GAP: (i64, i64) = (2, 49);
+/// Radial offset outside a vertex where `<c:radarChart>` data labels anchor: 10.8 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const CHART_RADAR_DATA_LABEL_GAP: Length = point_parts(1_080, PERCENT);
 
 // Justified lines.
 

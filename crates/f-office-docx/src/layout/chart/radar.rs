@@ -5,6 +5,7 @@ use f_office_drawingml::color::DrawColor;
 use f_office_drawingml::shape::ShapeLook;
 use f_office_paint::{Item, PathCommand, Point, Rgb, stroke};
 use f_office_units::fixed;
+use f_office_units::scale::PERCENT;
 use f_office_units::{Edges, Length};
 
 use super::labels::{
@@ -16,8 +17,14 @@ use crate::chart::{
 };
 use crate::layout::Layout;
 use crate::layout::decisions::{self, SolidPaint};
-use crate::params::CHART_STYLE_LINE_STYLES;
+use crate::params::{
+    CHART_RADAR_CATEGORY_GAP, CHART_RADAR_DATA_LABEL_GAP, CHART_RADAR_MIN_SPOKES,
+    CHART_RADAR_SIDE_INSET_PAD, CHART_RADAR_TOP_INSET_SHARE, CHART_RADAR_TOP_INSET_TRIM,
+    CHART_RADAR_VALUE_LABEL_GAP, CHART_STYLE_LINE_STYLES,
+};
 use crate::props::RunProps;
+
+const TRIG_EPS: i128 = fixed::UNIT / (PERCENT as i128 * PERCENT as i128);
 
 /// Spoke angle in fixed-point units clockwise from 12 o'clock (`0` = north).
 fn spoke_angle(index: usize, count: usize) -> i128 {
@@ -180,14 +187,14 @@ impl Layout<'_> {
             };
         }
         let v_inset = if show_cats {
-            let pad = Length::UNITS_PER_POINT * 21 / 4; // 5.25 pt
-            Length::from_units((cat_lines.line.units() * 5 / 4 - pad).max(0))
+            let (num, den) = CHART_RADAR_TOP_INSET_SHARE;
+            let raw = cat_lines.line.units() * num / den - CHART_RADAR_TOP_INSET_TRIM.units();
+            Length::from_units(raw.max(0))
         } else {
             Length::ZERO
         };
         let h_inset = if show_cats {
-            self.radar_max_side_label_width(chart, n)
-                + Length::from_units(Length::UNITS_PER_POINT * 6)
+            self.radar_max_side_label_width(chart, n) + CHART_RADAR_SIDE_INSET_PAD
         } else {
             Length::ZERO
         };
@@ -246,7 +253,7 @@ impl Layout<'_> {
         let quirks = self.context.quirks;
         for (s_idx, series) in chart.series.iter().enumerate() {
             let pts = radar_series_points(center, radius, axis, n, &series.values);
-            if pts.len() < 3 {
+            if pts.len() < CHART_RADAR_MIN_SPOKES {
                 continue;
             }
             let cmds = closed_polygon_commands(&pts);
@@ -395,7 +402,7 @@ impl Layout<'_> {
             .as_ref()
             .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
             .map_or(Rgb::BLACK, |(rgb, _)| rgb);
-        let right_x = center.x - Length::from_units(Length::UNITS_PER_POINT * 101 / 10);
+        let right_x = center.x - CHART_RADAR_VALUE_LABEL_GAP;
         for tick in axis.labels() {
             let dist = radial_distance(axis, radius, tick)?;
             let y_tick = center.y - dist;
@@ -424,9 +431,10 @@ impl Layout<'_> {
             .as_ref()
             .and_then(|c| c.resolve(&self.shaper.theme().shapes.colors))
             .map_or(Rgb::BLACK, |(rgb, _)| rgb);
-        let gap = Length::from_units(radius.units() * 2 / 49);
+        let (gap_num, gap_den) = CHART_RADAR_CATEGORY_GAP;
+        let gap = Length::from_units(radius.units() * gap_num / gap_den);
         let r_lbl = radius + gap;
-        let eps = fixed::UNIT / 10_000;
+        let eps = TRIG_EPS;
         let box_h = cat_lines.line
             + (cat_lines.line - cat_lines.size)
                 .max(Length::ZERO)
@@ -537,9 +545,8 @@ impl Layout<'_> {
         };
         let angle = spoke_angle(k, n);
         let [sin, cos] = fixed::sin_cos(angle);
-        let offset = Length::from_units(Length::UNITS_PER_POINT * 54 / 5);
-        let anchor = polar_pt(center, dist + offset, angle);
-        let eps = fixed::UNIT / 10_000;
+        let anchor = polar_pt(center, dist + CHART_RADAR_DATA_LABEL_GAP, angle);
+        let eps = TRIG_EPS;
         let width = shaped.width();
         let x = if sin > eps {
             anchor.x
@@ -562,7 +569,7 @@ impl Layout<'_> {
 
     fn radar_max_side_label_width(&mut self, chart: &Columns, n: usize) -> Length {
         let props = super::category_props(chart, chart.label_size);
-        let eps = fixed::UNIT / 10_000;
+        let eps = TRIG_EPS;
         let mut max_w = Length::ZERO;
         for k in 0..n {
             let [sin, _] = fixed::sin_cos(spoke_angle(k, n));

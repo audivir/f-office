@@ -6,6 +6,7 @@
 use f_office_drawingml::color::DrawColor;
 use f_office_drawingml::shape::{Geometry, ShapeLook};
 use f_office_units::Length;
+use f_office_units::scale::TENTHS;
 use f_office_warnings::Warnings;
 use f_office_xml::{Document, NodeId};
 
@@ -19,6 +20,10 @@ use super::{
     StyleRow, chart_style_modes, read_value, style_color_for, style_outline_color, value,
 };
 use crate::ns::C;
+use crate::params::{
+    CHART_LARGEST_GAP, CHART_OF_PIE_FALLBACK_OTHER, CHART_OF_PIE_GAP_WIDTH,
+    CHART_OF_PIE_SECOND_SIZE, CHART_OF_PIE_SECOND_SIZE_BOUNDS,
+};
 use crate::reader::PartReader;
 
 /// Secondary shape of an `<c:ofPieChart>` (`c:ofPieType`, ECMA-376 Part 1, 21.2.2.127).
@@ -98,16 +103,17 @@ impl OfPieMarkup {
             _ => OfPieType::Pie,
         };
         let gap_width = read_value(reader, node, "gapWidth", f_office_drawingml::chart_percent)
-            .filter(|&v| (0..=500).contains(&v))
-            .unwrap_or(100);
+            .filter(|&v| (0..=CHART_LARGEST_GAP).contains(&v))
+            .unwrap_or(CHART_OF_PIE_GAP_WIDTH);
+        let (min_sec, max_sec) = CHART_OF_PIE_SECOND_SIZE_BOUNDS;
         let second_pie_size = read_value(
             reader,
             node,
             "secondPieSize",
             f_office_drawingml::chart_percent,
         )
-        .filter(|&v| (5..=200).contains(&v))
-        .unwrap_or(75);
+        .filter(|&v| (min_sec..=max_sec).contains(&v))
+        .unwrap_or(CHART_OF_PIE_SECOND_SIZE);
         let split = read_split(doc, node);
         let ser_lines_node = doc.child(node, C, "serLines");
         let ser_lines_written_sppr =
@@ -168,16 +174,17 @@ fn rounded_non_negative_usize(d: Decimal) -> usize {
     if d.digits <= 0 {
         return 0;
     }
+    let ten = i128::from(TENTHS);
     let val = if d.exponent >= 0 {
         u32::try_from(d.exponent)
             .ok()
-            .and_then(|e| 10_i128.checked_pow(e))
+            .and_then(|e| ten.checked_pow(e))
             .and_then(|p| i128::from(d.digits).checked_mul(p))
             .unwrap_or(0)
     } else {
         u32::try_from(-d.exponent)
             .ok()
-            .and_then(|e| 10_i128.checked_pow(e))
+            .and_then(|e| ten.checked_pow(e))
             .map_or(0, |p| {
                 f_office_units::fixed::rounded(i128::from(d.digits), p)
             })
@@ -348,11 +355,7 @@ fn resolve_of_pie_looks(
         .map_or_else(
             || {
                 fills.last().cloned().unwrap_or_else(|| {
-                    SliceFill::Color(DrawColor::rgb(f_office_paint::Rgb {
-                        r: 0x80,
-                        g: 0x80,
-                        b: 0x80,
-                    }))
+                    SliceFill::Color(DrawColor::rgb(CHART_OF_PIE_FALLBACK_OTHER))
                 })
             },
             SliceFill::Color,
