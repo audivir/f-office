@@ -1177,12 +1177,9 @@ impl<'a> Layout<'a> {
         // of a section on a turned page turns onto it.
         let page = self.section_of(self.section_index);
         self.turn_page(&mut items, (index, &page));
-        self.output.pages.push(Page::new(
-            page.width,
-            page.height,
-            page.orientation,
-            items,
-        ));
+        self.output
+            .pages
+            .push(Page::new(page.width, page.height, page.orientation, items));
         crate::work::count(crate::work::Counter::PagesLaidOut, 1);
         if let Some(index) = self.pending.take() {
             let saved = self.output.line_count;

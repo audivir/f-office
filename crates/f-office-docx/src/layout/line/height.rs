@@ -2454,6 +2454,10 @@ pub(in crate::layout) enum Ties {
     /// (`TurnedAcrossDots::PageDots`), so that a line's place across depends on the cell's side
     /// and not on where its row lies down the page.
     TurnedFrame,
+    /// Up the frame of a section's body on a turned page, toward the frame's top, with no rule
+    /// of whole twips; a single line there takes its place from the line of the same height
+    /// that ends at its top ([`turned_page_baseline`]).
+    TurnedPage,
 }
 
 /// Where the top of a line's box lies on its page, for the rounding of a top that lies exactly
@@ -2476,6 +2480,7 @@ fn place(device: &Device, at: ExactPlace, ties: Ties) -> Length {
         Ties::AwayFromTop | Ties::Cell | Ties::Footer | Ties::TurnedFrame => device.snap(at.at),
         // quirk: HeaderHalves::FixedPoint (src/quirks.rs)
         Ties::TowardTop => device.header_dot(at.at),
+        Ties::TurnedPage => device.snap_half_down(at.at),
     }
 }
 
@@ -2486,9 +2491,12 @@ fn place(device: &Device, at: ExactPlace, ties: Ties) -> Length {
 fn bottom_place(device: &Device, at: ExactPlace, ties: Ties) -> Length {
     match ties {
         Ties::Footer if at.rest == 0 => device.footer_bottom_dot(at.at),
-        Ties::AwayFromTop | Ties::Cell | Ties::TowardTop | Ties::Footer | Ties::TurnedFrame => {
-            place(device, at, ties)
-        }
+        Ties::AwayFromTop
+        | Ties::Cell
+        | Ties::TowardTop
+        | Ties::Footer
+        | Ties::TurnedFrame
+        | Ties::TurnedPage => place(device, at, ties),
     }
 }
 
@@ -2502,7 +2510,7 @@ fn top_place(device: &Device, at: ExactPlace, ties: Ties) -> Length {
     }
     match ties {
         Ties::AwayFromTop | Ties::Cell | Ties::Footer => device.top_dot(at.at),
-        Ties::TowardTop | Ties::TurnedFrame => place(device, at, ties),
+        Ties::TowardTop | Ties::TurnedFrame | Ties::TurnedPage => place(device, at, ties),
     }
 }
 
@@ -3200,7 +3208,11 @@ fn single_box_top(ties: Ties, (exact_top, rest): (Length, i64), held: ExactPlace
     match ties {
         // quirk: TwipLengthUnit::Nearest4096ths (src/quirks.rs)
         Ties::Cell => ExactPlace::carried(exact_top, rest),
-        Ties::AwayFromTop | Ties::TowardTop | Ties::Footer | Ties::TurnedFrame => held,
+        Ties::AwayFromTop
+        | Ties::TowardTop
+        | Ties::Footer
+        | Ties::TurnedFrame
+        | Ties::TurnedPage => held,
     }
 }
 
@@ -3233,6 +3245,9 @@ fn rested_boxed_baseline(
     (ascent, descent, rest): (Length, Length, i64),
     ties: Ties,
 ) -> (Length, BaselineForm) {
+    if ties == Ties::TurnedPage {
+        return turned_page_baseline(device, (top, box_top, space), (ascent, descent, rest));
+    }
     let before = space.length();
     let single = ascent + descent;
     let height = before + single;
@@ -3245,6 +3260,36 @@ fn rested_boxed_baseline(
         let at = top_place(device, box_top - before, ties)
             + device.rounded_down_baseline((before + ascent, descent), height, space.below_space());
         (at, BaselineForm::SingleTop)
+    }
+}
+
+/// [`rested_boxed_baseline`] for a line of a section's body on a turned page
+/// ([`Ties::TurnedPage`]), whose places round a half toward the frame's top. The line's box
+/// lies at its rounded bottom less the larger of its rounded height and the height in whole
+/// dots of a box of the same height that ends at its top. Where the height rounds up, that is
+/// the rounded height, and the baseline sits the rounded descent above the rounded bottom, as
+/// elsewhere; where it rounds down, the baseline sits below the box's place as
+/// [`Device::rounded_down_baseline`] says.
+fn turned_page_baseline(
+    device: &Device,
+    (top, box_top, space): (ExactPlace, ExactPlace, SpaceBefore),
+    (ascent, descent, rest): (Length, Length, i64),
+) -> (Length, BaselineForm) {
+    let before = space.length();
+    let height = before + ascent + descent;
+    let box_place = box_top - before;
+    let bottom = ExactPlace::carried(top.at + ascent + descent, top.rest + rest);
+    let earlier = ExactPlace::carried(box_place.at - height, box_place.rest - rest);
+    let dot = |at| place(device, at, Ties::TurnedPage);
+    let earlier_height = dot(box_place) - dot(earlier);
+    let line_top = dot(bottom) - device.snap(height).max(earlier_height);
+    if device.snap(height) > height {
+        let at = line_top + device.snap(height) - device.snap(descent);
+        (at, BaselineForm::SingleBottom)
+    } else {
+        let offset =
+            device.rounded_down_baseline((before + ascent, descent), height, space.below_space());
+        (line_top + offset, BaselineForm::SingleTop)
     }
 }
 

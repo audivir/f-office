@@ -35,7 +35,11 @@ impl Layout<'_> {
     /// stack from its right side. A picture stays upright where the target draws a turned
     /// cell's pictures upright, and turns with the frame otherwise. Does nothing for a section
     /// that is not on a turned page.
-    pub(in crate::layout) fn turn_page(&mut self, items: &mut [Item], (index, page): (usize, &Section)) {
+    pub(in crate::layout) fn turn_page(
+        &mut self,
+        items: &mut [Item],
+        (index, page): (usize, &Section),
+    ) {
         if !page.turned_page {
             return;
         }
@@ -50,7 +54,12 @@ impl Layout<'_> {
             turn_item(item, places, DOWN, images);
             write_across(item, &object);
         }
-        for line in self.output.placed.iter_mut().filter(|line| line.page == index) {
+        for line in self
+            .output
+            .placed
+            .iter_mut()
+            .filter(|line| line.page == index)
+        {
             let own = line.text.turn.as_deref().copied();
             line.text.turn = Some(Box::new(turn_frame(own, places, DOWN)));
         }

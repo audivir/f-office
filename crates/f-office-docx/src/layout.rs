@@ -1442,14 +1442,19 @@ impl Layout<'_> {
         }
     }
 
-    /// Which way a position of a line halfway between two device dots rounds: down the frame of
-    /// a turned cell whose lines lie on the page's dots, else as
+    /// Which way a position of a line halfway between two device dots rounds: up the frame of a
+    /// section's body on a turned page, down the frame of a turned cell whose lines lie on the
+    /// page's dots, else as
     /// the story's kind says ([`StoryKind::ties`]), and down the page in the body, with the
     /// rule of a single line's top of a table cell there whose text top starts its twips rest
     /// anew.
     fn ties(&self) -> line::height::Ties {
         if matches!(self.column.within, Within::TurnedFrame(true, ..)) {
-            return line::height::Ties::TurnedFrame;
+            return if self.column.cell.is_none() {
+                line::height::Ties::TurnedPage
+            } else {
+                line::height::Ties::TurnedFrame
+            };
         }
         let ties = self
             .story
