@@ -2245,7 +2245,11 @@ impl LabelMarkup {
                         show_ser_name: show_ser,
                         show_cat_name: show_cat,
                         show_val,
-                        bubble_size: BubbleSizeMode::of(show_bubble),
+                        bubble_size: if show_bubble {
+                            BubbleSizeMode::Shown
+                        } else {
+                            BubbleSizeMode::Hidden
+                        },
                         percent,
                         separator: parts_sep,
                     },
@@ -2440,7 +2444,11 @@ fn resolve_point_overrides(
                                 show_ser_name: show_ser,
                                 show_cat_name: show_cat,
                                 show_val,
-                                bubble_size: BubbleSizeMode::of(show_bubble),
+                                bubble_size: if show_bubble {
+                                    BubbleSizeMode::Shown
+                                } else {
+                                    BubbleSizeMode::Hidden
+                                },
                                 percent,
                                 separator: sep,
                             },
@@ -3619,18 +3627,6 @@ pub enum BubbleSizeMode {
     Shown,
 }
 
-impl BubbleSizeMode {
-    const fn of(shown: bool) -> Self {
-        if shown { Self::Shown } else { Self::Hidden }
-    }
-
-    /// Whether the bubble size part is shown.
-    #[must_use]
-    pub const fn is_shown(self) -> bool {
-        matches!(self, Self::Shown)
-    }
-}
-
 /// Which text parts and separator a series' drawn data labels display.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataLabelParts {
@@ -3672,7 +3668,7 @@ impl DataLabelParts {
         self.show_val
             && !self.show_ser_name
             && !self.show_cat_name
-            && !self.bubble_size.is_shown()
+            && matches!(self.bubble_size, BubbleSizeMode::Hidden)
             && !self.percent.is_shown()
     }
 

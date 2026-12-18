@@ -9290,7 +9290,7 @@ fn reads_2d_bubble_charts() {
     };
     let label_size_shown = matches!(
         &b_def.columns.series[0].labels,
-        SeriesLabels::Values(v) if v.parts.bubble_size.is_shown()
+        SeriesLabels::Values(v) if v.parts.bubble_size == super::BubbleSizeMode::Shown
     );
     assert_eq!(
         (

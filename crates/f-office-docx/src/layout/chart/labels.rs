@@ -1152,7 +1152,7 @@ fn format_label_parts(
         own_color = color;
         pieces.push(val_text);
     }
-    if parts_cfg.bubble_size.is_shown()
+    if parts_cfg.bubble_size == crate::chart::BubbleSizeMode::Shown
         && let Some(sz) = point.bubble_size
     {
         let (sz_text, _) = written_plain_text(labels.format_for(point.category_index), sz)?;
