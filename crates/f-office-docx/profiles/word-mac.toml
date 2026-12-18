@@ -426,6 +426,11 @@ value = "ScriptsOnly"
 [quirks.LimitFont]
 value = "OwnFont"
 
+# The rows of an equation array or a matrix under the exact rule of their spacing stand exactly
+# the rule's distance apart, whatever their ink needs.
+[quirks.ExactRows]
+value = "Kept"
+
 [quirks.VmlObjectSize]
 value = "TakesStyleSize"
 

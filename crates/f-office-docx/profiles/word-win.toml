@@ -1317,6 +1317,11 @@ value = "EquationMathFont"
 [quirks.LimitFont]
 value = "EquationMathFont"
 
+# The rows of an equation array or a matrix under the exact rule of their spacing stand further
+# apart than the rule's distance when their ink and the row ink gap need more.
+[quirks.ExactRows]
+value = "GrownByInk"
+
 # Before mode 15, an explicit indent fixes the first cell's text start, also in a table with
 # cell spacing.
 [quirks.TableIndent]

@@ -7,9 +7,7 @@ use f_office_units::Length;
 
 use super::gap_minimums::{ink, lift_part_with_leading};
 use super::structures::last_italic_correction;
-use crate::body::{
-    CellJustification, GridKind, MatrixBase, MatrixMark, MatrixSettings, RowSpacing,
-};
+use crate::body::{CellJustification, GridKind, MatrixBase, MatrixMark, MatrixSettings};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
 use crate::params;
@@ -149,7 +147,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         .iter()
         .map(|range| ink(shaper, &device, pieces.get(range.clone()).unwrap_or(&[])))
         .collect();
-    let baselines = baselines(&matrix.settings.rows, (line, gap), &inks);
+    let (settings, spacing) = (shaper.settings(), matrix.settings.rows);
+    let baselines = baselines(|need| settings.row_pitch(spacing, line, need), gap, &inks);
     let by = match matrix.settings.base {
         MatrixBase::Top => Length::ZERO,
         MatrixBase::Bottom => -baselines.last().copied().unwrap_or(Length::ZERO),
@@ -264,32 +263,25 @@ fn row_ranges(cells: &[Cell], ranges: &[Range<usize>]) -> Vec<Range<usize>> {
     rows
 }
 
-/// The baseline of each row of a matrix above the first row's, with its font's `line`: each row
-/// stands under the row before it by the rows' spacing, or by more when the ink below the upper
-/// row's baseline, the ink above the lower row's baseline and the gap `gap` between them need
-/// more. Rows with an exact spacing keep it.
+/// The baseline of each row of a matrix above the first row's: each row stands under the row
+/// before it by `pitch` of what their ink needs, the ink below the upper row's baseline, the ink
+/// above the lower row's baseline and the gap `gap` between them, or of nothing when one of the
+/// two rows has no ink.
 fn baselines(
-    spacing: &RowSpacing,
-    (line, gap): (Length, Length),
+    pitch: impl Fn(Length) -> Length,
+    gap: Length,
     inks: &[Option<(Length, Length)>],
 ) -> Vec<Length> {
-    let (pitch, by_ink) = match *spacing {
-        RowSpacing::Single => (line, true),
-        RowSpacing::OneAndAHalf => (at(line, params::MATH_MATRIX_ONE_AND_A_HALF_LINES), true),
-        RowSpacing::Double => (line * 2, true),
-        RowSpacing::Exactly(distance) => (distance, false),
-        RowSpacing::HalfLines(halves) => ((line * halves).div_round(2), true),
-    };
     let mut baseline = Length::ZERO;
     let mut out = Vec::with_capacity(inks.len());
     for (k, row) in inks.iter().enumerate() {
         if k > 0 {
             let above = inks.get(k - 1).copied().flatten();
             let need = match (above, *row) {
-                (Some((low, _)), Some((_, high))) if by_ink => high - low + gap,
+                (Some((low, _)), Some((_, high))) => high - low + gap,
                 _ => Length::ZERO,
             };
-            baseline -= pitch.max(need);
+            baseline -= pitch(need);
         }
         out.push(baseline);
     }
@@ -324,25 +316,21 @@ mod tests {
     }
 
     #[test]
-    fn stands_each_row_a_line_below_the_last_or_further_by_the_ink_and_the_gap() {
-        let (line, gap) = (pt(14), pt(4));
-        // Rows of short ink keep the line; a row reaching 6 pt below its baseline over one
-        // reaching 9 pt above its own needs 6 + 9 + 4 pt.
+    fn stands_each_row_its_pitch_of_the_ink_and_the_gap_below_the_last() {
+        let gap = pt(4);
+        // A row reaching 1 pt below its baseline over one reaching 5 pt above its own needs
+        // 1 + 5 + 4 pt, one reaching 6 pt below over one reaching 9 pt above 6 + 9 + 4 pt, and
+        // a row without ink nothing.
         let inks = [
             Some((pt(-1), pt(5))),
             Some((pt(-6), pt(5))),
             Some((pt(-1), pt(9))),
             None,
         ];
-        let want = [pt(0), pt(-14), pt(-33), pt(-47)];
-        assert_eq!(baselines(&RowSpacing::Single, (line, gap), &inks), want);
-        // The rules of more lines grow by the ink too; the exact rule keeps its distance.
-        let double = baselines(&RowSpacing::Double, (line, gap), &inks);
-        assert_eq!(double, [pt(0), pt(-28), pt(-56), pt(-84)]);
-        let exact = baselines(&RowSpacing::Exactly(pt(10)), (line, gap), &inks);
-        assert_eq!(exact, [pt(0), pt(-10), pt(-20), pt(-30)]);
-        let halves = baselines(&RowSpacing::HalfLines(3), (line, gap), &inks);
-        assert_eq!(halves, [pt(0), pt(-21), pt(-42), pt(-63)]);
+        let needs = baselines(|need| need, gap, &inks);
+        assert_eq!(needs, [pt(0), pt(-10), pt(-29), pt(-29)]);
+        let line = baselines(|need| pt(14).max(need), gap, &inks);
+        assert_eq!(line, [pt(0), pt(-14), pt(-33), pt(-47)]);
     }
 
     #[test]

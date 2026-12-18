@@ -3486,6 +3486,27 @@ pub enum LimitFont {
 }
 quirk!(LimitFont: OwnFont, EquationMathFont);
 
+/// How far apart the rows of an equation array or a matrix of an equation (`m:eqArr`, `m:m`)
+/// stand under the exact rule of their spacing (`m:rSpRule` 3 with `m:rSp`), when their ink
+/// needs more room than that distance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactRows {
+    /// Exactly `m:rSp` apart, whatever their ink needs, as the rule's name says. This is
+    /// F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Kept,
+    /// `m:rSp` apart, or further when the ink below the upper row's baseline, the ink above the
+    /// lower row's baseline and the row ink gap need more, as under the rules of whole and half
+    /// lines.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    GrownByInk,
+}
+quirk!(ExactRows: Kept, GrownByInk);
+
 /// The size of an inline VML object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(
@@ -10101,6 +10122,8 @@ pub struct Quirks {
     pub(crate) leading_font: LeadingFont,
     /// See [`LimitFont`].
     pub(crate) limit_font: LimitFont,
+    /// See [`ExactRows`].
+    pub(crate) exact_rows: ExactRows,
     /// See [`VmlObjectSize`].
     pub(crate) vml_object_size: VmlObjectSize,
     /// See [`GridSingleLine`].
@@ -10860,6 +10883,7 @@ pub const NAMES: &[&str] = &[
     ScriptRoom::NAME,
     LeadingFont::NAME,
     LimitFont::NAME,
+    ExactRows::NAME,
     VmlObjectSize::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
@@ -11322,6 +11346,7 @@ impl Quirks {
             script_room: one(variant)?,
             leading_font: one(variant)?,
             limit_font: one(variant)?,
+            exact_rows: one(variant)?,
             vml_object_size: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
@@ -11752,6 +11777,7 @@ impl Quirks {
             |quirks| chosen(quirks.script_room),
             |quirks| chosen(quirks.leading_font),
             |quirks| chosen(quirks.limit_font),
+            |quirks| chosen(quirks.exact_rows),
             |quirks| chosen(quirks.vml_object_size),
             |quirks| chosen(quirks.grid_single_line),
             |quirks| chosen(quirks.grid_multiple_line),

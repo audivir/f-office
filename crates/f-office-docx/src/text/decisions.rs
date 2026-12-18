@@ -16,10 +16,11 @@ use super::{
     ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
+use crate::body::RowSpacing;
 use crate::font_choice::HELVETICA;
 use crate::params::{
-    ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, OUTLINE_THEME_COLOR, SIX_WEB_HIGHLIGHT_COLORS,
-    SYMBOL_AREA, SYMBOL_BULLET,
+    ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF_LINES,
+    OUTLINE_THEME_COLOR, SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
 };
 use crate::props::{
     EastAsianScript, HighlightColor, RunProps, Strike, TextGlow, TextReflection, TextShadow,
@@ -27,7 +28,7 @@ use crate::props::{
 };
 use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
-    DisplayFractionRoom, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine,
+    DisplayFractionRoom, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine,
     HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths,
     LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight,
     MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
@@ -1001,6 +1002,31 @@ impl ShaperSettings {
             // quirk: LimitFont::EquationMathFont (src/quirks.rs)
             LimitFont::EquationMathFont => equation().unwrap_or(own),
         }
+    }
+
+    /// The distance between the baselines of two adjacent rows of a matrix or an equation array
+    /// whose rows' spacing is `spacing`, at the font's `line`, when the ink below the upper
+    /// row's baseline, the ink above the lower row's baseline and the row ink gap need `need`:
+    /// the rule's distance, or `need` when it is more. Under the exact rule the target's
+    /// `ExactRows` says whether the ink can move the rows further apart (`GrownByInk`) or not
+    /// (`Kept`).
+    pub(crate) fn row_pitch(self, spacing: RowSpacing, line: Length, need: Length) -> Length {
+        let (distance, grows) = match spacing {
+            RowSpacing::Single => (line, true),
+            RowSpacing::OneAndAHalf => {
+                let (times, parts) = MATH_MATRIX_ONE_AND_A_HALF_LINES;
+                ((line * times).div_round(parts), true)
+            }
+            RowSpacing::Double => (line * 2, true),
+            RowSpacing::Exactly(distance) => match self.quirks.exact_rows {
+                // quirk: ExactRows::Kept (src/quirks.rs)
+                ExactRows::Kept => (distance, false),
+                // quirk: ExactRows::GrownByInk (src/quirks.rs)
+                ExactRows::GrownByInk => (distance, true),
+            },
+            RowSpacing::HalfLines(halves) => ((line * halves).div_round(2), true),
+        };
+        if grows { distance.max(need) } else { distance }
     }
 
     /// The character that the target writes for a symbol `ch` of a symbol font `font`, drawn
