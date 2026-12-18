@@ -1,3 +1,4 @@
+import { createDocsTranslator, type DocsTranslator } from "../i18n.js";
 import { commandOfKey, type CommandId } from "./commands.js";
 import type { Clock } from "./gesture.js";
 import { Handles } from "./handles.js";
@@ -114,6 +115,12 @@ export class TextShell {
   #listening: AbortController | null = null;
   /** The text that a copy writes in place of the selection, while one runs. */
   #copied: string | null = null;
+  #t: DocsTranslator = createDocsTranslator();
+
+  /** Updates the translator used for search result counters. */
+  setTranslator(t: DocsTranslator): void {
+    this.#t = t;
+  }
 
   /** A shell of the text in `root`, whose pages scroll in `scroller` and stand in `area`. */
   constructor(
@@ -279,6 +286,7 @@ export class TextShell {
       this.#search.query.value,
       frame.matches.length,
       frame.currentMatch,
+      this.#t,
     );
   }
 

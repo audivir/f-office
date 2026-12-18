@@ -1,9 +1,13 @@
+import { createDocsTranslator, type DocsTranslator } from "../i18n.js";
 import type { ZoomKind } from "./protocol.js";
+
+const DEFAULT_T = createDocsTranslator();
 
 /** The controls of the element's own bar, and its status and search bar. */
 export type Controls = {
   readonly header: HTMLElement;
   readonly name: HTMLElement;
+  readonly pageLabel: Text;
   readonly page: HTMLInputElement;
   readonly count: HTMLElement;
   readonly zoomOut: HTMLButtonElement;
@@ -44,28 +48,28 @@ function button(text: string, label: string): HTMLButtonElement {
 
 /** The element's own bar, which `chrome="none"` hides: the file name, the page of the count,
  * and the zoom; and the status and the search bar, which stand over the pages. */
-export function toolbar(): Controls {
+export function toolbar(t: DocsTranslator = DEFAULT_T): Controls {
   const name = make("span", { className: "name" });
   const page = make("input", { type: "number" });
   page.min = "1";
-  page.setAttribute("aria-label", "Page");
+  const pageLabel = document.createTextNode(t("common.page"));
   const count = make("span");
   const pager = make("span", { className: "pager" });
-  pager.append("Page", page, "of", count);
-  const zoomOut = button("−", "Zoom out");
+  pager.append(pageLabel, page, "/", count);
+  const zoomOut = button("−", t("common.zoom.out"));
   const zoom = make("select");
-  zoom.setAttribute("aria-label", "Zoom");
-  const zoomIn = button("+", "Zoom in");
+  const zoomIn = button("+", t("common.zoom.in"));
   const zooms = make("span", { className: "zoom" });
   zooms.append(zoomOut, zoom, zoomIn);
   const status = make("span", { className: "status" });
   status.setAttribute("role", "status");
-  const search = searchBar();
+  const search = searchBar(t);
   const header = make("header");
   header.append(name, pager, zooms);
-  return {
+  const controls: Controls = {
     header,
     name,
+    pageLabel,
     page,
     count,
     zoomOut,
@@ -74,19 +78,58 @@ export function toolbar(): Controls {
     status,
     search,
   };
+  updateToolbarLabels(controls, t);
+  return controls;
+}
+
+/** Updates all user-facing labels and ARIA attributes of the built-in toolbar and search bar. */
+export function updateToolbarLabels(
+  controls: Controls,
+  t: DocsTranslator,
+): void {
+  const pageWord = t("common.page");
+  controls.pageLabel.data = pageWord;
+  controls.page.setAttribute("aria-label", pageWord);
+  const zoomOutLabel = t("common.zoom.out");
+  controls.zoomOut.title = zoomOutLabel;
+  controls.zoomOut.setAttribute("aria-label", zoomOutLabel);
+  controls.zoom.setAttribute("aria-label", t("common.zoom"));
+  const zoomInLabel = t("common.zoom.in");
+  controls.zoomIn.title = zoomInLabel;
+  controls.zoomIn.setAttribute("aria-label", zoomInLabel);
+  for (const opt of controls.zoom.options) {
+    if (opt.value === "fit-width") {
+      opt.text = t("common.zoom.fitWidth");
+    } else if (opt.value === "fit-page") {
+      opt.text = t("common.zoom.fitPage");
+    }
+  }
+  const findLabel = t("common.findInDocument");
+  controls.search.query.setAttribute("aria-label", findLabel);
+  controls.search.query.placeholder = findLabel;
+  const prevLabel = t("common.previousMatch");
+  controls.search.previous.title = prevLabel;
+  controls.search.previous.setAttribute("aria-label", prevLabel);
+  const nextLabel = t("common.nextMatch");
+  controls.search.next.title = nextLabel;
+  controls.search.next.setAttribute("aria-label", nextLabel);
+  const closeLabel = t("viewer.search.close");
+  controls.search.close.title = closeLabel;
+  controls.search.close.setAttribute("aria-label", closeLabel);
 }
 
 /** The search bar, hidden until Ctrl+F: the query, the count of matches, the steps and the
  * close button. */
-function searchBar(): SearchControls {
+function searchBar(t: DocsTranslator): SearchControls {
   const query = make("input", { type: "search" });
-  query.setAttribute("aria-label", "Find in document");
-  query.placeholder = "Find in document";
+  const findLabel = t("common.findInDocument");
+  query.setAttribute("aria-label", findLabel);
+  query.placeholder = findLabel;
   const found = make("span", { className: "found" });
   found.setAttribute("aria-live", "polite");
-  const previous = button("↑", "Previous match");
-  const next = button("↓", "Next match");
-  const close = button("×", "Close search");
+  const previous = button("↑", t("common.previousMatch"));
+  const next = button("↓", t("common.nextMatch"));
+  const close = button("×", t("viewer.search.close"));
   const bar = make("span", { className: "search" });
   bar.setAttribute("role", "search");
   bar.hidden = true;
@@ -100,14 +143,18 @@ export function foundText(
   query: string,
   count: number,
   current: number | null,
+  t: DocsTranslator = DEFAULT_T,
 ): string {
   if (query === "") {
     return "";
   }
   if (count === 0) {
-    return "No results";
+    return t("common.noResults");
   }
-  return `${String((current ?? 0) + 1)} of ${String(count)}`;
+  return t("common.matchOfTotal", {
+    current: (current ?? 0) + 1,
+    total: count,
+  });
 }
 
 function option(text: string, value: string): HTMLOptionElement {
@@ -123,10 +170,11 @@ export function fixedValue(factor: number): string {
 export function fillZoom(
   select: HTMLSelectElement,
   steps: readonly number[],
+  t: DocsTranslator = DEFAULT_T,
 ): void {
   const options = [
-    option("Fit width", "fit-width"),
-    option("Fit page", "fit-page"),
+    option(t("common.zoom.fitWidth"), "fit-width"),
+    option(t("common.zoom.fitPage"), "fit-page"),
     ...steps.map((step) =>
       option(`${String(Math.round(step * 100))}%`, fixedValue(step)),
     ),

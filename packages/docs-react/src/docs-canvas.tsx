@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { fixedValue } from "@f-office/docs/chrome";
 import { useDocs, useDocsInternal } from "./docs-provider.js";
+import { useDocsI18n } from "./i18n.js";
 import { PageMenu } from "./page-menu.js";
 import { PageHud, ZoomHud } from "./page-zoom-hud.js";
 import { ReviewSidebar } from "./review-sidebar.js";
@@ -30,6 +31,14 @@ export function DocsCanvas({
   const { state, calls, elementRef, review } = useDocs();
   const { file, dragging, docKey, menu, moduleUrls, attachElement } =
     useDocsInternal();
+  const { locale, messages, t } = useDocsI18n();
+
+  useEffect(() => {
+    const el = elementRef.current;
+    if (!el) return;
+    el.locale = locale;
+    el.messages = messages ?? null;
+  }, [elementRef, locale, messages]);
   const progress = state.progress;
   const percent =
     progress?.fraction !== null && progress?.fraction !== undefined
@@ -43,7 +52,7 @@ export function DocsCanvas({
         {file !== null && progress !== null && !progress.complete && (
           <div
             role="progressbar"
-            aria-label="Document loading progress"
+            aria-label={t("viewer.canvas.loadingProgress")}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent ?? undefined}
@@ -66,6 +75,7 @@ export function DocsCanvas({
           <f-office-docs
             ref={attachElement}
             chrome="none"
+            locale={locale}
             outline-button="true"
             className="h-full"
             {...(moduleUrls?.module ? { module: moduleUrls.module } : {})}
@@ -102,7 +112,7 @@ export function DocsCanvas({
         {file === null && (emptyState ?? <DocsStart />)}
         {dragging && (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-background/85 text-lg font-medium">
-            Drop the file to open it
+            {t("viewer.canvas.dropToOpen")}
           </div>
         )}
       </div>

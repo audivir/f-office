@@ -1,9 +1,43 @@
 import { CheckIcon, ChevronDownIcon, EyeIcon } from "lucide-react";
 import { useState } from "react";
 import type { MarkupMode } from "@f-office/docs";
-import { MARKUP_MODE_OPTIONS, markupModeLabel } from "./review-actions.js";
+import { useDocsI18n, type DocsReactMessageKey } from "./i18n.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.js";
 import { cn } from "./ui/utils.js";
+
+const MARKUP_KEYS: readonly {
+  readonly value: MarkupMode;
+  readonly labelKey: DocsReactMessageKey;
+  readonly descKey: DocsReactMessageKey;
+}[] = [
+  {
+    value: "no-markup",
+    labelKey: "viewer.markup.no",
+    descKey: "viewer.markup.noDesc",
+  },
+  {
+    value: "simple-markup",
+    labelKey: "viewer.markup.simple",
+    descKey: "viewer.markup.simpleDesc",
+  },
+  {
+    value: "all-markup",
+    labelKey: "viewer.markup.all",
+    descKey: "viewer.markup.allDesc",
+  },
+  {
+    value: "original",
+    labelKey: "viewer.markup.original",
+    descKey: "viewer.markup.originalDesc",
+  },
+];
+
+const MARKUP_LABEL_KEY: Record<MarkupMode, DocsReactMessageKey> = {
+  "no-markup": "viewer.markup.no",
+  "simple-markup": "viewer.markup.simple",
+  "all-markup": "viewer.markup.all",
+  original: "viewer.markup.original",
+};
 
 export interface MarkupModeSwitcherProps {
   readonly value: MarkupMode;
@@ -22,8 +56,9 @@ export function MarkupModeSwitcher({
   disabled = false,
   className,
 }: MarkupModeSwitcherProps) {
+  const { t } = useDocsI18n();
   const [open, setOpen] = useState(false);
-  const currentLabel = markupModeLabel(value);
+  const currentLabel = t(MARKUP_LABEL_KEY[value]);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -31,7 +66,7 @@ export function MarkupModeSwitcher({
         <button
           type="button"
           disabled={disabled}
-          aria-label={`Markup mode: ${currentLabel}`}
+          aria-label={t("viewer.markup.aria", { label: currentLabel })}
           aria-haspopup="menu"
           className={cn(
             "inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-transparent px-2.5 text-sm text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50",
@@ -53,10 +88,10 @@ export function MarkupModeSwitcher({
       <PopoverContent align="end" sideOffset={8} className="w-64 p-1">
         <div
           role="menu"
-          aria-label="Markup mode"
+          aria-label={t("viewer.markup.label")}
           className="flex flex-col gap-0.5"
         >
-          {MARKUP_MODE_OPTIONS.map((option) => {
+          {MARKUP_KEYS.map((option) => {
             const active = value === option.value;
             return (
               <button
@@ -79,10 +114,10 @@ export function MarkupModeSwitcher({
                   <div
                     className={cn("text-sm leading-5", active && "font-medium")}
                   >
-                    {option.label}
+                    {t(option.labelKey)}
                   </div>
                   <div className="text-xs leading-4 text-muted-foreground">
-                    {option.description}
+                    {t(option.descKey)}
                   </div>
                 </div>
                 {active ? (

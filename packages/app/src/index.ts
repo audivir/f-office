@@ -1,5 +1,11 @@
 export { App, FOfficeApp, type FOfficeAppProps } from "./App.js";
 export {
+  APP_ENGLISH_MESSAGES,
+  useAppI18n,
+  type AppI18nValue,
+  type AppMessageKey,
+} from "./i18n.js";
+export {
   createWorkspaceApi,
   exchangeBootstrapFromHash,
   workspaceApi,

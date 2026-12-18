@@ -69,6 +69,7 @@ export class FOfficeDocsElement extends FOfficeViewer {
     "target",
     "chrome",
     "read-only",
+    "locale",
   ] as const;
 
   #fontFetcher: FontFetcher | undefined;
@@ -148,6 +149,8 @@ export class FOfficeDocsElement extends FOfficeViewer {
       this.applyZoomSetting(parseZoomAttr(newValue));
     } else if (name === "read-only") {
       this.#readOnly = newValue !== "false";
+    } else if (name === "locale") {
+      this.refreshLocale();
     } else if (name === "src" && newValue && this.isConnected) {
       void this.#loadFromUrl(newValue);
     }

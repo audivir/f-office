@@ -1,6 +1,7 @@
 import { LocalHttpDocumentBackend, type BackendDocMeta } from "@f-office/docs/backend";
 import type { HighlightItem } from "@f-office/docs";
 import {
+  DocsI18nProvider,
   HttpDocumentCanvas,
   loadTheme,
   PortalThemeContext,
@@ -8,6 +9,7 @@ import {
   type HttpCanvasDocument,
   type Theme,
 } from "@f-office/docs-react/http";
+import type { PartialMessages } from "@f-office/locales";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { CompareView } from "./components/CompareView.js";
 import { useDelayedFlag, useMediaQuery, useViewportWidth } from "./components/hooks.js";
@@ -24,6 +26,7 @@ import {
   WelcomeView,
 } from "./components/WelcomeAndDialogs.js";
 import { RailRevealButton, WorkspaceRail } from "./components/WorkspaceRail.js";
+import { useAppI18n } from "./i18n.js";
 import { createWorkspaceApi, workspaceApi as defaultWorkspaceApi } from "./store/api.js";
 import { eventStore as defaultEventStore, LocalEventStore, useStoreSnapshot } from "./store/event-store.js";
 import type { DocState, Signal } from "./store/types.js";
@@ -108,9 +111,22 @@ function errorText(error: unknown, fallback: string): string {
 export interface FOfficeAppProps {
   /** Base URL of the `foffice serve` backend (default `""` same-origin). */
   readonly baseUrl?: string;
+  /** BCP-47 UI locale (drives `Intl` formatting and `dir`; defaults to `"en"`). */
+  readonly locale?: string;
+  /** Partial UI message overrides (falls back to built-in English defaults). */
+  readonly messages?: PartialMessages;
 }
 
-export function FOfficeApp({ baseUrl = "" }: FOfficeAppProps = {}) {
+export function FOfficeApp({ baseUrl = "", locale, messages }: FOfficeAppProps = {}) {
+  return (
+    <DocsI18nProvider locale={locale} messages={messages}>
+      <FOfficeAppInner baseUrl={baseUrl} />
+    </DocsI18nProvider>
+  );
+}
+
+function FOfficeAppInner({ baseUrl }: { readonly baseUrl: string }) {
+  const { dir, t } = useAppI18n();
   const eventStore = useMemo(
     () => (baseUrl ? new LocalEventStore(baseUrl) : defaultEventStore),
     [baseUrl],
@@ -181,10 +197,10 @@ export function FOfficeApp({ baseUrl = "" }: FOfficeAppProps = {}) {
     (_docId: string, error: unknown) => {
       showToast({
         level: "error",
-        title: errorText(error, "Could not open the document"),
+        title: errorText(error, t("app.error.openFailed")),
       });
     },
-    [showToast],
+    [showToast, t],
   );
 
   const { shownDocId, opening, showDoc, isLead } = useDocRoute({
@@ -416,14 +432,14 @@ export function FOfficeApp({ baseUrl = "" }: FOfficeAppProps = {}) {
       } catch (error) {
         showToast({
           level: "error",
-          title: errorText(error, kind === "undo" ? "The undo was not applied." : "The redo was not applied."),
+          title: errorText(error, kind === "undo" ? t("app.error.undoFailed") : t("app.error.redoFailed")),
           docId,
         });
       } finally {
         setUndoBusy(false);
       }
     },
-    [showToast],
+    [showToast, t],
   );
 
   const handleUndo = useCallback(() => {
@@ -636,8 +652,7 @@ export function FOfficeApp({ baseUrl = "" }: FOfficeAppProps = {}) {
     if (event.dataTransfer.files.length > 0) {
       showToast({
         level: "warning",
-        title:
-          "The browser does not tell this page where a dropped file is on disk, so it cannot open it in place. Run foffice open with the file, or add its folder.",
+        title: t("app.dropWarning"),
       });
     }
   };
@@ -650,6 +665,7 @@ export function FOfficeApp({ baseUrl = "" }: FOfficeAppProps = {}) {
   return (
     <PortalThemeContext.Provider value={theme}>
       <div
+        dir={dir}
         data-f-office-theme={theme}
         onDragOver={(event) => event.preventDefault()}
         onDrop={handleDrop}

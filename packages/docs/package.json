@@ -59,6 +59,7 @@
   ],
   "dependencies": {
     "@f-office/core": "^0.11.0",
+    "@f-office/locales": "^0.11.0",
     "zod": "^4.0.0"
   },
   "peerDependencies": {
@@ -71,7 +72,7 @@
   },
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node scripts/smoke.mjs",
+    "test": "node scripts/smoke.mjs && node --test scripts/i18n.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

@@ -10,6 +10,7 @@ declare module "react" {
         FOfficeDocsElement
       > & {
         chrome?: DocsChrome;
+        locale?: string;
         zoom?: string;
         target?: string;
         module?: string;

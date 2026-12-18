@@ -1,4 +1,5 @@
 import type { FontFetcher, PageRect, TargetId } from "@f-office/core";
+import type { PartialMessages } from "./i18n.js";
 import type { DocsDownload } from "./viewer/download.js";
 import type {
   FidelityLevel,
@@ -82,6 +83,10 @@ export interface DocsOptions {
   target?: TargetId;
   /** Initial zoom factor or fit mode. Defaults to `"fit-width"`. */
   zoom?: ZoomSetting;
+  /** BCP-47 UI locale for built-in chrome formatting and text direction (defaults to `"en"`). */
+  locale?: string;
+  /** Optional partial message catalog overrides (falls back to built-in English defaults). */
+  messages?: PartialMessages;
   /** Invoked when the primary visible page changes during scroll or navigation. */
   onPageChange?: (page: number, pageCount: number) => void;
   /** Invoked whenever the effective zoom changes. */

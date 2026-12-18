@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDocs } from "./docs-provider.js";
+import { useDocsI18n } from "./i18n.js";
 import { cn } from "./ui/utils.js";
 
 /** Options of the rename on `<DocsProvider>` and `<DocsApp />`. */
@@ -55,9 +56,11 @@ const NAME_TEXT = "text-lg leading-6";
  */
 function NameField({
   name,
+  label,
   onDone,
 }: {
   name: string;
+  label: string;
   onDone: (typed: string | null, byKey: boolean) => void;
 }) {
   const [draft, setDraft] = useState(() => shownName(name));
@@ -91,7 +94,7 @@ function NameField({
       </span>
       <input
         ref={focus}
-        aria-label="Rename"
+        aria-label={label}
         value={draft}
         size={1}
         spellCheck={false}
@@ -128,11 +131,13 @@ function NameField({
  * while no doc is open.
  */
 export function DocsName({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const { state, calls, renameEnabled, renaming, setRenaming } = useDocs();
   const { name } = state;
   if (name === null) {
     return null;
   }
+  const renameLabel = t("common.rename");
   if (!renameEnabled) {
     return (
       <h1 className={cn("truncate", NAME_TEXT, className)}>
@@ -145,6 +150,7 @@ export function DocsName({ className }: { className?: string }) {
       {renaming ? (
         <NameField
           name={name}
+          label={renameLabel}
           onDone={(typed, byKey) => {
             setRenaming(false);
             const next = typed === null ? null : typedName(typed, name);
@@ -161,7 +167,7 @@ export function DocsName({ className }: { className?: string }) {
       ) : (
         <button
           type="button"
-          title="Rename"
+          title={renameLabel}
           className="min-w-0 cursor-text truncate rounded-md px-1.5 py-0.5 text-left hover:ring-1 hover:ring-border hover:ring-inset focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onClick={() => {
             setRenaming(true);

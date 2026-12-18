@@ -24,6 +24,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
+import { useAppI18n } from "../i18n.js";
 import type {
   AgentState,
   ConnectionStatus,
@@ -111,6 +112,7 @@ interface WorkspaceRailProps {
  * the canvas.
  */
 export function WorkspaceRail(props: WorkspaceRailProps) {
+  const { t } = useAppI18n();
   const { open, docked, width, onWidthChange, onClose } = props;
   const [resizing, setResizing] = useState(false);
 
@@ -127,7 +129,7 @@ export function WorkspaceRail(props: WorkspaceRailProps) {
         />
         <aside
           id="workspace-rail"
-          aria-label="Workspace"
+          aria-label={t("app.rail.workspace")}
           inert={!open}
           className={cx(
             "absolute inset-y-0 left-0 z-30 flex w-[min(300px,85%)] flex-col bg-background transition-[translate,box-shadow] duration-200 ease-out",
@@ -143,7 +145,7 @@ export function WorkspaceRail(props: WorkspaceRailProps) {
   return (
     <aside
       id="workspace-rail"
-      aria-label="Workspace"
+      aria-label={t("app.rail.workspace")}
       inert={!open}
       style={{ width: open ? width : 0 }}
       className={cx(
@@ -172,6 +174,7 @@ export function RailRevealButton({
   readonly onOpen: () => void;
   readonly ref?: Ref<HTMLButtonElement>;
 }) {
+  const { t } = useAppI18n();
   return (
     <button
       ref={ref}
@@ -180,8 +183,8 @@ export function RailRevealButton({
       onClick={onOpen}
       aria-controls="workspace-rail"
       aria-expanded={false}
-      aria-label="Show the sidebar"
-      title={`Show the sidebar (${RAIL_KEY_HINT})`}
+      aria-label={t("app.rail.show")}
+      title={t("app.rail.showWithKey", { key: RAIL_KEY_HINT })}
       className={cx(
         "absolute left-3 top-3 z-20 grid size-10 place-items-center rounded-full border border-border bg-card text-muted-foreground shadow-[0_1px_2px_rgb(0_0_0/0.06)] transition-colors duration-150 animate-fade-in hover:bg-accent hover:text-foreground",
         FOCUS_RING,
@@ -202,6 +205,7 @@ function ResizeHandle({
   readonly onWidthChange: (width: number) => void;
   readonly onResizingChange: (resizing: boolean) => void;
 }) {
+  const { t } = useAppI18n();
   const drag = useRef<{ startX: number; startWidth: number } | null>(null);
 
   const end = () => {
@@ -215,12 +219,12 @@ function ResizeHandle({
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label="Resize the workspace rail"
+      aria-label={t("app.rail.resizeAria")}
       aria-valuemin={RAIL_MIN_WIDTH}
       aria-valuemax={RAIL_MAX_WIDTH}
       aria-valuenow={width}
       tabIndex={0}
-      title="Drag to resize, double-click to reset"
+      title={t("app.rail.resizeTitle")}
       onPointerDown={(event) => {
         if (event.button !== 0) {
           return;
@@ -290,12 +294,13 @@ function DocSign({
   readonly busy: boolean;
   readonly unread: boolean;
 }) {
+  const { t } = useAppI18n();
   if (error) {
-    return <CircleAlertIcon role="img" aria-label="Cannot be shown" className="size-3.5 shrink-0 text-fidelity-degraded-fg" />;
+    return <CircleAlertIcon role="img" aria-label={t("app.rail.cannotShow")} className="size-3.5 shrink-0 text-fidelity-degraded-fg" />;
   }
   if (busy) {
     return (
-      <span role="img" aria-label="An agent works here" className="size-1.5 shrink-0 rounded-full bg-primary animate-breathe" />
+      <span role="img" aria-label={t("app.rail.agentWorking")} className="size-1.5 shrink-0 rounded-full bg-primary animate-breathe" />
     );
   }
   if (unread) {
@@ -303,7 +308,7 @@ function DocSign({
       <span
         role="img"
         data-testid={`unread-dot-${docId}`}
-        aria-label="Updated"
+        aria-label={t("app.rail.updated")}
         className="size-1.5 shrink-0 rounded-full bg-primary"
       />
     );
@@ -341,6 +346,7 @@ function OpenDocs({
   readonly onReorder: (order: readonly string[]) => void;
   readonly onQuickOpen: () => void;
 }) {
+  const { t } = useAppI18n();
   const [dragId, setDragId] = useState<string | null>(null);
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const linkRefs = useRef<Map<string, HTMLAnchorElement>>(new Map());
@@ -365,13 +371,13 @@ function OpenDocs({
   };
 
   return (
-    <section aria-label="Open documents" className="mb-3">
-      <SectionHead title="Open">
+    <section aria-label={t("app.rail.openDocs")} className="mb-3">
+      <SectionHead title={t("app.quickOpen.groupOpen")}>
         <button
           type="button"
           onClick={onQuickOpen}
-          title={`Open a file (${modKey("O", APPLE)})`}
-          aria-label="Open a file"
+          title={t("app.rail.openFileWithKey", { key: modKey("O", APPLE) })}
+          aria-label={t("app.rail.openFile")}
           className={ROUND_BUTTON_2XS}
         >
           <PlusIcon className="size-3.5" aria-hidden="true" />
@@ -496,8 +502,8 @@ function OpenDocs({
                   href={hrefFor(id)}
                   target="_blank"
                   rel="noopener"
-                  aria-label={`Open ${doc.name} in a new tab`}
-                  title="Open in a new tab"
+                  aria-label={t("app.rail.openInNewTabAria", { name: doc.name })}
+                  title={t("app.rail.openInNewTab")}
                   className={ROUND_BUTTON_2XS}
                 >
                   <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
@@ -505,8 +511,8 @@ function OpenDocs({
                 <button
                   type="button"
                   onClick={() => onCloseDoc(id)}
-                  aria-label={`Close ${doc.name}`}
-                  title={current ? "Close (Alt+W)" : "Close"}
+                  aria-label={t("app.rail.closeDoc", { name: doc.name })}
+                  title={current ? t("app.rail.closeShortcut") : t("common.close")}
                   className={ROUND_BUTTON_2XS}
                 >
                   <XIcon className="size-3.5" aria-hidden="true" />
@@ -541,6 +547,7 @@ function RailContent({
   onRemoveRecent,
   onOpenConnect,
 }: WorkspaceRailProps) {
+  const { t } = useAppI18n();
   const [filter, setFilter] = useState("");
   const [expanded, setExpanded] = useState<Readonly<Record<string, boolean>>>({});
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -668,7 +675,7 @@ function RailContent({
       setFolderInput("");
       setAddingFolder(false);
     } catch (error) {
-      setFolderError(error instanceof Error ? error.message : "The folder could not be added.");
+      setFolderError(error instanceof Error ? error.message : t("app.rail.addFolderError"));
     }
   };
 
@@ -762,10 +769,10 @@ function RailContent({
   const port = portLabel(server?.base_url);
   const session = server && server.session !== "default" ? server.session : null;
   const connectionWords: Readonly<Record<ConnectionStatus, string>> = {
-    booting: "Connecting to foffice",
-    connected: "Connected to foffice",
-    reconnecting: "Reconnecting to foffice",
-    "auth-lost": "Lost the link to foffice",
+    booting: t("app.connection.booting"),
+    connected: t("app.connection.connected"),
+    reconnecting: t("app.connection.reconnecting"),
+    "auth-lost": t("app.connection.authLost"),
   };
 
   return (
@@ -796,8 +803,8 @@ function RailContent({
                 }
               }
             }}
-            placeholder="Filter files"
-            aria-label="Filter files"
+            placeholder={t("app.rail.filterPlaceholder")}
+            aria-label={t("app.rail.filterPlaceholder")}
             spellCheck={false}
             autoComplete="off"
             className="h-9 w-full rounded-full border border-border bg-card pl-9 pr-8 text-sm text-foreground transition-colors placeholder:text-muted-foreground focus:outline-2 focus:-outline-offset-1 focus:outline-ring"
@@ -806,7 +813,7 @@ function RailContent({
             <button
               type="button"
               onClick={() => setFilter("")}
-              aria-label="Clear the filter"
+              aria-label={t("app.rail.clearFilter")}
               className={cx(ROUND_BUTTON_2XS, "absolute right-1.5 top-1/2 -translate-y-1/2")}
             >
               <XIcon className="size-3.5" aria-hidden="true" />
@@ -820,8 +827,8 @@ function RailContent({
           onClick={onClose}
           aria-controls="workspace-rail"
           aria-expanded={true}
-          aria-label="Hide the sidebar"
-          title={`Hide the sidebar (${RAIL_KEY_HINT})`}
+          aria-label={t("app.rail.hide")}
+          title={t("app.rail.hideWithKey", { key: RAIL_KEY_HINT })}
           className={roundButton("size-8")}
         >
           <PanelLeftCloseIcon className="size-4" aria-hidden="true" />
@@ -843,8 +850,8 @@ function RailContent({
           onQuickOpen={onQuickOpen}
         />
 
-        <section aria-label="Folders" className="mb-3">
-          <SectionHead title="Folders">
+        <section aria-label={t("app.rail.folders")} className="mb-3">
+          <SectionHead title={t("app.rail.folders")}>
             <button
               type="button"
               onClick={() => {
@@ -852,8 +859,8 @@ function RailContent({
                 setFolderError(null);
               }}
               aria-expanded={addingFolder}
-              title="Add a folder"
-              aria-label="Add a folder to the workspace"
+              title={t("app.rail.addFolder")}
+              aria-label={t("app.rail.addFolderAria")}
               className={ROUND_BUTTON_2XS}
             >
               <FolderPlusIcon className="size-3.5" aria-hidden="true" />
@@ -875,7 +882,7 @@ function RailContent({
                   }
                 }}
                 placeholder="~/Documents/reports"
-                aria-label="Folder path"
+                aria-label={t("app.rail.folderPathAria")}
                 spellCheck={false}
                 autoComplete="off"
                 className="h-8 w-full rounded-lg border border-border bg-card px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground focus:outline-2 focus:-outline-offset-1 focus:outline-ring"
@@ -885,19 +892,21 @@ function RailContent({
                   {folderError}
                 </p>
               ) : (
-                <p className="px-1 text-[11px] text-muted-foreground">Enter adds the folder and its .docx files.</p>
+                <p className="px-1 text-[11px] text-muted-foreground">{t("app.rail.addFolderHint")}</p>
               )}
             </form>
           ) : null}
 
           {folderList.length === 0 ? (
             <p className="px-2 py-1 text-xs italic text-muted-foreground">
-              No folders yet. Run <code className="font-mono not-italic">foffice open ./folder</code> or add one.
+              {t("app.rail.noFolders")}
             </p>
           ) : roots.length === 0 ? (
-            <p className="px-2 py-1 text-xs italic text-muted-foreground">No file matches “{needle}”.</p>
+            <p className="px-2 py-1 text-xs italic text-muted-foreground">
+              {t("app.rail.noMatches", { query: needle })}
+            </p>
           ) : (
-            <ul role="tree" aria-label="Folders" onKeyDown={onTreeKey}>
+            <ul role="tree" aria-label={t("app.rail.folders")} onKeyDown={onTreeKey}>
               {roots.map((root, index) => {
                 const folder = root.folder;
                 const rootOpen = isOpen(root.id, 1);
@@ -931,8 +940,8 @@ function RailContent({
                           event.stopPropagation();
                           onUnmountFolder(folder.folder_id);
                         }}
-                        title="Remove from the workspace"
-                        aria-label={`Remove ${folder.name} from the workspace`}
+                        title={t("app.rail.removeFolder")}
+                        aria-label={t("app.rail.removeFolderAria", { name: folder.name })}
                         className={cx(
                           ROUND_BUTTON_2XS,
                           "opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100",
@@ -944,24 +953,24 @@ function RailContent({
                     {rootOpen ? (
                       <ul role="group">
                         {folder.status === "scanning" ? (
-                          <RailNote>Scanning…</RailNote>
+                          <RailNote>{t("app.rail.scanning")}</RailNote>
                         ) : folder.status === "missing" ? (
                           <RailNote>
-                            Folder not found.{" "}
+                            {t("app.rail.folderMissing")}{" "}
                             <button
                               type="button"
                               onClick={() => onUnmountFolder(folder.folder_id)}
                               className={cx("not-italic text-foreground underline-offset-2 hover:underline", FOCUS_RING)}
                             >
-                              Remove
+                              {t("app.rail.remove")}
                             </button>
                           </RailNote>
                         ) : fileCount === 0 ? (
-                          <RailNote>No .docx files</RailNote>
+                          <RailNote>{t("app.rail.noDocxFiles")}</RailNote>
                         ) : (
                           renderNodes(root.children, 2)
                         )}
-                        {folder.truncated ? <RailNote>Showing the first 5,000 files</RailNote> : null}
+                        {folder.truncated ? <RailNote>{t("app.rail.truncated")}</RailNote> : null}
                       </ul>
                     ) : null}
                   </li>
@@ -972,8 +981,8 @@ function RailContent({
         </section>
 
         {recentRows.length > 0 ? (
-          <section aria-label="Recent">
-            <SectionHead title="Recent" />
+          <section aria-label={t("app.rail.recent")}>
+            <SectionHead title={t("app.rail.recent")} />
             <ul>
               {recentRows.map(({ entry, match }) => (
                 <li key={entry.doc_id} className="group/recent relative">
@@ -999,8 +1008,8 @@ function RailContent({
                   <button
                     type="button"
                     onClick={() => onRemoveRecent(entry.doc_id)}
-                    aria-label={`Remove ${entry.name} from recent files`}
-                    title="Remove from recent files"
+                    aria-label={t("app.rail.removeRecentAria", { name: entry.name })}
+                    title={t("app.rail.removeRecent")}
                     className={cx(
                       ROUND_BUTTON_2XS,
                       "absolute right-1.5 top-1/2 -translate-y-1/2 opacity-0 focus-visible:opacity-100 group-hover/recent:opacity-100",
@@ -1034,8 +1043,8 @@ function RailContent({
         <button
           type="button"
           onClick={onOpenConnect}
-          title="Connect an agent"
-          aria-label="Connect an agent"
+          title={t("app.agent.connectHeading")}
+          aria-label={t("app.agent.connectHeading")}
           className={ROUND_BUTTON_XS}
         >
           <PlugIcon className="size-3.5" aria-hidden="true" />

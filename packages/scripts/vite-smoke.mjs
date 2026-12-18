@@ -38,7 +38,7 @@ try {
   mkdirSync(tarballsDir, { recursive: true });
 
   const tarballs = {};
-  for (const name of ["core", "docs", "docs-react"]) {
+  for (const name of ["locales", "core", "docs", "docs-react"]) {
     const pkgDir = path.join(packagesDir, name);
     const out = run("pnpm", ["pack", "--pack-destination", tarballsDir], pkgDir);
     const tgz = out.split(/\r?\n/).find((line) => line.endsWith(".tgz"));
@@ -57,6 +57,7 @@ try {
         private: true,
         type: "module",
         dependencies: {
+          "@f-office/locales": `file:${tarballs.locales}`,
           "@f-office/core": `file:${tarballs.core}`,
           "@f-office/docs": `file:${tarballs.docs}`,
           "@f-office/docs-react": `file:${tarballs["docs-react"]}`,
@@ -69,6 +70,7 @@ try {
         },
         pnpm: {
           overrides: {
+            "@f-office/locales": `file:${tarballs.locales}`,
             "@f-office/core": `file:${tarballs.core}`,
             "@f-office/docs": `file:${tarballs.docs}`,
           },

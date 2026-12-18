@@ -1,6 +1,7 @@
 import { FilePlusIcon, FileUpIcon } from "lucide-react";
 import { DocsWordmark } from "./dialogs.js";
 import { useDocs } from "./docs-provider.js";
+import { useDocsI18n } from "./i18n.js";
 
 /**
  * Empty start view shown when no document is open: Blank document, which runs the command New
@@ -8,6 +9,7 @@ import { useDocs } from "./docs-provider.js";
  */
 export function DocsStart() {
   const { calls } = useDocs();
+  const { t } = useDocsI18n();
   return (
     <div className="flex h-full flex-col items-center justify-center gap-10 overflow-auto p-6">
       <DocsWordmark className="h-10 w-auto sm:h-14" />
@@ -20,7 +22,7 @@ export function DocsStart() {
           }}
         >
           <FilePlusIcon className="size-6 text-primary" aria-hidden="true" />
-          Blank document
+          {t("viewer.start.blankDocument")}
         </button>
         <button
           type="button"
@@ -31,10 +33,10 @@ export function DocsStart() {
         >
           <FileUpIcon className="size-10 text-primary" aria-hidden="true" />
           <span className="text-lg font-medium">
-            Open a DOCX file or drop it here
+            {t("viewer.start.openOrDrop")}
           </span>
           <span className="text-sm text-muted-foreground">
-            The file stays in this browser.
+            {t("viewer.start.staysInBrowser")}
           </span>
         </button>
       </div>

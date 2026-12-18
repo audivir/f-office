@@ -2,6 +2,7 @@ import { useState, type SyntheticEvent } from "react";
 import { commandIsCmd, shortcutRows, TARGETS } from "@f-office/docs/chrome";
 import { DocsWordmark } from "./brand.js";
 import { useDocs, useDocsInternal } from "./docs-provider.js";
+import { useDocsI18n } from "./i18n.js";
 import {
   submitFidelityCheck,
   type FidelityAccessMode,
@@ -19,16 +20,15 @@ import {
 export { DocsWordmark } from "./brand.js";
 
 function Shortcuts() {
+  const { t } = useDocsI18n();
   const mac = commandIsCmd(navigator.userAgent);
   return (
     <>
-      <DialogTitle>Keyboard shortcuts</DialogTitle>
-      <DialogDescription>
-        Click the pages first, so that the keys of the text reach the document.
-      </DialogDescription>
+      <DialogTitle>{t("common.keyboardShortcuts")}</DialogTitle>
+      <DialogDescription>{t("viewer.shortcuts.description")}</DialogDescription>
       <table className="text-sm">
         <tbody>
-          {shortcutRows(mac).map(([keys, action]) => (
+          {shortcutRows(mac, t).map(([keys, action]) => (
             <tr key={keys} className="border-t border-border">
               <td className="py-1.5 pr-4 font-mono text-xs">{keys}</td>
               <td className="py-1.5">{action}</td>
@@ -41,14 +41,12 @@ function Shortcuts() {
 }
 
 function About() {
+  const { t } = useDocsI18n();
   return (
     <>
-      <DialogTitle className="sr-only">About F-Office</DialogTitle>
+      <DialogTitle className="sr-only">{t("common.aboutFOffice")}</DialogTitle>
       <DocsWordmark className="h-8 w-auto self-start" />
-      <DialogDescription>
-        F-Office draws the pages of DOCX files as Word lays them out, in your
-        browser. The file that you open stays in this browser.
-      </DialogDescription>
+      <DialogDescription>{t("viewer.about.description")}</DialogDescription>
     </>
   );
 }
@@ -69,15 +67,13 @@ function Advanced({
   target: string;
   setTarget: (id: string) => void;
 }) {
+  const { t } = useDocsI18n();
   return (
     <>
-      <DialogTitle>Advanced settings</DialogTitle>
-      <DialogDescription>
-        Target: which Word the layout copies. Not ready yet: this setting exists
-        only for testing.
-      </DialogDescription>
+      <DialogTitle>{t("viewer.advanced.title")}</DialogTitle>
+      <DialogDescription>{t("viewer.advanced.description")}</DialogDescription>
       <label className="flex items-center gap-3 text-sm">
-        Target
+        {t("viewer.advanced.target")}
         <select
           className="h-9 rounded-md border border-border bg-transparent px-2"
           value={target}
@@ -103,6 +99,7 @@ function ReportFidelity({
   config: ResolvedReportFidelity;
   closeDialog: () => void;
 }) {
+  const { t } = useDocsI18n();
   const { state, target } = useDocs();
   const { file } = useDocsInternal();
   const defaultPage = state.pageCount > 0 ? String(state.page + 1) : "";
@@ -166,11 +163,9 @@ function ReportFidelity({
   if (result !== null) {
     return (
       <>
-        <DialogTitle>Fidelity Check started</DialogTitle>
+        <DialogTitle>{t("viewer.report.startedTitle")}</DialogTitle>
         <DialogDescription>
-          Microsoft Word is rendering <strong>{file.name}</strong> for
-          comparison. Open your check page if a new tab did not open
-          automatically.
+          {t("viewer.report.startedDescription", { name: file.name })}
         </DialogDescription>
         <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
           <a
@@ -179,14 +174,14 @@ function ReportFidelity({
             rel="noopener noreferrer"
             className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
           >
-            Open Fidelity Check
+            {t("viewer.report.openCheck")}
           </a>
           <button
             type="button"
             onClick={closeDialog}
             className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm font-medium transition-colors hover:bg-accent"
           >
-            Done
+            {t("common.done")}
           </button>
         </div>
       </>
@@ -195,16 +190,14 @@ function ReportFidelity({
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-      <DialogTitle>Compare with Microsoft Word</DialogTitle>
+      <DialogTitle>{t("viewer.report.title")}</DialogTitle>
       <DialogDescription>
-        Upload <strong>{file.name}</strong> to Fidelity Check to compare its
-        pages against Microsoft Word. Uploaded files auto-delete after 30 days
-        and can be deleted immediately at any time.
+        {t("viewer.report.description", { name: file.name })}
       </DialogDescription>
 
       <label className="flex flex-col gap-1 text-sm">
         <span className="text-xs font-medium text-muted-foreground">
-          Affected pages (optional)
+          {t("viewer.report.affectedPages")}
         </span>
         <input
           type="text"
@@ -212,7 +205,7 @@ function ReportFidelity({
           onChange={(event) => {
             setAffectedPages(event.target.value);
           }}
-          placeholder="e.g. 1 or 2-4"
+          placeholder={t("viewer.report.affectedPlaceholder")}
           maxLength={128}
           className="h-9 rounded-md border border-border bg-transparent px-2.5 text-sm"
         />
@@ -220,7 +213,7 @@ function ReportFidelity({
 
       <label className="flex flex-col gap-1 text-sm">
         <span className="text-xs font-medium text-muted-foreground">
-          What looks different? (optional)
+          {t("viewer.report.noteLabel")}
         </span>
         <textarea
           rows={3}
@@ -228,7 +221,7 @@ function ReportFidelity({
           onChange={(event) => {
             setNote(event.target.value);
           }}
-          placeholder="Describe the line break, table, or spacing difference…"
+          placeholder={t("viewer.report.notePlaceholder")}
           maxLength={4000}
           className="rounded-md border border-border bg-transparent p-2.5 text-sm"
         />
@@ -236,7 +229,7 @@ function ReportFidelity({
 
       <fieldset className="flex flex-col gap-1.5 text-sm">
         <legend className="text-xs font-medium text-muted-foreground">
-          Visibility
+          {t("viewer.report.visibility")}
         </legend>
         <label className="flex items-center gap-2 text-xs">
           <input
@@ -248,7 +241,7 @@ function ReportFidelity({
               setAccessMode("private");
             }}
           />
-          <span>Private (only accessible with your private manage key)</span>
+          <span>{t("viewer.report.privateOption")}</span>
         </label>
         <label className="flex items-center gap-2 text-xs">
           <input
@@ -260,9 +253,7 @@ function ReportFidelity({
               setAccessMode("public_link");
             }}
           />
-          <span>
-            Public link (anyone with the link sees page images, never the .docx)
-          </span>
+          <span>{t("viewer.report.publicLinkOption")}</span>
         </label>
       </fieldset>
 
@@ -279,14 +270,16 @@ function ReportFidelity({
           disabled={submitting}
           className="inline-flex h-9 items-center rounded-md border border-border px-3 text-sm font-medium transition-colors hover:bg-accent disabled:opacity-50"
         >
-          Cancel
+          {t("common.cancel")}
         </button>
         <button
           type="submit"
           disabled={submitting}
           className="inline-flex h-9 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
         >
-          {submitting ? "Uploading…" : "Compare with Word"}
+          {submitting
+            ? t("viewer.report.uploading")
+            : t("viewer.compareWithWord")}
         </button>
       </div>
     </form>

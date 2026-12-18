@@ -2,6 +2,7 @@ import type { DocumentBackend } from "@f-office/docs/backend";
 import { CrispPageImage, useAnchoredZoom, useDebouncedDpi, ZoomHud } from "@f-office/docs-react/http";
 import { ArrowDownIcon, ArrowLeftRightIcon, ChevronsLeftRightIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useAppI18n } from "../i18n.js";
 import type { DocState } from "../store/types.js";
 import { formatClock, revisionLabel } from "../utils/format.js";
 import { sliderValueForKey } from "../utils/layout.js";
@@ -40,6 +41,7 @@ export function CompareView({
   onRestoreRev,
   onExit,
 }: CompareViewProps) {
+  const { t } = useAppI18n();
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -62,8 +64,10 @@ export function CompareView({
     pageCount: maxPages,
   });
   const percent = Math.round(fraction * 100);
-  const leftLabel = swapped ? "After" : "Before";
-  const rightLabel = swapped ? "Before" : "After";
+  const beforeLabel = t("app.compare.before");
+  const afterLabel = t("app.compare.after");
+  const leftLabel = swapped ? afterLabel : beforeLabel;
+  const rightLabel = swapped ? beforeLabel : afterLabel;
 
   // The last change's pages (counted from 1) are the changed pages when the pin is the revision
   // just before it.
@@ -149,12 +153,12 @@ export function CompareView({
     >
       <div
         role="toolbar"
-        aria-label="Compare revisions"
+        aria-label={t("app.compare.toolbar")}
         className="absolute left-1/2 top-3 z-30 flex h-9 max-w-[calc(100%-1.5rem)] -translate-x-1/2 items-center gap-0.5 rounded-full border border-border bg-card pl-3 pr-1 text-sm shadow-sm animate-pop-in"
       >
-        <span className="shrink-0 text-xs text-muted-foreground">Before</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{beforeLabel}</span>
         <select
-          aria-label="Earlier revision to compare"
+          aria-label={t("app.compare.earlierSelect")}
           value={pinnedRev}
           onChange={(event) => onSelectPinnedRev(event.target.value)}
           className={cx(
@@ -178,8 +182,8 @@ export function CompareView({
           type="button"
           onClick={() => setSwapped((value) => !value)}
           aria-pressed={swapped}
-          title="Swap the sides"
-          aria-label="Swap the sides"
+          title={t("app.compare.swap")}
+          aria-label={t("app.compare.swap")}
           className={roundButton("size-7", swapped)}
         >
           <ArrowLeftRightIcon className="size-3.5" aria-hidden="true" />
@@ -187,23 +191,23 @@ export function CompareView({
         {changedPages.length > 0 ? (
           <button type="button" onClick={showNextChange} className={cx(GHOST_BUTTON, "max-sm:hidden")}>
             <ArrowDownIcon className="size-3.5" aria-hidden="true" />
-            Next change
+            {t("app.compare.nextChange")}
           </button>
         ) : null}
         <button
           type="button"
           onClick={() => onRestoreRev(pinnedRev)}
-          title="Write this revision as a new edit, which Undo can take back"
+          title={t("app.compare.restoreTitle")}
           className={GHOST_BUTTON}
         >
           <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-          Restore
+          {t("app.compare.restore")}
         </button>
         <button
           type="button"
           onClick={onExit}
-          title="Leave compare (Escape)"
-          aria-label="Leave compare"
+          title={t("app.compare.leaveTitle")}
+          aria-label={t("app.compare.leave")}
           className={ROUND_BUTTON_XS}
         >
           <XIcon className="size-3.5" aria-hidden="true" />
@@ -279,11 +283,11 @@ export function CompareView({
                 />
                 {changed ? (
                   <span
-                    title="Changed by the last edit"
+                    title={t("app.compare.changedTitle")}
                     className="pointer-events-none absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full border border-border bg-card/95 px-2 py-0.5 text-[11px] font-medium text-foreground shadow-sm"
                   >
                     <span aria-hidden="true" className="size-1.5 rounded-full bg-primary" />
-                    Changed
+                    {t("app.compare.changed")}
                   </span>
                 ) : null}
               </div>
@@ -321,12 +325,12 @@ export function CompareView({
         <button
           type="button"
           role="slider"
-          aria-label="Divider between the earlier and the current revision"
+          aria-label={t("app.compare.dividerAria")}
           aria-orientation="horizontal"
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={percent}
-          aria-valuetext={`${String(percent)}%, ${leftLabel} on the left`}
+          aria-valuetext={t("app.compare.dividerValue", { percent, label: leftLabel })}
           style={{ left: knobLeft }}
           onPointerDown={(event) => {
             if (event.button !== 0) {
@@ -384,12 +388,13 @@ function ComparePage({
   readonly label: string;
   readonly pageNum: number;
 }) {
+  const { t } = useAppI18n();
   if (!exists) {
     return (
       <div className="grid h-full w-full place-items-center bg-white text-sm text-[#5a5d68]">
-        No page {pageNum} in this revision
+        {t("app.compare.noPage", { page: pageNum })}
       </div>
     );
   }
-  return <CrispPageImage src={src} alt={`${label}, page ${String(pageNum)}`} />;
+  return <CrispPageImage src={src} alt={t("app.compare.pageAlt", { label, page: pageNum })} />;
 }

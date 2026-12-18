@@ -1,5 +1,6 @@
 import { PlugIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useAppI18n } from "../i18n.js";
 import type { AgentState, ConnectionStatus, DocState, ServerMeta } from "../store/types.js";
 import { steadyStep, strongestActivity, type AgentActivity } from "../utils/agent-timing.js";
 import { formatAddresses, formatAge, formatClientName } from "../utils/disambiguate.js";
@@ -88,6 +89,7 @@ export function AgentPill({
   onOpenConnect,
   onActivateDoc,
 }: AgentPillProps) {
+  const { t } = useAppI18n();
   const [open, setOpen] = useState(false);
   const raw = strongestActivity(agents.map((agent) => agent.state));
   const activity = useSteadyActivity(raw);
@@ -101,13 +103,25 @@ export function AgentPill({
   const elsewhere =
     busy && primary?.doc_id && primary.doc_id !== activeDocId ? docs[primary.doc_id]?.name ?? null : null;
 
+  const stateWord = (state: string): string => {
+    if (state === "editing") return t("app.agent.state.editing");
+    if (state === "reading") return t("app.agent.state.reading");
+    if (state === "idle") return t("app.agent.state.idle");
+    return STATE_WORDS[state] ?? state;
+  };
+
+  const activityWord = activity === "editing" || activity === "reading" ? stateWord(activity).toLowerCase() : activity;
+
   let label: string;
   if (reconnecting) {
-    label = "Reconnecting…";
+    label = t("app.agent.reconnecting");
   } else if (activity === "none" || primary === null) {
-    label = "Connect agent";
+    label = t("app.agent.connect");
   } else if (busy) {
-    label = inState > 1 ? `${String(inState)} agents ${activity}` : `${name} ${activity}`;
+    label =
+      inState > 1
+        ? t("app.agent.multiBusy", { count: inState, activity: activityWord })
+        : t("app.agent.singleBusy", { name, activity: activityWord });
   } else {
     label = agents.length > 1 ? `${name} +${String(agents.length - 1)}` : name;
   }
@@ -166,18 +180,18 @@ export function AgentPill({
         setOpen(next);
       }}
       trigger={trigger}
-      label="Agents"
+      label={t("app.agent.agents")}
       className="w-80 p-2"
     >
       <div className="flex items-center justify-between px-2 pb-1 pt-1.5">
-        <h2 className="text-sm font-semibold">Agents</h2>
+        <h2 className="text-sm font-semibold">{t("app.agent.agents")}</h2>
         <span className="text-xs tabular-nums text-muted-foreground">
-          {agents.length === 0 ? "None connected" : `${String(agents.length)} connected`}
+          {t("app.agent.connectedCount", { count: agents.length })}
         </span>
       </div>
       {agents.length === 0 ? (
         <p className="px-2 py-2 text-xs text-muted-foreground">
-          Agents that you connect show here while they read and edit your files.
+          {t("app.agent.emptyBody")}
         </p>
       ) : (
         <ul className="space-y-0.5">
@@ -196,7 +210,7 @@ export function AgentPill({
                     </span>
                   </div>
                   <div className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-                    <span className="shrink-0">{STATE_WORDS[agent.state] ?? agent.state}</span>
+                    <span className="shrink-0">{stateWord(agent.state)}</span>
                     {agent.action ? <span className="truncate">· {agent.action}</span> : null}
                     {docName && agent.doc_id ? (
                       <>
@@ -227,7 +241,7 @@ export function AgentPill({
       )}
       {pointedAt ? (
         <p className="mx-2 mt-1 border-t border-border pt-2 text-xs text-muted-foreground">
-          You point at <span className="font-mono text-foreground">{pointedAt}</span>
+          {t("app.agent.youPointAt", { address: pointedAt })}
         </p>
       ) : null}
       <div className="mt-1 flex items-center justify-between gap-2 border-t border-border px-2 pb-1 pt-2">
@@ -245,7 +259,7 @@ export function AgentPill({
             FOCUS_RING,
           )}
         >
-          Connect another agent…
+          {t("app.agent.connectAnother")}
         </button>
       </div>
     </Popover>

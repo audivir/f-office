@@ -72,10 +72,11 @@ function percent(factor: number): string {
 export function zoomOptions(
   steps: readonly number[],
   value: string,
+  labels?: { readonly fitWidth: string; readonly fitPage: string },
 ): ZoomOption[] {
   const options = [
-    { value: "fit-width", label: "Fit width" },
-    { value: "fit-page", label: "Fit page" },
+    { value: "fit-width", label: labels?.fitWidth ?? "Fit width" },
+    { value: "fit-page", label: labels?.fitPage ?? "Fit page" },
     ...steps.map((step) => ({ value: fixedValue(step), label: percent(step) })),
   ];
   if (value.startsWith("fixed:") && !options.some((o) => o.value === value)) {

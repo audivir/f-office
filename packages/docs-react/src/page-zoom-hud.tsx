@@ -6,6 +6,7 @@ import {
   useState,
   type SyntheticEvent,
 } from "react";
+import { useDocsI18n } from "./i18n.js";
 import { cn } from "./ui/utils.js";
 
 const HUD_IDLE_MS = 2_600;
@@ -33,6 +34,7 @@ export function PageHud({
   offsetTop = false,
   onJumpToPage,
 }: PageHudProps) {
+  const { t } = useDocsI18n();
   const [visible, setVisible] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -101,7 +103,7 @@ export function PageHud({
     >
       {editing ? (
         <form onSubmit={commitPage} className="flex items-center gap-1.5">
-          <span className="text-muted-foreground">Page</span>
+          <span className="text-muted-foreground">{t("common.page")}</span>
           <input
             type="text"
             inputMode="numeric"
@@ -120,11 +122,11 @@ export function PageHud({
                 scheduleHide();
               }
             }}
-            aria-label="Go to page"
+            aria-label={t("viewer.hud.goToPage")}
             className="w-10 rounded border border-border bg-background px-1.5 py-0.5 text-center text-xs tabular-nums text-foreground focus:outline-2 focus:outline-ring"
           />
           <span className="tabular-nums text-muted-foreground">
-            of {pageCount}
+            {t("viewer.hud.pageOfSuffix", { total: pageCount })}
           </span>
         </form>
       ) : (
@@ -135,12 +137,14 @@ export function PageHud({
             setDraft(String(currentPage));
             setEditing(true);
           }}
-          title="Click to jump to a page"
-          aria-label={`Page ${currentPage} of ${pageCount}. Click to enter a page number`}
+          title={t("viewer.hud.pageTitle")}
+          aria-label={t("viewer.hud.pageAria", {
+            current: currentPage,
+            total: pageCount,
+          })}
           className="cursor-pointer tabular-nums text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          Page {currentPage}{" "}
-          <span className="text-muted-foreground">of {pageCount}</span>
+          {t("common.pageOfTotal", { current: currentPage, total: pageCount })}
         </button>
       )}
     </div>
@@ -163,6 +167,7 @@ export function ZoomHud({
   offsetBottom = false,
   onZoomChange,
 }: ZoomHudProps) {
+  const { t } = useDocsI18n();
   const [visible, setVisible] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -247,7 +252,7 @@ export function ZoomHud({
           <button
             type="button"
             onClick={() => applyPercent(percent - 10)}
-            aria-label="Zoom out"
+            aria-label={t("common.zoom.out")}
             className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <MinusIcon className="size-3.5" aria-hidden="true" />
@@ -266,14 +271,14 @@ export function ZoomHud({
                 scheduleHide();
               }
             }}
-            aria-label="Zoom percentage"
+            aria-label={t("viewer.hud.zoomPercentage")}
             className="w-12 rounded border border-border bg-background px-1.5 py-0.5 text-center text-xs tabular-nums text-foreground focus:outline-2 focus:outline-ring"
           />
           <span className="text-muted-foreground">%</span>
           <button
             type="button"
             onClick={() => applyPercent(percent + 10)}
-            aria-label="Zoom in"
+            aria-label={t("common.zoom.in")}
             className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
           >
             <PlusIcon className="size-3.5" aria-hidden="true" />
@@ -307,8 +312,8 @@ export function ZoomHud({
             setDraft(String(percent));
             setEditing(true);
           }}
-          title="Click to set zoom"
-          aria-label={`Zoom ${percent}%. Click to enter a zoom level`}
+          title={t("viewer.hud.zoomTitle")}
+          aria-label={t("viewer.hud.zoomAria", { percent })}
           className="cursor-pointer px-1.5 tabular-nums text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           {percent}%

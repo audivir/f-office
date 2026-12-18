@@ -56,6 +56,12 @@ export class FOfficeDocs {
     if (options.fontFetcher) {
       element.fontFetcher = options.fontFetcher;
     }
+    if (options.locale) {
+      element.locale = options.locale;
+    }
+    if (options.messages) {
+      element.messages = options.messages;
+    }
 
     element.addEventListener("open", (event) => {
       const detail = (event as CustomEvent<ViewerEvents["open"]>).detail;

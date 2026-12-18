@@ -11,16 +11,21 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "./ui/popover.js";
+import {
+  useDocsI18n,
+  type DocsI18nValue,
+  type DocsReactMessageKey,
+} from "./i18n.js";
 import { cn } from "./ui/utils.js";
 
-const MATCH_LABELS: Record<FontMatchKind, string> = {
-  native: "Native",
-  "exact-stand-in": "Exact layout",
-  "metric-stand-in": "Metric match",
-  "other-version": "Other version",
-  widths: "Approximate match",
-  fallback: "Fallback",
-  missing: "Missing",
+const MATCH_LABEL_KEYS: Record<FontMatchKind, DocsReactMessageKey> = {
+  native: "viewer.fidelity.match.native",
+  "exact-stand-in": "viewer.fidelity.match.exactStandIn",
+  "metric-stand-in": "viewer.fidelity.match.metricStandIn",
+  "other-version": "viewer.fidelity.match.otherVersion",
+  widths: "viewer.fidelity.match.widths",
+  fallback: "viewer.fidelity.match.fallback",
+  missing: "viewer.fidelity.match.missing",
 };
 
 const MATCH_BADGE_CLASS: Record<FontMatchKind, string> = {
@@ -45,24 +50,22 @@ function plural(count: number, singular: string, pluralWord: string): string {
   return `${String(count)} ${count === 1 ? singular : pluralWord}`;
 }
 
-function indicatorLabel(report: FidelityReport): string {
+function indicatorLabel(report: FidelityReport, t: DocsI18nValue["t"]): string {
   if (report.level === "exact") {
-    return "All fonts matched";
+    return t("viewer.fidelity.allMatched");
   }
   if (report.level === "approximate") {
     const fallbacks = report.fonts.filter((f) => f.matchKind === "fallback");
     if (fallbacks.length > 0) {
-      return plural(fallbacks.length, "fallback font", "fallback fonts");
+      return t("viewer.fidelity.fallbackFonts", { count: fallbacks.length });
     }
     const approxFonts = report.fonts.filter(isApproximateFont);
     if (approxFonts.length > 0) {
-      return plural(
-        approxFonts.length,
-        "substituted font",
-        "substituted fonts",
-      );
+      return t("viewer.fidelity.substitutedFonts", {
+        count: approxFonts.length,
+      });
     }
-    return "Approximate layout";
+    return t("viewer.fidelity.approxLayout");
   }
   const missingFonts = report.fonts.filter(
     (f) => f.matchKind === "missing",
@@ -73,7 +76,7 @@ function indicatorLabel(report: FidelityReport): string {
     degradedOmissions === 0 &&
     report.missingGlyphs.length > 0
   ) {
-    return "Missing glyphs";
+    return t("viewer.fidelity.missingGlyphs");
   }
   const issues =
     missingFonts +
@@ -81,7 +84,7 @@ function indicatorLabel(report: FidelityReport): string {
     report.omissions
       .filter((o) => o.degraded)
       .reduce((sum, o) => sum + o.count, 0);
-  return plural(Math.max(1, issues), "render note", "render notes");
+  return t("viewer.fidelity.renderNotes", { count: Math.max(1, issues) });
 }
 
 function omissionRows(
@@ -200,7 +203,8 @@ export function FidelityPill({
   onReportFidelity,
   className,
 }: FidelityPillProps) {
-  const label = indicatorLabel(report);
+  const { t } = useDocsI18n();
+  const label = indicatorLabel(report, t);
   const notes = omissionRows(report.omissions);
 
   return (
@@ -217,8 +221,8 @@ export function FidelityPill({
               "inline-flex size-6 shrink-0 items-center justify-center rounded-full text-fidelity-exact-fg transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               className,
             )}
-            aria-label={`Document fidelity: ${label}`}
-            title="All fonts matched — click for details"
+            aria-label={t("viewer.fidelity.ariaLabel", { label })}
+            title={t("viewer.fidelity.allMatchedTitle")}
           >
             <CheckIcon className="size-4" aria-hidden="true" />
           </button>
@@ -230,39 +234,41 @@ export function FidelityPill({
               "inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
               className,
             )}
-            aria-label={`Document fidelity: ${label}`}
-            title="Document rendering notes — click for details"
+            aria-label={t("viewer.fidelity.ariaLabel", { label })}
+            title={t("viewer.fidelity.notesTitle")}
           >
             <CircleHelpIcon className="size-4" aria-hidden="true" />
           </button>
         )}
       </PopoverTrigger>
-      <PopoverContent aria-label="Document Fidelity">
+      <PopoverContent aria-label={t("viewer.fidelity.title")}>
         <div className="mb-3 flex items-start justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold">Document Fidelity</h2>
+            <h2 className="text-sm font-semibold">
+              {t("viewer.fidelity.title")}
+            </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               {report.level === "exact"
-                ? "All document fonts matched natively or with verified metric stand-ins."
+                ? t("viewer.fidelity.allMatchedDescription")
                 : fidelitySummary(report)}
             </p>
           </div>
           <PopoverClose
             className="rounded-full p-1 text-muted-foreground hover:bg-accent"
-            aria-label="Close document fidelity"
+            aria-label={t("viewer.fidelity.close")}
           >
             <XIcon className="size-4" />
           </PopoverClose>
         </div>
 
         <div className="space-y-4">
-          <section aria-label="Fonts">
+          <section aria-label={t("viewer.fidelity.fontsHeading")}>
             <h3 className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-              Fonts
+              {t("viewer.fidelity.fontsHeading")}
             </h3>
             {report.fonts.length === 0 ? (
               <p className="text-xs text-muted-foreground">
-                No font requests recorded.
+                {t("viewer.fidelity.noFontRequests")}
               </p>
             ) : (
               <div className="max-h-56 overflow-auto rounded-lg border border-border">
@@ -270,12 +276,14 @@ export function FidelityPill({
                   <thead className="bg-muted/60 text-muted-foreground">
                     <tr>
                       <th className="px-2.5 py-1.5 font-medium">
-                        Document font
+                        {t("viewer.fidelity.colDocumentFont")}
                       </th>
                       <th className="px-2.5 py-1.5 font-medium">
-                        Rendered with
+                        {t("viewer.fidelity.colRenderedWith")}
                       </th>
-                      <th className="px-2.5 py-1.5 font-medium">Match</th>
+                      <th className="px-2.5 py-1.5 font-medium">
+                        {t("viewer.fidelity.colMatch")}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -285,7 +293,7 @@ export function FidelityPill({
                         className="border-t border-border"
                       >
                         <td className="px-2.5 py-1.5 font-medium">
-                          {font.asked ?? "Default font"}
+                          {font.asked ?? t("viewer.fidelity.defaultFont")}
                         </td>
                         <td className="px-2.5 py-1.5 text-muted-foreground">
                           {font.used ?? "—"}
@@ -297,7 +305,7 @@ export function FidelityPill({
                               MATCH_BADGE_CLASS[font.matchKind],
                             )}
                           >
-                            {MATCH_LABELS[font.matchKind]}
+                            {t(MATCH_LABEL_KEYS[font.matchKind])}
                           </span>
                         </td>
                       </tr>
@@ -309,9 +317,9 @@ export function FidelityPill({
           </section>
 
           {report.missingGlyphs.length > 0 && (
-            <section aria-label="Missing characters">
+            <section aria-label={t("viewer.fidelity.missingCharsHeading")}>
               <h3 className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                Missing characters
+                {t("viewer.fidelity.missingCharsHeading")}
               </h3>
               <ul className="space-y-1 text-xs">
                 {report.missingGlyphs.map((group) => (
@@ -321,7 +329,7 @@ export function FidelityPill({
                   >
                     <span>
                       <span className="font-medium">
-                        {group.font ?? "Unknown font"}
+                        {group.font ?? t("viewer.fidelity.unknownFont")}
                       </span>
                       <span className="text-muted-foreground">
                         {" · "}
@@ -329,7 +337,9 @@ export function FidelityPill({
                       </span>
                     </span>
                     <span className="shrink-0 font-medium text-muted-foreground">
-                      {group.count} missing
+                      {t("viewer.fidelity.missingCount", {
+                        count: group.count,
+                      })}
                     </span>
                   </li>
                 ))}
@@ -338,9 +348,9 @@ export function FidelityPill({
           )}
 
           {notes.length > 0 && (
-            <section aria-label="Other render notes">
+            <section aria-label={t("viewer.fidelity.otherNotesHeading")}>
               <h3 className="mb-1.5 text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                Other render notes
+                {t("viewer.fidelity.otherNotesHeading")}
               </h3>
               <ul className="space-y-1 text-xs">
                 {notes.map((row) => (
@@ -361,14 +371,14 @@ export function FidelityPill({
         {onReportFidelity && (
           <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3">
             <span className="text-xs text-muted-foreground">
-              Looks different from Word?
+              {t("viewer.fidelity.looksDifferent")}
             </span>
             <button
               type="button"
               onClick={onReportFidelity}
               className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
-              Compare with Word…
+              {t("viewer.compareWithWordEllipsis")}
             </button>
           </div>
         )}

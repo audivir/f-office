@@ -38,10 +38,17 @@ import { mountShadow } from "./styles.js";
 import { isText, TextShell } from "./text.js";
 import { RECYCLE_MEMORY_BYTES } from "./transfer.js";
 import {
+  createDocsTranslator,
+  resolveLocaleDir,
+  type DocsTranslator,
+  type PartialMessages,
+} from "../i18n.js";
+import {
   fillZoom,
   listenToBar,
   showZoom,
   toolbar,
+  updateToolbarLabels,
   type Controls,
 } from "./toolbar.js";
 
@@ -131,6 +138,10 @@ export class FOfficeViewer extends BaseElement {
   /** The font source, by default the font folder of the `fonts` attribute. */
   fontSource: FontSource | null = null;
 
+  #locale = "en";
+  #messages: PartialMessages | null = null;
+  #t: DocsTranslator = createDocsTranslator();
+  #rootBody: HTMLElement | null = null;
   readonly #controls: Controls = toolbar();
   readonly #outline = new OutlinePanel((open) => {
     this.#resize();
@@ -181,6 +192,7 @@ export class FOfficeViewer extends BaseElement {
   constructor() {
     super();
     const { root, area, body } = mountShadow(this, this.#scroller);
+    this.#rootBody = body;
     this.#pages = new PageLayer(area);
     this.#text = new TextShell(
       root,
@@ -214,6 +226,11 @@ export class FOfficeViewer extends BaseElement {
   }
 
   connectedCallback(): void {
+    const localeAttr = this.getAttribute("locale");
+    if (localeAttr && localeAttr !== this.#locale) {
+      this.#locale = localeAttr;
+    }
+    this.#refreshI18n();
     this.#text.connect();
     this.#connectWorker();
     window.addEventListener("beforeprint", this.#onBeforePrint);
@@ -303,6 +320,42 @@ export class FOfficeViewer extends BaseElement {
     this.#connectWorker();
   }
 
+  /** The BCP-47 UI locale used for built-in chrome formatting and text direction. */
+  get locale(): string {
+    return this.getAttribute("locale") ?? this.#locale;
+  }
+  set locale(value: string) {
+    const next = value || "en";
+    this.#locale = next;
+    if (this.getAttribute("locale") !== next) {
+      this.setAttribute("locale", next);
+    }
+    this.#refreshI18n();
+  }
+  /** Optional partial message overrides for the built-in viewer chrome (falls back to English). */
+  get messages(): PartialMessages | null {
+    return this.#messages;
+  }
+  set messages(value: PartialMessages | null | undefined) {
+    this.#messages = value ?? null;
+    this.#refreshI18n();
+  }
+  /** Applies the current `locale` and `messages` to the built-in toolbar, outline, search bar, and direction. */
+  protected refreshLocale(): void {
+    this.#locale = this.getAttribute("locale") ?? this.#locale;
+    this.#refreshI18n();
+  }
+  #refreshI18n(): void {
+    this.#t = createDocsTranslator(this.#locale, this.#messages);
+    const dir = resolveLocaleDir(this.#locale);
+    this.#controls.header.dir = dir;
+    if (this.#rootBody) {
+      this.#rootBody.dir = dir;
+    }
+    updateToolbarLabels(this.#controls, this.#t);
+    this.#outline.setTranslator(this.#t);
+    this.#text.setTranslator(this.#t);
+  }
   /** The ID of the target whose pages the viewer draws, or the engine's base target. */
   get target(): string | null {
     return this.getAttribute("target");
@@ -372,7 +425,7 @@ export class FOfficeViewer extends BaseElement {
       if (seq !== this.#openSeq) {
         throw this.#replaced();
       }
-      this.#controls.status.textContent = "Opening…";
+      this.#controls.status.textContent = this.#t("viewer.status.opening");
       const docx: ArrayBuffer | Blob =
         bytes instanceof Blob
           ? bytes
@@ -516,7 +569,7 @@ export class FOfficeViewer extends BaseElement {
   async #download(download: DocsDownload, seq: number): Promise<Blob> {
     const stop = new AbortController();
     this.#downloadStop = stop;
-    this.#controls.status.textContent = "Downloading…";
+    this.#controls.status.textContent = this.#t("viewer.status.downloading");
     try {
       return await readDownload(
         download,
@@ -582,19 +635,28 @@ export class FOfficeViewer extends BaseElement {
    * with the fonts that the viewer draws with, for printing. Resolves with the file's bytes.
    */
   async pdf(): Promise<ArrayBuffer> {
-    const answer = await this.#askStatus("pdf", "Preparing the pages…");
+    const answer = await this.#askStatus(
+      "pdf",
+      this.#t("viewer.status.preparingPages"),
+    );
     return answer.kind === "pdf" ? answer.bytes : new ArrayBuffer(0);
   }
 
   /** Exports the open document's body text as UTF-8 plain text. */
   async text(): Promise<string> {
-    const answer = await this.#askStatus("text", "Exporting plain text…");
+    const answer = await this.#askStatus(
+      "text",
+      this.#t("viewer.status.exportingText"),
+    );
     return answer.kind === "text" ? answer.text : "";
   }
 
   /** Exports the open document's body text as UTF-8 Markdown. */
   async markdown(): Promise<string> {
-    const answer = await this.#askStatus("markdown", "Exporting Markdown…");
+    const answer = await this.#askStatus(
+      "markdown",
+      this.#t("viewer.status.exportingMarkdown"),
+    );
     return answer.kind === "markdown" ? answer.markdown : "";
   }
 
@@ -867,7 +929,7 @@ export class FOfficeViewer extends BaseElement {
       this.preparePrintCopies();
     }
     this.#text.reset();
-    fillZoom(this.#controls.zoom, opened.zoomSteps);
+    fillZoom(this.#controls.zoom, opened.zoomSteps, this.#t);
     const complete = opened.complete ?? true;
     this.#controls.count.textContent = complete
       ? String(opened.pageCount)

@@ -2,7 +2,6 @@ import type { BackendDocMeta } from "@f-office/docs/backend";
 import {
   DocsMark,
   FidelityPill,
-  THEME_NAMES,
   ThemeButton,
   type Theme,
 } from "@f-office/docs-react/http";
@@ -16,6 +15,7 @@ import {
   Undo2Icon,
 } from "lucide-react";
 import { useState } from "react";
+import { useAppI18n } from "../i18n.js";
 import type { AgentState, ConnectionStatus, DocState, ServerMeta } from "../store/types.js";
 import { AgentPill } from "./AgentPill.js";
 import { cx, FOCUS_RING, Popover, roundButton } from "./ui.js";
@@ -81,6 +81,7 @@ export function TopBar(props: TopBarProps) {
     exportMdUrl,
   } = props;
 
+  const { t } = useAppI18n();
   const [exportOpen, setExportOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
@@ -91,21 +92,27 @@ export function TopBar(props: TopBarProps) {
   const offline = connection !== "connected";
   const missing = activeDoc?.status === "missing";
   const undoBlocked = undoCount === 0 || offline || missing || undoBusy;
-  const lastSummary = activeDoc?.undo[0]?.summary ?? "the last edit";
+  const lastSummary = activeDoc?.undo[0]?.summary ?? t("app.undo.lastEdit");
   const undoTitle = offline
-    ? "Waiting for foffice"
+    ? t("app.undo.offline")
     : missing
-      ? "The file was moved or deleted on disk"
+      ? t("app.undo.missingFile")
       : undoCount > 0
-        ? `Undo ${lastSummary} (Ctrl+Z)`
-        : "No edits to undo";
+        ? t("app.undo.titleSummary", { summary: lastSummary })
+        : t("app.undo.none");
 
-  const themeLabel = `Theme: ${THEME_NAMES[theme]}`;
+  const themeName =
+    theme === "light"
+      ? t("viewer.theme.light")
+      : theme === "dark"
+        ? t("viewer.theme.dark")
+        : t("viewer.theme.system");
+  const themeLabel = t("viewer.theme.button", { theme: themeName });
 
   const exportLinks = [
-    { href: downloadUrl, label: "Download .docx" },
-    { href: exportPdfUrl, label: "Export PDF" },
-    { href: exportMdUrl, label: "Export Markdown" },
+    { href: downloadUrl, label: t("app.export.downloadDocx") },
+    { href: exportPdfUrl, label: t("app.export.pdf") },
+    { href: exportMdUrl, label: t("app.export.markdown") },
   ].filter((link): link is { href: string; label: string } => link.href !== null);
 
   return (
@@ -154,7 +161,7 @@ export function TopBar(props: TopBarProps) {
               aria-busy={undoBusy || undefined}
               onClick={onUndo}
               title={undoTitle}
-              aria-label={`Undo the last edit, ${String(undoCount)} available`}
+              aria-label={t("app.undo.aria", { count: undoCount })}
               className={cx(
                 "inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-sm text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
                 FOCUS_RING,
@@ -178,10 +185,10 @@ export function TopBar(props: TopBarProps) {
                 onClick={onRedo}
                 title={
                   activeDoc.redo[0]
-                    ? `Redo ${activeDoc.redo[0].summary} (Ctrl+Shift+Z)`
-                    : "Redo (Ctrl+Shift+Z)"
+                    ? t("app.redo.titleSummary", { summary: activeDoc.redo[0].summary })
+                    : t("app.redo.title")
                 }
-                aria-label={`Redo, ${String(redoCount)} available`}
+                aria-label={t("app.redo.aria", { count: redoCount })}
                 className={cx(
                   "grid size-8 place-items-center rounded-full text-muted-foreground transition-colors duration-150 hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40",
                   FOCUS_RING,
@@ -199,8 +206,8 @@ export function TopBar(props: TopBarProps) {
             data-testid="compare-toggle"
             onClick={onToggleCompare}
             aria-pressed={comparing}
-            title={comparing ? "Close compare view (Alt+C)" : "Compare with an earlier version (Alt+C)"}
-            aria-label={comparing ? "Close compare view" : "Compare with an earlier version"}
+            title={comparing ? t("app.compare.closeTitle") : t("app.compare.openTitle")}
+            aria-label={comparing ? t("app.compare.close") : t("app.compare.open")}
             className={cx(roundButton("size-10", comparing), "max-sm:hidden")}
           >
             <Columns2Icon className="size-5" aria-hidden="true" />
@@ -213,8 +220,8 @@ export function TopBar(props: TopBarProps) {
             data-testid="notes-toggle"
             onClick={onToggleNotes}
             aria-pressed={notesOpen}
-            title={notesCount > 0 ? `Notes (${String(notesCount)})` : "Notes for agents"}
-            aria-label={notesCount > 0 ? `Notes, ${String(notesCount)}` : "Notes"}
+            title={notesCount > 0 ? t("app.notes.countTitle", { count: notesCount }) : t("app.notes.title")}
+            aria-label={notesCount > 0 ? t("app.notes.countAria", { count: notesCount }) : t("app.notes.label")}
             className={cx(
               "relative",
               roundButton("size-10", notesOpen),
@@ -235,8 +242,8 @@ export function TopBar(props: TopBarProps) {
             type="button"
             onClick={onToggleSearch}
             aria-pressed={searchOpen}
-            title="Find in document (Ctrl+F)"
-            aria-label="Find in document"
+            title={`${t("common.findInDocument")} (Ctrl+F)`}
+            aria-label={t("common.findInDocument")}
             className={cx(roundButton("size-10", searchOpen), "max-sm:hidden")}
           >
             <SearchIcon className="size-5" aria-hidden="true" />
@@ -248,15 +255,15 @@ export function TopBar(props: TopBarProps) {
             <Popover
               open={exportOpen}
               onOpenChange={setExportOpen}
-              label="Download or export"
+              label={t("app.export.menu")}
               className="w-52 p-1.5"
               trigger={
                 <button
                   type="button"
                   aria-haspopup="menu"
                   aria-expanded={exportOpen}
-                  title="Download or export"
-                  aria-label="Download or export"
+                  title={t("app.export.menu")}
+                  aria-label={t("app.export.menu")}
                   className={roundButton("size-10", exportOpen)}
                 >
                   <DownloadIcon className="size-5" aria-hidden="true" />
@@ -274,15 +281,15 @@ export function TopBar(props: TopBarProps) {
           <Popover
             open={moreOpen}
             onOpenChange={setMoreOpen}
-            label="More"
+            label={t("common.more")}
             className="w-56 p-1.5"
             trigger={
               <button
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={moreOpen}
-                aria-label="More"
-                title="More"
+                aria-label={t("common.more")}
+                title={t("common.more")}
                 className={roundButton("size-10", moreOpen)}
               >
                 <EllipsisIcon className="size-5" aria-hidden="true" />
@@ -297,7 +304,7 @@ export function TopBar(props: TopBarProps) {
                     onToggleSearch();
                   }}
                 >
-                  Find in document
+                  {t("common.findInDocument")}
                 </MenuButton>
               ) : null}
               {activeDoc ? (
@@ -307,7 +314,7 @@ export function TopBar(props: TopBarProps) {
                     onToggleNotes();
                   }}
                 >
-                  {notesCount > 0 ? `Notes (${String(notesCount)})` : "Notes"}
+                  {notesCount > 0 ? t("app.notes.countTitle", { count: notesCount }) : t("app.notes.label")}
                 </MenuButton>
               ) : null}
               {canCompare ? (
@@ -317,7 +324,7 @@ export function TopBar(props: TopBarProps) {
                     onToggleCompare();
                   }}
                 >
-                  {comparing ? "Close compare" : "Compare versions"}
+                  {comparing ? t("app.compare.closeShort") : t("app.compare.openShort")}
                 </MenuButton>
               ) : null}
               {activeDoc ? <MenuLinks links={exportLinks} onPick={() => setMoreOpen(false)} /> : null}

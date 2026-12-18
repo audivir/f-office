@@ -1,8 +1,10 @@
 export {
   ariaKeys,
   available,
-  COMMANDS,
+  COMMAND_MESSAGE_KEYS,
   commandIsCmd,
+  commandLabel,
+  COMMANDS,
   keyTexts,
   pageCommand,
   shortcutRows,
@@ -10,6 +12,18 @@ export {
   type KeyPlace,
   type Taker,
 } from "./viewer/commands.js";
+export {
+  createDocsTranslator,
+  DOCS_ENGLISH_MESSAGES,
+  resolveLocaleDir,
+  type DocsMessageKey,
+  type DocsTranslator,
+  type MessageKey,
+  type Messages,
+  type MessageValues,
+  type PartialMessages,
+  type Translate,
+} from "./i18n.js";
 export {
   CORE_MODULE_SPECIFIER,
   defaultDictionariesUrl,

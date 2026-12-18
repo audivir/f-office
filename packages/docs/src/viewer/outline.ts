@@ -1,4 +1,7 @@
+import { createDocsTranslator, type DocsTranslator } from "../i18n.js";
 import type { OutlineEntry } from "./protocol.js";
+
+const DEFAULT_T = createDocsTranslator();
 
 /** The width of the element below which the outline lies over the pages, in CSS pixels. */
 export const NARROW = 640;
@@ -30,31 +33,49 @@ function iconButton(icon: string, label: string, className: string) {
 export class OutlinePanel {
   readonly aside = document.createElement("aside");
   readonly toggle = iconButton(LIST, "Show outline", "outline-open");
+  readonly #close = iconButton(ARROW, "Hide outline", "outline-close");
+  readonly #title = document.createElement("h2");
   readonly #nav = document.createElement("nav");
   readonly #changed: (open: boolean) => void;
+  #t: DocsTranslator = DEFAULT_T;
   #narrow = false;
 
   /** A panel that tells `changed` each time it opens or closes. */
   constructor(changed: (open: boolean) => void) {
     this.#changed = changed;
-    const close = iconButton(ARROW, "Hide outline", "outline-close");
-    const title = document.createElement("h2");
-    title.textContent = "Outline";
     const top = document.createElement("div");
     top.className = "outline-top";
-    top.append(close, title);
-    this.#nav.setAttribute("aria-label", "Outline");
+    top.append(this.#close, this.#title);
     this.aside.append(top, this.#nav);
     this.aside.hidden = true;
     this.toggle.hidden = true;
     this.toggle.setAttribute("part", "outline-open");
-    close.addEventListener("click", () => {
+    this.setTranslator(DEFAULT_T);
+    this.#close.addEventListener("click", () => {
       this.setOpen(false);
       this.toggle.focus();
     });
     this.toggle.addEventListener("click", () => {
       this.setOpen(true);
     });
+  }
+
+  /** Updates localized labels in the outline panel and its toggle button. */
+  setTranslator(t: DocsTranslator): void {
+    this.#t = t;
+    const showLabel = t("viewer.outline.show");
+    this.toggle.title = showLabel;
+    this.toggle.setAttribute("aria-label", showLabel);
+    const hideLabel = t("viewer.outline.hide");
+    this.#close.title = hideLabel;
+    this.#close.setAttribute("aria-label", hideLabel);
+    const titleLabel = t("viewer.outline.title");
+    this.#title.textContent = titleLabel;
+    this.#nav.setAttribute("aria-label", titleLabel);
+    const empty = this.#nav.querySelector<HTMLElement>(".outline-empty");
+    if (empty) {
+      empty.textContent = t("viewer.outline.empty");
+    }
   }
 
   /** Whether the panel is open. */
@@ -108,7 +129,7 @@ export class OutlinePanel {
     });
     const empty = document.createElement("p");
     empty.className = "outline-empty";
-    empty.textContent = "This document has no headings.";
+    empty.textContent = this.#t("viewer.outline.empty");
     this.#nav.replaceChildren(...(entries.length > 0 ? entries : [empty]));
   }
 

@@ -5,6 +5,19 @@
  * Imports zero `@f-office/docs/element`, `@f-office/docs/worker`, or `@f-office/core`
  * modules so consumer bundles stay strictly zero-Wasm.
  */
+export {
+  DOCS_REACT_ENGLISH_MESSAGES,
+  DocsI18nProvider,
+  useDocsI18n,
+  type DocsI18nProviderProps,
+  type DocsI18nValue,
+  type DocsReactMessageKey,
+  type MessageKey,
+  type Messages,
+  type MessageValues,
+  type PartialMessages,
+  type Translate,
+} from "./i18n.js";
 export { DocsMark, DocsWordmark } from "./brand.js";
 export {
   numericZoomOptions,

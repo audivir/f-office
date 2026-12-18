@@ -20,6 +20,7 @@ import {
   type ZoomSetting,
 } from "@f-office/docs";
 import type { MenuRequest, View, ViewerFiles } from "@f-office/docs/chrome";
+import { useDocsI18n, type PartialMessages } from "./i18n.js";
 
 export type FOfficeDocsProps = {
   /** Ref to the underlying `<f-office-docs>` Custom Element (React 19 plain ref prop). */
@@ -46,6 +47,10 @@ export type FOfficeDocsProps = {
   highlights?: readonly HighlightItem[];
   /** Optional Word markup rendering mode (`"no-markup"` by default). */
   markupMode?: MarkupMode;
+  /** Optional BCP-47 UI locale for built-in viewer chrome (defaults to enclosing `<DocsI18nProvider>` or `"en"`). */
+  locale?: string;
+  /** Optional partial message catalog overrides (falls back to built-in English defaults). */
+  messages?: PartialMessages;
   /** Optional custom URLs for self-hosted WASM/glue/dictionaries. */
   moduleUrls?: Partial<ViewerFiles>;
   className?: string;
@@ -92,6 +97,8 @@ export function FOfficeDocs({
   fontSource,
   highlights,
   markupMode,
+  locale,
+  messages,
   moduleUrls,
   className,
   style,
@@ -107,6 +114,9 @@ export function FOfficeDocs({
   onError,
 }: FOfficeDocsProps) {
   defineFOfficeDocsElement();
+  const i18n = useDocsI18n();
+  const effectiveLocale = locale ?? i18n.locale;
+  const effectiveMessages = messages ?? i18n.messages;
   const elementRef = useRef<FOfficeDocsElement | null>(null);
 
   const handleOpen = useEffectEvent((event: Event) => {
@@ -211,6 +221,13 @@ export function FOfficeDocs({
 
   useEffect(() => {
     const el = elementRef.current;
+    if (!el) return;
+    el.locale = effectiveLocale;
+    el.messages = effectiveMessages ?? null;
+  }, [effectiveLocale, effectiveMessages]);
+
+  useEffect(() => {
+    const el = elementRef.current;
     if (!el || fontSource === undefined) return;
     el.fontSource = fontSource;
   }, [fontSource]);
@@ -264,6 +281,7 @@ export function FOfficeDocs({
     <f-office-docs
       ref={attachRef}
       chrome={chrome}
+      locale={effectiveLocale}
       read-only={readOnly ? "true" : "false"}
       {...(zoom !== undefined ? { zoom: String(zoom) } : {})}
       {...(outlineButton !== undefined

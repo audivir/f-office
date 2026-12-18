@@ -2,8 +2,8 @@ import { useRef, type ReactNode } from "react";
 import {
   ariaKeys,
   available,
-  COMMANDS,
   commandIsCmd,
+  commandLabel,
   keyTexts,
   noInstalledFonts,
   type CommandId,
@@ -11,7 +11,8 @@ import {
 } from "@f-office/docs/chrome";
 import { zoomOptions, type ChromeCalls, type ChromeState } from "./chrome.js";
 import { useDocs } from "./docs-provider.js";
-import { THEME_NAMES, THEMES, type Theme } from "./theme.js";
+import { useDocsI18n, type DocsReactMessageKey } from "./i18n.js";
+import { THEMES, type Theme } from "./theme.js";
 import {
   Menubar,
   MenubarCheckboxItem,
@@ -42,6 +43,7 @@ function Item({
   calls,
   choice,
 }: MenuProps & { id: CommandId; choice: Choice }) {
+  const { t } = useDocsI18n();
   const mac = commandIsCmd(navigator.userAgent);
   const key = keyTexts(id, mac)[0];
   const disabled = !available(id, state.name !== null, state.selected);
@@ -55,7 +57,7 @@ function Item({
         });
       }}
     >
-      {COMMANDS[id].name}
+      {commandLabel(id, t)}
       {key !== undefined && <MenuShortcut>{key}</MenuShortcut>}
     </MenubarItem>
   );
@@ -92,10 +94,11 @@ function Menu({
 }
 
 function ExportMenu(props: MenuProps & { choice: Choice }) {
+  const { t } = useDocsI18n();
   return (
     <MenubarSub>
       <MenubarSubTrigger disabled={props.state.name === null}>
-        Export
+        {t("common.export")}
       </MenubarSubTrigger>
       <MenubarSubContent>
         <Item id="export-pdf" {...props} />
@@ -111,9 +114,10 @@ function FileMenu({
   renameEnabled,
   ...props
 }: MenuProps & { choice: Choice; renameEnabled: boolean }) {
+  const { t } = useDocsI18n();
   const { state } = props;
   return (
-    <Menu title="File" calls={props.calls} choice={props.choice}>
+    <Menu title={t("common.file")} calls={props.calls} choice={props.choice}>
       <Item id="new" {...props} />
       <Item id="open" {...props} />
       {renameEnabled && <Item id="rename" {...props} />}
@@ -132,8 +136,9 @@ function FileMenu({
 }
 
 function EditMenu(props: MenuProps & { choice: Choice }) {
+  const { t } = useDocsI18n();
   return (
-    <Menu title="Edit" calls={props.calls} choice={props.choice}>
+    <Menu title={t("common.edit")} calls={props.calls} choice={props.choice}>
       <Item id="copy" {...props} />
       <Item id="select-all" {...props} />
       <MenubarSeparator />
@@ -143,10 +148,13 @@ function EditMenu(props: MenuProps & { choice: Choice }) {
 }
 
 function ZoomMenu(props: MenuProps & { choice: Choice }) {
+  const { t } = useDocsI18n();
   const { state, calls } = props;
   return (
     <MenubarSub>
-      <MenubarSubTrigger disabled={state.name === null}>Zoom</MenubarSubTrigger>
+      <MenubarSubTrigger disabled={state.name === null}>
+        {t("common.zoom")}
+      </MenubarSubTrigger>
       <MenubarSubContent>
         <Item id="zoom-in" {...props} />
         <Item id="zoom-out" {...props} />
@@ -160,7 +168,10 @@ function ZoomMenu(props: MenuProps & { choice: Choice }) {
             });
           }}
         >
-          {zoomOptions(state.zoomSteps, state.zoom).map((option) => (
+          {zoomOptions(state.zoomSteps, state.zoom, {
+            fitWidth: t("common.zoom.fitWidth"),
+            fitPage: t("common.zoom.fitPage"),
+          }).map((option) => (
             <MenubarRadioItem key={option.value} value={option.value}>
               {option.label}
             </MenubarRadioItem>
@@ -171,9 +182,10 @@ function ZoomMenu(props: MenuProps & { choice: Choice }) {
   );
 }
 
-const FONT_NAMES: Record<FontMode, string> = {
-  open: "Open fonts",
-  installed: "Installed fonts",
+const THEME_KEYS: Record<Theme, DocsReactMessageKey> = {
+  light: "common.theme.light",
+  dark: "common.theme.dark",
+  system: "common.theme.system",
 };
 
 function FontsMenu({
@@ -182,9 +194,10 @@ function FontsMenu({
   choice,
   onShowFidelity,
 }: MenuProps & { choice: Choice; onShowFidelity: () => void }) {
+  const { t } = useDocsI18n();
   return (
     <MenubarSub>
-      <MenubarSubTrigger>Fonts</MenubarSubTrigger>
+      <MenubarSubTrigger>{t("viewer.fonts.menu")}</MenubarSubTrigger>
       <MenubarSubContent>
         <MenubarRadioGroup
           value={state.fonts}
@@ -194,9 +207,11 @@ function FontsMenu({
             });
           }}
         >
-          <MenubarRadioItem value="open">{FONT_NAMES.open}</MenubarRadioItem>
+          <MenubarRadioItem value="open">
+            {t("viewer.fonts.open")}
+          </MenubarRadioItem>
           <MenubarRadioItem value="installed" disabled={!state.installedFonts}>
-            {FONT_NAMES.installed}
+            {t("viewer.fonts.installed")}
           </MenubarRadioItem>
         </MenubarRadioGroup>
         <MenubarSeparator />
@@ -206,7 +221,7 @@ function FontsMenu({
             choice.choose(onShowFidelity);
           }}
         >
-          Document fonts…
+          {t("viewer.fonts.documentFonts")}
         </MenubarItem>
         {!state.installedFonts && (
           <>
@@ -224,9 +239,10 @@ function FontsMenu({
 function ViewMenu(
   props: MenuProps & { choice: Choice; onShowFidelity: () => void },
 ) {
+  const { t } = useDocsI18n();
   const { state, calls } = props;
   return (
-    <Menu title="View" calls={calls} choice={props.choice}>
+    <Menu title={t("common.view")} calls={calls} choice={props.choice}>
       <MenubarCheckboxItem
         disabled={state.name === null}
         checked={state.outline}
@@ -236,13 +252,13 @@ function ViewMenu(
           });
         }}
       >
-        Outline
+        {t("viewer.outline.title")}
       </MenubarCheckboxItem>
       <MenubarSeparator />
       <ZoomMenu {...props} />
       <FontsMenu {...props} />
       <MenubarSub>
-        <MenubarSubTrigger>Theme</MenubarSubTrigger>
+        <MenubarSubTrigger>{t("common.theme")}</MenubarSubTrigger>
         <MenubarSubContent>
           <MenubarRadioGroup
             value={state.theme}
@@ -254,7 +270,7 @@ function ViewMenu(
           >
             {THEMES.map((theme) => (
               <MenubarRadioItem key={theme} value={theme}>
-                {THEME_NAMES[theme]}
+                {t(THEME_KEYS[theme])}
               </MenubarRadioItem>
             ))}
           </MenubarRadioGroup>
@@ -269,6 +285,7 @@ function ViewMenu(
  * Can be rendered inside {@link DocsHeader} or inside any host-provided custom header.
  */
 export function DocsMenuBar({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const {
     state,
     calls,
@@ -290,7 +307,10 @@ export function DocsMenuBar({ className }: { className?: string }) {
   };
   const props = { state, calls, choice };
   return (
-    <Menubar aria-label="Menus" className={className ?? "-ml-1.5"}>
+    <Menubar
+      aria-label={t("viewer.menus.aria")}
+      className={className ?? "-ml-1.5"}
+    >
       <FileMenu {...props} renameEnabled={renameEnabled} />
       <EditMenu {...props} />
       <ViewMenu
@@ -299,10 +319,10 @@ export function DocsMenuBar({ className }: { className?: string }) {
           setFidelityOpen(true);
         }}
       />
-      <Menu title="Tools" calls={calls} choice={choice}>
+      <Menu title={t("common.tools")} calls={calls} choice={choice}>
         <Item id="advanced" {...props} />
       </Menu>
-      <Menu title="Help" calls={calls} choice={choice}>
+      <Menu title={t("common.help")} calls={calls} choice={choice}>
         <Item id="shortcuts" {...props} />
         <Item id="about" {...props} />
         {reportFidelityEnabled && (
@@ -314,7 +334,7 @@ export function DocsMenuBar({ className }: { className?: string }) {
                 choice.choose(openReportDialog);
               }}
             >
-              Compare with Word…
+              {t("viewer.compareWithWordEllipsis")}
             </MenubarItem>
           </>
         )}

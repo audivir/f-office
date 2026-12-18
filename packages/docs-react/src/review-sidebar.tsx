@@ -8,12 +8,17 @@ import {
   XIcon,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { CommentInfo, MarkupMode, Revision } from "@f-office/docs";
+import type {
+  CommentInfo,
+  MarkupMode,
+  Revision,
+  RevisionKind,
+} from "@f-office/docs";
+import { useDocsI18n, type DocsReactMessageKey } from "./i18n.js";
 import { MarkupModeSwitcher } from "./markup-mode-switcher.js";
 import {
   collectReviewAuthors,
   groupReviewItems,
-  revisionKindLabel,
   type CommentThread,
   type ReviewKindFilter,
 } from "./review-actions.js";
@@ -41,25 +46,25 @@ export interface ReviewSidebarProps {
 
 const KIND_TABS: readonly {
   readonly value: ReviewKindFilter;
-  readonly label: string;
+  readonly labelKey: DocsReactMessageKey;
 }[] = [
-  { value: "all", label: "All" },
-  { value: "revisions", label: "Changes" },
-  { value: "comments", label: "Comments" },
+  { value: "all", labelKey: "common.all" },
+  { value: "revisions", labelKey: "viewer.review.changes" },
+  { value: "comments", labelKey: "viewer.review.comments" },
 ];
 
-function formatDate(date: string | null): string | null {
-  if (!date) return null;
-  const parsed = new Date(date);
-  if (Number.isNaN(parsed.getTime())) {
-    return date;
-  }
-  return parsed.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
+const REVISION_KIND_KEYS: Record<RevisionKind, DocsReactMessageKey> = {
+  insert: "viewer.review.kind.insert",
+  delete: "viewer.review.kind.delete",
+  "move-from": "viewer.review.kind.moveFrom",
+  "move-to": "viewer.review.kind.moveTo",
+  "paragraph-delete": "viewer.review.kind.paragraphDelete",
+  "paragraph-insert": "viewer.review.kind.paragraphInsert",
+  "row-insert": "viewer.review.kind.rowInsert",
+  "row-delete": "viewer.review.kind.rowDelete",
+  "format-change": "viewer.review.kind.formatChange",
+  other: "viewer.review.kind.other",
+};
 
 function revisionBadgeTone(kind: Revision["kind"]): string {
   if (
@@ -94,6 +99,7 @@ function RevisionCard({
   readonly onAccept?: (id: string) => void;
   readonly onReject?: (id: string) => void;
 }) {
+  const { t, formatDate } = useDocsI18n();
   const date = formatDate(revision.date);
   return (
     <article
@@ -112,7 +118,7 @@ function RevisionCard({
       >
         <div className="flex items-center justify-between gap-2">
           <span className="truncate text-xs font-medium text-foreground">
-            {revision.author || "Unknown author"}
+            {revision.author || t("viewer.review.unknownAuthor")}
           </span>
           <span
             className={cn(
@@ -120,7 +126,7 @@ function RevisionCard({
               revisionBadgeTone(revision.kind),
             )}
           >
-            {revisionKindLabel(revision.kind)}
+            {t(REVISION_KIND_KEYS[revision.kind])}
           </span>
         </div>
         {date ? (
@@ -143,28 +149,32 @@ function RevisionCard({
             <button
               type="button"
               disabled={busy}
-              aria-label={`Accept change ${revision.id}`}
+              aria-label={t("viewer.review.acceptChangeAria", {
+                id: revision.id,
+              })}
               onClick={() => {
                 onAccept(revision.id);
               }}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <CheckIcon className="size-3.5" aria-hidden="true" />
-              Accept
+              {t("viewer.review.accept")}
             </button>
           ) : null}
           {onReject ? (
             <button
               type="button"
               disabled={busy}
-              aria-label={`Reject change ${revision.id}`}
+              aria-label={t("viewer.review.rejectChangeAria", {
+                id: revision.id,
+              })}
               onClick={() => {
                 onReject(revision.id);
               }}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <XIcon className="size-3.5" aria-hidden="true" />
-              Reject
+              {t("viewer.review.reject")}
             </button>
           ) : null}
         </div>
@@ -190,6 +200,7 @@ function CommentThreadCard({
   readonly onToggleResolve?: (id: string, resolved: boolean) => void;
   readonly onDelete?: (id: string) => void;
 }) {
+  const { t, formatDate } = useDocsI18n();
   const [replyOpen, setReplyOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const { root, replies } = thread;
@@ -225,11 +236,13 @@ function CommentThreadCard({
               className="size-3.5 shrink-0 text-muted-foreground"
               aria-hidden="true"
             />
-            <span className="truncate">{root.author || "Unknown author"}</span>
+            <span className="truncate">
+              {root.author || t("viewer.review.unknownAuthor")}
+            </span>
           </span>
           {root.resolved ? (
             <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
-              Resolved
+              {t("viewer.review.resolved")}
             </span>
           ) : null}
         </div>
@@ -254,13 +267,15 @@ function CommentThreadCard({
               <div key={reply.id} className="text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">
-                    {reply.author || "Unknown author"}
+                    {reply.author || t("viewer.review.unknownAuthor")}
                   </span>
                   {onDelete ? (
                     <button
                       type="button"
                       disabled={busy}
-                      aria-label={`Delete reply ${reply.id}`}
+                      aria-label={t("viewer.review.deleteReplyAria", {
+                        id: reply.id,
+                      })}
                       onClick={() => {
                         onDelete(reply.id);
                       }}
@@ -290,14 +305,14 @@ function CommentThreadCard({
             <button
               type="button"
               disabled={busy}
-              aria-label={`Reply to comment ${root.id}`}
+              aria-label={t("viewer.review.replyAria", { id: root.id })}
               onClick={() => {
                 setReplyOpen((wasOpen) => !wasOpen);
               }}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <ReplyIcon className="size-3.5" aria-hidden="true" />
-              Reply
+              {t("viewer.review.reply")}
             </button>
           ) : null}
           {onToggleResolve ? (
@@ -306,8 +321,8 @@ function CommentThreadCard({
               disabled={busy}
               aria-label={
                 root.resolved
-                  ? `Reopen comment ${root.id}`
-                  : `Resolve comment ${root.id}`
+                  ? t("viewer.review.reopenCommentAria", { id: root.id })
+                  : t("viewer.review.resolveCommentAria", { id: root.id })
               }
               onClick={() => {
                 onToggleResolve(root.id, !root.resolved);
@@ -317,12 +332,12 @@ function CommentThreadCard({
               {root.resolved ? (
                 <>
                   <RotateCcwIcon className="size-3.5" aria-hidden="true" />
-                  Reopen
+                  {t("viewer.review.reopen")}
                 </>
               ) : (
                 <>
                   <CheckCircle2Icon className="size-3.5" aria-hidden="true" />
-                  Resolve
+                  {t("viewer.review.resolve")}
                 </>
               )}
             </button>
@@ -331,14 +346,14 @@ function CommentThreadCard({
             <button
               type="button"
               disabled={busy}
-              aria-label={`Delete comment ${root.id}`}
+              aria-label={t("viewer.review.deleteCommentAria", { id: root.id })}
               onClick={() => {
                 onDelete(root.id);
               }}
               className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
               <Trash2Icon className="size-3.5" aria-hidden="true" />
-              Delete
+              {t("common.delete")}
             </button>
           ) : null}
         </div>
@@ -353,7 +368,7 @@ function CommentThreadCard({
           }}
         >
           <textarea
-            aria-label={`Reply text for comment ${root.id}`}
+            aria-label={t("viewer.review.replyTextAria", { id: root.id })}
             rows={2}
             value={replyText}
             onChange={(event) => {
@@ -368,7 +383,7 @@ function CommentThreadCard({
                 submitReply();
               }
             }}
-            placeholder="Write a reply…"
+            placeholder={t("viewer.review.replyPlaceholder")}
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring"
           />
           <div className="flex justify-end gap-1.5">
@@ -380,14 +395,14 @@ function CommentThreadCard({
               }}
               className="h-7 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
             >
-              Cancel
+              {t("common.cancel")}
             </button>
             <button
               type="submit"
               disabled={busy || replyText.trim().length === 0}
               className="h-7 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
             >
-              Send
+              {t("common.send")}
             </button>
           </div>
         </form>
@@ -419,6 +434,7 @@ export function ReviewSidebar({
   onClose,
   className,
 }: ReviewSidebarProps) {
+  const { t } = useDocsI18n();
   const [kind, setKind] = useState<ReviewKindFilter>("all");
   const [author, setAuthor] = useState("");
   const [showResolved, setShowResolved] = useState(true);
@@ -445,7 +461,7 @@ export function ReviewSidebar({
 
   return (
     <aside
-      aria-label="Review panel"
+      aria-label={t("viewer.review.panelAria")}
       className={cn(
         "flex h-full w-80 shrink-0 flex-col border-l border-border bg-background text-foreground",
         className,
@@ -453,16 +469,20 @@ export function ReviewSidebar({
     >
       <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold leading-5">Review</h2>
+          <h2 className="text-sm font-semibold leading-5">
+            {t("viewer.review.title")}
+          </h2>
           <p className="text-xs text-muted-foreground">
-            {revisions.length} {revisions.length === 1 ? "change" : "changes"} ·{" "}
-            {comments.length} {comments.length === 1 ? "comment" : "comments"}
+            {t("viewer.review.counts", {
+              revisions: revisions.length,
+              comments: comments.length,
+            })}
           </p>
         </div>
         {onClose ? (
           <button
             type="button"
-            aria-label="Close review panel"
+            aria-label={t("viewer.review.closePanel")}
             onClick={onClose}
             className="grid size-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
@@ -488,7 +508,7 @@ export function ReviewSidebar({
               onClick={onAcceptAll}
               className="h-8 rounded-md border border-border px-2 text-xs font-medium text-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
-              Accept all
+              {t("viewer.review.acceptAll")}
             </button>
           ) : null}
           {revisions.length > 0 && onRejectAll ? (
@@ -498,7 +518,7 @@ export function ReviewSidebar({
               onClick={onRejectAll}
               className="h-8 rounded-md border border-border px-2 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50"
             >
-              Reject all
+              {t("viewer.review.rejectAll")}
             </button>
           ) : null}
         </div>
@@ -507,7 +527,7 @@ export function ReviewSidebar({
       <div className="space-y-2 border-b border-border px-3 py-2">
         <div
           role="tablist"
-          aria-label="Filter review items"
+          aria-label={t("viewer.review.filterItems")}
           className="grid grid-cols-3 gap-1 rounded-md bg-muted p-0.5"
         >
           {KIND_TABS.map((tab) => {
@@ -528,7 +548,7 @@ export function ReviewSidebar({
                     : "text-muted-foreground hover:text-foreground",
                 )}
               >
-                {tab.label}
+                {t(tab.labelKey)}
               </button>
             );
           })}
@@ -536,14 +556,14 @@ export function ReviewSidebar({
 
         <div className="flex items-center justify-between gap-2">
           <select
-            aria-label="Filter by author"
+            aria-label={t("viewer.review.filterAuthor")}
             value={selectedAuthor}
             onChange={(event) => {
               setAuthor(event.target.value);
             }}
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-2 text-xs text-foreground focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <option value="">All authors</option>
+            <option value="">{t("viewer.review.allAuthors")}</option>
             {authors.map((name) => (
               <option key={name} value={name}>
                 {name}
@@ -560,7 +580,7 @@ export function ReviewSidebar({
               }}
               className="size-3.5 rounded border-border"
             />
-            Resolved
+            {t("viewer.review.resolved")}
           </label>
         </div>
       </div>
@@ -570,8 +590,8 @@ export function ReviewSidebar({
           <div className="py-8 text-center text-xs text-muted-foreground">
             <p>
               {hasAnyItems
-                ? "No review items match the active filters."
-                : "No tracked changes or comments in this document."}
+                ? t("viewer.review.emptyFiltered")
+                : t("viewer.review.empty")}
             </p>
             {hasFiltersActive ? (
               <button
@@ -583,7 +603,7 @@ export function ReviewSidebar({
                 }}
                 className="mt-2 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
               >
-                Reset filters
+                {t("viewer.review.resetFilters")}
               </button>
             ) : null}
           </div>
@@ -595,15 +615,15 @@ export function ReviewSidebar({
               }
               aria-label={
                 group.page === null
-                  ? "Document"
-                  : `Page ${String(group.page + 1)}`
+                  ? t("viewer.review.documentGroup")
+                  : t("common.pageNumber", { page: group.page + 1 })
               }
               className="space-y-2"
             >
               <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                 {group.page === null
-                  ? "Document"
-                  : `Page ${String(group.page + 1)}`}
+                  ? t("viewer.review.documentGroup")
+                  : t("common.pageNumber", { page: group.page + 1 })}
               </h3>
               {group.revisions.map((revision) => (
                 <RevisionCard

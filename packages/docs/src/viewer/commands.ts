@@ -286,25 +286,79 @@ export function ariaKeys(id: CommandId, mac: boolean): string | undefined {
   return keys.length > 0 ? keys.join(" ") : undefined;
 }
 
+import type { DocsMessageKey, DocsTranslator } from "../i18n.js";
+
+/** Maps each viewer command ID to its shared `locales/*.json` message key. */
+export const COMMAND_MESSAGE_KEYS: Readonly<Record<CommandId, DocsMessageKey>> = {
+  new: "common.new",
+  open: "common.openEllipsis",
+  rename: "common.rename",
+  print: "common.printEllipsis",
+  download: "common.downloadDocx",
+  "export-pdf": "common.exportPdf",
+  "export-docx": "common.exportDocx",
+  "export-text": "common.exportText",
+  "export-markdown": "common.exportMarkdown",
+  close: "common.close",
+  copy: "common.copy",
+  "select-all": "common.selectAll",
+  find: "common.findEllipsis",
+  "zoom-in": "common.zoom.in",
+  "zoom-out": "common.zoom.out",
+  "actual-size": "common.zoom.actualSize",
+  "page-menu": "viewer.pageMenu.openCommand",
+  advanced: "viewer.advanced.menu",
+  shortcuts: "common.keyboardShortcuts",
+  about: "common.aboutFOffice",
+};
+
+/** Returns the localized (or default English) display label for command `id`. */
+export function commandLabel(id: CommandId, t?: DocsTranslator): string {
+  return t ? t(COMMAND_MESSAGE_KEYS[id]) : COMMANDS[id].name;
+}
+
 /** The rows of the Keyboard shortcuts dialog: the keys of each command that has keys, with
  * its name, and then the other keys of the pages. */
-export function shortcutRows(mac: boolean): (readonly [string, string])[] {
+export function shortcutRows(
+  mac: boolean,
+  t?: DocsTranslator,
+): (readonly [string, string])[] {
   const commands = (Object.keys(COMMANDS) as CommandId[])
-    .map((id) => [keyTexts(id, mac).join(", "), COMMANDS[id].name] as const)
+    .map((id) => [keyTexts(id, mac).join(", "), commandLabel(id, t)] as const)
     .filter(([keys]) => keys !== "");
-  return [...commands, ...otherKeys(mac)];
+  return [...commands, ...otherKeys(mac, t)];
 }
 
 /** The keys that are no command of a menu, with what they do, for the Keyboard shortcuts
  * dialog; the viewer element takes them. */
 export function otherKeys(
   mac: boolean,
+  t?: DocsTranslator,
 ): readonly (readonly [string, string])[] {
   return [
-    ["Enter, Shift+Enter", "Next and previous match in the search"],
-    ["Escape", "Clear the selection or close the search"],
-    ["Arrows, Page Up, Page Down, Space", "Scroll"],
-    ["Home, End", "Go to the start or the end"],
-    [`${mac ? "⌘" : "Ctrl"}+Click`, "Follow a link"],
+    [
+      "Enter, Shift+Enter",
+      t
+        ? t("viewer.shortcuts.nextPrevMatch")
+        : "Next and previous match in the search",
+    ],
+    [
+      "Escape",
+      t
+        ? t("viewer.shortcuts.clearOrClose")
+        : "Clear the selection or close the search",
+    ],
+    [
+      "Arrows, Page Up, Page Down, Space",
+      t ? t("viewer.shortcuts.scroll") : "Scroll",
+    ],
+    [
+      "Home, End",
+      t ? t("viewer.shortcuts.startOrEnd") : "Go to the start or the end",
+    ],
+    [
+      `${mac ? "⌘" : "Ctrl"}+Click`,
+      t ? t("viewer.shortcuts.followLink") : "Follow a link",
+    ],
   ];
 }

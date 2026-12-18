@@ -46,6 +46,7 @@ import {
 import type { ChromeCalls, ChromeState, ShownDialog } from "./chrome.js";
 import type { RenameProp } from "./doc-name.js";
 import { readableCopy, reasonOf } from "./download.js";
+import { DocsI18nProvider, useDocsI18n, type PartialMessages } from "./i18n.js";
 import { browserSlots, Keeper } from "./keep.js";
 import {
   resolveReportFidelity,
@@ -109,19 +110,6 @@ const NOTHING_SHOWN: Shown = {
 function zoomValue(view: View): string {
   return view.zoom === "fixed" ? fixedValue(view.factor) : view.zoom;
 }
-
-function fontsNote(error: unknown): string {
-  return `The installed fonts cannot be read (${reasonOf(error)}), so the pages use the open fonts.`;
-}
-
-/** The title of a problem with a file that does not open, or with an export or a review. */
-const FILE_PROBLEM = "The file cannot be opened";
-
-/** The title of a rename whose `onRename` failed. */
-const RENAME_PROBLEM = "The new name was not saved";
-
-/** The title of a new document that the viewer could not make. */
-const NEW_PROBLEM = "The new document could not be made";
 
 /** What a host's own New (`newDocument` of the provider) gets. */
 export type NewDocumentCall = {
@@ -196,6 +184,10 @@ export type DocsProviderProps = {
    * mounted (for example, to return keyboard focus to an embedded editor after a dialog closes).
    */
   onFocusPages?: () => void;
+  /** Optional BCP-47 UI locale (drives `Intl` formatting, `dir`, and built-in chrome). */
+  locale?: string;
+  /** Optional partial message catalog overrides (falls back to built-in English defaults). */
+  messages?: PartialMessages;
   className?: string;
 };
 
@@ -273,7 +265,19 @@ export function useDocsInternal(): DocsInternalValue {
  * file picker, optional OPFS persistence, and theme state. Pair with {@link DocsHeader},
  * {@link DocsMenuBar}, {@link DocsCanvas}, and {@link DocsDialogs} — or build your own header.
  */
-export function DocsProvider({
+export function DocsProvider(props: DocsProviderProps) {
+  const { locale, messages } = props;
+  if (locale !== undefined || messages !== undefined) {
+    return (
+      <DocsI18nProvider locale={locale} messages={messages}>
+        <DocsProviderInner {...props} />
+      </DocsI18nProvider>
+    );
+  }
+  return <DocsProviderInner {...props} />;
+}
+
+function DocsProviderInner({
   children,
   keeper: keeperProp,
   fontCdnUrl = DEFAULT_COMPATIFONT_CDN,
@@ -297,6 +301,7 @@ export function DocsProvider({
   className,
 }: DocsProviderProps) {
   defineFOfficeDocsElement();
+  const { dir, t } = useDocsI18n();
   const keeper = keeperProp === undefined ? getDefaultKeeper() : keeperProp;
   const picker = useRef<HTMLInputElement>(null);
   const elementRef = useRef<FOfficeDocsElement | null>(null);
@@ -336,9 +341,12 @@ export function DocsProvider({
     themeStorageKey,
   });
 
-  const showProblem = useCallback((problem: string) => {
-    setDialog({ title: FILE_PROBLEM, problem });
-  }, []);
+  const showProblem = useCallback(
+    (problem: string) => {
+      setDialog({ title: t("viewer.error.openProblem"), problem });
+    },
+    [t],
+  );
 
   const {
     file,
@@ -384,12 +392,12 @@ export function DocsProvider({
       })().catch((error: unknown) => {
         undo();
         setDialog({
-          title: RENAME_PROBLEM,
+          title: t("viewer.error.renameProblem"),
           problem: `${reasonOf(error)} The document keeps its old name.`,
         });
       });
     },
-    [rename, onRename],
+    [rename, onRename, t],
   );
 
   const review = useDocsReview({
@@ -443,9 +451,11 @@ export function DocsProvider({
     }
     installedFonts().then(setInstalled, (error: unknown) => {
       setFonts("open");
-      setNote(fontsNote(error));
+      setNote(
+        t("viewer.fonts.installedFallbackNote", { reason: reasonOf(error) }),
+      );
     });
-  }, [fonts, installed, setNote]);
+  }, [fonts, installed, setNote, t]);
 
   // Event listeners attached via useLayoutEffect + React 19 useEffectEvent, before the open's
   // effect below in the same commit, so that no event of an open is lost.
@@ -663,10 +673,13 @@ export function DocsProvider({
         if (!isLatest()) {
           return;
         }
-        setDialog({ title: NEW_PROBLEM, problem: reasonOf(error) });
+        setDialog({
+          title: t("viewer.error.newProblem"),
+          problem: reasonOf(error),
+        });
       },
     );
-  }, [openNew, reserveOpen]);
+  }, [openNew, reserveOpen, t]);
   const documentOpen = file !== null;
   const newDocument = useCallback(() => {
     if (newDocumentProp) {
@@ -764,7 +777,11 @@ export function DocsProvider({
             setFonts(mode);
           },
           (error: unknown) => {
-            setNote(fontsNote(error));
+            setNote(
+              t("viewer.fonts.installedFallbackNote", {
+                reason: reasonOf(error),
+              }),
+            );
           },
         );
       },
@@ -777,7 +794,7 @@ export function DocsProvider({
       },
       rename: renameFile,
     }),
-    [run, setTheme, readUrlParams, setNote, renameFile, onFocusPages],
+    [run, setTheme, readUrlParams, setNote, renameFile, onFocusPages, t],
   );
 
   const state = useMemo<ChromeState>(
@@ -866,6 +883,7 @@ export function DocsProvider({
     <DocsContext value={store}>
       <PortalThemeContext value={theme}>
         <div
+          dir={dir}
           data-f-office-theme={themeAttribute(theme)}
           className={cn(
             "f-office-docs-root flex h-full min-h-0 flex-col bg-background text-foreground",

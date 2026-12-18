@@ -7,6 +7,7 @@ import {
   XIcon,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useAppI18n } from "../i18n.js";
 import type { AgentState, FolderState, RecentEntry, ServerMeta } from "../store/types.js";
 import { formatAge, formatClientName } from "../utils/disambiguate.js";
 import { isApplePlatform, lastSegment, modKey } from "../utils/format.js";
@@ -49,11 +50,20 @@ function Section({
 }
 
 function AgentStatus({ agents }: { readonly agents: readonly AgentState[] }) {
+  const { t } = useAppI18n();
   if (agents.length === 0) {
-    return <span className="text-xs text-muted-foreground">No agent connected</span>;
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("app.agent.connectedStatus", { count: 0, name: "", extra: 0 })}
+      </span>
+    );
   }
   const first = formatClientName(agents[0]?.client_name);
-  const text = agents.length === 1 ? `${first} is connected` : `${first} and ${String(agents.length - 1)} more are connected`;
+  const text = t("app.agent.connectedStatus", {
+    count: agents.length,
+    name: first,
+    extra: Math.max(0, agents.length - 1),
+  });
   return (
     <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-foreground">
       <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-fidelity-exact-fg" />
@@ -64,23 +74,23 @@ function AgentStatus({ agents }: { readonly agents: readonly AgentState[] }) {
 
 /** How an agent reaches this server: a command that finds it, or its URL. */
 function ConnectRows({ server }: { readonly server: ServerMeta | null }) {
+  const { t } = useAppI18n();
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <p className="text-xs text-muted-foreground">Agents that start a command find this server by themselves:</p>
+        <p className="text-xs text-muted-foreground">{t("app.connect.commandHint")}</p>
         <CommandLine command="foffice mcp" />
         <CommandLine command="claude mcp add foffice -- foffice mcp" />
       </div>
       {server?.mcp_url ? (
         <div className="space-y-1.5">
-          <p className="text-xs text-muted-foreground">Agents that take a URL use Streamable HTTP:</p>
+          <p className="text-xs text-muted-foreground">{t("app.connect.urlHint")}</p>
           <CommandLine command={server.mcp_url} />
         </div>
       ) : null}
       {server?.discovery_label ? (
         <p className="text-xs text-muted-foreground">
-          The bearer token stays in <code className="font-mono text-foreground">{server.discovery_label}</code>; this
-          page never sees it.
+          {t("app.connect.tokenHint", { label: server.discovery_label })}
         </p>
       ) : null}
     </div>
@@ -101,6 +111,7 @@ export function WelcomeView({
   readonly onOpenRecent: (docId: string) => void;
   readonly onQuickOpen: () => void;
 }) {
+  const { t } = useAppI18n();
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center overflow-auto p-6">
       <div className="my-auto flex w-full max-w-xl flex-col items-center gap-8 py-6">
@@ -117,7 +128,7 @@ export function WelcomeView({
               )}
             >
               <SearchIcon className="size-4 shrink-0" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">Search your folders and recent files</span>
+              <span className="min-w-0 flex-1 truncate">{t("app.welcome.searchButton")}</span>
               <Kbd>{modKey("O", APPLE)}</Kbd>
             </button>
             {recent.length > 0 ? (
@@ -147,14 +158,14 @@ export function WelcomeView({
             ) : null}
           </div>
 
-          <Section title="Open from a terminal">
+          <Section title={t("app.welcome.openFromTerminal")}>
             <div className="space-y-2">
-              <CommandLine command="foffice open report.docx" note="opens the file" />
-              <CommandLine command="foffice open ~/Documents/q4" note="adds the folder" />
+              <CommandLine command="foffice open report.docx" note={t("app.welcome.noteOpenFile")} />
+              <CommandLine command="foffice open ~/Documents/q4" note={t("app.welcome.noteAddFolder")} />
             </div>
           </Section>
 
-          <Section title="Connect an agent" aside={<AgentStatus agents={agents} />}>
+          <Section title={t("app.welcome.connectAgent")} aside={<AgentStatus agents={agents} />}>
             <ConnectRows server={server} />
           </Section>
         </div>
@@ -165,19 +176,20 @@ export function WelcomeView({
 
 /** The quiet start before the first snapshot: the mark and a thin progress line. */
 export function BootView() {
+  const { t } = useAppI18n();
   const slow = useDelayedFlag(true, 3000);
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-5 animate-fade-in">
       <DocsMark className="size-12" />
       <div
         role="progressbar"
-        aria-label="Connecting to foffice"
+        aria-label={t("app.boot.connecting")}
         className="h-0.5 w-40 overflow-hidden rounded-full bg-border"
       >
         <div className="h-full w-1/3 rounded-full bg-foreground/40 animate-indeterminate" />
       </div>
       <p className={cx("h-5 text-sm text-muted-foreground transition-opacity duration-300", slow ? "opacity-100" : "opacity-0")}>
-        Connecting to foffice…
+        {t("app.boot.connectingEllipsis")}
       </p>
     </div>
   );
@@ -256,6 +268,7 @@ export function QuickOpenDialog({
   readonly onOpenDocId: (docId: string, focus: boolean) => void;
   readonly onOpenPath: (path: string) => Promise<void>;
 }) {
+  const { t } = useAppI18n();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -300,7 +313,7 @@ export function QuickOpenDialog({
         await onOpenPath(item.title);
         onClose();
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : "The path could not be opened.");
+        setError(cause instanceof Error ? cause.message : t("app.quickOpen.openFailed"));
       }
       return;
     }
@@ -309,12 +322,16 @@ export function QuickOpenDialog({
   };
 
   const groupTitle = (item: QuickOpenItem) =>
-    item.kind === "path" ? "Open" : item.kind === "recent" ? "Recent" : "Folders";
+    item.kind === "path"
+      ? t("app.quickOpen.groupOpen")
+      : item.kind === "recent"
+        ? t("app.quickOpen.groupRecent")
+        : t("app.quickOpen.groupFolders");
 
   return (
     <ModalFrame
       open={open}
-      label="Quick open"
+      label={t("app.quickOpen.title")}
       onClose={onClose}
       placement="top"
       className="max-w-xl"
@@ -348,7 +365,7 @@ export function QuickOpenDialog({
               void choose(activeItem, !(event.ctrlKey || event.metaKey));
             }
           }}
-          placeholder="Open a file or type a path"
+          placeholder={t("app.quickOpen.placeholder")}
           spellCheck={false}
           autoComplete="off"
           className="h-12 min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground focus:outline-none"
@@ -362,10 +379,10 @@ export function QuickOpenDialog({
         </div>
       ) : null}
 
-      <ul ref={listRef} id={listId} role="listbox" aria-label="Files" className="max-h-80 overflow-y-auto p-1.5">
+      <ul ref={listRef} id={listId} role="listbox" aria-label={t("app.quickOpen.filesAria")} className="max-h-80 overflow-y-auto p-1.5">
         {items.length === 0 ? (
           <li role="none" className="px-3 py-6 text-center text-sm text-muted-foreground">
-            {query.trim() ? "No file matches. Type a path to open a file that no folder holds." : "No folders or recent files yet."}
+            {query.trim() ? t("app.quickOpen.noMatches") : t("app.quickOpen.empty")}
           </li>
         ) : (
           items.map((item, index) => {
@@ -403,7 +420,7 @@ export function QuickOpenDialog({
                 >
                   {item.kind === "path" ? (
                     <span className="min-w-0 flex-1 truncate">
-                      Open <span className="font-mono text-xs">{item.title}</span>
+                      {t("app.quickOpen.openPath", { path: item.title })}
                     </span>
                   ) : (
                     <>
@@ -428,13 +445,13 @@ export function QuickOpenDialog({
 
       <div className="flex items-center gap-4 border-t border-border px-4 py-2 text-[11px] text-muted-foreground max-sm:hidden">
         <span>
-          <Kbd>↑</Kbd> <Kbd>↓</Kbd> move
+          <Kbd>↑</Kbd> <Kbd>↓</Kbd> {t("app.quickOpen.hintMove")}
         </span>
         <span>
-          <Kbd>Enter</Kbd> open
+          <Kbd>Enter</Kbd> {t("app.quickOpen.hintOpen")}
         </span>
         <span>
-          <Kbd>{modKey("Enter", APPLE)}</Kbd> open in the background
+          <Kbd>{modKey("Enter", APPLE)}</Kbd> {t("app.quickOpen.hintBackground")}
         </span>
       </div>
     </ModalFrame>
@@ -453,13 +470,14 @@ export function ConnectDialog({
   readonly agents: readonly AgentState[];
   readonly onClose: () => void;
 }) {
+  const { t } = useAppI18n();
   return (
-    <ModalFrame open={open} label="Connect an agent" onClose={onClose} placement="center" className="max-w-lg">
+    <ModalFrame open={open} label={t("app.agent.connectHeading")} onClose={onClose} placement="center" className="max-w-lg">
       <div className="grid gap-4 p-6">
         <div className="pr-8">
-          <h2 className="text-lg font-medium text-foreground">Connect an agent</h2>
+          <h2 className="text-lg font-medium text-foreground">{t("app.agent.connectHeading")}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Agents read and edit the open files through this server, and you see their edits here as they land.
+            {t("app.agent.connectLead")}
           </p>
         </div>
         <AgentStatus agents={agents} />
@@ -470,7 +488,7 @@ export function ConnectDialog({
           </p>
         ) : null}
       </div>
-      <button type="button" onClick={onClose} aria-label="Close" className={cx(ROUND_BUTTON_XS, "absolute right-3 top-3")}>
+      <button type="button" onClick={onClose} aria-label={t("common.close")} className={cx(ROUND_BUTTON_XS, "absolute right-3 top-3")}>
         <XIcon className="size-4" aria-hidden="true" />
       </button>
     </ModalFrame>
@@ -479,6 +497,7 @@ export function ConnectDialog({
 
 /** The banner under the tab bar after the server stopped answering for a while. */
 export function ConnectionBanner({ show, onRetry }: { readonly show: boolean; readonly onRetry: () => void }) {
+  const { t } = useAppI18n();
   if (!show) {
     return null;
   }
@@ -488,9 +507,9 @@ export function ConnectionBanner({ show, onRetry }: { readonly show: boolean; re
       className="flex h-9 shrink-0 items-center gap-2 border-b border-border bg-muted px-4 text-sm text-muted-foreground animate-fade-in"
     >
       <UnplugIcon className="size-4 shrink-0" aria-hidden="true" />
-      <span className="min-w-0 flex-1 truncate">foffice serve is not answering. The pages show the last version.</span>
+      <span className="min-w-0 flex-1 truncate">{t("app.banner.notAnswering")}</span>
       <button type="button" onClick={onRetry} className={cx(QUIET_BUTTON, "bg-card")}>
-        Try now
+        {t("app.banner.tryNow")}
       </button>
     </div>
   );
@@ -498,14 +517,15 @@ export function ConnectionBanner({ show, onRetry }: { readonly show: boolean; re
 
 /** The card that replaces the canvas when the page lost its session with the server. */
 export function LinkLostOverlay() {
+  const { t } = useAppI18n();
   return (
     <div className="flex flex-1 items-center justify-center p-6">
       <div className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-center animate-rise-in">
         <DocsMark className="mx-auto block size-12" />
         <div>
-          <h2 className="text-lg text-foreground">This page lost its link to foffice</h2>
+          <h2 className="text-lg text-foreground">{t("app.linkLost.title")}</h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Run foffice link (or foffice open) in a terminal to pair this browser.
+            {t("app.linkLost.body")}
           </p>
         </div>
         <CommandLine command="foffice link" />
@@ -513,12 +533,6 @@ export function LinkLostOverlay() {
     </div>
   );
 }
-
-const ACTION_WORDS: Readonly<Record<ToastAction, string>> = {
-  undo: "Undo",
-  redo: "Redo",
-  compare: "Compare",
-};
 
 /**
  * The toasts at the bottom right, newest at the bottom, at most three. They pause while the
@@ -535,6 +549,7 @@ export function ToastViewport({
   readonly onAction: (toast: ToastItem, action: ToastAction) => void;
   readonly onPauseChange: (paused: boolean) => void;
 }) {
+  const { t } = useAppI18n();
   const hovered = useRef(false);
   const focused = useRef(false);
   const update = () => onPauseChange(hovered.current || focused.current);
@@ -550,9 +565,14 @@ export function ToastViewport({
   if (toasts.length === 0) {
     return null;
   }
+  const actionLabel = (action: ToastAction): string => {
+    if (action === "undo") return t("common.undo");
+    if (action === "redo") return t("common.redo");
+    return t("app.toast.compare");
+  };
   return (
     <section
-      aria-label="Notifications"
+      aria-label={t("app.toast.notifications")}
       onMouseEnter={() => {
         hovered.current = true;
         update();
@@ -604,15 +624,15 @@ export function ToastViewport({
                     }}
                     className={QUIET_BUTTON}
                   >
-                    {ACTION_WORDS[action]}
+                    {actionLabel(action)}
                   </button>
                 ))
               : null}
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              aria-label="Dismiss"
-              title="Dismiss"
+              aria-label={t("common.dismiss")}
+              title={t("common.dismiss")}
               className={ROUND_BUTTON_2XS}
             >
               <XIcon className="size-3.5" aria-hidden="true" />

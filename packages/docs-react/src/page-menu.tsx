@@ -2,14 +2,15 @@ import { useEffect, useRef, type RefObject } from "react";
 import type { FOfficeDocsElement } from "@f-office/docs";
 import {
   ariaKeys,
-  COMMANDS,
   commandIsCmd,
+  commandLabel,
   copiedAddress,
   keyTexts,
   linkOfElement,
   type CommandId,
   type MenuRequest,
 } from "@f-office/docs/chrome";
+import { useDocsI18n, type DocsI18nValue } from "./i18n.js";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -29,11 +30,16 @@ type Item = {
   run: Command;
 };
 
-function commandItem(id: CommandId, disabled: boolean, run: Command): Item {
+function commandItem(
+  id: CommandId,
+  disabled: boolean,
+  run: Command,
+  t: DocsI18nValue["t"],
+): Item {
   const mac = commandIsCmd(navigator.userAgent);
   const key = keyTexts(id, mac)[0];
   return {
-    name: COMMANDS[id].name,
+    name: commandLabel(id, t),
     key,
     aria: ariaKeys(id, mac),
     disabled,
@@ -41,13 +47,16 @@ function commandItem(id: CommandId, disabled: boolean, run: Command): Item {
   };
 }
 
-function itemsOf(request: MenuRequest | null): readonly (Item | null)[] {
+function itemsOf(
+  request: MenuRequest | null,
+  t: DocsI18nValue["t"],
+): readonly (Item | null)[] {
   const link = request?.link ?? null;
   const address = link && copiedAddress(link);
   const linkItems: (Item | null)[] = [];
   if (link) {
     linkItems.push({
-      name: "Open link",
+      name: t("common.openLink"),
       key: undefined,
       aria: undefined,
       disabled: false,
@@ -58,7 +67,7 @@ function itemsOf(request: MenuRequest | null): readonly (Item | null)[] {
   }
   if (address !== null) {
     linkItems.push({
-      name: "Copy link",
+      name: t("common.copyLink"),
       key: undefined,
       aria: undefined,
       disabled: false,
@@ -70,12 +79,22 @@ function itemsOf(request: MenuRequest | null): readonly (Item | null)[] {
   return [
     ...linkItems,
     ...(link ? [null] : []),
-    commandItem("copy", !request?.selected, (element) => {
-      element.copyText(null);
-    }),
-    commandItem("select-all", false, (element) => {
-      element.selectAll();
-    }),
+    commandItem(
+      "copy",
+      !request?.selected,
+      (element) => {
+        element.copyText(null);
+      },
+      t,
+    ),
+    commandItem(
+      "select-all",
+      false,
+      (element) => {
+        element.selectAll();
+      },
+      t,
+    ),
   ];
 }
 
@@ -87,6 +106,7 @@ export function PageMenu({
   request: MenuRequest | null;
   elementRef: RefObject<FOfficeDocsElement | null>;
 }) {
+  const { t } = useDocsI18n();
   const trigger = useRef<HTMLSpanElement>(null);
   const chosen = useRef<Command | null>(null);
   const from = useRef<HTMLElement | null>(null);
@@ -111,7 +131,7 @@ export function PageMenu({
     <ContextMenu>
       <ContextMenuTrigger ref={trigger} className="hidden" />
       <ContextMenuContent
-        aria-label="Page"
+        aria-label={t("viewer.pageMenu.aria")}
         onContextMenu={(event) => {
           event.preventDefault();
         }}
@@ -132,7 +152,7 @@ export function PageMenu({
           }
         }}
       >
-        {itemsOf(request).map((item) =>
+        {itemsOf(request, t).map((item) =>
           item === null ? (
             <ContextMenuSeparator key="separator" />
           ) : (

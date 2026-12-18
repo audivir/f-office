@@ -1,18 +1,25 @@
 import { CheckIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
 import { useState } from "react";
-import { THEME_NAMES, type Theme } from "./theme.js";
+import { useDocsI18n, type DocsReactMessageKey } from "./i18n.js";
+import type { Theme } from "./theme.js";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.js";
 import { cn } from "./ui/utils.js";
 
 const THEME_OPTIONS: readonly {
   readonly value: Theme;
-  readonly label: string;
+  readonly labelKey: DocsReactMessageKey;
   readonly Icon: typeof SunIcon;
 }[] = [
-  { value: "light", label: THEME_NAMES.light, Icon: SunIcon },
-  { value: "dark", label: THEME_NAMES.dark, Icon: MoonIcon },
-  { value: "system", label: THEME_NAMES.system, Icon: MonitorIcon },
+  { value: "light", labelKey: "common.theme.light", Icon: SunIcon },
+  { value: "dark", labelKey: "common.theme.dark", Icon: MoonIcon },
+  { value: "system", labelKey: "common.theme.system", Icon: MonitorIcon },
 ];
+
+const THEME_KEY_MAP: Record<Theme, DocsReactMessageKey> = {
+  light: "common.theme.light",
+  dark: "common.theme.dark",
+  system: "common.theme.system",
+};
 
 export interface NumericZoomOption {
   readonly value: string;
@@ -41,6 +48,7 @@ export function PageControls({
   onZoomChange,
   className,
 }: PageControlsProps) {
+  const { t } = useDocsI18n();
   return (
     <div
       className={cn(
@@ -49,11 +57,13 @@ export function PageControls({
       )}
     >
       <span className="tabular-nums">
-        Page {currentPage} of {pageCount}
-        {layoutComplete ? "" : "…"}
+        {t(
+          layoutComplete ? "common.pageOfTotal" : "common.pageOfTotalStreaming",
+          { current: currentPage, total: pageCount },
+        )}
       </span>
       <select
-        aria-label="Zoom"
+        aria-label={t("common.zoom")}
         className="h-8 rounded-md border border-border bg-transparent px-2 text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         value={zoomValue}
         onChange={(event) => {
@@ -102,8 +112,9 @@ export function ThemeButton({
   onThemeChange,
   className,
 }: ThemeButtonProps) {
+  const { t } = useDocsI18n();
   const [open, setOpen] = useState(false);
-  const label = `Theme: ${THEME_NAMES[theme]}`;
+  const label = t("common.theme.label", { theme: t(THEME_KEY_MAP[theme]) });
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -124,8 +135,12 @@ export function ThemeButton({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className="w-36 p-1">
-        <div role="menu" aria-label="Theme" className="flex flex-col gap-0.5">
-          {THEME_OPTIONS.map(({ value, label: optionLabel, Icon }) => {
+        <div
+          role="menu"
+          aria-label={t("common.theme")}
+          className="flex flex-col gap-0.5"
+        >
+          {THEME_OPTIONS.map(({ value, labelKey, Icon }) => {
             const active = theme === value;
             return (
               <button
@@ -145,7 +160,7 @@ export function ThemeButton({
                 )}
               >
                 <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1">{optionLabel}</span>
+                <span className="flex-1">{t(labelKey)}</span>
                 {active ? (
                   <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" />
                 ) : null}

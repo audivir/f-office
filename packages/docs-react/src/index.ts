@@ -1,3 +1,16 @@
+export {
+  DOCS_REACT_ENGLISH_MESSAGES,
+  DocsI18nProvider,
+  useDocsI18n,
+  type DocsI18nProviderProps,
+  type DocsI18nValue,
+  type DocsReactMessageKey,
+  type MessageKey,
+  type Messages,
+  type MessageValues,
+  type PartialMessages,
+  type Translate,
+} from "./i18n.js";
 export { DocsApp, type DocsAppProps } from "./docs-app.js";
 export { DocsCanvas } from "./docs-canvas.js";
 export {

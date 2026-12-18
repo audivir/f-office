@@ -15,6 +15,18 @@ export {
   type TrackChangesOptions,
   type WasmInitSource,
 } from "@f-office/core";
+export {
+  createDocsTranslator,
+  DOCS_ENGLISH_MESSAGES,
+  resolveLocaleDir,
+  type DocsMessageKey,
+  type DocsTranslator,
+  type MessageKey,
+  type Messages,
+  type MessageValues,
+  type PartialMessages,
+  type Translate,
+} from "./i18n.js";
 export { createFOfficeDocs, FOfficeDocs } from "./docs.js";
 export {
   LocalHttpDocumentBackend,

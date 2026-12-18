@@ -7,16 +7,19 @@ import { useDocs } from "./docs-provider.js";
 import { DocsFidelityPill } from "./fidelity.js";
 import { MarkupModeSwitcher } from "./markup-mode-switcher.js";
 import { DocsMenuBar } from "./menus.js";
+import { useDocsI18n } from "./i18n.js";
 import { cn } from "./ui/utils.js";
 
 export { DocsMark } from "./brand.js";
 
 /** Mobile outline toggle button shown when a document is open and the outline panel is closed. */
 export function DocsOutlineButton({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const { state, calls } = useDocs();
   if (state.name === null || state.outline) {
     return null;
   }
+  const showOutline = t("viewer.outline.show");
   return (
     <button
       type="button"
@@ -24,8 +27,8 @@ export function DocsOutlineButton({ className }: { className?: string }) {
         "grid size-10 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring sm:hidden",
         className,
       )}
-      aria-label="Show outline"
-      title="Show outline"
+      aria-label={showOutline}
+      title={showOutline}
       onClick={() => {
         calls.setOutline(true);
       }}
@@ -64,6 +67,7 @@ export function DocsTitle({
 
 /** Compact page indicator and zoom dropdown shown at medium+ viewports when a document is open. */
 export function DocsPageControls({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const { state, calls } = useDocs();
   if (state.name === null) {
     return null;
@@ -74,7 +78,10 @@ export function DocsPageControls({ className }: { className?: string }) {
       pageCount={state.pageCount}
       layoutComplete={state.layoutComplete}
       zoomValue={state.zoom}
-      zoomOptions={zoomOptions(state.zoomSteps, state.zoom)}
+      zoomOptions={zoomOptions(state.zoomSteps, state.zoom, {
+        fitWidth: t("common.zoom.fitWidth"),
+        fitPage: t("common.zoom.fitPage"),
+      })}
       onZoomChange={(value) => {
         calls.setZoom(value);
       }}
@@ -100,7 +107,9 @@ export function DocsThemeButton({ className }: { className?: string }) {
 /** Primary button triggering the local DOCX file picker via {@link useDocs}: a text button of the
  * header, 36 pixels high with 12 pixels at each side. */
 export function DocsOpenButton({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const { calls } = useDocs();
+  const openDocx = t("viewer.openDocxButton");
   return (
     <button
       type="button"
@@ -108,13 +117,13 @@ export function DocsOpenButton({ className }: { className?: string }) {
         "h-9 shrink-0 rounded-full bg-primary px-3 text-sm font-medium text-primary-foreground hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
         className,
       )}
-      aria-label="Open a DOCX file"
+      aria-label={openDocx}
       onClick={() => {
         calls.run("open");
       }}
     >
-      <span className="hidden sm:inline">Open a DOCX file</span>
-      <span className="sm:hidden">Open</span>
+      <span className="hidden sm:inline">{openDocx}</span>
+      <span className="sm:hidden">{t("common.open")}</span>
     </button>
   );
 }
@@ -137,17 +146,21 @@ export function DocsMarkupModeSwitcher({ className }: { className?: string }) {
 
 /** Toggle button for the opt-in review sidebar when `review.enabled` is true and a document is open. */
 export function DocsReviewButton({ className }: { className?: string }) {
+  const { t } = useDocsI18n();
   const { state, review } = useDocs();
   if (!review.enabled || state.name === null) {
     return null;
   }
   const count = review.revisions.length + review.comments.length;
+  const toggleLabel = review.open
+    ? t("viewer.review.hidePanel")
+    : t("viewer.review.showPanel");
   return (
     <button
       type="button"
       aria-pressed={review.open}
-      aria-label={review.open ? "Hide review panel" : "Show review panel"}
-      title={review.open ? "Hide review panel" : "Show review panel"}
+      aria-label={toggleLabel}
+      title={toggleLabel}
       onClick={() => {
         review.setOpen(!review.open);
       }}
@@ -158,7 +171,7 @@ export function DocsReviewButton({ className }: { className?: string }) {
       )}
     >
       <MessageSquareDiffIcon className="size-4 shrink-0" aria-hidden="true" />
-      <span>Review</span>
+      <span>{t("viewer.review.title")}</span>
       {count > 0 ? (
         <span className="rounded-full bg-muted px-1.5 text-xs tabular-nums text-muted-foreground">
           {count}
