@@ -1442,13 +1442,22 @@ fn continuation_table_row_below_header_wrap_keeps_page_top_border() {
     assert_eq!(p2_first.2, p1_first.2);
 }
 
-fn valign_layout(body: &str, footnotes: Option<&str>, mode: u32, variant: &str) -> crate::DisplayList {
+fn valign_layout(
+    body: &str,
+    footnotes: Option<&str>,
+    mode: u32,
+    variant: &str,
+) -> crate::DisplayList {
     let settings = format!(
         r#"<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
     );
-    let mut doc = docx(body)
-        .plain_styles()
-        .word_part("s0", "settings", "settings.xml", "settings", &settings);
+    let mut doc = docx(body).plain_styles().word_part(
+        "s0",
+        "settings",
+        "settings.xml",
+        "settings",
+        &settings,
+    );
     if let Some(fn_xml) = footnotes {
         doc = doc.word_part("t0", "footnotes", "footnotes.xml", "footnotes", fn_xml);
     }
@@ -1468,12 +1477,20 @@ fn vertically_justifies_blocks_with_valign_both() {
     let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:vAlign w:val="both"/></w:sectPr>"#;
     // Single paragraph stays at top.
     let top_only = valign_layout(
-        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{}"#, sect.replace("both", "top")),
+        &format!(
+            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{}"#,
+            sect.replace("both", "top")
+        ),
         None,
         15,
         "TopWithNotes",
     );
-    let one = valign_layout(&format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#), None, 15, "TopWithNotes");
+    let one = valign_layout(
+        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#),
+        None,
+        15,
+        "TopWithNotes",
+    );
     assert_eq!(find(&one, 'a').2, find(&top_only, 'a').2);
 
     // Three paragraphs spread equally from top margin to bottom margin.
@@ -1500,7 +1517,9 @@ fn vertically_justifies_blocks_with_valign_both() {
         r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
     );
     let with_tbl = valign_layout(
-        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"#),
+        &format!(
+            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"#
+        ),
         None,
         15,
         "TopWithNotes",
@@ -1528,36 +1547,79 @@ fn aligns_beneath_text_footnotes_and_mode_dependent_both_notes() {
             pos = pos,
         )
     };
-    let top_list = valign_layout(&body("top", "beneathText"), Some(fn_xml), 15, "TopWithNotes");
+    let top_list = valign_layout(
+        &body("top", "beneathText"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
     let top_a = find(&top_list, 'a').2;
     let top_n = find(&top_list, 'n').2;
 
     // Center + beneathText aligns body and footnote together in mode 15 and mode 12 (mode 12 sits
     // half notes_height lower since it does not double-subtract notes_height).
-    let c15 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 15, "TopWithNotes");
-    let c12 = valign_layout(&body("center", "beneathText"), Some(fn_xml), 12, "TopWithNotes");
+    let c15 = valign_layout(
+        &body("center", "beneathText"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
+    let c12 = valign_layout(
+        &body("center", "beneathText"),
+        Some(fn_xml),
+        12,
+        "TopWithNotes",
+    );
     assert!(find(&c15, 'a').2 > top_a + 400);
     assert_eq!(find(&c15, 'n').2 - find(&c15, 'a').2, top_n - top_a);
     assert!(find(&c12, 'a').2 > find(&c15, 'a').2);
 
     // Both + pageBottom justifies in mode 15, stays at top in mode 14 under TopWithNotes.
-    let b15 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 15, "TopWithNotes");
-    let b14 = valign_layout(&body("both", "pageBottom"), Some(fn_xml), 14, "TopWithNotes");
+    let b15 = valign_layout(
+        &body("both", "pageBottom"),
+        Some(fn_xml),
+        15,
+        "TopWithNotes",
+    );
+    let b14 = valign_layout(
+        &body("both", "pageBottom"),
+        Some(fn_xml),
+        14,
+        "TopWithNotes",
+    );
     assert!(find(&b15, 'b').2 > find(&top_list, 'b').2 + 1000);
     assert_eq!(find(&b14, 'b').2, find(&top_list, 'b').2);
 }
 
 #[test]
 fn joins_continuous_section_valign_and_includes_floats() {
-    use crate::body::PageAlign;
     use super::join_page_align;
+    use crate::body::PageAlign;
 
-    assert_eq!(join_page_align(PageAlign::Top, PageAlign::Center), PageAlign::Top);
-    assert_eq!(join_page_align(PageAlign::Center, PageAlign::Bottom), PageAlign::Top);
-    assert_eq!(join_page_align(PageAlign::Center, PageAlign::Center), PageAlign::Center);
-    assert_eq!(join_page_align(PageAlign::Bottom, PageAlign::Bottom), PageAlign::Bottom);
-    assert_eq!(join_page_align(PageAlign::Top, PageAlign::Both), PageAlign::Both);
-    assert_eq!(join_page_align(PageAlign::Both, PageAlign::Center), PageAlign::Both);
+    assert_eq!(
+        join_page_align(PageAlign::Top, PageAlign::Center),
+        PageAlign::Top
+    );
+    assert_eq!(
+        join_page_align(PageAlign::Center, PageAlign::Bottom),
+        PageAlign::Top
+    );
+    assert_eq!(
+        join_page_align(PageAlign::Center, PageAlign::Center),
+        PageAlign::Center
+    );
+    assert_eq!(
+        join_page_align(PageAlign::Bottom, PageAlign::Bottom),
+        PageAlign::Bottom
+    );
+    assert_eq!(
+        join_page_align(PageAlign::Top, PageAlign::Both),
+        PageAlign::Both
+    );
+    assert_eq!(
+        join_page_align(PageAlign::Both, PageAlign::Center),
+        PageAlign::Both
+    );
 
     // Floating box in a centered section shifts with the body and extends the aligned height.
     let box_xml = concat!(
@@ -1577,8 +1639,18 @@ fn joins_continuous_section_valign_and_includes_floats() {
         r#"<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
     );
     let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:vAlign w:val="center"/></w:sectPr>"#;
-    let plain = valign_layout(&format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#), None, 15, "TopWithNotes");
-    let with_box = valign_layout(&format!(r#"<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"#), None, 15, "TopWithNotes");
+    let plain = valign_layout(
+        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#),
+        None,
+        15,
+        "TopWithNotes",
+    );
+    let with_box = valign_layout(
+        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"#),
+        None,
+        15,
+        "TopWithNotes",
+    );
     // Tall floating box lowers the content bottom, so 'a' shifts less than without the box, and
     // 'q' inside the box shifts down with 'a' rather than staying near the top margin.
     assert!(find(&with_box, 'a').2 < find(&plain, 'a').2);

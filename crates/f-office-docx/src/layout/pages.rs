@@ -1331,8 +1331,7 @@ impl<'a> Layout<'a> {
         }
         let col_count = self.columns.len().max(1);
         for col in 0..col_count {
-            let col_blocks: Vec<&AlignBlock> =
-                blocks.iter().filter(|b| b.column == col).collect();
+            let col_blocks: Vec<&AlignBlock> = blocks.iter().filter(|b| b.column == col).collect();
             if col_blocks.is_empty() || (col_blocks.len() < 2 && !trailing_note_gap) {
                 continue;
             }
