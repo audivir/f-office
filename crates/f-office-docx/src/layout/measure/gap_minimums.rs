@@ -99,11 +99,15 @@ pub(in crate::layout) fn keep(
     }
 }
 
-/// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, or at
-/// its exact shift, the drawn baseline with its shift rest.
+/// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, each
+/// glyph by its ink and each bar at its place in the layout, or as the device draws the bar of
+/// a bar structure over or under them, each glyph by its ink as that bar takes it
+/// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
+/// baseline with its shift rest.
 #[derive(Clone, Copy)]
 enum Place<'a> {
     Drawn(&'a Device),
+    BarBase(&'a Device),
     Exact,
 }
 
@@ -131,6 +135,19 @@ pub(super) fn with_bar_boxes(
     pieces: &[Piece],
 ) -> Option<(Length, Length)> {
     extent(shaper, Place::Drawn(device), pieces, Clear::BarBoxes)
+}
+
+/// The lowest and the highest point of the base `pieces` of a bar structure above the line's
+/// baseline as the device draws its bar from them: as [`with_bar_boxes`], with each glyph's ink
+/// as the bar takes it, in the whole dots of the glyph's box where the target's
+/// `BarStructureDots` gives one ([`Shaper::bar_ink`]), and each bar at its drawn place; none
+/// when nothing among them has ink.
+pub(super) fn bar_base(
+    shaper: &Shaper,
+    device: &Device,
+    pieces: &[Piece],
+) -> Option<(Length, Length)> {
+    extent(shaper, Place::BarBase(device), pieces, Clear::BarBoxes)
 }
 
 /// The lowest and the highest point of the box of `pieces` above the line's baseline: their ink
@@ -225,25 +242,33 @@ fn extent(
         .iter()
         .filter_map(|piece| {
             let (face, (low, high)) = match piece {
-                Piece::Glyph(glyph) => (glyph.face, shaper.ink(glyph)?),
+                Piece::Glyph(glyph) => match place {
+                    Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
+                    Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
+                },
                 Piece::Vinculum {
                     face,
                     top,
                     thickness,
+                    drawn,
                     beyond: (_, below),
                     clear: above,
                     of,
                     ..
                 } if *thickness > Length::ZERO => {
                     let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
-                    (*face, (*top - *thickness - below, *top + above))
+                    let (top, thickness) = match place {
+                        Place::BarBase(_) => *drawn,
+                        Place::Drawn(_) | Place::Exact => (*top, *thickness),
+                    };
+                    (*face, (top - thickness - below, top + above))
                 }
                 _ => return None,
             };
             let face = shaper.faces().get(face)?;
             let (low, high) = face.math.room_limit.of((low, high))?;
             let base = match place {
-                Place::Drawn(device) => device.shift_dots(face.rise),
+                Place::Drawn(device) | Place::BarBase(device) => device.shift_dots(face.rise),
                 Place::Exact => face.rise + face.math.shift_rest,
             };
             Some((base + low, base + high))

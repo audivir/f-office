@@ -123,6 +123,10 @@ pub enum Piece {
         top: Length,
         /// Its thickness.
         thickness: Length,
+        /// The height of its top above the baseline of its face and its thickness as the device
+        /// draws it: its top and its thickness, or for the bar of a bar structure the place on
+        /// the dots that the target's `BarStructureDots` gives it.
+        drawn: (Length, Length),
         /// The room of its line above its top and below its bottom.
         beyond: (Length, Length),
         /// The white space above its top that the box of its structure holds: a radical's

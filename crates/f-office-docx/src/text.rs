@@ -2369,16 +2369,38 @@ impl<'a> Shaper<'a> {
     /// ink within that limit.
     #[must_use]
     pub fn ink(&self, glyph: &Glyph) -> Option<(Length, Length)> {
+        self.measured_ink(glyph, |face, (low, high)| {
+            (face.scale(low), face.scale(high))
+        })
+    }
+
+    /// The lowest and the highest point of a glyph's ink as the bar of a bar structure over or
+    /// under it measures it, from the face's baseline, up positive, within the room limit of
+    /// its face: in the whole dots of the glyph's box where the target's `BarStructureDots`
+    /// gives one, and else as [`Self::ink`] gives it.
+    #[must_use]
+    pub fn bar_ink(&self, glyph: &Glyph) -> Option<(Length, Length)> {
+        self.measured_ink(glyph, |face, (low, high)| {
+            let em = i64::from(face.metrics.units_per_em.max(1));
+            self.settings
+                .bar_glyph_box(face.size, (low, high), em)
+                .unwrap_or_else(|| (face.scale(low), face.scale(high)))
+        })
+    }
+
+    /// The ink of `glyph` as `measure` takes it from its face and the ink's lowest and highest
+    /// point in font units, within the room limit of its face; none for a glyph without ink or
+    /// without an outline, or with no ink within that limit.
+    fn measured_ink(
+        &self,
+        glyph: &Glyph,
+        measure: impl Fn(&Face, (i64, i64)) -> (Length, Length),
+    ) -> Option<(Length, Length)> {
         let face = self.faces().get(glyph.face)?;
         let (low, high) = self.font_ink(face.font, glyph.id)?;
-        let em = i64::from(face.metrics.units_per_em.max(1));
-        let at_size = |units: i32| {
-            Length::from_units(f_office_units::div_round(
-                i64::from(units) * face.size.units(),
-                em,
-            ))
-        };
-        face.math.room_limit.of((at_size(low), at_size(high)))
+        face.math
+            .room_limit
+            .of(measure(face, (i64::from(low), i64::from(high))))
     }
 
     /// The face `face` whose room ends where `limit` ends it as well, as for a run of a phantom

@@ -418,6 +418,11 @@ value = "Exact"
 [quirks.FractionBarEdges]
 value = "Nearest"
 
+# The device draws the bar of a bar structure at its place in the layout, from the ink of its
+# base and its gap and thickness at the structure's size, its top on the nearest dot.
+[quirks.BarStructureDots]
+value = "Exact"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

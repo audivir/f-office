@@ -1307,6 +1307,13 @@ value = "WholeDotsUp"
 [quirks.FractionBarEdges]
 value = "WholeDotsUp"
 
+# The device draws the bar of a bar structure the gap away from the boxes of its base's glyphs in
+# whole dots, each box's top and height on the nearest dot at the glyph's size rounded to the
+# nearest whole dot, with the gap and the thickness at the structure's size rounded up to whole
+# dots; the layout and the line's room keep the bar's place from the ink.
+[quirks.BarStructureDots]
+value = "GlyphBoxes"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]

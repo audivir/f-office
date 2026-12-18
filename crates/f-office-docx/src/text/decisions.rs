@@ -257,6 +257,48 @@ impl ShaperSettings {
         }
     }
 
+    /// The size at which the device draws the bar of a bar structure (`m:bar`) of the size
+    /// `size` with its gap and its thickness: the size itself, or with
+    /// `BarStructureDots::GlyphBoxes` that size rounded up to whole dots of the layout device.
+    #[must_use]
+    pub(super) fn bar_size(self, size: Length) -> Length {
+        match self.quirks.bar_structure_dots {
+            // quirk: BarStructureDots::Exact (src/quirks.rs)
+            crate::quirks::BarStructureDots::Exact => size,
+            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+            crate::quirks::BarStructureDots::GlyphBoxes => self
+                .dot
+                .dots(self.dot.count(size, crate::grid::Rounding::Up)),
+        }
+    }
+
+    /// The lowest and the highest point of a glyph's box above its baseline in whole dots, as
+    /// the bar of a bar structure over or under it measures it under
+    /// `BarStructureDots::GlyphBoxes`, from the ink's lowest and highest point `ink` in font units
+    /// of a font with `em` units per em, at the size `size` rounded to the nearest whole dot: its
+    /// top on the nearest dot of the ink's top, and its height, the ink's highest point less its
+    /// lowest, on the nearest dot, so that its bottom lies that height below its top. None under
+    /// `BarStructureDots::Exact`, where the bar takes the glyph's ink at the size itself.
+    #[must_use]
+    pub(super) fn bar_glyph_box(
+        self,
+        size: Length,
+        (low, high): (i64, i64),
+        em: i64,
+    ) -> Option<(Length, Length)> {
+        match self.quirks.bar_structure_dots {
+            // quirk: BarStructureDots::Exact (src/quirks.rs)
+            crate::quirks::BarStructureDots::Exact => None,
+            // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+            crate::quirks::BarStructureDots::GlyphBoxes => {
+                let pixels = self.dot.count(size, crate::grid::Rounding::HalfUp);
+                let top = f_office_units::div_round(high * pixels, em);
+                let height = f_office_units::div_round((high - low) * pixels, em);
+                Some((self.dot.dots(top - height), self.dot.dots(top)))
+            }
+        }
+    }
+
     /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
     /// by `by` away from its base or its bar, whose drawn lift is `reference`: with whole dots,
     /// the part stands at the farther, in the move's direction, of its place with its own lift

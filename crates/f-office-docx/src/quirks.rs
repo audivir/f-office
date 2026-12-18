@@ -3436,6 +3436,34 @@ pub enum FractionBarEdges {
 }
 quirk!(FractionBarEdges: Nearest, WholeDotsUp);
 
+/// Where the device draws the bar of a bar structure (`m:bar`) on the dots of the layout device:
+/// at its place in the layout, from the ink of the base's glyphs and the bar's gap and thickness
+/// at the structure's size, the bar's top on the nearest dot; or from the boxes of the base's
+/// glyphs in whole dots, with the gap and the thickness at the structure's size rounded up to
+/// whole dots. The layout, and the room that the bar gives its line, keep its place either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarStructureDots {
+    /// At its place in the layout, at the size of the base's glyphs and of the structure: an
+    /// overbar's top on the nearest dot of the top of the base's ink, the gap and the thickness,
+    /// and an underbar's top on the nearest dot of the bottom of the base's ink less the gap.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// Each glyph of the base counts with its box in whole dots at its size rounded to the
+    /// nearest whole dot, the size in pixels per em: the box's top on the nearest dot of the
+    /// ink's top, and the box's height, the ink's top less its bottom, on the nearest dot, so
+    /// that the box's bottom lies that height below its top. At the structure's size rounded up
+    /// to whole dots, the device draws an overbar with its bottom the gap, on its nearest dot,
+    /// above the top of the base's boxes, and its top the drawn thickness above that, and an
+    /// underbar with its top the gap below the bottom of the base's boxes.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    GlyphBoxes,
+}
+quirk!(BarStructureDots: Exact, GlyphBoxes);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10176,6 +10204,8 @@ pub struct Quirks {
     pub(crate) math_shift_size: MathShiftSize,
     /// See [`FractionBarEdges`].
     pub(crate) fraction_bar_edges: FractionBarEdges,
+    /// See [`BarStructureDots`].
+    pub(crate) bar_structure_dots: BarStructureDots,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`NaryGrowth`].
@@ -10945,6 +10975,7 @@ pub const NAMES: &[&str] = &[
     ScriptMoveRest::NAME,
     MathShiftSize::NAME,
     FractionBarEdges::NAME,
+    BarStructureDots::NAME,
     GrownDelimiters::NAME,
     NaryGrowth::NAME,
     ScriptRoom::NAME,
@@ -11411,6 +11442,7 @@ impl Quirks {
             script_move_rest: one(variant)?,
             math_shift_size: one(variant)?,
             fraction_bar_edges: one(variant)?,
+            bar_structure_dots: one(variant)?,
             grown_delimiters: one(variant)?,
             nary_growth: one(variant)?,
             script_room: one(variant)?,
@@ -11845,6 +11877,7 @@ impl Quirks {
             |quirks| chosen(quirks.script_move_rest),
             |quirks| chosen(quirks.math_shift_size),
             |quirks| chosen(quirks.fraction_bar_edges),
+            |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.nary_growth),
             |quirks| chosen(quirks.script_room),

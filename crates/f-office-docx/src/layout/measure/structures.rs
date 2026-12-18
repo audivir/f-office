@@ -17,6 +17,7 @@ use crate::body::{BarSide, Content};
 use crate::grid::Device;
 use crate::lines::Piece;
 use crate::props::RunProps;
+use crate::quirks::Quirks;
 use crate::text::Shaper;
 use f_office_units::Length;
 
@@ -40,11 +41,11 @@ pub(in crate::layout) struct OpenStructures {
 
 impl OpenStructures {
     /// Places `content`, a mark of a radical, an accent, a bar structure, a phantom, a matrix or
-    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run; nothing for
-    /// other content.
+    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run, on a target of
+    /// the quirks `quirks`; nothing for other content.
     pub(in crate::layout) fn mark(
         &mut self,
-        (shaper, device): (&mut Shaper, Device),
+        (shaper, device, quirks): (&mut Shaper, Device, &Quirks),
         pieces: &mut Vec<Piece>,
         content: &Content,
         props: &RunProps,
@@ -56,6 +57,7 @@ impl OpenStructures {
             }
             Content::Accent(mark) => accents::mark(at, (&mut self.accents, pieces), *mark, props),
             Content::MathBar(mark) => {
+                let at = (at.0, at.1, quirks);
                 if let Some(end) = bars::mark(at, (&mut self.bars, pieces), *mark, props) {
                     self.bar_end = Some(end);
                 }

@@ -151,6 +151,7 @@ fn vinculum(
         width,
         top,
         thickness,
+        drawn: (top, thickness),
         beyond: (above_room, Length::ZERO),
         clear: Length::ZERO,
         of: VinculumOf::BorderBox,

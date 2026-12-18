@@ -388,8 +388,17 @@ impl Fonts for FakeMathText {
 /// [`FakeMath`] fonts whose `MATH` table places scripts: the math italic x has an italic
 /// correction of 100 units, a top right corner kern of 50 at every height and a bottom right
 /// one of -300 below 100 units and -100 above, and the space after scripts is 200 units. Its radicals are [`FakeMath`]'s, and
-/// its bars have gaps of 100 units and rules and extras of 50.
+/// its bars have gaps of 100 units and rules and extras of 50. The glyphs of [`SHALLOW_TALL`] and
+/// [`SHALLOW_SHORT`] have ink from 30 units below their baseline, to 700 and to 400 above it.
 pub(super) struct FakeScripts;
+
+/// A character whose glyph in [`FakeScripts`] has ink from 30 units below its baseline to 700
+/// above it.
+pub(super) const SHALLOW_TALL: char = '\u{e002}';
+
+/// A character whose glyph in [`FakeScripts`] has ink from 30 units below its baseline to 400
+/// above it.
+pub(super) const SHALLOW_SHORT: char = '\u{e003}';
 
 impl Fonts for FakeScripts {
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
@@ -405,7 +414,11 @@ impl Fonts for FakeScripts {
     }
 
     fn ink(&self, font: FontId, glyph: u32) -> Result<Option<(i32, i32)>, OutlineError> {
-        FakeMath.ink(font, glyph)
+        match char::from_u32(glyph) {
+            Some(SHALLOW_TALL) => Ok(Some((-30, 700))),
+            Some(SHALLOW_SHORT) => Ok(Some((-30, 400))),
+            _ => FakeMath.ink(font, glyph),
+        }
     }
 
     fn math_limits(&self, font: FontId) -> Option<MathLimits> {

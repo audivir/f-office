@@ -69,11 +69,10 @@ impl Layout<'_> {
             Piece::Vinculum {
                 face,
                 width,
-                top,
-                thickness,
+                drawn,
                 of,
                 ..
-            } => self.vinculum((face, of), (x, width), (top, thickness), baseline),
+            } => self.vinculum((face, of), (x, width), drawn, baseline),
             Piece::Diagonal {
                 face,
                 width,
@@ -115,7 +114,8 @@ impl Layout<'_> {
     }
 
     /// Draws the bar of a radical or of a bar structure, or a line of a border box, from `x`
-    /// with its width: its top lies `top` above the baseline of its face, and it is
+    /// with its width, at its drawn place: its top lies `top` above the baseline of its face,
+    /// and it is
     /// `thickness` thick in whole dots as the structure `of` and the target say
     /// (`decisions::vinculum_rounding`), and at least one dot.
     fn vinculum(

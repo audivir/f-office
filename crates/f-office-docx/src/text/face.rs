@@ -465,7 +465,9 @@ impl Face {
         (advance - floor).max(Length::ZERO)
     }
 
-    fn scale_to(&self, font_units: i64, size: Length) -> Length {
+    /// Scales a value in font units to the size `size`, to the nearest half-EMU.
+    #[must_use]
+    pub(crate) fn scale_to(&self, font_units: i64, size: Length) -> Length {
         let em = i64::from(self.metrics.units_per_em.max(1));
         Length::from_units(div_round(font_units * size.units(), em))
     }

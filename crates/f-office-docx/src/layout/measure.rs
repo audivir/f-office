@@ -3158,7 +3158,7 @@ impl Layout<'_> {
                     (content, _) if is_math_structure(content) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
                         structures.mark(
-                            (&mut self.shaper, self.device),
+                            (&mut self.shaper, self.device, &self.context.quirks),
                             &mut out.pieces,
                             content,
                             &props,

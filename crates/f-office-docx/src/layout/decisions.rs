@@ -12,7 +12,7 @@ use f_office_units::{Edges, Length, div_round};
 use std::borrow::Cow;
 
 use crate::Fonts;
-use crate::body::{Content, RubyAlign, Run};
+use crate::body::{BarSide, Content, RubyAlign, Run};
 use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
@@ -25,6 +25,7 @@ use crate::props::{
     Anchor, Border, CellShading, Color, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing,
     ParaProps, RunProps, WHITE,
 };
+use crate::quirks::BarStructureDots;
 use crate::quirks::CellShadingOverride;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EndnoteSeparatorKeep;
@@ -1202,6 +1203,34 @@ pub(in crate::layout) const fn vinculum_rounding(quirks: &Quirks, of: VinculumOf
         // quirk: MathBarDots::SixtyFourths (src/quirks.rs)
         (VinculumOf::Radical | VinculumOf::Bar, MathBarDots::SixtyFourths) => {
             LineRounding::SixtyFourths
+        }
+    }
+}
+
+/// The top above its own baseline and the thickness with which the device draws the bar of a
+/// bar structure (`m:bar`) on the side `side` of its base, whose place in the layout is its top
+/// and its thickness `layout`: there, or, under `BarStructureDots::GlyphBoxes`, from the lowest
+/// and the highest point `(low, high)` of the boxes of its base's glyphs above that baseline
+/// and the gap and the thickness `(gap, rule)` with which the device draws it, the gap on its
+/// nearest dot: an overbar's bottom on the nearest dot of the base's top and the gap, and its
+/// top the drawn thickness above that; an underbar's top on the nearest dot of the base's
+/// bottom less the gap.
+pub(in crate::layout) fn bar_drawn(
+    quirks: &Quirks,
+    device: &Device,
+    (side, layout): (BarSide, (Length, Length)),
+    ((low, high), (gap, rule)): ((Length, Length), (Length, Length)),
+) -> (Length, Length) {
+    match (quirks.bar_structure_dots, side) {
+        (BarStructureDots::Exact, _) => layout,
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        (BarStructureDots::GlyphBoxes, BarSide::Top) => {
+            let drawn = device.line_thickness(rule, vinculum_rounding(quirks, VinculumOf::Bar));
+            (device.snap(high + device.snap(gap)) + drawn, rule)
+        }
+        // quirk: BarStructureDots::GlyphBoxes (src/quirks.rs)
+        (BarStructureDots::GlyphBoxes, BarSide::Bottom) => {
+            (device.snap(low - device.snap(gap)), rule)
         }
     }
 }
