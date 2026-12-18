@@ -1,13 +1,14 @@
 //! Script glyphs from the `ssty` feature (script style) of the `GSUB` table: the glyphs that a
-//! math font draws in place of a glyph in a script and in a script of a script; and flattened
-//! accents from its `flac` feature, the glyphs that it draws for an accent over a tall base.
+//! math font draws in place of a glyph in a script and in a script of a script; flattened
+//! accents from its `flac` feature, the glyphs that it draws for an accent over a tall base; and
+//! vertical alternates from its `vert` feature, the glyphs that it draws in a vertical line.
 
 use std::collections::{BTreeMap, HashMap};
 
 use skrifa::raw::tables::gsub::{
     AlternateSubst, AlternateSubstFormat1, ExtensionSubtable, Gsub, SingleSubst, SubstitutionLookup,
 };
-use skrifa::raw::types::Tag;
+use skrifa::raw::types::{BigEndian, Tag};
 use skrifa::raw::{ReadError, TableProvider};
 
 use crate::ligature::{DEFAULT, LATIN, feature_lookups};
@@ -17,6 +18,7 @@ const MATH: Tag = Tag::new(b"math");
 const SSTY: Tag = Tag::new(b"ssty");
 const FLAC: Tag = Tag::new(b"flac");
 const DTLS: Tag = Tag::new(b"dtls");
+const VERT: Tag = Tag::new(b"vert");
 const PNUM: Tag = Tag::new(b"pnum");
 const TNUM: Tag = Tag::new(b"tnum");
 const LNUM: Tag = Tag::new(b"lnum");
@@ -153,7 +155,8 @@ impl ScriptLevel {
     }
 }
 
-/// The lookups of the `ssty` feature, or of the `flac` or `dtls` feature, in lookup order.
+/// The lookups of the `ssty` feature, or of the `flac`, `dtls` or `vert` feature, in lookup
+/// order.
 #[derive(Debug, Default)]
 pub(crate) struct ScriptGlyphs(Vec<Lookup>);
 
@@ -170,6 +173,13 @@ impl ScriptGlyphs {
     /// `ssty`.
     fn read_feature(gsub: Result<Gsub<'_>, ReadError>, tag: Tag) -> Self {
         gsub.and_then(|gsub| feature(&gsub, tag))
+            .unwrap_or_default()
+    }
+
+    /// Reads the lookups of every record of the feature `tag` in the feature list, whichever
+    /// script and language take it, as [`Self::read`] reads those of `ssty`.
+    fn read_every_record(gsub: Result<Gsub<'_>, ReadError>, tag: Tag) -> Self {
+        gsub.and_then(|gsub| every_record(&gsub, tag))
             .unwrap_or_default()
     }
 
@@ -199,6 +209,25 @@ fn feature(gsub: &Gsub<'_>, tag: Tag) -> Result<ScriptGlyphs, ReadError> {
         tag,
         &[MATH, DEFAULT],
     )?;
+    lookups_at(gsub, indices)
+}
+
+fn every_record(gsub: &Gsub<'_>, tag: Tag) -> Result<ScriptGlyphs, ReadError> {
+    let features = gsub.feature_list()?;
+    let mut indices: Vec<u16> = Vec::new();
+    for record in features.feature_records() {
+        if record.feature_tag() == tag {
+            let feature = record.feature(features.offset_data())?;
+            indices.extend(feature.lookup_list_indices().iter().map(BigEndian::get));
+        }
+    }
+    indices.sort_unstable();
+    indices.dedup();
+    lookups_at(gsub, indices)
+}
+
+/// The single and alternate lookups at `indices` of the lookup list, in that order.
+fn lookups_at(gsub: &Gsub<'_>, indices: Vec<u16>) -> Result<ScriptGlyphs, ReadError> {
     let list = gsub.lookup_list()?;
     let mut lookups = Vec::new();
     for index in indices {
@@ -339,6 +368,21 @@ impl FontDb {
         let font = face.font()?;
         face.dotless_forms
             .get_or_init(|| ScriptGlyphs::read_feature(font.tables().gsub(), DTLS))
+            .apply(glyph, ScriptLevel::Script)
+    }
+
+    /// Returns the vertical alternate of a glyph: the glyph that the font's `vert` feature puts
+    /// in its place in a vertical line. The lookups come from every record of the feature, of
+    /// every script and language, and apply in lookup order.
+    ///
+    /// Returns `None` for an unknown face, a font without the feature, and a glyph that the
+    /// feature does not change.
+    #[must_use]
+    pub fn vertical_alternate(&self, id: FontId, glyph: u32) -> Option<u32> {
+        let face = self.face(id)?;
+        let font = face.font()?;
+        face.vertical_alternates
+            .get_or_init(|| ScriptGlyphs::read_every_record(font.tables().gsub(), VERT))
             .apply(glyph, ScriptLevel::Script)
     }
 

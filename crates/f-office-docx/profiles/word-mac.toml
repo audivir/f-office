@@ -319,6 +319,11 @@ value = "FrameDots"
 [quirks.UprightAcross]
 value = "Exact"
 
+# An East Asian glyph that a turned frame stands upright draws the glyph of the face's character
+# map.
+[quirks.UprightForms]
+value = "CharacterMap"
+
 # An inline picture of a turned cell's text stays upright where the frame drew it.
 [quirks.TurnedPicture]
 value = "InFrame"

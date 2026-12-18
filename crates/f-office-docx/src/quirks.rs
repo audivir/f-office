@@ -2114,6 +2114,24 @@ pub enum UprightAcross {
 }
 quirk!(UprightAcross: Exact, DrawnDots);
 
+/// Which glyph an East Asian glyph that a turned frame stands upright draws
+/// (`layout::line::draw`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UprightForms {
+    /// The glyph of the face's character map, as in a horizontal line.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    CharacterMap,
+    /// The face's vertical alternate, the glyph that its `vert` feature puts in place of the
+    /// character map's, where it gives one; else the character map's.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    VerticalAlternates,
+}
+quirk!(UprightForms: CharacterMap, VerticalAlternates);
+
 /// Where an inline picture of a turned cell's text is drawn (`layout::table::turned`): the
 /// text of a cell whose text direction is `btLr` or `tbRl` is laid out upright in a frame that
 /// is then turned onto the cell.
@@ -10012,6 +10030,8 @@ pub struct Quirks {
     pub(crate) turned_across_dots: TurnedAcrossDots,
     /// See [`UprightAcross`].
     pub(crate) upright_across: UprightAcross,
+    /// See [`UprightForms`].
+    pub(crate) upright_forms: UprightForms,
     /// See [`TurnedPicture`].
     pub(crate) turned_picture: TurnedPicture,
     /// See [`BorderDashes`].
@@ -10828,6 +10848,7 @@ pub const NAMES: &[&str] = &[
     TurnedLineRoom::NAME,
     TurnedAcrossDots::NAME,
     UprightAcross::NAME,
+    UprightForms::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
     ThreeDBorders::NAME,
@@ -11291,6 +11312,7 @@ impl Quirks {
             turned_line_room: one(variant)?,
             turned_across_dots: one(variant)?,
             upright_across: one(variant)?,
+            upright_forms: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
             three_d_borders: one(variant)?,
@@ -11722,6 +11744,7 @@ impl Quirks {
             |quirks| chosen(quirks.turned_line_room),
             |quirks| chosen(quirks.turned_across_dots),
             |quirks| chosen(quirks.upright_across),
+            |quirks| chosen(quirks.upright_forms),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),
             |quirks| chosen(quirks.three_d_borders),

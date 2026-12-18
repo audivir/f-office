@@ -2047,12 +2047,14 @@ impl Layout<'_> {
                         &self.device,
                         (glyphs.size, axis),
                     );
+                    let quirks = &self.context.quirks;
                     self.items.extend(
                         upright_east_asian(glyphs, across, turn, |gid| {
-                            fonts
-                                .vertical_origin_y(face.font, gid)
-                                .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)))
-                                + bold_shift
+                            let drawn = decisions::upright_form(quirks, fonts, (face.font, gid));
+                            let top = fonts
+                                .vertical_origin_y(face.font, drawn)
+                                .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
+                            (drawn, top + bold_shift)
                         })
                         .into_iter()
                         .map(Item::Glyphs),
@@ -2331,15 +2333,16 @@ fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
 /// The runs that draw `run` in a turned frame whose lines run down the page, turned onto it by
 /// `turn`, with each row of
 /// its glyphs of the East Asian font side in a run of its own that stands upright on the page
-/// ([`TurnedGlyphs::EastAsianUpright`]): each of those glyphs is turned back, its em box starting
-/// at its origin along the line, where its vertical origin `top_of(glyph)` above the baseline lies,
-/// and centred across the line on its axis, so that its side toward the descent lies `across`
-/// from the baseline ([`decisions::upright_across`]).
+/// ([`TurnedGlyphs::EastAsianUpright`]): each of those glyphs is turned back and drawn as the
+/// glyph that `stand(glyph)` gives ([`decisions::upright_form`]), its em box starting at its
+/// origin along the line, where the vertical origin that `stand(glyph)` gives above the baseline
+/// lies, and centred across the line on its axis, so that its side toward the descent lies
+/// `across` from the baseline ([`decisions::upright_across`]).
 fn upright_east_asian(
     run: GlyphRun,
     across: Length,
     turn: Turn,
-    top_of: impl Fn(u32) -> Length,
+    stand: impl Fn(u32) -> (u32, Length),
 ) -> Vec<GlyphRun> {
     let upright = |glyph: &PaintGlyph| {
         run.glyph_text(glyph)
@@ -2379,17 +2382,19 @@ fn upright_east_asian(
             let stands = row.first().is_some_and(upright);
             let glyphs = row
                 .iter()
-                .map(|glyph| PaintGlyph {
-                    x: glyph.x
-                        + if stands {
-                            top_of(glyph.id)
-                        } else {
-                            Length::ZERO
-                        },
-                    y: glyph.y + if stands { across } else { Length::ZERO },
-                    text_start: glyph.text_start - start,
-                    text_end: glyph.text_end - start,
-                    ..*glyph
+                .map(|glyph| {
+                    let (id, top) = if stands {
+                        stand(glyph.id)
+                    } else {
+                        (glyph.id, Length::ZERO)
+                    };
+                    PaintGlyph {
+                        id,
+                        x: glyph.x + top,
+                        y: glyph.y + if stands { across } else { Length::ZERO },
+                        text_start: glyph.text_start - start,
+                        text_end: glyph.text_end - start,
+                    }
                 })
                 .collect();
             GlyphRun {

@@ -248,6 +248,8 @@ pub(crate) struct Face {
     pub(crate) flattened_accents: OnceLock<ScriptGlyphs>,
     /// The lookups of the `dtls` feature, read when they are first needed.
     pub(crate) dotless_forms: OnceLock<ScriptGlyphs>,
+    /// The lookups of the `vert` feature, read when they are first needed.
+    pub(crate) vertical_alternates: OnceLock<ScriptGlyphs>,
     /// The figure-form lookups (`pnum`, `tnum`, `lnum`, `onum`), read when they are first needed.
     pub(crate) figure_glyphs: OnceLock<FigureGlyphs>,
     /// The bi-level advances computed so far, by pixels per em and glyph, with `None` where
@@ -295,6 +297,7 @@ impl Face {
             script_glyphs: OnceLock::new(),
             flattened_accents: OnceLock::new(),
             dotless_forms: OnceLock::new(),
+            vertical_alternates: OnceLock::new(),
             figure_glyphs: OnceLock::new(),
             bi_level: Mutex::default(),
             device: Mutex::default(),

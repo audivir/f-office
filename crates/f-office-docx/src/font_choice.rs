@@ -258,6 +258,13 @@ impl Fonts for FontChoice<'_> {
             .flatten()
     }
 
+    fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {
+        self.symbol_face(font)
+            .is_none()
+            .then(|| self.db.vertical_alternate(font, glyph))
+            .flatten()
+    }
+
     fn kerning(&self, font: FontId, left: u32, right: u32, table: KerningTable) -> i32 {
         match table {
             KerningTable::FaceSource => self.db.kerning(font, left, right),

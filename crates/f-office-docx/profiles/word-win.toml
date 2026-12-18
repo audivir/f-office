@@ -621,6 +621,11 @@ value = "PageDots"
 [quirks.UprightAcross]
 value = "DrawnDots"
 
+# An East Asian glyph that a turned frame stands upright draws the face's vertical alternate, the
+# glyph that its vert feature puts in place of the character map's, where it gives one.
+[quirks.UprightForms]
+value = "VerticalAlternates"
+
 # An inline picture of a turned cell's text stays upright on the page: on its line it takes its
 # height along and its width across, and for btLr it lies at the mirror place of its room along
 # the cell.

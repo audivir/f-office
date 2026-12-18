@@ -6,10 +6,12 @@ use f_office_drawingml::color::on_white;
 use f_office_drawingml::shape::CompoundLine;
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
+use f_office_fonts::FontId;
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
 
+use crate::Fonts;
 use crate::body::{Content, Run};
 use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
@@ -77,7 +79,7 @@ use crate::quirks::{
     SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing, SpaceAfterFill, StepEnd,
     StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15, TableJoints, TextBoxClip,
     TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, UprightAcross,
-    VmlAlignedBox, VmlBoxOutline, WidowForecast, WordPerfectJustification,
+    UprightForms, VmlAlignedBox, VmlBoxOutline, WidowForecast, WordPerfectJustification,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -3986,6 +3988,21 @@ pub(in crate::layout) fn upright_across(
                 .unwrap_or(axis);
             device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis)
         }
+    }
+}
+
+/// The glyph that an East Asian glyph `glyph` of `font` draws where a turned frame stands it
+/// upright: its own, or the face's vertical alternate where the face gives one
+/// (`UprightForms::VerticalAlternates`).
+pub(in crate::layout) fn upright_form(
+    quirks: &Quirks,
+    fonts: &dyn Fonts,
+    (font, glyph): (FontId, u32),
+) -> u32 {
+    match quirks.upright_forms {
+        UprightForms::CharacterMap => glyph,
+        // quirk: UprightForms::VerticalAlternates (src/quirks.rs)
+        UprightForms::VerticalAlternates => fonts.vertical_alternate(font, glyph).unwrap_or(glyph),
     }
 }
 

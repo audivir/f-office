@@ -7,7 +7,7 @@ use super::{
     inline_picture_cut, justifies_east_asian, kept_end_spaces, lowered_picture_ascent,
     opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
     share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, upright_across, vinculum_rounding, vml_metafile_shift,
+    translucent_paint, upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -24,7 +24,7 @@ use crate::quirks::{
     EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    UnderlineRoom, UnderlineSize, UprightAcross, VmlPictureRoom, WmfForm,
+    UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom, WmfForm,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -388,6 +388,47 @@ fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
         upright_across(&exact, &device, (size, axis)),
         size.div_toward_zero(2) - axis
     );
+}
+
+/// Fonts whose one face gives glyph 7 the vertical alternate 70 and no other glyph one.
+struct VerticalSeven;
+
+impl crate::Fonts for VerticalSeven {
+    fn face(
+        &self,
+        _family: &f_office_fonts::FamilyName,
+        _bold: bool,
+        _italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        None
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, _ch: char) -> Option<u32> {
+        None
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
+        None
+    }
+
+    fn vertical_alternate(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u32> {
+        (glyph == 7).then_some(70)
+    }
+}
+
+#[test]
+fn draws_an_upright_glyph_as_its_vertical_alternate_where_the_target_does() {
+    let base = Profile::base();
+    let alternates = base
+        .with_variant(UprightForms::VerticalAlternates)
+        .quirks();
+    let character_map = base.with_variant(UprightForms::CharacterMap).quirks();
+    let font = f_office_fonts::FontId::from_index(0);
+    // The face's alternate takes the glyph's place, and a glyph without one keeps its own.
+    assert_eq!(upright_form(&alternates, &VerticalSeven, (font, 7)), 70);
+    assert_eq!(upright_form(&alternates, &VerticalSeven, (font, 8)), 8);
+    // A target that draws the character map's glyph keeps it.
+    assert_eq!(upright_form(&character_map, &VerticalSeven, (font, 7)), 7);
 }
 
 #[test]

@@ -319,6 +319,12 @@ pub trait Fonts {
         let _ = (font, glyph);
         None
     }
+    /// Returns the vertical alternate of a glyph, the glyph that the font's `vert` feature puts
+    /// in its place in a vertical line, when the font gives one; else nothing.
+    fn vertical_alternate(&self, font: FontId, glyph: u32) -> Option<u32> {
+        let _ = (font, glyph);
+        None
+    }
     /// Returns the pair kerning between two glyphs in font units from the table `table`,
     /// negative to move closer. The default means no pair kerning known: 0 for every pair.
     fn kerning(&self, font: FontId, left: u32, right: u32, table: KerningTable) -> i32 {

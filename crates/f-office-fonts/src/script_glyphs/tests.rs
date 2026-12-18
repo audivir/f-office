@@ -1,5 +1,5 @@
 //! Tests with copies of Carlito whose `GSUB` table is replaced in memory by one that the tests
-//! build, with an `ssty` feature in chosen scripts.
+//! build, with an `ssty` or `vert` feature in chosen scripts.
 
 use crate::tests::CARLITO;
 use crate::{FontDb, FontId, ScriptLevel};
@@ -104,6 +104,16 @@ fn extension(kind: u16, subtable: &[u8]) -> Vec<u8> {
 /// A `GSUB` table: each script's default language takes the features at its indices, and each
 /// feature (all `ssty`) the lookups at its indices.
 fn gsub(scripts: &[(&[u8; 4], &[u16])], features: &[&[u16]], lookups: &[Vec<u8>]) -> Vec<u8> {
+    gsub_of(b"ssty", scripts, features, lookups)
+}
+
+/// A `GSUB` table as [`gsub`] builds it, with every feature named `tag`.
+fn gsub_of(
+    tag: &[u8; 4],
+    scripts: &[(&[u8; 4], &[u16])],
+    features: &[&[u16]],
+    lookups: &[Vec<u8>],
+) -> Vec<u8> {
     let tagged = |tags: Vec<&[u8; 4]>, tables: Vec<Vec<u8>>| {
         let mut at = 2 + 6 * tables.len();
         let mut out = words(&[len16(tables.len())]);
@@ -125,7 +135,7 @@ fn gsub(scripts: &[(&[u8; 4], &[u16])], features: &[&[u16]], lookups: &[Vec<u8>]
             .collect(),
     );
     let feature_list = tagged(
-        features.iter().map(|_| b"ssty").collect(),
+        features.iter().map(|_| tag).collect(),
         features
             .iter()
             .map(|lookups| words(&[&[0, len16(lookups.len())], *lookups].concat()))
@@ -324,5 +334,37 @@ fn applies_figure_spacing_and_form_features_in_lookup_order() {
             NumberForm::OldStyle
         ),
         Some(u32::from(gb))
+    );
+}
+
+/// The character whose glyph the font's `vert` feature puts in place of `ch`'s.
+fn vertical(font: &Glyphs, ch: char) -> Option<char> {
+    let glyph = font
+        .0
+        .vertical_alternate(FontId::from_index(0), u32::from(font.id(ch)))?;
+    ('a'..='z').find(|&c| u32::from(font.id(c)) == glyph)
+}
+
+#[test]
+fn takes_the_vertical_alternates_of_every_record_of_the_feature() {
+    let plain = Glyphs::new(&gsub(&[], &[], &[]));
+    // The Han script's language takes the first `vert` record (lookups 1 and 2), the kana
+    // script's the second (lookup 3); lookup 0 belongs to no record.
+    let font = Glyphs::new(&gsub_of(
+        b"vert",
+        &[(b"hani", &[0]), (b"kana", &[1])],
+        &[&[1, 2], &[3]],
+        &lookups(&plain),
+    ));
+    let found: Vec<Option<char>> = ['c', 'm', 'z', 'a', 'e']
+        .iter()
+        .map(|&ch| vertical(&font, ch))
+        .collect();
+    assert_eq!(found, [Some('d'), Some('n'), Some('q'), None, None]);
+    // A font whose feature has another name has no vertical alternates.
+    assert_eq!(vertical(&math_font(), 'z'), None);
+    assert_eq!(
+        font.0.vertical_alternate(FontId::from_index(4), u32::from(font.id('z'))),
+        None
     );
 }
