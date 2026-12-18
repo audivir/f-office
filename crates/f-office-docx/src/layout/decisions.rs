@@ -368,12 +368,26 @@ impl RevisionReading {
 }
 
 /// The share of a turned cell's font size by which the target grows each of the cell's lines,
-/// `part` over `whole` (`TurnedLineRoom::SizeShare`). `None` where its lines keep their size.
+/// `part` over `whole` (`TurnedLineRoom::SizeShare` and `GrownEastAsianRoom`). `None` where its
+/// lines keep their size.
 pub(in crate::layout) fn turned_line_room(quirks: &Quirks) -> Option<(i64, i64)> {
     match quirks.turned_line_room {
         TurnedLineRoom::Upright => None,
         // quirk: TurnedLineRoom::SizeShare (src/quirks.rs)
-        TurnedLineRoom::SizeShare => Some(params::TURNED_LINE_ROOM),
+        TurnedLineRoom::SizeShare | TurnedLineRoom::GrownEastAsianRoom => {
+            Some(params::TURNED_LINE_ROOM)
+        }
+    }
+}
+
+/// Whether a font made for East Asian text in a turned frame's line takes its East Asian room
+/// of its own line grown by the share of [`turned_line_room`]
+/// (`TurnedLineRoom::GrownEastAsianRoom`), or keeps the room of its upright line.
+pub(in crate::layout) const fn grows_east_asian_room(quirks: &Quirks) -> bool {
+    match quirks.turned_line_room {
+        TurnedLineRoom::Upright | TurnedLineRoom::SizeShare => false,
+        // quirk: TurnedLineRoom::GrownEastAsianRoom (src/quirks.rs)
+        TurnedLineRoom::GrownEastAsianRoom => true,
     }
 }
 

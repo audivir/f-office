@@ -5305,6 +5305,41 @@ fn gives_a_font_made_for_east_asian_text_its_room_below_a_line_of_whole_pixels()
 }
 
 #[test]
+fn takes_the_east_asian_room_of_a_turned_line_of_the_face_s_own_line_grown_by_the_share() {
+    // MS Mincho's metrics: a line of 256 units, whose room is 38 units (38.4). A turned line
+    // grows it by a 32nd of the em to 264 units, whose room is 40 units (39.6), so the turned
+    // line gives the face 2 units more above and below its text: at 11 pt, 352 parts of 4,096
+    // of a point. A font that is not made for East Asian text gets none.
+    let metrics = crate::FaceMetrics {
+        units_per_em: 256,
+        hhea_ascender: 220,
+        hhea_descender: -36,
+        descent: 36,
+        line_top: 220,
+        script_top: 220,
+        east_asian: true,
+        ..crate::FaceMetrics::default()
+    };
+    let size = Length::from_points(11).unwrap();
+    let face = plain_face(metrics, size, LineHeight::TakesHheaLine);
+    let (room, parts) = face.turned_east_asian_room((1, 32));
+    assert_eq!(parts, Some(352));
+    assert!(
+        (room.units() - size.units() * 2 / 256).abs() <= 1,
+        "{room:?}"
+    );
+    let latin = crate::FaceMetrics {
+        east_asian: false,
+        ..metrics
+    };
+    let latin = plain_face(latin, size, LineHeight::TakesHheaLine);
+    assert_eq!(
+        latin.turned_east_asian_room((1, 32)),
+        (Length::ZERO, Some(0))
+    );
+}
+
+#[test]
 fn takes_the_win_line_of_an_east_asian_font_whose_hhea_line_is_taller_where_the_target_does() {
     // STFangsong's metrics in thousandths of the em: a hhea line of 986 and 315 without a gap
     // over a win line of 860 and 260. The taller line is the hhea line, 1301 units with a

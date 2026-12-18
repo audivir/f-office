@@ -2019,8 +2019,15 @@ pub enum TurnedLineRoom {
     /// - class: undocumented
     /// - status: measured
     SizeShare,
+    /// Taller by the share of `SizeShare`, and each font made for East Asian text in the line
+    /// takes its East Asian room of its own line grown by that share, rounded to its units,
+    /// above and below its text, in place of the room of its upright line.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    GrownEastAsianRoom,
 }
-quirk!(TurnedLineRoom: Upright, SizeShare);
+quirk!(TurnedLineRoom: Upright, SizeShare, GrownEastAsianRoom);
 
 /// Where a turned cell's lines lie across the cell (`layout::table::turned`): the text of a
 /// cell whose text direction is `btLr` or `tbRl` is laid out upright in a frame, whose lines

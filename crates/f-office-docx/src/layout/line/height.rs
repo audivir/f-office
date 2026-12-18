@@ -925,9 +925,13 @@ impl Layout<'_> {
     /// The most room that the faces `faces` of a line of a turned frame take above and below
     /// their text beyond the turned line room ([`crate::text::Face::turned_east_asian_room`]),
     /// as a length and in the whole parts of the face that takes the most; 0 outside a turned
-    /// frame and where the target's turned lines keep their size.
+    /// frame and where the target's turned lines keep their faces' upright room
+    /// ([`decisions::grows_east_asian_room`]).
     fn turned_east_asian_room(&self, faces: &[FaceIndex]) -> (Length, Option<i64>) {
-        let Some(share) = self.turned_share() else {
+        let share = self
+            .turned_share()
+            .filter(|_| decisions::grows_east_asian_room(&self.context.quirks));
+        let Some(share) = share else {
             return (Length::ZERO, Some(0));
         };
         faces

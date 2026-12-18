@@ -4,7 +4,7 @@ use crate::ns::{A, PIC, R, V, W, WP};
 use crate::quirks::{
     BodyFieldResults, ContinuousSectionEnd, ElementsInText, HeaderFieldResults, NumberForms,
     PageWithoutSection, ParagraphsInText, RepeatedNoteId, SavedDateWithoutPicture, SectionEndFoot,
-    SmallPageSides, SnapToCharsGrid,
+    SmallPageSides, SnapToCharsGrid, VerticalSection,
 };
 use crate::reader::PartReader;
 use crate::warnings::ReadAs;
@@ -1059,6 +1059,33 @@ fn lays_a_grid_that_snaps_characters_out_as_the_target_does() {
         with.place_pages(reader, false);
         let section = with.sections.last().section;
         assert_eq!((section.line_pitch, section.char_cells), expected);
+    }
+}
+
+#[test]
+fn lays_a_section_of_vertical_text_on_a_turned_page_where_the_target_does() {
+    // A section whose text runs down the page in lines that stack from right to left, in
+    // either schema's name, lays out on a turned page where the target lays such a section out
+    // so, and upright where it does not; a section whose text reads up stays upright.
+    for (direction, turns) in [("tbRl", true), ("rl", true), ("btLr", false)] {
+        let xml = format!(
+            r#"{TWO_PARAGRAPHS}<w:sectPr><w:textDirection w:val="{direction}"/></w:sectPr>"#
+        );
+        for (layout, expected) in [
+            (VerticalSection::Across, false),
+            (VerticalSection::TurnedPage, turns),
+        ] {
+            let mut with = body(&xml);
+            let reader =
+                crate::reader::settings::ReaderSettings::base().with_vertical_section(layout);
+            let upright = with.place_pages(reader, false);
+            assert_eq!(
+                with.sections.last().section.turned_page,
+                expected,
+                "{direction}"
+            );
+            assert_eq!(upright, usize::from(turns && !expected), "{direction}");
+        }
     }
 }
 

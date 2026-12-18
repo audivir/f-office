@@ -597,9 +597,10 @@ value = "WholeTwip"
 value = "WholeTwipBorder"
 
 # A line of a turned cell's text is a 32nd of its largest font size taller than an upright
-# one, half above its text and half below, before the line spacing rule applies.
+# one, half above its text and half below, before the line spacing rule applies, and a font made
+# for East Asian text takes its East Asian room of its own line grown by that 32nd.
 [quirks.TurnedLineRoom]
-value = "SizeShare"
+value = "GrownEastAsianRoom"
 
 # The line of a btLr cell aligned to the top lies on a whole dot across the page, one rounding of
 # the cell's side and the line's place in the cell, whatever the row's place down the page.

@@ -520,6 +520,45 @@ fn a_first_line_s_box_holds_its_space_before() {
 }
 
 #[test]
+fn places_a_line_of_a_turned_page_by_the_line_of_its_height_that_ends_at_its_top() {
+    // On a turned page a line's box ends at its exact bottom at the nearest dot, a half toward
+    // the frame's top, and takes the larger of its height at the nearest dot and the step in
+    // whole dots of a line of the same height that ends at its top.
+    let at = |hundredths: i64| Length::from_units(hundredths * DOT / 100);
+    let baseline = |top, (ascent, descent), ties| {
+        boxed_baseline(
+            &base_device(),
+            (top, SpaceBefore::Absent),
+            (ascent, descent),
+            ties,
+        )
+    };
+    // A line 100.4 dots high whose exact top lies 300.6 dots down the frame ends at 401 dots.
+    // A line of its height that ends at its top lies from 200.2 to 300.6 dots, 200 to 301 in
+    // whole dots, so the line takes 101 dots and starts at 300 dots, a dot above the place that
+    // its top alone gives.
+    let tall = (at(8_040), at(2_000));
+    assert_eq!(
+        baseline(at(30_060), tall, Ties::TurnedPage),
+        baseline(at(30_000), tall, Ties::TowardTop)
+    );
+    assert_eq!(
+        baseline(at(30_060), tall, Ties::TowardTop),
+        baseline(at(30_100), tall, Ties::TowardTop)
+    );
+    // A line of 100.33 dots whose exact bottom lies on the half at 400.5 dots ends at 400 dots,
+    // and the line of its height before it takes 100 dots, so it starts at 300 dots.
+    let half = Length::from_units(DOT / 2);
+    let short = (at(8_000), at(2_000) + half - at(17));
+    let top = at(30_017);
+    assert_eq!(top + short.0 + short.1, at(40_000) + half);
+    assert_eq!(
+        baseline(top, short, Ties::TurnedPage),
+        baseline(at(30_000), short, Ties::TowardTop)
+    );
+}
+
+#[test]
 fn names_the_form_that_placed_a_baseline() {
     use crate::layout::BaselineForm;
     // Times New Roman 12 pt, as in the tests of single and multiple spacing above.
