@@ -13276,3 +13276,63 @@ fn lays_out_stock_of_pie_and_radar_charts() {
         );
     }
 }
+
+#[test]
+fn chart_and_floating_gradient_strokes_match_for_zero_and_odd_widths() {
+    use f_office_drawingml::shape::{Geometry, ShapeLook};
+    use f_office_paint::Item;
+
+    let read_look = |geom: &str, width_emu: i64, translucent: bool| {
+        let (a0, a1) = if translucent {
+            (r#"<a:alpha val="60000"/>"#, r#"<a:alpha val="40000"/>"#)
+        } else {
+            ("", "")
+        };
+        let xml = format!(
+            r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:prstGeom prst="{geom}"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="{width_emu}"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000">{a0}</a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF">{a1}</a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln></a:spPr>"#
+        );
+        let doc = f_office_xml::Document::parse(xml.as_bytes(), &f_office_xml::Limits::default())
+            .unwrap();
+        ShapeLook::read(
+            &doc,
+            (doc.root().ok(), None),
+            &mut f_office_warnings::Warnings::new(),
+        )
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            let frame = Edges {
+                left: points(72),
+                top: points(100),
+                right: points(272),
+                bottom: points(100),
+            };
+            // Width 0 (widens to THINNEST) and odd EMU width 19_051 (38_102 half-EMUs, plus
+            // odd half-EMU 30_001 tested directly in f-office-drawingml).
+            for width_emu in [0_i64, 19_051] {
+                let opaque = read_look("line", width_emu, false);
+                let trans = read_look("line", width_emu, true);
+                assert_eq!(opaque.geometry, Geometry::Line);
+                let opaque_items = layout.chart_rule(&opaque, (frame.left, frame.right), frame.top);
+                let trans_items = layout.chart_rule(&trans, (frame.left, frame.right), frame.top);
+                let [Item::Gradient(chart_grad)] = opaque_items.as_slice() else {
+                    panic!("expected chart gradient item, got {opaque_items:?}");
+                };
+                let [Item::Image(chart_img)] = trans_items.as_slice() else {
+                    panic!("expected chart translucent gradient image, got {trans_items:?}");
+                };
+                let width = Length::from_emus(width_emu).unwrap();
+                let shape_box = opaque.stroke_gradient_box(frame, width);
+                assert_eq!(
+                    (chart_grad.start.y, chart_grad.end.y),
+                    (shape_box.top, shape_box.bottom)
+                );
+                assert_eq!(
+                    (chart_img.y, chart_img.y + chart_img.height),
+                    (shape_box.top, shape_box.bottom)
+                );
+            }
+        },
+    );
+}

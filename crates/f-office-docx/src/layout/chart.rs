@@ -1177,59 +1177,19 @@ pub(super) fn gradient_stroke_item(
     bounds: Edges<Length>,
     theme: &ShapeTheme,
 ) -> Option<Item> {
-    let (_, _, width) = look.line(theme)?;
-    let half = width.div_round(2).max(Length::from_units(1));
-    let mut probe = look.clone();
-    probe.geometry = f_office_drawingml::shape::Geometry::Rect;
-    let inset = Edges {
-        left: bounds.left + half,
-        top: bounds.top + half,
-        right: bounds.right - half,
-        bottom: bounds.bottom - half,
-    };
-    if let Ok(drawn) = probe.drawn_with_theme(theme, inset, None, Some((Rgb::BLACK, width)), &[1])
-        && let Some(Item::Gradient(mut grad)) = drawn.line.into_iter().next()
-    {
-        grad.commands = commands;
-        grad.fill_rule = fill_rule;
-        return Some(Item::Gradient(grad));
+    if let Ok(Some(resolved)) = look.resolve_line_effect_gradient(theme, bounds) {
+        return shadow::effect_gradient_item(
+            &resolved,
+            &PathItem {
+                commands,
+                fill_rule,
+                color: Rgb::BLACK,
+            },
+        );
     }
-    probe.geometry = f_office_drawingml::shape::Geometry::Line;
-    let resolved = probe
-        .resolve_effect_gradient(theme, bounds)
+    look.line_gradient_item(theme, bounds, commands, fill_rule)
         .ok()
-        .flatten()?;
-    shadow::effect_gradient_item(
-        &resolved,
-        &PathItem {
-            commands,
-            fill_rule,
-            color: Rgb::BLACK,
-        },
-    )
-}
-
-/// Whether `look` carries a drawable gradient stroke (`<a:ln><a:gradFill>`) under `theme`.
-fn has_gradient_stroke(look: &ShapeLook, theme: &ShapeTheme) -> bool {
-    let Some((_, _, width)) = look.line(theme) else {
-        return false;
-    };
-    let side = width + width;
-    let sample = Edges {
-        left: Length::ZERO,
-        top: Length::ZERO,
-        right: side,
-        bottom: side,
-    };
-    let mut probe = look.clone();
-    probe.geometry = f_office_drawingml::shape::Geometry::Rect;
-    if let Ok(drawn) = probe.drawn_with_theme(theme, sample, None, Some((Rgb::BLACK, width)), &[1])
-        && drawn.line.iter().any(|it| matches!(it, Item::Gradient(_)))
-    {
-        return true;
-    }
-    probe.geometry = f_office_drawingml::shape::Geometry::Line;
-    matches!(probe.resolve_effect_gradient(theme, sample), Ok(Some(_)))
+        .flatten()
 }
 
 /// Tight axis-aligned bounding box of all control/end points in `commands`, or `None` when empty.
@@ -1280,14 +1240,10 @@ pub(super) fn push_box_border(
     let Some((rgb, opacity, width)) = look.line(theme) else {
         return;
     };
-    if has_gradient_stroke(look, theme) {
-        let half = width.div_toward_zero(2);
-        let outer = Edges {
-            left: rect.left - half,
-            top: rect.top - half,
-            right: rect.right + half,
-            bottom: rect.bottom + half,
-        };
+    if look.has_line_gradient(theme) {
+        let outer = look.stroke_gradient_box(rect, width);
+        let half = outer.right - rect.right;
+        let stroke_w = half * 2;
         let outer_rect = Rect {
             x: outer.left,
             y: outer.top,
@@ -1298,12 +1254,12 @@ pub(super) fn push_box_border(
         let Some(mut ring) = rect_commands(&outer_rect) else {
             return;
         };
-        if rect.width() > width && rect.height() > width {
+        if rect.width() > stroke_w && rect.height() > stroke_w {
             let inner = Rect {
                 x: rect.left + half,
                 y: rect.top + half,
-                width: rect.width() - width,
-                height: rect.height() - width,
+                width: rect.width() - stroke_w,
+                height: rect.height() - stroke_w,
                 color: Rgb::BLACK,
             };
             if let Some(hole) = rect_commands(&inner) {
@@ -4833,7 +4789,7 @@ impl Layout<'_> {
         positions: &[Length],
     ) -> Vec<Item> {
         let theme = &self.shaper.theme().shapes;
-        if !has_gradient_stroke(look, theme) {
+        if !look.has_line_gradient(theme) {
             return positions
                 .iter()
                 .flat_map(|&at| {
@@ -4848,37 +4804,36 @@ impl Layout<'_> {
         let Some((_, _, width)) = look.line(theme) else {
             return Vec::new();
         };
-        let half = width.div_toward_zero(2);
         let mut commands = Vec::new();
         let mut bounds: Option<Edges<Length>> = None;
         for &at in positions {
-            let rect = if horizontal {
-                Rect {
-                    x: from,
-                    y: at - half,
-                    width: to - from,
-                    height: width,
-                    color: Rgb::BLACK,
+            let centerline = if horizontal {
+                Edges {
+                    left: from,
+                    top: at,
+                    right: to,
+                    bottom: at,
                 }
             } else {
-                Rect {
-                    x: at - half,
-                    y: from,
-                    width,
-                    height: to - from,
-                    color: Rgb::BLACK,
+                Edges {
+                    left: at,
+                    top: from,
+                    right: at,
+                    bottom: to,
                 }
+            };
+            let edge = look.stroke_gradient_box(centerline, width);
+            let rect = Rect {
+                x: edge.left,
+                y: edge.top,
+                width: edge.width(),
+                height: edge.height(),
+                color: Rgb::BLACK,
             };
             let Some(cmds) = rect_commands(&rect) else {
                 continue;
             };
             commands.extend(cmds);
-            let edge = Edges {
-                left: rect.x,
-                top: rect.y,
-                right: rect.x + rect.width,
-                bottom: rect.y + rect.height,
-            };
             bounds = Some(match bounds {
                 Some(b) => Edges {
                     left: b.left.min(edge.left),
@@ -5161,17 +5116,17 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
-        if !has_gradient_stroke(look, theme) && look.has_line_dash(theme) {
-            return self.chart_dashed_line(
-                look,
-                Edges {
-                    left: x,
-                    top,
-                    right: x,
-                    bottom,
-                },
-                (rgb, alpha, width),
-            );
+        let centerline = Edges {
+            left: x,
+            top,
+            right: x,
+            bottom,
+        };
+        if look.has_line_gradient(theme) {
+            return self.chart_gradient_line(look, centerline, width);
+        }
+        if look.has_line_dash(theme) {
+            return self.chart_dashed_line(look, centerline, (rgb, alpha, width));
         }
         let rect = Rect {
             x: x - width.div_toward_zero(2),
@@ -5180,7 +5135,11 @@ impl Layout<'_> {
             height: bottom - top,
             color: Rgb::BLACK,
         };
-        self.chart_rect_line(look, &rect, (rgb, alpha))
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        vec![paint.layered_item(Item::Rect(Rect {
+            color: paint.color,
+            ..rect
+        }))]
     }
 
     /// A line of a chart from `left` to `right` across, centered on `y`, in the color and the
@@ -5195,17 +5154,17 @@ impl Layout<'_> {
         let Some((rgb, alpha, width)) = look.line(theme) else {
             return Vec::new();
         };
-        if !has_gradient_stroke(look, theme) && look.has_line_dash(theme) {
-            return self.chart_dashed_line(
-                look,
-                Edges {
-                    left,
-                    top: y,
-                    right,
-                    bottom: y,
-                },
-                (rgb, alpha, width),
-            );
+        let centerline = Edges {
+            left,
+            top: y,
+            right,
+            bottom: y,
+        };
+        if look.has_line_gradient(theme) {
+            return self.chart_gradient_line(look, centerline, width);
+        }
+        if look.has_line_dash(theme) {
+            return self.chart_dashed_line(look, centerline, (rgb, alpha, width));
         }
         let rect = Rect {
             x: left,
@@ -5214,7 +5173,36 @@ impl Layout<'_> {
             height: width,
             color: Rgb::BLACK,
         };
-        self.chart_rect_line(look, &rect, (rgb, alpha))
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        vec![paint.layered_item(Item::Rect(Rect {
+            color: paint.color,
+            ..rect
+        }))]
+    }
+
+    /// Paints a single axis-aligned chart line across `centerline` using `look`'s gradient stroke
+    /// over `look.stroke_gradient_box(centerline, width)`.
+    fn chart_gradient_line(
+        &self,
+        look: &ShapeLook,
+        centerline: Edges<Length>,
+        width: Length,
+    ) -> Vec<Item> {
+        let theme = &self.shaper.theme().shapes;
+        let bounds = look.stroke_gradient_box(centerline, width);
+        let rect = Rect {
+            x: bounds.left,
+            y: bounds.top,
+            width: bounds.width(),
+            height: bounds.height(),
+            color: Rgb::BLACK,
+        };
+        let Some(cmds) = rect_commands(&rect) else {
+            return Vec::new();
+        };
+        gradient_stroke_item(look, cmds, FillRule::NonZero, bounds, theme)
+            .into_iter()
+            .collect()
     }
 
     /// Paints a dashed axis-aligned chart line across `frame` using `look`'s resolved dash pattern.
@@ -5235,36 +5223,6 @@ impl Layout<'_> {
             .into_iter()
             .map(|item| paint.layered_item(item))
             .collect()
-    }
-
-    /// Paints a single axis-aligned chart line rectangle `rect` using `look`'s gradient stroke
-    /// when present, else solid `(rgb, alpha)`.
-    fn chart_rect_line(
-        &self,
-        look: &ShapeLook,
-        rect: &Rect,
-        (rgb, alpha): (Rgb, Opacity),
-    ) -> Vec<Item> {
-        let theme = &self.shaper.theme().shapes;
-        if has_gradient_stroke(look, theme) {
-            let Some(cmds) = rect_commands(rect) else {
-                return Vec::new();
-            };
-            let bounds = Edges {
-                left: rect.x,
-                top: rect.y,
-                right: rect.x + rect.width,
-                bottom: rect.y + rect.height,
-            };
-            return gradient_stroke_item(look, cmds, FillRule::NonZero, bounds, theme)
-                .into_iter()
-                .collect();
-        }
-        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
-        vec![paint.layered_item(Item::Rect(Rect {
-            color: paint.color,
-            ..*rect
-        }))]
     }
 
     /// The width of a chart's text in the run properties `props`, the sum of its advances: for

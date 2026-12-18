@@ -1564,15 +1564,19 @@ fn draws_linear_gradient_stroke_over_expanded_stroke_box() {
 #[test]
 fn resolves_translucent_unordered_gradient_stroke_over_expanded_stroke_box() {
     let pt = |n: i64| Length::from_points(n).unwrap();
-    let expanded = Edges::placed(pt(69), pt(97), pt(306), pt(96)).unwrap();
+    let frame = Edges::placed(pt(72), pt(100), pt(300), pt(90)).unwrap();
     let trans_xml = format!(
         r#"{RECT}<a:noFill/><a:ln w="76200"><a:gradFill><a:gsLst><a:gs pos="100000"><a:srgbClr val="0000FF"><a:alpha val="40000"/></a:srgbClr></a:gs><a:gs pos="0"><a:srgbClr val="FF0000"><a:alpha val="60000"/></a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln>"#
     );
-    let (mut look, theme, warnings) = shape_warned(&trans_xml, "");
+    let (look, theme, warnings) = shape_warned(&trans_xml, "");
     assert_eq!(warnings, []);
-    look.geometry = Geometry::Line;
+    let expanded = look.stroke_gradient_box(frame, pt(6));
+    assert_eq!(
+        expanded,
+        Edges::placed(pt(69), pt(97), pt(306), pt(96)).unwrap()
+    );
     let eff = look
-        .resolve_effect_gradient(&theme, expanded)
+        .resolve_line_effect_gradient(&theme, expanded)
         .unwrap()
         .expect("translucent linear gradient stroke should resolve");
     assert_eq!(eff.stops.len(), 2);
@@ -1583,6 +1587,72 @@ fn resolves_translucent_unordered_gradient_stroke_over_expanded_stroke_box() {
     };
     // Expanded stroke box top/bottom spans [97, 193] pt.
     assert_eq!((start.y, end.y), (pt(97), pt(193)));
+}
+
+#[test]
+fn translucent_and_opaque_gradient_strokes_share_box_for_zero_and_odd_widths() {
+    let pt = |n: i64| Length::from_points(n).unwrap();
+    let line_geom = r#"<a:prstGeom prst="line"><a:avLst/></a:prstGeom>"#;
+    let h_line = Edges {
+        left: pt(72),
+        top: pt(100),
+        right: pt(272),
+        bottom: pt(100),
+    };
+    let rect_frame = Edges::placed(pt(72), pt(100), pt(200), pt(80)).unwrap();
+    let solid_xml = format!(
+        r#"{line_geom}<a:noFill/><a:ln w="12700"><a:solidFill><a:srgbClr val="112233"/></a:solidFill></a:ln>"#
+    );
+    let (solid_look, theme, _) = shape_warned(&solid_xml, "");
+    assert!(!solid_look.has_line_gradient(&theme));
+
+    for (geom_xml, frame) in [(line_geom, h_line), (RECT, rect_frame)] {
+        for width in [Length::ZERO, Length::from_units(30_001)] {
+            let opaque_xml = format!(
+                r#"{geom_xml}<a:noFill/><a:ln w="0"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"/></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"/></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln>"#
+            );
+            let trans_xml = format!(
+                r#"{geom_xml}<a:noFill/><a:ln w="0"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="FF0000"><a:alpha val="60000"/></a:srgbClr></a:gs><a:gs pos="100000"><a:srgbClr val="0000FF"><a:alpha val="40000"/></a:srgbClr></a:gs></a:gsLst><a:lin ang="5400000" scaled="0"/></a:gradFill></a:ln>"#
+            );
+            let (opaque_look, theme, _) = shape_warned(&opaque_xml, "");
+            let (trans_look, _, _) = shape_warned(&trans_xml, "");
+            assert!(opaque_look.has_line_gradient(&theme));
+            assert!(trans_look.has_line_gradient(&theme));
+
+            let drawn = opaque_look
+                .drawn_with_theme(&theme, frame, None, Some((rgb(0, 0, 0), width)), &[1])
+                .unwrap();
+            let [Item::Gradient(opaque_grad)] = drawn.line.as_slice() else {
+                panic!("expected opaque gradient stroke, got {:?}", drawn.line);
+            };
+            let box_edges = trans_look.stroke_gradient_box(frame, width);
+            let eff = trans_look
+                .resolve_line_effect_gradient(&theme, box_edges)
+                .unwrap()
+                .expect("translucent gradient stroke");
+            let crate::gradient::ResolvedEffectGradientKind::Linear { start, end } = eff.kind
+            else {
+                panic!("expected linear effect gradient");
+            };
+            assert_eq!(
+                (start, end),
+                (opaque_grad.start, opaque_grad.end),
+                "width={width:?}"
+            );
+            let Item::Gradient(direct_grad) = opaque_look
+                .line_gradient_item(&theme, box_edges, Vec::new(), FillRule::NonZero)
+                .unwrap()
+                .expect("direct opaque gradient item")
+            else {
+                panic!("expected gradient item");
+            };
+            assert_eq!(
+                (direct_grad.start, direct_grad.end),
+                (opaque_grad.start, opaque_grad.end),
+                "direct item width={width:?}"
+            );
+        }
+    }
 }
 
 #[test]

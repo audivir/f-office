@@ -2080,8 +2080,11 @@ impl Layout<'_> {
         let effect_gradient = (look.geometry != f_office_drawingml::shape::Geometry::Line)
             .then(|| look.resolve_effect_gradient(theme, frame).ok().flatten())
             .flatten();
-        let line_effect_gradient = line
-            .and_then(|(_, width)| Self::resolve_line_effect_gradient(look, theme, frame, width));
+        let line_effect_gradient = line.and_then(|(_, width)| {
+            look.resolve_line_effect_gradient(theme, look.stroke_gradient_box(frame, width))
+                .ok()
+                .flatten()
+        });
         let pictures = decisions::pattern_fills(&self.context.quirks, || {
             [look.pattern(), look.line_pattern()].map(|pattern| {
                 pattern.and_then(|p| super::pattern_fills::picture(p, &theme.colors))
@@ -2148,43 +2151,6 @@ impl Layout<'_> {
         let line_paint = (!has_line_gradient).then_some(line_paint).flatten();
         let items = layered_solids(items, fill_items, (fill_paint, line_paint));
         ShapeParts::of(drawn, (items, fill_items), (has_fill, inner_shadow))
-    }
-
-    /// Resolves a translucent or path stroke gradient (`<a:ln><a:gradFill>`) over the shape's
-    /// stroke-expanded bounding box.
-    fn resolve_line_effect_gradient(
-        look: &ShapeLook,
-        theme: &f_office_drawingml::theme::ShapeTheme,
-        frame: Edges<Length>,
-        width: Length,
-    ) -> Option<f_office_drawingml::gradient::ResolvedEffectGradient> {
-        let half = width.div_round(2).max(Length::from_units(1));
-        let expanded = match look.geometry {
-            f_office_drawingml::shape::Geometry::Line if frame.top == frame.bottom => Edges {
-                left: frame.left,
-                top: frame.top - half,
-                right: frame.right,
-                bottom: frame.bottom + half,
-            },
-            f_office_drawingml::shape::Geometry::Line if frame.left == frame.right => Edges {
-                left: frame.left - half,
-                top: frame.top,
-                right: frame.right + half,
-                bottom: frame.bottom,
-            },
-            _ => Edges {
-                left: frame.left - half,
-                top: frame.top - half,
-                right: frame.right + half,
-                bottom: frame.bottom + half,
-            },
-        };
-        let mut probe = look.clone();
-        probe.geometry = f_office_drawingml::shape::Geometry::Line;
-        probe
-            .resolve_effect_gradient(theme, expanded)
-            .ok()
-            .flatten()
     }
 
     /// Replaces shape fill and stroke `Item::Path` entries with effect-picture gradients when

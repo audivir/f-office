@@ -1038,6 +1038,22 @@ impl ShapeLook {
         }
     }
 
+    /// Whether this shape's line carries a drawable gradient stroke (`<a:ln><a:gradFill>`) whose
+    /// stops resolve against `theme`.
+    #[must_use]
+    pub fn has_line_gradient(&self, theme: &ShapeTheme) -> bool {
+        if self.line(theme).is_none() {
+            return false;
+        }
+        let Some(gradient) = self.line.as_ref().and_then(|s| s.gradient.as_ref()) else {
+            return false;
+        };
+        match gradient {
+            ShapeFillGradient::Linear(grad) => grad.resolve_stops(&theme.colors).is_some(),
+            ShapeFillGradient::Effect(grad) => grad.resolve_stops(&theme.colors).is_some(),
+        }
+    }
+
     /// Whether [`Self::items`] draws the shape's own compound line as one line of its full
     /// width ([`Feature::CompoundOutline`]): a compound line other than a single one on a
     /// custom or complex preset geometry, which is still drawn as one stroke.
@@ -1428,16 +1444,13 @@ impl ShapeLook {
             .map(|axis| ResolvedGradient { axis, stops }))
     }
 
-    /// Returns `(grad_frame, shown, exact_quarters)` for evaluating this shape's stroke gradient:
-    /// expands the unrotated shape frame by half the stroke width along each stroked side so the
-    /// gradient covers the full stroked outline box as Word for Windows evaluates it.
-    fn stroke_gradient_box(
-        &self,
-        frame: Edges<Length>,
-        width: Length,
-    ) -> (Edges<Length>, Edges<Length>, Option<i64>) {
+    /// Returns the unrotated stroke-expanded bounding box of `frame` for a stroke of `width`:
+    /// widens each stroked side by `half_width(width)` (`width.max(THINNEST) / 2` toward zero)
+    /// so opaque and effect stroke gradients share one bounding-box rule.
+    #[must_use]
+    pub fn stroke_gradient_box(&self, frame: Edges<Length>, width: Length) -> Edges<Length> {
         let half = half_width(width);
-        let expanded = match self.geometry {
+        match self.geometry {
             Geometry::Line if frame.top == frame.bottom => Edges {
                 left: frame.left,
                 top: frame.top - half,
@@ -1456,19 +1469,68 @@ impl ShapeLook {
                 right: frame.right + half,
                 bottom: frame.bottom + half,
             },
+        }
+    }
+
+    /// Resolves a translucent or path stroke gradient (`<a:ln><a:gradFill>`) over the
+    /// stroke-expanded bounding box `bounds` against `theme`, or `Ok(None)` when the stroke has
+    /// no effect-picture gradient.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfRange`] when transforming a focus or axis coordinate overflows `Length`.
+    pub fn resolve_line_effect_gradient(
+        &self,
+        theme: &ShapeTheme,
+        bounds: Edges<Length>,
+    ) -> Result<Option<ResolvedEffectGradient>, OutOfRange> {
+        let Some(ShapeFillGradient::Effect(grad)) =
+            self.line.as_ref().and_then(|s| s.gradient.as_ref())
+        else {
+            return Ok(None);
         };
+        let (grad_frame, shown, exact_quarters) = self.stroke_gradient_frames(bounds);
+        self.resolve_effect_gradient_in(grad, theme, grad_frame, shown, exact_quarters)
+    }
+
+    /// Paints `commands` with this shape's opaque linear stroke gradient (`<a:ln><a:gradFill>`)
+    /// evaluated over the stroke-expanded bounding box `bounds` against `theme`, or `Ok(None)`
+    /// when the stroke has no opaque linear gradient.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfRange`] when transforming the gradient axis overflows `Length`.
+    pub fn line_gradient_item(
+        &self,
+        theme: &ShapeTheme,
+        bounds: Edges<Length>,
+        commands: Vec<PathCommand>,
+        fill_rule: FillRule,
+    ) -> Result<Option<Item>, OutOfRange> {
+        Ok(self.resolved_line_gradient_in(Some(theme), bounds)?.map(
+            |ResolvedGradient { axis, stops }| {
+                Item::Gradient(GradientItem::new(commands, fill_rule, axis, stops))
+            },
+        ))
+    }
+
+    /// Returns `(grad_frame, shown, exact_quarters)` for evaluating a stroke gradient over an
+    /// already-expanded stroke box `expanded`.
+    fn stroke_gradient_frames(
+        &self,
+        expanded: Edges<Length>,
+    ) -> (Edges<Length>, Edges<Length>, Option<i64>) {
         let exact_quarters = quarter_turns(self.rotation);
         let shown = shown_box(expanded, exact_quarters.unwrap_or(0));
         (expanded, shown, exact_quarters)
     }
 
     /// Resolves the opaque linear gradient stops and final-page axis for this shape's stroke
-    /// (`<a:ln><a:gradFill>`), or `Ok(None)` when the stroke has no opaque linear gradient.
-    fn resolved_line_gradient(
+    /// (`<a:ln><a:gradFill>`) over an already-expanded stroke box `bounds`.
+    fn resolved_line_gradient_in(
         &self,
         theme: Option<&ShapeTheme>,
-        frame: Edges<Length>,
-        width: Length,
+        bounds: Edges<Length>,
     ) -> Result<Option<ResolvedGradient>, OutOfRange> {
         let Some(ShapeFillGradient::Linear(grad)) =
             self.line.as_ref().and_then(|s| s.gradient.as_ref())
@@ -1479,10 +1541,21 @@ impl ShapeLook {
         let Some(stops) = grad.resolve_stops(&colors) else {
             return Ok(None);
         };
-        let (grad_frame, shown, exact_quarters) = self.stroke_gradient_box(frame, width);
+        let (grad_frame, shown, exact_quarters) = self.stroke_gradient_frames(bounds);
         Ok(self
             .linear_axis_in_page(grad.linear_params(), grad_frame, shown, exact_quarters)?
             .map(|axis| ResolvedGradient { axis, stops }))
+    }
+
+    /// Resolves the opaque linear gradient stops and final-page axis for this shape's stroke
+    /// (`<a:ln><a:gradFill>`), or `Ok(None)` when the stroke has no opaque linear gradient.
+    fn resolved_line_gradient(
+        &self,
+        theme: Option<&ShapeTheme>,
+        frame: Edges<Length>,
+        width: Length,
+    ) -> Result<Option<ResolvedGradient>, OutOfRange> {
+        self.resolved_line_gradient_in(theme, self.stroke_gradient_box(frame, width))
     }
 
     /// Renders the shape's fill and (solid/dashed/arrowed) outline into display items.
