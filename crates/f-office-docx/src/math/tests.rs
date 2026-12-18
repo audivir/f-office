@@ -2003,50 +2003,74 @@ fn takes_the_documents_default_places_of_limits_only_under_the_settings_variant(
     assert!(!beside("&#8747;", own, NaryLimitDefaults::Fixed));
 }
 
+/// The letters `i`, `n` and `k` of the lower limit, the upper limit and the element of the
+/// operators of `nary`, as math runs draw them.
+const LIMIT_LETTERS: (&str, &str, &str) = ("\u{1D456}", "\u{1D45B}", "\u{1D458}");
+/// The property that hides an operator's lower limit.
+const HIDE_LOWER: &str = r#"<m:subHide m:val="1"/>"#;
+/// The property that hides an operator's upper limit.
+const HIDE_UPPER: &str = r#"<m:supHide m:val="1"/>"#;
+
+/// The runs of a display sum whose properties `hide` hide its limits, read with the variant
+/// `hidden` of the content of hidden limits.
+fn hidden_limit_runs(hide: &str, hidden: crate::quirks::HiddenLimits) -> Vec<Run> {
+    let limits =
+        crate::reader::settings::NaryLimits::with(crate::quirks::NaryLimitDefaults::Fixed, hidden);
+    display_runs_with(
+        &nary("&#8721;", hide),
+        limits,
+        crate::props::MathDisplaySettings::default(),
+    )
+}
+
+/// The letters of `runs` in their order, without the thin spaces and the marks.
+fn letters(runs: &[Run]) -> String {
+    text(runs)
+        .chars()
+        .filter(|c| !matches!(c, '?' | '\u{2009}'))
+        .collect()
+}
+
+/// The math script of the run of `runs` that draws `letter`.
+fn script_of(runs: &[Run], letter: &str) -> Option<MathScript> {
+    runs.iter()
+        .find(|r| text(std::slice::from_ref(r)) == letter)
+        .and_then(|r| r.props.math_script)
+}
+
 #[test]
-fn moves_the_content_of_a_hidden_limit_to_the_next_part_that_is_shown() {
-    use crate::props::MathDisplaySettings;
-    use crate::quirks::{HiddenLimits, NaryLimitDefaults};
-    use crate::reader::settings::NaryLimits;
-    let read = |hide: &str, hidden: HiddenLimits| {
-        let limits = NaryLimits::with(NaryLimitDefaults::Fixed, hidden);
-        display_runs_with(
-            &nary("&#8721;", hide),
-            limits,
-            MathDisplaySettings::default(),
-        )
-    };
-    // The letters of the runs in their order, without the thin spaces and the marks.
-    let letters = |runs: &[Run]| -> String {
-        text(runs)
-            .chars()
-            .filter(|c| !matches!(c, '?' | '\u{2009}'))
-            .collect()
-    };
-    let script_of = |runs: &[Run], letter: &str| {
-        runs.iter()
-            .find(|r| text(std::slice::from_ref(r)) == letter)
-            .and_then(|r| r.props.math_script)
-    };
-    let (i, n, k) = ("\u{1D456}", "\u{1D45B}", "\u{1D458}");
-    let lower = r#"<m:subHide m:val="1"/>"#;
-    let upper = r#"<m:supHide m:val="1"/>"#;
-    // Dropped, a hidden limit draws nothing.
-    assert_eq!(
-        letters(&read(lower, HiddenLimits::Dropped)),
-        format!("{n}\u{2211}{k}")
-    );
-    // A hidden lower limit's content starts the upper limit, at its size.
-    let moved = read(lower, HiddenLimits::NextPart);
+fn draws_nothing_of_a_hidden_limit_under_the_dropped_variant() {
+    let (_, n, k) = LIMIT_LETTERS;
+    let runs = hidden_limit_runs(HIDE_LOWER, crate::quirks::HiddenLimits::Dropped);
+    assert_eq!(letters(&runs), format!("{n}\u{2211}{k}"));
+}
+
+#[test]
+fn moves_the_content_of_a_hidden_lower_limit_to_the_start_of_the_upper_limit() {
+    let (i, n, k) = LIMIT_LETTERS;
+    let moved = hidden_limit_runs(HIDE_LOWER, crate::quirks::HiddenLimits::NextPart);
     assert_eq!(letters(&moved), format!("{i}{n}\u{2211}{k}"));
+    // At the upper limit's size.
     assert_eq!(script_of(&moved, i), script_of(&moved, n));
-    // A hidden upper limit's content starts the element, at its size.
-    let moved = read(upper, HiddenLimits::NextPart);
+}
+
+#[test]
+fn moves_the_content_of_a_hidden_upper_limit_to_the_start_of_the_element() {
+    let (i, n, k) = LIMIT_LETTERS;
+    let moved = hidden_limit_runs(HIDE_UPPER, crate::quirks::HiddenLimits::NextPart);
     assert_eq!(letters(&moved), format!("\u{2211}{i}{n}{k}"));
+    // At the element's size.
     assert_eq!(script_of(&moved, n), script_of(&moved, k));
     assert_ne!(script_of(&moved, i), script_of(&moved, k));
-    // With both hidden, the lower limit's content and then the upper limit's start the element.
-    let moved = read(&format!("{lower}{upper}"), HiddenLimits::NextPart);
+}
+
+#[test]
+fn moves_the_content_of_both_hidden_limits_in_their_order_to_the_start_of_the_element() {
+    let (i, n, k) = LIMIT_LETTERS;
+    let moved = hidden_limit_runs(
+        &format!("{HIDE_LOWER}{HIDE_UPPER}"),
+        crate::quirks::HiddenLimits::NextPart,
+    );
     assert_eq!(letters(&moved), format!("\u{2211}{i}{n}{k}"));
     assert_eq!(script_of(&moved, i), script_of(&moved, k));
     assert_eq!(script_of(&moved, n), script_of(&moved, k));
