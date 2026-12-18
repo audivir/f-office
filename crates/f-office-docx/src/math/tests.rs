@@ -248,6 +248,27 @@ fn spaces_a_phantom_as_one_operand_unless_it_is_transparent() {
 }
 
 #[test]
+fn a_phantom_takes_its_control_properties() {
+    // A transparent phantom of the fraction a over b at the start of an equation, then y: the
+    // phantom's marks and the thin space after its fraction take the size of its m:ctrlPr.
+    let fraction =
+        "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    let math = format!(
+        r#"<m:phant><m:phantPr><m:transp/><m:ctrlPr><w:rPr><w:sz w:val="28"/></w:rPr></m:ctrlPr></m:phantPr><m:e>{fraction}</m:e></m:phant><m:r><m:t>y</m:t></m:r>"#
+    );
+    let sizes: Vec<_> = runs(&math)
+        .into_iter()
+        .filter(|run| match run.content.first() {
+            Some(Content::MathPhantom(_)) => true,
+            Some(Content::Text(text)) => text.contains('\u{2009}'),
+            _ => false,
+        })
+        .map(|run| run.props.size)
+        .collect();
+    assert_eq!(sizes, [Some(28); 3]);
+}
+
+#[test]
 fn writes_letters_in_math_italic_and_spaces_operators() {
     // A relation takes a no-break space and a hair space on each side, a binary operator a
     // no-break space.

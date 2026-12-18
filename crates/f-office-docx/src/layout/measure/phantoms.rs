@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use f_office_units::Length;
 
+use super::structures::close_italic_box;
 use crate::body::{PhantomMark, PhantomZeros};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
@@ -21,8 +22,9 @@ pub(in crate::layout) struct OpenPhantom {
 }
 
 /// Places a mark of a phantom in a paragraph's `pieces`, with the properties `props` of its
-/// run, whose face's baseline is the phantom's. At its end, the phantom takes away from its
-/// content the measures that `PhantomZeros` names.
+/// run, whose face's baseline is the phantom's. At its start, the glyph before it takes its
+/// italic correction; at its end, the phantom takes away from its content the measures that
+/// `PhantomZeros` names.
 pub(in crate::layout) fn mark(
     (shaper, _): (&mut Shaper, Device),
     (open, pieces): (&mut Vec<OpenPhantom>, &mut Vec<Piece>),
@@ -30,9 +32,14 @@ pub(in crate::layout) fn mark(
     props: &RunProps,
 ) {
     match mark {
-        PhantomMark::Start => open.push(OpenPhantom {
-            start: pieces.len(),
-        }),
+        PhantomMark::Start => {
+            // The glyph before the phantom takes its italic correction, whatever the phantom
+            // keeps of its width.
+            close_italic_box(shaper, pieces);
+            open.push(OpenPhantom {
+                start: pieces.len(),
+            });
+        }
         PhantomMark::End(zeros) => {
             let Some(phantom) = open.pop() else {
                 return;

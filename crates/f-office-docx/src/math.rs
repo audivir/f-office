@@ -849,10 +849,7 @@ fn parse_phantom(reader: &mut PartReader, node: NodeId, script: MathScript) -> S
     let props = doc.child(node, M, "phantPr");
     let on = |name: &str, default: bool| flag(doc, props, name).unwrap_or(default);
     StructureAtom {
-        control: ControlStyle {
-            props: math_props(script),
-            script,
-        },
+        control: make_control(reader, props, script),
         kind: StructureKind::Phantom(PhantomAtom {
             content,
             shown: on("show", true),

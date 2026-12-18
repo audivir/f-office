@@ -5372,6 +5372,25 @@ fn a_phantom_that_is_not_shown_draws_no_line_of_its_content() {
 }
 
 #[test]
+fn the_letter_before_a_phantom_takes_its_italic_correction() {
+    use testing::{FakeScripts, MATH_X};
+    // At 10 pt, x, a phantom of x that is not shown and takes no width, then 2: the 2 starts
+    // after the 5 pt of x and its italic correction, 1 pt, as after x alone.
+    let (x, two) = (math_run("x"), math_run("2"));
+    let gap = |between: &str| {
+        let list = equation_list(&format!("{x}{between}{two}"), &FakeScripts);
+        find(&list, '2').1 - find(&list, MATH_X).1
+    };
+    let phantom = format!(
+        r#"<m:phant><m:phantPr><m:show m:val="0"/><m:zeroWid/></m:phantPr><m:e>{x}</m:e></m:phant>"#
+    );
+    for between in ["", &phantom] {
+        let found = gap(between);
+        assert!((found - points(6)).abs() <= DOT, "{between} {found}");
+    }
+}
+
+#[test]
 fn starts_scripts_by_the_corners_of_their_base_and_leaves_a_space_after_them() {
     use testing::{FakeScripts, MATH_X};
     let (x, two) = (math_run("x"), math_run("2"));

@@ -1508,9 +1508,10 @@ fn emit_phantom(
     // edges stand outside its marks, as a bar structure's do, and the content goes on from the
     // state before it. Another phantom is spaced as one operand, and its content as a part of
     // its own, without those thin spaces.
+    let content = p.content.as_ref();
     let mut own = PrevState::default();
     let inner = if p.transparent {
-        emit_fraction_space_before_base(control, p.content.as_ref(), state, runs);
+        emit_fraction_space_before_base(control, content, state, runs);
         state.wants_fraction_space = false;
         state.after_grown_end = GrownEnd::None;
         &mut *state
@@ -1519,7 +1520,7 @@ fn emit_phantom(
     };
     runs.push(control.mark(Content::MathPhantom(PhantomMark::Start)));
     let start = runs.len();
-    if let Some(content) = &p.content {
+    if let Some(content) = content {
         let inner_ctx = PartEmitContext {
             script: control.script,
             outer_next: NextAfter::End,
@@ -1537,7 +1538,7 @@ fn emit_phantom(
     }
     runs.push(control.mark(Content::MathPhantom(PhantomMark::End(p.zeros))));
     if p.transparent {
-        emit_fraction_space_after_base(control, p.content.as_ref(), ctx.rest, state, runs);
+        emit_fraction_space_after_base(control, content, ctx.rest, state, runs);
     } else {
         state.finish_operand_structure();
     }
