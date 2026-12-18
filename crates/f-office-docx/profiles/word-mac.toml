@@ -423,6 +423,11 @@ value = "Nearest"
 [quirks.BarStructureDots]
 value = "Exact"
 
+# A radical measures a bar structure in its element by the ink of the bar at its place in the
+# layout.
+[quirks.RadicalBarStructures]
+value = "Ink"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

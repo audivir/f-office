@@ -3464,6 +3464,38 @@ pub enum BarStructureDots {
 }
 quirk!(BarStructureDots: Exact, GlyphBoxes);
 
+/// How a radical (`m:rad`) measures a bar structure (`m:bar`) in its element when it chooses its
+/// root sign and the sign's place: by the bar's ink at its place in the layout; with the white
+/// space that the box of the structure holds above an overbar (`OverbarExtraAscender`) and below
+/// an underbar (`UnderbarExtraDescender`), at that place; or at the place where the device draws
+/// the bar ([`BarStructureDots`]), with that white space or by the bar's ink alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadicalBarStructures {
+    /// By the ink of the bar at its place in the layout, as a glyph of the element counts.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Ink,
+    /// By the box of the bar at its place in the layout: its ink with the white space above an
+    /// overbar and below an underbar that the box of a bar structure holds.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Boxes,
+    /// By the box of the bar at the place where the device draws it: the drawn bar with the
+    /// white space above an overbar and below an underbar.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    DrawnBoxes,
+    /// By the ink of the bar at the place where the device draws it.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    DrawnInk,
+}
+quirk!(RadicalBarStructures: Ink, Boxes, DrawnBoxes, DrawnInk);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10231,6 +10263,8 @@ pub struct Quirks {
     pub(crate) fraction_bar_edges: FractionBarEdges,
     /// See [`BarStructureDots`].
     pub(crate) bar_structure_dots: BarStructureDots,
+    /// See [`RadicalBarStructures`].
+    pub(crate) radical_bar_structures: RadicalBarStructures,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11003,6 +11037,7 @@ pub const NAMES: &[&str] = &[
     MathShiftSize::NAME,
     FractionBarEdges::NAME,
     BarStructureDots::NAME,
+    RadicalBarStructures::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11471,6 +11506,7 @@ impl Quirks {
             math_shift_size: one(variant)?,
             fraction_bar_edges: one(variant)?,
             bar_structure_dots: one(variant)?,
+            radical_bar_structures: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -11907,6 +11943,7 @@ impl Quirks {
             |quirks| chosen(quirks.math_shift_size),
             |quirks| chosen(quirks.fraction_bar_edges),
             |quirks| chosen(quirks.bar_structure_dots),
+            |quirks| chosen(quirks.radical_bar_structures),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),

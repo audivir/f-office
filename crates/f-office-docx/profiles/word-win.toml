@@ -1316,6 +1316,11 @@ value = "WholeDotsUp"
 [quirks.BarStructureDots]
 value = "GlyphBoxes"
 
+# A radical measures a bar structure in its element by the ink of the bar at its place in the
+# layout.
+[quirks.RadicalBarStructures]
+value = "Ink"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]
