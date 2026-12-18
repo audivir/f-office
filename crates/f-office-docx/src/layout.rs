@@ -19,6 +19,7 @@ mod edit_route;
 mod endnotes;
 mod floating;
 mod frames;
+mod horizontal_runs;
 mod if_fields;
 mod incremental_state;
 mod line;

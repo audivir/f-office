@@ -16,6 +16,7 @@ use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
 use crate::character_class::CharacterClass;
 use crate::grid::{self, Device, Rounding};
 use crate::layout::floating::Size;
+use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
 use crate::layout::table::after;
 use crate::layout::{Layout, TurnedGlyphs, Within, decisions};
@@ -23,8 +24,8 @@ use crate::lines::{Line, Piece, Placed, Step, is_space, is_trailing_space};
 use crate::params;
 use crate::props::TabKind;
 use crate::text::{
-    DrawnTextFill, Face, FaceIndex, FontSide, HorizontalPlace, LINE_END_HYPHEN,
-    NON_BREAKING_HYPHEN, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, TextRelief,
+    DrawnTextFill, Face, FaceIndex, FontSide, HorizontalPart, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
+    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, TextRelief,
 };
 
 /// The visual order of a line's pieces as [`crate::layout::bidi::visual`] produced it, along
@@ -528,7 +529,12 @@ impl Layout<'_> {
         left_ends.write_before(index, (line, placed), builder);
         let glyph_of_piece = (glyph.ch, self.shaper.drawn_id(glyph).0, Some(index));
         builder.push(glyph_of_piece, at, placed, trailing);
-        builder.horizontal.extend(glyph.horizontal);
+        if glyph.horizontal.is_some() {
+            let shaping = (&self.shaper, &self.device);
+            builder
+                .horizontal
+                .extend(horizontal_runs::place_in(&line.placed, index, shaping));
+        }
         builder.shift_last(self.placement(glyph, (placed.advance, size), right_to_left));
         parts.join_to(builder);
     }
@@ -2954,12 +2960,15 @@ impl RunBuilder {
         }
     }
 
-    /// Whether the run takes `glyph`: a glyph of its face, and of its horizontal run that stands
-    /// upright where it holds one, else of none.
+    /// Whether the run takes `glyph`: a glyph of its face, which continues its horizontal run
+    /// that stands upright where it holds one, else of no such run.
     fn takes(&self, glyph: &crate::text::Glyph) -> bool {
         self.face == glyph.face
-            && self.horizontal.first().map(|place| place.run)
-                == glyph.horizontal.map(|place| place.run)
+            && match glyph.horizontal {
+                None => self.horizontal.is_empty(),
+                Some(HorizontalPart::Starts) => false,
+                Some(HorizontalPart::Continues) => !self.horizontal.is_empty(),
+            }
     }
 
     /// The span of the run's fill and lines: its extent, when it has some width.

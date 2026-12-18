@@ -844,7 +844,7 @@ pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GlyphSource,
-    HorizontalPlace, NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak,
+    HorizontalPart, NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak,
     ShapedBreak, SlashBreak, TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;

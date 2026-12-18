@@ -6,11 +6,12 @@ use f_office_units::{Length, div_round, div_round_i128, saturated};
 use super::face_of;
 use crate::grid::{Device, LowBaseline, Rounding};
 use crate::layout::decisions::{self, GridTies};
+use crate::layout::horizontal_runs;
 use crate::layout::{BaselineForm, Layout, Within};
 use crate::lines::{Line, LineEnd, Piece, Placed};
 use crate::params;
 use crate::props::{LineSpacing, ParaProps};
-use crate::text::{Face, FaceIndex, LineSizing, MathRoom};
+use crate::text::{Face, FaceIndex, HorizontalPart, LineSizing, MathRoom};
 
 /// The size of a line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -503,9 +504,7 @@ impl Layout<'_> {
             self.fit_room(line, (ascent, descent), rule)
         });
         let (ascent, descent, whole_single) =
-            self.turned_room((ascent, descent, whole_single), turned_room);
-        let (ascent, descent, whole_single) =
-            self.horizontal_room(line, (ascent, descent, whole_single));
+            self.turned_room(line, (ascent, descent, whole_single), turned_room);
         // On an aligned line (`w:textAlignment`), `top` may push above-win-top room past the
         // unaligned top, and vertical shifts may pull the deepest non-label bottom upward.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -897,15 +896,27 @@ impl Layout<'_> {
     /// ascent and half to the descent, and to the whole single line where the share is a whole
     /// number of its parts, which a size in half points always gives; then by the room
     /// `east_asian` that the line's faces made for East Asian text take of their grown lines,
-    /// once above and once below.
+    /// once above and once below. Each side of the axis of `line` then takes at least half the
+    /// width of its widest horizontal run that stands upright ([`Self::horizontal_room`]).
     fn turned_room(
         &self,
+        line: &Line,
+        sides: (Length, Length, Option<i64>),
+        room: (Length, (Length, Option<i64>)),
+    ) -> (Length, Length, Option<i64>) {
+        let shared = self
+            .turned_share()
+            .map_or(sides, |share| Self::shared_turned_room(sides, room, share));
+        self.horizontal_room(line, shared)
+    }
+
+    /// The ascent, the descent and the whole single line of [`Self::turned_room`] grown by the
+    /// share `part` of `whole` of the size, and by the East Asian room.
+    fn shared_turned_room(
         (ascent, descent, whole_single): (Length, Length, Option<i64>),
         (size, (east_asian, whole_east_asian)): (Length, (Length, Option<i64>)),
+        (part, whole): (i64, i64),
     ) -> (Length, Length, Option<i64>) {
-        let Some((part, whole)) = self.turned_share() else {
-            return (ascent, descent, whole_single);
-        };
         let room = size * part;
         let half = room.div_round(whole * 2);
         let parts = room.units() * params::HEIGHT_PARTS_PER_POINT;
@@ -931,12 +942,13 @@ impl Layout<'_> {
         line: &Line,
         (ascent, descent, whole_single): (Length, Length, Option<i64>),
     ) -> (Length, Length, Option<i64>) {
-        let half = line
-            .placed
-            .iter()
-            .filter_map(|placed| match placed.piece {
-                Piece::Glyph(glyph) => glyph.horizontal,
-                _ => None,
+        let starts = line.placed.iter().enumerate().filter(|(_, placed)| {
+            matches!(placed.piece, Piece::Glyph(glyph)
+                if glyph.horizontal == Some(HorizontalPart::Starts))
+        });
+        let half = starts
+            .filter_map(|(index, _)| {
+                horizontal_runs::place_in(&line.placed, index, (&self.shaper, &self.device))
             })
             .map(|place| place.width.div_toward_zero(2))
             .max();

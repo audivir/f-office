@@ -4686,7 +4686,7 @@ fn kinsoku_joins_spaces(
 /// fitted span (`w:fitText`) or one horizontal run that stands upright.
 fn one_unsplit_span(before: &Glyph, next: &Glyph) -> bool {
     (before.fit_text.is_some() && before.fit_text == next.fit_text)
-        || crate::text::HorizontalPlace::same_run(before, next)
+        || crate::text::HorizontalPart::continues(before, next)
 }
 
 /// Whether a word ends after a glyph: after a breaking dash (unless East Asian `kinsoku`

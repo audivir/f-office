@@ -1162,7 +1162,7 @@ fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
         ),
         (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
             if (a.fit_text.is_some() && a.fit_text == b.fit_text)
-                || crate::text::HorizontalPlace::same_run(&a, &b)
+                || crate::text::HorizontalPart::continues(&a, &b)
     )
 }
 

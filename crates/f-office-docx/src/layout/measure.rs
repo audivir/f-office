@@ -81,7 +81,6 @@ mod gap_minimums;
 mod group_chrs;
 mod grown_delimiters;
 mod horizontal_rules;
-mod horizontal_runs;
 mod hyphen_points;
 mod limits;
 mod matrices;
@@ -2159,11 +2158,7 @@ impl Layout<'_> {
             pieces.get_mut(offset..).unwrap_or_default(),
             &measured.off_grid,
         );
-        horizontal_runs::stand(
-            self.shaper.faces(),
-            &self.device,
-            pieces.get_mut(offset..).unwrap_or_default(),
-        );
+        self.stand_horizontal_runs(pieces.get_mut(offset..).unwrap_or_default());
         if let (Some(rules), Some(runs)) = (rules, runs) {
             pieces = hyphen_points::with_points(
                 pieces,
@@ -3112,9 +3107,7 @@ impl Layout<'_> {
             record_off_grid(&mut out.off_grid, index, &props);
             automatic_color(&mut props, (behind, self.story_text_color()));
             self.drawn_effects(&mut props);
-            if self.stands_horizontal(&props) {
-                props.unsupported.horizontal_run_drawn();
-            }
+            self.note_horizontal(&mut props);
             features.add(&props, || run.content.iter().any(draws_text));
             let mut first = true;
             for content in &run.content {
@@ -3820,10 +3813,28 @@ impl Layout<'_> {
             in_run_start,
             props.uses_complex_formatting(),
         );
-        if self.stands_horizontal(&props) {
-            let run = u32::try_from(start).unwrap_or(u32::MAX);
-            horizontal_runs::mark(pieces.get_mut(start..).unwrap_or_default(), run);
+        self.mark_horizontal(&props, pieces.get_mut(start..).unwrap_or_default());
+    }
+
+    /// Marks `pieces`, the text of a run with the properties `props`, as a horizontal run that
+    /// stands upright, where it is one ([`Self::stands_horizontal`]).
+    fn mark_horizontal(&self, props: &RunProps, pieces: &mut [Piece]) {
+        if self.stands_horizontal(props) {
+            super::horizontal_runs::mark(pieces);
         }
+    }
+
+    /// Notes in `props` that F-Office draws its horizontal run, where the run is one that stands
+    /// upright ([`Self::stands_horizontal`]).
+    fn note_horizontal(&self, props: &mut RunProps) {
+        if self.stands_horizontal(props) {
+            props.unsupported.horizontal_run_drawn();
+        }
+    }
+
+    /// Stands the horizontal runs of `pieces` upright ([`super::horizontal_runs::stand`]).
+    fn stand_horizontal_runs(&self, pieces: &mut [Piece]) {
+        super::horizontal_runs::stand(self.shaper.faces(), &self.device, pieces);
     }
 
     /// Whether the text of a run with the properties `props` is a horizontal run that stands

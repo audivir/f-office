@@ -1181,37 +1181,26 @@ pub struct Glyph {
     pub(crate) unsticky_ea_face: Option<FaceIndex>,
     /// Where the glyph comes from: the document's text, or a kashida that a justified line adds.
     pub(crate) source: GlyphSource,
-    /// Where the glyph lies across its vertical line when it is of a horizontal run that stands
-    /// upright there; else none.
-    pub(crate) horizontal: Option<HorizontalPlace>,
+    /// Which part of a horizontal run that stands upright in its vertical line the glyph is;
+    /// none for a glyph of no such run.
+    pub(crate) horizontal: Option<HorizontalPart>,
 }
 
-/// Where a glyph of a horizontal run (`w:eastAsianLayout` with `w:vert` on) lies in its vertical
-/// line, where the run stands upright as one block: its glyphs side by side across the line,
-/// from the run's left side, on one baseline along the line.
+/// Which part of a horizontal run (`w:eastAsianLayout` with `w:vert` on) a glyph is, where the
+/// run stands upright in its vertical line as one block: its glyphs side by side across the
+/// line, on one baseline along it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct HorizontalPlace {
-    /// The run that the glyph belongs to: the index of its first piece among the pieces of its
-    /// paragraph when it was measured, the same for each glyph of the run.
-    pub(crate) run: u32,
-    /// The run's width across the line: the sum of its glyphs' advances.
-    pub(crate) width: Length,
-    /// The glyph's distance across from the run's left side.
-    pub(crate) from_left: Length,
-    /// The distance along the line from the run's start to its baseline.
-    pub(crate) baseline: Length,
-    /// The distance along the line from the run's start to the place that the line gives the
-    /// glyph: none for the run's first glyph, which takes the run's length as its advance, and
-    /// that length for the others.
-    pub(crate) along: Length,
+pub(crate) enum HorizontalPart {
+    /// The run's first glyph, which takes the run's length along the line as its advance.
+    Starts,
+    /// A later glyph of the run, which takes no advance along the line.
+    Continues,
 }
 
-impl HorizontalPlace {
-    /// Whether the glyphs `a` and `b` are of one horizontal run that stands upright.
-    pub(crate) fn same_run(a: &Glyph, b: &Glyph) -> bool {
-        a.horizontal
-            .zip(b.horizontal)
-            .is_some_and(|(a, b)| a.run == b.run)
+impl HorizontalPart {
+    /// Whether the glyph `next` continues the horizontal run of the glyph `before`.
+    pub(crate) fn continues(before: &Glyph, next: &Glyph) -> bool {
+        before.horizontal.is_some() && next.horizontal == Some(Self::Continues)
     }
 }
 
