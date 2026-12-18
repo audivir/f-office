@@ -1,4 +1,5 @@
 packages:
+  - "locales"
   - "core"
   - "convert"
   - "docs"

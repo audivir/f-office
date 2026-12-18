@@ -1,0 +1,64 @@
+{
+  "name": "@f-office/locales",
+  "version": "0.10.0",
+  "description": "Shared BCP-47 locale metadata, zero-dependency ICU MessageFormat translator, and lazy translation catalogs for F-Office.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/f-hq/f-office.git",
+    "directory": "packages/locales"
+  },
+  "homepage": "https://f-office.org",
+  "bugs": "https://github.com/f-hq/f-office/issues",
+  "keywords": [
+    "f-office",
+    "i18n",
+    "locales",
+    "icu",
+    "translations",
+    "docx"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./en": {
+      "types": "./dist/catalogs/en.d.ts",
+      "default": "./dist/catalogs/en.js"
+    },
+    "./zh-Hans": {
+      "types": "./dist/catalogs/zh-Hans.d.ts",
+      "default": "./dist/catalogs/zh-Hans.js"
+    },
+    "./ja": {
+      "types": "./dist/catalogs/ja.d.ts",
+      "default": "./dist/catalogs/ja.js"
+    },
+    "./ar": {
+      "types": "./dist/catalogs/ar.d.ts",
+      "default": "./dist/catalogs/ar.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/locales.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "check": "pnpm build && pnpm typecheck && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}
