@@ -1342,6 +1342,11 @@ value = "AxisShare"
 [quirks.NaryLimitDefaults]
 value = "Settings"
 
+# The content of a hidden limit of an n-ary operator stands at the start of the next part of
+# the operator that is shown, in the order lower limit, upper limit, element.
+[quirks.HiddenLimits]
+value = "NextPart"
+
 # A superscript or subscript of an inline equation takes the room of its font's lines and of its
 # ink as drawn, with MathLeading at the equation's size above it.
 [quirks.ScriptRoom]

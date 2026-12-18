@@ -2180,13 +2180,47 @@ impl NaryLimits {
         }
     }
 
-    /// Whether the content of a hidden limit (`m:subHide`, `m:supHide`) moves to the start of
-    /// the next part of the operator that is shown, in the order lower limit, upper limit,
-    /// element. Without it, a hidden limit takes no room and draws nothing.
-    pub(crate) const fn moves_hidden_content(self) -> bool {
-        // quirk: HiddenLimits::NextPart (src/quirks.rs)
-        matches!(self.hidden, HiddenLimits::NextPart)
+    /// The part of the operator that takes the content of its hidden lower limit and of its
+    /// hidden upper limit (`m:subHide`, `m:supHide`), with `hidden` the limits that the operator
+    /// hides (lower, upper) and `upper` whether it has an upper limit (`m:sup`). `None` for a
+    /// limit that is shown, and for one whose content the target leaves out, so that it takes no
+    /// room and draws nothing. Else the content goes to the next part of the operator that is
+    /// shown, in the order lower limit, upper limit, element: a limit that is not hidden counts
+    /// as shown also when it is empty, and the element always counts as shown.
+    pub(crate) const fn hidden_content(
+        self,
+        (lower_hidden, upper_hidden): (bool, bool),
+        upper: bool,
+    ) -> (Option<NaryPart>, Option<NaryPart>) {
+        match self.hidden {
+            HiddenLimits::Dropped => (None, None),
+            // quirk: HiddenLimits::NextPart (src/quirks.rs)
+            HiddenLimits::NextPart => {
+                let lower = if !lower_hidden {
+                    None
+                } else if upper && !upper_hidden {
+                    Some(NaryPart::UpperLimit)
+                } else {
+                    Some(NaryPart::Element)
+                };
+                let upper = if upper_hidden {
+                    Some(NaryPart::Element)
+                } else {
+                    None
+                };
+                (lower, upper)
+            }
+        }
     }
+}
+
+/// A part of an n-ary operator that takes the content of a hidden limit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NaryPart {
+    /// The upper limit (`m:sup`).
+    UpperLimit,
+    /// The element (`m:e`).
+    Element,
 }
 
 /// How the reader draws a picture whose shape is rotated (`a:xfrm rot`), and the box that the
@@ -2277,6 +2311,21 @@ impl TurnedPictures {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gives_the_content_of_a_hidden_limit_to_the_next_part_that_is_shown() {
+        let next = NaryLimits::with(NaryLimitDefaults::Fixed, HiddenLimits::NextPart);
+        let (upper, element) = (Some(NaryPart::UpperLimit), Some(NaryPart::Element));
+        assert_eq!(next.hidden_content((false, false), true), (None, None));
+        assert_eq!(next.hidden_content((true, false), true), (upper, None));
+        // Without an upper limit, or with a hidden one, the lower limit's content goes on to
+        // the element.
+        assert_eq!(next.hidden_content((true, false), false), (element, None));
+        assert_eq!(next.hidden_content((true, true), true), (element, element));
+        assert_eq!(next.hidden_content((false, true), true), (None, element));
+        let dropped = NaryLimits::with(NaryLimitDefaults::Fixed, HiddenLimits::Dropped);
+        assert_eq!(dropped.hidden_content((true, true), true), (None, None));
+    }
 
     /// A length of `milli` thousandths of a point.
     fn points(milli: i64) -> Length {

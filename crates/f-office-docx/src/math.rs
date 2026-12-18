@@ -21,6 +21,7 @@ use crate::props::{
     RunProps,
 };
 use crate::reader::PartReader;
+use crate::reader::settings::NaryPart;
 use crate::warnings::Feature;
 
 mod atoms;
@@ -1044,10 +1045,15 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
     let limit = |hidden: bool, name: &str| doc.child(node, M, name).filter(|_| !hidden);
     let (lower_node, upper_node) = (limit(lower_hidden, "sub"), limit(upper_hidden, "sup"));
     let element_node = doc.child(node, M, "e");
-    // The hidden limits whose content the target moves to the next part that is shown.
-    let moves = reader.nary_limits().moves_hidden_content();
-    let moved = |hidden: bool, name: &str| doc.child(node, M, name).filter(|_| hidden && moves);
-    let (lower_moved, upper_moved) = (moved(lower_hidden, "sub"), moved(upper_hidden, "sup"));
+    let (lower_goes, upper_goes) = reader.nary_limits().hidden_content(
+        (lower_hidden, upper_hidden),
+        doc.child(node, M, "sup").is_some(),
+    );
+    // The hidden limits whose content `part` takes, in their order.
+    let into = |part: NaryPart| {
+        [(lower_goes, "sub"), (upper_goes, "sup")]
+            .map(|(goes, name)| doc.child(node, M, name).filter(|_| goes == Some(part)))
+    };
     let grows = element_node.is_some() && flag(doc, props, "grow").unwrap_or(false);
     let outermost = script.style() == MathStyle::Display;
     let bare = lower_node.is_none() && upper_node.is_none();
@@ -1074,22 +1080,26 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
             lower_node.is_some() && upper_node.is_some(),
         ),
     );
-    // A hidden lower limit's content goes to the upper limit when it is shown, else with a
-    // hidden upper limit's content to the element.
-    let (into_upper, into_element) = match (lower_moved, upper_node) {
-        (Some(lower), Some(_)) => (Some(lower), [None, upper_moved]),
-        (lower, _) => (None, [lower, upper_moved]),
-    };
     let sub = lower_node.map(|n| ScriptedPart {
         part: parse_part(reader, n, lower_script, None, false),
         script: lower_script,
     });
     let sup = upper_node.map(|n| ScriptedPart {
-        part: parse_part_after(reader, &[into_upper], Some(n), (upper_script, false))
-            .unwrap_or_default(),
+        part: parse_part_after(
+            reader,
+            &into(NaryPart::UpperLimit),
+            Some(n),
+            (upper_script, false),
+        )
+        .unwrap_or_default(),
         script: upper_script,
     });
-    let element = parse_part_after(reader, &into_element, element_node, (script, true));
+    let element = parse_part_after(
+        reader,
+        &into(NaryPart::Element),
+        element_node,
+        (script, true),
+    );
     StructureAtom {
         control,
         kind: StructureKind::Nary(NaryAtom {

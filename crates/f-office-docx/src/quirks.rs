@@ -3569,7 +3569,7 @@ pub enum HiddenLimits {
     /// limit's, before the element's own content.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     NextPart,
 }
 quirk!(HiddenLimits: Dropped, NextPart);
