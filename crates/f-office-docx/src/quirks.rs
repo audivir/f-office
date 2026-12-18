@@ -2072,13 +2072,21 @@ pub enum TurnedAcrossDots {
     /// - status: derived
     #[default]
     FrameDots,
-    /// For text that reads up (`btLr`) in a cell aligned to the top, the frame starts at a top
-    /// that lies as far into a dot as the cell's text start lies across the page, and its
-    /// ties go down the frame with no rule of whole twips, so that every such line lies on a
-    /// whole dot across the page: one rounding of the cell's side and the line's place in the
-    /// cell, whatever the row's place down the page. Such a line's place across is then
-    /// written as the target's PDF writer writes a text object's start at that dot, with the
-    /// page's offset across. Every other turned cell keeps the places of `FrameDots`.
+    /// Every turned line lies on its own whole dot across the page, whatever the row's place
+    /// down the page. The frame's side lies on whole twips, the cell's text start rounded to
+    /// the nearest twip with a half up, and a line's exact place across is that side plus its
+    /// exact baseline in the frame and the shift of the cell's vertical alignment. Text that
+    /// reads up (`btLr`) lies at that place rounded to the nearest dot, a place exactly half a
+    /// dot past a whole dot taking the dot below where the fixed-point sum of the cell's text
+    /// start lies below the exact start, and the dot above otherwise. Text that reads down
+    /// (`tbRl`, `tbRlV`) lies where text that reads up from the far end of the used length
+    /// would, turned over about its exact place: the far end and the end as far beyond the
+    /// exact place each rounded to the nearest dot with a half up, less the exact place rounded
+    /// to the nearest dot with a half down. For text that reads up in a cell aligned to the top,
+    /// the frame starts at a top that lies as far into a dot as the cell's text start lies
+    /// across the page, and its ties go down the frame with no rule of whole twips; every other
+    /// frame starts at its row's top. Each line's place across is then written as the target's
+    /// PDF writer writes a text object's start at that dot, with the page's offset across.
     ///
     /// - class: undocumented
     /// - status: derived

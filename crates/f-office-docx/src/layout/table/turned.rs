@@ -3,8 +3,10 @@
 
 use super::{Slot, align};
 use crate::body::Section;
-use crate::grid::TextObject;
-use crate::layout::{CellPlace, Column, Layout, LineTurn, TurnedGlyphs, Within, decisions};
+use crate::grid::{Device, TextObject};
+use crate::layout::{
+    CellPlace, Column, Layout, LineTurn, PlacedLine, TurnedGlyphs, Within, decisions,
+};
 use crate::table::{TextDirection, VerticalAlign};
 use f_office_paint::{FillRule, GroupPlaces, Item, PathCommand, PathItem, Point, Turn};
 use f_office_units::Length;
@@ -91,6 +93,7 @@ impl Layout<'_> {
         let row_top = top + slot.margins.top;
         let along = (bottom - slot.margins.bottom - row_top).max(Length::ZERO);
         let dots = self.turned_dots(turn, slot.align());
+        let tie = self.turned_side_rest(&upright, true);
         // For text that reads up, the frame's top side turns to the cell's text start.
         let frame_top = self.turned_frame_top(row_top, left, dots);
         let (start, lines) = (self.items.len(), self.output.placed.len());
@@ -151,6 +154,19 @@ impl Layout<'_> {
             (left + across, row_top)
         };
         let from = (left, frame_top - down);
+        let line_dots = decisions::page_dots_turn(&self.context.quirks, ()).is_some();
+        if line_dots {
+            let frame = TurnedFrame {
+                turn,
+                left,
+                across,
+                top: frame_top,
+                down,
+                used,
+                tie,
+            };
+            self.place_turned_lines((start, lines), &frame);
+        }
         let images = if decisions::upright_picture(&self.context.quirks, ()).is_some() {
             TurnedImages::MoveUpright
         } else {
@@ -161,7 +177,7 @@ impl Layout<'_> {
         }
         // Lines on the page's dots take the place across that the writer writes for a text
         // object's start there.
-        if dots {
+        if line_dots {
             let object = TextObject::of(&self.device);
             for item in self.items.items_mut_from(start) {
                 write_across(item, &object);
@@ -171,6 +187,25 @@ impl Layout<'_> {
         for line in placed {
             let own = line.text.turn.as_deref().copied();
             line.text.turn = Some(Box::new(turn_frame(own, (from, origin), turn)));
+        }
+    }
+
+    /// Moves each line of a turned cell's frame, whose items start at the item `start` and whose
+    /// records at the record `lines`, down the frame to the place that puts it on its own whole
+    /// dot across the page ([`TurnedFrame::line_shift`]), with the items that it drew. A line
+    /// that the layout carries elsewhere keeps its place.
+    fn place_turned_lines(&mut self, (start, lines): (usize, usize), frame: &TurnedFrame) {
+        let placed = self.output.placed.get(lines..).unwrap_or_default();
+        let mut shifts: Vec<(usize, Length)> = placed
+            .iter()
+            .filter_map(|line| Some((line.item.index()?, frame.line_shift(&self.device, line))))
+            .filter(|&(first, _)| first >= start)
+            .collect();
+        shifts.sort_by_key(|&(first, _)| first);
+        let end = self.items.len();
+        let nexts: Vec<usize> = shifts.iter().skip(1).map(|&(first, _)| first).collect();
+        for (&(first, dy), next) in shifts.iter().zip(nexts.into_iter().chain([end])) {
+            self.shift(first..next, dy);
         }
     }
 
@@ -195,10 +230,11 @@ impl Layout<'_> {
         }
     }
 
-    /// Whether the lines of a turned cell whose text turns by `turn` and that is aligned as
-    /// `align` says lie on the page's dots across the page: where the target puts them there
-    /// ([`decisions::page_dots_turn`]), for text that reads up in a cell aligned to the top;
-    /// every other turned cell's lines lie on the frame's dots.
+    /// Whether the frame of a turned cell whose text turns by `turn` and that is aligned as
+    /// `align` says starts on the page's dots across the page: where the target puts the lines
+    /// there ([`decisions::page_dots_turn`]), for text that reads up in a cell aligned to the
+    /// top; every other turned cell's frame starts at its row's top, and its lines then move to
+    /// their own dots ([`Self::place_turned_lines`]).
     fn turned_dots(&self, turn: Turn, align: Option<VerticalAlign>) -> bool {
         decisions::page_dots_turn(&self.context.quirks, turn)
             .is_some_and(|turn| turn == UP && matches!(align, Some(VerticalAlign::Top) | None))
@@ -233,6 +269,58 @@ impl Layout<'_> {
         } else {
             row_top
         }
+    }
+}
+
+/// The exact geometry of a turned cell's upright frame, from which each of its lines takes its
+/// own whole dot across the page where the target puts the lines on the page's dots.
+struct TurnedFrame {
+    /// The turn of the cell's text.
+    turn: Turn,
+    /// The cell's exact text start across the page.
+    left: Length,
+    /// The cell's text width across the page.
+    across: Length,
+    /// The frame's top, down the frame.
+    top: Length,
+    /// The exact shift of the frame's lines across the cell for its vertical alignment.
+    down: Length,
+    /// The length across the cell that the lines take, with the space after the last one.
+    used: Length,
+    /// The side on which the fixed-point sum of the cell's text start lies from the exact start
+    /// (`Device::parts_side`): a place of text that reads up exactly half a dot past a whole
+    /// dot takes the dot below where it lies below, and the dot above otherwise.
+    tie: i64,
+}
+
+impl TurnedFrame {
+    /// How far down the frame the line `line` moves so that it lies on its own whole dot across
+    /// the page. The frame's sides lie on whole twips, the text start rounded to the nearest
+    /// twip with a half up, and the line's exact place across the page is the side plus its
+    /// exact baseline in the frame and the alignment's shift. Text that reads up lies at that
+    /// place rounded to the nearest dot, a tie as [`Self::tie`] says. Text that reads down lies
+    /// at the dot that the same rounding gives it as text that reads up from the far end of the
+    /// used length, turned over about its exact place: the far end and the end as far beyond
+    /// the exact place each rounded to the nearest dot with a half up, less the exact place
+    /// rounded to the nearest dot with a half down.
+    fn line_shift(&self, device: &Device, line: &PlacedLine) -> Length {
+        let exact = line.top + line.unrounded_baseline - self.top;
+        let drawn = line.top + line.baseline - self.top;
+        let side = self.left.nearest_whole(Length::UNITS_PER_TWIP);
+        if self.turn == UP {
+            let place = side + exact + self.down;
+            let dot = if self.tie < 0 {
+                device.snap_half_down(place)
+            } else {
+                device.snap(place)
+            };
+            return dot - (self.left + drawn + self.down);
+        }
+        let place = side + self.across - exact - self.down;
+        let far = side + self.across - self.down - self.used;
+        let dot =
+            device.snap(far) + device.snap(place + place - far) - device.snap_half_down(place);
+        self.left + self.across - drawn - self.down - dot
     }
 }
 

@@ -209,13 +209,17 @@ fn puts_a_turned_line_on_one_whole_dot_across_in_every_row_where_the_target_does
 }
 
 #[test]
-fn keeps_the_places_from_the_row_top_for_other_turned_cells_where_the_target_does() {
-    // Text that reads down, and text that reads up in a centred or bottom-aligned cell, lies
-    // where it lies without the rule.
+fn puts_every_turned_line_on_one_whole_dot_across_in_every_row_where_the_target_does() {
+    // Text that reads down, and text that reads up in a centred or bottom-aligned cell, takes
+    // its own whole dot from the cell's side, whatever the fraction of a dot at which its row
+    // starts; laid out from each row's top, it moves with that fraction.
     for (direction, align) in [("tbRl", "top"), ("btLr", "center"), ("btLr", "bottom")] {
         let page = turned_row_places(direction, align, TurnedAcrossDots::PageDots);
+        assert!(
+            page.iter().all(|&x| x == page[0] && x.rem_euclid(DOT) == 0),
+            "{direction} {align}: {page:?}"
+        );
         let frame = turned_row_places(direction, align, TurnedAcrossDots::FrameDots);
-        assert_eq!(page, frame, "{direction} {align}");
         assert!(
             frame.iter().any(|&x| x != frame[0]),
             "{direction} {align}: {frame:?}"
@@ -469,11 +473,21 @@ fn includes_cell_end_after_spacing_in_turned_cell_alignment() {
                     xa - x0
                 );
                 // Automatic space after is dropped at turned cell end under HTML auto spacing.
+                // The line of a paragraph with a space after keeps its box's other baseline,
+                // whose exact place can lie on the other side of a half dot.
                 let x_auto = run_x(&make_body(direction, align, auto, plain_next), mode);
-                assert_eq!(x_auto, x0, "mode={mode} {direction} {align} auto");
+                assert!(
+                    (x_auto - x0).abs() <= DOT,
+                    "mode={mode} {direction} {align} auto: {}",
+                    x_auto - x0
+                );
                 // Contextual spacing drops space after when the next cell shares the same style.
                 let x_ctx = run_x(&make_body(direction, align, ctx, ctx_next), mode);
-                assert_eq!(x_ctx, x0, "mode={mode} {direction} {align} ctx");
+                assert!(
+                    (x_ctx - x0).abs() <= DOT,
+                    "mode={mode} {direction} {align} ctx: {}",
+                    x_ctx - x0
+                );
             }
         }
     }
