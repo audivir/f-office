@@ -33,10 +33,11 @@ use gpui_component::{
 
 use super::browser_keys::KeyHost;
 use super::command::{Command, has_pagination, pressed, subscript, superscript};
-use super::command_table::{RunCommand, TopMenu, row, rows, same_zoom};
+use super::command_table::{RunCommand, TopMenu, row, rows, same_zoom, submenu_label};
 use super::table_picker::TablePicker;
 use super::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, ListKind, SelectionFormat};
+use crate::i18n::{MessageKey, t};
 use crate::theme::size;
 
 /// The key context of the menu bar, where Left, Right and Escape move between the menus.
@@ -156,16 +157,21 @@ pub fn checked(command: &Command, state: &ChromeState) -> Option<bool> {
     }
 }
 
-/// The label of a menu item, for the items whose label follows the selection.
-fn label(command: &Command, label: &SharedString, format: &SelectionFormat) -> SharedString {
+/// The localized label of a menu item, for the items whose label follows the selection.
+fn label(
+    command: &Command,
+    localized: SharedString,
+    format: &SelectionFormat,
+    cx: &App,
+) -> SharedString {
     match command {
         Command::Editor(EditorCommand::ToggleSpaceBefore) if format.has_space_before => {
-            "Remove space before paragraph".into()
+            t(cx, MessageKey::EditorCmdRemoveSpaceBefore)
         }
         Command::Editor(EditorCommand::ToggleSpaceAfter) if format.has_space_after => {
-            "Remove space after paragraph".into()
+            t(cx, MessageKey::EditorCmdRemoveSpaceAfter)
         }
-        _ => label.clone(),
+        _ => localized,
     }
 }
 
@@ -213,9 +219,12 @@ fn fill_entries(
                     .get(index..end)
                     .map(<[MenuEntry]>::to_vec)
                     .unwrap_or_default();
-                menu = menu.submenu(*name, window, cx, move |submenu, window, cx| {
-                    fill(submenu, &children, depth + 1, window, cx)
-                });
+                menu = menu.submenu(
+                    submenu_label(name, cx),
+                    window,
+                    cx,
+                    move |submenu, window, cx| fill(submenu, &children, depth + 1, window, cx),
+                );
                 index = end;
             }
             None => {
@@ -337,7 +346,7 @@ impl EditorShell {
             }
             Some(MenuEntry {
                 command: row.command.clone(),
-                label: label(&row.command, &row.label, &state.format),
+                label: label(&row.command, row.localized_label(cx), &state.format, cx),
                 path: place.path,
                 top_group: place.top_group,
                 group: place.group,
@@ -409,7 +418,7 @@ impl EditorShell {
                 cx,
             )
             .action_context(document.clone())
-            .accessibility_label(menu.label())
+            .accessibility_label(menu.localized_label(cx))
         });
         // The popup gives the focus back to the document itself, its action context, before it
         // runs an item and when it closes with none, so its close leaves the focus where the
@@ -521,7 +530,7 @@ impl EditorShell {
                     .px(px(MENU_TEXT_INSET))
                     .rounded(px(size::RADIUS_CONTROL - 2.0))
                     .text_size(px(size::TEXT))
-                    .label(menu.label())
+                    .label(menu.localized_label(cx))
                     .selected(is_open)
                     .on_mouse_down(
                         MouseButton::Left,

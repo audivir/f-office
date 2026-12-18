@@ -313,12 +313,12 @@ fn render_segment(
             i += 1;
             continue;
         }
-        if b == b'{' {
-            if let Some((expr, next_idx)) = extract_braced(input, i) {
-                render_expression(expr, locale, args, out);
-                i = next_idx;
-                continue;
-            }
+        if b == b'{'
+            && let Some((expr, next_idx)) = extract_braced(input, i)
+        {
+            render_expression(expr, locale, args, out);
+            i = next_idx;
+            continue;
         }
         let ch = next_char(input, &mut i);
         out.push(ch);

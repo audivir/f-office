@@ -14,18 +14,21 @@ use super::browser_keys::KeyHost;
 use super::command::{
     ALIGNMENTS, BORDER_ITEMS, BORDER_STYLES, BORDER_WIDTHS, BULLETS, COLUMN_COUNTS, Command,
     LINE_SPACINGS, MENU_STYLES, NUMBERINGS, PAGINATION_FLAGS, alignment_name, border_command,
-    border_item_label, border_item_name, border_style_label, border_style_name, border_width_label,
-    bullet_label, bullet_name, columns_label, line_spacing_label, line_spacing_name,
-    numbering_label, numbering_name, pagination_label, pagination_name, style_label, style_name,
-    theme_name, zoom_name,
+    border_item_label, border_item_label_for, border_item_name, border_style_label,
+    border_style_label_for, border_style_name, border_width_label, bullet_label, bullet_label_for,
+    bullet_name, columns_label, columns_label_for, line_spacing_label, line_spacing_label_for,
+    line_spacing_name, numbering_label, numbering_label_for, numbering_name, pagination_label,
+    pagination_label_for, pagination_name, style_label, style_label_for, style_name, theme_name,
+    zoom_name,
 };
-use super::measure::{UNITS, unit_label, unit_name};
+use super::measure::{UNITS, unit_label, unit_label_for, unit_name};
 use super::palette::STANDARD_COLORS;
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Alignment, BuiltInStyle, EditorCommand, HostAction, TableEdit, ThemeMode, ZoomLevel,
 };
 use crate::host::message::kind_name;
+use crate::i18n::{MessageKey, t};
 
 /// The key context of the editor's window, in which the table's keys are bound.
 pub const CONTEXT: &str = "EditorShell";
@@ -82,6 +85,26 @@ impl TopMenu {
             TopMenu::Tools => "Tools",
             TopMenu::Help => "Help",
         }
+    }
+
+    /// The menu's [`MessageKey`] for UI localization.
+    #[must_use]
+    pub const fn label_key(self) -> MessageKey {
+        match self {
+            TopMenu::File => MessageKey::CommonFile,
+            TopMenu::Edit => MessageKey::CommonEdit,
+            TopMenu::View => MessageKey::CommonView,
+            TopMenu::Insert => MessageKey::CommonInsert,
+            TopMenu::Format => MessageKey::CommonFormat,
+            TopMenu::Tools => MessageKey::CommonTools,
+            TopMenu::Help => MessageKey::CommonHelp,
+        }
+    }
+
+    /// The menu's localized title.
+    #[must_use]
+    pub fn localized_label(self, cx: &App) -> SharedString {
+        t(cx, self.label_key())
     }
 
     /// The menu's name for a page that embeds the editor, such as `file`.
@@ -172,6 +195,161 @@ pub fn label(command: &Command) -> SharedString {
         .unwrap_or_default()
 }
 
+/// The localized label of a command in the table, or an empty label.
+#[must_use]
+pub fn label_for(command: &Command, cx: &App) -> SharedString {
+    row(command)
+        .map(|row| row.localized_label(cx))
+        .unwrap_or_default()
+}
+
+/// Translates a submenu path segment from `MenuPlace::path` into the active UI locale.
+#[must_use]
+pub fn submenu_label(segment: &str, cx: &App) -> SharedString {
+    let key = match segment {
+        "Export" => Some(MessageKey::CommonExport),
+        "Zoom" => Some(MessageKey::CommonZoom),
+        "Theme" => Some(MessageKey::CommonTheme),
+        "Measurement units" => Some(MessageKey::EditorMenuMeasurementUnits),
+        "Break" => Some(MessageKey::EditorMenuBreak),
+        "Text" => Some(MessageKey::EditorMenuText),
+        "Size" => Some(MessageKey::EditorMenuSize),
+        "Paragraph styles" => Some(MessageKey::EditorMenuParagraphStyles),
+        "Align & indent" => Some(MessageKey::EditorMenuAlignIndent),
+        "Line & paragraph spacing" => Some(MessageKey::EditorMenuLineSpacing),
+        "Bullets & numbering" => Some(MessageKey::EditorMenuBulletsNumbering),
+        "Numbering library" => Some(MessageKey::EditorMenuNumberingLibrary),
+        "Bullet library" => Some(MessageKey::EditorMenuBulletLibrary),
+        "Columns" => Some(MessageKey::EditorMenuColumns),
+        "Table" => Some(MessageKey::EditorMenuTable),
+        "Borders" => Some(MessageKey::EditorMenuBorders),
+        "Line style" => Some(MessageKey::EditorMenuLineStyle),
+        "Line weight" => Some(MessageKey::EditorMenuLineWeight),
+        "Border color" => Some(MessageKey::EditorMenuBorderColor),
+        _ => None,
+    };
+    match key {
+        Some(key) => t(cx, key),
+        None => SharedString::from(segment.to_owned()),
+    }
+}
+
+impl CommandRow {
+    /// Returns this command row's label in the active UI locale.
+    #[must_use]
+    pub fn localized_label(&self, cx: &App) -> SharedString {
+        localized_command_label(&self.command, &self.label, cx)
+    }
+}
+
+/// Resolves the localized label of `command`, falling back to `canonical` for numeric or color
+/// entries (such as `50%`, `¼ pt`, or standard color swatches).
+#[must_use]
+pub fn localized_command_label(
+    command: &Command,
+    canonical: &SharedString,
+    cx: &App,
+) -> SharedString {
+    use EditorCommand as E;
+    match command {
+        Command::Host(action) => {
+            let key = match action {
+                HostAction::NewDocument => Some(MessageKey::CommonNew),
+                HostAction::OpenFile => Some(MessageKey::CommonOpenEllipsis),
+                HostAction::DownloadDocx => Some(MessageKey::CommonDownloadDocx),
+                HostAction::ExportPdf => Some(MessageKey::CommonExportPdf),
+                HostAction::ExportDocx => Some(MessageKey::CommonExportDocx),
+                HostAction::ExportText => Some(MessageKey::CommonExportText),
+                HostAction::ExportMarkdown => Some(MessageKey::CommonExportMarkdown),
+                HostAction::Print => Some(MessageKey::CommonPrintEllipsis),
+                HostAction::MoveToTrash => Some(MessageKey::EditorCmdMoveToTrash),
+                HostAction::CloseDocument => Some(MessageKey::CommonClose),
+                HostAction::About => Some(MessageKey::CommonAboutFOffice),
+                HostAction::Share => Some(MessageKey::CommonShare),
+                _ => None,
+            };
+            key.map_or_else(|| canonical.clone(), |k| t(cx, k))
+        }
+        Command::Paste(PasteKind::Formatted) => t(cx, MessageKey::CommonPaste),
+        Command::Paste(PasteKind::TextOnly) => t(cx, MessageKey::EditorCmdPasteWithoutFormatting),
+        Command::Custom(_) => canonical.clone(),
+        Command::Editor(cmd) => match cmd {
+            E::FocusTitle => t(cx, MessageKey::CommonRename),
+            E::OpenPageSetup => t(cx, MessageKey::EditorCmdPageSetup),
+            E::Undo => t(cx, MessageKey::CommonUndo),
+            E::Redo => t(cx, MessageKey::CommonRedo),
+            E::Cut => t(cx, MessageKey::CommonCut),
+            E::Copy => t(cx, MessageKey::CommonCopy),
+            E::SelectAll => t(cx, MessageKey::CommonSelectAll),
+            E::DeleteSelection => t(cx, MessageKey::CommonDelete),
+            E::OpenFind => t(cx, MessageKey::CommonFind),
+            E::OpenReplace => t(cx, MessageKey::EditorCmdFindAndReplace),
+            E::ToggleRuler => t(cx, MessageKey::EditorCmdShowRuler),
+            E::ZoomIn => t(cx, MessageKey::CommonZoomIn),
+            E::ZoomOut => t(cx, MessageKey::CommonZoomOut),
+            E::SetZoom(level) => zoom_label_for(*level, cx),
+            E::SetTheme(mode) => theme_label_for(*mode, cx),
+            E::SetMeasurementUnit(unit) => unit_label_for(*unit, cx),
+            E::ToggleCompactChrome => t(cx, MessageKey::EditorCmdHideMenus),
+            E::OpenInsertImage => t(cx, MessageKey::EditorCmdImage),
+            E::OpenInsertTable => t(cx, MessageKey::EditorCmdTable),
+            E::OpenLinkPopover => t(cx, MessageKey::EditorCmdLink),
+            E::InsertHorizontalLine => t(cx, MessageKey::EditorCmdHorizontalLine),
+            E::InsertPageBreak => t(cx, MessageKey::EditorCmdPageBreak),
+            E::InsertColumnBreak => t(cx, MessageKey::EditorCmdColumnBreak),
+            E::ToggleBold => t(cx, MessageKey::EditorCmdBold),
+            E::ToggleItalic => t(cx, MessageKey::EditorCmdItalic),
+            E::ToggleUnderline => t(cx, MessageKey::EditorCmdUnderline),
+            E::ToggleStrikethrough => t(cx, MessageKey::EditorCmdStrikethrough),
+            E::ToggleSuperscript => t(cx, MessageKey::EditorCmdSuperscript),
+            E::ToggleSubscript => t(cx, MessageKey::EditorCmdSubscript),
+            E::GrowFontOnePoint => t(cx, MessageKey::EditorCmdIncreaseFontSize),
+            E::ShrinkFontOnePoint => t(cx, MessageKey::EditorCmdDecreaseFontSize),
+            E::ApplyStyle(style) => style_label_for(*style, cx),
+            E::Align(alignment) => alignment_label_for(*alignment, cx),
+            E::IncreaseIndent => t(cx, MessageKey::EditorCmdIncreaseIndent),
+            E::DecreaseIndent => t(cx, MessageKey::EditorCmdDecreaseIndent),
+            E::OpenIndentation => t(cx, MessageKey::EditorCmdIndentationOptions),
+            E::SetLineSpacing(preset) => line_spacing_label_for(*preset, cx),
+            E::ToggleSpaceBefore => t(cx, MessageKey::EditorCmdAddSpaceBefore),
+            E::ToggleSpaceAfter => t(cx, MessageKey::EditorCmdAddSpaceAfter),
+            E::OpenSpacing => t(cx, MessageKey::EditorCmdCustomSpacing),
+            E::TogglePagination(flag) => pagination_label_for(*flag, cx),
+            E::ToggleNumberedList => t(cx, MessageKey::EditorCmdNumberedList),
+            E::ToggleBulletedList => t(cx, MessageKey::EditorCmdBulletedList),
+            E::ApplyNumbering(choice) => numbering_label_for(*choice, cx),
+            E::ApplyBullets(choice) => bullet_label_for(*choice, cx),
+            E::SetColumns(count) => columns_label_for(*count, cx),
+            E::TogglePaintFormat => t(cx, MessageKey::EditorCmdPaintFormat),
+            E::CopyFormatting => t(cx, MessageKey::EditorCmdCopyFormatting),
+            E::PasteFormatting => t(cx, MessageKey::EditorCmdPasteFormatting),
+            E::EditTable(TableEdit::InsertRowAbove) => t(cx, MessageKey::EditorCmdInsertRowAbove),
+            E::EditTable(TableEdit::InsertRowBelow) => t(cx, MessageKey::EditorCmdInsertRowBelow),
+            E::EditTable(TableEdit::InsertColumnLeft) => {
+                t(cx, MessageKey::EditorCmdInsertColumnLeft)
+            }
+            E::EditTable(TableEdit::InsertColumnRight) => {
+                t(cx, MessageKey::EditorCmdInsertColumnRight)
+            }
+            E::EditTable(TableEdit::DeleteRow) => t(cx, MessageKey::EditorCmdDeleteRow),
+            E::EditTable(TableEdit::DeleteColumn) => t(cx, MessageKey::EditorCmdDeleteColumn),
+            E::EditTable(TableEdit::DeleteTable) => t(cx, MessageKey::EditorCmdDeleteTable),
+            E::ApplyBorderPen(sides) => border_item_label_for(Some(*sides), cx),
+            E::SetCellBorders { line: None, .. } => border_item_label_for(None, cx),
+            E::SetBorderPenStyle(style) => border_style_label_for(*style, cx),
+            E::SetBorderPenColor(None) => t(cx, MessageKey::EditorBorderAutomatic),
+            E::OpenTableProperties => t(cx, MessageKey::EditorCmdTableProperties),
+            E::ClearFormatting => t(cx, MessageKey::EditorCmdClearFormatting),
+            E::OpenWordCount => t(cx, MessageKey::EditorCmdWordCount),
+            E::OpenMenuSearch => t(cx, MessageKey::EditorCmdSearchMenus),
+            E::OpenShortcuts => t(cx, MessageKey::CommonKeyboardShortcuts),
+            E::SaveNow => t(cx, MessageKey::EditorCmdSaveNow),
+            E::InsertLineBreak => t(cx, MessageKey::EditorCmdLineBreak),
+            _ => canonical.clone(),
+        },
+    }
+}
+
 /// The zoom levels of the View menu and the zoom list.
 pub const ZOOM_LEVELS: [ZoomLevel; 7] = [
     ZoomLevel::FitWidth,
@@ -191,6 +369,15 @@ pub fn zoom_label(level: ZoomLevel) -> SharedString {
     }
 }
 
+/// The localized name of a zoom level.
+#[must_use]
+pub fn zoom_label_for(level: ZoomLevel, cx: &App) -> SharedString {
+    match level.percent() {
+        None => t(cx, MessageKey::CommonZoomFitWidth),
+        Some(percent) => SharedString::from(format!("{percent}%")),
+    }
+}
+
 /// Whether two zoom levels show the same zoom: 100% is the actual size.
 pub fn same_zoom(one: ZoomLevel, other: ZoomLevel) -> bool {
     one.percent() == other.percent()
@@ -205,6 +392,16 @@ pub fn theme_label(mode: ThemeMode) -> &'static str {
     }
 }
 
+/// The localized name of a theme choice.
+#[must_use]
+pub fn theme_label_for(mode: ThemeMode, cx: &App) -> SharedString {
+    match mode {
+        ThemeMode::System => t(cx, MessageKey::CommonThemeSystem),
+        ThemeMode::Light => t(cx, MessageKey::CommonThemeLight),
+        ThemeMode::Dark => t(cx, MessageKey::CommonThemeDark),
+    }
+}
+
 /// The name of an alignment.
 pub fn alignment_label(alignment: Alignment) -> &'static str {
     match alignment {
@@ -213,6 +410,18 @@ pub fn alignment_label(alignment: Alignment) -> &'static str {
         Alignment::End => "Right",
         Alignment::Both => "Justified",
         Alignment::ThaiDistribute => "Thai distributed",
+    }
+}
+
+/// The localized name of an alignment.
+#[must_use]
+pub fn alignment_label_for(alignment: Alignment, cx: &App) -> SharedString {
+    match alignment {
+        Alignment::Start => t(cx, MessageKey::EditorAlignLeft),
+        Alignment::Center => t(cx, MessageKey::EditorAlignCenter),
+        Alignment::End => t(cx, MessageKey::EditorAlignRight),
+        Alignment::Both => t(cx, MessageKey::EditorAlignJustified),
+        Alignment::ThaiDistribute => t(cx, MessageKey::EditorAlignThaiDistribute),
     }
 }
 

@@ -23,6 +23,7 @@ use super::{ChromeState, EditorShell, dialogs, surface, tagged};
 use crate::contract::{
     Affinity, EditPosition, EditorCommand, EditorSession, Selection, SourceHost,
 };
+use crate::i18n::{MessageKey, t};
 use crate::theme::ChromeTheme;
 
 /// The width of the popover.
@@ -41,8 +42,10 @@ pub(super) struct LinkPopoverState {
 
 impl LinkPopoverState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorShell>) -> LinkPopoverState {
-        let text = cx.new(|cx| InputState::new(window, cx).placeholder("Text"));
-        let url = cx.new(|cx| InputState::new(window, cx).placeholder("Paste or type a link"));
+        let text_ph = t(cx, MessageKey::EditorLinkTextLabel);
+        let url_ph = t(cx, MessageKey::EditorLinkUrlPlaceholder);
+        let text = cx.new(|cx| InputState::new(window, cx).placeholder(text_ph));
+        let url = cx.new(|cx| InputState::new(window, cx).placeholder(url_ph));
         // Enter in a field reaches the popover's binding of Enter, which applies the link.
         let redraw = |_: &mut EditorShell,
                       _: &Entity<InputState>,
@@ -62,6 +65,16 @@ impl LinkPopoverState {
             restore_selection: None,
             _events: [text_events, url_events],
         }
+    }
+
+    /// Refreshes the input placeholders from the active UI locale catalog.
+    pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        let text_ph = t(cx, MessageKey::EditorLinkTextLabel);
+        let url_ph = t(cx, MessageKey::EditorLinkUrlPlaceholder);
+        self.text
+            .update(cx, |input, cx| input.set_placeholder(text_ph, window, cx));
+        self.url
+            .update(cx, |input, cx| input.set_placeholder(url_ph, window, cx));
     }
 
     /// Whether one of the popover's fields has the focus.
@@ -172,12 +185,16 @@ impl EditorShell {
         let url = state.format.active_link_url.clone().unwrap_or_default();
         self.link_popover.initial_text = text.clone();
         let focus_url = !text.trim().is_empty();
-        self.link_popover
-            .text
-            .update(cx, |input, cx| input.set_value(text, window, cx));
-        self.link_popover
-            .url
-            .update(cx, |input, cx| input.set_value(url, window, cx));
+        let text_ph = t(cx, MessageKey::EditorLinkTextLabel);
+        let url_ph = t(cx, MessageKey::EditorLinkUrlPlaceholder);
+        self.link_popover.text.update(cx, |input, cx| {
+            input.set_placeholder(text_ph, window, cx);
+            input.set_value(text, window, cx);
+        });
+        self.link_popover.url.update(cx, |input, cx| {
+            input.set_placeholder(url_ph, window, cx);
+            input.set_value(url, window, cx);
+        });
         let field = if focus_url {
             &self.link_popover.url
         } else {
@@ -231,9 +248,9 @@ impl EditorShell {
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let has_url = !self.link_popover.url.read(cx).value().trim().is_empty();
-        let label = |text: &'static str| {
+        let label = |text: gpui::SharedString| {
             div()
-                .w(px(40.0))
+                .w(px(56.0))
                 .flex_none()
                 .text_color(palette.muted_foreground.hsla())
                 .child(text)
@@ -269,7 +286,7 @@ impl EditorShell {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(label("Text"))
+                    .child(label(t(cx, MessageKey::EditorLinkTextLabel)))
                     .child(
                         div()
                             .id("link-text")
@@ -284,7 +301,7 @@ impl EditorShell {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .child(label("Link"))
+                    .child(label(t(cx, MessageKey::EditorLinkUrlLabel)))
                     .child(
                         div()
                             .id("link-url")
@@ -299,7 +316,7 @@ impl EditorShell {
                     Button::new("link-apply")
                         .primary()
                         .small()
-                        .label("Apply")
+                        .label(t(cx, MessageKey::CommonApply))
                         .disabled(!has_url)
                         .on_click(cx.listener(|shell, _, window, cx| shell.apply_link(window, cx))),
                 )),

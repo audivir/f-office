@@ -23,6 +23,7 @@ use gpui_component::{
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, FindStatus, icon_button, surface, tagged};
 use crate::contract::{CommandOutcome, EditorCommand, FindQuery};
+use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The width of the find bar.
@@ -54,8 +55,10 @@ pub(super) struct FindBarState {
 
 impl FindBarState {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorShell>) -> FindBarState {
-        let find = cx.new(|cx| InputState::new(window, cx).placeholder("Find in document"));
-        let replace = cx.new(|cx| InputState::new(window, cx).placeholder("Replace with"));
+        let find_ph = t(cx, MessageKey::CommonFindInDocument);
+        let replace_ph = t(cx, MessageKey::EditorFindReplacePlaceholder);
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(find_ph));
+        let replace = cx.new(|cx| InputState::new(window, cx).placeholder(replace_ph));
         // Enter in a field passes on to the bar's own keys (`NextMatch`, `PreviousMatch`).
         let events = cx.subscribe_in(
             &find,
@@ -84,6 +87,17 @@ impl FindBarState {
         query
     }
 
+    /// Refreshes the input placeholders from the active UI locale catalog.
+    pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        let find_ph = t(cx, MessageKey::CommonFindInDocument);
+        let replace_ph = t(cx, MessageKey::EditorFindReplacePlaceholder);
+        self.find
+            .update(cx, |input, cx| input.set_placeholder(find_ph, window, cx));
+        self.replace.update(cx, |input, cx| {
+            input.set_placeholder(replace_ph, window, cx)
+        });
+    }
+
     /// Whether one of the bar's fields has the focus.
     pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.find.focus_handle(cx).contains_focused(window, cx)
@@ -103,12 +117,36 @@ pub fn count_text(needle: &str, find: FindStatus) -> Option<SharedString> {
     Some(format!("{current} of {}", find.matches).into())
 }
 
+/// Localized version of [`count_text`].
+#[must_use]
+pub fn count_text_for(needle: &str, find: FindStatus, cx: &App) -> Option<SharedString> {
+    if needle.is_empty() {
+        return None;
+    }
+    if find.matches == 0 {
+        return Some(t(cx, MessageKey::CommonNoResults));
+    }
+    let current = find.current.map_or(0, |index| index + 1);
+    Some(t_fmt(
+        cx,
+        MessageKey::CommonMatchOfTotal,
+        &[
+            ("current", Arg::Uint(current)),
+            ("total", Arg::Uint(find.matches)),
+        ],
+    ))
+}
+
 impl EditorShell {
     /// What the find bar shows beside the Find field: "N of M", "No results" or "Replaced N".
     pub fn find_note(&self, cx: &App) -> Option<SharedString> {
         match self.find_bar.replaced {
-            Some(count) => Some(format!("Replaced {count}").into()),
-            None => count_text(&self.find_bar.query(cx).needle, self.state(cx).find),
+            Some(count) => Some(t_fmt(
+                cx,
+                MessageKey::EditorFindReplacedCount,
+                &[("count", Arg::Uint(count))],
+            )),
+            None => count_text_for(&self.find_bar.query(cx).needle, self.state(cx).find, cx),
         }
     }
 
@@ -122,6 +160,14 @@ impl EditorShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let find_ph = t(cx, MessageKey::CommonFindInDocument);
+        let replace_ph = t(cx, MessageKey::EditorFindReplacePlaceholder);
+        self.find_bar
+            .find
+            .update(cx, |input, cx| input.set_placeholder(find_ph, window, cx));
+        self.find_bar.replace.update(cx, |input, cx| {
+            input.set_placeholder(replace_ph, window, cx)
+        });
         if !was_find && let Some(seed) = state.find_seed.as_deref() {
             self.find_bar
                 .find
@@ -234,14 +280,24 @@ impl EditorShell {
                     .child(note)
             }))
             .child(
-                icon_button("find-previous", Icon::ChevronUp, "Previous", any, cx).on_click(
-                    cx.listener(|shell, _, window, cx| shell.step_match(false, window, cx)),
-                ),
+                icon_button(
+                    "find-previous",
+                    Icon::ChevronUp,
+                    t(cx, MessageKey::CommonPrevious),
+                    any,
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, window, cx| shell.step_match(false, window, cx))),
             )
             .child(
-                icon_button("find-next", Icon::ChevronDown, "Next", any, cx).on_click(
-                    cx.listener(|shell, _, window, cx| shell.step_match(true, window, cx)),
-                ),
+                icon_button(
+                    "find-next",
+                    Icon::ChevronDown,
+                    t(cx, MessageKey::CommonNext),
+                    any,
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, window, cx| shell.step_match(true, window, cx))),
             )
             .child(tagged(
                 "find-match-case",
@@ -249,7 +305,7 @@ impl EditorShell {
                     .ghost()
                     .small()
                     .label("Aa")
-                    .tooltip("Match case")
+                    .tooltip(t(cx, MessageKey::EditorFindMatchCase))
                     .selected(self.find_bar.match_case)
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.toggle_match_case(window, cx);
@@ -261,7 +317,7 @@ impl EditorShell {
                     .ghost()
                     .small()
                     .label("W")
-                    .tooltip("Find whole words only")
+                    .tooltip(t(cx, MessageKey::EditorFindWholeWords))
                     .selected(self.find_bar.whole_word)
                     .on_click(cx.listener(|shell, _, window, cx| {
                         shell.toggle_whole_word(window, cx);
@@ -273,16 +329,22 @@ impl EditorShell {
                     Button::new("find-open-replace")
                         .ghost()
                         .small()
-                        .label("Replace")
-                        .tooltip("Find and replace")
+                        .label(t(cx, MessageKey::CommonReplace))
+                        .tooltip(t(cx, MessageKey::EditorCmdFindAndReplace))
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.run_editor(EditorCommand::OpenReplace, window, cx);
                         })),
                 )
             }))
             .child(
-                icon_button("find-close", Icon::Close, "Close", true, cx)
-                    .on_click(cx.listener(|shell, _, window, cx| shell.close_find_bar(window, cx))),
+                icon_button(
+                    "find-close",
+                    Icon::Close,
+                    t(cx, MessageKey::CommonClose),
+                    true,
+                    cx,
+                )
+                .on_click(cx.listener(|shell, _, window, cx| shell.close_find_bar(window, cx))),
             );
         let mut bar = surface(cx)
             .id("find-bar")
@@ -330,7 +392,7 @@ impl EditorShell {
                         Button::new("replace-one")
                             .outline()
                             .small()
-                            .label("Replace")
+                            .label(t(cx, MessageKey::CommonReplace))
                             .disabled(!any)
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.replace_current(window, cx);
@@ -341,7 +403,7 @@ impl EditorShell {
                         Button::new("replace-all")
                             .outline()
                             .small()
-                            .label("Replace all")
+                            .label(t(cx, MessageKey::EditorFindReplaceAll))
                             .disabled(!any)
                             .on_click(cx.listener(|shell, _, window, cx| {
                                 shell.replace_all(window, cx);

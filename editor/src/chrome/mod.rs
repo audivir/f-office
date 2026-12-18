@@ -572,6 +572,15 @@ impl EditorShell {
         shell
     }
 
+    /// Refreshes cached chrome text and closes stale menus after the active UI locale changes.
+    pub fn refresh_locale(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_bar.close();
+        self.find_bar.refresh_locale(window, cx);
+        self.link_popover.refresh_locale(window, cx);
+        self.dialogs.refresh_locale(window, cx);
+        cx.notify();
+    }
+
     /// The state of the document view.
     pub fn state(&self, cx: &App) -> ChromeState {
         (self.target.state)(cx)
@@ -861,7 +870,7 @@ fn tagged(selector: &'static str, control: impl IntoElement) -> gpui::Div {
 fn icon_button(
     id: &'static str,
     icon: icons::Icon,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     on: bool,
     cx: &App,
 ) -> Button {
@@ -876,7 +885,7 @@ fn icon_button(
         .p_0()
         .h(px(theme::size::BUTTON))
         .w(px(theme::size::BUTTON))
-        .tooltip(tooltip)
+        .tooltip(tooltip.into())
         .disabled(!on)
         .child(icon.element(16.0, color))
 }

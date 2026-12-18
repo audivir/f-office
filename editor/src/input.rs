@@ -116,6 +116,34 @@ impl PageMenuItem {
         }
     }
 
+    /// The item's localized name in the context menu.
+    #[must_use]
+    pub fn localized_label(&self, cx: &gpui::App) -> gpui::SharedString {
+        use crate::i18n::{MessageKey, t};
+        let key = match self {
+            Self::Cut => MessageKey::CommonCut,
+            Self::Copy => MessageKey::CommonCopy,
+            Self::Paste => MessageKey::CommonPaste,
+            Self::PasteWithoutFormatting => MessageKey::EditorCmdPasteWithoutFormatting,
+            Self::Delete => MessageKey::CommonDelete,
+            Self::InsertLink => MessageKey::EditorLinkInsert,
+            Self::OpenLink(_) => MessageKey::CommonOpenLink,
+            Self::CopyLink => MessageKey::CommonCopyLink,
+            Self::EditLink => MessageKey::EditorLinkEdit,
+            Self::RemoveLink => MessageKey::EditorLinkRemove,
+            Self::InsertRowAbove => MessageKey::EditorCmdInsertRowAbove,
+            Self::InsertRowBelow => MessageKey::EditorCmdInsertRowBelow,
+            Self::InsertColumnLeft => MessageKey::EditorCmdInsertColumnLeft,
+            Self::InsertColumnRight => MessageKey::EditorCmdInsertColumnRight,
+            Self::DeleteRow => MessageKey::EditorCmdDeleteRow,
+            Self::DeleteColumn => MessageKey::EditorCmdDeleteColumn,
+            Self::DeleteTable => MessageKey::EditorCmdDeleteTable,
+            Self::TableProperties => MessageKey::EditorCmdTableProperties,
+            Self::ClearFormatting => MessageKey::EditorCmdClearFormatting,
+        };
+        t(cx, key)
+    }
+
     /// The primary shortcut shown beside the item in the context menu, in GPUI notation.
     #[must_use]
     pub const fn shortcut(&self) -> Option<&'static str> {

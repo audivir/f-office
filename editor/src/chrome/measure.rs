@@ -6,9 +6,11 @@
 //! only what the person sees and types.
 
 use f_office_units::Length;
+use gpui::{App, SharedString};
 
 use super::command::Twips;
 use crate::contract::MeasurementUnit;
+use crate::i18n::{MessageKey, t};
 
 /// Twips in an inch, as a fraction: 1440 / 1.
 const TWIPS_PER_INCH: Ratio = Ratio(1440, 1);
@@ -143,6 +145,16 @@ pub fn unit_of_name(name: &str) -> Option<MeasurementUnit> {
 /// A unit's name in the menus and the Page setup dialog, such as `Centimeters (cm)`.
 pub fn unit_label(unit: MeasurementUnit) -> &'static str {
     form(unit).label
+}
+
+/// A unit's localized name in the menus and the Page setup dialog.
+#[must_use]
+pub fn unit_label_for(unit: MeasurementUnit, cx: &App) -> SharedString {
+    match unit {
+        MeasurementUnit::Centimeters => t(cx, MessageKey::EditorUnitCentimetersLabel),
+        MeasurementUnit::Millimeters => t(cx, MessageKey::EditorUnitMillimetersLabel),
+        _ => t(cx, MessageKey::EditorUnitInchesLabel),
+    }
 }
 
 /// `twips` divided by `per` (twips in one of a unit), with at most `decimals` decimals, rounded

@@ -9,6 +9,7 @@ use gpui::{
 use super::command::Command;
 use super::{ChromeState, EditorShell, WordCountStatus};
 use crate::contract::EditorCommand;
+use crate::i18n::{Arg, MessageKey, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// A count with a comma between each group of three digits, as Word writes counts in English.
@@ -24,7 +25,8 @@ pub fn grouped(count: usize) -> String {
     out
 }
 
-/// The pill's text.
+/// The pill's English text.
+#[cfg(test)]
 pub fn pill_text(words: WordCountStatus) -> SharedString {
     let total = words.document.words;
     let noun = if total == 1 { "word" } else { "words" };
@@ -33,6 +35,27 @@ pub fn pill_text(words: WordCountStatus) -> SharedString {
         None => format!("{} {noun}", grouped(total)),
     }
     .into()
+}
+
+/// The pill's localized text.
+#[must_use]
+pub fn pill_text_for(words: WordCountStatus, cx: &gpui::App) -> SharedString {
+    let total = words.document.words;
+    match words.selection {
+        Some(selection) => t_fmt(
+            cx,
+            MessageKey::EditorPillWordsSelected,
+            &[
+                ("selected", Arg::Uint(selection.words)),
+                ("total", Arg::Uint(total)),
+            ],
+        ),
+        None => t_fmt(
+            cx,
+            MessageKey::EditorPillWords,
+            &[("count", Arg::Uint(total))],
+        ),
+    }
 }
 
 impl EditorShell {
@@ -58,7 +81,7 @@ impl EditorShell {
             .bg(palette.card.hsla())
             .shadow_sm()
             .text_size(px(size::TEXT - 1.0))
-            .child(pill_text(state.words));
+            .child(pill_text_for(state.words, cx));
         if clickable {
             pill = pill
                 .cursor_pointer()

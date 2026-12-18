@@ -21,11 +21,12 @@ use gpui_component::{
 
 use super::command::{
     ALIGNMENTS, BORDER_ITEMS, BORDER_STYLES, BORDER_WIDTHS, Command, HIGHLIGHTS, LINE_SPACINGS,
-    Rgb, ThemeColorSlot, ThemeShade, border_command, border_item_label, border_style_label,
-    border_width_label, highlight_label, pressed, style_label,
+    Rgb, ThemeColorSlot, ThemeShade, border_command, border_item_label_for, border_style_label_for,
+    border_width_label, highlight_label, pressed, style_label_for,
 };
 use super::command_table::{
-    CONTEXT, RunCommand, TopMenu, ZOOM_LEVELS, alignment_label, label, same_zoom, zoom_label,
+    CONTEXT, RunCommand, TopMenu, ZOOM_LEVELS, alignment_label, label_for, same_zoom,
+    submenu_label, zoom_label_for,
 };
 use super::icons::Icon;
 use super::menus::{enabled, entries_under, fill};
@@ -38,6 +39,7 @@ use crate::contract::{
     Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditorCommand, HighlightColor, HostAction,
     LineSpacingPreset, ListKind, TriState, ZoomLevel,
 };
+use crate::i18n::{MessageKey, t};
 use crate::theme::{ChromeTheme, Palette, size};
 
 /// The space between two controls of a group.
@@ -717,7 +719,7 @@ impl EditorShell {
         state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> Button {
-        let tooltip = label(&command);
+        let tooltip = label_for(&command, cx);
         let on = enabled(&command, state);
         let action = RunCommand(command.clone());
         Button::new(id)
@@ -836,37 +838,44 @@ impl EditorShell {
                     .filter(|level| self.available(&Command::Editor(E::SetZoom(*level)), cx))
                     .collect();
                 // The whole box opens the list, as Google Docs' zoom box does.
-                self.list_button("zoom-list", zoom_text(current), control.width(), cx)
-                    .tooltip("Zoom")
-                    .dropdown_menu(move |mut menu, _, _| {
-                        menu = menu.action_context(document.clone());
-                        for level in levels.iter().copied() {
-                            menu = menu.menu_with_check(
-                                zoom_label(level),
-                                same_zoom(current, level),
-                                Box::new(RunCommand(Command::Editor(E::SetZoom(level)))),
-                            );
-                        }
-                        menu
-                    })
-                    .into_any_element()
+                self.list_button(
+                    "zoom-list",
+                    zoom_label_for(current, cx),
+                    control.width(),
+                    cx,
+                )
+                .tooltip(t(cx, MessageKey::CommonZoom))
+                .dropdown_menu(move |mut menu, _, cx| {
+                    menu = menu.action_context(document.clone());
+                    for level in levels.iter().copied() {
+                        menu = menu.menu_with_check(
+                            zoom_label_for(level, cx),
+                            same_zoom(current, level),
+                            Box::new(RunCommand(Command::Editor(E::SetZoom(level)))),
+                        );
+                    }
+                    menu
+                })
+                .into_any_element()
             }
             Control::Style => {
                 let current = format.style;
-                let text: SharedString = current.map(style_label).unwrap_or_default().into();
+                let text = current
+                    .map(|style| style_label_for(style, cx))
+                    .unwrap_or_default();
                 let styles: Vec<BuiltInStyle> = TOOLBAR_STYLES
                     .into_iter()
                     .filter(|style| self.available(&Command::Editor(E::ApplyStyle(*style)), cx))
                     .collect();
                 self.list_button("style-list", text, control.width(), cx)
-                    .tooltip("Styles")
+                    .tooltip(t(cx, MessageKey::EditorToolbarStyles))
                     .dropdown_menu(move |mut menu, _, _| {
                         menu = menu.action_context(document.clone());
                         for style in styles.iter().copied() {
                             menu = menu.menu_element_with_check(
                                 current == Some(style),
                                 Box::new(RunCommand(Command::Editor(E::ApplyStyle(style)))),
-                                move |_, _| style_preview(style),
+                                move |_, cx| style_preview(style, cx),
                             );
                         }
                         menu
@@ -878,13 +887,14 @@ impl EditorShell {
                 let current = format.font_family.clone();
                 let text = font_label(current.as_deref(), state.drawing_font.as_deref());
                 self.list_button("font-list", text, control.width(), cx)
-                    .tooltip("Font")
+                    .tooltip(t(cx, MessageKey::EditorToolbarFont))
                     .dropdown_menu(move |menu, _, cx| {
                         font_menu(
                             menu.action_context(document.clone()),
                             &fonts,
                             current.as_deref(),
                             &cx.text_system().all_font_names(),
+                            cx,
                         )
                     })
                     .into_any_element()
@@ -992,7 +1002,7 @@ impl EditorShell {
                     .ghost()
                     .h(px(size::BUTTON))
                     .w(px(size::BUTTON))
-                    .tooltip("Line & paragraph spacing")
+                    .tooltip(t(cx, MessageKey::EditorMenuLineSpacing))
                     .child(Icon::LineSpacing.element(size::ICON, fg))
                     .dropdown_menu(move |menu, window, cx| {
                         fill(
@@ -1057,14 +1067,16 @@ impl EditorShell {
             Control::Borders => self.render_borders(state, cx),
             Control::LineStyle => self.render_pen_list(
                 ("line-style", "Line style"),
-                border_style_label(state.view.border_pen.style),
+                border_style_label_for(state.view.border_pen.style, cx),
                 control.width(),
                 state,
                 cx,
             ),
             Control::LineWeight => self.render_pen_list(
                 ("line-weight", "Line weight"),
-                border_width_label(state.view.border_pen.width_eighth_points),
+                SharedString::new_static(border_width_label(
+                    state.view.border_pen.width_eighth_points,
+                )),
                 control.width(),
                 state,
                 cx,
@@ -1072,9 +1084,9 @@ impl EditorShell {
             Control::PenColor => self.render_pen_color(state, cx),
             Control::CompactChrome => {
                 let (icon, tooltip) = if state.view.compact_chrome {
-                    (Icon::ChevronDown, "Show the menus")
+                    (Icon::ChevronDown, t(cx, MessageKey::EditorCmdShowMenus))
                 } else {
-                    (Icon::ChevronUp, "Hide the menus")
+                    (Icon::ChevronUp, t(cx, MessageKey::EditorCmdHideMenus))
                 };
                 self.command_button(
                     "compact-chrome",
@@ -1122,7 +1134,7 @@ impl EditorShell {
             .p_0()
             .h(px(size::BUTTON))
             .w(px(Control::TextColor.width()))
-            .tooltip("Text color")
+            .tooltip(t(cx, MessageKey::EditorToolbarTextColor))
             .child(
                 div()
                     .flex()
@@ -1164,7 +1176,7 @@ impl EditorShell {
             .p_0()
             .h(px(size::BUTTON))
             .w(px(Control::Highlight.width()))
-            .tooltip("Highlight color")
+            .tooltip(t(cx, MessageKey::EditorToolbarHighlightColor))
             .child(
                 div()
                     .flex()
@@ -1191,12 +1203,12 @@ impl EditorShell {
         let item = self.toolbar.border_item;
         let main = self
             .command_button("borders", Command::Editor(border_command(item)), state, cx)
-            .tooltip(border_item_label(item))
+            .tooltip(border_item_label_for(item, cx))
             .child(Icon::Borders.element(size::ICON, palette.foreground.hsla()));
         let (entries, depth) = entries_under(self, TopMenu::Format, "Borders", state, cx);
         let document = self.target.focus.clone();
         let arrow = self
-            .arrow("borders-list", "Borders".into(), cx)
+            .arrow("borders-list", t(cx, MessageKey::EditorMenuBorders), cx)
             .disabled(!state.in_table)
             .dropdown_menu(move |menu, window, cx| {
                 fill(
@@ -1215,15 +1227,15 @@ impl EditorShell {
     fn render_pen_list(
         &self,
         (id, name): (&'static str, &'static str),
-        text: &'static str,
+        text: SharedString,
         width: f32,
         state: &ChromeState,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (entries, depth) = entries_under(self, TopMenu::Format, name, state, cx);
         let document = self.target.focus.clone();
-        self.list_button(id, text.into(), width, cx)
-            .tooltip(name)
+        self.list_button(id, text, width, cx)
+            .tooltip(submenu_label(name, cx))
             .disabled(!state.in_table)
             .dropdown_menu(move |menu, window, cx| {
                 fill(
@@ -1246,7 +1258,7 @@ impl EditorShell {
             .ghost()
             .h(px(size::BUTTON))
             .w(px(Control::PenColor.width()))
-            .tooltip("Border color")
+            .tooltip(t(cx, MessageKey::EditorMenuBorderColor))
             .disabled(!state.in_table)
             .child(
                 div()
@@ -1302,7 +1314,7 @@ impl EditorShell {
             .ghost()
             .h(px(size::BUTTON))
             .w(px(Control::Align.width()))
-            .tooltip("Align")
+            .tooltip(t(cx, MessageKey::EditorToolbarAlign))
             .child(
                 div()
                     .flex()
@@ -1331,7 +1343,7 @@ impl EditorShell {
                         .w(px(size::BUTTON))
                         .selected(current == Some(alignment))
                         .tooltip_with_action(
-                            label(&command),
+                            label_for(&command, cx),
                             &RunCommand(command.clone()),
                             Some(CONTEXT),
                         )
@@ -1377,7 +1389,7 @@ impl EditorShell {
         let arrow = self
             .arrow(
                 SharedString::from(format!("{id}-library")),
-                library.into(),
+                submenu_label(library, cx),
                 cx,
             )
             .dropdown_menu(move |menu, window, cx| {
@@ -1449,7 +1461,7 @@ impl EditorShell {
             .p_0()
             .h(px(size::BUTTON))
             .w(px(size::BUTTON))
-            .tooltip("More")
+            .tooltip(t(cx, MessageKey::CommonMore))
             .child(Icon::MoreVertical.element(size::ICON, palette.foreground.hsla()));
         let opened = cx.entity().downgrade();
         let shell = cx.entity().downgrade();
@@ -1594,7 +1606,7 @@ fn alignment_icon(alignment: Alignment) -> Icon {
 }
 
 /// A style's name drawn in a look of its own, for the styles list.
-fn style_preview(style: BuiltInStyle) -> impl IntoElement {
+fn style_preview(style: BuiltInStyle, cx: &App) -> Div {
     let (text_size, weight) = match style {
         BuiltInStyle::Title => (24.0, FontWeight::NORMAL),
         BuiltInStyle::Subtitle => (16.0, FontWeight::NORMAL),
@@ -1612,7 +1624,7 @@ fn style_preview(style: BuiltInStyle) -> impl IntoElement {
         .debug_selector(|| "style-preview".to_owned())
         .text_size(px(text_size))
         .font_weight(weight)
-        .child(style_label(style))
+        .child(style_label_for(style, cx))
 }
 
 /// The font box's text: the selection's family, and in brackets the family whose face draws it
@@ -1642,9 +1654,10 @@ fn font_menu(
     fonts: &super::FontChoices,
     current: Option<&str>,
     held: &[String],
+    cx: &App,
 ) -> PopupMenu {
     let is_current = |name: &SharedString| current == Some(name.as_ref());
-    let row = |menu: PopupMenu, name: &SharedString, role: Option<&'static str>, checked: bool| {
+    let row = |menu: PopupMenu, name: &SharedString, role: Option<SharedString>, checked: bool| {
         let action = Box::new(RunCommand(Command::Editor(EditorCommand::SetFontFamily(
             name.to_string(),
         ))));
@@ -1655,25 +1668,28 @@ fn font_menu(
         let stand_in = fonts.stand_ins.get(name).cloned();
         let name = name.clone();
         menu.menu_element_with_check(checked, action, move |_, cx| {
-            font_row(&name, role, face.clone(), stand_in.as_ref(), cx)
+            font_row(&name, role.as_deref(), face.clone(), stand_in.as_ref(), cx)
         })
     };
-    menu = menu.scrollable(true).max_h(px(420.0)).label("Theme Fonts");
+    menu = menu
+        .scrollable(true)
+        .max_h(px(420.0))
+        .label(t(cx, MessageKey::EditorToolbarThemeFonts));
     menu = row(
         menu,
         &fonts.headings,
-        Some("Headings"),
+        Some(t(cx, MessageKey::EditorToolbarHeadingsRole)),
         is_current(&fonts.headings),
     );
     menu = row(
         menu,
         &fonts.body,
-        Some("Body"),
+        Some(t(cx, MessageKey::EditorToolbarBodyRole)),
         is_current(&fonts.body) && !is_current(&fonts.headings),
     );
     for (title, names) in [
-        ("Recently Used Fonts", &fonts.recent),
-        ("All Fonts", &fonts.all),
+        (t(cx, MessageKey::EditorToolbarRecentFonts), &fonts.recent),
+        (t(cx, MessageKey::EditorToolbarAllFonts), &fonts.all),
     ] {
         if names.is_empty() {
             continue;
@@ -1691,7 +1707,7 @@ fn font_menu(
 /// `stand_in` that draws it in its place, in parentheses and the muted text of the controls.
 fn font_row(
     name: &SharedString,
-    role: Option<&'static str>,
+    role: Option<&str>,
     face: Option<SharedString>,
     stand_in: Option<&SharedString>,
     cx: &App,
@@ -1775,7 +1791,7 @@ fn color_palette(
             .rounded(px(size::RADIUS_CONTROL))
             .hover(|style| style.bg(palette.accent.hsla()))
             .child(div().size(px(14.0)).bg(hsla(super::palette::AUTOMATIC)))
-            .child("Automatic")
+            .child(t(cx, MessageKey::EditorBorderAutomatic))
             .on_click(move |_, window, cx| pick(window, cx))
     };
     let column = |slot: ThemeColorSlot| {
@@ -1815,7 +1831,11 @@ fn color_palette(
         .flex_col()
         .gap_2()
         .child(automatic)
-        .child(div().text_size(px(12.0)).child("Theme Colors"))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .child(t(cx, MessageKey::EditorToolbarThemeColors)),
+        )
         .child(
             div()
                 .flex()
@@ -1823,7 +1843,11 @@ fn color_palette(
                 .gap(px(4.0))
                 .children(ThemeColorSlot::ALL.into_iter().map(column)),
         )
-        .child(div().text_size(px(12.0)).child("Standard Colors"))
+        .child(
+            div()
+                .text_size(px(12.0))
+                .child(t(cx, MessageKey::EditorToolbarStandardColors)),
+        )
         .child(div().flex().flex_row().gap(px(4.0)).children(standard))
         .into_any_element()
 }
@@ -1868,7 +1892,7 @@ fn highlight_palette(
             .cursor_pointer()
             .rounded(px(size::RADIUS_CONTROL))
             .hover(|style| style.bg(palette.accent.hsla()))
-            .child("No Color")
+            .child(t(cx, MessageKey::EditorToolbarNoColor))
             .on_click(move |_, window, cx| pick(window, cx))
     };
     div()

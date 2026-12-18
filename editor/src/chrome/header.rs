@@ -24,10 +24,11 @@ use gpui_component::{
 };
 
 use super::command::Command;
-use super::command_table::{RunCommand, theme_label};
+use super::command_table::{RunCommand, theme_label_for};
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, tagged};
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
+use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The F-Office mark of f-office.org's header, the one file that its pages and this header draw.
@@ -90,21 +91,23 @@ fn dot(color: gpui::Hsla) -> gpui::Div {
 
 /// The tooltip of a local file: its place on this computer, and whether it has changes that are
 /// not saved.
-fn local_tooltip(path: Option<&str>, modified: bool) -> SharedString {
+fn local_tooltip(path: Option<&str>, modified: bool, catalog: &Catalog) -> SharedString {
     match (path, modified) {
         (Some(path), false) => path.to_owned().into(),
-        (Some(path), true) => format!("{path} (unsaved changes)").into(),
-        (None, _) => "Not saved to a file yet".into(),
+        (Some(path), true) => catalog.format(
+            MessageKey::EditorHeaderUnsavedChanges,
+            &[("path", Arg::Str(path))],
+        ),
+        (None, _) => catalog.translate(MessageKey::EditorHeaderNotSavedYet),
     }
 }
 
 /// The label of the agents' button: Connect agent with no agent, else their count.
-fn agents_label(count: usize) -> SharedString {
-    match count {
-        0 => "Connect agent".into(),
-        1 => "1 agent".into(),
-        count => format!("{count} agents").into(),
-    }
+fn agents_label(count: usize, catalog: &Catalog) -> SharedString {
+    catalog.format(
+        MessageKey::EditorHeaderAgentCount,
+        &[("count", Arg::Uint(count))],
+    )
 }
 
 /// The header's state: the title field and the title that the host last confirmed.
@@ -313,7 +316,7 @@ impl EditorShell {
                 .ghost()
                 .p_0()
                 .size(px(size::HEADER_BUTTON))
-                .tooltip("Documents")
+                .tooltip(t(cx, MessageKey::EditorHeaderDocuments))
                 .child(mark())
                 .into_any_element()
         } else {
@@ -381,7 +384,7 @@ impl EditorShell {
             bar = bar.child(tagged(
                 "header-files",
                 self.round_button("files", Icon::Folder, cx)
-                    .tooltip("Files")
+                    .tooltip(t(cx, MessageKey::EditorHeaderFiles))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run(files.clone(), window, cx);
                     })),
@@ -392,7 +395,8 @@ impl EditorShell {
         if self.available(&share, cx) {
             bar = bar.child(tagged(
                 "header-share",
-                self.pill("share", share, "Share", cx).ghost(),
+                self.pill("share", share, t(cx, MessageKey::CommonShare), cx)
+                    .ghost(),
             ));
         }
 
@@ -403,14 +407,14 @@ impl EditorShell {
 
         let agents = Command::Host(HostAction::ConnectAgent);
         if self.available(&agents, cx) {
-            let label = agents_label(state.agents);
+            let label = agents_label(state.agents, Catalog::global(cx));
             let agents_box = div()
                 .debug_selector(|| "header-agents".to_owned())
                 .ml(px(CLOUD_GAP));
             bar = bar.child(agents_box.child(if state.agents == 0 {
                 self.pill("connect-agent", agents, label, cx)
                     .primary()
-                    .tooltip("Connect your agent")
+                    .tooltip(t(cx, MessageKey::EditorHeaderConnectAgentTooltip))
             } else {
                 let muted = palette.muted_foreground.hsla();
                 self.pill(
@@ -426,7 +430,7 @@ impl EditorShell {
                     cx,
                 )
                 .ghost()
-                .tooltip("Your agents")
+                .tooltip(t(cx, MessageKey::EditorHeaderAgents))
             }));
         }
         bar
@@ -445,8 +449,8 @@ impl EditorShell {
         {
             let tooltip: SharedString = reason
                 .clone()
-                .unwrap_or_else(|| "Not saved".to_owned())
-                .into();
+                .map(SharedString::from)
+                .unwrap_or_else(|| t(cx, MessageKey::EditorHeaderNotSaved));
             return self
                 .pill(
                     "retry-save",
@@ -459,7 +463,7 @@ impl EditorShell {
                         .child(
                             Icon::CloudError.element(size::HEADER_ICON, palette.destructive.hsla()),
                         )
-                        .child("Not saved. Retry"),
+                        .child(t(cx, MessageKey::EditorHeaderNotSavedRetry)),
                     cx,
                 )
                 .ghost()
@@ -469,33 +473,37 @@ impl EditorShell {
         let (icon, text, tooltip, unsaved): (Icon, SharedString, SharedString, bool) = match sync {
             SyncStatus::Local { path, modified } => (
                 Icon::File,
-                "Local".into(),
-                local_tooltip(path.as_deref(), *modified),
+                t(cx, MessageKey::EditorHeaderLocal),
+                local_tooltip(path.as_deref(), *modified, Catalog::global(cx)),
                 *modified,
             ),
             SyncStatus::Saved => (
                 Icon::CloudSaved,
-                "Drive".into(),
-                "All changes saved to Drive".into(),
+                t(cx, MessageKey::EditorHeaderDrive),
+                t(cx, MessageKey::EditorHeaderDriveSaved),
                 false,
             ),
             SyncStatus::Saving => (
                 Icon::CloudSaving,
-                "Saving…".into(),
-                "Saving to Drive".into(),
+                t(cx, MessageKey::EditorHeaderSaving),
+                t(cx, MessageKey::EditorHeaderDriveSaving),
                 false,
             ),
             SyncStatus::NotSaved { reason } => (
                 Icon::CloudError,
-                "Not saved".into(),
+                t(cx, MessageKey::EditorHeaderNotSaved),
                 reason
                     .clone()
-                    .unwrap_or_else(|| "Not saved".to_owned())
-                    .into(),
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| t(cx, MessageKey::EditorHeaderNotSaved)),
                 false,
             ),
             SyncStatus::AgentUpdated { agent_name } => {
-                let text = SharedString::from(format!("Updated by {agent_name}"));
+                let text = t_fmt(
+                    cx,
+                    MessageKey::EditorHeaderUpdatedBy,
+                    &[("agent", Arg::Str(agent_name))],
+                );
                 (Icon::CloudSaved, text.clone(), text, false)
             }
         };
@@ -534,9 +542,15 @@ impl EditorShell {
         } else {
             Icon::Sun
         };
+        let theme_name = theme_label_for(current, cx);
+        let tooltip = t_fmt(
+            cx,
+            MessageKey::CommonThemeLabel,
+            &[("theme", Arg::Str(theme_name.as_ref()))],
+        );
         self.round_button("theme", icon, cx)
-            .tooltip(format!("Theme: {}", theme_label(current)))
-            .dropdown_menu(move |menu, _, _| {
+            .tooltip(tooltip)
+            .dropdown_menu(move |menu, _, cx| {
                 let mut menu = menu
                     .action_context(document.clone())
                     .check_side(Side::Right)
@@ -547,7 +561,7 @@ impl EditorShell {
                     (ThemeMode::Dark, Icon::Moon),
                 ] {
                     menu = menu.item(
-                        PopupMenuItem::new(theme_label(mode))
+                        PopupMenuItem::new(theme_label_for(mode, cx))
                             .icon(icon.kit_icon())
                             .checked(mode == current)
                             .action(Box::new(RunCommand(Command::Editor(
@@ -562,22 +576,27 @@ impl EditorShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{agents_label, local_tooltip};
+    use super::{Catalog, agents_label, local_tooltip};
 
     #[test]
     fn a_local_file_names_its_place_and_its_unsaved_changes() {
-        assert_eq!(local_tooltip(Some("/files/a.docx"), false), "/files/a.docx");
+        let en = Catalog::english();
         assert_eq!(
-            local_tooltip(Some("/files/a.docx"), true),
+            local_tooltip(Some("/files/a.docx"), false, &en),
+            "/files/a.docx"
+        );
+        assert_eq!(
+            local_tooltip(Some("/files/a.docx"), true, &en),
             "/files/a.docx (unsaved changes)"
         );
-        assert_eq!(local_tooltip(None, true), "Not saved to a file yet");
+        assert_eq!(local_tooltip(None, true, &en), "Not saved to a file yet");
     }
 
     #[test]
     fn the_agents_button_says_connect_agent_until_an_agent_connects() {
-        assert_eq!(agents_label(0), "Connect agent");
-        assert_eq!(agents_label(1), "1 agent");
-        assert_eq!(agents_label(3), "3 agents");
+        let en = Catalog::english();
+        assert_eq!(agents_label(0, &en), "Connect agent");
+        assert_eq!(agents_label(1, &en), "1 agent");
+        assert_eq!(agents_label(3, &en), "3 agents");
     }
 }

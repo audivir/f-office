@@ -3,7 +3,7 @@
 //! editor does not bind them there.
 
 use gpui::{
-    AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
+    App, AppContext as _, Context, Entity, FontWeight, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     Window, div, px,
 };
@@ -17,6 +17,7 @@ use super::{focus_field, set_text, text_of};
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::command_table::{CommandRow, rows};
 use crate::chrome::{ChromeState, EditorShell};
+use crate::i18n::{MessageKey, t};
 use crate::input::INPUT_SHORTCUTS;
 use crate::theme::ChromeTheme;
 
@@ -87,6 +88,65 @@ pub fn shortcut_sections(
     sections
 }
 
+/// Localized shortcut sections matching both localized and canonical English labels.
+#[must_use]
+pub fn shortcut_sections_for(
+    search: &str,
+    host: KeyHost,
+    offered: &dyn Fn(&CommandRow) -> bool,
+    cx: &App,
+) -> Vec<(SharedString, Vec<ShortcutLine>)> {
+    let mut sections: Vec<(SharedString, Vec<ShortcutLine>)> = Vec::new();
+    let mut push = |heading: SharedString, line: ShortcutLine| match sections
+        .iter_mut()
+        .find(|(name, _)| *name == heading)
+    {
+        Some((_, section)) => section.push(line),
+        None => sections.push((heading, vec![line])),
+    };
+    for row in rows() {
+        let bound = row.keys.iter().any(|key| host.editor_takes(key));
+        if !bound || !offered(row) {
+            continue;
+        }
+        let localized = row.localized_label(cx);
+        if !matches_words(&localized, search) && !matches_words(&row.label, search) {
+            continue;
+        }
+        let heading = row.place.map_or_else(
+            || t(cx, MessageKey::EditorDialogShortcutsOther),
+            |place| place.menu.localized_label(cx),
+        );
+        push(
+            heading,
+            ShortcutLine {
+                label: localized,
+                keys: row.keys,
+            },
+        );
+    }
+    for input in INPUT_SHORTCUTS {
+        let keys = input.keys(host.is_mac());
+        let bound = keys.iter().any(|key| host.editor_takes(key));
+        if !bound || !matches_words(input.label, search) {
+            continue;
+        }
+        let heading = match input.section {
+            "Navigation" => t(cx, MessageKey::EditorDialogShortcutsNavigation),
+            "Editing" => t(cx, MessageKey::EditorDialogShortcutsEditing),
+            other => SharedString::new_static(other),
+        };
+        push(
+            heading,
+            ShortcutLine {
+                label: input.label.into(),
+                keys,
+            },
+        );
+    }
+    sections
+}
+
 /// The Keyboard shortcuts dialog's search field.
 pub(super) struct ShortcutsForm {
     search: Entity<InputState>,
@@ -95,8 +155,8 @@ pub(super) struct ShortcutsForm {
 
 impl ShortcutsForm {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorShell>) -> ShortcutsForm {
-        let search =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search keyboard shortcuts"));
+        let placeholder = t(cx, MessageKey::EditorDialogShortcutsPlaceholder);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let events = cx.subscribe_in(
             &search,
             window,
@@ -111,11 +171,22 @@ impl ShortcutsForm {
             _events: events,
         }
     }
+
+    pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        let placeholder = t(cx, MessageKey::EditorDialogShortcutsPlaceholder);
+        self.search.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
+    }
 }
 
 impl EditorShell {
     pub(super) fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = t(cx, MessageKey::EditorDialogShortcutsPlaceholder);
         let search = &self.dialogs.shortcuts.search;
+        search.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
         set_text(search, "", window, cx);
         focus_field(search, window, cx);
     }
@@ -129,7 +200,8 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let search = text_of(&self.dialogs.shortcuts.search, cx);
         let host = KeyHost::current(cx);
-        let sections = shortcut_sections(&search, host, &|row| self.available(&row.command, cx));
+        let sections =
+            shortcut_sections_for(&search, host, &|row| self.available(&row.command, cx), cx);
         let mut list = div()
             .id("shortcut-list")
             .debug_selector(|| "shortcut-list".to_owned())
@@ -142,7 +214,7 @@ impl EditorShell {
             list = list.child(
                 div()
                     .text_color(palette.muted_foreground.hsla())
-                    .child("No shortcuts match"),
+                    .child(t(cx, MessageKey::EditorDialogShortcutsEmpty)),
             );
         }
         for (heading, section) in sections {

@@ -16,9 +16,9 @@ mod spacing;
 mod table_properties;
 mod word_count;
 
-pub use menu_search::menu_matches;
+pub use menu_search::{menu_matches, menu_matches_for, menu_path_for};
 pub use page_setup::{PAPER_SIZES, PaperSize, paper_size_of};
-pub use shortcuts::{ShortcutLine, shortcut_sections};
+pub use shortcuts::{ShortcutLine, shortcut_sections, shortcut_sections_for};
 pub use spacing::{SpacingChoice, spacing_choice};
 
 use gpui::{
@@ -38,6 +38,7 @@ use super::icons::Icon;
 use super::measure::{length_text, parse_length};
 use super::{ChromeState, EditorShell, surface, tagged};
 use crate::contract::{MeasurementUnit, UiDialog};
+use crate::i18n::{MessageKey, t};
 use crate::theme::{ChromeTheme, size};
 
 /// The key context of the dialogs, the find bar and the link popover, where Escape cancels and
@@ -91,6 +92,12 @@ impl DialogsState {
             message: None,
             list_open: false,
         }
+    }
+
+    /// Refreshes dialog input placeholders from the active UI locale catalog.
+    pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        self.menu_search.refresh_locale(window, cx);
+        self.shortcuts.refresh_locale(window, cx);
     }
 
     /// Whether the focus is in a dialog.
@@ -199,7 +206,7 @@ fn text_of(input: &Entity<InputState>, cx: &App) -> SharedString {
 }
 
 /// A row of a dialog: a label and a control.
-fn labeled(label: &'static str, control: impl gpui::IntoElement, cx: &App) -> gpui::Div {
+fn labeled(label: impl Into<SharedString>, control: impl gpui::IntoElement, cx: &App) -> gpui::Div {
     let palette = ChromeTheme::palette(cx);
     div()
         .flex()
@@ -208,10 +215,10 @@ fn labeled(label: &'static str, control: impl gpui::IntoElement, cx: &App) -> gp
         .gap_3()
         .child(
             div()
-                .w(px(96.0))
+                .w(px(108.0))
                 .flex_none()
                 .text_color(palette.muted_foreground.hsla())
-                .child(label),
+                .child(label.into()),
         )
         .child(control)
 }
@@ -343,43 +350,43 @@ impl EditorShell {
     ) -> AnyElement {
         let (title, width, body, footer) = match dialog {
             UiDialog::PageSetup => (
-                "Page setup",
+                t(cx, MessageKey::EditorDialogPageSetupTitle),
                 420.0,
                 self.render_page_setup(cx),
-                self.ok_cancel("OK", cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::WordCount => (
-                "Word count",
+                t(cx, MessageKey::EditorDialogWordCountTitle),
                 360.0,
                 self.render_word_count(state, cx),
                 self.close_only(cx),
             ),
             UiDialog::Indentation => (
-                "Indentation options",
+                t(cx, MessageKey::EditorDialogIndentationTitle),
                 400.0,
                 self.render_indentation(cx),
-                self.ok_cancel("Apply", cx),
+                self.ok_cancel(t(cx, MessageKey::CommonApply), cx),
             ),
             UiDialog::CustomSpacing => (
-                "Custom spacing",
+                t(cx, MessageKey::EditorDialogSpacingTitle),
                 400.0,
                 self.render_spacing(cx),
-                self.ok_cancel("Apply", cx),
+                self.ok_cancel(t(cx, MessageKey::CommonApply), cx),
             ),
             UiDialog::TableProperties => (
-                "Table properties",
+                t(cx, MessageKey::EditorDialogTablePropertiesTitle),
                 360.0,
                 self.render_table_properties(cx),
-                self.ok_cancel("OK", cx),
+                self.ok_cancel(t(cx, MessageKey::CommonOk), cx),
             ),
             UiDialog::KeyboardShortcuts => (
-                "Keyboard shortcuts",
+                t(cx, MessageKey::EditorDialogShortcutsTitle),
                 560.0,
                 self.render_shortcuts(state, window, cx),
                 self.close_only(cx),
             ),
             UiDialog::MenuSearch => (
-                "Search the menus",
+                t(cx, MessageKey::EditorCmdSearchMenus),
                 520.0,
                 self.render_menu_search(state, cx),
                 None,
@@ -455,7 +462,7 @@ impl EditorShell {
     }
 
     /// The footer of a dialog that applies: Cancel and OK or Apply.
-    fn ok_cancel(&self, ok: &'static str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn ok_cancel(&self, ok: SharedString, cx: &mut Context<Self>) -> Option<AnyElement> {
         Some(
             div()
                 .flex()
@@ -466,7 +473,7 @@ impl EditorShell {
                     "dialog-cancel",
                     Button::new("dialog-cancel")
                         .outline()
-                        .label("Cancel")
+                        .label(t(cx, MessageKey::CommonCancel))
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.close_dialog(window, cx);
                         })),
@@ -495,7 +502,7 @@ impl EditorShell {
                     "dialog-close",
                     Button::new("dialog-close")
                         .primary()
-                        .label("Close")
+                        .label(t(cx, MessageKey::CommonClose))
                         .on_click(cx.listener(|shell, _, window, cx| {
                             shell.close_dialog(window, cx);
                         })),

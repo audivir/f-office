@@ -13,6 +13,7 @@ use super::{LengthField, choice_list, focus_field, labeled};
 use crate::chrome::command::first_line_twips;
 use crate::chrome::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, MeasurementUnit};
+use crate::i18n::{MessageKey, t};
 
 /// The special indent of a paragraph's first line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,12 +29,13 @@ pub enum Special {
 impl Special {
     const ALL: [Special; 3] = [Special::None, Special::FirstLine, Special::Hanging];
 
-    fn label(self) -> &'static str {
-        match self {
-            Special::None => "None",
-            Special::FirstLine => "First line",
-            Special::Hanging => "Hanging",
-        }
+    fn label_for(self, cx: &gpui::App) -> SharedString {
+        let key = match self {
+            Special::None => MessageKey::CommonNone,
+            Special::FirstLine => MessageKey::EditorDialogIndentationFirstLine,
+            Special::Hanging => MessageKey::EditorDialogIndentationHanging,
+        };
+        t(cx, key)
     }
 }
 
@@ -121,7 +123,7 @@ impl EditorShell {
         };
         let (Ok(left_twips), Ok(right_twips), Ok(first_line_twips)) = (left, right, first_line)
         else {
-            self.dialog_message("Not a valid measurement.", cx);
+            self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;
         };
         let command = EditorCommand::SetIndents {
@@ -134,12 +136,12 @@ impl EditorShell {
 
     pub(super) fn render_indentation(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let special = self.dialogs.indentation.special;
-        let shown = SharedString::new_static(special.map_or("", Special::label));
+        let shown = special.map_or_else(SharedString::default, |s| s.label_for(cx));
         let list = choice_list(
             "indent-special",
             Special::ALL
                 .iter()
-                .map(|special| (*special, SharedString::new_static(special.label())))
+                .map(|special| (*special, special.label_for(cx)))
                 .collect(),
             special,
             shown,
@@ -159,14 +161,26 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap_3()
-            .child(labeled("Left", length("indent-left", &form.left, true), cx))
             .child(labeled(
-                "Right",
+                t(cx, MessageKey::EditorDialogIndentationLeft),
+                length("indent-left", &form.left, true),
+                cx,
+            ))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogIndentationRight),
                 length("indent-right", &form.right, true),
                 cx,
             ))
-            .child(labeled("Special", list, cx))
-            .child(labeled("By", length("indent-by", &form.by, by_on), cx))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogIndentationSpecial),
+                list,
+                cx,
+            ))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogIndentationBy),
+                length("indent-by", &form.by, by_on),
+                cx,
+            ))
             .into_any_element()
     }
 }

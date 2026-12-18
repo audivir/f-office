@@ -9,17 +9,27 @@ use crate::chrome::command::Command;
 use crate::chrome::word_count_pill::grouped;
 use crate::chrome::{ChromeState, EditorShell, tagged};
 use crate::contract::{EditorCommand, WordCount};
+use crate::i18n::{MessageKey, t};
 use crate::theme::ChromeTheme;
 
-/// The rows of the dialog: Word's names of the counts and their values.
-pub fn count_rows(count: WordCount) -> [(&'static str, usize); 6] {
+/// The rows of the dialog: Word's localized names of the counts and their values.
+fn localized_count_rows(count: WordCount, cx: &gpui::App) -> [(gpui::SharedString, usize); 6] {
     [
-        ("Pages", count.pages),
-        ("Words", count.words),
-        ("Characters (no spaces)", count.chars_no_spaces),
-        ("Characters (with spaces)", count.chars_with_spaces),
-        ("Paragraphs", count.paragraphs),
-        ("Lines", count.lines),
+        (t(cx, MessageKey::EditorDialogWordCountPages), count.pages),
+        (t(cx, MessageKey::EditorDialogWordCountWords), count.words),
+        (
+            t(cx, MessageKey::EditorDialogWordCountCharactersNoSpaces),
+            count.chars_no_spaces,
+        ),
+        (
+            t(cx, MessageKey::EditorDialogWordCountCharactersWithSpaces),
+            count.chars_with_spaces,
+        ),
+        (
+            t(cx, MessageKey::EditorDialogWordCountParagraphs),
+            count.paragraphs,
+        ),
+        (t(cx, MessageKey::EditorDialogWordCountLines), count.lines),
     ]
 }
 
@@ -33,7 +43,7 @@ impl EditorShell {
         let count = state.words.selection.unwrap_or(state.words.document);
         let toggle = Command::Editor(EditorCommand::ToggleWordCountPill);
         let mut body = div().flex().flex_col().gap_2();
-        for (label, value) in count_rows(count) {
+        for (label, value) in localized_count_rows(count, cx) {
             body = body.child(
                 div()
                     .flex()
@@ -52,7 +62,7 @@ impl EditorShell {
                 div().pt(px(8.0)).child(tagged(
                     "word-count-check",
                     Checkbox::new("word-count-check")
-                        .label("Show word count while typing")
+                        .label(t(cx, MessageKey::EditorDialogWordCountShowWhileTyping))
                         .checked(state.view.show_word_count_pill)
                         .on_click(cx.listener(move |shell, _: &bool, window, cx| {
                             shell.run(toggle.clone(), window, cx);

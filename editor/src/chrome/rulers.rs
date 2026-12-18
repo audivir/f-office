@@ -23,11 +23,12 @@ use gpui::{
 };
 use gpui_component::menu::PopupMenu;
 
-use super::command::{Command, Indents, Margins, RULER_TAB_KINDS, Twips, add_tab_label};
+use super::command::{Command, Indents, Margins, RULER_TAB_KINDS, Twips, add_tab_label_for};
 use super::command_table::RunCommand;
 use super::measure::{MarkKind, RulerMarks};
 use super::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, MeasurementUnit, TabStop, TabStopKind};
+use crate::i18n::{MessageKey, t};
 use crate::theme::{ChromeTheme, Palette, size};
 
 /// The narrowest text column that a margin drag leaves.
@@ -179,6 +180,23 @@ impl Handle {
             Handle::TopMargin => "Top margin",
             Handle::BottomMargin => "Bottom margin",
         }
+    }
+
+    /// Localized tooltip shown when hovering over this handle.
+    #[must_use]
+    pub fn localized_label(self, cx: &gpui::App) -> gpui::SharedString {
+        let key = match self {
+            Handle::LeftMargin => MessageKey::EditorRulerLeftMargin,
+            Handle::RightMargin => MessageKey::EditorRulerRightMargin,
+            Handle::FirstLine => MessageKey::EditorRulerFirstLineIndent,
+            Handle::Hanging => MessageKey::EditorRulerHangingIndent,
+            Handle::LeftIndent => MessageKey::EditorRulerLeftIndent,
+            Handle::RightIndent => MessageKey::EditorRulerRightIndent,
+            Handle::Tab(_) => MessageKey::EditorRulerTabStop,
+            Handle::TopMargin => MessageKey::EditorRulerTopMargin,
+            Handle::BottomMargin => MessageKey::EditorRulerBottomMargin,
+        };
+        t(cx, key)
     }
 
     /// Pointer cursor shown while hovering or dragging this handle.
@@ -554,10 +572,10 @@ impl EditorShell {
             return;
         }
         let document = self.target.focus.clone();
-        let menu = PopupMenu::build(window, cx, move |mut menu, _, _| {
+        let menu = PopupMenu::build(window, cx, move |mut menu, _, cx| {
             for kind in RULER_TAB_KINDS {
                 menu = menu.menu(
-                    add_tab_label(kind),
+                    add_tab_label_for(kind, cx),
                     Box::new(RunCommand(Command::Editor(EditorCommand::AddTabStop(
                         kind, position.0,
                     )))),
@@ -748,7 +766,7 @@ impl EditorShell {
                             .text_size(px(size::TEXT_SMALL))
                             .text_color(palette.foreground.hsla())
                             .whitespace_nowrap()
-                            .child(hovered.handle.label()),
+                            .child(hovered.handle.localized_label(cx)),
                     ),
             )
             .into_any_element(),

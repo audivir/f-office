@@ -13,6 +13,7 @@ use gpui_component::{Sizable as _, input::Input};
 use super::{LengthField, focus_field, labeled};
 use crate::chrome::{CellSize, ChromeState, EditorShell};
 use crate::contract::{EditorCommand, MeasurementUnit};
+use crate::i18n::{MessageKey, t};
 
 /// The Table properties dialog's fields.
 pub(super) struct TablePropertiesForm {
@@ -71,7 +72,7 @@ impl EditorShell {
         let width = (form.width.length(form.unit, cx))
             .and_then(|width| changed(width, shown.map(|size| size.width_twips)));
         let (Ok(height_twips), Ok(width_twips)) = (height, width) else {
-            self.dialog_message("Not a valid measurement.", cx);
+            self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;
         };
         if height_twips.is_none() && width_twips.is_none() {
@@ -99,12 +100,12 @@ impl EditorShell {
             .flex_col()
             .gap_3()
             .child(labeled(
-                "Row height",
+                t(cx, MessageKey::EditorDialogTablePropertiesRowHeight),
                 length("table-row-height", &form.height),
                 cx,
             ))
             .child(labeled(
-                "Column width",
+                t(cx, MessageKey::EditorDialogTablePropertiesColumnWidth),
                 length("table-column-width", &form.width),
                 cx,
             ))

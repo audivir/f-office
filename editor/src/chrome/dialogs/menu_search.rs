@@ -3,7 +3,7 @@
 //! runs it.
 
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement as _,
     ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
     Window, div, px,
 };
@@ -17,10 +17,11 @@ use super::shortcuts::matches_words;
 use super::{focus_field, set_text, text_of};
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::command::Command;
-use crate::chrome::command_table::{CommandRow, rows};
+use crate::chrome::command_table::{CommandRow, rows, submenu_label};
 use crate::chrome::menus::enabled;
 use crate::chrome::{ChromeState, EditorShell};
 use crate::contract::EditorCommand;
+use crate::i18n::{MessageKey, t};
 use crate::theme::ChromeTheme;
 
 /// The most rows that the list shows.
@@ -58,6 +59,46 @@ pub fn menu_matches(
         .collect()
 }
 
+/// Where a row is in the menus in the active UI locale: the menu, its submenus and the item,
+/// joined by arrows.
+#[must_use]
+pub fn menu_path_for(row: &CommandRow, cx: &App) -> SharedString {
+    let Some(place) = row.place else {
+        return row.localized_label(cx);
+    };
+    let mut parts = Vec::with_capacity(place.path.len() + 2);
+    parts.push(place.menu.localized_label(cx).to_string());
+    for segment in place.path {
+        parts.push(submenu_label(segment, cx).to_string());
+    }
+    parts.push(row.localized_label(cx).to_string());
+    parts.join(" > ").into()
+}
+
+/// Bilingual menu search: matches `search` against both the localized menu path/label and the
+/// canonical English menu path/label so bilingual users can always type English command names.
+#[must_use]
+pub fn menu_matches_for(
+    search: &str,
+    offered: &dyn Fn(&CommandRow) -> bool,
+    cx: &App,
+) -> Vec<&'static CommandRow> {
+    if search.trim().is_empty() {
+        return Vec::new();
+    }
+    rows()
+        .iter()
+        .filter(|row| {
+            row.place.is_some()
+                && row.command != Command::Editor(EditorCommand::OpenMenuSearch)
+                && offered(row)
+                && (matches_words(&menu_path_for(row, cx), search)
+                    || matches_words(&menu_path(row), search))
+        })
+        .take(MOST_ROWS)
+        .collect()
+}
+
 /// The Search the menus dialog's field and selected row.
 pub(super) struct MenuSearchForm {
     search: Entity<InputState>,
@@ -67,7 +108,8 @@ pub(super) struct MenuSearchForm {
 
 impl MenuSearchForm {
     pub(super) fn new(window: &mut Window, cx: &mut Context<EditorShell>) -> MenuSearchForm {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search the menus"));
+        let placeholder = t(cx, MessageKey::EditorCmdSearchMenus);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
         let events = cx.subscribe_in(
             &search,
             window,
@@ -85,12 +127,23 @@ impl MenuSearchForm {
             _events: events,
         }
     }
+
+    pub(super) fn refresh_locale(&self, window: &mut Window, cx: &mut App) {
+        let placeholder = t(cx, MessageKey::EditorCmdSearchMenus);
+        self.search.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
+    }
 }
 
 impl EditorShell {
     pub(super) fn open_menu_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.dialogs.menu_search.selected = 0;
+        let placeholder = t(cx, MessageKey::EditorCmdSearchMenus);
         let search = &self.dialogs.menu_search.search;
+        search.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
         set_text(search, "", window, cx);
         focus_field(search, window, cx);
     }
@@ -102,9 +155,11 @@ impl EditorShell {
         cx: &Context<Self>,
     ) -> Vec<&'static CommandRow> {
         let search = text_of(&self.dialogs.menu_search.search, cx);
-        menu_matches(&search, &|row| {
-            self.available(&row.command, cx) && enabled(&row.command, state)
-        })
+        menu_matches_for(
+            &search,
+            &|row| self.available(&row.command, cx) && enabled(&row.command, state),
+            cx,
+        )
     }
 
     /// Closes the dialog and runs a row: the given one, or the selected one.
@@ -162,7 +217,7 @@ impl EditorShell {
             list = list.child(
                 div()
                     .text_color(palette.muted_foreground.hsla())
-                    .child("No menu items match"),
+                    .child(t(cx, MessageKey::EditorDialogMenuSearchNoMatch)),
             );
         }
         let host = KeyHost::current(cx);
@@ -183,7 +238,7 @@ impl EditorShell {
                 .py_1()
                 .rounded(px(6.0))
                 .cursor_pointer()
-                .child(menu_path(row))
+                .child(menu_path_for(row, cx))
                 .children(key)
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run_menu_search_row(Some(index), window, cx);

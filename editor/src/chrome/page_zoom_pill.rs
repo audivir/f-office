@@ -16,10 +16,11 @@ use gpui_component::{
 };
 
 use super::command::Command;
-use super::command_table::{CONTEXT, RunCommand, ZOOM_LEVELS, same_zoom, zoom_label};
+use super::command_table::{CONTEXT, RunCommand, ZOOM_LEVELS, same_zoom, zoom_label_for};
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, PageStatus};
 use crate::contract::{EditorCommand, ZoomLevel};
+use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The height of the pill's buttons.
@@ -27,9 +28,23 @@ const BUTTON: f32 = 24.0;
 /// The size of the pill's icons.
 const ICON: f32 = 14.0;
 
-/// The pill's page text, with the page counted from one.
+/// The pill's English page text, with the page counted from one.
+#[cfg(test)]
 pub fn page_text(pages: PageStatus) -> SharedString {
     format!("Page {} of {}", pages.current + 1, pages.count).into()
+}
+
+/// The pill's localized page text, with the page counted from one.
+#[must_use]
+pub fn page_text_for(pages: PageStatus, cx: &gpui::App) -> SharedString {
+    t_fmt(
+        cx,
+        MessageKey::CommonPageOfTotal,
+        &[
+            ("current", Arg::Uint(pages.current + 1)),
+            ("total", Arg::Uint(pages.count)),
+        ],
+    )
 }
 
 /// The page before and the page after the one that the view shows, where there is one.
@@ -78,7 +93,7 @@ impl EditorShell {
                 .child(self.pill_button(
                     "page-before",
                     Icon::ChevronLeft,
-                    "Previous page",
+                    t(cx, MessageKey::EditorPillPreviousPage),
                     before.map(E::GoToPage),
                     cx,
                 ))
@@ -87,12 +102,12 @@ impl EditorShell {
                         .debug_selector(|| "page-zoom-pill-page".to_owned())
                         .px_1()
                         .whitespace_nowrap()
-                        .child(page_text(pages)),
+                        .child(page_text_for(pages, cx)),
                 )
                 .child(self.pill_button(
                     "page-after",
                     Icon::ChevronRight,
-                    "Next page",
+                    t(cx, MessageKey::EditorPillNextPage),
                     after.map(E::GoToPage),
                     cx,
                 ));
@@ -111,7 +126,7 @@ impl EditorShell {
                 .child(self.pill_button(
                     "pill-zoom-out",
                     Icon::Minus,
-                    "Zoom out",
+                    t(cx, MessageKey::CommonZoomOut),
                     Some(E::ZoomOut),
                     cx,
                 ))
@@ -119,7 +134,7 @@ impl EditorShell {
                 .child(self.pill_button(
                     "pill-zoom-in",
                     Icon::Plus,
-                    "Zoom in",
+                    t(cx, MessageKey::CommonZoomIn),
                     Some(E::ZoomIn),
                     cx,
                 ));
@@ -133,7 +148,7 @@ impl EditorShell {
         &self,
         id: &'static str,
         icon: Icon,
-        tooltip: &'static str,
+        tooltip: SharedString,
         command: Option<EditorCommand>,
         cx: &mut Context<Self>,
     ) -> Button {
@@ -180,18 +195,18 @@ impl EditorShell {
             .rounded_full()
             .h(px(BUTTON))
             .px_1()
-            .tooltip("Zoom")
+            .tooltip(t(cx, MessageKey::CommonZoom))
             .child(
                 div()
                     .debug_selector(|| "page-zoom-pill-zoom".to_owned())
                     .whitespace_nowrap()
                     .child(SharedString::from(format!("{}%", state.pages.zoom_percent))),
             )
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_menu(move |mut menu, _, cx| {
                 menu = menu.action_context(document.clone());
                 for level in levels.iter().copied() {
                     menu = menu.menu_with_check(
-                        zoom_label(level),
+                        zoom_label_for(level, cx),
                         same_zoom(current, level),
                         Box::new(RunCommand(Command::Editor(EditorCommand::SetZoom(level)))),
                     );

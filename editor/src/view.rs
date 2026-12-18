@@ -1348,7 +1348,8 @@ fn populate_page_menu_groups(
         }
         for (item, enabled) in items {
             let view = view.clone();
-            let label = item.label();
+            let label = item.localized_label(cx);
+            let label_render = label.clone();
             let kbd = item
                 .shortcut()
                 .and_then(|key| host.keystrokes(key))
@@ -1362,7 +1363,7 @@ fn populate_page_menu_groups(
                         .justify_between()
                         .gap_6()
                         .w_full()
-                        .child(label)
+                        .child(label_render.clone())
                         .child(Kbd::new(stroke.clone()))
                 })
                 .accessibility_label(label)

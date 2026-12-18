@@ -11,6 +11,7 @@ use super::icons::Icon;
 use super::link_popover::below_box;
 use super::{ChromeState, EditorShell, icon_button, surface, tagged};
 use crate::contract::{EditorCommand, HostAction};
+use crate::i18n::{MessageKey, t};
 use crate::theme::ChromeTheme;
 
 /// The widest that the address shows before it is cut.
@@ -59,7 +60,14 @@ impl EditorShell {
         if self.available(&open, cx) {
             chip = chip.child(tagged(
                 "link-open",
-                icon_button("link-open", Icon::OpenLink, "Open link", true, cx).on_click(
+                icon_button(
+                    "link-open",
+                    Icon::OpenLink,
+                    t(cx, MessageKey::CommonOpenLink),
+                    true,
+                    cx,
+                )
+                .on_click(
                     cx.listener(move |shell, _, window, cx| shell.run(open.clone(), window, cx)),
                 ),
             ));
@@ -67,7 +75,14 @@ impl EditorShell {
         if self.available(&copy, cx) {
             chip = chip.child(tagged(
                 "link-copy",
-                icon_button("link-copy", Icon::Copy, "Copy link", true, cx).on_click(
+                icon_button(
+                    "link-copy",
+                    Icon::Copy,
+                    t(cx, MessageKey::CommonCopyLink),
+                    true,
+                    cx,
+                )
+                .on_click(
                     cx.listener(move |shell, _, window, cx| shell.run(copy.clone(), window, cx)),
                 ),
             ));
@@ -75,7 +90,14 @@ impl EditorShell {
         if self.available(&edit, cx) {
             chip = chip.child(tagged(
                 "link-edit",
-                icon_button("link-edit", Icon::Edit, "Edit link", true, cx).on_click(
+                icon_button(
+                    "link-edit",
+                    Icon::Edit,
+                    t(cx, MessageKey::EditorLinkEdit),
+                    true,
+                    cx,
+                )
+                .on_click(
                     cx.listener(move |shell, _, window, cx| shell.run(edit.clone(), window, cx)),
                 ),
             ));
@@ -83,7 +105,14 @@ impl EditorShell {
         if self.available(&remove, cx) {
             chip = chip.child(tagged(
                 "link-remove",
-                icon_button("link-remove", Icon::Unlink, "Remove link", true, cx).on_click(
+                icon_button(
+                    "link-remove",
+                    Icon::Unlink,
+                    t(cx, MessageKey::EditorLinkRemove),
+                    true,
+                    cx,
+                )
+                .on_click(
                     cx.listener(move |shell, _, window, cx| shell.run(remove.clone(), window, cx)),
                 ),
             ));

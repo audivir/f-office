@@ -5,7 +5,7 @@
 //! either kind, the lengths of the rulers, the colors of Word's palettes, who is signed in, and the
 //! names and menu orders of the contract's choices.
 
-use gpui::SharedString;
+use gpui::{App, SharedString};
 
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -13,6 +13,7 @@ use crate::contract::{
     FirstLine, HighlightColor, HostAction, LineSpacingPreset, LineStyle, ListKind, NumberingChoice,
     PaginationFlag, SelectionFormat, TabStopKind, ThemeMode, TriState, VerticalAlign, ZoomLevel,
 };
+use crate::i18n::{Arg, MessageKey, t, t_fmt};
 
 /// A length in twentieths of a point, the unit of Word's file for indents, margins and tab stops.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -230,6 +231,26 @@ pub fn style_label(style: BuiltInStyle) -> &'static str {
     }
 }
 
+/// A style's localized name in the UI.
+#[must_use]
+pub fn style_label_for(style: BuiltInStyle, cx: &App) -> SharedString {
+    match style {
+        BuiltInStyle::Normal => t(cx, MessageKey::EditorStyleNormal),
+        BuiltInStyle::Title => t(cx, MessageKey::EditorStyleTitle),
+        BuiltInStyle::Subtitle => t(cx, MessageKey::EditorStyleSubtitle),
+        BuiltInStyle::Heading(level @ 1..=6) => t_fmt(
+            cx,
+            MessageKey::EditorStyleHeadingLevel,
+            &[("level", Arg::Uint(usize::from(level)))],
+        ),
+        BuiltInStyle::Heading(_) => t(cx, MessageKey::EditorStyleHeading),
+        BuiltInStyle::ListBullet => t(cx, MessageKey::EditorStyleListBullet),
+        BuiltInStyle::Hyperlink => t(cx, MessageKey::EditorStyleHyperlink),
+        BuiltInStyle::TableGrid => t(cx, MessageKey::EditorStyleTableGrid),
+        _ => SharedString::new_static(style_label(style)),
+    }
+}
+
 /// The alignments of the menus, in their order.
 pub const ALIGNMENTS: [Alignment; 4] = [
     Alignment::Start,
@@ -258,6 +279,17 @@ pub fn line_spacing_label(preset: LineSpacingPreset) -> &'static str {
     }
 }
 
+/// A line spacing's localized name in the menu.
+#[must_use]
+pub fn line_spacing_label_for(preset: LineSpacingPreset, cx: &App) -> SharedString {
+    match preset {
+        LineSpacingPreset::Single => t(cx, MessageKey::EditorSpacingSingle),
+        LineSpacingPreset::Double => t(cx, MessageKey::EditorSpacingDouble),
+        LineSpacingPreset::Triple => t(cx, MessageKey::EditorSpacingTriple),
+        _ => SharedString::new_static(line_spacing_label(preset)),
+    }
+}
+
 /// The column counts of the Format > Columns menu, in their order.
 pub const COLUMN_COUNTS: [u8; 3] = [1, 2, 3];
 
@@ -268,6 +300,17 @@ pub fn columns_label(columns: u8) -> &'static str {
         3 => "3 columns",
         _ => "1 column",
     }
+}
+
+/// A column count's localized label in the Format > Columns menu.
+#[must_use]
+pub fn columns_label_for(columns: u8, cx: &App) -> SharedString {
+    let count = usize::from(columns.max(1));
+    t_fmt(
+        cx,
+        MessageKey::EditorColumnsCount,
+        &[("count", Arg::Uint(count))],
+    )
 }
 
 /// The pagination flags of the menu, in its order.
@@ -288,6 +331,18 @@ pub fn pagination_label(flag: PaginationFlag) -> &'static str {
     }
 }
 
+/// A pagination flag's localized name in the menu.
+#[must_use]
+pub fn pagination_label_for(flag: PaginationFlag, cx: &App) -> SharedString {
+    let key = match flag {
+        PaginationFlag::KeepWithNext => MessageKey::EditorPaginationKeepWithNext,
+        PaginationFlag::KeepLinesTogether => MessageKey::EditorPaginationKeepLinesTogether,
+        PaginationFlag::WidowOrphanControl => MessageKey::EditorPaginationWidowOrphan,
+        PaginationFlag::PageBreakBefore => MessageKey::EditorPaginationPageBreakBefore,
+    };
+    t(cx, key)
+}
+
 /// The bullets of the bullet library, in the order of Word's library: None first.
 pub const BULLETS: [BulletChoice; 2] = [BulletChoice::None, BulletChoice::Disc];
 
@@ -299,6 +354,15 @@ pub fn bullet_label(choice: BulletChoice) -> &'static str {
     }
 }
 
+/// A bullet's localized name in the menu.
+#[must_use]
+pub fn bullet_label_for(choice: BulletChoice, cx: &App) -> SharedString {
+    match choice {
+        BulletChoice::None => t(cx, MessageKey::CommonNone),
+        BulletChoice::Disc => t(cx, MessageKey::EditorBulletFilledRound),
+    }
+}
+
 /// The formats of the numbering library, in the order of Word's library: None first.
 pub const NUMBERINGS: [NumberingChoice; 2] = [NumberingChoice::None, NumberingChoice::Decimal];
 
@@ -307,6 +371,15 @@ pub fn numbering_label(choice: NumberingChoice) -> &'static str {
     match choice {
         NumberingChoice::None => "None",
         NumberingChoice::Decimal => "1. 2. 3.",
+    }
+}
+
+/// A number format's localized name in the menu.
+#[must_use]
+pub fn numbering_label_for(choice: NumberingChoice, cx: &App) -> SharedString {
+    match choice {
+        NumberingChoice::None => t(cx, MessageKey::CommonNone),
+        NumberingChoice::Decimal => SharedString::new_static(numbering_label(choice)),
     }
 }
 
@@ -323,6 +396,17 @@ pub fn add_tab_label(kind: TabStopKind) -> &'static str {
         TabStopKind::Decimal => "Add decimal tab stop",
         TabStopKind::Bar => "Add bar tab stop",
         _ => "Add tab stop",
+    }
+}
+
+/// The localized name of the ruler's menu item that adds a tab stop of a kind.
+#[must_use]
+pub fn add_tab_label_for(kind: TabStopKind, cx: &App) -> SharedString {
+    match kind {
+        TabStopKind::Left => t(cx, MessageKey::EditorRulerAddLeftTab),
+        TabStopKind::Center => t(cx, MessageKey::EditorRulerAddCenterTab),
+        TabStopKind::Right => t(cx, MessageKey::EditorRulerAddRightTab),
+        _ => SharedString::new_static(add_tab_label(kind)),
     }
 }
 
@@ -394,6 +478,25 @@ pub fn border_item_label(item: Option<CellBorderSides>) -> &'static str {
     }
 }
 
+/// The localized name of an item of the Borders list in the menu.
+#[must_use]
+pub fn border_item_label_for(item: Option<CellBorderSides>, cx: &App) -> SharedString {
+    let key = match item {
+        None => MessageKey::EditorBorderNone,
+        Some(CellBorderSides::All) => MessageKey::EditorBorderAll,
+        Some(CellBorderSides::Outside) => MessageKey::EditorBorderOutside,
+        Some(CellBorderSides::Inside) => MessageKey::EditorBorderInside,
+        Some(CellBorderSides::Top) => MessageKey::EditorBorderTop,
+        Some(CellBorderSides::Bottom) => MessageKey::EditorBorderBottom,
+        Some(CellBorderSides::Left) => MessageKey::EditorBorderLeft,
+        Some(CellBorderSides::Right) => MessageKey::EditorBorderRight,
+        Some(CellBorderSides::InsideHorizontal) => MessageKey::EditorBorderInsideHorizontal,
+        Some(CellBorderSides::InsideVertical) => MessageKey::EditorBorderInsideVertical,
+        Some(_) => MessageKey::EditorMenuBorders,
+    };
+    t(cx, key)
+}
+
 /// The styles of the border pen, in the order of Word's Line style list: no line first.
 pub const BORDER_STYLES: [Option<BorderStyle>; 5] = [
     None,
@@ -417,6 +520,19 @@ pub fn border_style_label(style: Option<BorderStyle>) -> &'static str {
         Some(BorderStyle::Dashes(DashStyle::Dashed)) => "Dashed",
         Some(BorderStyle::Lines(LineStyle::Double)) => "Double",
         Some(_) => "Line",
+    }
+}
+
+/// The localized name of a style of the border pen in the menu.
+#[must_use]
+pub fn border_style_label_for(style: Option<BorderStyle>, cx: &App) -> SharedString {
+    match style {
+        None => t(cx, MessageKey::EditorBorderNone),
+        Some(BorderStyle::Lines(LineStyle::Single)) => t(cx, MessageKey::EditorBorderStyleSolid),
+        Some(BorderStyle::Dashes(DashStyle::Dotted)) => t(cx, MessageKey::EditorBorderStyleDotted),
+        Some(BorderStyle::Dashes(DashStyle::Dashed)) => t(cx, MessageKey::EditorBorderStyleDashed),
+        Some(BorderStyle::Lines(LineStyle::Double)) => t(cx, MessageKey::EditorBorderStyleDouble),
+        Some(_) => SharedString::new_static(border_style_label(style)),
     }
 }
 

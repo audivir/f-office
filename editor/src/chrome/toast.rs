@@ -12,14 +12,11 @@ use gpui::{
 
 use super::{ChromeState, EditorShell};
 use crate::contract::{EditRefusal, SyncStatus};
+use crate::i18n::{MessageKey, t};
 use crate::theme::{ChromeTheme, size};
 
 /// How long the toast shows.
 pub const TOAST_TIME: Duration = Duration::from_secs(4);
-
-/// What the Drive notice says.
-pub const MOVED_TO_DRIVE: &str =
-    "Saved to Drive \u{2014} edits now save to the cloud copy; your local file stays untouched.";
 
 /// How far a file of this computer is on its way to Drive, from the host's sync statuses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -110,7 +107,7 @@ impl EditorShell {
     pub(super) fn render_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let message: SharedString = match (&self.toast.shown, &self.toast.moved) {
             (Some(refusal), _) => refusal.user_message().into(),
-            (None, Some(_)) => MOVED_TO_DRIVE.into(),
+            (None, Some(_)) => t(cx, MessageKey::EditorToastMovedToDrive),
             (None, None) => return None,
         };
         let palette = ChromeTheme::palette(cx);

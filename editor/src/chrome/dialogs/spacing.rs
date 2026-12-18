@@ -17,6 +17,7 @@ use f_office_units::Length;
 use crate::chrome::measure::{height_text, lines_text, parse_lines, parse_points, points_text};
 use crate::chrome::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, LineSpacing};
+use crate::i18n::{MessageKey, t};
 
 /// A choice of the Line spacing list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,15 +46,16 @@ impl SpacingChoice {
         SpacingChoice::Multiple,
     ];
 
-    fn label(self) -> &'static str {
-        match self {
-            SpacingChoice::Single => "Single",
-            SpacingChoice::OneAndHalf => "1.5 lines",
-            SpacingChoice::Double => "Double",
-            SpacingChoice::AtLeast => "At least",
-            SpacingChoice::Exactly => "Exactly",
-            SpacingChoice::Multiple => "Multiple",
-        }
+    fn label_for(self, cx: &gpui::App) -> SharedString {
+        let key = match self {
+            SpacingChoice::Single => MessageKey::EditorSpacingSingle,
+            SpacingChoice::OneAndHalf => MessageKey::EditorDialogSpacingOneAndHalfLines,
+            SpacingChoice::Double => MessageKey::EditorSpacingDouble,
+            SpacingChoice::AtLeast => MessageKey::EditorDialogSpacingAtLeast,
+            SpacingChoice::Exactly => MessageKey::EditorDialogSpacingExactly,
+            SpacingChoice::Multiple => MessageKey::EditorDialogSpacingMultiple,
+        };
+        t(cx, key)
     }
 
     /// Whether the choice takes an At value in points; Multiple takes lines, the others none.
@@ -187,7 +189,7 @@ impl EditorShell {
         let (Ok(line_spacing), Ok(space_before_twips), Ok(space_after_twips)) =
             (spacing, before, after)
         else {
-            self.dialog_message("Not a valid measurement.", cx);
+            self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;
         };
         let command = EditorCommand::SetParagraphSpacing {
@@ -200,12 +202,12 @@ impl EditorShell {
 
     pub(super) fn render_spacing(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let choice = self.dialogs.spacing.choice;
-        let shown = SharedString::new_static(choice.map_or("", SpacingChoice::label));
+        let shown = choice.map_or_else(SharedString::default, |c| c.label_for(cx));
         let list = choice_list(
             "spacing-line",
             SpacingChoice::ALL
                 .iter()
-                .map(|choice| (*choice, SharedString::new_static(choice.label())))
+                .map(|choice| (*choice, choice.label_for(cx)))
                 .collect(),
             choice,
             shown,
@@ -225,15 +227,23 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap_3()
-            .child(labeled("Line spacing", list, cx))
-            .child(labeled("At", length("spacing-at", &form.at, at_on), cx))
             .child(labeled(
-                "Before",
+                t(cx, MessageKey::EditorDialogSpacingLineSpacing),
+                list,
+                cx,
+            ))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogSpacingAt),
+                length("spacing-at", &form.at, at_on),
+                cx,
+            ))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogSpacingBefore),
                 length("spacing-before", &form.before, true),
                 cx,
             ))
             .child(labeled(
-                "After",
+                t(cx, MessageKey::EditorDialogSpacingAfter),
                 length("spacing-after", &form.after, true),
                 cx,
             ))

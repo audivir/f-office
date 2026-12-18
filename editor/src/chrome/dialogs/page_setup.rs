@@ -15,9 +15,10 @@ use gpui_component::{
 
 use super::{LengthField, choice_list, focus_field, labeled};
 use crate::chrome::command::Command;
-use crate::chrome::measure::{UNITS, paper_text, unit_label};
+use crate::chrome::measure::{UNITS, paper_text, unit_label_for};
 use crate::chrome::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, MeasurementUnit, PageOrientation};
+use crate::i18n::{MessageKey, t};
 
 /// A paper size of the paper list, upright.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +160,7 @@ impl EditorShell {
         let margins = [&form.top, &form.bottom, &form.left, &form.right]
             .map(|field| field.length(form.unit, cx).ok().flatten());
         let [Some(top), Some(bottom), Some(left), Some(right)] = margins else {
-            self.dialog_message("Not a valid measurement.", cx);
+            self.dialog_message(t(cx, MessageKey::EditorDialogInvalidMeasurement), cx);
             return;
         };
         let (width, height) = match form.paper.and_then(|index| PAPER_SIZES.get(index)) {
@@ -198,8 +199,8 @@ impl EditorShell {
         let landscape = form.orientation == PageOrientation::Landscape;
         let orientation = RadioGroup::horizontal("page-orientation")
             .selected_index(Some(usize::from(landscape)))
-            .child(Radio::new("portrait").label("Portrait"))
-            .child(Radio::new("landscape").label("Landscape"))
+            .child(Radio::new("portrait").label(t(cx, MessageKey::EditorDialogPageSetupPortrait)))
+            .child(Radio::new("landscape").label(t(cx, MessageKey::EditorDialogPageSetupLandscape)))
             .on_click(cx.listener(|shell, index: &usize, _, cx| {
                 shell.dialogs.page_setup.orientation = if *index == 0 {
                     PageOrientation::Portrait
@@ -217,8 +218,9 @@ impl EditorShell {
         let shown = match form.paper.and_then(|index| PAPER_SIZES.get(index)) {
             Some(paper) => SharedString::new_static(paper.name),
             None => {
-                choices.push((None, "Custom size".into()));
-                "Custom size".into()
+                let custom = t(cx, MessageKey::EditorDialogPageSetupCustomSize);
+                choices.push((None, custom.clone()));
+                custom
             }
         };
         let paper = choice_list(
@@ -240,17 +242,17 @@ impl EditorShell {
                     "page-units",
                     UNITS
                         .into_iter()
-                        .map(|unit| (unit, SharedString::new_static(unit_label(unit))))
+                        .map(|unit| (unit, unit_label_for(unit, cx)))
                         .collect(),
                     Some(unit),
-                    SharedString::new_static(unit_label(unit)),
+                    unit_label_for(unit, cx),
                     |shell, unit, window, cx| shell.pick_unit(unit, window, cx),
                     cx,
                 );
-                labeled("Units", list, cx)
+                labeled(t(cx, MessageKey::EditorDialogPageSetupUnits), list, cx)
             });
         let form = &self.dialogs.page_setup;
-        let margin = |label: &'static str, id: &'static str, field: &LengthField| {
+        let margin = |label: SharedString, id: &'static str, field: &LengthField| {
             labeled(
                 label,
                 div()
@@ -265,13 +267,37 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap_3()
-            .child(labeled("Orientation", orientation, cx))
-            .child(labeled("Paper size", paper, cx))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogPageSetupOrientation),
+                orientation,
+                cx,
+            ))
+            .child(labeled(
+                t(cx, MessageKey::EditorDialogPageSetupPaperSize),
+                paper,
+                cx,
+            ))
             .children(units)
-            .child(margin("Top", "margin-top", &form.top))
-            .child(margin("Bottom", "margin-bottom", &form.bottom))
-            .child(margin("Left", "margin-left", &form.left))
-            .child(margin("Right", "margin-right", &form.right))
+            .child(margin(
+                t(cx, MessageKey::EditorDialogPageSetupTop),
+                "margin-top",
+                &form.top,
+            ))
+            .child(margin(
+                t(cx, MessageKey::EditorDialogPageSetupBottom),
+                "margin-bottom",
+                &form.bottom,
+            ))
+            .child(margin(
+                t(cx, MessageKey::EditorDialogPageSetupLeft),
+                "margin-left",
+                &form.left,
+            ))
+            .child(margin(
+                t(cx, MessageKey::EditorDialogPageSetupRight),
+                "margin-right",
+                &form.right,
+            ))
             .into_any_element()
     }
 }
