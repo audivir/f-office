@@ -8,8 +8,8 @@
 
 use crate::body::{
     AccentMark, BarMark, BaseBox, CellJustification, Content, GridKind, GroupChrMark, GrownMark,
-    LimitMark, MathBoxMark, MatrixMark, NaryMark, ROOT_SIGN, RadicalMark, Run, ScriptMark,
-    ScriptSide, SlashKind, SlashMark, StackMark, mark_change,
+    LimitMark, MathBoxMark, MatrixMark, NaryMark, PhantomMark, ROOT_SIGN, RadicalMark, Run,
+    ScriptMark, ScriptSide, SlashKind, SlashMark, StackMark, mark_change,
 };
 use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathStyle};
 use crate::text::{
@@ -20,8 +20,8 @@ use super::atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ControlStyle, DelimiterAtom, EquationKind, FractionAtom,
     FractionKind, FunctionAtom, GridAtom, GroupChrAtom, Letters, LimitAtom, LimitBaseSpace,
     MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout, ParsedEquation,
-    PhantomAtom, PhantomHide, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts,
-    ScriptedPart, StructureAtom, StructureKind, symbol, text_run,
+    PhantomAtom, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts, ScriptedPart,
+    StructureAtom, StructureKind, symbol, text_run,
 };
 use super::classes::{OperatorClass, operator_class, ranks_low};
 use super::{
@@ -1504,6 +1504,20 @@ fn emit_phantom(
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
+    // A transparent phantom takes the spacing of its content: the thin spaces of its content's
+    // edges stand outside its marks, as a bar structure's do, and the content goes on from the
+    // state before it. Another phantom is spaced as one operand, and its content as a part of
+    // its own, without those thin spaces.
+    let mut own = PrevState::default();
+    let inner = if p.transparent {
+        emit_fraction_space_before_base(control, p.content.as_ref(), state, runs);
+        state.wants_fraction_space = false;
+        state.after_grown_end = GrownEnd::None;
+        &mut *state
+    } else {
+        &mut own
+    };
+    runs.push(control.mark(Content::MathPhantom(PhantomMark::Start)));
     let start = runs.len();
     if let Some(content) = &p.content {
         let inner_ctx = PartEmitContext {
@@ -1514,20 +1528,18 @@ fn emit_phantom(
             part_end: ctx.part_end,
             outer_script_followed: false,
         };
-        emit_part(content, &inner_ctx, state, None, runs);
+        emit_part(content, &inner_ctx, inner, None, runs);
     }
-    match p.hide {
-        PhantomHide::Shown => {}
-        PhantomHide::Phantom => {
-            for run in runs.get_mut(start..).unwrap_or_default() {
-                run.props.phantom = Some(true);
-            }
+    if !p.shown {
+        for run in runs.get_mut(start..).unwrap_or_default() {
+            run.props.phantom = Some(true);
         }
-        PhantomHide::ZeroWidth => {
-            for run in runs.get_mut(start..).unwrap_or_default() {
-                run.props.hidden = Some(true);
-            }
-        }
+    }
+    runs.push(control.mark(Content::MathPhantom(PhantomMark::End(p.zeros))));
+    if p.transparent {
+        emit_fraction_space_after_base(control, p.content.as_ref(), ctx.rest, state, runs);
+    } else {
+        state.finish_operand_structure();
     }
 }
 

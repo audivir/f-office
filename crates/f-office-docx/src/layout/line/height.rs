@@ -1589,8 +1589,10 @@ impl Layout<'_> {
                         beyond: (above, below),
                         ..
                     } => {
-                        let rise = self.device.shift_dots(self.shaper.faces().get(face)?.rise);
-                        return Some((top + rise + above, thickness - top - rise + below));
+                        let face = self.shaper.faces().get(face)?;
+                        let (low, high) = face.math.room_limit.of((top - thickness, top))?;
+                        let rise = self.device.shift_dots(face.rise);
+                        return Some((high + rise + above, -(low + rise) + below));
                     }
                     _ => return None,
                 };

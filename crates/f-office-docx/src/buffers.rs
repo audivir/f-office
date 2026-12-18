@@ -418,6 +418,7 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::MathNary(_)
         | Content::GroupChr(_)
         | Content::MathBox(_)
+        | Content::MathPhantom(_)
         | Content::Scripts(_)
         | Content::Advance(_)
         | Content::Ruby(_)

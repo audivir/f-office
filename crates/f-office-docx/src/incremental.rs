@@ -513,6 +513,7 @@ fn scan_run_item(
         | Content::MathNary(_)
         | Content::GroupChr(_)
         | Content::MathBox(_)
+        | Content::MathPhantom(_)
         | Content::Scripts(_) => (false, true),
         _ => (false, false),
     }

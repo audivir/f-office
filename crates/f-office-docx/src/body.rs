@@ -210,6 +210,9 @@ pub enum Content {
     /// A place in a math box (`m:box`) or border box (`m:borderBox`) of an equation: the start
     /// or end of a border box, or the end of an operator-emulating box (`m:opEmu`).
     MathBox(MathBoxMark),
+    /// A place in a phantom of an equation (`m:phant`): its start, or its end with what of its
+    /// content it does not keep.
+    MathPhantom(PhantomMark),
     /// A place in the scripts after a base of an equation (`m:sSub`, `m:sSup` and
     /// `m:sSubSup`): the end of the base, the start or the end of a script, or the end of the
     /// scripts.
@@ -547,6 +550,30 @@ pub enum MathBoxMark {
     /// A zero-width math structure-box boundary (`m:box`, `m:sSub`/`m:sSup`/`m:sSubSup` base
     /// entry) where a preceding slanted math glyph receives its `MATH` italic correction.
     BoxEdge,
+}
+
+/// A place in a phantom of an equation (`m:phant`), as [`crate::math`] reads it: the layout
+/// measures the phantom's content and then takes away what the phantom does not keep of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhantomMark {
+    /// The start of the phantom, before its content.
+    Start,
+    /// The end of the phantom, after its content, with the measures of its content that it
+    /// does not keep.
+    End(PhantomZeros),
+}
+
+/// The measures of its content that a phantom of an equation does not keep (ECMA-376 Part 1,
+/// 22.1): its width (`m:zeroWid`), its room above the phantom's baseline (`m:zeroAsc`) and its
+/// room below it (`m:zeroDesc`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhantomZeros {
+    /// The phantom takes no width: what follows it starts where it starts.
+    pub width: bool,
+    /// The phantom gives its line no room above its baseline.
+    pub ascent: bool,
+    /// The phantom gives its line no room below its baseline.
+    pub descent: bool,
 }
 
 /// A place in a matrix of an equation (`m:m`), as [`crate::math`] reads it: the layout puts
@@ -2067,6 +2094,7 @@ fn is_empty_paragraph(paragraph: &Paragraph) -> bool {
             | Content::MathNary(_)
             | Content::GroupChr(_)
             | Content::MathBox(_)
+            | Content::MathPhantom(_)
             | Content::Scripts(_)
             | Content::Floating(_)
             | Content::Object { .. }

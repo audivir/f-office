@@ -85,6 +85,7 @@ mod hyphen_points;
 mod limits;
 mod matrices;
 mod nary;
+mod phantoms;
 mod radicals;
 mod rubies;
 mod scripts;
@@ -1156,6 +1157,7 @@ const fn is_math_structure(content: &Content) -> bool {
             | Content::MathNary(_)
             | Content::GroupChr(_)
             | Content::MathBox(_)
+            | Content::MathPhantom(_)
             | Content::Matrix(_)
             | Content::Scripts(_)
     )
@@ -1320,6 +1322,7 @@ fn draws_text(content: &Content) -> bool {
         | Content::MathNary(_)
         | Content::GroupChr(_)
         | Content::MathBox(_)
+        | Content::MathPhantom(_)
         | Content::Scripts(_)
         | Content::Advance(_)
         | Content::Ruby(_)
@@ -1430,6 +1433,7 @@ fn content_indent_role(content: &Content) -> IndentRunRole {
         | Content::MathNary(_)
         | Content::GroupChr(_)
         | Content::MathBox(_)
+        | Content::MathPhantom(_)
         | Content::Scripts(_)
         | Content::Floating(_)
         | Content::Object { .. }
@@ -4130,6 +4134,7 @@ impl Layout<'_> {
             | Content::MathNary(_)
             | Content::GroupChr(_)
             | Content::MathBox(_)
+            | Content::MathPhantom(_)
             | Content::Scripts(_)
             | Content::Ruby(_)
             | Content::Bookmark(_)

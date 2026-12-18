@@ -57,12 +57,7 @@ pub(in crate::layout) fn mark(
                 return;
             }
             if let Some(box_open) = open.pop() {
-                end(
-                    (shaper, device),
-                    pieces,
-                    &box_open,
-                    props.phantom == Some(true),
-                );
+                end((shaper, device), pieces, &box_open);
             }
         }
         MathBoxMark::OpEmuEnd => {}
@@ -76,12 +71,7 @@ pub(in crate::layout) fn mark(
 
 /// Draws the visible sides and strikes of `box_open` around its measured content and adds the
 /// left and right border padding to the structure's advance.
-fn end(
-    (shaper, device): (&Shaper, Device),
-    pieces: &mut Vec<Piece>,
-    box_open: &OpenBorderBox,
-    phantom: bool,
-) {
+fn end((shaper, device): (&Shaper, Device), pieces: &mut Vec<Piece>, box_open: &OpenBorderBox) {
     let (Some(face), Some(top_len), Some(bot_len)) = (box_open.face, box_open.top, box_open.bottom)
     else {
         return;
@@ -128,10 +118,8 @@ fn end(
         leading: box_open.leading,
     };
     let mut drawn = Vec::new();
-    if !phantom {
-        push_sides(&mut drawn, flags, geom);
-        push_strikes(&mut drawn, &device, flags, geom);
-    }
+    push_sides(&mut drawn, flags, geom);
+    push_strikes(&mut drawn, &device, flags, geom);
 
     if let Some(piece) = pieces.get_mut(box_open.before_base) {
         *piece = Piece::Shift(left_pad);

@@ -78,6 +78,7 @@ impl ContentKind {
             | Content::MathNary(_)
             | Content::GroupChr(_)
             | Content::MathBox(_)
+            | Content::MathPhantom(_)
             | Content::Scripts(_) => Some(Self::Math),
             Content::FieldBegin
             | Content::FieldLock

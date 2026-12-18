@@ -7,7 +7,7 @@
 
 use crate::body::{
     BarSide, BorderBoxFlags, CellJustification, Content, GroupChrPlacement, LimitSide,
-    MatrixSettings, Run, RunRecord, ScriptMark,
+    MatrixSettings, PhantomZeros, Run, RunRecord, ScriptMark,
 };
 use crate::props::{FontRef, MathScript, RunProps};
 
@@ -274,20 +274,16 @@ pub(super) struct FunctionAtom {
     pub(super) argument: Option<MathPart>,
 }
 
-/// Visibility mode of an `m:phant` structure.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PhantomHide {
-    /// Shown normally (`m:show` on or omitted).
-    Shown,
-    /// Takes its normal width/height without drawing ink (`m:show` off, `m:zeroWid` off).
-    Phantom,
-    /// Takes no width (`m:show` off, `m:zeroWid` on).
-    ZeroWidth,
-}
-
+/// A phantom (`m:phant`) and its settings.
 pub(super) struct PhantomAtom {
     pub(super) content: Option<MathPart>,
-    pub(super) hide: PhantomHide,
+    /// Whether the content is drawn (`m:show`, on when omitted).
+    pub(super) shown: bool,
+    /// The measures of the content that the phantom does not keep.
+    pub(super) zeros: PhantomZeros,
+    /// Whether the phantom takes the spacing of its content (`m:transp`); without it, the
+    /// phantom takes none of the thin spaces at its content's edges.
+    pub(super) transparent: bool,
 }
 
 pub(super) struct DelimiterAtom {

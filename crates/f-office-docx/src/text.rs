@@ -864,8 +864,8 @@ pub(crate) fn is_selector(glyph: &Glyph) -> bool {
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
     Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorRank,
-    PunctuationHalf, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind, Standing,
-    TextPlace, TextRelief,
+    PunctuationHalf, RoomLimit, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind,
+    Standing, TextPlace, TextRelief,
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
@@ -2364,7 +2364,9 @@ impl<'a> Shaper<'a> {
     }
 
     /// The lowest and the highest point of a glyph's ink, at the size of its face and from
-    /// the face's baseline, up positive; none for a glyph without ink or without an outline.
+    /// the face's baseline, up positive, within the room limit of its face
+    /// ([`RoomLimit`]); none for a glyph without ink or without an outline, or with no
+    /// ink within that limit.
     #[must_use]
     pub fn ink(&self, glyph: &Glyph) -> Option<(Length, Length)> {
         let face = self.faces().get(glyph.face)?;
@@ -2376,7 +2378,17 @@ impl<'a> Shaper<'a> {
                 em,
             ))
         };
-        Some((at_size(low), at_size(high)))
+        face.math.room_limit.of((at_size(low), at_size(high)))
+    }
+
+    /// The face `face` whose room ends where `limit` ends it as well, as for a run of a phantom
+    /// that keeps no room above or below its baseline.
+    pub fn limited(&mut self, face: FaceIndex, limit: RoomLimit) -> FaceIndex {
+        let Some(mut limited) = self.faces().get(face).copied() else {
+            return face;
+        };
+        limited.math.room_limit = limited.math.room_limit.and(limit);
+        self.intern(&limited)
     }
 
     /// The lowest and the highest point of the ink of the glyph `glyph` of the font `font`, in
@@ -5319,6 +5331,7 @@ impl<'a> Shaper<'a> {
             ),
             shift_rest: Length::ZERO,
             drawn_lift: Length::ZERO,
+            room_limit: RoomLimit::default(),
         }
     }
 

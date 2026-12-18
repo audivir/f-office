@@ -11,7 +11,7 @@ use f_office_units::Length;
 use crate::body::{
     BarSide, BaseBox, BorderBoxFlags, CellJustification, Content, DEFAULT_ACCENT,
     DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixSettings,
-    RowSpacing, Run, RunWrapper, ScriptMark, read_break, read_symbol_char,
+    PhantomZeros, RowSpacing, Run, RunWrapper, ScriptMark, read_break, read_symbol_char,
 };
 use crate::ns::{M, W};
 use crate::on_off;
@@ -31,8 +31,8 @@ use atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ChangeSpan, ControlStyle, DelimiterAtom, EquationKind,
     FractionAtom, FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, Letters,
     LimitAtom, MathAlphabet, MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout,
-    PhantomAtom, PhantomHide, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts,
-    ScriptedPart, StructureAtom, StructureKind, SubSupParts, math_props, run_with_props,
+    PhantomAtom, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts, ScriptedPart,
+    StructureAtom, StructureKind, SubSupParts, math_props, run_with_props,
 };
 use classes::operator_class;
 
@@ -847,19 +847,22 @@ fn parse_phantom(reader: &mut PartReader, node: NodeId, script: MathScript) -> S
         .child(node, M, "e")
         .map(|c| parse_part(reader, c, script, None, false));
     let props = doc.child(node, M, "phantPr");
-    let hide = if flag(doc, props, "show").unwrap_or(true) {
-        PhantomHide::Shown
-    } else if flag(doc, props, "zeroWid").unwrap_or(false) {
-        PhantomHide::ZeroWidth
-    } else {
-        PhantomHide::Phantom
-    };
+    let on = |name: &str, default: bool| flag(doc, props, name).unwrap_or(default);
     StructureAtom {
         control: ControlStyle {
             props: math_props(script),
             script,
         },
-        kind: StructureKind::Phantom(PhantomAtom { content, hide }),
+        kind: StructureKind::Phantom(PhantomAtom {
+            content,
+            shown: on("show", true),
+            zeros: PhantomZeros {
+                width: on("zeroWid", false),
+                ascent: on("zeroAsc", false),
+                descent: on("zeroDesc", false),
+            },
+            transparent: on("transp", false),
+        }),
     }
 }
 

@@ -183,7 +183,8 @@ fn draws_small_capitals_smaller_except_the_capitals() {
 #[test]
 fn a_phantom_that_is_not_shown_takes_its_room_and_draws_nothing() {
     // The equation 1, a phantom of 23, then 4, in normal text (m:nor) of Carlito, the test's
-    // only font. Each case gives the drawn text and the x of the 4.
+    // only font. The display is centered, so each case gives the drawn text and the places of
+    // the 2, when it is drawn, and of the 4 from the place of the 1.
     let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     let r =
         |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr>{CARLITO_RUN}<m:t>{text}</m:t></m:r>");
@@ -196,30 +197,80 @@ fn a_phantom_that_is_not_shown_takes_its_room_and_draws_nothing() {
         );
         let list = render(&docx(&body, &[], ""));
         let mut text = String::new();
-        let mut four = None;
+        let mut places = std::collections::HashMap::new();
         for item in list.pages()[0].items() {
             let Item::Glyphs(run) = item else { continue };
             for g in &run.glyphs {
                 let ch = run.glyph_text(g).unwrap();
                 text.push_str(ch);
-                if ch == "4" {
-                    four = Some(g.x.units());
-                }
+                places.insert(ch.to_owned(), g.x.units());
             }
         }
-        (text, four.unwrap())
+        let one = places["1"];
+        (text, places.get("2").map(|x| x - one), places["4"] - one)
     };
-    let (shown, at) = equation("");
+    let (shown, start, at) = equation("");
     assert_eq!(shown, "1234");
+    let start = start.unwrap();
     // Not shown, the phantom keeps its width; with zero width it takes none. After the gap the
     // 4 starts at its exact place, without the drawn rounding of the run before it, so the
     // places agree to a hundredth of a point.
-    let (text, hidden) = equation(r#"<m:show m:val="0"/>"#);
+    let (text, _, hidden) = equation(r#"<m:show m:val="0"/>"#);
     assert_eq!(text, "14");
     assert!((hidden - at).abs() < 254, "{hidden} {at}");
-    let (text, narrow) = equation(r#"<m:show m:val="0"/><m:zeroWid/>"#);
+    let (text, _, narrow) = equation(r#"<m:show m:val="0"/><m:zeroWid/>"#);
     assert_eq!(text, "14");
-    assert!(narrow < at, "{narrow} {at}");
+    assert!((narrow - start).abs() < 254, "{narrow} {start}");
+    // Shown with zero width, the phantom draws its content, and the 4 starts where it starts.
+    let (text, two, over) = equation("<m:zeroWid/>");
+    assert_eq!(text, "1234");
+    assert_eq!(two, Some(start));
+    assert!((over - start).abs() < 254, "{over} {start}");
+}
+
+#[test]
+fn a_phantom_without_room_above_or_below_its_baseline_gives_its_line_none() {
+    // A fraction x over g in a phantom, against the letter x alone, in normal text of Carlito.
+    let r =
+        |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr>{CARLITO_RUN}<m:t>{text}</m:t></m:r>");
+    let fraction = format!(
+        "<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>",
+        r("x"),
+        r("g")
+    );
+    let phantom = |settings: &str| {
+        equation_line(&format!(
+            "<m:phant><m:phantPr>{settings}</m:phantPr><m:e>{fraction}</m:e></m:phant>"
+        ))
+    };
+    let letter = equation_line(&r("x"));
+    let whole = phantom("");
+    assert!(
+        whole.0 > letter.0 + 1.0 && whole.1 > letter.1 + 1.0,
+        "{whole:?} {letter:?}"
+    );
+    let near = |a: f64, b: f64| (a - b).abs() < 0.25;
+    let above = phantom("<m:zeroAsc/>");
+    assert!(
+        near(above.0, letter.0) && near(above.1, whole.1),
+        "{above:?} {letter:?} {whole:?}"
+    );
+    let below = phantom("<m:zeroDesc/>");
+    assert!(
+        near(below.0, whole.0) && near(below.1, letter.1),
+        "{below:?} {letter:?} {whole:?}"
+    );
+    // Not shown and without width, the phantom keeps the room that its settings keep.
+    let hidden = phantom(r#"<m:show m:val="0"/><m:zeroWid/>"#);
+    assert!(
+        near(hidden.0, whole.0) && near(hidden.1, whole.1),
+        "{hidden:?} {whole:?}"
+    );
+    let neither = phantom(r#"<m:show m:val="0"/><m:zeroAsc/><m:zeroDesc/>"#);
+    assert!(
+        near(neither.0, letter.0) && near(neither.1, letter.1),
+        "{neither:?} {letter:?}"
+    );
 }
 
 /// The lowest and the highest point of the outline of Carlito's glyph for `ch`, in ems.
@@ -248,16 +299,32 @@ fn carlito_ink(ch: char) -> (f64, f64) {
 /// of the line after it, which holds the fraction `num` over `den` in normal text of Carlito,
 /// and from that line to the plain line after it.
 fn fraction_line(num: &str, den: &str) -> (f64, f64) {
-    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
     let r =
         |text: &str| format!(r"<m:r><m:rPr><m:nor/></m:rPr>{CARLITO_RUN}<m:t>{text}</m:t></m:r>");
-    let body = format!(
-        r#"<w:p><w:r>{CARLITO_RUN}<w:t>Top</w:t></w:r></w:p><w:p><w:r>{CARLITO_RUN}<w:t>A</w:t></w:r><m:oMath xmlns:m="{math}"><m:f><m:num>{}</m:num><m:den>{}</m:den></m:f></m:oMath></w:p><w:p><w:r>{CARLITO_RUN}<w:t>End</w:t></w:r></w:p><w:sectPr>{SECTION}</w:sectPr>"#,
+    equation_line(&format!(
+        "<m:f><m:num>{}</m:num><m:den>{}</m:den></m:f>",
         r(num),
         r(den)
+    ))
+}
+
+/// The distances that [`fraction_line`] gives for a line that holds the equation whose content
+/// is `content`.
+fn equation_line(content: &str) -> (f64, f64) {
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let body = format!(
+        r#"<w:p><w:r>{CARLITO_RUN}<w:t>Top</w:t></w:r></w:p><w:p><w:r>{CARLITO_RUN}<w:t>A</w:t></w:r><m:oMath xmlns:m="{math}">{content}</m:oMath></w:p><w:p><w:r>{CARLITO_RUN}<w:t>End</w:t></w:r></w:p><w:sectPr>{SECTION}</w:sectPr>"#
     );
     let list = render(&docx(&body, &[], ""));
-    let line = baseline_of(&list, "A");
+    // The run of the A also holds the first glyphs of an equation of the same font.
+    let line = list.pages()[0]
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            Item::Glyphs(run) if run.text.starts_with('A') => Some(points(run.glyphs[0].y.units())),
+            _ => None,
+        })
+        .unwrap();
     (
         line - baseline_of(&list, "Top"),
         baseline_of(&list, "End") - line,

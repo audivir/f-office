@@ -5353,6 +5353,25 @@ fn empty_unhidden_radical_degree_reserves_placeholder_room_without_drawing_it() 
 }
 
 #[test]
+fn a_phantom_that_is_not_shown_draws_no_line_of_its_content() {
+    // A fraction of x over x and a radical of x in a phantom. Shown, the phantom draws the bar
+    // of the fraction and the bar of the radical; not shown, with or without its width, it
+    // draws neither.
+    let x = math_run("x");
+    let content = format!(
+        r#"<m:f><m:num>{x}</m:num><m:den>{x}</m:den></m:f><m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>{x}</m:e></m:rad>"#
+    );
+    let lines = |settings: &str| {
+        let equation =
+            format!("<m:phant><m:phantPr>{settings}</m:phantPr><m:e>{content}</m:e></m:phant>");
+        testing::rects(&equation_list(&equation, &FakeMath), 0).len()
+    };
+    assert_eq!(lines(""), 2);
+    assert_eq!(lines(r#"<m:show m:val="0"/>"#), 0);
+    assert_eq!(lines(r#"<m:show m:val="0"/><m:zeroWid/>"#), 0);
+}
+
+#[test]
 fn starts_scripts_by_the_corners_of_their_base_and_leaves_a_space_after_them() {
     use testing::{FakeScripts, MATH_X};
     let (x, two) = (math_run("x"), math_run("2"));

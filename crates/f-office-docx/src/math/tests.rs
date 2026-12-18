@@ -4,8 +4,8 @@ use super::{
 };
 use crate::body::{
     BarMark, BarSide, BaseBox, CellJustification, Content, GapMinimum, GridKind, GrownMark,
-    MathBoxMark, MatrixBase, MatrixMark, MatrixSettings, NaryMark, RadicalMark, RowSpacing, Run,
-    ScriptMark, ScriptSide, StackMark,
+    MathBoxMark, MatrixBase, MatrixMark, MatrixSettings, NaryMark, PhantomMark, PhantomZeros,
+    RadicalMark, RowSpacing, Run, ScriptMark, ScriptSide, StackMark,
 };
 use crate::enumerations::assert_names;
 use crate::ns::{M, W};
@@ -169,21 +169,82 @@ fn warns_of_each_structure_that_it_lays_out_as_a_row_unless_it_draws_nothing_of_
 }
 
 #[test]
-fn marks_the_text_of_a_phantom_that_is_not_shown() {
+fn marks_a_phantom_and_the_text_of_one_that_is_not_shown() {
+    // The marks of the phantom, and whether its text is a phantom's or hidden.
     let phantom = |settings: &str| {
         let read = runs(&format!(
             "<m:phant><m:phantPr>{settings}</m:phantPr><m:e><m:r><m:t>x</m:t></m:r></m:e></m:phant>"
         ));
-        (read[0].props.phantom, read[0].props.hidden)
+        let marks: Vec<PhantomMark> = read
+            .iter()
+            .filter_map(|run| match run.content.first() {
+                Some(Content::MathPhantom(mark)) => Some(*mark),
+                _ => None,
+            })
+            .collect();
+        let text = read
+            .iter()
+            .find(|run| matches!(run.content.first(), Some(Content::Text(_))))
+            .unwrap();
+        (marks, text.props.phantom, text.props.hidden)
     };
-    assert_eq!(phantom(""), (None, None));
-    assert_eq!(phantom(r#"<m:show m:val="on"/>"#), (None, None));
-    assert_eq!(phantom(r#"<m:show m:val="0"/>"#), (Some(true), None));
-    // Not shown and with zero width, the text is hidden: it takes no room either.
+    let marks = |width, ascent, descent| {
+        vec![
+            PhantomMark::Start,
+            PhantomMark::End(PhantomZeros {
+                width,
+                ascent,
+                descent,
+            }),
+        ]
+    };
+    assert_eq!(phantom(""), (marks(false, false, false), None, None));
+    assert_eq!(
+        phantom(r#"<m:show m:val="on"/>"#),
+        (marks(false, false, false), None, None)
+    );
+    assert_eq!(
+        phantom(r#"<m:show m:val="0"/>"#),
+        (marks(false, false, false), Some(true), None)
+    );
+    // Not shown and with zero width, the text keeps its room: the layout takes its width away.
     assert_eq!(
         phantom(r#"<m:show m:val="off"/><m:zeroWid/>"#),
-        (None, Some(true))
+        (marks(true, false, false), Some(true), None)
     );
+    assert_eq!(
+        phantom("<m:zeroAsc/><m:zeroDesc/>"),
+        (marks(false, true, true), None, None)
+    );
+}
+
+#[test]
+fn spaces_a_phantom_as_one_operand_unless_it_is_transparent() {
+    // x, a phantom of the fraction a over b, then y: the fraction's thin spaces (_) on each
+    // side stand outside the phantom's marks ([ and ]) only when the phantom is transparent.
+    let fraction =
+        "<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>";
+    let spaces = |math: &str| {
+        let mut out = String::new();
+        for run in runs(&format!(
+            "<m:r><m:t>x</m:t></m:r>{math}<m:r><m:t>y</m:t></m:r>"
+        )) {
+            match run.content.first() {
+                Some(Content::MathPhantom(PhantomMark::Start)) => out.push('['),
+                Some(Content::MathPhantom(PhantomMark::End(_))) => out.push(']'),
+                Some(Content::Text(text)) if text.contains('\u{2009}') => out.push('_'),
+                _ => {}
+            }
+        }
+        out
+    };
+    let phantom = |settings: &str| {
+        format!("<m:phant><m:phantPr>{settings}</m:phantPr><m:e>{fraction}</m:e></m:phant>")
+    };
+    assert_eq!(spaces(fraction), "__");
+    assert_eq!(spaces(&phantom("")), "[]");
+    assert_eq!(spaces(&phantom(r#"<m:show m:val="0"/>"#)), "[]");
+    assert_eq!(spaces(&phantom("<m:transp/>")), "_[]_");
 }
 
 #[test]

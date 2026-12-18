@@ -1,5 +1,6 @@
 //! The structures of equations whose parts the layout places once they are measured: the
-//! radicals, accents, bar structures, matrices and scripts that are still open in a paragraph.
+//! radicals, accents, bar structures, phantoms, matrices and scripts that are still open in a
+//! paragraph.
 
 use super::accents::{self, OpenAccent};
 use super::bars::{self, OpenBar};
@@ -8,6 +9,7 @@ use super::group_chrs::{self, OpenGroupChr};
 use super::limits::{self, OpenLimit};
 use super::matrices::{self, OpenMatrix};
 use super::nary::{self, OpenNary};
+use super::phantoms::{self, OpenPhantom};
 use super::radicals::{self, OpenRadical};
 use super::scripts::{self, OpenScripts};
 use super::slashes::{self, OpenSlash};
@@ -30,15 +32,16 @@ pub(in crate::layout) struct OpenStructures {
     naries: Vec<OpenNary>,
     group_chrs: Vec<OpenGroupChr>,
     border_boxes: Vec<OpenBorderBox>,
+    phantoms: Vec<OpenPhantom>,
     matrices: Vec<OpenMatrix>,
     scripts: Vec<OpenScripts>,
     bar_end: Option<(usize, BarSide)>,
 }
 
 impl OpenStructures {
-    /// Places `content`, a mark of a radical, an accent, a bar structure, a matrix or scripts,
-    /// in a paragraph's `pieces`, with the properties `props` of its run; nothing for other
-    /// content.
+    /// Places `content`, a mark of a radical, an accent, a bar structure, a phantom, a matrix or
+    /// scripts, in a paragraph's `pieces`, with the properties `props` of its run; nothing for
+    /// other content.
     pub(in crate::layout) fn mark(
         &mut self,
         (shaper, device): (&mut Shaper, Device),
@@ -71,6 +74,9 @@ impl OpenStructures {
             }
             Content::MathBox(mark) => {
                 border_boxes::mark(at, (&mut self.border_boxes, pieces), *mark, props);
+            }
+            Content::MathPhantom(mark) => {
+                phantoms::mark(at, (&mut self.phantoms, pieces), *mark, props);
             }
             Content::Matrix(mark) => matrices::mark(at, (&mut self.matrices, pieces), *mark, props),
             Content::Scripts(mark) => {

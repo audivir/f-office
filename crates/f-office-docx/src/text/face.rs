@@ -305,6 +305,47 @@ pub struct MathFace {
     /// none elsewhere. A gap rule's move keeps it. The room of the line and every measure of the
     /// layout keep the run's own rise.
     pub drawn_lift: Length,
+    /// The room that the run gives its line and the structures around it, where it lies in a
+    /// phantom that keeps no room above or below its baseline.
+    pub room_limit: RoomLimit,
+}
+
+/// Where the room of a run of an equation ends, as a phantom that keeps no room above its
+/// baseline (`m:zeroAsc`) or none below it (`m:zeroDesc`) ends the room of the runs of its
+/// content: the heights above the run's own baseline, up positive, beyond which the run gives
+/// no room, by its font's lines or by its ink. Other runs have no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RoomLimit {
+    /// The height above which the run gives no room.
+    pub top: Option<Length>,
+    /// The height below which the run gives no room.
+    pub bottom: Option<Length>,
+}
+
+impl RoomLimit {
+    /// The part of the extent from `low` to `high`, heights above the run's own baseline, to
+    /// which the run gives room; none when no part is left.
+    #[must_use]
+    pub fn of(self, (low, high): (Length, Length)) -> Option<(Length, Length)> {
+        let high = self.top.map_or(high, |top| high.min(top));
+        let low = self.bottom.map_or(low, |bottom| low.max(bottom));
+        (low <= high).then_some((low, high))
+    }
+
+    /// The tighter of the two limits on each side, as for a phantom inside another one.
+    #[must_use]
+    pub fn and(self, other: Self) -> Self {
+        let tighter =
+            |a: Option<Length>, b: Option<Length>, pick: fn(Length, Length) -> Length| match (a, b)
+            {
+                (Some(a), Some(b)) => Some(pick(a, b)),
+                (one, None) | (None, one) => one,
+            };
+        Self {
+            top: tighter(self.top, other.top, Length::min),
+            bottom: tighter(self.bottom, other.bottom, Length::max),
+        }
+    }
 }
 
 impl MathFace {
@@ -621,17 +662,25 @@ impl Face {
     }
 
     /// The part of the line above the baseline that the run needs, raised or lowered with
-    /// its text, without the room of its shadow.
+    /// its text, without the room of its shadow, and none above its room limit.
     #[must_use]
     pub fn shifted_ascent(&self) -> Length {
-        self.ascent() + self.raised
+        let ascent = self.ascent() + self.raised;
+        self.math
+            .room_limit
+            .top
+            .map_or(ascent, |top| ascent.min(self.rise + top))
     }
 
     /// The part of the line below the baseline that the run needs, raised or lowered with
-    /// its text, without the room of its shadow.
+    /// its text, without the room of its shadow, and none below its room limit.
     #[must_use]
     pub fn shifted_descent(&self) -> Length {
-        self.descent() - self.raised
+        let descent = self.descent() - self.raised;
+        self.math
+            .room_limit
+            .bottom
+            .map_or(descent, |bottom| descent.min(-(self.rise + bottom)))
     }
 }
 

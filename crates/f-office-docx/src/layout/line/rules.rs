@@ -49,8 +49,20 @@ impl Layout<'_> {
     }
 
     /// Draws a piece that paints lines of its own: a note separator's rule, a fraction's bar, a
-    /// radical's or a bar structure's bar, or a check box.
+    /// radical's or a bar structure's bar, a line of a border box, or a check box. A line of
+    /// the content of a phantom that is not shown keeps its room and draws nothing, as the
+    /// glyphs of that content do.
     pub(super) fn draw_lines_of(&mut self, piece: &Piece, x: Length, baseline: Length) {
+        if let Piece::Bar { face, .. } | Piece::Vinculum { face, .. } | Piece::Diagonal { face, .. } =
+            *piece
+            && self
+                .shaper
+                .faces()
+                .get(face)
+                .is_some_and(|found| found.math.phantom)
+        {
+            return;
+        }
         match *piece {
             Piece::Rule { face, width } => self.rule(face, (x, width), baseline),
             Piece::Bar { face, width } => self.fraction_bar(face, (x, width), baseline),
