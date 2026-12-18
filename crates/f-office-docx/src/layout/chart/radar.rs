@@ -67,7 +67,7 @@ impl Layout<'_> {
 
         let plot_box = if chart.plot_place == PlotPlace::Automatic {
             let v_inset = if show_cats {
-                (len_pt(cat_lines.line) * 5.0 / 4.0 - 5.0).max(0.0)
+                (len_pt(cat_lines.line) * 5.0 / 4.0 - 5.25).max(0.0)
             } else {
                 0.0
             };
