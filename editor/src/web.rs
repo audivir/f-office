@@ -33,10 +33,12 @@ use crate::contract::EditorCommand;
 use crate::doc::DocSession;
 use crate::host::AppHost as _;
 use crate::host::web::{
-    WebHost, add_hosted_fonts, clear_hosted, hosted_docx, keep_hosted, page_theme,
-    replace_hosted_document, start_unit, ui_font, update_host,
+    WebHost, add_hosted_fonts, clear_hosted, hosted_docx, keep_hosted, page_messages, page_theme,
+    page_ui_font_bytes, page_ui_font_fallbacks, parse_byte_buffers, parse_messages,
+    parse_string_list, replace_hosted_document, start_unit, ui_font, update_host,
 };
 use crate::host::{font_families, hosted_view, open_document};
+use crate::i18n::Catalog;
 use crate::latency::web::EventStamps;
 use crate::latency::{Disposition, LedgerSummary};
 use crate::perf::{DrawMode, DrawTiming, PerfStats};
@@ -505,6 +507,19 @@ pub async fn start_editor(
     let theme = page_theme(&host).map_err(|error| JsValue::from_str(&error))?;
     let unit = start_unit(&host).map_err(|error| JsValue::from_str(&error))?;
     let locale = crate::host::web::page_locale(&host).map_err(|error| JsValue::from_str(&error))?;
+    let messages = page_messages(&host).map_err(|error| JsValue::from_str(&error))?;
+    let ui_font_fallbacks =
+        page_ui_font_fallbacks(&host).map_err(|error| JsValue::from_str(&error))?;
+    let ui_font_bytes = page_ui_font_bytes(&host).map_err(|error| JsValue::from_str(&error))?;
+    let catalog = Catalog::new(
+        if locale.is_empty() {
+            "en".to_owned()
+        } else {
+            locale.clone()
+        },
+        messages,
+        ui_font_fallbacks,
+    );
     PAGE_LOCALE.with(|slot| *slot.borrow_mut() = Some(locale));
     let host = WebHost::new(&host)?;
 
@@ -558,7 +573,7 @@ pub async fn start_editor(
         .map_err(|refusal| JsValue::from_str(&format!("the unit was refused: {refusal:?}")))?;
 
     let mut editor_slot = Some((doc, viewport, host, families));
-    let mut font_slot = Some((gpui_font_bytes, chrome_font));
+    let mut font_slot = Some((gpui_font_bytes, chrome_font, ui_font_bytes, catalog));
     let before = body_children("canvas");
     let mut fields_before = Some(body_children("textarea"));
     let (ready_tx, ready_rx) = futures::channel::oneshot::channel::<Result<(), String>>();
@@ -576,12 +591,16 @@ pub async fn start_editor(
             // The kit looks for the system's fonts when it starts. The page has none, and while
             // GPUI holds no font the kit changes nothing.
             gpui_component::init(cx);
-            let Some((mut chrome_fonts, chrome_font)) = font_slot.take() else {
+            let Some((mut chrome_fonts, chrome_font, ui_font_bytes, catalog)) = font_slot.take()
+            else {
                 fail("editor initialization ran twice".to_owned());
                 return;
             };
-            // Register the embedded 19-glyph Mac keycap symbol fallback into GPUI's UI text
-            // system only (never into FontDb or the document font picker).
+            Catalog::set(cx, catalog);
+            // Register script-specific UI fallback fonts and the embedded 19-glyph Mac keycap
+            // symbol fallback into GPUI's UI text system ONLY (never into FontDb or the
+            // document font picker).
+            chrome_fonts.extend(ui_font_bytes.into_iter().map(std::borrow::Cow::Owned));
             chrome_fonts.push(std::borrow::Cow::Borrowed(
                 crate::theme::KBD_SYMBOLS_FONT_BYTES,
             ));
@@ -938,6 +957,74 @@ pub async fn focus_editor() -> Result<(), JsValue> {
             })
             .map_err(|error| format!("the editor's window is closed: {error:#}"))
     })
+}
+
+/// Switches the running editor chrome's UI language and message catalog live without reloading
+/// the document or mutating its `w:lang` XML.
+///
+/// Any `ui_font_bytes` supplied for non-Latin UI scripts are registered into GPUI's UI text
+/// system ONLY (never into the document `FontDb` or font picker).
+///
+/// # Errors
+///
+/// The editor has not started, its window is closed, one of the JS arguments has the wrong type,
+/// or registering UI fallback font bytes fails.
+#[wasm_bindgen]
+pub async fn set_locale(
+    locale: String,
+    messages: JsValue,
+    ui_font_fallbacks: JsValue,
+    ui_font_bytes: JsValue,
+) -> Result<(), JsValue> {
+    after_current_event().await?;
+    let parsed_messages = parse_messages(&messages).map_err(|error| JsValue::from_str(&error))?;
+    let parsed_fallbacks = parse_string_list(&ui_font_fallbacks, "uiFontFallbacks")
+        .map_err(|error| JsValue::from_str(&error))?;
+    let parsed_font_bytes = parse_byte_buffers(&ui_font_bytes, "uiFontBytes")
+        .map_err(|error| JsValue::from_str(&error))?;
+    let shell = SHELL
+        .with(|slot| *slot.borrow())
+        .ok_or_else(|| JsValue::from_str("the editor has not started"))?;
+    let tag = if locale.is_empty() {
+        "en".to_owned()
+    } else {
+        locale
+    };
+    PAGE_LOCALE.with(|slot| *slot.borrow_mut() = Some(tag.clone()));
+    let catalog = Catalog::new(tag, parsed_messages, parsed_fallbacks);
+    with_application(|cx| {
+        if !parsed_font_bytes.is_empty() {
+            let ui_fonts: Vec<std::borrow::Cow<'static, [u8]>> = parsed_font_bytes
+                .into_iter()
+                .map(std::borrow::Cow::Owned)
+                .collect();
+            crate::theme::register_ui_fonts(cx, ui_fonts)
+                .map_err(|err| format!("cannot add UI fallback fonts: {err:#}"))?;
+        }
+        Catalog::set(cx, catalog);
+        shell
+            .update(cx, |shell, window, cx| {
+                shell.refresh_locale(window, cx);
+            })
+            .map_err(|error| format!("the editor's window is closed: {error:#}"))?;
+        cx.refresh_windows();
+        Ok(())
+    })
+}
+
+/// CamelCase alias of [`set_locale`] for JavaScript hosts calling `setLocale(...)`.
+///
+/// # Errors
+///
+/// See [`set_locale`].
+#[wasm_bindgen(js_name = "setLocale")]
+pub async fn set_locale_js(
+    locale: String,
+    messages: JsValue,
+    ui_font_fallbacks: JsValue,
+    ui_font_bytes: JsValue,
+) -> Result<(), JsValue> {
+    set_locale(locale, messages, ui_font_fallbacks, ui_font_bytes).await
 }
 
 /// Waits until the call that is running now ends: a resolved promise goes on after it, so a

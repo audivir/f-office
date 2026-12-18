@@ -386,6 +386,117 @@ pub fn browser_language() -> Option<String> {
         .or_else(|| navigator.language())
 }
 
+/// Parses a localized message catalog passed from JS as either a flat `Record<string, string>`
+/// object or a flat JSON string; `undefined` / `null` means no overrides (English fallback).
+///
+/// # Errors
+///
+/// Returns an error if the value is neither `undefined`/`null`, a flat JSON object string, nor
+/// a plain JS object whose values are strings.
+pub fn parse_messages(value: &JsValue) -> Result<Vec<(String, String)>, String> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Vec::new());
+    }
+    if let Some(json) = value.as_string() {
+        return crate::flat_json::parse_flat_json_object(&json)
+            .map_err(|err| format!("the host's messages JSON is invalid: {err}"));
+    }
+    if !value.is_object() || Array::is_array(value) {
+        return Err("the host's messages must be a plain object or JSON string".to_owned());
+    }
+    let object: &Object = value.unchecked_ref();
+    let entries = Object::entries(object);
+    let mut out = Vec::with_capacity(entries.length() as usize);
+    for entry in entries.iter() {
+        let pair: Array = entry
+            .dyn_into()
+            .map_err(|_| "malformed messages entry".to_owned())?;
+        let key = pair
+            .get(0)
+            .as_string()
+            .ok_or_else(|| "a messages key is not a string".to_owned())?;
+        let text = pair
+            .get(1)
+            .as_string()
+            .ok_or_else(|| format!("the messages value for {key} is not a string"))?;
+        out.push((key, text));
+    }
+    Ok(out)
+}
+
+/// Parses an optional JS string array (e.g. `uiFontFallbacks`); `undefined` / `null` is empty.
+///
+/// # Errors
+///
+/// Returns an error if the value is not an array of strings.
+pub fn parse_string_list(value: &JsValue, name: &str) -> Result<Vec<String>, String> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Vec::new());
+    }
+    let array: Array = value
+        .clone()
+        .dyn_into()
+        .map_err(|_| format!("the host's {name} must be an array of strings"))?;
+    let mut out = Vec::with_capacity(array.length() as usize);
+    for item in array.iter() {
+        let text = item
+            .as_string()
+            .ok_or_else(|| format!("an item of {name} is not a string"))?;
+        out.push(text);
+    }
+    Ok(out)
+}
+
+/// Parses an optional JS `Uint8Array[]` list (e.g. `uiFontBytes`); `undefined` / `null` is empty.
+///
+/// # Errors
+///
+/// Returns an error if the value is not an array of `Uint8Array` buffers.
+pub fn parse_byte_buffers(value: &JsValue, name: &str) -> Result<Vec<Vec<u8>>, String> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(Vec::new());
+    }
+    let array: Array = value
+        .clone()
+        .dyn_into()
+        .map_err(|_| format!("the host's {name} must be an array of Uint8Array buffers"))?;
+    let mut out = Vec::with_capacity(array.length() as usize);
+    for item in array.iter() {
+        let bytes: Uint8Array = item
+            .dyn_into()
+            .map_err(|_| format!("an item of {name} is not a Uint8Array"))?;
+        out.push(bytes.to_vec());
+    }
+    Ok(out)
+}
+
+/// Optional localized message overrides from `options.messages`.
+///
+/// # Errors
+///
+/// See [`parse_messages`].
+pub fn page_messages(options: &JsValue) -> Result<Vec<(String, String)>, String> {
+    parse_messages(&field(options, "messages"))
+}
+
+/// Optional script-specific UI fallback font families from `options.uiFontFallbacks`.
+///
+/// # Errors
+///
+/// See [`parse_string_list`].
+pub fn page_ui_font_fallbacks(options: &JsValue) -> Result<Vec<String>, String> {
+    parse_string_list(&field(options, "uiFontFallbacks"), "uiFontFallbacks")
+}
+
+/// Optional script-specific UI fallback font bytes from `options.uiFontBytes`.
+///
+/// # Errors
+///
+/// See [`parse_byte_buffers`].
+pub fn page_ui_font_bytes(options: &JsValue) -> Result<Vec<Vec<u8>>, String> {
+    parse_byte_buffers(&field(options, "uiFontBytes"), "uiFontBytes")
+}
+
 /// The selection's formatting as the object that the page's `onFormatChange` gets.
 fn format_object(format: &SelectionFormat) -> Object {
     let object = Object::new();
