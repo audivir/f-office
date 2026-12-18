@@ -2015,9 +2015,10 @@ pub enum TurnedLineRoom {
     /// above the text and half below it, before the line spacing rule applies: a multiple of
     /// single spacing stacks the lines at that multiple of the taller line, an at-least value
     /// is compared with the taller line, and an exact value keeps its height and its baseline.
+    /// It is `GrownEastAsianRoom` for a line without a font made for East Asian text.
     ///
     /// - class: undocumented
-    /// - status: measured
+    /// - status: derived
     SizeShare,
     /// Taller by the share of `SizeShare`, and each font made for East Asian text in the line
     /// takes its East Asian room of its own line grown by that share, rounded to its units,

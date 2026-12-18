@@ -3890,7 +3890,7 @@ pub const HEIGHT_PARTS_PER_POINT: i64 = 4096;
 pub const WHOLE_HEIGHT_UNITS_PER_EM: u16 = 2048;
 
 /// How much taller a line of a turned cell's text, or of a text box whose body turns its text,
-/// is than an upright one, as a share of the line's largest font size, where the target's `TurnedLineRoom` is `SizeShare`: a 32nd, half
+/// is than an upright one, as a share of the line's largest font size, where the target's `TurnedLineRoom` is `SizeShare` or `GrownEastAsianRoom`: a 32nd, half
 /// above the text and half below it. Why Word adds it is not known.
 ///
 /// - unit: share of the font size
