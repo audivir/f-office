@@ -364,7 +364,8 @@ fn takes_the_vertical_alternates_of_every_record_of_the_feature() {
     // A font whose feature has another name has no vertical alternates.
     assert_eq!(vertical(&math_font(), 'z'), None);
     assert_eq!(
-        font.0.vertical_alternate(FontId::from_index(4), u32::from(font.id('z'))),
+        font.0
+            .vertical_alternate(FontId::from_index(4), u32::from(font.id('z'))),
         None
     );
 }

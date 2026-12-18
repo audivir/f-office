@@ -5,8 +5,8 @@
 use f_office_drawingml::color::on_white;
 use f_office_drawingml::shape::CompoundLine;
 use f_office_drawingml::theme::ShapeTheme;
-use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_fonts::FontId;
+use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;

@@ -419,9 +419,7 @@ impl crate::Fonts for VerticalSeven {
 #[test]
 fn draws_an_upright_glyph_as_its_vertical_alternate_where_the_target_does() {
     let base = Profile::base();
-    let alternates = base
-        .with_variant(UprightForms::VerticalAlternates)
-        .quirks();
+    let alternates = base.with_variant(UprightForms::VerticalAlternates).quirks();
     let character_map = base.with_variant(UprightForms::CharacterMap).quirks();
     let font = f_office_fonts::FontId::from_index(0);
     // The face's alternate takes the glyph's place, and a glyph without one keeps its own.
