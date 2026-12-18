@@ -4,6 +4,7 @@
 use f_office_paint::{Item, Page, Rect, Rgb};
 use f_office_units::{Edges, Length};
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::art_pictures::ArtPictures;
@@ -1097,8 +1098,9 @@ impl<'a> Layout<'a> {
     }
 
     /// Takes the items of the page being filled as [`Self::page_items`] does, with the places
-    /// of the items of its body entries among them.
-    fn placed_page_items(&mut self) -> (Vec<Item>, BodyPlaces) {
+    /// of the items of its body entries among them, and the range of those items, between the
+    /// drawings behind the text and those in front of it.
+    fn placed_page_items(&mut self) -> (Vec<Item>, BodyPlaces, Range<usize>) {
         let stacked = |mut layer: Vec<(u64, Item)>| {
             layer.sort_by_key(|(stack, _)| *stack);
             layer.into_iter().map(|(_, item)| item)
@@ -1106,9 +1108,11 @@ impl<'a> Layout<'a> {
         let prefix = self.behind.len() + self.items.page_fills_len();
         let mut items: Vec<Item> = stacked(std::mem::take(&mut self.behind)).collect();
         let (mut body, places) = self.items.take();
+        let start = items.len();
         items.append(&mut body);
+        let body = start..items.len();
         items.extend(stacked(std::mem::take(&mut self.front)));
-        (items, BodyPlaces::new(prefix, places))
+        (items, BodyPlaces::new(prefix, places), body)
     }
 
     /// Moves the body of the page being filled down by half the room below it, or by all of
@@ -1169,14 +1173,18 @@ impl<'a> Layout<'a> {
         self.output.page_numbers.push(page_text);
         self.output.body_areas.push(area);
         let cells = self.cell_slots_flat();
-        let (mut items, body_places) = self.placed_page_items();
+        let (mut items, body_places, body) = self.placed_page_items();
         self.place_cell_slots(cells, &body_places);
         self.output.page_body_places.push(body_places);
         // A page keeps its exact size; the target's PDF writer rounds it in the output stage.
         // The page carries its section's orientation to the PDF writer's page offsets. The body
-        // of a section on a turned page turns onto it.
+        // of a section on a turned page turns onto it, and the floating drawings that stand
+        // upright on it, with the records of their lines, stay where they lie.
         let page = self.section_of(self.section_index);
-        self.turn_page(&mut items, (index, &page));
+        if let Some(body) = items.get_mut(body) {
+            self.turn_page(body, (index, &page));
+        }
+        self.output.placed.append(&mut self.upright_lines);
         self.output
             .pages
             .push(Page::new(page.width, page.height, page.orientation, items));

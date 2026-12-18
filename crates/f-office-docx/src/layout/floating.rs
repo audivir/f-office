@@ -312,11 +312,7 @@ impl Layout<'_> {
             };
             waiting.drawings.swap_remove(at);
             if let Some(drawing) = floatings(paragraph).nth(mark) {
-                let from = if drawing.v.from == Relative::Paragraph {
-                    waiting.part.1
-                } else {
-                    top
-                };
+                let from = self.anchor_origin(drawing, (waiting.part.1, top));
                 let shift = if drawing.wrap.is_none() {
                     unwrapped_shift
                 } else {
@@ -502,6 +498,18 @@ impl Layout<'_> {
         origin.unwrap_or(paragraph)
     }
 
+    /// The top from which a drawing anchored on a line places: the top of the anchoring
+    /// paragraph in this part of it, `paragraph`, for a drawing placed down from the paragraph and
+    /// for every drawing that stands upright on a turned page, whose column places it from the
+    /// paragraph's first line; the top of the anchoring line, `line`, for every other drawing.
+    fn anchor_origin(&self, drawing: &Floating, (paragraph, line): (Length, Length)) -> Length {
+        if drawing.v.from == Relative::Paragraph || self.upright_page().is_some() {
+            paragraph
+        } else {
+            line
+        }
+    }
+
     /// Whether the layout is in a table cell, in its part on the row's first page: where the
     /// row splits, the cell's text top bounds no drawing on a later page.
     fn on_cells_first_page(&self) -> bool {
@@ -599,6 +607,10 @@ impl Layout<'_> {
         para_order: usize,
         column_shift: Length,
     ) {
+        if let Some(page) = self.upright_page() {
+            self.place_upright(drawing, (paragraph, para_order), &page);
+            return;
+        }
         let (size, x, y, page_height, from_cell) =
             self.floating_geometry(drawing, paragraph, column_shift);
         let (upward, pinned) = self.upward_wrap_slot(drawing);
@@ -676,7 +688,7 @@ impl Layout<'_> {
     ) -> Option<(Length, super::UpwardShape)> {
         let band_height = decisions::band_height(&self.context.quirks, height);
         match drawing.wrap {
-            Some(Wrap::TopAndBottom { above, below }) => {
+            Some(Wrap::TopAndBottom { above, below, .. }) => {
                 let band = self.top_and_bottom_band(
                     drawing,
                     (x, y, size.width, band_height),
@@ -3607,6 +3619,8 @@ pub(super) const fn compound_parts(compound: CompoundLine) -> &'static [i64] {
         CompoundLine::Triple => &[1, 1, 2, 1, 1],
     }
 }
+
+mod upright;
 
 #[cfg(test)]
 mod tests;

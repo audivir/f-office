@@ -90,6 +90,7 @@ pub(super) struct Mark {
     row: RowMark,
     behind: usize,
     front: usize,
+    upright_lines: usize,
     bands: usize,
     squares: usize,
     frame_boxes: usize,
@@ -1017,6 +1018,7 @@ impl Layout<'_> {
             // Kept.
             behind,
             front,
+            upright_lines,
             bands,
             squares,
             frame_boxes,
@@ -1183,6 +1185,7 @@ impl Layout<'_> {
             row: self.row_mark(),
             behind: behind.len(),
             front: front.len(),
+            upright_lines: upright_lines.len(),
             bands: bands.len(),
             squares: squares.len(),
             frame_boxes: frame_boxes.len(),
@@ -1209,6 +1212,7 @@ impl Layout<'_> {
             row,
             behind,
             front,
+            upright_lines,
             bands,
             squares,
             frame_boxes,
@@ -1238,6 +1242,7 @@ impl Layout<'_> {
         self.back_to_row_mark(row);
         self.behind.truncate(*behind);
         self.front.truncate(*front);
+        self.upright_lines.truncate(*upright_lines);
         self.bands.truncate(*bands);
         self.squares.truncate(*squares);
         self.frame_boxes.truncate(*frame_boxes);

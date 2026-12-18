@@ -3274,3 +3274,99 @@ fn fitted_keeps_box_width_when_text_rotates_with_shape() {
     shape.text_turn = TextTurn::Upright;
     assert!(layout.fitted(&shape, orig).width < orig.width);
 }
+
+/// The edges of the shapes of the first page, in units: the least and the most x and y of its
+/// rectangles and of the points of its paths, groups included.
+fn shape_edges(list: &DisplayList) -> [i64; 4] {
+    fn points(item: &f_office_paint::Item, out: &mut Vec<(i64, i64)>) {
+        use f_office_paint::{Item, PathCommand};
+        match item {
+            Item::Rect(rect) => {
+                out.push((rect.x.units(), rect.y.units()));
+                out.push((
+                    (rect.x + rect.width).units(),
+                    (rect.y + rect.height).units(),
+                ));
+            }
+            Item::Path(path) => out.extend(path.commands.iter().filter_map(|c| match c {
+                PathCommand::MoveTo(p) | PathCommand::LineTo(p) => Some((p.x.units(), p.y.units())),
+                _ => None,
+            })),
+            Item::Group(group) => group.items.iter().for_each(|item| points(item, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    list.pages()[0]
+        .items()
+        .iter()
+        .for_each(|item| points(item, &mut out));
+    let xs = out.iter().map(|&(x, _)| x);
+    let ys = out.iter().map(|&(_, y)| y);
+    [
+        xs.clone().min().unwrap(),
+        ys.clone().min().unwrap(),
+        xs.max().unwrap(),
+        ys.max().unwrap(),
+    ]
+}
+
+#[test]
+fn stands_a_drawing_anchored_on_a_turned_page_upright_in_the_pages_own_axes() {
+    use crate::quirks::VerticalSection;
+    // A box 108 pt wide and 54 pt high, anchored in the first paragraph of a section whose text
+    // runs down a Letter page with margins of 72 pt, stands upright on the page. The margins
+    // place it from the page's left and top margins, and the column places it across from the
+    // right side of the anchoring paragraph's first line, which lies at the right margin.
+    let section = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:textDirection w:val="tbRl"/></w:sectPr>"#;
+    let point = 12_700;
+    for (across, down, expected) in [
+        (("margin", 36 * point), ("margin", 36 * point), (108, 108)),
+        (
+            ("column", -144 * point),
+            ("paragraph", 36 * point),
+            (396, 108),
+        ),
+        (("page", 300 * point), ("page", 300 * point), (300, 300)),
+    ] {
+        let shape = AnchoredShape {
+            across,
+            down,
+            size: (108 * point, 54 * point),
+            wrap: "<wp:wrapNone/>",
+            outline: Some(point),
+            text: Some(ShapeText {
+                blocks: "<w:p><w:r><w:t>q</w:t></w:r></w:p>",
+                body: "<wps:bodyPr/>",
+            }),
+        };
+        let body = format!(
+            "<w:p><w:r>{}</w:r><w:r><w:t>a</w:t></w:r></w:p>{}{section}",
+            shape.drawing(),
+            p("b")
+        );
+        let target = || on_base_with(|p| p.with_variant(VerticalSection::TurnedPage));
+        let list = crate::layout::testing::passes_mode_on(&body, None, target).list;
+        let (x, y) = expected;
+        // The box's line of 1 pt lies half outside its edges.
+        let pt = 20 * Length::UNITS_PER_TWIP;
+        let edges = shape_edges(&list);
+        for (edge, at) in edges.into_iter().zip([x, y, x + 108, y + 54]) {
+            assert!(
+                (edge - at * pt).abs() <= pt / 2,
+                "{across:?} {down:?}: {edges:?}"
+            );
+        }
+        // The text of the box lies in the box, on lines that run across the page.
+        let (_, text_x, text_y) = find(&list, 'q');
+        let text = (text_x, text_y * crate::grid::DOT);
+        assert!(
+            (x * pt..(x + 108) * pt).contains(&text.0),
+            "{across:?}: {text:?}"
+        );
+        assert!(
+            (y * pt..(y + 54) * pt).contains(&text.1),
+            "{down:?}: {text:?}"
+        );
+    }
+}

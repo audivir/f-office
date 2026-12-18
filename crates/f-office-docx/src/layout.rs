@@ -1669,6 +1669,10 @@ pub struct Layout<'a> {
     /// The items of the floating drawings of the page being filled that lie in front of the
     /// text, each with its drawing's place in the stack.
     front: Vec<(u64, Item)>,
+    /// The records of the lines of the text of the floating drawings of the page being filled
+    /// that stand upright on a turned page: they join the page's records once its body has
+    /// turned onto it.
+    upright_lines: Vec<PlacedLine>,
     column: Column,
     /// The left edge and the width of each text column of the section.
     columns: Vec<(Length, Length)>,
@@ -1986,7 +1990,9 @@ impl<'a> Layout<'a> {
 
     /// Makes the layout of a story of `blocks` blocks, which fills the one section `section`
     /// and whose lists go on from the counters of `numbering` in place of a copy of the
-    /// context's, so that a story copies the lists of the flow that holds it once.
+    /// context's, so that a story copies the lists of the flow that holds it once. A story lays
+    /// out upright in its section, also one of a section on a turned page: only the body of
+    /// such a section turns onto its page, with the stories that it holds.
     fn story(
         contexts: (&'a Context<'a>, &'a Context<'a>),
         section: &Section,
@@ -1994,7 +2000,11 @@ impl<'a> Layout<'a> {
         shaper: Shaper<'a>,
         numbering: Numbering,
     ) -> Self {
-        let sections = Sections::one(SectionLayout::plain(section, blocks));
+        let upright = Section {
+            turned_page: false,
+            ..*section
+        };
+        let sections = Sections::one(SectionLayout::plain(&upright, blocks));
         Self::with_sections(contexts, Cow::Owned(sections), shaper, numbering)
     }
 
@@ -2059,6 +2069,7 @@ impl<'a> Layout<'a> {
             line_floor: None,
             behind: Vec::new(),
             front: Vec::new(),
+            upright_lines: Vec::new(),
             column,
             columns,
             column_index: 0,

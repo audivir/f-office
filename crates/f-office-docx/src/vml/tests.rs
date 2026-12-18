@@ -832,7 +832,11 @@ fn places_an_aligned_oval() {
         floating.wrap,
         Some(Wrap::TopAndBottom {
             above: Length::ZERO,
-            below: Length::ZERO
+            below: Length::ZERO,
+            beside: (
+                crate::params::VML_WRAP_DISTANCE,
+                crate::params::VML_WRAP_DISTANCE
+            ),
         })
     );
 }

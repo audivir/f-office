@@ -1320,6 +1320,10 @@ fn wrap(reader: &mut PartReader, shape: NodeId, style: &Style) -> Option<Wrap> {
         WrapType::TopAndBottom => Some(Wrap::TopAndBottom {
             above: distance(reader, "top", Length::ZERO),
             below: distance(reader, "bottom", Length::ZERO),
+            beside: (
+                distance(reader, "left", VML_WRAP_DISTANCE),
+                distance(reader, "right", VML_WRAP_DISTANCE),
+            ),
         }),
         WrapType::Off => None,
     }

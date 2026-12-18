@@ -470,6 +470,10 @@ pub enum Wrap {
         above: Length,
         /// The space to keep below the drawing's box: `distB` and the effect extent below it.
         below: Length,
+        /// The space at the left and the right of the drawing's box: `distL` and `distR` with
+        /// the effect extents at those sides. The text keeps it above and below a drawing that
+        /// stands upright on a turned page, whose lines run down the page.
+        beside: (Length, Length),
     },
     /// The text flows beside the drawing's box: a square wrap (`wp:wrapSquare`), and a tight
     /// or through wrap (`wp:wrapTight`, `wp:wrapThrough`), which keeps the text out of the
@@ -695,9 +699,14 @@ fn swapped_wrap(wrap: Wrap, (width, height): (Length, Length)) -> Wrap {
             sides,
             polygon: None,
         },
-        Wrap::TopAndBottom { above, below } => Wrap::TopAndBottom {
+        Wrap::TopAndBottom {
+            above,
+            below,
+            beside,
+        } => Wrap::TopAndBottom {
             above: above + half,
             below: below + half,
+            beside,
         },
         tight @ Wrap::Beside { .. } => tight,
     }
@@ -853,6 +862,7 @@ fn read_wrap(
         .map(|_| Wrap::TopAndBottom {
             above: boxed.top,
             below: boxed.bottom,
+            beside: (boxed.left, boxed.right),
         });
     ParsedWrap {
         wrap,
@@ -1017,7 +1027,7 @@ fn keep_text_flow_of_shapes(floating: &mut Floating) {
         return;
     }
     let span = match floating.wrap {
-        Some(Wrap::TopAndBottom { above, below }) => floating.height + above + below,
+        Some(Wrap::TopAndBottom { above, below, .. }) => floating.height + above + below,
         Some(Wrap::Beside {
             distances, polygon, ..
         }) => {
@@ -1981,7 +1991,8 @@ mod tests {
             boxed.wrap,
             Some(Wrap::TopAndBottom {
                 above: Length::ZERO,
-                below: Length::ZERO
+                below: Length::ZERO,
+                beside: (Length::ZERO, Length::ZERO),
             })
         );
         // A horizontal line without height keeps no text out.
@@ -2007,6 +2018,10 @@ mod tests {
             Some(Wrap::TopAndBottom {
                 above: Length::from_emus(10_160).unwrap(),
                 below: Length::from_emus(8_890).unwrap(),
+                beside: (
+                    Length::from_emus(9_525).unwrap(),
+                    Length::from_emus(9_525).unwrap()
+                ),
             })
         );
         let sq_eff = line(
