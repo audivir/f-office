@@ -1200,13 +1200,13 @@ impl SingleLine {
     /// made for East Asian text, rounded to the nearest unit of the target's em grid (rescaled
     /// back to `m.units_per_em` when a stand-in uses a finer em grid), and 0 for another font.
     pub(crate) fn east_asian_room(self, m: &FaceMetrics) -> i64 {
-        self.east_asian_room_of(m, self.of_metrics(m))
+        Self::east_asian_room_of(m, self.of_metrics(m))
     }
 
     /// The room that a line of `own_line` font units of a font of the metrics `m` gets above
     /// and below its text, in font units, as [`Self::east_asian_room`] takes it of the font's
     /// own line: for a line that a turned frame grows before the room is taken.
-    pub(crate) fn east_asian_room_of(self, m: &FaceMetrics, own_line: i64) -> i64 {
+    pub(crate) fn east_asian_room_of(m: &FaceMetrics, own_line: i64) -> i64 {
         if !m.east_asian {
             return 0;
         }

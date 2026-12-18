@@ -174,13 +174,13 @@ struct LineMetrics {
     /// of raised and lowered runs, as a length and, where the line has `whole_single`, in whole
     /// parts of `params::HEIGHT_PARTS_PER_POINT` of a point ([`Layout::face_room_once`]).
     face_room: (Length, Option<i64>),
-    /// The largest font size that the line height of the faces that give the ascent uses.
-    size: Length,
-    /// The most room that a line of a turned frame gives its faces made for East Asian text
-    /// above and below their text beyond the turned line room
-    /// ([`crate::text::Face::turned_east_asian_room`]), as a length and, where it is whole, in
-    /// parts of `params::HEIGHT_PARTS_PER_POINT` of a point; 0 outside a turned frame.
-    turned_east_asian: (Length, Option<i64>),
+    /// What a line of a turned frame grows by ([`Layout::turned_room`]): the largest font size
+    /// that the line height of the faces that give the ascent uses, and the most room that the
+    /// line gives its faces made for East Asian text above and below their text beyond the
+    /// turned line room ([`crate::text::Face::turned_east_asian_room`]), as a length and, where
+    /// it is whole, in parts of `params::HEIGHT_PARTS_PER_POINT` of a point; 0 outside a turned
+    /// frame.
+    turned_room: (Length, (Length, Option<i64>)),
 }
 
 /// The height of a line of the spacing `n` in 240ths whose single line is `single` whole parts
@@ -497,14 +497,13 @@ impl Layout<'_> {
             whole_rise,
             shift_room,
             face_room,
-            size,
-            turned_east_asian,
+            turned_room,
         } = self.line_metrics(line, mark, depth);
         let fit_room = decisions::fit_room(&self.context.quirks, || {
             self.fit_room(line, (ascent, descent), rule)
         });
         let (ascent, descent, whole_single) =
-            self.turned_room((ascent, descent, whole_single), (size, turned_east_asian));
+            self.turned_room((ascent, descent, whole_single), turned_room);
         // On an aligned line (`w:textAlignment`), `top` may push above-win-top room past the
         // unaligned top, and vertical shifts may pull the deepest non-label bottom upward.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
@@ -1091,8 +1090,7 @@ impl Layout<'_> {
             whole_rise,
             shift_room,
             face_room: self.face_room(&text, whole_text),
-            size,
-            turned_east_asian: self.turned_east_asian_room(&faces),
+            turned_room: (size, self.turned_east_asian_room(&faces)),
         };
         self.apply_object_run_metrics(&mut metrics, alone, &object_faces, object_depth);
         metrics
@@ -1342,7 +1340,7 @@ impl Layout<'_> {
             metrics.whole_rise = 0;
             metrics.shift_room = Length::ZERO;
             metrics.face_room = (Length::ZERO, Some(0));
-            metrics.size = metrics.size.max(tallest.line_size);
+            metrics.turned_room.0 = metrics.turned_room.0.max(tallest.line_size);
         }
     }
 
