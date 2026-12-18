@@ -742,13 +742,9 @@ pub struct Frame {
     pub first_start: Length,
     /// The distance from the column edge to the start of the other lines.
     pub start: Length,
-    /// In a paragraph of display equations whose placement the math properties give, the indent
-    /// of an equation's later lines (`m:wrapIndent`, zero with `m:wrapRight`): a line that goes
-    /// on with an equation after a line that the equation wrapped starts that much further in,
-    /// with that much less room, and a line breaks before a relation rather than at a later
-    /// operator when what it holds before the relation is at least that wide
-    /// ([`Breaker::mark_relation_break`]). `None` in other paragraphs.
-    pub display_wrap: Option<Length>,
+    /// Whether the paragraph's equations stand in lines of text or are display equations, and
+    /// where a display's later lines start ([`Self::display_wrap`]).
+    pub equations: EquationLines,
     /// The tab stops.
     pub tabs: Tabs,
     /// How much each space on a justified line may shrink so that one more word fits.
@@ -909,6 +905,23 @@ pub struct LineBreaking {
     pub past_end_text: PastEndText,
     /// How the line fit takes the line's width and its tabs' stops.
     pub fit_width: FitWidth,
+    /// Which places of the main rank end a line of text that an equation fills, when a later
+    /// place of the low rank fits too.
+    pub text_main_places: TextMainPlaces,
+}
+
+/// Which places of the main rank end a line of text that an equation fills, when a later place
+/// of the low rank fits too ([`Breaker::break_at_rank`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextMainPlaces {
+    /// The last place of a binary operator other than `×`, whatever room it leaves; the space
+    /// of a relation is no such place.
+    #[default]
+    AnyRoom,
+    /// The last place of a binary operator other than `×` or of a relation, only where it
+    /// leaves at most [`crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM`] of the column's width
+    /// empty, from the end of the operator's glyph to the line's end.
+    ColumnShare,
 }
 
 /// How the line fit takes the width of a line, which it compares with where the text that it
@@ -1056,6 +1069,42 @@ impl Frame {
             (start, width)
         }
     }
+
+    /// In a paragraph of display equations whose placement the math properties give, the indent
+    /// of an equation's later lines (`m:wrapIndent`, zero with `m:wrapRight`): a line that goes
+    /// on with an equation after a line that the equation wrapped starts that much further in,
+    /// with that much less room, and a line breaks before a relation rather than at a later
+    /// operator when what it holds before the relation is at least that wide
+    /// ([`Breaker::mark_relation_break`]). `None` in other paragraphs.
+    #[must_use]
+    pub fn display_wrap(&self) -> Option<Length> {
+        match self.equations {
+            EquationLines::InText => None,
+            EquationLines::Display { wrap } => wrap,
+        }
+    }
+
+    /// Whether the paragraph's equations stand in lines of text whose places of the main rank
+    /// end a line only where they leave little room ([`TextMainPlaces::ColumnShare`]).
+    fn main_places_by_room(&self) -> bool {
+        self.equations == EquationLines::InText
+            && self.breaking.text_main_places == TextMainPlaces::ColumnShare
+    }
+}
+
+/// Where the equations of a paragraph stand, for the places where their lines break.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EquationLines {
+    /// In lines of text, as in every paragraph that is no paragraph of display equations, whose
+    /// places of the main rank end a line as [`LineBreaking::text_main_places`] says.
+    InText,
+    /// In a paragraph of display equations, with the indent of an equation's later lines where
+    /// the math properties give the display's placement (`m:dispDef` on), else `None`
+    /// ([`Frame::display_wrap`]).
+    Display {
+        /// The indent of an equation's later lines, or `None`.
+        wrap: Option<Length>,
+    },
 }
 
 /// The full-width exclamation mark, which carries a blank right half in Simplified Chinese only.
@@ -1827,7 +1876,9 @@ fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
         return lines;
     }
     let mut flat = frame.clone();
-    flat.display_wrap = Some(Length::ZERO);
+    flat.equations = EquationLines::Display {
+        wrap: Some(Length::ZERO),
+    };
     let (mut lines, _) = break_pieces_once(pieces, &flat);
     for line in &mut lines {
         line.wrap_indent = WrapIndent::Dropped;
@@ -2578,7 +2629,7 @@ impl Breaker<'_> {
             .lines
             .last()
             .is_some_and(|line| matches!(line.end, LineEnd::Wrap | LineEnd::Split));
-        match self.frame.display_wrap {
+        match self.frame.display_wrap() {
             Some(indent) if wrapped => indent,
             _ => Length::ZERO,
         }
@@ -2592,7 +2643,7 @@ impl Breaker<'_> {
     /// then ends the line here, before the relation, rather than at its own start
     /// ([`Self::break_at_relation`]).
     fn mark_relation_break(&mut self, word: &[Piece], end: usize) {
-        let Some(indent) = self.frame.display_wrap else {
+        let Some(indent) = self.frame.display_wrap() else {
             return;
         };
         if !is_relation_break_end(word) {
@@ -2628,7 +2679,7 @@ impl Breaker<'_> {
     /// line at that place rather than at a place of the low rank after it
     /// ([`Self::break_at_rank`]).
     fn mark_operator_rank(&mut self, word: &[Piece], next: Option<&Piece>, end: usize) {
-        let rank = if self.frame.display_wrap.is_none() && is_relation_break_end(word) {
+        let rank = if self.frame.main_places_by_room() && is_relation_break_end(word) {
             Some(OperatorRank::Main)
         } else {
             place_rank(word, next)
@@ -2664,7 +2715,7 @@ impl Breaker<'_> {
     /// the line holds no such place.
     fn break_at_rank(&mut self, i: usize) -> Option<usize> {
         let RankMark { mark, glyph_end } = self.rank_mark.take()?;
-        if self.frame.display_wrap.is_none() {
+        if self.frame.main_places_by_room() {
             let (part, whole) = crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM;
             let room = self.width() - glyph_end;
             if i128::from(room.units()) * i128::from(whole)
@@ -5486,9 +5537,10 @@ fn left_to_right(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        EndHyphen, EndSpaceFit, FitWidth, Frame, Hyphenation, JoinedSpaces, JointCounts, JointGaps,
-        LeadingBreaks, Line, LineBreaking, LineEnd, NoteNumber, PastEndTabs, PastEndText, Piece,
-        Shrink, break_lines, following_width, is_space,
+        EndHyphen, EndSpaceFit, EquationLines, FitWidth, Frame, Hyphenation, JoinedSpaces,
+        JointCounts, JointGaps, LeadingBreaks, Line, LineBreaking, LineEnd, NoteNumber,
+        PastEndTabs, PastEndText, Piece, Shrink, TextMainPlaces, break_lines, following_width,
+        is_space,
     };
     use crate::props::{TabKind, TabStop};
     use crate::quirks::{AlignedTabOverrun, LeftStopPastEnd, NoteReferenceBreak};
@@ -5775,7 +5827,7 @@ mod tests {
             area_width: Length::from_units(width),
             first_start: Length::ZERO,
             start: Length::ZERO,
-            display_wrap: None,
+            equations: EquationLines::InText,
             tabs: Tabs::new([], Length::from_units(25), None),
             shrink: Shrink::default(),
             thai_keeps_spaces: false,
@@ -6147,14 +6199,26 @@ mod tests {
     }
 
     /// The lines of `left` letters `a`, `operator` with its break spaces, and products of `×`,
-    /// on a line of `width` in a column of `area`.
-    fn ranked_lines(left: usize, operator: &str, (width, area): (i64, i64)) -> Vec<String> {
+    /// in a line of text of `width` in a column of `area`.
+    fn ranked_lines(left: usize, operator: &str, sizes: (i64, i64)) -> Vec<String> {
+        ranked_lines_in(EquationLines::InText, left, operator, sizes)
+    }
+
+    /// The lines of [`ranked_lines`] in a paragraph whose equations stand as `equations` says.
+    fn ranked_lines_in(
+        equations: EquationLines,
+        left: usize,
+        operator: &str,
+        (width, area): (i64, i64),
+    ) -> Vec<String> {
         let text = format!(
             "{}{operator}b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e",
             "a".repeat(left)
         );
         let mut f = frame(width);
         f.area_width = Length::from_units(area);
+        f.equations = equations;
+        f.breaking.text_main_places = TextMainPlaces::ColumnShare;
         texts(&break_lines(&ranked_pieces(&text), &f))
     }
 
@@ -6199,6 +6263,32 @@ mod tests {
             [
                 format!("{}=\u{200a}\u{a0}", "a".repeat(16)),
                 "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relation_of_a_display_without_its_placement_is_no_place_of_the_main_rank() {
+        // After 15 letters, `=` ends at 160 and leaves 40 of the line of 200, less than 0.188 of
+        // the column of 240: in a line of text the line ends there.
+        let relation = "=\u{200a}\u{a0}";
+        let after_relation = [
+            format!("{}{relation}", "a".repeat(15)),
+            "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned(),
+        ];
+        assert_eq!(ranked_lines(15, relation, (200, 240)), after_relation);
+        // In a paragraph of display equations whose math properties do not give its
+        // placement, the line ends at the `×` that fits after it.
+        assert_eq!(
+            ranked_lines_in(
+                EquationLines::Display { wrap: None },
+                15,
+                relation,
+                (200, 240)
+            ),
+            [
+                format!("{}{relation}b\u{d7}\u{a0}", "a".repeat(15)),
+                "c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
             ]
         );
     }
@@ -8916,7 +9006,7 @@ mod tests {
             first_start: twips(2160),
             first_width: twips(7200),
             start: Length::ZERO,
-            display_wrap: None,
+            equations: EquationLines::InText,
             width: twips(9360),
             shrink: wp,
             ..frame(9360 * Length::UNITS_PER_TWIP)
@@ -8925,7 +9015,7 @@ mod tests {
             first_start: twips(2160),
             first_width: twips(7200),
             start: twips(2160),
-            display_wrap: None,
+            equations: EquationLines::InText,
             width: twips(7200),
             shrink: wp,
             ..frame(7200 * Length::UNITS_PER_TWIP)

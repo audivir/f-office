@@ -2263,7 +2263,7 @@ impl Layout<'_> {
                     lines,
                     index,
                     line_props,
-                    (disp_def, frame.display_wrap.unwrap_or(Length::ZERO)),
+                    (disp_def, frame.display_wrap().unwrap_or(Length::ZERO)),
                 ),
             ),
         );

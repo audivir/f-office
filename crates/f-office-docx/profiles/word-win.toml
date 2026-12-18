@@ -425,6 +425,12 @@ value = "Always"
 [quirks.EquationTextStarts]
 value = "WholeDots"
 
+# A line of text that an equation fills ends at the last place of a binary operator other than
+# the multiplication sign or of a relation only where it leaves at most 0.188 of the column's
+# width empty after the operator's glyph; else at the last multiplication sign or slash that fits.
+[quirks.TextEquationBreaks]
+value = "ColumnShare"
+
 # The PDF writer counts the glyphs of a text object of right-to-left text in reading order, from
 # the right end of the text and from each run or text piece, and starts the next object, left
 # of the full one, after the most glyphs.

@@ -854,6 +854,29 @@ pub enum EquationTextStarts {
 }
 quirk!(EquationTextStarts: Stepped, WholeDots);
 
+/// Where a line of text ends that an equation fills, when a place of the main rank and a later
+/// place of the low rank both fit on it (`lines`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextEquationBreaks {
+    /// At the last place of the main rank, the space of a binary operator other than `×`,
+    /// whatever room it leaves; the space of a relation is no such place. This keeps
+    /// F-Office's existing breaks rather than asserting a behavior of the targets that choose
+    /// it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AnyRoom,
+    /// At the last place of the main rank, the space of a binary operator other than `×` or of
+    /// a relation, only where it leaves at most `params::TEXT_EQUATION_MAIN_PLACE_ROOM` of the
+    /// column's width empty, from the end of the operator's glyph to the line's end; else at the
+    /// last place of the low rank that fits.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ColumnShare,
+}
+quirk!(TextEquationBreaks: AnyRoom, ColumnShare);
+
 /// The order in which the PDF writer counts the glyphs and leading spaces of right-to-left
 /// text when starting text objects (`grid::TextObjects`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10218,6 +10241,8 @@ pub struct Quirks {
     pub(crate) equation_end_italic: EquationEndItalic,
     /// See [`EquationTextStarts`].
     pub(crate) equation_text_starts: EquationTextStarts,
+    /// See [`TextEquationBreaks`].
+    pub(crate) text_equation_breaks: TextEquationBreaks,
     /// See [`RightToLeftObjectCount`].
     pub(crate) right_to_left_object_count: RightToLeftObjectCount,
     /// See [`HyperlinkObjects`].
@@ -10891,6 +10916,7 @@ pub const NAMES: &[&str] = &[
     DisplayStarts::NAME,
     EquationEndItalic::NAME,
     EquationTextStarts::NAME,
+    TextEquationBreaks::NAME,
     RightToLeftObjectCount::NAME,
     HyperlinkObjects::NAME,
     FieldBuffer::NAME,
@@ -11351,6 +11377,7 @@ impl Quirks {
             display_starts: one(variant)?,
             equation_end_italic: one(variant)?,
             equation_text_starts: one(variant)?,
+            text_equation_breaks: one(variant)?,
             right_to_left_object_count: one(variant)?,
             hyperlink_objects: one(variant)?,
             field_buffer: one(variant)?,
@@ -11779,6 +11806,7 @@ impl Quirks {
             |quirks| chosen(quirks.display_starts),
             |quirks| chosen(quirks.equation_end_italic),
             |quirks| chosen(quirks.equation_text_starts),
+            |quirks| chosen(quirks.text_equation_breaks),
             |quirks| chosen(quirks.right_to_left_object_count),
             |quirks| chosen(quirks.hyperlink_objects),
             |quirks| chosen(quirks.field_buffer),

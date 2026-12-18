@@ -772,6 +772,11 @@ value = "Followed"
 [quirks.EquationTextStarts]
 value = "Stepped"
 
+# A line of text that an equation fills ends at the last place of a binary operator other than
+# the multiplication sign, whatever room it leaves.
+[quirks.TextEquationBreaks]
+value = "AnyRoom"
+
 # The PDF writer counts the glyphs of a text object of right-to-left text from the line's left
 # end, as those of left-to-right text.
 [quirks.RightToLeftObjectCount]

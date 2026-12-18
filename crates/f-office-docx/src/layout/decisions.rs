@@ -76,8 +76,8 @@ use crate::quirks::{
     PolygonWrap, RestartSide, RightToLeftEdge, RightToLeftEndSpace, RightToLeftSectionColumns,
     SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing, SpaceAfterFill, StepEnd,
     StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15, TableJoints, TextBoxClip,
-    TextBoxColumns, TurnedAcrossDots, UnsetCellMargins, VmlAlignedBox, VmlBoxOutline,
-    WidowForecast, WordPerfectJustification,
+    TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, VmlAlignedBox,
+    VmlBoxOutline, WidowForecast, WordPerfectJustification,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -633,6 +633,17 @@ pub(in crate::layout) fn line_breaking(
         },
         past_end_text: past_end_text(quirks, past_end_mode),
         fit_width: fit_width(quirks),
+        text_main_places: text_main_places(quirks),
+    }
+}
+
+/// Which places of the main rank end a line of text that an equation fills, when a later place
+/// of the low rank fits too.
+fn text_main_places(quirks: &Quirks) -> crate::lines::TextMainPlaces {
+    match quirks.text_equation_breaks {
+        TextEquationBreaks::AnyRoom => crate::lines::TextMainPlaces::AnyRoom,
+        // quirk: TextEquationBreaks::ColumnShare (src/quirks.rs)
+        TextEquationBreaks::ColumnShare => crate::lines::TextMainPlaces::ColumnShare,
     }
 }
 
