@@ -261,6 +261,7 @@ pub fn chrome_config(options: &JsValue) -> Result<ChromeConfig, String> {
         ("menuBar", &mut config.menu_bar),
         ("toolbar", &mut config.toolbar),
         ("ruler", &mut config.ruler),
+        ("paperOnly", &mut config.paper_only),
     ] {
         let value = field(&chrome, name);
         if !value.is_undefined() {
@@ -268,6 +269,12 @@ pub fn chrome_config(options: &JsValue) -> Result<ChromeConfig, String> {
                 .as_bool()
                 .ok_or_else(|| format!("the chrome's {name} is not true or false"))?;
         }
+    }
+    if config.paper_only {
+        config.header = false;
+        config.menu_bar = false;
+        config.toolbar = false;
+        config.ruler = false;
     }
     for id in list(&chrome, "hide")? {
         let id = id

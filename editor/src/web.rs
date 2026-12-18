@@ -31,6 +31,7 @@ use crate::chrome::command::Command;
 use crate::chrome::icons::IconAssets;
 use crate::contract::EditorCommand;
 use crate::doc::DocSession;
+use crate::host::AppHost as _;
 use crate::host::web::{
     WebHost, add_hosted_fonts, clear_hosted, hosted_docx, keep_hosted, page_theme,
     replace_hosted_document, start_unit, ui_font, update_host,
@@ -541,8 +542,11 @@ pub async fn start_editor(
     }
     let families = font_families(&fonts);
     PAGE_FONTS.with(|slot| *slot.borrow_mut() = Some((fonts.clone(), face_count)));
-    let (mut doc, viewport) = open_document(&bytes, fonts, face_count)
+    let (mut doc, mut viewport) = open_document(&bytes, fonts, face_count)
         .map_err(|err| JsValue::from_str(&format!("{err:#}")))?;
+    if host.chrome_config().paper_only {
+        viewport.set_paper_only(true);
+    }
     // The unit is the view's before the host hears of it, so that the page hears only the
     // person's own choices.
     doc.dispatch(EditorCommand::SetMeasurementUnit(unit))

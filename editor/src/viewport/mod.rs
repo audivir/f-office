@@ -165,6 +165,9 @@ pub struct Viewport {
     /// Whether the viewport draws the small changed bands at once in the frame of an edit; off,
     /// every drawing waits for the raster worker, as when a test delays the worker.
     in_frame_drawing: bool,
+    /// Frameless paper-only mode: locks zoom to fit page 0 edge-to-edge into the container with no
+    /// desk gap, border line, or internal scroll.
+    paper_only: bool,
 }
 
 /// The version of a page's layout: its layout revision, with the edit session's revision and
@@ -244,6 +247,7 @@ impl Viewport {
             last_changed: Vec::new(),
             raster_events: Vec::new(),
             in_frame_drawing: true,
+            paper_only: false,
         };
         viewport.give_running_stories(doc);
         let mut initial = viewport.viewer.near();
@@ -387,6 +391,28 @@ impl Viewport {
         self.in_frame_drawing = on;
     }
 
+    /// Enables or disables frameless paper-only mode, where page 0 fills the container edge-to-edge
+    /// with no desk gap, border, or internal scroll.
+    pub fn set_paper_only(&mut self, on: bool) {
+        self.paper_only = on;
+        if on {
+            let (width, height, dpr) = self.size;
+            if width > 0.0 && height > 0.0 {
+                let pad = 2.0 * f_office_docs::GAP;
+                self.viewer.resize(width + pad, height + pad, dpr);
+            }
+            self.viewer.set_zoom(Zoom::FitWidth, None);
+            self.viewer.scroll_to(0.0, 0.0);
+            self.update();
+        }
+    }
+
+    /// Whether frameless paper-only mode is active.
+    #[must_use]
+    pub const fn paper_only(&self) -> bool {
+        self.paper_only
+    }
+
     /// What the canvas shows in the last frame: each page that meets the viewport, with the
     /// identity of its drawing, its page preview or its paper.
     #[must_use]
@@ -397,7 +423,7 @@ impl Viewport {
                 .pages
                 .iter()
                 .filter(|shown| {
-                    let place = in_viewport(frame, shown.place);
+                    let place = self.in_viewport(frame, shown.place);
                     place.right() > 0.0
                         && place.left < width
                         && place.bottom() > 0.0
@@ -498,13 +524,24 @@ impl Viewport {
             return false;
         }
         self.size = size;
-        self.viewer.resize(width, height, device_pixel_ratio);
+        if self.paper_only {
+            let pad = 2.0 * f_office_docs::GAP;
+            self.viewer
+                .resize(width + pad, height + pad, device_pixel_ratio);
+            self.viewer.set_zoom(Zoom::FitWidth, None);
+            self.viewer.scroll_to(0.0, 0.0);
+        } else {
+            self.viewer.resize(width, height, device_pixel_ratio);
+        }
         self.update();
         true
     }
 
     /// Scrolls by `dx`, `dy` CSS pixels; the core keeps the viewport inside the scroll area.
     pub fn scroll_by(&mut self, dx: f64, dy: f64) {
+        if self.paper_only {
+            return;
+        }
         let (left, top) = self.scroll();
         self.viewer.scroll_to(left + dx, top + dy);
         self.update();
@@ -557,24 +594,36 @@ impl Viewport {
     /// Sets the zoom `zoom`, keeping the point at `anchor` of the viewport, or its middle, on the
     /// same place of its page.
     pub fn set_zoom(&mut self, zoom: Zoom, anchor: Option<(f64, f64)>) {
+        if self.paper_only {
+            return;
+        }
         self.viewer.set_zoom(zoom, anchor);
         self.update();
     }
 
     /// Zooms in to the core's next zoom step, keeping the point at `anchor`.
     pub fn zoom_in(&mut self, anchor: Option<(f64, f64)>) {
+        if self.paper_only {
+            return;
+        }
         self.viewer.zoom_in(anchor);
         self.update();
     }
 
     /// Zooms out to the core's next zoom step, keeping the point at `anchor`.
     pub fn zoom_out(&mut self, anchor: Option<(f64, f64)>) {
+        if self.paper_only {
+            return;
+        }
         self.viewer.zoom_out(anchor);
         self.update();
     }
 
     /// Scrolls so that the page with the index `page` starts a gap below the viewport's top.
     pub fn go_to_page(&mut self, page: usize) {
+        if self.paper_only {
+            return;
+        }
         self.viewer.go_to_page(page);
         self.update();
     }
@@ -596,6 +645,9 @@ impl Viewport {
     /// touchpad's pinch, and returns the event's number: the gesture ends when
     /// [`Viewport::end_gesture_after`] gets the number of its last event.
     pub fn gesture_zoom_by(&mut self, scale: f64, anchor: (f64, f64)) -> u64 {
+        if self.paper_only {
+            return self.gesture_events;
+        }
         let factor = self.zoom() * scale;
         self.viewer.gesture_zoom(factor, Some(anchor));
         self.gesture_events += 1;
@@ -626,6 +678,26 @@ impl Viewport {
                 self.selecting = false;
             }
         }
+        let event = if self.paper_only {
+            let gap = f_office_docs::GAP;
+            match event {
+                PointerEvent::Down(mut down) => {
+                    down.at = (down.at.0 + gap, down.at.1 + gap);
+                    PointerEvent::Down(down)
+                }
+                PointerEvent::Move { at, time } => PointerEvent::Move {
+                    at: (at.0 + gap, at.1 + gap),
+                    time,
+                },
+                PointerEvent::Up { at, time } => PointerEvent::Up {
+                    at: (at.0 + gap, at.1 + gap),
+                    time,
+                },
+                other => other,
+            }
+        } else {
+            event
+        };
         let handled = self.viewer.pointer(event);
         self.update();
         handled
@@ -644,7 +716,7 @@ impl Viewport {
     pub fn hit_kind(&self, at: (f64, f64)) -> HitKind {
         let on_page = self.frame.as_ref().is_some_and(|frame| {
             frame.pages.iter().any(|shown| {
-                let place = in_viewport(frame, shown.place);
+                let place = self.in_viewport(frame, shown.place);
                 (place.left..=place.right()).contains(&at.0)
                     && (place.top..=place.bottom()).contains(&at.1)
             })
@@ -815,7 +887,7 @@ impl Viewport {
     #[must_use]
     pub fn caret_box(&self) -> Option<Rect> {
         let frame = self.frame.as_ref()?;
-        frame.caret.map(|caret| in_viewport(frame, caret))
+        frame.caret.map(|caret| self.in_viewport(frame, caret))
     }
 
     /// The boxes in the viewport of the selected text on the pages near the viewport.
@@ -825,7 +897,7 @@ impl Viewport {
             frame
                 .selection
                 .iter()
-                .map(|&rect| in_viewport(frame, rect))
+                .map(|&rect| self.in_viewport(frame, rect))
                 .collect()
         })
     }
@@ -838,7 +910,7 @@ impl Viewport {
             self.viewer
                 .range_boxes(range)
                 .into_iter()
-                .map(|rect| in_viewport(frame, rect))
+                .map(|rect| self.in_viewport(frame, rect))
                 .collect()
         })
     }
@@ -853,7 +925,7 @@ impl Viewport {
             let end = usize::from(focus.at >= anchor.at);
             frame.selection_ends[end]
         })?;
-        Some(in_viewport(frame, caret))
+        Some(self.in_viewport(frame, caret))
     }
 
     /// The box in the viewport, on the caret's line, of the hyperlink that holds the selection's
@@ -1374,7 +1446,12 @@ impl Viewport {
     #[must_use]
     pub fn last_visible_page(&self) -> Option<usize> {
         let frame = self.frame.as_ref()?;
-        let bottom = frame.scroll.1 + self.size.1;
+        let pad = if self.paper_only {
+            f_office_docs::GAP
+        } else {
+            0.0
+        };
+        let bottom = frame.scroll.1 + self.size.1 + pad;
         frame
             .pages
             .iter()
@@ -1389,7 +1466,7 @@ impl Viewport {
     pub fn page_box(&self, page: usize) -> Option<Rect> {
         let frame = self.frame.as_ref()?;
         let shown = frame.pages.iter().find(|shown| shown.index == page)?;
-        Some(in_viewport(frame, shown.place))
+        Some(self.in_viewport(frame, shown.place))
     }
 
     /// The box in the viewport that the drawing of page `page` takes, when the last frame
@@ -1427,11 +1504,11 @@ impl Viewport {
             .pages
             .iter()
             .find(|shown| {
-                let place = in_viewport(frame, shown.place);
+                let place = self.in_viewport(frame, shown.place);
                 place.bottom() + f_office_docs::GAP * PAGE_GAP_SHARE >= at.1
             })
             .or_else(|| frame.pages.last())?;
-        let place = in_viewport(frame, shown.place);
+        let place = self.in_viewport(frame, shown.place);
         let scale = frame.zoom * PIXELS_PER_POINT;
         Some(PagePoint {
             page: shown.index,
@@ -1679,14 +1756,18 @@ impl Viewport {
             self.viewer.set_page_text(page, lines);
         }
     }
-}
-
-/// `rect` of the scroll area of `frame`, moved to the viewport's coordinates.
-fn in_viewport(frame: &Frame, rect: Rect) -> Rect {
-    Rect {
-        left: rect.left - frame.scroll.0,
-        top: rect.top - frame.scroll.1,
-        ..rect
+    /// `rect` of the scroll area of `frame`, moved to the viewport's coordinates.
+    fn in_viewport(&self, frame: &Frame, rect: Rect) -> Rect {
+        let inset = if self.paper_only {
+            f_office_docs::GAP
+        } else {
+            0.0
+        };
+        Rect {
+            left: rect.left - frame.scroll.0 - inset,
+            top: rect.top - frame.scroll.1 - inset,
+            ..rect
+        }
     }
 }
 

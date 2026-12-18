@@ -1240,3 +1240,41 @@ fn an_undo_while_paragraphs_wait_takes_no_drawing_of_the_undone_layout() {
     assert_eq!(doc.pending_tail_page(), None, "no paragraph waits");
     assert_matches_cold_viewer(&doc, &viewport, "after the undo", &["Line 00:", "Line 399"]);
 }
+
+/// In frameless paper-only mode, page 0 fills `(0, 0, width, height)` edge-to-edge at `FitWidth`,
+/// ignores scroll and zoom changes, and maps viewport coordinates directly onto the page.
+#[test]
+fn paper_only_fills_viewport_edge_to_edge_and_ignores_scroll_and_zoom() {
+    let (_doc, mut viewport) =
+        open_parts(blank_parts(&paragraph(SINGLE, "Hello paper"), Extra::None));
+    viewport.set_paper_only(true);
+    let width = 612.0;
+    let height = 792.0;
+    viewport.resize(width, height, 2.0);
+    let place = viewport.page_box(0).expect("page 0 placed");
+    assert!(place.left.abs() < 1e-6, "left was {}", place.left);
+    assert!(place.top.abs() < 1e-6, "top was {}", place.top);
+    assert!(
+        (place.width - width).abs() < 1e-6,
+        "width was {}",
+        place.width
+    );
+    assert!(
+        (place.height - height).abs() < 1e-6,
+        "height was {}",
+        place.height
+    );
+    let zoom = viewport.zoom();
+    viewport.scroll_by(0.0, 200.0);
+    viewport.set_zoom(Zoom::Fixed(2.0), None);
+    viewport.zoom_in(None);
+    viewport.zoom_out(None);
+    assert!((viewport.zoom() - zoom).abs() < 1e-9);
+    assert_eq!(viewport.scroll(), (0.0, 0.0));
+    let at = viewport
+        .page_point_at((width / 2.0, height / 2.0))
+        .expect("hit");
+    assert_eq!(at.page, 0);
+    assert!((at.x - 306.0).abs() < 0.5, "x was {}", at.x);
+    assert!((at.y - 396.0).abs() < 0.5, "y was {}", at.y);
+}

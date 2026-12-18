@@ -804,6 +804,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.viewport.paper_only() {
+            return;
+        }
         self.begin_input();
         let delta = event.delta.pixel_delta(window.line_height());
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
@@ -829,6 +832,9 @@ impl EditorView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.viewport.paper_only() {
+            return;
+        }
         self.begin_input();
         let at = viewport_point(self.canvas_bounds().origin, event.position);
         let gesture_event = self

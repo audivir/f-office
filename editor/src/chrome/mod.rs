@@ -71,6 +71,9 @@ pub struct ChromeConfig {
     pub toolbar: bool,
     /// Whether the chrome draws the rulers and offers View > Show ruler.
     pub ruler: bool,
+    /// Frameless paper-only mode: hides every chrome row and floating pill and locks page 0 to fill
+    /// the host container edge-to-edge with no desk padding, border, or inner scroll.
+    pub paper_only: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -111,6 +114,7 @@ impl ChromeConfig {
             menu_bar: true,
             toolbar: true,
             ruler: true,
+            paper_only: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -773,18 +777,22 @@ impl Render for EditorShell {
             .size_full()
             .flex()
             .flex_col()
-            .bg(palette.background.hsla())
+            .bg(if config.paper_only {
+                gpui::rgb(0x00ff_ffff).into()
+            } else {
+                palette.background.hsla()
+            })
             .font_family(cx.theme().font_family.clone())
             .text_color(palette.foreground.hsla())
             .text_size(gpui::px(theme::size::TEXT));
         root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks());
-        if self.draws_header_area(&state) {
+        if !config.paper_only && self.draws_header_area(&state) {
             root = root.child(self.render_header(&state, window, cx));
         }
-        if config.toolbar {
+        if !config.paper_only && config.toolbar {
             root = root.child(self.render_toolbar(&state, window, cx));
         }
-        let rulers = config.ruler && state.view.show_ruler;
+        let rulers = !config.paper_only && config.ruler && state.view.show_ruler;
         if rulers {
             root = root.child(self.render_horizontal_ruler(&state, window, cx));
         }
@@ -800,10 +808,12 @@ impl Render for EditorShell {
             .relative()
             .child(self.target.view.clone())
             .children(self.render_ruler_guide(&state, cx));
-        if state.view.show_word_count_pill {
-            canvas = canvas.child(self.render_word_count_pill(&state, cx));
+        if !config.paper_only {
+            if state.view.show_word_count_pill {
+                canvas = canvas.child(self.render_word_count_pill(&state, cx));
+            }
+            canvas = canvas.children(self.render_page_zoom_pill(&state, cx));
         }
-        canvas = canvas.children(self.render_page_zoom_pill(&state, cx));
         match dialog {
             Some(UiDialog::Find) => canvas = canvas.child(self.render_find_bar(&state, false, cx)),
             Some(UiDialog::FindAndReplace) => {

@@ -73,16 +73,21 @@ pub fn paint_pages(
     bounds: Bounds<Pixels>,
     pages: &[PagePaint],
     colors: PageColors,
+    paper_only: bool,
 ) {
-    window.paint_quad(fill(bounds, colors.back));
+    if !paper_only {
+        window.paint_quad(fill(bounds, colors.back));
+    }
     for page in pages {
-        let line = Rect {
-            left: page.place.left - PAGE_LINE_WIDTH,
-            top: page.place.top - PAGE_LINE_WIDTH,
-            width: page.place.width + 2.0 * PAGE_LINE_WIDTH,
-            height: page.place.height + 2.0 * PAGE_LINE_WIDTH,
-        };
-        window.paint_quad(fill(window_bounds(bounds.origin, line), colors.page_line));
+        if !paper_only {
+            let line = Rect {
+                left: page.place.left - PAGE_LINE_WIDTH,
+                top: page.place.top - PAGE_LINE_WIDTH,
+                width: page.place.width + 2.0 * PAGE_LINE_WIDTH,
+                height: page.place.height + 2.0 * PAGE_LINE_WIDTH,
+            };
+            window.paint_quad(fill(window_bounds(bounds.origin, line), colors.page_line));
+        }
         let paper = window_bounds(bounds.origin, page.place);
         window.paint_quad(fill(paper, colors.paper));
         match &page.image {

@@ -1199,6 +1199,7 @@ impl Render for EditorView {
         let retired: Vec<Arc<RenderImage>> = self.viewport.drawings_mut().take_retired();
 
         let page_colors = PageColors::of(ChromeTheme::palette(cx));
+        let paper_only = self.viewport.paper_only();
         let entity = cx.entity();
         let moves = cx.entity();
         let releases = cx.entity();
@@ -1283,7 +1284,7 @@ impl Render for EditorView {
                                     cx.drop_image(image, Some(window));
                                 }
                                 window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                                    paint_pages(window, bounds, &pages, page_colors);
+                                    paint_pages(window, bounds, &pages, page_colors, paper_only);
                                     overlays.paint(window, bounds.origin, OverlayColors::light());
                                 });
                                 if let Some(frame) = canvas_frame {

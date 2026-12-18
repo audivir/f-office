@@ -991,8 +991,10 @@ pub fn hosted_view<H: AppHost>(
     if let Err(error) = bind_keys(&hosted, cx) {
         log_error(&format!("the command table's keys: {error:#}"));
     }
-    let focus = hosted.read(cx).focus_handle(cx);
-    window.focus(&focus, cx);
+    if !hosted.read(cx).chrome_config().paper_only {
+        let focus = hosted.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    }
     hosted
 }
 
