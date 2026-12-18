@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-19
+
+### Added
+
+- **Shared localization catalogs and `@f-office/locales` (`locales/`, `@f-office/locales`)**: Added a single root `locales/` catalog (`en`, `zh-Hans`, `ja`, `ar`; 578 keys in ICU MessageFormat) and published the zero-dependency `@f-office/locales` package with BCP-47 metadata, typed `MessageKey` / `Messages` exports, an ICU formatter, and lazy subpath catalogs (`@f-office/locales/en`, `@f-office/locales/zh-Hans`, `@f-office/locales/ja`, `@f-office/locales/ar`).
+- **Viewer, React, and app i18n (`@f-office/docs`, `@f-office/docs-react`, `@f-office/app`)**: Added optional `locale` and `messages` props/attributes with English-only compiled defaults so English-only embedders pay zero bundle cost while localized hosts can pass any `@f-office/locales/<lang>` catalog cleanly.
+- **Localized GPUI editor (`editor/`)**: Added compile-time `MessageKey` codegen from `locales/en.json`, a GPUI `Catalog` global with ICU interpolation and CLDR plurals, bilingual menu search (matching both localized and English labels), live `set_locale(locale, messages, uiFontFallbacks, uiFontBytes)` switching without reloading or mutating document `w:lang`, and UI-only fallback font registration (keeping script UI fonts out of the document `FontDb` and keeping release WASM under 21 MiB with zero non-English catalog bytes baked in).
+
+### Fixed
+
+- **Equation pre-script base boxing (`f-office-docx`)**: Measured a pre-script (`m:sPre`) base starting with normal text as a script box on Word for Windows (including when delimiters end the base), matching Word's superscript/subscript alignment.
+
 ## [0.11.0] - 2026-12-19
 
 ### Added
@@ -435,7 +447,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/f-hq/f-office/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/f-hq/f-office/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/f-hq/f-office/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/f-hq/f-office/compare/v0.9.0...v0.9.1
