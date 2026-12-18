@@ -7,6 +7,7 @@ use f_office_units::Length;
 use crate::grid::DOT;
 use crate::layout::testing::{find, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
+use crate::profile::Profile;
 use crate::quirks::FixedTableColumns;
 
 /// A cell that holds the paragraph `text` and asks for `twips`, over `span` grid columns.
@@ -58,20 +59,17 @@ fn starts(body: &str, letters: &[char]) -> Vec<i64> {
 
 /// [`starts`] where the columns of a fixed table come as `columns` says.
 fn starts_with(columns: FixedTableColumns, body: &str, letters: &[char]) -> Vec<i64> {
-    starts_on(
-        on_base_with(|profile| profile.with_variant(columns)),
-        body,
-        letters,
-    )
+    starts_on(|profile| profile.with_variant(columns), body, letters)
 }
 
-/// The x of each letter of `letters` in a pass of `body` in mode 15 on the device and quirks
-/// `target`, from the x of the first.
+/// The x of each letter of `letters` in a pass of `body` in mode 15 on the base profile as
+/// `change` makes it, from the x of the first.
 pub(super) fn starts_on(
-    target: (crate::grid::Device, crate::quirks::Quirks),
+    change: impl FnOnce(&Profile) -> Profile,
     body: &str,
     letters: &[char],
 ) -> Vec<i64> {
+    let target = on_base_with(change);
     let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), target);
     let xs: Vec<i64> = letters.iter().map(|ch| find(&pass.list, *ch).1).collect();
     xs.iter().map(|x| x - xs[0]).collect()

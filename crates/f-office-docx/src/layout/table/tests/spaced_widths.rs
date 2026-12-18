@@ -26,12 +26,15 @@ fn props(width: i64, spacing: i64) -> String {
 /// where the columns of a fixed table come from what its rows ask for and take the widths of
 /// their cells with the spacing beside them as `spaced` says.
 fn starts(spaced: SpacedColumns, body: &str, letters: &[char]) -> Vec<i64> {
-    let target = on_base_with(|profile| {
-        profile
-            .with_variant(FixedTableColumns::RowNeeds)
-            .with_variant(spaced)
-    });
-    starts_on(target, body, letters)
+    starts_on(
+        |profile| {
+            profile
+                .with_variant(FixedTableColumns::RowNeeds)
+                .with_variant(spaced)
+        },
+        body,
+        letters,
+    )
 }
 
 #[test]
