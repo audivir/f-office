@@ -549,6 +549,16 @@ impl ModeRules {
         !self.holds_from(params::TABLE_MARK_DEFAULT_SIZE_STOP_MODE)
     }
 
+    /// Whether vertical section alignment (`w:vAlign`) follows Word 2013 (`MODE_15_NUMBER`) rules
+    /// on pages with footnotes: `both` justifies above `pageBottom` footnotes and keeps
+    /// `beneathText` footnotes directly below the last justified block, while `center`/`bottom`
+    /// with `beneathText` footnotes reserve `notes_height` at the page foot in addition to
+    /// counting the placed footnotes in the aligned content extent.
+    #[must_use]
+    pub fn modern_vertical_alignment_with_notes(self) -> bool {
+        self.holds_from(CompatibilityMode::Mode15)
+    }
+
     /// How the edge check rounds the shares of a justified line's free space that it counts on
     /// a target that counts Word's shares (`EdgeShares::ExactFree`): their sum toward zero from
     /// `SUMMED_SHARE_MODE`, and before it equal shares of the line's whole parts, to the nearest,

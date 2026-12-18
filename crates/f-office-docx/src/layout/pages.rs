@@ -1320,8 +1320,10 @@ impl<'a> Layout<'a> {
     /// Vertically justifies each column's top-level blocks (`w:vAlign="both"`) inside
     /// `page_top .. (page_bottom - notes)`. Consecutive blocks that overlap the vertical span of
     /// an earlier block's anchored floating drawing move as one group, and unused room is shared
-    /// equally across inter-group gaps.
-    fn align_page_both(&mut self, notes: Length) {
+    /// equally across inter-group gaps. When `trailing_note_gap` is true (pre-mode-15
+    /// `beneathText` footnotes), the footnote block acts as one additional trailing group so an
+    /// extra equal gap separates the last body group from the footnotes at `page_bottom - notes`.
+    fn align_page_both(&mut self, notes: Length, trailing_note_gap: bool) {
         let bottom_limit = self.page_bottom() - notes;
         let blocks = std::mem::take(&mut self.align_blocks);
         if blocks.is_empty() {
@@ -1331,7 +1333,7 @@ impl<'a> Layout<'a> {
         for col in 0..col_count {
             let col_blocks: Vec<&AlignBlock> =
                 blocks.iter().filter(|b| b.column == col).collect();
-            if col_blocks.len() < 2 {
+            if col_blocks.is_empty() || (col_blocks.len() < 2 && !trailing_note_gap) {
                 continue;
             }
             // Merge overlapping blocks (where a later block starts above an earlier block's
@@ -1367,29 +1369,33 @@ impl<'a> Layout<'a> {
                 }
             }
             groups.push(group_start..col_blocks.len());
-            if groups.len() < 2 {
+            let gap_count = (groups.len() - 1) + usize::from(trailing_note_gap);
+            if gap_count == 0 {
                 continue;
             }
             let room = bottom_limit - content_bottom;
             if room <= Length::ZERO {
                 continue;
             }
-            let gaps = i64::try_from(groups.len() - 1).unwrap_or(1);
+            let gaps = i64::try_from(gap_count).unwrap_or(1);
+            let mut last_dy = Length::ZERO;
             for (g_idx, range) in groups.iter().enumerate().skip(1) {
                 let step = i64::try_from(g_idx).unwrap_or(0);
                 let dy = Length::from_units(f_office_units::div_round(
                     room.units().saturating_mul(step),
                     gaps,
                 ));
+                last_dy = dy;
                 for block in &col_blocks[range.clone()] {
                     self.shift_align_block(block, dy);
                 }
             }
+            let body_advance = if trailing_note_gap { room } else { last_dy };
             if let Some(end) = self.column_ends.get_mut(col) {
-                *end += room;
+                *end += body_advance;
             }
             if col == self.column_index {
-                self.y += room;
+                self.y += body_advance;
             }
         }
     }
@@ -1401,8 +1407,24 @@ impl<'a> Layout<'a> {
             self.place_notes();
             return;
         }
+        let beneath_text = notes > Length::ZERO
+            && self
+                .section_layout(self.section_index)
+                .footnotes_beneath_text;
+        let modern_notes = self
+            .settings
+            .mode_rules
+            .modern_vertical_alignment_with_notes();
         if self.page_align == PageAlign::Both {
-            self.align_page_both(notes);
+            // Before mode 15, `pageBottom` footnotes suppress `both` just like `center`/`bottom`;
+            // `beneathText` footnotes act as one extra trailing justification block.
+            let suppressed = !modern_notes
+                && notes > Length::ZERO
+                && !beneath_text
+                && decisions::aligned_room(&self.context.quirks, true, Length::ZERO).is_none();
+            if !suppressed {
+                self.align_page_both(notes, !modern_notes && beneath_text);
+            }
             self.place_notes();
             return;
         }
@@ -1412,13 +1434,10 @@ impl<'a> Layout<'a> {
             .iter()
             .copied()
             .fold(self.y + after, Length::max);
-        let beneath_text = notes > Length::ZERO
-            && self
-                .section_layout(self.section_index)
-                .footnotes_beneath_text;
         let room = if beneath_text {
-            // Beneath-text footnotes sit directly below the body and align together with it, while
-            // Word still reserves `notes` at the page foot when computing available vertical room.
+            // Beneath-text footnotes sit directly below the body and align together with it. From
+            // mode 15 on, Word also reserves `notes` at the page foot when computing available
+            // room; earlier modes measure room to `page_bottom()`.
             let bottom_limit = self.page_bottom() - notes;
             let notes_top = self.notes_top(bottom_limit + self.notes_slack());
             let notes_bottom = notes_top + notes;
@@ -1426,7 +1445,12 @@ impl<'a> Layout<'a> {
                 .page_float_bottom
                 .map_or(notes_bottom, |fb| notes_bottom.max(fb));
             self.place_notes();
-            Some(bottom_limit - content_bottom)
+            let align_limit = if modern_notes {
+                bottom_limit
+            } else {
+                self.page_bottom()
+            };
+            Some(align_limit - content_bottom)
         } else {
             let content_bottom = self
                 .page_float_bottom
