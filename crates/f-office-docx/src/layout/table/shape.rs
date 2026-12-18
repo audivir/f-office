@@ -17,7 +17,7 @@ use crate::layout::decisions::{RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
 use crate::props::{Border, Color};
 use crate::styles::TableStyle;
-use crate::table::{Merge, Region, Side, Table, TableAlignment, TableBorders, TableProps};
+use crate::table::{Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps};
 
 /// Where a row stands at a page break. A row that starts a page, below no row of its table,
 /// takes the line of the table's top edge; a row below the header rows that repeat at the top
@@ -454,7 +454,7 @@ impl<'t> TableGrid<'t> {
         props.apply(&table.props);
         // Where the first row's own alignment places the whole table, it is the table's.
         if table_rules.row_alignment_source(rules) == RowAlignmentSource::FirstRow
-            && let Some(own) = table.rows.first().and_then(|row| row.alignment)
+            && let Some(own) = table.rows.first().and_then(Row::own_alignment)
         {
             props.alignment = Some(own);
         }

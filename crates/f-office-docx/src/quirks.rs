@@ -6027,8 +6027,8 @@ pub enum OwnRowAlignment {
     #[default]
     Ignored,
     /// From compatibility mode 15 (`FIRST_ROW_ALIGNMENT_MODE`), the own alignment of the
-    /// table's first row in `w:trPr` places the whole table, in the place of the table's, and
-    /// the other rows' own alignments move nothing. Before that mode each row lies at its own
+    /// table's first row, from `w:trPr`, else from `w:tblPrEx`, places the whole table, in the
+    /// place of the table's, and the other rows' own alignments move nothing. Before that mode each row lies at its own
     /// alignment, from `w:trPr` or `w:tblPrEx`, which F-Office does not do yet: it keeps those
     /// rows at the table's alignment and warns of them.
     ///

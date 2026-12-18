@@ -494,7 +494,7 @@ impl Layout<'_> {
             let own = match source {
                 RowAlignmentSource::Table => row.alignment,
                 RowAlignmentSource::FirstRow => None,
-                RowAlignmentSource::EachRow => row.alignment.or(row.exceptions.alignment),
+                RowAlignmentSource::EachRow => row.own_alignment(),
             };
             let aligns = own.is_some_and(|own| own != alignment);
             let spaces = [row.cell_spacing, row.exceptions.cell_spacing]

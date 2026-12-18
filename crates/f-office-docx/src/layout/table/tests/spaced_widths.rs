@@ -100,16 +100,20 @@ fn spaced_cells_keep_the_grid_columns_without_spacing_parts() {
     );
 }
 
-/// The x of the text of a table of two cells of 2,400 twips in a table of 4,800, with the
-/// table's properties `table_props` and its first row's properties `first`, in a pass in mode
-/// `mode` under the quirk `own`.
+/// The x of the text of the second row of a table of two cells of 2,400 twips in a table of
+/// 4,800, with the table's properties `table_props` and its first row's own elements `first`
+/// (`w:tblPrEx` and `w:trPr`), in a pass in mode `mode` under the quirk `own`.
 fn first_text_x(own: OwnRowAlignment, mode: u32, (table_props, first): (&str, &str)) -> i64 {
     let row = [cell(Some(2400), "a"), cell(Some(2400), "b")];
     let other = [cell(Some(2400), "c"), cell(Some(2400), "d")];
     let cells: [&str; 2] = [&row[0], &row[1]];
     let others: [&str; 2] = [&other[0], &other[1]];
     let props = format!(r#"<w:tblW w:w="4800" w:type="dxa"/>{table_props}"#);
-    let body = table(&props, &[2400, 2400], &[(first, &cells), ("", &others)]);
+    let body = table(&props, &[2400, 2400], &[("", &cells), ("", &others)]).replacen(
+        "<w:tr><w:trPr></w:trPr>",
+        &format!("<w:tr>{first}"),
+        1,
+    );
     let target = on_base_with(|profile| profile.with_variant(own));
     let pass = pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
     find(&pass.list, 'c').1
@@ -117,24 +121,38 @@ fn first_text_x(own: OwnRowAlignment, mode: u32, (table_props, first): (&str, &s
 
 #[test]
 fn first_rows_own_alignment_places_the_table_from_mode_15() {
-    // Under `ByMode`, from mode 15, a first row centered in `w:trPr` places the whole table,
-    // its second row too, where a centered table lies; before mode 15, and under `Ignored`,
-    // F-Office keeps the table at the left.
-    let centered_row = ("", r#"<w:jc w:val="center"/>"#);
-    let centered_table = (r#"<w:jc w:val="center"/>"#, "");
-    let left = first_text_x(OwnRowAlignment::Ignored, 15, ("", ""));
-    let center = first_text_x(OwnRowAlignment::Ignored, 15, centered_table);
-    assert!(center > left);
-    assert_eq!(
-        first_text_x(OwnRowAlignment::ByMode, 15, centered_row),
-        center
+    // Under `ByMode`, from mode 15, a first row centered in `w:trPr` or in `w:tblPrEx` places
+    // the whole table, its second row too, where a centered table lies, and its `w:trPr` comes
+    // before its `w:tblPrEx`; before mode 15, and under `Ignored`, F-Office keeps the table at
+    // the left.
+    let centered_row = ("", r#"<w:trPr><w:jc w:val="center"/></w:trPr>"#);
+    let centered_exception = ("", r#"<w:tblPrEx><w:jc w:val="center"/></w:tblPrEx>"#);
+    let both = (
+        "",
+        r#"<w:tblPrEx><w:jc w:val="center"/></w:tblPrEx><w:trPr><w:jc w:val="right"/></w:trPr>"#,
     );
+    let left = first_text_x(OwnRowAlignment::Ignored, 15, ("", ""));
+    let center = first_text_x(
+        OwnRowAlignment::Ignored,
+        15,
+        (r#"<w:jc w:val="center"/>"#, ""),
+    );
+    let right = first_text_x(
+        OwnRowAlignment::Ignored,
+        15,
+        (r#"<w:jc w:val="right"/>"#, ""),
+    );
+    assert!(left < center && center < right);
+    let by_mode = |first| first_text_x(OwnRowAlignment::ByMode, 15, first);
+    assert_eq!(by_mode(centered_row), center);
+    assert_eq!(by_mode(centered_exception), center);
+    assert_eq!(by_mode(both), right);
     assert_eq!(
         first_text_x(OwnRowAlignment::Ignored, 15, centered_row),
         left
     );
     assert_eq!(
-        first_text_x(OwnRowAlignment::ByMode, 14, centered_row),
+        first_text_x(OwnRowAlignment::ByMode, 14, centered_exception),
         first_text_x(OwnRowAlignment::Ignored, 14, ("", ""))
     );
 }

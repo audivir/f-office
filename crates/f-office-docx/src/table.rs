@@ -681,8 +681,9 @@ pub struct Row {
     /// The row's own alignment between the margins (`w:jc` of `w:trPr`, ECMA-376 Part 1,
     /// 17.4.80). F-Office places each row where the table's alignment places the table; on a
     /// target where the first row's own alignment places the whole table, from the
-    /// compatibility mode of Word 2013, the first row's places it. The layout warns of a row
-    /// whose own alignment would move it alone, in a table narrower than its column.
+    /// compatibility mode of Word 2013, the first row's places it, this one else that of its
+    /// `w:tblPrEx`. The layout warns of a row whose own alignment would move it alone, in a
+    /// table narrower than its column.
     pub alignment: Option<TableAlignment>,
     /// The row's own cell spacing (`w:tblCellSpacing` of `w:trPr`, 17.4.44); one below zero
     /// is no spacing. F-Office keeps the table's spacing in each row, and the layout warns of a
@@ -698,6 +699,11 @@ pub struct Row {
 }
 
 impl Row {
+    /// The row's own alignment: that of `w:trPr`, else that of `w:tblPrEx`.
+    pub(crate) fn own_alignment(&self) -> Option<TableAlignment> {
+        self.alignment.or(self.exceptions.alignment)
+    }
+
     fn read(reader: &mut PartReader, node: NodeId) -> Self {
         let doc = reader.doc;
         let mut row = Self {
