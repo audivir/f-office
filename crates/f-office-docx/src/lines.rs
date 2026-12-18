@@ -2577,9 +2577,10 @@ impl Breaker<'_> {
 
     /// Keeps the breaker's state after `word`, which ends at `end` with the space of a relation
     /// of a display equation where the line may break ([`is_relation_break_end`]), when what
-    /// the line holds before that space is at least as wide as the indent of the equation's
-    /// later lines ([`Frame::display_wrap`]): a later word that does not fit on the line then
-    /// ends the line here, before the relation, rather than at its own start
+    /// the equation holds before that space, from the start of its first line, is at least as
+    /// wide as the indent of the equation's later lines ([`Frame::display_wrap`]): on a later
+    /// line, which starts at that indent, always. A later word that does not fit on the line
+    /// then ends the line here, before the relation, rather than at its own start
     /// ([`Self::break_at_relation`]).
     fn mark_relation_break(&mut self, word: &[Piece], end: usize) {
         let Some(indent) = self.frame.display_wrap else {
@@ -2594,7 +2595,7 @@ impl Breaker<'_> {
             .take_while(|piece| is_operator_space(piece))
             .map(advance)
             .sum();
-        if self.x - hanging < indent {
+        if self.continuation_indent() + self.x - hanging < indent {
             return;
         }
         let mut state = self.clone();

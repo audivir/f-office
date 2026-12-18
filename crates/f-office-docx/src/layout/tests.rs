@@ -6193,6 +6193,25 @@ fn display_equation_breaks_before_a_relation_after_a_left_side_as_wide_as_the_in
 }
 
 #[test]
+fn display_equation_breaks_before_a_relation_on_a_later_line_after_any_content() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    // The second relation falls on the second line, after 0 to about 15 terms there: some of
+    // them narrower than the 72 pt indent.
+    for terms in 30..=45 {
+        let right = ["a"; 60].join("+");
+        let lines = display_wrap_lines(&format!("{}={right}", long_sum(terms)), &settings);
+        assert!(lines.len() >= 3, "{terms}: {lines:?}");
+        // A later line that goes on past a relation is the equation's last.
+        for line in &lines[1..lines.len() - 1] {
+            assert!(
+                line.iter().skip(1).all(|g| g.0 != '='),
+                "{terms}: {lines:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn display_equation_breaks_before_a_cross_only_where_no_other_operator_fits() {
     let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
     let products = vec!["a\u{d7}a\u{d7}a\u{d7}a"; 24].join("+");
