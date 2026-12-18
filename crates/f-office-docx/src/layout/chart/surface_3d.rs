@@ -181,12 +181,14 @@ impl Layout<'_> {
         Some(widest + CHART_LINES_OUTER_GAP.div_toward_zero(2))
     }
 
-    /// Paints `<c:serAx>` depth-axis labels along the projected right floor edge `(width, 0, z)`.
+    /// Paints `<c:serAx>` depth-axis labels along the projected right floor edge `(width, 0, z)`,
+    /// clamping against `right_edge` (the pre-`<c:serAx>` plot right edge so labels stop cleanly
+    /// inside the frame or before a right-side legend).
     pub(super) fn paint_series_axis_labels(
         &mut self,
         chart: &Columns,
         (width, depths): (Length, &[Length]),
-        (picture, frame): (&ColumnPicture, Edges<Length>),
+        (picture, right_edge): (&ColumnPicture, Length),
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let Some(axis) = chart.series_axis.as_deref() else {
@@ -211,7 +213,7 @@ impl Layout<'_> {
             Length::ZERO
         };
         let color = self.label_color(axis.label_fill.as_ref());
-        let max_right = frame.right - CHART_PLOT_RIGHT - CHART_LINES_OUTER_GAP.div_toward_zero(2);
+        let max_right = right_edge - CHART_LINES_OUTER_GAP.div_toward_zero(2);
         for (name, &z) in series_axis_names(chart).into_iter().zip(depths) {
             let text = self.chart_text(&props, &name)?;
             let (px, py) = picture.page_point_3d(width, Length::ZERO, z)?;
@@ -241,7 +243,7 @@ impl Layout<'_> {
         let plot = moved(resolved.twin);
         let (picture, floor_depth, row_step) =
             self.scene_3d_picture(chart, scene, (&resolved.axis, plot))?;
-        let front_h = scene_front_height(scene, plot)?;
+        let front_h = scene_front_height(chart, scene, plot)?;
         let front = picture.front(plot, front_h, scene.view)?;
         let mut items = vec![picture.item()];
         let axes_and_legend = self.scene_3d_texts(
@@ -288,7 +290,7 @@ impl Layout<'_> {
             decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
                 let m = moved(plot);
-                let front_h = scene_front_height(scene, m)?;
+                let front_h = scene_front_height(chart, scene, m)?;
                 let (picture, _, _) = self.scene_3d_picture(chart, scene, (&axis, m))?;
                 let front = picture.front(m, front_h, scene.view)?;
                 let most = room_units(front.bottom - front.top, line);
@@ -304,8 +306,9 @@ impl Layout<'_> {
             })?
         };
         let mut legend_twin = twin;
-        if chart.plot_place != PlotPlace::Automatic
-            && chart.legend_reserves_room()
+        if chart.plot_place == PlotPlace::Automatic {
+            legend_twin.right += ser_room;
+        } else if chart.legend_reserves_room()
             && matches!(
                 chart.legend,
                 Some(LegendPlace::Right | LegendPlace::TopRight)
@@ -332,7 +335,7 @@ impl Layout<'_> {
         (axis, plot): (&ValueAxis, Edges<Length>),
     ) -> Option<(ColumnPicture, Length, Option<Length>)> {
         let width = plot.right - plot.left;
-        let front_h = scene_front_height(scene, plot)?;
+        let front_h = scene_front_height(chart, scene, plot)?;
         let cats = i64::try_from(chart.categories).ok().filter(|&n| n > 0)?;
         let slot_w = width.div_toward_zero(cats);
         let (depth_layout, row_step) = match scene.kind {
@@ -463,7 +466,12 @@ impl Layout<'_> {
         if scene_has_depth_axis(&scene.kind) {
             let ser_ok = series_label_depths(chart.series.len(), floor_depth, row_step)
                 .and_then(|depths| {
-                    self.paint_series_axis_labels(chart, (width, &depths), (picture, frame), items)
+                    self.paint_series_axis_labels(
+                        chart,
+                        (width, &depths),
+                        (picture, resolved.legend_twin.right),
+                        items,
+                    )
                 })
                 .is_some();
             all &= ser_ok;
@@ -572,12 +580,16 @@ const fn is_top_down(scene: &Scene3DGroup) -> bool {
 }
 
 /// Unscaled front height for `scene`: zero for top-down 2-D surfaces, else `front_height`
-/// (with `3/4` auto height on 3-axis depth-series scenes).
-fn scene_front_height(scene: &Scene3DGroup, plot: Edges<Length>) -> Option<Length> {
+/// (scaled by `max(categories - 1, series) / categories` on 3-axis depth-series scenes).
+fn scene_front_height(
+    chart: &Columns,
+    scene: &Scene3DGroup,
+    plot: Edges<Length>,
+) -> Option<Length> {
     if is_top_down(scene) {
         Some(Length::ZERO)
     } else {
-        front_height(scene.view, plot, scene_has_depth_axis(&scene.kind))
+        front_height(chart, scene.view, plot, scene_has_depth_axis(&scene.kind))
     }
 }
 

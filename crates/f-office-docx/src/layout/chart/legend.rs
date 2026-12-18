@@ -44,7 +44,7 @@ use crate::params::{
     CHART_LEGEND_ROW_INSET, CHART_LEGEND_ROW_LEAD, CHART_LEGEND_ROW_LINES, CHART_LEGEND_ROW_PAD,
     CHART_LEGEND_SIDE_START, CHART_LINE_KEY_AREA, CHART_LINE_KEY_DASHED_AREA,
     CHART_LINE_KEY_MARKER_SHARE, CHART_LINE_KEY_STROKE, CHART_LINES_LEGEND_ROOM,
-    CHART_LINES_SIDE_LEGEND, CHART_STYLE_LINE_STYLES,
+    CHART_LINES_OUTER_GAP, CHART_LINES_SIDE_LEGEND, CHART_STYLE_LINE_STYLES,
 };
 use crate::quirks::Quirks;
 
@@ -300,6 +300,9 @@ impl Layout<'_> {
 
     /// Lays out and paints a surface chart's elevation-band legend entries (`"0-5"`, `"5-10"`, ...),
     /// using hollow colored square outlines when `wireframe` is true and solid squares otherwise.
+    /// Vertical side legends (`Left`/`Right`/`TopRight`) list bands highest-to-lowest to match the
+    /// vertical value axis; automatic horizontal surface rows shift right by half
+    /// [`CHART_LINES_OUTER_GAP`] to match Word's band-row centering.
     fn surface_legend_items(
         &mut self,
         chart: &Columns,
@@ -307,8 +310,17 @@ impl Layout<'_> {
         wireframe: bool,
         (place, lines, plot, frame): (LegendPlace, LabelLines, Edges<Length>, Edges<Length>),
     ) -> Option<Vec<Item>> {
+        let vertical = matches!(
+            place,
+            LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight
+        );
+        let ordered: Vec<&(String, DrawColor)> = if vertical {
+            bands.iter().rev().collect()
+        } else {
+            bands.iter().collect()
+        };
         let props = legend_entry_props(chart, None);
-        let names: Vec<ChartText> = bands
+        let names: Vec<ChartText> = ordered
             .iter()
             .map(|(label, _)| self.chart_text(&props, label))
             .collect::<Option<_>>()?;
@@ -317,7 +329,7 @@ impl Layout<'_> {
         }
         let side = lines.of_line(CHART_LEGEND_KEY)?;
         let kind = Keys::Squares;
-        let (keys, box_rect) = match chart.legend_box {
+        let (mut keys, box_rect) = match chart.legend_box {
             LegendBox::Automatic => {
                 let keys = self.automatic_keys(
                     chart,
@@ -345,11 +357,17 @@ impl Layout<'_> {
             }
             LegendBox::Other => return None,
         };
+        if !vertical && chart.legend_box == LegendBox::Automatic {
+            let shift = CHART_LINES_OUTER_GAP.div_toward_zero(2);
+            for (left, _) in &mut keys {
+                *left += shift;
+            }
+        }
         let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
         let lead = kind.lead(side);
         let down = lines.value_baseline()?;
         let text_color = self.label_color(chart.legend_fill.as_ref());
-        for (((_, band_color), name), &(left, middle)) in bands.iter().zip(names).zip(&keys) {
+        for (((_, band_color), name), &(left, middle)) in ordered.iter().zip(names).zip(&keys) {
             let fill = if wireframe {
                 KeyFill::Outline(band_color)
             } else {

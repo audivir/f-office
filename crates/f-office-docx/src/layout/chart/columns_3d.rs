@@ -104,7 +104,7 @@ impl Layout<'_> {
             return None;
         }
         let plot = moved(resolved.twin);
-        let front_h = front_height(shape.view, plot, shape.depth_series)?;
+        let front_h = front_height(chart, shape.view, plot, shape.depth_series)?;
         let picture = self.column_picture(chart, shape, (&resolved.axis, plot))?;
         let front = picture.front(plot, front_h, shape.view)?;
         let mut items = vec![picture.item()];
@@ -181,7 +181,12 @@ impl Layout<'_> {
                         row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
                         Some(row_depth),
                     )?;
-                    self.paint_series_axis_labels(chart, (width, &depths), (picture, frame), items)
+                    self.paint_series_axis_labels(
+                        chart,
+                        (width, &depths),
+                        (picture, resolved.legend_twin.right),
+                        items,
+                    )
                 })
                 .is_some();
             all &= ser_ok;
@@ -665,7 +670,7 @@ impl Layout<'_> {
         picture: &ColumnPicture,
     ) -> Option<Vec<Item>> {
         let width = plot.right - plot.left;
-        let height = front_height(shape.view, plot, shape.depth_series)?;
+        let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let span = if shape.horizontal { height } else { width };
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
         let clusters = Clusters::of(chart, (shape.gap, overlap), span)?;
@@ -859,7 +864,7 @@ impl Layout<'_> {
             return Some((axis, twin, legend_twin));
         }
         let plot = moved(twin);
-        let front_h = front_height(view, plot, shape.depth_series)?;
+        let front_h = front_height(chart, view, plot, shape.depth_series)?;
         let front = self
             .column_picture(chart, shape, (&axis, plot))?
             .front(plot, front_h, view)?;
@@ -902,7 +907,7 @@ impl Layout<'_> {
             decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
                 let moved = moved(plot);
-                let front_h = front_height(view, moved, shape.depth_series)?;
+                let front_h = front_height(chart, view, moved, shape.depth_series)?;
                 let front = self
                     .column_picture(chart, shape, (&axis, moved))?
                     .front(moved, front_h, view)?;
@@ -919,8 +924,9 @@ impl Layout<'_> {
                 Some((axis, plot))
             })?;
         let mut legend_twin = twin;
-        if chart.plot_place != PlotPlace::Automatic
-            && chart.legend_reserves_room()
+        if chart.plot_place == PlotPlace::Automatic {
+            legend_twin.right += ser_room;
+        } else if chart.legend_reserves_room()
             && matches!(
                 chart.legend,
                 Some(LegendPlace::Right | LegendPlace::TopRight)
@@ -957,7 +963,7 @@ impl Layout<'_> {
         let base_bottom = twin.bottom;
         for _ in 0..2 {
             let moved = moved(twin);
-            let front_h = front_height(view, moved, shape.depth_series)?;
+            let front_h = front_height(chart, view, moved, shape.depth_series)?;
             let front = self
                 .column_picture(chart, shape, (axis, moved))?
                 .front(moved, front_h, view)?;
@@ -984,7 +990,7 @@ impl Layout<'_> {
         (axis, plot): (&ValueAxis, Edges<Length>),
     ) -> Option<ColumnPicture> {
         let width = plot.right - plot.left;
-        let height = front_height(shape.view, plot, shape.depth_series)?;
+        let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let cluster_span = if shape.horizontal { height } else { width };
         let overlap = cluster_overlap(shape.stacking, shape.depth_series);
         let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?;
@@ -1173,21 +1179,28 @@ fn column_depths(
 }
 
 /// The unscaled front height of the 3-D figure over `plot`: `plot_width * hPercent / 100` when
-/// `view.height_percent` is set, else `3/4 * plot_height` on a 3-axis depth-series chart
-/// (`depth_series`), else `plot_height`.
+/// `view.height_percent` is set, else `plot_height`. On 3-axis depth-series charts
+/// (`depth_series`), Word scales the front height by `max(categories - 1, series) / categories`
+/// (both for automatic height and explicit `c:hPercent`).
 pub(super) fn front_height(
+    chart: &Columns,
     view: ColumnView,
     plot: Edges<Length>,
     depth_series: bool,
 ) -> Option<Length> {
-    let height = match view.height_percent {
+    let base = match view.height_percent {
         Some(hp) => (plot.right - plot.left)
             .checked_mul(hp)?
             .div_toward_zero(PERCENT),
-        None if depth_series => (plot.bottom - plot.top)
-            .checked_mul(3)?
-            .div_toward_zero(4),
         None => plot.bottom - plot.top,
+    };
+    let height = if depth_series {
+        let cats = i64::try_from(chart.categories).ok().filter(|&n| n > 0)?;
+        let sers = i64::try_from(chart.series.len()).ok().filter(|&n| n > 0)?;
+        let span = (cats - 1).max(sers).max(1);
+        base.checked_mul(span)?.div_toward_zero(cats)
+    } else {
+        base
     };
     (height > Length::ZERO).then_some(height)
 }
