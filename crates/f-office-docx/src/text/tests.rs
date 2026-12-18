@@ -7332,7 +7332,6 @@ fn kern_test_glyph(ch: char, id: u32, side: super::FontSide) -> super::Glyph {
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
         split: None,
-        marks_only: false,
         ea_space_shrink: Length::ZERO,
         grid_pitch: Length::ZERO,
         counted: Length::ZERO,

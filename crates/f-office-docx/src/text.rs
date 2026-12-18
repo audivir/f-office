@@ -845,7 +845,7 @@ pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GlyphSource,
     HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex,
-    SeaLineBreak, ShapedBreak, SlashBreak, SplitPart, TrailingItalic,
+    SeaLineBreak, ShapedBreak, SlashBreak, SplitGlyph, SplitPart, TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -1260,8 +1260,8 @@ impl OwnGlyphs {
 }
 
 /// Gives the glyphs of the last cluster of a stretch's glyphs `pushed`, in the order of reading,
-/// the characters `split` of a split cluster that their run holds ([`Glyph::split`]): every
-/// glyph from the last that starts a cluster on.
+/// the characters `split` of a split cluster that their run holds and draws ([`Glyph::split`]):
+/// every glyph from the last that starts a cluster on.
 fn mark_split_cluster(pushed: &mut [Glyph], split: Option<SplitPart>) {
     let Some(split) = split else {
         return;
@@ -1271,7 +1271,7 @@ fn mark_split_cluster(pushed: &mut [Glyph], split: Option<SplitPart>) {
         .rposition(|glyph| glyph.shaped_break != ShapedBreak::Continuation)
         .unwrap_or(0);
     for glyph in pushed.iter_mut().skip(last_start) {
-        glyph.split = Some(split);
+        glyph.split = Some(SplitGlyph::Drawn(split));
     }
 }
 
@@ -3928,10 +3928,7 @@ impl<'a> Shaper<'a> {
                     math,
                     (out, format_characters, char_offsets),
                 );
-                if own.glyphs.is_empty() && own.split.is_some() {
-                    out.extend(self.marks_only_glyph(face, lead));
-                }
-                mark_split_cluster(out.get_mut(from..).unwrap_or_default(), own.split);
+                self.close_split((out, from), (face, lead), &own);
             }
             Err(cause) => {
                 self.notes.get_mut().unshaped.insert((font, cause));
@@ -4098,14 +4095,33 @@ impl<'a> Shaper<'a> {
         }
     }
 
+    /// Gives the glyphs of a stretch, those of `out` from `from` on, what they have of a split
+    /// cluster, as its own glyphs `own` say: the glyphs of its last cluster, or, for a stretch
+    /// that lies wholly in a split cluster that the run before draws and has no glyph, a glyph
+    /// in `face` with the stretch's first character `lead` that only carries its fills and
+    /// lines.
+    fn close_split(
+        &self,
+        (out, from): (&mut Vec<Glyph>, usize),
+        (face, lead): (FaceIndex, char),
+        own: &OwnGlyphs,
+    ) {
+        match own.split {
+            Some(part) if own.glyphs.is_empty() => {
+                out.extend(self.marks_only_glyph(face, lead, part));
+            }
+            split => mark_split_cluster(out.get_mut(from..).unwrap_or_default(), split),
+        }
+    }
+
     /// The glyph of a stretch whose characters lie wholly in a split cluster that the run before
     /// draws: it draws nothing and takes no room, and stands for the stretch's characters, with
     /// `lead`, their first, as its character, so that the run's fills and lines cover their
-    /// share of the cluster ([`Glyph::marks_only`]).
-    fn marks_only_glyph(&self, face: FaceIndex, lead: char) -> Option<Glyph> {
+    /// share of the cluster, `part` ([`SplitGlyph::MarksOnly`]).
+    fn marks_only_glyph(&self, face: FaceIndex, lead: char, part: SplitPart) -> Option<Glyph> {
         let mut glyph = self.glyph(face, lead)?;
         glyph.advance = Length::ZERO;
-        glyph.marks_only = true;
+        glyph.split = Some(SplitGlyph::MarksOnly(part));
         glyph.shaped_break = ShapedBreak::Continuation;
         Some(glyph)
     }
@@ -6696,7 +6712,6 @@ fn text_glyph(
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
         split: None,
-        marks_only: false,
         ea_space_shrink: Length::ZERO,
         grid_pitch: Length::ZERO,
         counted: Length::ZERO,

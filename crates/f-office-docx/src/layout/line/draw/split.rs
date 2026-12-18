@@ -13,7 +13,7 @@ use f_office_units::Length;
 
 use super::RunBuilder;
 use crate::grid::{Device, Rounding};
-use crate::text::{Glyph, ShapedBreak, SplitPart};
+use crate::text::{Glyph, ShapedBreak, SplitGlyph, SplitPart};
 
 /// An edge of a run's fills and lines that lies inside a split cluster.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl SplitRuns {
     ) -> Option<RunBuilder> {
         // The run earlier in the order of reading holds the cluster's first characters.
         let earlier = match self.last {
-            Some((true, _)) if right_to_left => glyph.split,
+            Some((true, _)) if right_to_left => glyph.split.map(SplitGlyph::part),
             Some((false, _)) if !right_to_left => self.last_part,
             _ => None,
         };
@@ -136,9 +136,9 @@ impl SplitRuns {
         (at, advance): (Length, Length),
         run: Option<&mut RunBuilder>,
     ) -> Vec<RunBuilder> {
-        self.last_part = glyph.split;
-        if glyph.marks_only {
-            if let (Some(run), Some(part)) = (run, glyph.split) {
+        self.last_part = glyph.split.map(SplitGlyph::part);
+        if let Some(SplitGlyph::MarksOnly(part)) = glyph.split {
+            if let Some(run) = run {
                 run.split = SplitEdge::of_part(part, right_to_left);
             }
             return Vec::new();
@@ -160,7 +160,7 @@ impl SplitRuns {
             }
             Vec::new()
         };
-        if let (Some(cluster), Some(part)) = (&mut self.cluster, glyph.split) {
+        if let (Some(cluster), Some(part)) = (&mut self.cluster, self.last_part) {
             cluster.split = Some((part.chars, right_to_left));
         }
         drawn

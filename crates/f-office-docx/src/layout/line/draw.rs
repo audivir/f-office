@@ -542,7 +542,7 @@ impl Layout<'_> {
         edge_steps
             .left_ends
             .write_before(index, (line, placed), builder);
-        if glyph.marks_only {
+        if glyph.marks_only() {
             builder.widen(glyph.ch, (at, at), trailing);
             return;
         }
@@ -5794,7 +5794,6 @@ mod tests {
             cell_lead: Length::ZERO,
             cell_trail: Length::ZERO,
             split: None,
-            marks_only: false,
             ea_space_shrink: Length::ZERO,
             grid_pitch: Length::ZERO,
             counted: Length::ZERO,

@@ -767,6 +767,13 @@ impl FaceIndex {
 }
 
 impl Glyph {
+    /// Whether the glyph draws nothing and only carries the fills and lines of a run that lies
+    /// wholly in a split cluster ([`SplitGlyph::MarksOnly`]).
+    #[must_use]
+    pub(crate) const fn marks_only(&self) -> bool {
+        matches!(self.split, Some(SplitGlyph::MarksOnly(_)))
+    }
+
     /// Whether this glyph participates as a full-width East Asian character in East Asian line
     /// breaking and justified inter-character gap spread: any character in
     /// [`crate::character_class::CharacterClass::FullWidthCell`] or the Supplementary Ideographic
@@ -812,7 +819,6 @@ impl Glyph {
             cell_lead: Length::ZERO,
             cell_trail: Length::ZERO,
             split: None,
-            marks_only: false,
             ea_space_shrink: Length::ZERO,
             grid_pitch: Length::ZERO,
             counted: Length::ZERO,
@@ -1078,22 +1084,14 @@ pub struct Glyph {
     /// `advance` holds it, and the device steps it in whole dots on its own. Zero for every
     /// other glyph.
     pub(crate) cell_trail: Length,
-    /// The characters of its cluster that the glyph's run holds, when the cluster is a split
-    /// cluster, a cluster whose characters lie in more than one run, which the run of its first
-    /// character draws: on each glyph of the run's last cluster when characters of the next run
-    /// lie in it, and on a glyph that only carries its run's fills and lines (`marks_only`).
-    /// Each run's fills and lines cover its characters' share of the cluster's width on the
-    /// device ([`SplitPart`]). `None` for every other glyph.
+    /// What the glyph has of a split cluster, a cluster whose characters lie in more than one
+    /// run, which the run of its first character draws: on each glyph of a run's last cluster
+    /// when characters of the next run lie in it, and on a glyph that only carries the fills
+    /// and lines of a run that lies wholly in such a cluster ([`SplitGlyph`]). `None` for every
+    /// other glyph.
     ///
     /// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
-    pub(crate) split: Option<SplitPart>,
-    /// Whether the glyph draws nothing and only carries its run's fills and lines: it stands for
-    /// the characters of a run that lie wholly in a split cluster that the run before draws, at
-    /// the cluster's end, with no advance, and its `split` says which characters of the cluster
-    /// the run holds.
-    ///
-    /// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
-    pub(crate) marks_only: bool,
+    pub(crate) split: Option<SplitGlyph>,
     /// What line breaking counts beside `advance` when it tests whether the glyph fits, at the
     /// nominal size: one font unit of a synthetic bold face, the font size over its units per
     /// em, a space too, except a later part of a ligature, on a target that counts it; else
@@ -1319,6 +1317,30 @@ impl SplitPart {
     #[must_use]
     pub(crate) const fn goes_on(self) -> bool {
         self.to < self.chars
+    }
+}
+
+/// What a glyph has of a split cluster ([`Glyph::split`]).
+///
+/// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SplitGlyph {
+    /// A glyph of the cluster, which its run draws: the run holds the cluster's first
+    /// characters, `part`.
+    Drawn(SplitPart),
+    /// A glyph that draws nothing and takes no room, at the cluster's end, and only carries the
+    /// fills and lines of a run whose characters, `part`, lie wholly in the cluster that the
+    /// run before draws.
+    MarksOnly(SplitPart),
+}
+
+impl SplitGlyph {
+    /// The characters of the cluster that the glyph's run holds.
+    #[must_use]
+    pub(crate) const fn part(self) -> SplitPart {
+        match self {
+            Self::Drawn(part) | Self::MarksOnly(part) => part,
+        }
     }
 }
 
