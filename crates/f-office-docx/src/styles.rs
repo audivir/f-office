@@ -2508,6 +2508,13 @@ fn math_settings(
                 ),
         )
     };
+    let defaults = crate::props::LimitDefaults::default();
+    let place = |name: &str, default| {
+        doc.child(pr, M, name)
+            .and_then(|node| doc.attribute(node, Some(M), "val"))
+            .and_then(|val| crate::props::LIMIT_LOCATION.find(val))
+            .map_or(default, |(place, _, _)| *place)
+    };
     (
         small_frac,
         crate::props::MathDisplaySettings {
@@ -2517,6 +2524,10 @@ fn math_settings(
             right_margin: margin("rMargin"),
             binary_break,
             wrap,
+            limits: crate::props::LimitDefaults {
+                integrals: place("intLim", defaults.integrals),
+                others: place("naryLim", defaults.others),
+            },
         },
     )
 }
@@ -3762,6 +3773,27 @@ mod tests {
             math_display(r#"<m:mathPr><m:wrapRight m:val="0"/><m:wrapIndent/></m:mathPr>"#).wrap,
             DisplayWrap::Indent(Length::from_twips(1440).unwrap())
         );
+    }
+
+    #[test]
+    fn reads_the_default_places_of_limits() {
+        use crate::props::{LimitDefaults, LimitPlace};
+        let read = |inner: &str| math_display(&format!("<m:mathPr>{inner}</m:mathPr>")).limits;
+        // Without the settings, an integral's limits stand beside it and the others' over and
+        // under; an unknown value keeps the default.
+        let unset = LimitDefaults {
+            integrals: LimitPlace::Beside,
+            others: LimitPlace::OverAndUnder,
+        };
+        assert_eq!(read(""), unset);
+        assert_eq!(
+            read(r#"<m:intLim m:val="undOvr"/><m:naryLim m:val="subSup"/>"#),
+            LimitDefaults {
+                integrals: LimitPlace::OverAndUnder,
+                others: LimitPlace::Beside,
+            }
+        );
+        assert_eq!(read(r#"<m:intLim m:val="over"/><m:naryLim/>"#), unset);
     }
 
     #[test]

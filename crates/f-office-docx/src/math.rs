@@ -16,7 +16,10 @@ use crate::body::{
 };
 use crate::ns::{M, W};
 use crate::on_off;
-use crate::props::{Alignment, FontRef, Limit, MathScript, MathStep, MathStyle, RunProps};
+use crate::props::{
+    Alignment, FontRef, LIMIT_LOCATION, Limit, LimitPlace, MathScript, MathStep, MathStyle,
+    RunProps,
+};
 use crate::reader::PartReader;
 use crate::warnings::Feature;
 
@@ -1036,12 +1039,15 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
         .and_then(|c| doc.attribute(c, Some(M), "val"))
         .unwrap_or("\u{222B}")
         .to_owned();
-    let limit = |hide: &str, name: &str| {
-        doc.child(node, M, name)
-            .filter(|_| !flag(doc, props, hide).unwrap_or(false))
-    };
-    let (lower_node, upper_node) = (limit("subHide", "sub"), limit("supHide", "sup"));
+    let hidden = |hide: &str| flag(doc, props, hide).unwrap_or(false);
+    let (lower_hidden, upper_hidden) = (hidden("subHide"), hidden("supHide"));
+    let limit = |hidden: bool, name: &str| doc.child(node, M, name).filter(|_| !hidden);
+    let (lower_node, upper_node) = (limit(lower_hidden, "sub"), limit(upper_hidden, "sup"));
     let element_node = doc.child(node, M, "e");
+    // The hidden limits whose content the target moves to the next part that is shown.
+    let moves = reader.nary_limits().moves_hidden_content();
+    let moved = |hidden: bool, name: &str| doc.child(node, M, name).filter(|_| hidden && moves);
+    let (lower_moved, upper_moved) = (moved(lower_hidden, "sub"), moved(upper_hidden, "sup"));
     let grows = element_node.is_some() && flag(doc, props, "grow").unwrap_or(false);
     let outermost = script.style() == MathStyle::Display;
     let bare = lower_node.is_none() && upper_node.is_none();
@@ -1068,15 +1074,22 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
             lower_node.is_some() && upper_node.is_some(),
         ),
     );
+    // A hidden lower limit's content goes to the upper limit when it is shown, else with a
+    // hidden upper limit's content to the element.
+    let (into_upper, into_element) = match (lower_moved, upper_node) {
+        (Some(lower), Some(_)) => (Some(lower), [None, upper_moved]),
+        (lower, _) => (None, [lower, upper_moved]),
+    };
     let sub = lower_node.map(|n| ScriptedPart {
         part: parse_part(reader, n, lower_script, None, false),
         script: lower_script,
     });
     let sup = upper_node.map(|n| ScriptedPart {
-        part: parse_part(reader, n, upper_script, None, false),
+        part: parse_part_after(reader, &[into_upper], Some(n), (upper_script, false))
+            .unwrap_or_default(),
         script: upper_script,
     });
-    let element = element_node.map(|e| parse_part(reader, e, script, None, true));
+    let element = parse_part_after(reader, &into_element, element_node, (script, true));
     StructureAtom {
         control,
         kind: StructureKind::Nary(NaryAtom {
@@ -1088,6 +1101,25 @@ fn parse_nary(reader: &mut PartReader, node: NodeId, script: MathScript) -> Stru
             layout,
         }),
     }
+}
+
+/// The part `own` of an n-ary operator at `script`, after the content of the hidden limits
+/// `moved` that the target moves into it, as [`parse_part`] reads a part with `script_base`.
+/// `None` when the operator has neither the part nor a hidden limit that moves into it.
+fn parse_part_after(
+    reader: &mut PartReader,
+    moved: &[Option<NodeId>],
+    own: Option<NodeId>,
+    (script, script_base): (MathScript, bool),
+) -> Option<MathPart> {
+    let mut nodes = moved.iter().flatten().copied().chain(own).peekable();
+    nodes.peek()?;
+    let mut part = MathPart::default();
+    for node in nodes {
+        let outer = apply_arg_size(reader.doc, node, script);
+        parse_part_into(reader, node, (outer, None, script_base), &mut part);
+    }
+    Some(part)
 }
 
 fn nary_limit_scripts(
@@ -1123,15 +1155,18 @@ fn nary_limit_scripts(
     }
 }
 
+/// Whether the limits of the operator `operator` with the properties `props` stand over and
+/// under it in a display: at its own place (`m:limLoc`), else at the default of its kind that
+/// the target takes.
 fn over_and_under(reader: &mut PartReader, props: Option<NodeId>, operator: &str) -> bool {
     let doc = reader.doc;
-    let location = props
+    let own = props
         .and_then(|p| doc.child(p, M, "limLoc"))
         .and_then(|l| reader.enumeration_or(l, (Some(M), "val"), LIMIT_LOCATION, "subSup"));
-    match location {
-        Some(over) => over,
-        None => !integral(operator),
-    }
+    let place = reader
+        .nary_limits()
+        .place(own, integral(operator), reader.math_display().limits);
+    place == LimitPlace::OverAndUnder
 }
 
 fn integral(operator: &str) -> bool {
@@ -1140,8 +1175,6 @@ fn integral(operator: &str) -> bool {
         .next()
         .is_some_and(|c| matches!(c, '\u{222B}'..='\u{2233}' | '\u{2A0B}'..='\u{2A1C}'))
 }
-
-const LIMIT_LOCATION: &Values<bool> = &Values::new(&[own("undOvr", true), own("subSup", false)]);
 
 const FRACTION_KIND: &Values<FractionKind> = &Values::new(&[
     own("bar", FractionKind::Bar),

@@ -32,7 +32,9 @@ use crate::params::{
 };
 use crate::picture::Shape;
 use crate::properties::SavingApplication;
-use crate::props::{Gap, LineSpacing, LineStyle, ListLevel, ParaProps, Strike, Underline};
+use crate::props::{
+    Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, Strike, Underline,
+};
 use crate::quirks::{
     ArtPageBorders, AuthorColors, AutomaticHyphenation, BodyFieldResults, BuiltInList,
     ChartAutomaticTitle, ChartAxisCrossings, ChartAxisTitles, ChartBarVaryColors, ChartBlankPoints,
@@ -41,13 +43,13 @@ use crate::quirks::{
     ChartMarkerLooks, ChartMissingFlags, ChartPieExplosion, ChartPies, ChartPies3D, ChartPlotArea,
     ChartPointLabels, ChartScatter, ChartSmoothLines, ChartStackedBars, ChartStyleLook,
     ChartTitlePlaceholder, ChartTitleText, ChartViewAngles, CommentBuffer, ContinuousSectionEnd,
-    ElementsInText, FieldBuffer, FourComponentInks, HeaderFieldResults, InlineVmlSize,
-    InsertionRevision, LargeGapBorders, LinkedStyles, ListLevelReading, Markup, MoveMarks,
-    NumberForms, OwnSeparatorSpacing, PageWithoutSection, ParagraphStyleReference,
-    ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns, Quirks, RepeatedNoteId,
-    RunStyleReference, SavedDateWithoutPicture, SectionEndFoot, SmallPageSides, SnapToCharsGrid,
-    TemplateTheme, TocLinkStyle, UnderlineForms, VerticalSection, VmlPictureRoom, VmlPreviewRoom,
-    VmlTextPath, ZeroFontSize,
+    ElementsInText, FieldBuffer, FourComponentInks, HeaderFieldResults, HiddenLimits,
+    InlineVmlSize, InsertionRevision, LargeGapBorders, LinkedStyles, ListLevelReading, Markup,
+    MoveMarks, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing, PageWithoutSection,
+    ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
+    Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
+    SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms, VerticalSection,
+    VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
 };
 use crate::reader::PartReader;
 use crate::styles::{Styles, TemplateStyles, Theme};
@@ -89,6 +91,7 @@ pub(crate) struct ReaderSettings {
     own_separator_spacing: OwnSeparatorSpacing,
     saved_date_without_picture: SavedDateWithoutPicture,
     turned_pictures: TurnedPictures,
+    nary_limits: NaryLimits,
     author_colors: AuthorColors,
     move_marks: MoveMarks,
 }
@@ -143,6 +146,7 @@ impl ReaderSettings {
             own_separator_spacing: quirks.own_separator_spacing,
             saved_date_without_picture: quirks.saved_date_without_picture,
             turned_pictures: TurnedPictures::of(quirks),
+            nary_limits: NaryLimits::of(quirks),
             author_colors: quirks.author_colors,
             move_marks: quirks.move_marks,
         }
@@ -345,6 +349,11 @@ impl ReaderSettings {
     /// How the target draws a picture whose shape is rotated, and the box that it takes.
     pub(crate) const fn turned_pictures(self) -> TurnedPictures {
         self.turned_pictures
+    }
+
+    /// Where the target places the limits of an n-ary operator.
+    pub(crate) const fn nary_limits(self) -> NaryLimits {
+        self.nary_limits
     }
 
     /// How the target reads a paragraph's list level.
@@ -2119,6 +2128,64 @@ impl VmlSizes {
                 }
             }
         }
+    }
+}
+
+/// Where the reader places the limits of an n-ary operator (`m:nary`) on a target, made from its
+/// resolved quirks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NaryLimits {
+    defaults: NaryLimitDefaults,
+    hidden: HiddenLimits,
+}
+
+impl NaryLimits {
+    /// The settings of a target under the resolved quirks `quirks`.
+    pub(crate) const fn of(quirks: &Quirks) -> Self {
+        Self {
+            defaults: quirks.nary_limit_defaults,
+            hidden: quirks.hidden_limits,
+        }
+    }
+
+    /// The settings of a target whose quirks `NaryLimitDefaults` and `HiddenLimits` are
+    /// `defaults` and `hidden`, as the tests choose them.
+    #[cfg(test)]
+    pub(crate) const fn with(defaults: NaryLimitDefaults, hidden: HiddenLimits) -> Self {
+        Self { defaults, hidden }
+    }
+
+    /// Where the limits of an operator in a display stand: at the operator's own place `own`
+    /// (`m:limLoc`) when it has one, else at the default of its kind, an integral's (`integral`)
+    /// or every other operator's. The defaults are fixed, or those that the document gives
+    /// (`document`, from `m:intLim` and `m:naryLim`).
+    pub(crate) const fn place(
+        self,
+        own: Option<LimitPlace>,
+        integral: bool,
+        document: LimitDefaults,
+    ) -> LimitPlace {
+        if let Some(own) = own {
+            return own;
+        }
+        let defaults = match self.defaults {
+            NaryLimitDefaults::Fixed => LimitDefaults::UNSET,
+            // quirk: NaryLimitDefaults::Settings (src/quirks.rs)
+            NaryLimitDefaults::Settings => document,
+        };
+        if integral {
+            defaults.integrals
+        } else {
+            defaults.others
+        }
+    }
+
+    /// Whether the content of a hidden limit (`m:subHide`, `m:supHide`) moves to the start of
+    /// the next part of the operator that is shown, in the order lower limit, upper limit,
+    /// element. Without it, a hidden limit takes no room and draws nothing.
+    pub(crate) const fn moves_hidden_content(self) -> bool {
+        // quirk: HiddenLimits::NextPart (src/quirks.rs)
+        matches!(self.hidden, HiddenLimits::NextPart)
     }
 }
 

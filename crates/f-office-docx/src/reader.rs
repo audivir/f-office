@@ -29,8 +29,8 @@ use crate::chart::MissingFlags;
 use crate::ns::{V, W};
 use crate::props::{ListRef, ParaProps};
 use crate::reader::settings::{
-    BorderStyles, FontSizes, LineKinds, ListLevels, NumberFormats, TextChildren, TurnedPictures,
-    VmlSizes,
+    BorderStyles, FontSizes, LineKinds, ListLevels, NaryLimits, NumberFormats, TextChildren,
+    TurnedPictures, VmlSizes,
 };
 use crate::styles::Styles;
 use crate::warnings::{
@@ -158,6 +158,10 @@ pub(crate) struct PartReader<'d> {
     /// document's target does, for a part of a document ([`crate::parts::read_with`]), and by
     /// whole quarter turns in the frame's room for other readers.
     turned_pictures: TurnedPictures,
+    /// Where the part places the limits of an n-ary operator: as the document's target does,
+    /// for a part of a document ([`crate::parts::read_with`]), and at F-Office's fixed places,
+    /// without the content of hidden limits, for other readers.
+    nary_limits: NaryLimits,
     /// The date and time picture of a `SAVEDATE` or `PRINTDATE` field without its own: as the
     /// document's target gives it, for a part of a document ([`crate::parts::read_with`]), and
     /// none, so that such a field keeps its stored result, for other readers.
@@ -255,6 +259,7 @@ impl<'d> PartReader<'d> {
             border_styles: BorderStyles::default(),
             line_kinds: LineKinds::default(),
             turned_pictures: TurnedPictures::default(),
+            nary_limits: NaryLimits::default(),
             saved_date_picture: None,
             missing_chart_flags: MissingFlags::Unknown,
             text_columns: Vec::new(),
@@ -454,6 +459,7 @@ impl<'d> PartReader<'d> {
             .with_border_styles(self.border_styles)
             .with_line_kinds(self.line_kinds)
             .with_turned_pictures(self.turned_pictures)
+            .with_nary_limits(self.nary_limits)
             .with_saved_date_picture(self.saved_date_picture)
             .with_missing_chart_flags(self.missing_chart_flags)
     }
@@ -654,6 +660,18 @@ impl<'d> PartReader<'d> {
     /// How the part draws a picture whose shape is rotated, and the box that it takes.
     pub(crate) const fn turned_pictures(&self) -> TurnedPictures {
         self.turned_pictures
+    }
+
+    /// The reader, which places the limits of an n-ary operator as `limits` says.
+    #[must_use]
+    pub(crate) const fn with_nary_limits(mut self, limits: NaryLimits) -> Self {
+        self.nary_limits = limits;
+        self
+    }
+
+    /// Where the part places the limits of an n-ary operator.
+    pub(crate) const fn nary_limits(&self) -> NaryLimits {
+        self.nary_limits
     }
 
     /// The reader, which reads a chart flag that a chart part does not write as `missing`

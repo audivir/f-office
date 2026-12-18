@@ -1336,6 +1336,12 @@ value = "FirstRunNormalText"
 [quirks.NaryGrowth]
 value = "AxisShare"
 
+# The limits of an n-ary operator without m:limLoc in a display take the document's default:
+# m:intLim for an integral and m:naryLim for every other operator, and without one beside an
+# integral and over and under every other operator.
+[quirks.NaryLimitDefaults]
+value = "Settings"
+
 # A superscript or subscript of an inline equation takes the room of its font's lines and of its
 # ink as drawn, with MathLeading at the equation's size above it.
 [quirks.ScriptRoom]

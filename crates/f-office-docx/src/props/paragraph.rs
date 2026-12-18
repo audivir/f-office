@@ -145,9 +145,50 @@ impl DisplayWrap {
     }
 }
 
+/// Where the limits of an n-ary operator (`m:nary`) stand in a display (`ST_LimLoc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LimitPlace {
+    /// Over and under the operator (`undOvr`).
+    OverAndUnder,
+    /// Beside the operator, one over the other at its right (`subSup`).
+    Beside,
+}
+
+/// The names of `ST_LimLoc`.
+pub(crate) const LIMIT_LOCATION: &Values<LimitPlace> = &Values::new(&[
+    own("undOvr", LimitPlace::OverAndUnder),
+    own("subSup", LimitPlace::Beside),
+]);
+
+/// The document's default places of the limits of an n-ary operator without a place of its own
+/// (`m:limLoc`), from `m:intLim` and `m:naryLim` of `w:settings/m:mathPr`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LimitDefaults {
+    /// The place of the limits of an integral (`m:intLim`, beside it by default).
+    pub(crate) integrals: LimitPlace,
+    /// The place of the limits of every other operator (`m:naryLim`, over and under it by
+    /// default).
+    pub(crate) others: LimitPlace,
+}
+
+impl LimitDefaults {
+    /// The places where the settings give none: an integral's limits beside it, and every other
+    /// operator's over and under it.
+    pub(crate) const UNSET: Self = Self {
+        integrals: LimitPlace::Beside,
+        others: LimitPlace::OverAndUnder,
+    };
+}
+
+impl Default for LimitDefaults {
+    fn default() -> Self {
+        Self::UNSET
+    }
+}
+
 /// Document-level display-equation defaults from `w:settings/m:mathPr`
-/// (`m:dispDef`, `m:defJc`, `m:lMargin`, `m:rMargin`, `m:brkBin`, `m:wrapIndent` and
-/// `m:wrapRight`).
+/// (`m:dispDef`, `m:defJc`, `m:lMargin`, `m:rMargin`, `m:brkBin`, `m:wrapIndent`,
+/// `m:wrapRight`, `m:intLim` and `m:naryLim`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct MathDisplaySettings {
     /// Whether default display-equation placement is enabled (`m:dispDef`, default `true`).
@@ -165,6 +206,8 @@ pub(crate) struct MathDisplaySettings {
     pub(crate) binary_break: BinaryBreak,
     /// Where the later lines of a display equation that wraps start.
     pub(crate) wrap: DisplayWrap,
+    /// The default places of the limits of n-ary operators.
+    pub(crate) limits: LimitDefaults,
 }
 
 impl Default for MathDisplaySettings {
@@ -178,6 +221,7 @@ impl Default for MathDisplaySettings {
             wrap: DisplayWrap::Indent(Length::from_units(
                 crate::params::DISPLAY_WRAP_INDENT * Length::UNITS_PER_TWIP,
             )),
+            limits: LimitDefaults::default(),
         }
     }
 }

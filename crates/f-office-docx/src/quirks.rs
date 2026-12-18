@@ -3528,6 +3528,52 @@ pub enum NaryGrowth {
 }
 quirk!(NaryGrowth: Cover, AxisShare);
 
+/// Where the limits of an n-ary operator (`m:nary`) in a display stand when the operator has no
+/// place of its own (`m:limLoc`): at fixed places, or at the document's defaults of the settings'
+/// math properties, `m:intLim` for an integral and `m:naryLim` for every other operator. The
+/// integrals are the characters U+222B to U+2233 and U+2A0B to U+2A1C, and the operator without
+/// `m:chr`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NaryLimitDefaults {
+    /// The limits of an integral stand beside it, and those of every other operator over and
+    /// under it, whatever the document's defaults say. This is F-Office's own layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Fixed,
+    /// The limits of an integral take the place of `m:intLim`, and those of every other operator
+    /// the place of `m:naryLim`; where the settings do not give one, an integral's stand beside
+    /// it and every other operator's over and under it.
+    ///
+    /// - class: specification
+    /// - status: measured
+    Settings,
+}
+quirk!(NaryLimitDefaults: Fixed, Settings);
+
+/// What a hidden limit of an n-ary operator (`m:subHide` or `m:supHide` on) that holds content
+/// becomes. An empty hidden limit takes no room under every variant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HiddenLimits {
+    /// It takes no room and draws nothing, as an empty hidden limit. This is F-Office's own
+    /// layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Dropped,
+    /// Its content stands at the start of the next part of the operator that is shown, in the
+    /// order lower limit, upper limit, element, at that part's size: a hidden lower limit's
+    /// before the upper limit's own content, and a hidden upper limit's, after a hidden lower
+    /// limit's, before the element's own content.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    NextPart,
+}
+quirk!(HiddenLimits: Dropped, NextPart);
+
 /// The room that the line of an inline equation or a display gives a run in a superscript or a
 /// subscript (`m:sup`, `m:sub`) outside a stacked fraction, in a font with a `MATH` table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10259,6 +10305,10 @@ pub struct Quirks {
     pub(crate) pre_script_box: PreScriptBox,
     /// See [`NaryGrowth`].
     pub(crate) nary_growth: NaryGrowth,
+    /// See [`NaryLimitDefaults`].
+    pub(crate) nary_limit_defaults: NaryLimitDefaults,
+    /// See [`HiddenLimits`].
+    pub(crate) hidden_limits: HiddenLimits,
     /// See [`ScriptRoom`].
     pub(crate) script_room: ScriptRoom,
     /// See [`LeadingFont`].
@@ -11029,6 +11079,8 @@ pub const NAMES: &[&str] = &[
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
+    NaryLimitDefaults::NAME,
+    HiddenLimits::NAME,
     ScriptRoom::NAME,
     LeadingFont::NAME,
     LimitFont::NAME,
@@ -11498,6 +11550,8 @@ impl Quirks {
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
+            nary_limit_defaults: one(variant)?,
+            hidden_limits: one(variant)?,
             script_room: one(variant)?,
             leading_font: one(variant)?,
             limit_font: one(variant)?,
@@ -11935,6 +11989,8 @@ impl Quirks {
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),
+            |quirks| chosen(quirks.nary_limit_defaults),
+            |quirks| chosen(quirks.hidden_limits),
             |quirks| chosen(quirks.script_room),
             |quirks| chosen(quirks.leading_font),
             |quirks| chosen(quirks.limit_font),

@@ -30,8 +30,8 @@ pub use paragraph::{
     TabKind, TabStop, TextAlignment,
 };
 pub(crate) use paragraph::{
-    BinaryBreak, CapturedIndentRun, DisplayLineAlign, DisplayWrap, FirstLineChars,
-    MathDisplaySettings,
+    BinaryBreak, CapturedIndentRun, DisplayLineAlign, DisplayWrap, FirstLineChars, LIMIT_LOCATION,
+    LimitDefaults, LimitPlace, MathDisplaySettings,
 };
 pub(crate) use place::{ANCHOR, X_ALIGN, XAlign, Y_ALIGN, YAlign};
 pub use place::{Align, Anchor};

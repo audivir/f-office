@@ -1945,6 +1945,113 @@ fn keeps_the_limits_of_an_inner_operator_beside_its_glyph() {
     assert!(stacks_nothing(&display_runs(&fraction)));
 }
 
+/// The runs of the display `math`, read with the target's places of limits `limits` and the
+/// document's display settings `settings`.
+fn display_runs_with(
+    math: &str,
+    limits: crate::reader::settings::NaryLimits,
+    settings: crate::props::MathDisplaySettings,
+) -> Vec<Run> {
+    let xml = format!(r#"<m:oMath xmlns:m="{M}" xmlns:w="{W}">{math}</m:oMath>"#);
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut runs = Vec::new();
+    read(
+        &mut PartReader::new(&doc)
+            .with_nary_limits(limits)
+            .with_math_display(settings),
+        doc.root().unwrap(),
+        (MathScript::display(), false, None),
+        &mut runs,
+    );
+    runs
+}
+
+/// Whether the limits of the first n-ary operator of `runs` stand beside it.
+fn limits_beside(runs: &[Run]) -> bool {
+    runs.iter().any(|r| {
+        matches!(
+            r.content.first(),
+            Some(Content::Stack(StackMark::StartBeside(_)))
+        )
+    })
+}
+
+#[test]
+fn takes_the_documents_default_places_of_limits_only_under_the_settings_variant() {
+    use crate::props::{LimitDefaults, LimitPlace, MathDisplaySettings};
+    use crate::quirks::{HiddenLimits, NaryLimitDefaults};
+    use crate::reader::settings::NaryLimits;
+    let swapped = MathDisplaySettings {
+        limits: LimitDefaults {
+            integrals: LimitPlace::OverAndUnder,
+            others: LimitPlace::Beside,
+        },
+        ..MathDisplaySettings::default()
+    };
+    let beside = |chr: &str, location: &str, defaults: NaryLimitDefaults| {
+        let limits = NaryLimits::with(defaults, HiddenLimits::Dropped);
+        limits_beside(&display_runs_with(&nary(chr, location), limits, swapped))
+    };
+    let own = r#"<m:limLoc m:val="undOvr"/>"#;
+    // Without `m:limLoc`, the fixed places put an integral's limits beside it and a sum's over
+    // and under it; the document's defaults swap them. The operator's own place wins over both.
+    assert!(beside("&#8747;", "", NaryLimitDefaults::Fixed));
+    assert!(!beside("&#8747;", "", NaryLimitDefaults::Settings));
+    assert!(!beside("&#8721;", "", NaryLimitDefaults::Fixed));
+    assert!(beside("&#8721;", "", NaryLimitDefaults::Settings));
+    assert!(!beside("&#8721;", own, NaryLimitDefaults::Settings));
+    assert!(!beside("&#8747;", own, NaryLimitDefaults::Fixed));
+}
+
+#[test]
+fn moves_the_content_of_a_hidden_limit_to_the_next_part_that_is_shown() {
+    use crate::props::MathDisplaySettings;
+    use crate::quirks::{HiddenLimits, NaryLimitDefaults};
+    use crate::reader::settings::NaryLimits;
+    let read = |hide: &str, hidden: HiddenLimits| {
+        let limits = NaryLimits::with(NaryLimitDefaults::Fixed, hidden);
+        display_runs_with(
+            &nary("&#8721;", hide),
+            limits,
+            MathDisplaySettings::default(),
+        )
+    };
+    // The letters of the runs in their order, without the thin spaces and the marks.
+    let letters = |runs: &[Run]| -> String {
+        text(runs)
+            .chars()
+            .filter(|c| !matches!(c, '?' | '\u{2009}'))
+            .collect()
+    };
+    let script_of = |runs: &[Run], letter: &str| {
+        runs.iter()
+            .find(|r| text(std::slice::from_ref(r)) == letter)
+            .and_then(|r| r.props.math_script)
+    };
+    let (i, n, k) = ("\u{1D456}", "\u{1D45B}", "\u{1D458}");
+    let lower = r#"<m:subHide m:val="1"/>"#;
+    let upper = r#"<m:supHide m:val="1"/>"#;
+    // Dropped, a hidden limit draws nothing.
+    assert_eq!(
+        letters(&read(lower, HiddenLimits::Dropped)),
+        format!("{n}\u{2211}{k}")
+    );
+    // A hidden lower limit's content starts the upper limit, at its size.
+    let moved = read(lower, HiddenLimits::NextPart);
+    assert_eq!(letters(&moved), format!("{i}{n}\u{2211}{k}"));
+    assert_eq!(script_of(&moved, i), script_of(&moved, n));
+    // A hidden upper limit's content starts the element, at its size.
+    let moved = read(upper, HiddenLimits::NextPart);
+    assert_eq!(letters(&moved), format!("\u{2211}{i}{n}{k}"));
+    assert_eq!(script_of(&moved, n), script_of(&moved, k));
+    assert_ne!(script_of(&moved, i), script_of(&moved, k));
+    // With both hidden, the lower limit's content and then the upper limit's start the element.
+    let moved = read(&format!("{lower}{upper}"), HiddenLimits::NextPart);
+    assert_eq!(letters(&moved), format!("\u{2211}{i}{n}{k}"));
+    assert_eq!(script_of(&moved, i), script_of(&moved, k));
+    assert_eq!(script_of(&moved, n), script_of(&moved, k));
+}
+
 #[test]
 fn draws_a_display_sum_without_limits_large() {
     let bare = nary("&#8721;", r#"<m:subHide m:val="1"/><m:supHide m:val="1"/>"#);

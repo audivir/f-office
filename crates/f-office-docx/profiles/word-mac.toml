@@ -442,6 +442,16 @@ value = "StructureOrDelimiters"
 [quirks.NaryGrowth]
 value = "Cover"
 
+# The limits of an n-ary operator without m:limLoc in a display stand beside an integral and
+# over and under every other operator, whatever m:intLim and m:naryLim say.
+[quirks.NaryLimitDefaults]
+value = "Fixed"
+
+# A hidden limit of an n-ary operator takes no room and draws nothing, also when it holds
+# content.
+[quirks.HiddenLimits]
+value = "Dropped"
+
 # A superscript or subscript of an inline equation takes the room of its font's lines only.
 [quirks.ScriptRoom]
 value = "FontLines"
