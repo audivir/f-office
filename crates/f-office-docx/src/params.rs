@@ -382,7 +382,7 @@ pub const TEXT_EQUATION_MAIN_PLACE_ROOM: (i64, i64) = (188, 1000);
 /// too: 2.348 times. A line with no such space ends at the place of the low rank.
 ///
 /// - unit: multiple of the width of the line's stretched spaces
-/// - status: fitted
+/// - status: measured
 pub const TEXT_EQUATION_SPACE_ROOM: (i64, i64) = (2348, 1000);
 
 /// In an equation in a line of text, before [`TEXT_EQUATION_LINE_ROOM_MODE`], the largest room
@@ -392,7 +392,7 @@ pub const TEXT_EQUATION_SPACE_ROOM: (i64, i64) = (2348, 1000);
 /// in every alignment.
 ///
 /// - unit: multiple of the size of the equation's text
-/// - status: fitted
+/// - status: measured
 pub const TEXT_EQUATION_SIZE_ROOM: (i64, i64) = (5777, 1000);
 
 /// The hyphenation zone when the settings turn automatic hyphenation on and give no zone
