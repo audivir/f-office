@@ -12,9 +12,7 @@ use super::labels::{
     LabelPoint, category_name_at, format_label_parts, resolve_point_label, written_plain_text,
 };
 use super::{DrawnParts, UnitParts, ValueAxis, path};
-use crate::chart::{
-    Columns, Decimal, PlotPlace, RadarGroup, RadarStyle, SeriesFill, SeriesLabels,
-};
+use crate::chart::{Columns, Decimal, PlotPlace, RadarGroup, RadarStyle, SeriesFill, SeriesLabels};
 use crate::layout::Layout;
 use crate::layout::decisions::{self, SolidPaint};
 use crate::params::CHART_STYLE_LINE_STYLES;
@@ -535,11 +533,7 @@ fn radar_series_points(
 ) -> Vec<Point> {
     (0..n)
         .map(|k| {
-            let v = values
-                .get(k)
-                .copied()
-                .flatten()
-                .map_or(low, decimal_to_f64);
+            let v = values.get(k).copied().flatten().map_or(low, decimal_to_f64);
             let frac = ((v - low) / span).clamp(0.0, 1.0);
             polar_pt(center, radius * frac, spoke_angle(k, n))
         })

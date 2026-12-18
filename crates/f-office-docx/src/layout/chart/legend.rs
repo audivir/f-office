@@ -541,11 +541,10 @@ impl Layout<'_> {
                 .is_some()
                 .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
                 .flatten();
-            let point_symbol = (point_color.is_some()
-                && matches!(chart.group, ChartGroup::Radar(_)))
-            .then(|| {
-                crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
-            });
+            let point_symbol =
+                (point_color.is_some() && matches!(chart.group, ChartGroup::Radar(_))).then(|| {
+                    crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
+                });
             return self.push_line_key_items(
                 look,
                 fill,

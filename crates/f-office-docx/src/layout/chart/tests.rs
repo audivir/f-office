@@ -13203,8 +13203,12 @@ fn lays_out_stock_of_pie_and_radar_charts() {
             crate::chart::PlotRule::StyleLook,
             crate::chart::MissingChartFlags::Default,
         );
-        crate::chart::read(&mut crate::reader::PartReader::new(&doc), doc.root().unwrap(), rules)
-            .expect("read chart")
+        crate::chart::read(
+            &mut crate::reader::PartReader::new(&doc),
+            doc.root().unwrap(),
+            rules,
+        )
+        .expect("read chart")
     };
 
     // 1. OHLC stockChart with upDownBars + hiLowLines renders both up and down bar fills.

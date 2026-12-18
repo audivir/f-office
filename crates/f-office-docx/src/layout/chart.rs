@@ -2776,16 +2776,12 @@ impl Layout<'_> {
                     .then(|| self.doughnut(chart, (*first_angle, *hole_size), frame))
                     .flatten(),
             ),
-            ChartGroup::OfPie(of_pie) => SpecialLayout::Handled(
-                allowed
-                    .then(|| self.of_pie(chart, of_pie, frame))
-                    .flatten(),
-            ),
-            ChartGroup::Radar(radar) => SpecialLayout::Handled(
-                allowed
-                    .then(|| self.radar(chart, radar, frame))
-                    .flatten(),
-            ),
+            ChartGroup::OfPie(of_pie) => {
+                SpecialLayout::Handled(allowed.then(|| self.of_pie(chart, of_pie, frame)).flatten())
+            }
+            ChartGroup::Radar(radar) => {
+                SpecialLayout::Handled(allowed.then(|| self.radar(chart, radar, frame)).flatten())
+            }
             ChartGroup::Bars { gap, overlap, .. } => SpecialLayout::Handled(
                 allowed
                     .then(|| self.horizontal_bars(chart, (*gap, *overlap), frame))
@@ -3028,7 +3024,12 @@ impl Layout<'_> {
                 let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
                 lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
                 if let Some(extras) = extras.as_deref() {
-                    self.append_line_extras(chart, extras, (line_axis, plot, line_crossing), &mut lines)?;
+                    self.append_line_extras(
+                        chart,
+                        extras,
+                        (line_axis, plot, line_crossing),
+                        &mut lines,
+                    )?;
                 }
                 self.append_lines_and_axes(
                     chart,
@@ -4512,7 +4513,9 @@ impl Layout<'_> {
         if line_series.len() < 2 || chart.categories == 0 {
             return Some(());
         }
-        let first_vals = stacked.first().map_or(first_s.values.as_slice(), Vec::as_slice);
+        let first_vals = stacked
+            .first()
+            .map_or(first_s.values.as_slice(), Vec::as_slice);
         let last_vals = stacked
             .get(line_series.len() - 1)
             .map_or(last_s.values.as_slice(), Vec::as_slice);

@@ -159,8 +159,14 @@ fn pie_connector_tangents(
         }
         let ang_cp = (-dy).atan2(-dx);
         let gamma = (r2 / d).clamp(-1.0, 1.0).acos();
-        let t1 = (cx2 + r2 * (ang_cp + gamma).cos(), cy + r2 * (ang_cp + gamma).sin());
-        let t2 = (cx2 + r2 * (ang_cp - gamma).cos(), cy + r2 * (ang_cp - gamma).sin());
+        let t1 = (
+            cx2 + r2 * (ang_cp + gamma).cos(),
+            cy + r2 * (ang_cp + gamma).sin(),
+        );
+        let t2 = (
+            cx2 + r2 * (ang_cp - gamma).cos(),
+            cy + r2 * (ang_cp - gamma).sin(),
+        );
         if upper {
             Some(if t1.1 < t2.1 { t1 } else { t2 })
         } else {
@@ -208,19 +214,18 @@ impl Layout<'_> {
             SeriesLabels::Values(cfg) => Some(cfg.as_ref()),
             SeriesLabels::Hidden | SeriesLabels::Other => None,
         };
-        let (effective_w, max_r_by_h) = if labels_cfg.is_some()
-            && chart.plot_place == PlotPlace::Automatic
-        {
-            let (num, den) = CHART_PIE_OUTSIDE_LABEL_SHARE;
-            let shrunk_w = (len_pt(frame.width()) * (num as f64) / (den as f64))
-                - 2.0 * len_pt(CHART_PLOT_RIGHT);
-            let largest_h = plot.height().div_toward_zero(2);
-            let shrunk_r_h = super::pie::inside_labels_radius(largest_h)
-                .map_or(len_pt(largest_h), len_pt);
-            (shrunk_w.max(1.0).min(len_pt(plot.width())), shrunk_r_h)
-        } else {
-            (len_pt(plot.width()), len_pt(plot.height()) / 2.0)
-        };
+        let (effective_w, max_r_by_h) =
+            if labels_cfg.is_some() && chart.plot_place == PlotPlace::Automatic {
+                let (num, den) = CHART_PIE_OUTSIDE_LABEL_SHARE;
+                let shrunk_w = (len_pt(frame.width()) * (num as f64) / (den as f64))
+                    - 2.0 * len_pt(CHART_PLOT_RIGHT);
+                let largest_h = plot.height().div_toward_zero(2);
+                let shrunk_r_h =
+                    super::pie::inside_labels_radius(largest_h).map_or(len_pt(largest_h), len_pt);
+                (shrunk_w.max(1.0).min(len_pt(plot.width())), shrunk_r_h)
+            } else {
+                (len_pt(plot.width()), len_pt(plot.height()) / 2.0)
+            };
         let mid_x = (len_pt(plot.left) + len_pt(plot.right)) / 2.0;
         let cy = (len_pt(plot.top) + len_pt(plot.bottom)) / 2.0;
 
@@ -549,8 +554,13 @@ impl Layout<'_> {
                         },
                     ) {
                         let bisector = start + swing / 2;
-                        let center =
-                            self.place_slice_label_center(c1, r1, (bisector, swing), &text, labels)?;
+                        let center = self.place_slice_label_center(
+                            c1,
+                            r1,
+                            (bisector, swing),
+                            &text,
+                            labels,
+                        )?;
                         self.paint_centered_label(labels, &text, own_color, center, &mut items)?;
                     }
                 }

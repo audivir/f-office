@@ -9436,12 +9436,7 @@ fn reads_stock_chart_up_down_bars_and_dash_dot_plus_markers() {
     let doc = parse(&xml);
     let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
         .expect("stockChart");
-    let ChartGroup::Lines {
-        looks,
-        extras,
-        ..
-    } = &part.columns.group
-    else {
+    let ChartGroup::Lines { looks, extras, .. } = &part.columns.group else {
         panic!("expected ChartGroup::Lines for stockChart");
     };
     assert!(extras.hi_low_lines.is_some());
@@ -9479,8 +9474,12 @@ fn reads_of_pie_and_radar_charts() {
 
     let radar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:radarChart><c:radarStyle val="filled"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="4"/><c:pt idx="0"><c:v>N</c:v></c:pt><c:pt idx="1"><c:v>E</c:v></c:pt><c:pt idx="2"><c:v>S</c:v></c:pt><c:pt idx="3"><c:v>W</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>80</c:v></c:pt><c:pt idx="1"><c:v>60</c:v></c:pt><c:pt idx="2"><c:v>90</c:v></c:pt><c:pt idx="3"><c:v>70</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:radarChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
     let doc_r = parse(radar_xml);
-    let part_r = super::read(&mut PartReader::new(&doc_r), doc_r.root().unwrap(), win_rules)
-        .expect("radarChart");
+    let part_r = super::read(
+        &mut PartReader::new(&doc_r),
+        doc_r.root().unwrap(),
+        win_rules,
+    )
+    .expect("radarChart");
     let ChartGroup::Radar(radar) = &part_r.columns.group else {
         panic!("expected ChartGroup::Radar");
     };

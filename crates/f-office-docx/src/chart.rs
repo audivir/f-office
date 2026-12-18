@@ -5154,8 +5154,7 @@ impl LineExtrasMarkup {
         allowed: bool,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Result<Option<Box<LineExtras>>, ChartReason> {
-        let has_any =
-            self.drops.is_some() || self.hi_lows.is_some() || self.up_down_bars.is_some();
+        let has_any = self.drops.is_some() || self.hi_lows.is_some() || self.up_down_bars.is_some();
         if has_any && !allowed {
             return Err(ChartReason::LineExtras);
         }
@@ -8541,7 +8540,12 @@ fn drawn_group(
             return drawn_bubble_group(doc, bubble, style_palette, rules);
         }
         Ok([Group::Radar(radar)]) => {
-            return radar.drawn(doc, (line_palette, style_palette, style_row), rules, warnings);
+            return radar.drawn(
+                doc,
+                (line_palette, style_palette, style_row),
+                rules,
+                warnings,
+            );
         }
         // Pies, doughnuts, and of-pies have their own drawn cases (`pie::part`, `pie::doughnut_part`, `of_pie::part`).
         Ok([Group::Pie(_) | Group::Doughnut(_) | Group::OfPie(_)]) => {

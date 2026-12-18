@@ -266,9 +266,7 @@ pub(super) fn part(
     let other_outline = outline_for(point_count);
     let ser_lines = match of_pie.ser_lines {
         None => None,
-        Some(markup) if of_pie.ser_lines_written_sppr => {
-            Some(markup.resolve(doc, &mut warnings)?)
-        }
+        Some(markup) if of_pie.ser_lines_written_sppr => Some(markup.resolve(doc, &mut warnings)?),
         Some(_) => Some(ShapeLook::plain(
             Geometry::Line,
             None,
