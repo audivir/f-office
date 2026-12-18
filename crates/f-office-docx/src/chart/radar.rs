@@ -107,13 +107,14 @@ impl RadarMarkup {
             let total = style_slot_count(&self.series, 0);
             let mut outlines = Vec::with_capacity(count);
             for (index, series) in self.series.iter_mut().enumerate() {
-                if !series.fill_written && !series.no_fill {
-                    if let Some(palette) = style_palette {
-                        let slot = series.index.unwrap_or(index);
-                        let color = style_color_for(palette, slot, total)
-                            .ok_or(ChartReason::StyleColors)?;
-                        series.fill = Warned::new(Some(color), Warnings::new());
-                    }
+                if !series.fill_written
+                    && !series.no_fill
+                    && let Some(palette) = style_palette
+                {
+                    let slot = series.index.unwrap_or(index);
+                    let color =
+                        style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
+                    series.fill = Warned::new(Some(color), Warnings::new());
                 }
                 outlines.push(series.outline.clone());
             }

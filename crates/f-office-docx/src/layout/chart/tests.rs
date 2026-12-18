@@ -4946,6 +4946,7 @@ fn scales_stacked_combo_across_both_groups_and_draws_wide_bar_legend_keys() {
                 compound: CompoundLine::Single,
             }],
             stacking: BarStacking::Clustered,
+            extras: None,
         },
     });
     // Stacked bar sums are 4+3=7 and 2+1=3; line reaches 8, driving the axis past 7 to 9.
@@ -6553,6 +6554,7 @@ fn divides_each_series_by_the_display_units_of_its_own_axis() {
             second: crate::chart::ComboSecond::Lines {
                 looks: vec![plain_look()],
                 stacking: BarStacking::Clustered,
+                extras: None,
             },
         },
         None,
@@ -7903,6 +7905,7 @@ fn combo_with_secondary_title(
             second: crate::chart::ComboSecond::Lines {
                 looks: vec![plain_look()],
                 stacking: BarStacking::Clustered,
+                extras: None,
             },
         },
         None,
@@ -8488,6 +8491,7 @@ fn line_extras_chart(
                 None,
                 Some((red, points(3))),
             )),
+            up_down_bars: None,
         })),
         secondary: None,
     };
@@ -13190,48 +13194,85 @@ fn lays_out_logarithmic_and_reversed_value_axes() {
 
 #[test]
 fn lays_out_stock_of_pie_and_radar_charts() {
-    let mut layout = win_layout();
-    let frame = Edges {
-        left: points(72),
-        top: points(72),
-        right: points(504),
-        bottom: points(360),
+    let rules =
+        crate::reader::settings::PlotRules::with_area(crate::quirks::ChartPlotArea::FontLines)
+            .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+            .with_pies(crate::quirks::ChartPies::Inscribed)
+            .with_marker_looks(crate::quirks::ChartMarkerLooks::StyleParts);
+    let axes = r#"<c:catAx><c:axId val="10"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="20"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="20"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="10"/><c:crosses val="autoZero"/></c:valAx>"#;
+    let s2 = |i: u8, a: i32, b: i32| {
+        format!(
+            r#"<c:ser><c:idx val="{i}"/><c:order val="{i}"/><c:spPr><a:ln w="12700" cap="rnd"><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>{a}</c:v></c:pt><c:pt idx="1"><c:v>{b}</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser>"#
+        )
     };
-    let read_chart = |xml: &str| {
-        let doc = f_office_xml::parse(xml).expect("parse chart xml");
-        let rules = crate::chart::PlotRules::new(
-            crate::chart::PlotRule::StyleLook,
-            crate::chart::MissingChartFlags::Default,
+    let bodies = [
+        (
+            "stock",
+            format!(
+                r#"<c:stockChart>{}{}{}{}<c:hiLowLines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="333333"/></a:solidFill></a:ln></c:spPr></c:hiLowLines><c:upDownBars><c:upBars><c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></c:spPr></c:upBars><c:downBars><c:spPr><a:solidFill><a:srgbClr val="000000"/></a:solidFill></c:spPr></c:downBars></c:upDownBars><c:axId val="10"/><c:axId val="20"/></c:stockChart>{axes}"#,
+                s2(0, 10, 18),
+                s2(1, 20, 22),
+                s2(2, 8, 9),
+                s2(3, 16, 12),
+            ),
+            4_usize,
+        ),
+        (
+            "of_pie",
+            r#"<c:ofPieChart><c:ofPieType val="bar"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr><c:cat><c:strRef><c:strCache><c:ptCount val="5"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt><c:pt idx="3"><c:v>D</c:v></c:pt><c:pt idx="4"><c:v>E</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="5"/><c:pt idx="0"><c:v>45</c:v></c:pt><c:pt idx="1"><c:v>25</c:v></c:pt><c:pt idx="2"><c:v>15</c:v></c:pt><c:pt idx="3"><c:v>10</c:v></c:pt><c:pt idx="4"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:serLines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="808080"/></a:solidFill></a:ln></c:spPr></c:serLines></c:ofPieChart>"#.to_owned(),
+            8_usize,
+        ),
+        (
+            "radar",
+            format!(
+                r#"<c:radarChart><c:radarStyle val="marker"/><c:varyColors val="0"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill><a:round/></a:ln></c:spPr><c:cat><c:strRef><c:strCache><c:ptCount val="4"/><c:pt idx="0"><c:v>N</c:v></c:pt><c:pt idx="1"><c:v>E</c:v></c:pt><c:pt idx="2"><c:v>S</c:v></c:pt><c:pt idx="3"><c:v>W</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>-20</c:v></c:pt><c:pt idx="1"><c:v>40</c:v></c:pt><c:pt idx="2"><c:v>60</c:v></c:pt><c:pt idx="3"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="10"/><c:axId val="20"/></c:radarChart>{axes}"#
+            ),
+            6_usize,
+        ),
+    ];
+    let (styles, settings) = (crate::styles::Styles::default(), crate::Settings::default());
+    let theme = crate::reader::settings::ReaderSettings::base().template_theme();
+    let table = crate::FontTable::default();
+    let mut context = super::super::testing::base_context(&styles, &settings);
+    (context.device, context.quirks) =
+        super::super::testing::on_base_with(|p| p.with_variant(ChartPlotArea::FontLines));
+    let shaper =
+        crate::text::ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
+    let stories = context.for_stories();
+    let sections = crate::Sections::one(crate::SectionLayout::plain(
+        &crate::body::Section::default(),
+        0,
+    ));
+    let mut layout = super::super::Layout::new(
+        (&context, &stories),
+        &sections,
+        crate::text::Shaper::new(&super::super::testing::Fake, &theme, &table, &shaper),
+    );
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    for (name, body, min_items) in bodies {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>{body}</c:plotArea></c:chart></c:chartSpace>"#
         );
-        crate::chart::read(
+        let doc = f_office_xml::Document::parse(xml.as_bytes(), &f_office_xml::Limits::default())
+            .expect("parse chart xml");
+        let part = crate::chart::read(
             &mut crate::reader::PartReader::new(&doc),
             doc.root().unwrap(),
             rules,
         )
-        .expect("read chart")
-    };
-
-    // 1. OHLC stockChart with upDownBars + hiLowLines renders both up and down bar fills.
-    let stock_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:stockChart><c:ser><c:idx val="0"/><c:order val="0"/><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>18</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:ser><c:idx val="1"/><c:order val="1"/><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>20</c:v></c:pt><c:pt idx="1"><c:v>22</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:ser><c:idx val="2"/><c:order val="2"/><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>8</c:v></c:pt><c:pt idx="1"><c:v>9</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:ser><c:idx val="3"/><c:order val="3"/><c:marker><c:symbol val="none"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>16</c:v></c:pt><c:pt idx="1"><c:v>12</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:hiLowLines/><c:upDownBars/><c:axId val="1"/><c:axId val="2"/></c:stockChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
-    let stock_part = read_chart(stock_xml);
-    let stock_items = layout
-        .chart_items(&stock_part.columns, frame)
-        .expect("stockChart layout");
-    assert!(!stock_items.is_empty());
-
-    // 2. ofPieChart with Auto split on 5 items splits ceil(5/3)=2 into secondary bar + 2 connectors.
-    let of_pie_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:ofPieChart><c:ofPieType val="bar"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="5"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt><c:pt idx="3"><c:v>D</c:v></c:pt><c:pt idx="4"><c:v>E</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="5"/><c:pt idx="0"><c:v>45</c:v></c:pt><c:pt idx="1"><c:v>25</c:v></c:pt><c:pt idx="2"><c:v>15</c:v></c:pt><c:pt idx="3"><c:v>10</c:v></c:pt><c:pt idx="4"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:serLines/></c:ofPieChart></c:plotArea></c:chart></c:chartSpace>"#;
-    let of_pie_part = read_chart(of_pie_xml);
-    let of_pie_items = layout
-        .chart_items(&of_pie_part.columns, frame)
-        .expect("ofPieChart layout");
-    assert!(of_pie_items.len() >= 8);
-
-    // 3. radarChart with negative values fits [-20, 60] with no headroom.
-    let radar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:radarChart><c:radarStyle val="marker"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="4"/><c:pt idx="0"><c:v>N</c:v></c:pt><c:pt idx="1"><c:v>E</c:v></c:pt><c:pt idx="2"><c:v>S</c:v></c:pt><c:pt idx="3"><c:v>W</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>-20</c:v></c:pt><c:pt idx="1"><c:v>40</c:v></c:pt><c:pt idx="2"><c:v>60</c:v></c:pt><c:pt idx="3"><c:v>10</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:radarChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
-    let radar_part = read_chart(radar_xml);
-    let radar_items = layout
-        .chart_items(&radar_part.columns, frame)
-        .expect("radarChart layout");
-    assert!(radar_items.len() >= 6);
+        .unwrap_or_else(|e| panic!("{name}: read chart failed: {e:?}"));
+        let (items, _) = layout
+            .columns(&part.columns, frame)
+            .unwrap_or_else(|| panic!("{name}: layout returned None"));
+        assert!(
+            items.len() >= min_items,
+            "{name}: got {} items",
+            items.len()
+        );
+    }
 }

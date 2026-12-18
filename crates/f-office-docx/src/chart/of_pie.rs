@@ -14,9 +14,9 @@ use super::pie::{
     style_slice_outline,
 };
 use super::{
-    ChartGroup, ChartModel, ChartReason, Decimal, Group, LineExtraMarkup, Look, Part,
-    PieLabelPlace, PlotRules, Series, SeriesFill, SliceFill, SliceOutline, chart_style_modes,
-    read_value, style_color_for, style_outline_color, value,
+    ChartGroup, ChartModel, ChartReason, Decimal, DrawingMlWarning, Group, LineExtraMarkup, Look,
+    Part, PieLabelPlace, PlotRules, Series, SeriesFill, SliceFill, SliceOutline, StylePalette,
+    StyleRow, chart_style_modes, read_value, style_color_for, style_outline_color, value,
 };
 use crate::ns::C;
 use crate::reader::PartReader;
@@ -132,13 +132,8 @@ fn read_split(doc: &Document, node: NodeId) -> OfPieSplit {
     match split_type {
         Some("pos") => {
             let n = split_pos_str
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite() && *v >= 0.0)
-                .map_or(0, |v| {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let rounded = v.round() as usize;
-                    rounded
-                });
+                .and_then(Decimal::parse)
+                .map_or(0, rounded_non_negative_usize);
             OfPieSplit::Pos(n)
         }
         Some("val") => {
@@ -154,22 +149,40 @@ fn read_split(doc: &Document, node: NodeId) -> OfPieSplit {
             OfPieSplit::Percent(d)
         }
         Some("cust") => {
-            let indices = doc
-                .child(node, C, "custSplit")
-                .map(|cs| {
-                    doc.child_elements(cs)
-                        .filter(|&c| doc.is(c, C, "secondPiePt"))
-                        .filter_map(|c| {
-                            doc.attribute(c, None, "val")
-                                .and_then(|v| v.parse::<usize>().ok())
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let indices = doc.child(node, C, "custSplit").map_or_else(Vec::new, |cs| {
+                doc.child_elements(cs)
+                    .filter(|&c| doc.is(c, C, "secondPiePt"))
+                    .filter_map(|c| {
+                        doc.attribute(c, None, "val")
+                            .and_then(|v| v.parse::<usize>().ok())
+                    })
+                    .collect()
+            });
             OfPieSplit::Cust(indices)
         }
         _ => OfPieSplit::Auto,
     }
+}
+
+fn rounded_non_negative_usize(d: Decimal) -> usize {
+    if d.digits <= 0 {
+        return 0;
+    }
+    let val = if d.exponent >= 0 {
+        u32::try_from(d.exponent)
+            .ok()
+            .and_then(|e| 10_i128.checked_pow(e))
+            .and_then(|p| i128::from(d.digits).checked_mul(p))
+            .unwrap_or(0)
+    } else {
+        u32::try_from(-d.exponent)
+            .ok()
+            .and_then(|e| 10_i128.checked_pow(e))
+            .map_or(0, |p| {
+                f_office_units::fixed::rounded(i128::from(d.digits), p)
+            })
+    };
+    usize::try_from(val.max(0)).unwrap_or(0)
 }
 
 /// Resolves a chart whose single group is `<c:ofPieChart>` into a drawn [`Part`].
@@ -210,72 +223,30 @@ pub(super) fn part(
     let mut warnings = Warnings::new();
     let values = first.values.drawn((true, false, blanks), rules)?;
     let point_count = values.len();
-    let slice_style = match palette {
-        None => super::pie::SliceStyle::Unstyled,
-        Some(p) if uniform_colors => super::pie::SliceStyle::BySeries {
-            palette: p,
-            index: 0,
-            count: series_count,
-        },
-        Some(p) => super::pie::SliceStyle::ByPoint(p),
-    };
+    let slice_style = of_pie_slice_style(palette, uniform_colors, series_count);
     let shadows = super::series_shadows(vec![super::SeriesShadows::of(
         first.shadow.clone(),
         &of_pie.pie.point_fills,
     )]);
-    // Word computes the style palette cycle count from `point_count` (not `point_count + 1`),
-    // and places the aggregated "Other" slice at slot `point_count` of that same palette.
     let fills = pie_slice_fills(
         (first.fill, first.gradient),
         of_pie.pie.point_fills,
         (point_count, slice_style, rules.draws_style_look()),
         &mut warnings,
     )?;
-    let other_fill = palette
-        .and_then(|p| {
-            let slot = if uniform_colors { 0 } else { point_count };
-            let total = if uniform_colors {
-                series_count
-            } else {
-                point_count
-            };
-            style_color_for(p, slot, total)
-        })
-        .map_or_else(
-            || {
-                fills.last().cloned().unwrap_or_else(|| {
-                    SliceFill::Color(DrawColor::rgb(f_office_paint::Rgb {
-                        r: 0x80,
-                        g: 0x80,
-                        b: 0x80,
-                    }))
-                })
-            },
-            SliceFill::Color,
-        );
-    let outline_for = |index: usize| {
-        let palette = palette?;
-        let (slot, total) = if uniform_colors {
-            (0, series_count)
-        } else {
-            (index, point_count)
-        };
-        style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
-    };
-    let outlines = of_pie.pie.outlines.slices(point_count, outline_for);
-    let other_outline = outline_for(point_count);
-    let ser_lines = match of_pie.ser_lines {
-        None => None,
-        Some(markup) if of_pie.ser_lines_written_sppr => Some(markup.resolve(doc, &mut warnings)?),
-        Some(_) => Some(ShapeLook::plain(
-            Geometry::Line,
-            None,
-            Some((
-                f_office_paint::Rgb::BLACK,
-                Length::from_units(Length::UNITS_PER_POINT / 2),
-            )),
-        )),
-    };
+    let (other_fill, outlines, other_outline, ser_lines) = resolve_of_pie_looks(
+        doc,
+        (&fills, of_pie.pie.outlines, of_pie.ser_lines),
+        (
+            palette,
+            style_row,
+            uniform_colors,
+            series_count,
+            point_count,
+            of_pie.ser_lines_written_sppr,
+        ),
+        &mut warnings,
+    )?;
     let labels = first.labels.drawn(
         (&PIE_LABEL_POSITIONS, true, false, true, rules),
         &text,
@@ -303,18 +274,111 @@ pub(super) fn part(
         other_outline,
         labels: label_place,
     }));
+    let frame = RadialFrame {
+        legend,
+        title,
+        plot_layout,
+        data_table: data_table.is_some(),
+        area,
+        text,
+    };
     radial_part(
         doc,
-        RadialFrame {
-            legend,
-            title,
-            plot_layout,
-            data_table: data_table.is_some(),
-            area,
-            text,
-        },
+        frame,
         (series, Vec::new(), shadows, Some(first.categories), group),
         (style_look, line_mode, rules),
         warnings,
     )
+}
+
+fn of_pie_slice_style(
+    palette: Option<StylePalette>,
+    uniform_colors: bool,
+    series_count: usize,
+) -> super::pie::SliceStyle {
+    match palette {
+        None => super::pie::SliceStyle::Unstyled,
+        Some(p) if uniform_colors => super::pie::SliceStyle::BySeries {
+            palette: p,
+            index: 0,
+            count: series_count,
+        },
+        Some(p) => super::pie::SliceStyle::ByPoint(p),
+    }
+}
+
+#[expect(
+    clippy::type_complexity,
+    reason = "private helper returning the four resolved ofPieChart look components"
+)]
+fn resolve_of_pie_looks(
+    doc: &Document,
+    (fills, written_outlines, ser_lines_markup): (
+        &[SliceFill],
+        super::pie::WrittenOutlines,
+        Option<LineExtraMarkup>,
+    ),
+    (palette, style_row, uniform_colors, series_count, point_count, written_sppr): (
+        Option<StylePalette>,
+        StyleRow,
+        bool,
+        usize,
+        usize,
+        bool,
+    ),
+    warnings: &mut Warnings<DrawingMlWarning>,
+) -> Result<
+    (
+        SliceFill,
+        Vec<Option<SliceOutline>>,
+        Option<SliceOutline>,
+        Option<ShapeLook>,
+    ),
+    ChartReason,
+> {
+    let other_fill = palette
+        .and_then(|p| {
+            let (slot, total) = if uniform_colors {
+                (0, series_count)
+            } else {
+                (point_count, point_count)
+            };
+            style_color_for(p, slot, total)
+        })
+        .map_or_else(
+            || {
+                fills.last().cloned().unwrap_or_else(|| {
+                    SliceFill::Color(DrawColor::rgb(f_office_paint::Rgb {
+                        r: 0x80,
+                        g: 0x80,
+                        b: 0x80,
+                    }))
+                })
+            },
+            SliceFill::Color,
+        );
+    let outline_for = |index: usize| {
+        let palette = palette?;
+        let (slot, total) = if uniform_colors {
+            (0, series_count)
+        } else {
+            (index, point_count)
+        };
+        style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
+    };
+    let outlines = written_outlines.slices(point_count, outline_for);
+    let other_outline = outline_for(point_count);
+    let ser_lines = match ser_lines_markup {
+        None => None,
+        Some(markup) if written_sppr => Some(markup.resolve(doc, warnings)?),
+        Some(_) => Some(ShapeLook::plain(
+            Geometry::Line,
+            None,
+            Some((
+                f_office_paint::Rgb::BLACK,
+                Length::from_units(Length::UNITS_PER_POINT / 2),
+            )),
+        )),
+    };
+    Ok((other_fill, outlines, other_outline, ser_lines))
 }

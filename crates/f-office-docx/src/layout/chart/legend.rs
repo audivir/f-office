@@ -537,18 +537,10 @@ impl Layout<'_> {
         let theme = &self.shaper.theme().shapes;
         let top = middle - side.div_toward_zero(2);
         if let Some(KeyEntry::Line(look)) = line_key_entry(chart, index) {
-            let point_color = category_legend_fills(chart)
-                .is_some()
-                .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
-                .flatten();
-            let point_symbol =
-                (point_color.is_some() && matches!(chart.group, ChartGroup::Radar(_))).then(|| {
-                    crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
-                });
             return self.push_line_key_items(
                 look,
                 fill,
-                (point_color, point_symbol),
+                varied_legend_point(chart, index),
                 (side, font_size),
                 Point {
                     x: left + side.div_toward_zero(2),
@@ -603,28 +595,17 @@ impl Layout<'_> {
         let top = middle - side.div_toward_zero(2);
         let center = left - side.div_toward_zero(2) + area.div_toward_zero(2);
         match line_key_entry(chart, index)? {
-            KeyEntry::Line(look) => {
-                let point_color = category_legend_fills(chart)
-                    .is_some()
-                    .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
-                    .flatten();
-                let point_symbol = (point_color.is_some()
-                    && matches!(chart.group, ChartGroup::Radar(_)))
-                .then(|| {
-                    crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
-                });
-                self.push_line_key_items(
-                    look,
-                    fill,
-                    (point_color, point_symbol),
-                    (area, font_size),
-                    Point {
-                        x: center,
-                        y: middle,
-                    },
-                    items,
-                )
-            }
+            KeyEntry::Line(look) => self.push_line_key_items(
+                look,
+                fill,
+                varied_legend_point(chart, index),
+                (area, font_size),
+                Point {
+                    x: center,
+                    y: middle,
+                },
+                items,
+            ),
             KeyEntry::Trendline(look) => {
                 if let Some(look) = look {
                     self.push_trendline_key(look, (center, middle), area, items);
@@ -948,19 +929,37 @@ enum KeyEntry<'a> {
     Trendline(Option<&'a ShapeLook>),
 }
 
+fn varied_legend_point(
+    chart: &Columns,
+    index: usize,
+) -> (Option<&DrawColor>, Option<crate::chart::MarkerSymbol>) {
+    let point_color = category_legend_fills(chart)
+        .is_some()
+        .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
+        .flatten();
+    let point_symbol = (point_color.is_some() && matches!(chart.group, ChartGroup::Radar(_)))
+        .then(|| crate::chart::automatic_symbol(index));
+    (point_color, point_symbol)
+}
+
+fn single_series_line_look(group: &ChartGroup) -> Option<&LineLook> {
+    match group {
+        ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => looks.first(),
+        ChartGroup::Radar(radar) if radar.style != crate::chart::RadarStyle::Filled => {
+            radar.looks.first()
+        }
+        _ => None,
+    }
+}
+
 /// Resolves the key entry at legend position `index` for a line, scatter, combination, or
 /// trendlined chart.
 fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
-    if category_legend_fills(chart).is_some() && chart.series.len() == 1 {
-        match &chart.group {
-            ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => {
-                return looks.first().map(KeyEntry::Line);
-            }
-            ChartGroup::Radar(radar) if radar.style != crate::chart::RadarStyle::Filled => {
-                return radar.looks.first().map(KeyEntry::Line);
-            }
-            _ => {}
-        }
+    if category_legend_fills(chart).is_some()
+        && chart.series.len() == 1
+        && let Some(look) = single_series_line_look(&chart.group)
+    {
+        return Some(KeyEntry::Line(look));
     }
     let series_count = chart.series.len();
     if index >= series_count {

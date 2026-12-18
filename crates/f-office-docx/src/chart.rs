@@ -1417,6 +1417,14 @@ pub(crate) const AUTOMATIC_SYMBOLS: [MarkerSymbol; 9] = [
     MarkerSymbol::Dash,
 ];
 
+/// Returns the automatic chart-style marker symbol for `index`, cycling across all 9 symbols.
+pub(crate) fn automatic_symbol(index: usize) -> MarkerSymbol {
+    AUTOMATIC_SYMBOLS
+        .get(index % AUTOMATIC_SYMBOLS.len())
+        .copied()
+        .unwrap_or(MarkerSymbol::Diamond)
+}
+
 /// A marker's symbol (`c:symbol`) as F-Office reads it.
 #[derive(Clone, Copy)]
 enum SymbolCase {
@@ -6344,69 +6352,10 @@ impl Group {
             .filter(|&n| doc.is(n, C, "ser"))
             .collect();
         let group_labels = doc.child(node, C, "dLbls");
-        if doc.is(node, C, "lineChart") {
-            return Ok(Self::Lines(Lines::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "stockChart") {
-            return Ok(Self::Lines(Lines::read_stock(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "radarChart") {
-            return Ok(Self::Radar(radar::RadarMarkup::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "ofPieChart") {
-            return Ok(Self::OfPie(of_pie::OfPieMarkup::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "areaChart") {
-            return Ok(Self::Areas(Areas::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "scatterChart") {
-            return Ok(Self::Scatter(Scatter::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "bubbleChart") {
-            return Ok(Self::Bubble(bubble::Bubble::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
-        }
-        if doc.is(node, C, "pieChart") || doc.is(node, C, "pie3DChart") {
-            return Ok(Self::Pie(pie::PieGroup::read(
-                reader,
-                node,
-                (series, group_labels),
-                view,
-            )));
-        }
-        if doc.is(node, C, "doughnutChart") {
-            return Ok(Self::Doughnut(pie::DoughnutGroup::read(
-                reader,
-                node,
-                (series, group_labels),
-            )));
+        if let Some(non_bar) =
+            Self::read_non_bar(reader, node, (series.clone(), group_labels), view)
+        {
+            return Ok(non_bar);
         }
         let solid = doc
             .is(node, C, "bar3DChart")
@@ -6445,6 +6394,50 @@ impl Group {
             series,
             solid,
         }))
+    }
+
+    fn read_non_bar(
+        reader: &mut PartReader,
+        node: NodeId,
+        parts: (Vec<NodeId>, Option<NodeId>),
+        view: Option<NodeId>,
+    ) -> Option<Self> {
+        let doc = reader.doc;
+        if doc.is(node, C, "lineChart") {
+            Some(Self::Lines(Lines::read(reader, node, parts)))
+        } else if doc.is(node, C, "stockChart") {
+            Some(Self::Lines(Lines::read_stock(reader, node, parts)))
+        } else if doc.is(node, C, "areaChart") {
+            Some(Self::Areas(Areas::read(reader, node, parts)))
+        } else if doc.is(node, C, "scatterChart") {
+            Some(Self::Scatter(Scatter::read(reader, node, parts)))
+        } else if doc.is(node, C, "bubbleChart") {
+            Some(Self::Bubble(bubble::Bubble::read(reader, node, parts)))
+        } else {
+            Self::read_radial(reader, node, parts, view)
+        }
+    }
+
+    fn read_radial(
+        reader: &mut PartReader,
+        node: NodeId,
+        parts: (Vec<NodeId>, Option<NodeId>),
+        view: Option<NodeId>,
+    ) -> Option<Self> {
+        let doc = reader.doc;
+        if doc.is(node, C, "radarChart") {
+            Some(Self::Radar(radar::RadarMarkup::read(reader, node, parts)))
+        } else if doc.is(node, C, "ofPieChart") {
+            Some(Self::OfPie(of_pie::OfPieMarkup::read(reader, node, parts)))
+        } else if doc.is(node, C, "pieChart") || doc.is(node, C, "pie3DChart") {
+            Some(Self::Pie(pie::PieGroup::read(reader, node, parts, view)))
+        } else if doc.is(node, C, "doughnutChart") {
+            Some(Self::Doughnut(pie::DoughnutGroup::read(
+                reader, node, parts,
+            )))
+        } else {
+            None
+        }
     }
 }
 
@@ -9463,18 +9456,7 @@ fn drawn_axes(
     };
     let category_font = (cat_font != font).then_some(cat_font);
     let category_complex_font = text.complex_font(category_axis.label_complex_font.clone());
-    let titled_group = rules.draws_axis_titles()
-        && matches!(
-            group,
-            ChartGroup::Columns { .. }
-                | ChartGroup::Bars { .. }
-                | ChartGroup::Lines { .. }
-                | ChartGroup::Areas { .. }
-                | ChartGroup::Scatter { .. }
-                | ChartGroup::Bubble(_)
-                | ChartGroup::Radar(_)
-                | ChartGroup::Combo { .. }
-        );
+    let titled_group = rules.draws_axis_titles() && supports_axis_titles(group);
     let swapped = group.is_horizontal_bars();
     let mut warnings = Warnings::new();
     let titles = axis_titles(
@@ -9507,6 +9489,20 @@ fn drawn_axes(
     };
     apply_group_axis_settings(group, &category_axis, &value_axis);
     Ok((category_axis, value_axis, secondary_axes, axis_text))
+}
+
+fn supports_axis_titles(group: &ChartGroup) -> bool {
+    matches!(
+        group,
+        ChartGroup::Columns { .. }
+            | ChartGroup::Bars { .. }
+            | ChartGroup::Lines { .. }
+            | ChartGroup::Areas { .. }
+            | ChartGroup::Scatter { .. }
+            | ChartGroup::Bubble(_)
+            | ChartGroup::Radar(_)
+            | ChartGroup::Combo { .. }
+    )
 }
 
 /// The unit label of the value axis `axis` in a form that F-Office draws, in a chart whose text

@@ -2138,31 +2138,50 @@ fn marker_items(
             },
         )
     };
+    let has_fill = marker.fill.is_some() || marker.gradient.is_some();
+    marker_symbol_items(marker.symbol, has_fill, span, interior, (outline, edge, w))
+}
+
+#[expect(
+    clippy::type_complexity,
+    reason = "grouped private marker stroke arguments for symbol dispatch"
+)]
+fn marker_symbol_items(
+    symbol: MarkerSymbol,
+    has_fill: bool,
+    span: impl Fn(MarkerPart) -> (Point, Point),
+    interior: MarkerPaint<'_>,
+    (outline, edge, w): (
+        Option<(SolidPaint, Length)>,
+        Option<(SolidPaint, Length)>,
+        Length,
+    ),
+) -> Vec<Item> {
     let middle = |(a, b): (Point, Point)| Point {
         x: a.x + (b.x - a.x).div_toward_zero(2),
         y: a.y + (b.y - a.y).div_toward_zero(2),
     };
     let square =
         |(a, b): (Point, Point)| vec![a, Point { x: b.x, y: a.y }, b, Point { x: a.x, y: b.y }];
-    match marker.symbol {
+    match symbol {
         MarkerSymbol::Circle => {
             let (a, b) = span(MarkerPart::Whole);
             let (center, r) = (middle((a, b)), (b.x - a.x).div_toward_zero(2));
             circle_items(center, r, interior, edge)
         }
-        MarkerSymbol::X | MarkerSymbol::Star => {
+        MarkerSymbol::X | MarkerSymbol::Star | MarkerSymbol::Plus => {
             let box_span = span(MarkerPart::Even);
-            let mut items = if marker.fill.is_some() || marker.gradient.is_some() {
+            let mut items = if has_fill {
                 outlined(&square(box_span), box_span, interior, edge)
             } else {
                 Vec::new()
             };
             if let Some((paint, _)) = outline {
                 let (a, b) = span(MarkerPart::Lines);
-                items.push(paint.layered_item(path(
-                    cross_marker_commands((a, b), marker.symbol == MarkerSymbol::Star, w),
-                    paint.color,
-                )));
+                let cmds = line_marker_commands(symbol, (a, b), w);
+                if !cmds.is_empty() {
+                    items.push(paint.layered_item(path(cmds, paint.color)));
+                }
             }
             items
         }
@@ -2193,72 +2212,44 @@ fn marker_items(
             ];
             outlined(&corners, (a, b), interior, edge)
         }
-        MarkerSymbol::Dash => {
+        MarkerSymbol::Dash | MarkerSymbol::Dot => {
             let (a, b) = span(MarkerPart::Whole);
             let m = middle((a, b));
             let hh = (b.y - a.y).div_toward_zero(10);
-            let box_span = (
-                Point {
-                    x: a.x,
-                    y: m.y - hh,
-                },
-                Point {
-                    x: b.x,
-                    y: m.y + hh,
-                },
-            );
-            outlined(&square(box_span), box_span, interior, edge)
-        }
-        MarkerSymbol::Dot => {
-            let (a, b) = span(MarkerPart::Whole);
-            let m = middle((a, b));
-            let hh = (b.y - a.y).div_toward_zero(10);
-            let box_span = (
-                Point {
-                    x: m.x,
-                    y: m.y - hh,
-                },
-                Point {
-                    x: b.x,
-                    y: m.y + hh,
-                },
-            );
-            outlined(&square(box_span), box_span, interior, edge)
-        }
-        MarkerSymbol::Plus => {
-            let box_span = span(MarkerPart::Even);
-            let mut items = if marker.fill.is_some() || marker.gradient.is_some() {
-                outlined(&square(box_span), box_span, interior, edge)
+            let x0 = if symbol == MarkerSymbol::Dash {
+                a.x
             } else {
-                Vec::new()
+                m.x
             };
-            if let Some((paint, _)) = outline {
-                let (a, b) = span(MarkerPart::Lines);
-                let m = middle((a, b));
-                let mut cmds = Vec::new();
-                if let Some(h) = stroke::band(Point { x: a.x, y: m.y }, Point { x: b.x, y: m.y }, w)
-                {
-                    cmds.extend(h);
-                }
-                if let Some(v) = stroke::band(Point { x: m.x, y: a.y }, Point { x: m.x, y: b.y }, w)
-                {
-                    cmds.extend(v);
-                }
-                if !cmds.is_empty() {
-                    items.push(paint.layered_item(path(cmds, paint.color)));
-                }
-            }
-            items
+            let box_span = (
+                Point { x: x0, y: m.y - hh },
+                Point {
+                    x: b.x,
+                    y: m.y + hh,
+                },
+            );
+            outlined(&square(box_span), box_span, interior, edge)
         }
     }
 }
 
-/// Stroke bands for an `X` or `Star` marker inside `(a, b)` with half-width `w`.
-fn cross_marker_commands((a, b): (Point, Point), star: bool, w: Length) -> Vec<PathCommand> {
-    let mut strokes = vec![(a, b), (Point { x: a.x, y: b.y }, Point { x: b.x, y: a.y })];
-    if star {
-        let x = a.x + (b.x - a.x).div_toward_zero(2);
-        strokes.push((Point { x, y: a.y }, Point { x, y: b.y }));
+/// Stroke bands for an `X`, `Star`, or `Plus` marker inside `(a, b)` with half-width `w`.
+fn line_marker_commands(
+    symbol: MarkerSymbol,
+    (a, b): (Point, Point),
+    w: Length,
+) -> Vec<PathCommand> {
+    let mid_x = a.x + (b.x - a.x).div_toward_zero(2);
+    let mid_y = a.y + (b.y - a.y).div_toward_zero(2);
+    let mut strokes = match symbol {
+        MarkerSymbol::Plus => vec![
+            (Point { x: a.x, y: mid_y }, Point { x: b.x, y: mid_y }),
+            (Point { x: mid_x, y: a.y }, Point { x: mid_x, y: b.y }),
+        ],
+        _ => vec![(a, b), (Point { x: a.x, y: b.y }, Point { x: b.x, y: a.y })],
+    };
+    if symbol == MarkerSymbol::Star {
+        strokes.push((Point { x: mid_x, y: a.y }, Point { x: mid_x, y: b.y }));
     }
     strokes
         .into_iter()
@@ -4462,11 +4453,26 @@ impl Layout<'_> {
         items: &mut Vec<Item>,
     ) -> Option<()> {
         let stacked = bars::stacked_line_values(chart)?;
+        self.append_drop_and_hi_low(chart, &stacked, extras, (axis, plot, crossing), items)?;
+        if let Some(ud) = &extras.up_down_bars {
+            self.append_up_down_bars(chart, &stacked, ud, (axis, plot), items)?;
+        }
+        Some(())
+    }
+
+    fn append_drop_and_hi_low(
+        &self,
+        chart: &Columns,
+        stacked: &[Vec<Option<Decimal>>],
+        extras: &LineExtras,
+        (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
+        items: &mut Vec<Item>,
+    ) -> Option<()> {
         let mut drop_items = Vec::new();
         let mut hi_low_items = Vec::new();
         for cat in 0..chart.categories {
             let Some((min_y, max_y, count)) = self
-                .line_category_span(chart, &stacked, (axis, plot), cat)
+                .line_category_span(chart, stacked, (axis, plot), cat)
                 .ok()?
             else {
                 continue;
@@ -4490,9 +4496,6 @@ impl Layout<'_> {
         }
         items.extend(drop_items);
         items.extend(hi_low_items);
-        if let Some(ud) = &extras.up_down_bars {
-            self.append_up_down_bars(chart, &stacked, ud, (axis, plot), items)?;
-        }
         Some(())
     }
 

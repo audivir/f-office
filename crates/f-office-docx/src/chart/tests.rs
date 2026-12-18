@@ -215,6 +215,8 @@ fn line_looks(xml: &str) -> Result<Vec<LineLook>, ChartReason> {
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => Err(ChartReason::OtherGroup),
     }
 }
@@ -2342,6 +2344,8 @@ fn line_forms(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
             panic!("not a group of lines")
         }
@@ -2376,6 +2380,8 @@ fn line_strokes(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
             panic!("not a line chart")
         }
@@ -2446,6 +2452,8 @@ fn line_compounds(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
             panic!("not a line chart")
         }
@@ -2506,6 +2514,8 @@ fn line_markers(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
             panic!("not a line chart")
         }
@@ -9414,34 +9424,69 @@ fn steps_auto_daily_date_axis_defaults_omitted_date1904_and_varies_legend() {
     );
 }
 
-#[test]
-fn reads_stock_chart_up_down_bars_and_dash_dot_plus_markers() {
+fn read_2d_chart_test_xml(body: &str) -> Result<super::Part, super::ChartReason> {
     let (win_rules, _) = vary_test_rules();
-    let ser = |idx: usize, sym: &str, vals: &[i32]| {
-        let mut pts = String::new();
-        for (i, v) in vals.iter().enumerate() {
-            pts.push_str(&format!(r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#));
-        }
-        format!(
-            r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:marker><c:symbol val="{sym}"/><c:size val="6"/></c:marker><c:cat><c:strRef><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>D1</c:v></c:pt><c:pt idx="1"><c:v>D2</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/>{pts}</c:numCache></c:numRef></c:val></c:ser>"#
-        )
-    };
+    let rules = win_rules.with_pies(crate::quirks::ChartPies::Inscribed);
     let xml = format!(
-        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:stockChart>{}{}{}{}<c:hiLowLines/><c:upDownBars><c:gapWidth val="80"/></c:upDownBars><c:axId val="1"/><c:axId val="2"/></c:stockChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#,
-        ser(0, "none", &[10, 14]),
-        ser(1, "plus", &[18, 20]),
-        ser(2, "dot", &[8, 9]),
-        ser(3, "dash", &[15, 11]),
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:plotArea><c:layout/>{body}</c:plotArea></c:chart></c:chartSpace>"#
     );
     let doc = parse(&xml);
-    let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
-        .expect("stockChart");
-    let ChartGroup::Lines { looks, extras, .. } = &part.columns.group else {
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+}
+
+fn chart_2d_cat_xml(labels: &[&str]) -> String {
+    use std::fmt::Write;
+    let mut pts = String::new();
+    for (i, l) in labels.iter().enumerate() {
+        let _ = write!(pts, r#"<c:pt idx="{i}"><c:v>{l}</c:v></c:pt>"#);
+    }
+    format!(
+        r#"<c:cat><c:strRef><c:strCache><c:ptCount val="{}"/>{pts}</c:strCache></c:strRef></c:cat>"#,
+        labels.len()
+    )
+}
+
+fn chart_2d_val_xml(vals: &[i32]) -> String {
+    use std::fmt::Write;
+    let mut pts = String::new();
+    for (i, v) in vals.iter().enumerate() {
+        let _ = write!(pts, r#"<c:pt idx="{i}"><c:v>{v}</c:v></c:pt>"#);
+    }
+    format!(
+        r#"<c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="{}"/>{pts}</c:numCache></c:numRef></c:val>"#,
+        vals.len()
+    )
+}
+
+const CHART_2D_TEST_AXES: &str = r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>"#;
+
+#[test]
+fn reads_stock_chart() {
+    use std::fmt::Write;
+    let mut sers = String::new();
+    for (idx, sym, vals) in [
+        (0, "none", &[10, 14][..]),
+        (1, "plus", &[18, 20]),
+        (2, "dot", &[8, 9]),
+        (3, "dash", &[15, 11]),
+    ] {
+        let _ = write!(
+            sers,
+            r#"<c:ser><c:idx val="{idx}"/><c:order val="{idx}"/><c:marker><c:symbol val="{sym}"/><c:size val="6"/></c:marker>{}{}</c:ser>"#,
+            chart_2d_cat_xml(&["D1", "D2"]),
+            chart_2d_val_xml(vals),
+        );
+    }
+    let stock_part = read_2d_chart_test_xml(&format!(
+        r#"<c:stockChart>{sers}<c:hiLowLines/><c:upDownBars><c:gapWidth val="80"/></c:upDownBars><c:axId val="1"/><c:axId val="2"/></c:stockChart>{CHART_2D_TEST_AXES}"#
+    ))
+    .expect("stockChart");
+    let ChartGroup::Lines { looks, extras, .. } = &stock_part.columns.group else {
         panic!("expected ChartGroup::Lines for stockChart");
     };
-    assert!(extras.hi_low_lines.is_some());
-    let udb = extras.up_down_bars.as_ref().expect("upDownBars");
-    assert_eq!(udb.gap_width, 80);
+    let ex = extras.as_ref().expect("line extras");
+    assert!(ex.hi_low_lines.is_some());
+    assert_eq!(ex.up_down_bars.as_ref().expect("upDownBars").gap_width, 80);
     assert_eq!(
         looks
             .iter()
@@ -9458,31 +9503,29 @@ fn reads_stock_chart_up_down_bars_and_dash_dot_plus_markers() {
 
 #[test]
 fn reads_of_pie_and_radar_charts() {
-    let (win_rules, _) = vary_test_rules();
-    let of_pie_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:ofPieChart><c:ofPieType val="bar"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="5"/><c:pt idx="0"><c:v>A</c:v></c:pt><c:pt idx="1"><c:v>B</c:v></c:pt><c:pt idx="2"><c:v>C</c:v></c:pt><c:pt idx="3"><c:v>D</c:v></c:pt><c:pt idx="4"><c:v>E</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="5"/><c:pt idx="0"><c:v>40</c:v></c:pt><c:pt idx="1"><c:v>25</c:v></c:pt><c:pt idx="2"><c:v>15</c:v></c:pt><c:pt idx="3"><c:v>12</c:v></c:pt><c:pt idx="4"><c:v>8</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:splitType val="cust"/><c:custSplit><c:secondPiePt val="1"/><c:secondPiePt val="4"/></c:custSplit><c:serLines/></c:ofPieChart></c:plotArea></c:chart></c:chartSpace>"#;
-    let doc = parse(of_pie_xml);
-    let part = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
-        .expect("ofPieChart");
-    let ChartGroup::OfPie(of_pie) = &part.columns.group else {
+    let of_pie_part = read_2d_chart_test_xml(&format!(
+        r#"<c:ofPieChart><c:ofPieType val="bar"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>{}{}</c:ser><c:splitType val="cust"/><c:custSplit><c:secondPiePt val="1"/><c:secondPiePt val="4"/></c:custSplit><c:serLines/></c:ofPieChart>"#,
+        chart_2d_cat_xml(&["A", "B", "C", "D", "E"]),
+        chart_2d_val_xml(&[40, 25, 15, 12, 8]),
+    ))
+    .expect("ofPieChart");
+    let ChartGroup::OfPie(of_pie) = &of_pie_part.columns.group else {
         panic!("expected ChartGroup::OfPie");
     };
-    assert_eq!(of_pie.of_type, OfPieType::Bar);
-    assert_eq!(of_pie.gap_width, 100);
-    assert_eq!(of_pie.second_pie_size, 75);
-    assert_eq!(of_pie.split, OfPieSplit::Cust(vec![1, 4]));
+    assert_eq!(of_pie.of_type, super::OfPieType::Bar);
+    assert_eq!((of_pie.gap_width, of_pie.second_pie_size), (100, 75));
+    assert_eq!(of_pie.split, super::OfPieSplit::Cust(vec![1, 4]));
     assert!(of_pie.ser_lines.is_some());
 
-    let radar_xml = r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:plotArea><c:layout/><c:radarChart><c:radarStyle val="filled"/><c:ser><c:idx val="0"/><c:order val="0"/><c:cat><c:strRef><c:strCache><c:ptCount val="4"/><c:pt idx="0"><c:v>N</c:v></c:pt><c:pt idx="1"><c:v>E</c:v></c:pt><c:pt idx="2"><c:v>S</c:v></c:pt><c:pt idx="3"><c:v>W</c:v></c:pt></c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="4"/><c:pt idx="0"><c:v>80</c:v></c:pt><c:pt idx="1"><c:v>60</c:v></c:pt><c:pt idx="2"><c:v>90</c:v></c:pt><c:pt idx="3"><c:v>70</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/></c:radarChart><c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx></c:plotArea></c:chart></c:chartSpace>"#;
-    let doc_r = parse(radar_xml);
-    let part_r = super::read(
-        &mut PartReader::new(&doc_r),
-        doc_r.root().unwrap(),
-        win_rules,
-    )
+    let radar_part = read_2d_chart_test_xml(&format!(
+        r#"<c:radarChart><c:radarStyle val="filled"/><c:ser><c:idx val="0"/><c:order val="0"/>{}{}</c:ser><c:axId val="1"/><c:axId val="2"/></c:radarChart>{CHART_2D_TEST_AXES}"#,
+        chart_2d_cat_xml(&["N", "E", "S", "W"]),
+        chart_2d_val_xml(&[80, 60, 90, 70]),
+    ))
     .expect("radarChart");
-    let ChartGroup::Radar(radar) = &part_r.columns.group else {
+    let ChartGroup::Radar(radar) = &radar_part.columns.group else {
         panic!("expected ChartGroup::Radar");
     };
-    assert_eq!(radar.style, RadarStyle::Filled);
-    assert_eq!(part_r.columns.categories, 4);
+    assert_eq!(radar.style, super::RadarStyle::Filled);
+    assert_eq!(radar_part.columns.categories, 4);
 }
