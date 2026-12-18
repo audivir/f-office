@@ -117,6 +117,10 @@ pub struct EditorSession<H = SourceDocument> {
     /// Whether a transaction of the command that runs changed the content of the document.
     content_changed: bool,
     revision: u64,
+    /// The fonts chosen for text while the host had no face for them, which go to the text's
+    /// East Asian characters too once a face arrives that is East Asian
+    /// ([`Self::give_waiting_fonts`]).
+    waiting_fonts: Vec<format::WaitingFont>,
 }
 
 impl EditorSession<SourceDocument> {
@@ -168,6 +172,7 @@ impl<H: SourceHost> EditorSession<H> {
             focus_scroll: false,
             content_changed: false,
             revision: 0,
+            waiting_fonts: Vec::new(),
         })
     }
 
@@ -285,6 +290,24 @@ impl<H: SourceHost> EditorSession<H> {
     /// a new one.
     pub fn break_undo_coalescing(&mut self) {
         self.typing = None;
+    }
+
+    /// Gives a font chosen for text while the host had no face for it to the text's East Asian
+    /// characters too, as Word gives an East Asian font, once the host has a face for it that is
+    /// East Asian: to the text that took it while that text still asks for it, also to text
+    /// typed since at a caret where it was chosen, and to the next typed text at such a caret.
+    /// The font joins the choice's step of the history when no command came after the choice.
+    /// A host calls it when faces arrive; an open composition holds it until the next call.
+    /// Returns whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns the refusal of the source, when it takes no font for the text.
+    pub fn give_waiting_fonts(&mut self) -> Result<bool, EditRefusal> {
+        if self.waiting_fonts.is_empty() || self.composing.is_some() {
+            return Ok(false);
+        }
+        self.give_waiting_east_asian_fonts()
     }
 
     /// The formatting at the caret or of the selection, with the formatting that the next typed
@@ -545,6 +568,9 @@ impl<H: SourceHost> EditorSession<H> {
         }
         for found in &mut self.find.matches {
             *found = commit.positions.map_range(*found);
+        }
+        for waiting in &mut self.waiting_fonts {
+            waiting.range = commit.positions.map_range(waiting.range);
         }
     }
 

@@ -1642,24 +1642,63 @@ mod tests {
     fn an_east_asian_font_picked_for_text_goes_to_its_east_asian_characters_too(
         cx: &mut TestAppContext,
     ) {
-        cx.update(gpui_component::init);
+        let (window, hosted) = editor_with_faces(cx, vec![named_face("Arimo CF"), mincho_face()]);
+        let mut east_asian = Vec::new();
+        // The text, then MS Mincho for it, then Arial: Arial leaves its East Asian font.
+        for family in ["Arial", "MS Mincho", "Arial"] {
+            let text = east_asian.is_empty().then(|| "abc日本".to_owned());
+            let commands = (text.map(EditorCommand::InsertText).into_iter())
+                .chain([
+                    EditorCommand::SelectAll,
+                    EditorCommand::SetFontFamily(family.to_owned()),
+                ])
+                .collect();
+            run_commands(cx, window, commands);
+            east_asian.push(selection_fonts(cx, &hosted));
+        }
+        let some = |name: &str| Some(name.to_owned());
+        assert_eq!(
+            east_asian[1..],
+            [
+                (some("MS Mincho"), some("MS Mincho")),
+                (some("Arial"), some("MS Mincho"))
+            ]
+        );
+        assert_ne!(east_asian[0].1, some("MS Mincho"));
+    }
+
+    /// The face of Liberation Sans under the family name `family`.
+    fn named_face(family: &str) -> Vec<u8> {
         let base_ttf =
             std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
                 .expect("system Liberation Sans TTF");
+        synthetic_ttf(&base_ttf, family)
+    }
+
+    /// A stand-in for MS Mincho that names the Japanese code page, as its own stand-in does.
+    fn mincho_face() -> Vec<u8> {
+        with_japanese_code_page(&named_face("Noto Serif JP CF"))
+    }
+
+    /// A blank document with the faces `faces`, in an editor that keeps its hosted view for the
+    /// test; with a Latin stand-in alone, as a browser opens before it fetches the faces of a
+    /// font.
+    fn editor_with_faces(
+        cx: &mut TestAppContext,
+        faces: Vec<Vec<u8>>,
+    ) -> (WindowHandle<EditorShell>, Entity<HostedView<RecordingHost>>) {
+        cx.update(gpui_component::init);
         let mut db = FontDb::new();
-        let mut faces = 0;
-        for font in [
-            synthetic_ttf(&base_ttf, "Arimo CF"),
-            with_japanese_code_page(&synthetic_ttf(&base_ttf, "Noto Serif JP CF")),
-        ] {
-            faces += db.add_font(font).expect("the face loads").len();
+        let mut count = 0;
+        for face in faces {
+            count += db.add_font(face).expect("the face loads").len();
         }
         let families = font_families(&db);
         let blank = EditorSession::blank()
             .expect("blank session")
             .to_docx_bytes()
             .expect("blank docx");
-        let (doc, viewport) = super::open_document(&blank, db, faces).expect("blank opens");
+        let (doc, viewport) = super::open_document(&blank, db, count).expect("blank opens");
         let slot: Rc<RefCell<Option<Entity<HostedView<RecordingHost>>>>> = Rc::default();
         let kept = slot.clone();
         let window = cx.add_window(move |window, cx| {
@@ -1676,33 +1715,106 @@ mod tests {
         });
         cx.run_until_parked();
         let hosted = slot.borrow().clone().expect("hosted view created");
-        let mut east_asian = Vec::new();
-        // The text, then MS Mincho for it, then Arial: Arial leaves its East Asian font.
-        for family in ["Arial", "MS Mincho", "Arial"] {
-            window
-                .update(cx, |shell, window, cx| {
-                    let text = east_asian.is_empty().then(|| "abc日本".to_owned());
-                    for command in (text.map(EditorCommand::InsertText).into_iter()).chain([
-                        EditorCommand::SelectAll,
-                        EditorCommand::SetFontFamily(family.to_owned()),
-                    ]) {
-                        shell.run(Command::Editor(command), window, cx);
-                    }
-                })
-                .expect("window open");
-            cx.run_until_parked();
-            let format = cx.read(|cx| hosted.read(cx).view().read(cx).session().selection_format());
-            east_asian.push((format.font_family, format.east_asian_font_family));
-        }
-        let some = |name: &str| Some(name.to_owned());
-        assert_eq!(
-            east_asian[1..],
-            [
-                (some("MS Mincho"), some("MS Mincho")),
-                (some("Arial"), some("MS Mincho"))
-            ]
+        (window, hosted)
+    }
+
+    /// Runs `commands` in the editor of `window`.
+    fn run_commands(
+        cx: &mut TestAppContext,
+        window: WindowHandle<EditorShell>,
+        commands: Vec<EditorCommand>,
+    ) {
+        window
+            .update(cx, |shell, window, cx| {
+                for command in commands {
+                    shell.run(Command::Editor(command), window, cx);
+                }
+            })
+            .expect("window open");
+        cx.run_until_parked();
+    }
+
+    /// Gives `hosted` the stand-in of MS Mincho, as a browser does once it has fetched it.
+    fn mincho_arrives(cx: &mut TestAppContext, hosted: &Entity<HostedView<RecordingHost>>) {
+        hosted
+            .update(cx, |hosted, cx| hosted.add_fonts(&[mincho_face()], cx))
+            .expect("add_fonts succeeds");
+        cx.run_until_parked();
+    }
+
+    /// The Latin and the East Asian font of the selection of `hosted`.
+    fn selection_fonts(
+        cx: &mut TestAppContext,
+        hosted: &Entity<HostedView<RecordingHost>>,
+    ) -> (Option<String>, Option<String>) {
+        let format = cx.read(|cx| hosted.read(cx).view().read(cx).session().selection_format());
+        (format.font_family, format.east_asian_font_family)
+    }
+
+    /// An East Asian font picked for text before its face arrives goes to the text's East Asian
+    /// characters when the face arrives, in the step of the history of the pick, as Word gives
+    /// it at once.
+    #[gpui::test]
+    fn an_east_asian_font_picked_before_its_face_arrives_goes_to_its_text_when_it_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, hosted) = editor_with_faces(cx, vec![named_face("Arimo CF")]);
+        let mincho = Some("MS Mincho".to_owned());
+        run_commands(
+            cx,
+            window,
+            vec![
+                EditorCommand::InsertText("abc日本".to_owned()),
+                EditorCommand::SelectAll,
+                EditorCommand::SetFontFamily("MS Mincho".to_owned()),
+            ],
         );
-        assert_ne!(east_asian[0].1, some("MS Mincho"));
+        let before = selection_fonts(cx, &hosted);
+        mincho_arrives(cx, &hosted);
+        let arrived = selection_fonts(cx, &hosted);
+        run_commands(
+            cx,
+            window,
+            vec![EditorCommand::Undo, EditorCommand::SelectAll],
+        );
+        let undone = selection_fonts(cx, &hosted);
+        assert_eq!(
+            (before.0.clone(), arrived),
+            (mincho.clone(), (mincho.clone(), mincho.clone()))
+        );
+        assert_ne!(before.1, mincho);
+        assert!(
+            undone.0 != mincho && undone.1 != mincho,
+            "one undo takes the pick and its East Asian font back, got {undone:?}"
+        );
+    }
+
+    /// An East Asian font picked at a caret before its face arrives goes to the East Asian
+    /// characters of the text typed there when the face arrives.
+    #[gpui::test]
+    fn an_east_asian_font_picked_at_a_caret_goes_to_the_text_typed_before_its_face_arrives(
+        cx: &mut TestAppContext,
+    ) {
+        let (window, hosted) = editor_with_faces(cx, vec![named_face("Arimo CF")]);
+        run_commands(
+            cx,
+            window,
+            vec![
+                EditorCommand::SetFontFamily("MS Mincho".to_owned()),
+                EditorCommand::InsertText("日本".to_owned()),
+            ],
+        );
+        mincho_arrives(cx, &hosted);
+        run_commands(
+            cx,
+            window,
+            vec![
+                EditorCommand::InsertText("語".to_owned()),
+                EditorCommand::SelectAll,
+            ],
+        );
+        let mincho = Some("MS Mincho".to_owned());
+        assert_eq!(selection_fonts(cx, &hosted), (mincho.clone(), mincho));
     }
 
     /// The TrueType font `ttf` with the Japanese code page (bit 17) in `ulCodePageRange1` of

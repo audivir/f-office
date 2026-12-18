@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use f_office::transaction::{
-    Affinity, BlockChange, ChangeSet, EditPosition, EditRange, Fragment, NodeKey,
+    Affinity, BlockChange, ChangeSet, EditPosition, EditRange, Fragment, NodeKey, VersionId,
 };
 use f_office::{Address, Document, OutlineEntry, Page, TextBlock, TextBlockKind};
 use f_office_docs::editor::{LayoutHost, Selection};
@@ -587,6 +587,24 @@ impl DocSession {
         let t0 = Instant::now();
         let before = self.source().version();
         let taken = self.session.dispatch(cmd);
+        // A font that waited for its face through a composition goes to its text after it.
+        let gave = self.session.give_waiting_fonts();
+        self.take_session_layout(before, t0);
+        for refusal in [taken.as_ref().err(), gave.as_ref().err()] {
+            if let Some(EditRefusal::Host(reason)) = refusal {
+                self.layout_error = Some(reason.clone());
+            }
+        }
+        let outcome = taken?;
+        if self.session.focus_scroll() {
+            self.lay_out_selection();
+        }
+        Ok(outcome)
+    }
+
+    /// Takes the layout of the transactions that the session committed since the version
+    /// `before`, which the engine laid out as they committed, from the time `t0` on.
+    fn take_session_layout(&mut self, before: VersionId, t0: Instant) {
         let updates = self.session.host_mut().take_updates();
         let changes = self.session.host_mut().take_changes();
         if let Some(flat) = self.flat.followed(before, self.session.source(), &changes) {
@@ -602,14 +620,6 @@ impl DocSession {
                 self.take_layout(update, true, changed);
             }
         }
-        if let Err(EditRefusal::Host(reason)) = &taken {
-            self.layout_error = Some(reason.clone());
-        }
-        let outcome = taken?;
-        if self.session.focus_scroll() {
-            self.lay_out_selection();
-        }
-        Ok(outcome)
     }
 
     /// Sets the last page that the viewport shows, so that the layout after an edit lays out the
@@ -824,6 +834,13 @@ impl DocSession {
             .map_err(|err| anyhow!("re-layout after adding fonts failed: {err}"))?;
         self.last_layout_ms = t0.elapsed().as_secs_f64() * 1000.0;
         self.take_layout(update, true, &[]);
+        // A font chosen before its face arrived goes to the East Asian characters of its text
+        // now, when the face is East Asian, as Word gives it.
+        let before = self.source().version();
+        self.session.give_waiting_fonts().map_err(|refusal| {
+            anyhow!("giving the arrived fonts to their text failed: {refusal}")
+        })?;
+        self.take_session_layout(before, Instant::now());
         Ok(added_faces)
     }
 

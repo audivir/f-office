@@ -2,9 +2,9 @@
 //! paragraphs, styles, lists and tab stops, and Format Painter.
 
 use f_office::transaction::{
-    BuiltInStyle, Edit, EditPosition, EditRange, FirstLine, FontSlot, HistoryMode, ListDefinition,
-    ListKind, ListPlace, NodeKey, ParagraphProperty, RunProperty, SelectionFormat, TabStopKind,
-    TriState,
+    Affinity, BuiltInStyle, Edit, EditPosition, EditRange, FirstLine, FontSlot, HistoryMode,
+    ListDefinition, ListKind, ListPlace, NodeKey, ParagraphProperty, RunProperty, SelectionFormat,
+    TabStopKind, TriState,
 };
 use f_office::{Underline, VerticalAlign};
 
@@ -19,6 +19,22 @@ use crate::editor::{EditRefusal, SourceHost, words};
 const FONT_SIZES: [u32; 16] = [
     16, 18, 20, 22, 24, 28, 32, 36, 40, 44, 48, 52, 56, 72, 96, 144,
 ];
+
+/// How many fonts chosen without a face the session keeps waiting for one: the newest.
+const WAITING_FONTS: usize = 16;
+
+/// A font chosen for text while the host had no face for it, such as a font that a browser
+/// fetches when it is chosen, which goes to the East Asian characters of its text too once a
+/// face arrives that is East Asian ([`EditorSession::give_waiting_fonts`]).
+#[derive(Clone, Debug)]
+pub(super) struct WaitingFont {
+    family: String,
+    /// The text that took the font; at a caret, the place where it was chosen, which grows with
+    /// the text typed there. The session moves it with each transaction.
+    pub(super) range: EditRange,
+    /// The revision that the choice left.
+    revision: u64,
+}
 
 /// The font size in half points of text that sets none: 11 pt.
 const DEFAULT_FONT_SIZE: u32 = 22;
@@ -172,18 +188,7 @@ impl<H: SourceHost> EditorSession<H> {
             }
             EditorCommand::ToggleSuperscript => self.toggle_place(VerticalAlign::Superscript),
             EditorCommand::ToggleSubscript => self.toggle_place(VerticalAlign::Subscript),
-            EditorCommand::SetFontFamily(family) => {
-                // An East Asian font goes to the East Asian characters too, as Word gives it.
-                let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
-                if self.host.is_east_asian_family(&family) {
-                    slots.push(FontSlot::EastAsian);
-                }
-                self.format_characters(
-                    (slots.into_iter())
-                        .map(|slot| RunProperty::Font(slot, Some(family.clone())))
-                        .collect(),
-                )
-            }
+            EditorCommand::SetFontFamily(family) => self.set_font_family(family),
             EditorCommand::SetFontSize(size) if !FONT_SIZE_RANGE.contains(&size) => {
                 Err(EditRefusal::InvalidArgument(
                     "The font size must be between 1 and 1638 points.".to_owned(),
@@ -362,6 +367,97 @@ impl<H: SourceHost> EditorSession<H> {
             range: target,
             properties,
         }])
+    }
+
+    /// Sets the font `family` on the characters, as [`Self::format_characters`] does, in the
+    /// Latin slots and, for an East Asian font, the East Asian slot too, as Word gives it; a
+    /// font that the host has no face for yet waits for one ([`WaitingFont`]).
+    fn set_font_family(&mut self, family: String) -> Result<CommandOutcome, EditRefusal> {
+        let east_asian = self.host.east_asian_family(&family);
+        let mut slots = vec![FontSlot::Ascii, FontSlot::HighAnsi];
+        if east_asian == Some(true) {
+            slots.push(FontSlot::EastAsian);
+        }
+        let target = self.character_target(true);
+        let outcome = self.format_characters(
+            (slots.into_iter())
+                .map(|slot| RunProperty::Font(slot, Some(family.clone())))
+                .collect(),
+        )?;
+        if east_asian.is_none() {
+            // The text that took the font keeps its ends; at a caret, the place takes the text
+            // typed there.
+            let (start, end) = if is_empty(target) {
+                (Affinity::Before, Affinity::After)
+            } else {
+                (Affinity::After, Affinity::Before)
+            };
+            let range = EditRange::new(
+                EditPosition::new(target.start.paragraph, target.start.offset, start),
+                EditPosition::new(target.end.paragraph, target.end.offset, end),
+            );
+            self.waiting_fonts.retain(|waiting| waiting.range != range);
+            if self.waiting_fonts.len() == WAITING_FONTS {
+                self.waiting_fonts.remove(0);
+            }
+            self.waiting_fonts.push(WaitingFont {
+                family,
+                range,
+                revision: self.revision,
+            });
+        }
+        Ok(outcome)
+    }
+
+    /// Gives each waiting font whose face the host now has, and that is East Asian, to the
+    /// East Asian characters of its text and of the next typed text, as
+    /// [`EditorSession::give_waiting_fonts`] says; a font still without a face waits on.
+    pub(super) fn give_waiting_east_asian_fonts(&mut self) -> Result<bool, EditRefusal> {
+        let mut changed = false;
+        for waiting in std::mem::take(&mut self.waiting_fonts) {
+            match self.host.east_asian_family(&waiting.family) {
+                None => {
+                    self.waiting_fonts.push(waiting);
+                    continue;
+                }
+                Some(false) => continue,
+                Some(true) => {}
+            }
+            let font = RunProperty::Font(FontSlot::EastAsian, Some(waiting.family.clone()));
+            let latin = RunProperty::Font(FontSlot::Ascii, Some(waiting.family.clone()));
+            if self.pending.contains(&latin) {
+                self.pending.retain(|held| !same_property(held, &font));
+                self.pending.push(font.clone());
+            }
+            if is_empty(waiting.range) || !self.asks_for(waiting.range, &waiting.family) {
+                continue;
+            }
+            let mode = if self.revision == waiting.revision {
+                HistoryMode::Join
+            } else {
+                HistoryMode::New
+            };
+            self.commit(
+                &[Edit::SetRunProperties {
+                    range: waiting.range,
+                    properties: vec![font],
+                }],
+                mode,
+            )?;
+            self.typing = None;
+            changed = true;
+        }
+        Ok(changed)
+    }
+
+    /// Whether all the characters of `range` ask for the font `family` in their Latin slot.
+    fn asks_for(&self, range: EditRange, family: &str) -> bool {
+        self.source()
+            .selection_format(range)
+            .unwrap_or_default()
+            .font_family
+            .as_deref()
+            == Some(family)
     }
 
     /// The text that a formatting of characters changes: the selection, or at a caret the word
