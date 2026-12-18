@@ -1358,9 +1358,9 @@ fn has_a_model_of_the_bar_line_and_pie_charts_only() {
         read(&mut PartReader::new(&doc), doc.root().unwrap()).err(),
         Some(ChartReason::OtherGroup)
     );
-    // A radar chart has none, and nor has a bar chart without its direction.
+    // A surface chart has none, and nor has a bar chart without its direction.
     assert_eq!(
-        model(&columns.replaced_all("c:barChart>", "c:radarChart>")),
+        model(&columns.replaced_all("c:barChart>", "c:surfaceChart>")),
         Some(ChartReason::OtherGroup)
     );
     assert_eq!(
@@ -6658,13 +6658,20 @@ fn rejects_unsupported_line_extras() {
     };
 
     for extra in [
-        "<c:upDownBars/>",
         r#"<c:dropLines><c:spPr><a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill><a:prstDash val="dash"/></a:ln></c:spPr></c:dropLines>"#,
         r#"<c:hiLowLines><c:spPr><a:ln w="12700" cmpd="dbl"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln></c:spPr></c:hiLowLines>"#,
         r#"<c:dropLines><c:spPr><a:ln w="12700"><a:gradFill><a:gsLst><a:gs pos="0"><a:srgbClr val="000000"/></a:gs><a:gs pos="100000"><a:srgbClr val="FFFFFF"/></a:gs></a:gsLst></a:gradFill></a:ln></c:spPr></c:dropLines>"#,
     ] {
         assert_eq!(read_err(extra, style_rules), Some(ChartReason::LineExtras));
     }
+    assert_eq!(read_err("<c:upDownBars/>", style_rules), None);
+    assert_eq!(
+        read_err(
+            "<c:upDownBars/>",
+            PlotRules::with_area(ChartPlotArea::FontLines)
+        ),
+        Some(ChartReason::LineExtras)
+    );
     assert_eq!(
         read_err(
             "<c:hiLowLines/>",
