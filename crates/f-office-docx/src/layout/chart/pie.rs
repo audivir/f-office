@@ -218,7 +218,7 @@ impl Layout<'_> {
 
     /// How the target strokes the outline of each slice whose outline is in `outlines`
     /// ([`decisions::slice_stroke`]).
-    fn slice_strokes(&self, outlines: &[Option<SliceOutline>]) -> Vec<SliceStroke> {
+    pub(super) fn slice_strokes(&self, outlines: &[Option<SliceOutline>]) -> Vec<SliceStroke> {
         let theme = &self.shaper.theme().shapes;
         outlines
             .iter()
@@ -317,7 +317,7 @@ impl Layout<'_> {
     }
 
     /// Title and legend items for a radial chart (pie or doughnut), plus whether both drew.
-    fn radial_chrome(
+    pub(super) fn radial_chrome(
         &mut self,
         chart: &Columns,
         legend_plot: Edges<Length>,
@@ -337,7 +337,7 @@ impl Layout<'_> {
 
     /// Resolves `fills` into solid paints ([`decisions::translucent_paint`]) or linear gradient
     /// references, or `None` when any solid color does not resolve.
-    fn slice_paints<'a>(&self, fills: &'a [SliceFill]) -> Option<Vec<SlicePaint<'a>>> {
+    pub(super) fn slice_paints<'a>(&self, fills: &'a [SliceFill]) -> Option<Vec<SlicePaint<'a>>> {
         let theme = &self.shaper.theme().shapes;
         fills
             .iter()

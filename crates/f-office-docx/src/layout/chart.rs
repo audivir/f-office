@@ -302,6 +302,7 @@ impl ValueAxis {
                 Self::over_bubble(all.into_iter(), chart.scale, most, b.bubble_scale)
             }
             ChartGroup::Scatter { .. } => Self::over_xy(all.into_iter(), chart.scale, most),
+            ChartGroup::Radar(_) => Self::over_radar(all.into_iter(), chart.scale, most),
             _ => Self::over(all.into_iter(), chart.scale, most),
         }
     }
@@ -388,6 +389,19 @@ impl ValueAxis {
     /// The axis of [`Self::over`], clamping automatic headroom to `[-1, 1]` when `clamp_unit`
     /// is set (100%-stacked charts), and allowing a non-zero automatic inner bound when
     /// `allow_nonzero` is set (unstacked charts).
+    /// Radar value axis: snaps automatic bounds without extra headroom (`headroom = false`).
+    fn over_radar(
+        values: impl Iterator<Item = Decimal> + Clone,
+        set: SetScale,
+        most: i64,
+    ) -> Option<Self> {
+        if let Some(base) = set.log_base {
+            return Self::of_log(values, set, base);
+        }
+        let needs = AxisNeeds::of(values, set, (false, false, false))?;
+        Self::of_needs(&needs, most, set.reversed)
+    }
+
     fn over_with(
         values: impl Iterator<Item = Decimal> + Clone,
         set: SetScale,
@@ -2179,6 +2193,63 @@ fn marker_items(
             ];
             outlined(&corners, (a, b), interior, edge)
         }
+        MarkerSymbol::Dash => {
+            let (a, b) = span(MarkerPart::Whole);
+            let m = middle((a, b));
+            let hh = (b.y - a.y).div_toward_zero(10);
+            let box_span = (
+                Point {
+                    x: a.x,
+                    y: m.y - hh,
+                },
+                Point {
+                    x: b.x,
+                    y: m.y + hh,
+                },
+            );
+            outlined(&square(box_span), box_span, interior, edge)
+        }
+        MarkerSymbol::Dot => {
+            let (a, b) = span(MarkerPart::Whole);
+            let m = middle((a, b));
+            let hh = (b.y - a.y).div_toward_zero(10);
+            let box_span = (
+                Point {
+                    x: m.x,
+                    y: m.y - hh,
+                },
+                Point {
+                    x: b.x,
+                    y: m.y + hh,
+                },
+            );
+            outlined(&square(box_span), box_span, interior, edge)
+        }
+        MarkerSymbol::Plus => {
+            let box_span = span(MarkerPart::Even);
+            let mut items = if marker.fill.is_some() || marker.gradient.is_some() {
+                outlined(&square(box_span), box_span, interior, edge)
+            } else {
+                Vec::new()
+            };
+            if let Some((paint, _)) = outline {
+                let (a, b) = span(MarkerPart::Lines);
+                let m = middle((a, b));
+                let mut cmds = Vec::new();
+                if let Some(h) = stroke::band(Point { x: a.x, y: m.y }, Point { x: b.x, y: m.y }, w)
+                {
+                    cmds.extend(h);
+                }
+                if let Some(v) = stroke::band(Point { x: m.x, y: a.y }, Point { x: m.x, y: b.y }, w)
+                {
+                    cmds.extend(v);
+                }
+                if !cmds.is_empty() {
+                    items.push(paint.layered_item(path(cmds, paint.color)));
+                }
+            }
+            items
+        }
     }
 }
 
@@ -2705,6 +2776,16 @@ impl Layout<'_> {
                     .then(|| self.doughnut(chart, (*first_angle, *hole_size), frame))
                     .flatten(),
             ),
+            ChartGroup::OfPie(of_pie) => SpecialLayout::Handled(
+                allowed
+                    .then(|| self.of_pie(chart, of_pie, frame))
+                    .flatten(),
+            ),
+            ChartGroup::Radar(radar) => SpecialLayout::Handled(
+                allowed
+                    .then(|| self.radar(chart, radar, frame))
+                    .flatten(),
+            ),
             ChartGroup::Bars { gap, overlap, .. } => SpecialLayout::Handled(
                 allowed
                     .then(|| self.horizontal_bars(chart, (*gap, *overlap), frame))
@@ -2775,11 +2856,13 @@ impl Layout<'_> {
                 items.extend(axis_line);
                 Some((items, data_labels))
             }
-            // Horizontal bars, 3-D columns, pies, and doughnuts have their own layouts.
+            // Horizontal bars, 3-D columns, pies, doughnuts, of-pies, and radars have their own layouts.
             ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => Some((Vec::new(), None)),
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_)
+            | ChartGroup::Radar(_) => Some((Vec::new(), None)),
             ChartGroup::Lines { looks, extras, .. } => {
                 let mut lines = self.line_error_bars(chart, (axis, secondary, across), plot);
                 lines.extend(self.series_lines(chart, looks, (axis, secondary, across), plot)?);
@@ -2925,8 +3008,10 @@ impl Layout<'_> {
         let up = (axis, BarDirection::Up);
         let mut items = Vec::new();
         match second {
-            crate::chart::ComboSecond::Lines { looks, .. } => {
+            crate::chart::ComboSecond::Lines { looks, extras, .. } => {
                 let line_axis = secondary.unwrap_or(axis);
+                let line_crossing =
+                    self.place(line_axis, (plot.bottom, plot.top), line_axis.crossing)?;
                 items.extend(self.bars(chart, (gap, overlap), up, (plot, crossing)));
                 items.extend(self.bar_error_bars(chart, (gap, overlap), up, plot));
                 let context = self.context;
@@ -2942,6 +3027,9 @@ impl Layout<'_> {
                 });
                 let mut lines = self.line_error_bars(chart, (line_axis, None, across), plot);
                 lines.extend(self.series_lines(chart, looks, (line_axis, None, across), plot)?);
+                if let Some(extras) = extras.as_deref() {
+                    self.append_line_extras(chart, extras, (line_axis, plot, line_crossing), &mut lines)?;
+                }
                 self.append_lines_and_axes(
                     chart,
                     (axis, None),
@@ -3046,11 +3134,13 @@ impl Layout<'_> {
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
             | ChartGroup::Combo { .. } => Some(Across::Bands),
-            // Horizontal bars, 3-D columns, pies, and doughnuts have their own layouts.
+            // Horizontal bars, 3-D columns, pies, doughnuts, of-pies, and radars have their own layouts.
             ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => None,
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_)
+            | ChartGroup::Radar(_) => None,
         }
     }
 
@@ -4399,6 +4489,75 @@ impl Layout<'_> {
         }
         items.extend(drop_items);
         items.extend(hi_low_items);
+        if let Some(ud) = &extras.up_down_bars {
+            self.append_up_down_bars(chart, &stacked, ud, (axis, plot), items)?;
+        }
+        Some(())
+    }
+
+    /// Appends `<c:upDownBars>` rising (`close > open`) then falling/flat (`close <= open`) bars
+    /// between the first and last line/stock series at each category.
+    fn append_up_down_bars(
+        &self,
+        chart: &Columns,
+        stacked: &[Vec<Option<Decimal>>],
+        ud: &crate::chart::UpDownBars,
+        (axis, plot): (&ValueAxis, Edges<Length>),
+        items: &mut Vec<Item>,
+    ) -> Option<()> {
+        let line_series = chart.line_series();
+        let (Some(first_s), Some(last_s)) = (line_series.first(), line_series.last()) else {
+            return Some(());
+        };
+        if line_series.len() < 2 || chart.categories == 0 {
+            return Some(());
+        }
+        let first_vals = stacked.first().map_or(first_s.values.as_slice(), Vec::as_slice);
+        let last_vals = stacked
+            .get(line_series.len() - 1)
+            .map_or(last_s.values.as_slice(), Vec::as_slice);
+        let slot_units = plot.width().units() / i64::try_from(chart.categories).ok()?;
+        let denom = 100 + ud.gap_width.max(0);
+        let bar_w = Length::from_units(slot_units * 100 / denom);
+        let half_w = bar_w.div_toward_zero(2);
+        let looks = (&self.shaper.theme().shapes, &self.context.quirks);
+        let mut up_items = Vec::new();
+        let mut down_items = Vec::new();
+        for cat in 0..chart.categories {
+            let (Some(open), Some(close)) = (
+                first_vals.get(cat).copied().flatten(),
+                last_vals.get(cat).copied().flatten(),
+            ) else {
+                continue;
+            };
+            let (x, _) =
+                self.point_across(chart, Across::Bands, plot, (0, i64::try_from(cat).ok()?))?;
+            let y_open = self.place(axis, (plot.bottom, plot.top), open)?;
+            let y_close = self.place(axis, (plot.bottom, plot.top), close)?;
+            let rect = Edges {
+                left: x - half_w,
+                top: y_open.min(y_close).max(plot.top),
+                right: x + half_w,
+                bottom: y_open.max(y_close).min(plot.bottom),
+            };
+            if close > open {
+                push_box_fill(&ud.up, rect, looks, &mut up_items);
+                push_box_border(&ud.up, rect, looks, &mut up_items);
+            } else {
+                let down_rect = if rect.bottom <= rect.top {
+                    Edges {
+                        bottom: rect.top + Length::from_units(Length::UNITS_PER_POINT * 12 / 100),
+                        ..rect
+                    }
+                } else {
+                    rect
+                };
+                push_box_fill(&ud.down, down_rect, looks, &mut down_items);
+                push_box_border(&ud.down, down_rect, looks, &mut down_items);
+            }
+        }
+        items.extend(up_items);
+        items.extend(down_items);
         Some(())
     }
 
@@ -5541,7 +5700,10 @@ fn title_looks(chart: &Columns, each: &mut dyn FnMut(&RunProps, Option<&str>)) {
         if !title.overlay {
             let line = if matches!(
                 chart.group,
-                ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. }
+                ChartGroup::Pie { .. }
+                    | ChartGroup::Doughnut { .. }
+                    | ChartGroup::OfPie(_)
+                    | ChartGroup::Radar(_)
             ) {
                 RunProps {
                     font_ascii: Some(title.font.clone()),
@@ -5751,8 +5913,10 @@ mod labels;
 mod leaders;
 mod legend;
 mod legend_wraps;
+mod of_pie;
 mod order;
 mod pie;
+mod radar;
 mod scatter;
 mod smooth;
 #[cfg(test)]

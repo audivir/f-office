@@ -918,12 +918,14 @@ pub enum LineJoin {
 /// The second chart group paired with vertical columns in [`ChartGroup::Combo`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ComboSecond {
-    /// Trailing `<c:lineChart>` series (`Columns::series[bar_count..]`).
+    /// Trailing `<c:lineChart>` or `<c:stockChart>` series (`Columns::series[bar_count..]`).
     Lines {
         /// The line look of each trailing line series.
         looks: Vec<LineLook>,
         /// How the line group stacks its trailing line series.
         stacking: BarStacking,
+        /// Optional drop lines, high-low lines, and up-down bars of the trailing line/stock group.
+        extras: Option<Box<LineExtras>>,
     },
     /// Trailing `<c:areaChart>` series (`Columns::series[bar_count..]`), always painted behind the
     /// column group.
@@ -1068,9 +1070,16 @@ pub enum ChartGroup {
         /// `0` when the part omits `c:holeSize`.
         hole_size: u32,
     },
-    /// A combination chart (`c:barChart` vertical columns + `c:lineChart` or `c:areaChart`), on a
-    /// target that draws it (`PlotRules::combo_group`): the first `bar_count` entries of
-    /// `Columns::series` are columns and the remaining entries belong to `second`.
+    /// A pie-of-pie or bar-of-pie (`c:ofPieChart`, ECMA-376 Part 1, 21.2.2.126): splits a single
+    /// series into a primary pie (with an aggregated "Other" slice centered at 3 o'clock) and a
+    /// secondary pie or stacked bar.
+    OfPie(Box<OfPieGroup>),
+    /// A 2-D radar chart (`c:radarChart`, ECMA-376 Part 1, 21.2.2.153): `standard`, `marker`, or
+    /// `filled` polar chart plotted around N spokes clockwise from 12 o'clock.
+    Radar(Box<RadarGroup>),
+    /// A combination chart (`c:barChart` vertical columns + `c:lineChart`, `c:stockChart`, or
+    /// `c:areaChart`), on a target that draws it (`PlotRules::combo_group`): the first `bar_count`
+    /// entries of `Columns::series` are columns and the remaining entries belong to `second`.
     Combo {
         /// The column group's gap width (`c:gapWidth`), in percent of one bar's width.
         gap: i64,
@@ -1099,6 +1108,8 @@ impl ChartGroup {
             | Self::Bubble(_)
             | Self::Pie { .. }
             | Self::Doughnut { .. }
+            | Self::OfPie(_)
+            | Self::Radar(_)
             | Self::Combo { .. } => true,
         }
     }
@@ -1121,7 +1132,9 @@ impl ChartGroup {
             | Self::Scatter { .. }
             | Self::Bubble(_)
             | Self::Pie { .. }
-            | Self::Doughnut { .. } => None,
+            | Self::Doughnut { .. }
+            | Self::OfPie(_)
+            | Self::Radar(_) => None,
         }
     }
 
@@ -1141,7 +1154,9 @@ impl ChartGroup {
             | Self::Scatter { .. }
             | Self::Bubble(_)
             | Self::Pie { .. }
-            | Self::Doughnut { .. } => None,
+            | Self::Doughnut { .. }
+            | Self::OfPie(_)
+            | Self::Radar(_) => None,
         }
     }
 
@@ -1380,16 +1395,26 @@ pub enum MarkerSymbol {
     X,
     /// The box's two diagonals and its vertical middle line, without a fill (`star`).
     Star,
+    /// A horizontal bar spanning the full box width and one fifth of its height (`dash`).
+    Dash,
+    /// A short horizontal bar spanning the right half of the box and one fifth of its height
+    /// (`dot`).
+    Dot,
+    /// The box's horizontal and vertical middle lines, without a fill (`plus`).
+    Plus,
 }
 
 /// The symbols of the chart style's automatic markers, for the series in turn.
-const AUTOMATIC_SYMBOLS: [MarkerSymbol; 6] = [
+pub(crate) const AUTOMATIC_SYMBOLS: [MarkerSymbol; 9] = [
     MarkerSymbol::Diamond,
     MarkerSymbol::Square,
     MarkerSymbol::Triangle,
     MarkerSymbol::X,
     MarkerSymbol::Star,
     MarkerSymbol::Circle,
+    MarkerSymbol::Plus,
+    MarkerSymbol::Dot,
+    MarkerSymbol::Dash,
 ];
 
 /// A marker's symbol (`c:symbol`) as F-Office reads it.
@@ -1413,10 +1438,10 @@ const MARKER_SYMBOLS: &Values<SymbolCase> = &Values::new(&[
     own("star", SymbolCase::Drawn(MarkerSymbol::Star)),
     own("none", SymbolCase::Hidden),
     own("auto", SymbolCase::Other),
-    own("dash", SymbolCase::Other),
-    own("dot", SymbolCase::Other),
+    own("dash", SymbolCase::Drawn(MarkerSymbol::Dash)),
+    own("dot", SymbolCase::Drawn(MarkerSymbol::Dot)),
     own("picture", SymbolCase::Other),
-    own("plus", SymbolCase::Other),
+    own("plus", SymbolCase::Drawn(MarkerSymbol::Plus)),
 ]);
 
 /// Per-entry `<c:txPr>` overrides for a single `<c:legendEntry>` (ECMA-376 Part 1, 21.2.2.92).
@@ -1578,25 +1603,29 @@ impl Columns {
             | ChartGroup::Scatter { .. }
             | ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => &[],
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_)
+            | ChartGroup::Radar(_) => &[],
         }
     }
 
-    /// The line or area series of this chart: all series for `Lines`/`Areas`/`Scatter`, the
-    /// trailing series after `bar_count` for `Combo`, and empty otherwise.
+    /// The line or area series of this chart: all series for `Lines`/`Areas`/`Scatter`/`Radar`,
+    /// the trailing series after `bar_count` for `Combo`, and empty otherwise.
     #[must_use]
     pub(crate) fn line_series(&self) -> &[Series] {
         match self.group {
-            ChartGroup::Lines { .. } | ChartGroup::Areas { .. } | ChartGroup::Scatter { .. } => {
-                &self.series
-            }
+            ChartGroup::Lines { .. }
+            | ChartGroup::Areas { .. }
+            | ChartGroup::Scatter { .. }
+            | ChartGroup::Radar(_) => &self.series,
             ChartGroup::Combo { bar_count, .. } => self.series.get(bar_count..).unwrap_or_default(),
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => &[],
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_) => &[],
         }
     }
 
@@ -1611,6 +1640,8 @@ impl Columns {
             ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_)
+            | ChartGroup::Radar(_)
             | ChartGroup::Columns3D { .. }
             | ChartGroup::Areas { .. } => ChartReason::OtherGroup,
             ChartGroup::Combo { .. } => ChartReason::NotOneGroup,
@@ -1677,10 +1708,10 @@ impl Columns {
             self.legend,
             Some(LegendPlace::Left | LegendPlace::Right | LegendPlace::TopRight)
         );
-        // A pie's or doughnut's legend names its points, and neither has value labels.
+        // A pie's, doughnut's, or of-pie's legend names its points, and none has value labels.
         if matches!(
             self.group,
-            ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. }
+            ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } | ChartGroup::OfPie(_)
         ) {
             return meets([
                 (
@@ -4215,6 +4246,7 @@ pub(crate) fn read(
     let drawn = match model.groups.as_slice() {
         [Group::Pie(_)] => pie::part(reader.doc, model, rules)?,
         [Group::Doughnut(_)] => pie::doughnut_part(reader.doc, model, rules)?,
+        [Group::OfPie(_)] => of_pie::part(reader.doc, model, rules)?,
         _ => Part::of(reader.doc, model, rules)?,
     };
     rules.rule(&drawn.value.columns)?;
@@ -4892,6 +4924,10 @@ enum Group {
     Pie(pie::PieGroup),
     /// A doughnut chart (`c:doughnutChart`).
     Doughnut(pie::DoughnutGroup),
+    /// A pie-of-pie or bar-of-pie chart (`c:ofPieChart`).
+    OfPie(of_pie::OfPieMarkup),
+    /// A 2-D radar chart (`c:radarChart`).
+    Radar(radar::RadarMarkup),
 }
 
 /// A 2-D area chart (`c:areaChart`, ECMA-376 Part 1, 21.2.2.4).
@@ -4964,8 +5000,20 @@ enum HiddenLine {
     MarkersAlone,
 }
 
-/// Drop lines (`c:dropLines`) and high-low lines (`c:hiLowLines`) of a line chart, each in its
-/// resolved line look (`ShapeLook`).
+/// Up-down bars (`c:upDownBars`, ECMA-376 Part 1, 21.2.2.218) drawn between the first and last
+/// series of a `<c:lineChart>` or `<c:stockChart>` at each category.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpDownBars {
+    /// Gap width between bars as a percentage of one bar's width (`c:gapWidth`, default `150`).
+    pub gap_width: i64,
+    /// Fill and outline of rising bars (`close > open`, `<c:upBars>`).
+    pub up: ShapeLook,
+    /// Fill and outline of falling/flat bars (`close <= open`, `<c:downBars>`).
+    pub down: ShapeLook,
+}
+
+/// Drop lines (`c:dropLines`), high-low lines (`c:hiLowLines`), and up-down bars
+/// (`c:upDownBars`) of a line or stock chart, each in its resolved look (`ShapeLook`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LineExtras {
     /// Drop lines from each category's plotted values to the category axis crossing (`c:dropLines`).
@@ -4973,10 +5021,13 @@ pub struct LineExtras {
     /// High-low lines spanning the lowest and highest plotted values at each category
     /// (`c:hiLowLines`).
     pub hi_low_lines: Option<ShapeLook>,
+    /// Up-down bars between the first (Open) and last (Close) series at each category
+    /// (`c:upDownBars`).
+    pub up_down_bars: Option<UpDownBars>,
 }
 
-/// A line chart extra (`c:dropLines` or `c:hiLowLines`) as read from the chart part.
-struct LineExtraMarkup {
+/// A line chart extra (`c:dropLines`, `c:hiLowLines`, or `c:serLines`) as read from the chart part.
+pub(super) struct LineExtraMarkup {
     /// Line look from `c:spPr`, and whether `c:spPr` was written.
     look: ElementLook,
     /// Whether `c:spPr/a:ln` writes a dash, compound line, or non-solid fill that is not drawn.
@@ -4984,9 +5035,9 @@ struct LineExtraMarkup {
 }
 
 impl LineExtraMarkup {
-    /// Reads `<c:dropLines>` or `<c:hiLowLines>` properties and checks for unsupported stroke
-    /// features.
-    fn read(doc: &Document, node: NodeId) -> Self {
+    /// Reads `<c:dropLines>`, `<c:hiLowLines>`, or `<c:serLines>` properties and checks for
+    /// unsupported stroke features.
+    pub(super) fn read(doc: &Document, node: NodeId) -> Self {
         let look = line_look(doc, node);
         let unsupported = doc
             .child(node, C, "spPr")
@@ -5010,7 +5061,7 @@ impl LineExtraMarkup {
     }
 
     /// Resolves `self` to a drawable [`ShapeLook`], failing closed on unsupported stroke features.
-    fn resolve(
+    pub(super) fn resolve(
         self,
         doc: &Document,
         warnings: &mut Warnings<DrawingMlWarning>,
@@ -5026,13 +5077,58 @@ impl LineExtraMarkup {
     }
 }
 
+/// Up-down bars (`c:upDownBars`) as read from a `<c:lineChart>` or `<c:stockChart>` group.
+struct UpDownBarsMarkup {
+    gap_width: i64,
+    up: Option<ShapeLook>,
+    down: Option<ShapeLook>,
+}
+
+impl UpDownBarsMarkup {
+    fn read(doc: &Document, node: NodeId) -> Self {
+        let gap_width = value(doc, node, "gapWidth")
+            .and_then(f_office_drawingml::chart_percent)
+            .filter(|&v| (0..=500).contains(&v))
+            .unwrap_or(CHART_GAP_WIDTH);
+        let up = doc
+            .child(node, C, "upBars")
+            .and_then(|n| read_box_sppr(doc, n));
+        let down = doc
+            .child(node, C, "downBars")
+            .and_then(|n| read_box_sppr(doc, n));
+        Self {
+            gap_width,
+            up,
+            down,
+        }
+    }
+
+    fn resolve(self) -> UpDownBars {
+        let default_box = |r: u8, g: u8, b: u8| {
+            ShapeLook::plain(
+                Geometry::Rect,
+                Some(f_office_paint::Rgb { r, g, b }),
+                Some((
+                    f_office_paint::Rgb::BLACK,
+                    Length::from_units(Length::UNITS_PER_POINT / 2),
+                )),
+            )
+        };
+        UpDownBars {
+            gap_width: self.gap_width,
+            up: self.up.unwrap_or_else(|| default_box(249, 249, 249)),
+            down: self.down.unwrap_or_else(|| default_box(63, 63, 63)),
+        }
+    }
+}
+
 /// Drop lines (`c:dropLines`), high-low lines (`c:hiLowLines`), and up-down bars (`c:upDownBars`)
-/// as read from a line chart group.
+/// as read from a line or stock chart group.
 #[derive(Default)]
 struct LineExtrasMarkup {
     drops: Option<LineExtraMarkup>,
     hi_lows: Option<LineExtraMarkup>,
-    up_down_bars: bool,
+    up_down_bars: Option<UpDownBarsMarkup>,
 }
 
 impl LineExtrasMarkup {
@@ -5045,29 +5141,36 @@ impl LineExtrasMarkup {
             hi_lows: doc
                 .child(node, C, "hiLowLines")
                 .map(|child| LineExtraMarkup::read(doc, child)),
-            up_down_bars: doc.child(node, C, "upDownBars").is_some(),
+            up_down_bars: doc
+                .child(node, C, "upDownBars")
+                .map(|child| UpDownBarsMarkup::read(doc, child)),
         }
     }
 
-    /// Resolves drop and high-low lines when allowed by `rules` and not inside a combo chart.
+    /// Resolves drop lines, high-low lines, and up-down bars when allowed by `rules`.
     fn resolve(
         self,
         doc: &Document,
         allowed: bool,
         warnings: &mut Warnings<DrawingMlWarning>,
     ) -> Result<Option<Box<LineExtras>>, ChartReason> {
-        let has_lines = self.drops.is_some() || self.hi_lows.is_some();
-        if self.up_down_bars || (has_lines && !allowed) {
+        let has_any =
+            self.drops.is_some() || self.hi_lows.is_some() || self.up_down_bars.is_some();
+        if has_any && !allowed {
             return Err(ChartReason::LineExtras);
         }
         let drop_lines = self.drops.map(|e| e.resolve(doc, warnings)).transpose()?;
         let hi_low_lines = self.hi_lows.map(|e| e.resolve(doc, warnings)).transpose()?;
-        Ok((drop_lines.is_some() || hi_low_lines.is_some()).then(|| {
-            Box::new(LineExtras {
-                drop_lines,
-                hi_low_lines,
-            })
-        }))
+        let up_down_bars = self.up_down_bars.map(UpDownBarsMarkup::resolve);
+        Ok(
+            (drop_lines.is_some() || hi_low_lines.is_some() || up_down_bars.is_some()).then(|| {
+                Box::new(LineExtras {
+                    drop_lines,
+                    hi_low_lines,
+                    up_down_bars,
+                })
+            }),
+        )
     }
 }
 
@@ -6249,6 +6352,27 @@ impl Group {
                 (series, group_labels),
             )));
         }
+        if doc.is(node, C, "stockChart") {
+            return Ok(Self::Lines(Lines::read_stock(
+                reader,
+                node,
+                (series, group_labels),
+            )));
+        }
+        if doc.is(node, C, "radarChart") {
+            return Ok(Self::Radar(radar::RadarMarkup::read(
+                reader,
+                node,
+                (series, group_labels),
+            )));
+        }
+        if doc.is(node, C, "ofPieChart") {
+            return Ok(Self::OfPie(of_pie::OfPieMarkup::read(
+                reader,
+                node,
+                (series, group_labels),
+            )));
+        }
         if doc.is(node, C, "areaChart") {
             return Ok(Self::Areas(Areas::read(
                 reader,
@@ -6351,6 +6475,34 @@ impl Lines {
             extras,
             shows_markers,
             uniform_colors,
+            series,
+            settings,
+            ax_ids: axis_ids_of(doc, node),
+        }
+    }
+
+    /// Reads `<c:stockChart>` (ECMA-376 Part 1, 21.2.2.201) as a standard unstacked line group
+    /// with default markers enabled and `<c:hiLowLines>` / `<c:upDownBars>` / `<c:dropLines>`.
+    fn read_stock(
+        reader: &mut PartReader,
+        node: NodeId,
+        (series, group_labels): (Vec<NodeId>, Option<NodeId>),
+    ) -> Self {
+        let doc = reader.doc;
+        let extras = LineExtrasMarkup::read(doc, node);
+        let settings = series
+            .iter()
+            .map(|&ser| SeriesLine::read(reader, ser))
+            .collect();
+        let series = series
+            .into_iter()
+            .map(|ser| ChartSeries::read(reader, (ser, group_labels), line_of, "val"))
+            .collect();
+        Self {
+            grouping: Some(BarStacking::Clustered),
+            extras,
+            shows_markers: true,
+            uniform_colors: true,
             series,
             settings,
             ax_ids: axis_ids_of(doc, node),
@@ -6832,11 +6984,9 @@ impl Lines {
         let stacking = rules
             .bar_stacking(self.grouping)
             .map_err(|_| ChartReason::StackedLines)?;
-        let extras = self.extras.resolve(
-            doc,
-            rules.draws_style_look() && combo_colors.is_none(),
-            warnings,
-        )?;
+        let extras = self
+            .extras
+            .resolve(doc, rules.draws_style_look(), warnings)?;
         if !rules.draws_smooth_lines() && self.settings.iter().any(|line| line.smooth) {
             return Err(ChartReason::SmoothLines);
         }
@@ -7838,7 +7988,7 @@ fn resolve_vary_points(
         return None;
     }
     match group {
-        ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
+        ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } | ChartGroup::Radar(_) => {
             let point_count = if legend_names.is_empty() {
                 match group {
                     ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
@@ -7871,7 +8021,8 @@ fn resolve_vary_points(
         ChartGroup::Areas { .. }
         | ChartGroup::Combo { .. }
         | ChartGroup::Pie { .. }
-        | ChartGroup::Doughnut { .. } => None,
+        | ChartGroup::Doughnut { .. }
+        | ChartGroup::OfPie(_) => None,
     }
 }
 
@@ -8389,8 +8540,13 @@ fn drawn_group(
         Ok([Group::Bubble(bubble)]) => {
             return drawn_bubble_group(doc, bubble, style_palette, rules);
         }
-        // Pies and doughnuts have their own drawn cases ([`pie::part`], [`pie::doughnut_part`]).
-        Ok([Group::Pie(_) | Group::Doughnut(_)]) => return Err(ChartReason::OtherGroup),
+        Ok([Group::Radar(radar)]) => {
+            return radar.drawn(doc, (line_palette, style_palette, style_row), rules, warnings);
+        }
+        // Pies, doughnuts, and of-pies have their own drawn cases (`pie::part`, `pie::doughnut_part`, `of_pie::part`).
+        Ok([Group::Pie(_) | Group::Doughnut(_) | Group::OfPie(_)]) => {
+            return Err(ChartReason::OtherGroup);
+        }
         Err(groups) => {
             let sec_val_id = secondary_val_axis_id(axes);
             return drawn_combo(
@@ -8638,6 +8794,7 @@ fn resolve_combo_second(
             let ResolvedLines {
                 looks,
                 stacking: line_stacking,
+                extras,
                 series: line_series,
                 ..
             } = lines.drawn_with(
@@ -8655,6 +8812,7 @@ fn resolve_combo_second(
                 ComboSecond::Lines {
                     looks,
                     stacking: line_stacking,
+                    extras,
                 },
                 line_series,
                 ax_ids,
@@ -8927,11 +9085,22 @@ fn retain_group_looks(group: &mut ChartGroup, keep: &[bool]) -> Result<(), Chart
             let mut s_it = keep.iter().copied();
             b.sizes.retain(|_| s_it.next().unwrap_or(false));
         }
+        ChartGroup::Radar(r) => {
+            if !r.looks.is_empty() {
+                let mut it = keep.iter().copied();
+                r.looks.retain(|_| it.next().unwrap_or(false));
+            }
+            if !r.outlines.is_empty() {
+                let mut it = keep.iter().copied();
+                r.outlines.retain(|_| it.next().unwrap_or(false));
+            }
+        }
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
         | ChartGroup::Pie { .. }
-        | ChartGroup::Doughnut { .. } => {}
+        | ChartGroup::Doughnut { .. }
+        | ChartGroup::OfPie(_) => {}
     }
     Ok(())
 }
@@ -9050,10 +9219,13 @@ fn drawn_series_of(
             ChartGroup::Lines { .. }
             | ChartGroup::Scatter { .. }
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => false,
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_) => false,
+            ChartGroup::Radar(r) => r.style == RadarStyle::Filled,
         };
         let is_line = match group {
             ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => true,
+            ChartGroup::Radar(r) => r.style != RadarStyle::Filled,
             ChartGroup::Combo {
                 bar_count,
                 second: ComboSecond::Lines { .. },
@@ -9129,6 +9301,7 @@ const fn drawn_label_positions(
         ChartGroup::Lines { .. }
             | ChartGroup::Scatter { .. }
             | ChartGroup::Bubble(_)
+            | ChartGroup::Radar(_)
             | ChartGroup::Combo { .. }
     ) {
         &LINE_LABEL_POSITIONS
@@ -9242,12 +9415,15 @@ fn drawn_axes(
         | ChartGroup::Columns3D { .. }
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
             let (cat, val) = category_and_value(axes, cat_ctx).ok_or(ChartReason::Axes)?;
             (cat, val, None)
         }
-        // Pies and doughnuts have no axes and their own drawn cases.
-        ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } => return Err(ChartReason::Axes),
+        // Pies, doughnuts, and of-pies have no axes and their own drawn cases.
+        ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } | ChartGroup::OfPie(_) => {
+            return Err(ChartReason::Axes);
+        }
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
     let forms = axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?;
@@ -9292,6 +9468,7 @@ fn drawn_axes(
                 | ChartGroup::Areas { .. }
                 | ChartGroup::Scatter { .. }
                 | ChartGroup::Bubble(_)
+                | ChartGroup::Radar(_)
                 | ChartGroup::Combo { .. }
         );
     let swapped = group.is_horizontal_bars();
@@ -9544,7 +9721,9 @@ fn category_cross(
         | ChartGroup::Scatter { .. }
         | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
-        | ChartGroup::Doughnut { .. } => return CategoryCross::default(),
+        | ChartGroup::Doughnut { .. }
+        | ChartGroup::OfPie(_)
+        | ChartGroup::Radar(_) => return CategoryCross::default(),
     };
     let start_mid = value.cross_between.unwrap_or(default_mid);
     let end_mid = secondary.map_or(start_mid, |sec| sec.cross_between.unwrap_or(default_mid));
@@ -10565,11 +10744,15 @@ mod columns_3d;
 mod date_axis;
 mod error_bars;
 mod label_format;
+mod of_pie;
 mod pie;
+mod radar;
 mod trendlines;
 pub(crate) mod user_shapes;
 
 pub use bubble::{BubbleGroup, BubbleSizeRepresents};
+pub use of_pie::{OfPieGroup, OfPieSplit, OfPieType};
+pub use radar::{RadarGroup, RadarStyle};
 
 pub(crate) use columns_3d::{BarShape, ColumnView, WallLook};
 pub use error_bars::{ErrorBarType, ErrorBarValue, ErrorBars};

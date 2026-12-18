@@ -1134,7 +1134,7 @@ pub(super) fn written_plain_text(
 
 /// Joins the enabled label parts for `point` in OOXML order (`serName`, `catName`, `val`,
 /// `percent`) using `labels.parts.effective_separator()`.
-fn format_label_parts(
+pub(super) fn format_label_parts(
     labels: &DataLabelText,
     point: &LabelPoint<'_>,
 ) -> Option<(String, Option<Rgb>)> {

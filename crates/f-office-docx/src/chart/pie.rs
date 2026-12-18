@@ -35,12 +35,12 @@ pub(super) struct PieGroup {
     /// The view of a 3-D pie, `None` for a 2-D pie.
     view: Option<PieView>,
     /// The series (`c:ser`), in their order; a pie draws the first.
-    series: Vec<ChartSeries>,
+    pub(super) series: Vec<ChartSeries>,
     /// Whether the group writes that the colors of its points do not vary (`c:varyColors` of
     /// `0` or `false`), so that each slice has its series' color.
-    uniform_colors: bool,
+    pub(super) uniform_colors: bool,
     /// The fill that each point of the first series sets for itself.
-    point_fills: Vec<PointFill>,
+    pub(super) point_fills: Vec<PointFill>,
     /// The pull-out of the first series (`c:explosion` on `c:ser`), in percent of the radius,
     /// `0` when it does not read.
     series_explosion: u32,
@@ -48,9 +48,9 @@ pub(super) struct PieGroup {
     /// of the radius, by its index; a point's own `0` overrides the series' pull-out.
     point_explosions: Vec<(usize, u32)>,
     /// The outlines that the first series and its points write.
-    outlines: WrittenOutlines,
+    pub(super) outlines: WrittenOutlines,
     /// Where the first series' data labels stand.
-    label_position: DataLabelPosition,
+    pub(super) label_position: DataLabelPosition,
     /// The leader lines that the first series' data labels show, with the warnings of reading
     /// their look, or `None` when they show none.
     leader_lines: Option<Look<LeaderLines>>,
@@ -71,7 +71,7 @@ enum WrittenSliceLine {
 /// The outlines that a series of a pie and its points write in their shape properties
 /// (`c:spPr`).
 #[derive(Default)]
-struct WrittenOutlines {
+pub(super) struct WrittenOutlines {
     /// The series' own outline state.
     series: WrittenSliceLine,
     /// Those of the points that write shape properties of their own, by their index.
@@ -82,7 +82,7 @@ impl WrittenOutlines {
     /// The outline of each of `count` slices: its point's own when the point writes shape
     /// properties, else the series', falling back to `style_outline(index)` when the winning
     /// `<c:spPr>` writes no `<a:ln>`.
-    fn slices(
+    pub(super) fn slices(
         mut self,
         count: usize,
         style_outline: impl Fn(usize) -> Option<SliceOutline>,
@@ -104,7 +104,7 @@ impl WrittenOutlines {
 }
 
 /// Builds a style-row automatic [`SliceOutline`] in `color` using theme `lnStyleLst[0]`.
-fn style_slice_outline(color: DrawColor) -> SliceOutline {
+pub(super) fn style_slice_outline(color: DrawColor) -> SliceOutline {
     SliceOutline {
         look: ShapeLook::in_line_style(Geometry::Line, None, (color, 1)),
         join: LineJoin::Unwritten,
@@ -446,7 +446,7 @@ impl DoughnutGroup {
 /// The positions at which a pie accepts data labels into layout (`Default` and `BestFit` are
 /// placed at the best fit on a flat pie, and when moved by a per-point manual layout on a 3-D pie;
 /// unmoved `BestFit` labels of a 3-D pie fail closed in layout).
-const PIE_LABEL_POSITIONS: [DataLabelPosition; 5] = [
+pub(super) const PIE_LABEL_POSITIONS: [DataLabelPosition; 5] = [
     DataLabelPosition::Default,
     DataLabelPosition::BestFit,
     DataLabelPosition::Center,
@@ -461,7 +461,7 @@ const DOUGHNUT_LABEL_POSITIONS: [DataLabelPosition; 2] =
 
 /// Where the data labels `labels` at `position` stand on a pie, or [`ChartReason::PieLabels`]
 /// for a position whose room F-Office does not know.
-fn label_place(
+pub(super) fn label_place(
     labels: &LabelMarkup,
     position: DataLabelPosition,
 ) -> Result<PieLabelPlace, ChartReason> {
@@ -868,18 +868,18 @@ const fn doughnut_slice_style(
 }
 
 /// Frame fields shared when building a drawn [`Part`] for a pie or doughnut chart.
-struct RadialFrame {
-    legend: Option<super::Legend>,
-    title: super::TitleState,
-    plot_layout: Option<super::ManualLayout>,
-    data_table: bool,
-    area: ElementLook,
-    text: super::ChartText,
+pub(super) struct RadialFrame {
+    pub(super) legend: Option<super::Legend>,
+    pub(super) title: super::TitleState,
+    pub(super) plot_layout: Option<super::ManualLayout>,
+    pub(super) data_table: bool,
+    pub(super) area: ElementLook,
+    pub(super) text: super::ChartText,
 }
 
 /// Builds the drawn [`Part`] for a radial chart (pie or doughnut) once its `series` and `group`
 /// have been resolved.
-fn radial_part(
+pub(super) fn radial_part(
     doc: &Document,
     frame: RadialFrame,
     (series, series_outlines, series_shadows, first_categories, group): (
@@ -1016,7 +1016,7 @@ impl SliceStyle {
 /// Resolves the [`SliceFill`] of each of `count` pie slices: its point's own solid or (when
 /// `allow_gradients` holds) linear gradient fill, else the series' solid or linear gradient fill,
 /// else, when the point names no fill, the color that `style` gives it.
-fn pie_slice_fills(
+pub(super) fn pie_slice_fills(
     (own, own_gradient): (Look<Option<DrawColor>>, Option<LinearGradient>),
     mut point_fills: Vec<PointFill>,
     (count, style, allow_gradients): (usize, SliceStyle, bool),

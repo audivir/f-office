@@ -78,6 +78,13 @@ impl Keys {
                     Self::line_keys(looks)
                 }
             }
+            ChartGroup::Radar(radar) => {
+                if radar.style == crate::chart::RadarStyle::Filled {
+                    Self::Squares
+                } else {
+                    Self::line_keys(&radar.looks)
+                }
+            }
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
@@ -88,7 +95,8 @@ impl Keys {
                 ..
             }
             | ChartGroup::Pie { .. }
-            | ChartGroup::Doughnut { .. } => {
+            | ChartGroup::Doughnut { .. }
+            | ChartGroup::OfPie(_) => {
                 if has_trendlines {
                     Self::Lines(CHART_LINE_KEY_AREA)
                 } else {
@@ -533,10 +541,15 @@ impl Layout<'_> {
                 .is_some()
                 .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
                 .flatten();
+            let point_symbol = (point_color.is_some()
+                && matches!(chart.group, ChartGroup::Radar(_)))
+            .then(|| {
+                crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
+            });
             return self.push_line_key_items(
                 look,
                 fill,
-                point_color,
+                (point_color, point_symbol),
                 (side, font_size),
                 Point {
                     x: left + side.div_toward_zero(2),
@@ -596,10 +609,15 @@ impl Layout<'_> {
                     .is_some()
                     .then(|| chart.vary_points.as_ref().and_then(|v| v.colors.get(index)))
                     .flatten();
+                let point_symbol = (point_color.is_some()
+                    && matches!(chart.group, ChartGroup::Radar(_)))
+                .then(|| {
+                    crate::chart::AUTOMATIC_SYMBOLS[index % crate::chart::AUTOMATIC_SYMBOLS.len()]
+                });
                 self.push_line_key_items(
                     look,
                     fill,
-                    point_color,
+                    (point_color, point_symbol),
                     (area, font_size),
                     Point {
                         x: center,
@@ -684,14 +702,14 @@ impl Layout<'_> {
         &self,
         look: &LineLook,
         fill: KeyFill<'_>,
-        point_color: Option<&DrawColor>,
+        point: (Option<&DrawColor>, Option<crate::chart::MarkerSymbol>),
         (area, font_size): (Length, Length),
         center: Point,
         items: &mut Vec<Item>,
     ) -> Option<()> {
         match fill {
             KeyFill::Color(fill) => {
-                items.extend(self.line_key(look, fill, point_color, (area, font_size), center)?);
+                items.extend(self.line_key(look, fill, point, (area, font_size), center)?);
             }
             KeyFill::Gradient(gradient) => {
                 items.extend(self.gradient_line_key(look, gradient, area, center)?);
@@ -791,7 +809,7 @@ impl Layout<'_> {
         &self,
         look: &LineLook,
         fill: &DrawColor,
-        point_color: Option<&DrawColor>,
+        (point_color, point_symbol): (Option<&DrawColor>, Option<crate::chart::MarkerSymbol>),
         (area, size): (Length, Length),
         center: Point,
     ) -> Option<Vec<Item>> {
@@ -809,6 +827,7 @@ impl Layout<'_> {
             && let Some(own) = marker_size(marker, theme)
         {
             let key_marker = Marker {
+                symbol: point_symbol.unwrap_or(marker.symbol),
                 size: Some(own.min(size_cap)),
                 style_color: point_color.cloned().or_else(|| marker.style_color.clone()),
                 ..marker.clone()
@@ -831,6 +850,16 @@ fn legend_series_outline(chart: &Columns, index: usize) -> Option<&ShapeLook> {
     match &chart.group {
         ChartGroup::Pie { outlines, .. } => {
             return outlines.get(index)?.as_ref().map(|outline| &outline.look);
+        }
+        ChartGroup::OfPie(of_pie) => {
+            return of_pie
+                .outlines
+                .get(index)?
+                .as_ref()
+                .map(|outline| &outline.look);
+        }
+        ChartGroup::Radar(radar) => {
+            return radar.outlines.get(index)?.as_ref();
         }
         ChartGroup::Doughnut { .. } => {
             return chart.series_outlines.get(index)?.as_ref();
@@ -928,6 +957,9 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             ChartGroup::Lines { looks, .. } | ChartGroup::Scatter { looks, .. } => {
                 return looks.first().map(KeyEntry::Line);
             }
+            ChartGroup::Radar(radar) if radar.style != crate::chart::RadarStyle::Filled => {
+                return radar.looks.first().map(KeyEntry::Line);
+            }
             _ => {}
         }
     }
@@ -950,6 +982,9 @@ fn line_key_entry(chart: &Columns, index: usize) -> Option<KeyEntry<'_>> {
             looks.get(slot).map(KeyEntry::Line)
         }
         ChartGroup::Scatter { looks, .. } => looks.get(index).map(KeyEntry::Line),
+        ChartGroup::Radar(radar) if radar.style != crate::chart::RadarStyle::Filled => {
+            radar.looks.get(index).map(KeyEntry::Line)
+        }
         ChartGroup::Combo {
             bar_count,
             second: crate::chart::ComboSecond::Lines { looks, .. },
@@ -1127,6 +1162,9 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         ChartGroup::Pie { fills, .. } => {
             return Some(fills.iter().map(KeyFill::of_slice).collect());
         }
+        ChartGroup::OfPie(of_pie) => {
+            return Some(of_pie.fills.iter().map(KeyFill::of_slice).collect());
+        }
         ChartGroup::Doughnut { .. } => {
             return chart.series.first().and_then(|series| match &series.fill {
                 SeriesFill::Points(fills) => Some(fills.iter().map(KeyFill::Color).collect()),
@@ -1144,6 +1182,7 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
         | ChartGroup::Bubble(_)
+        | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {}
     }
     if chart.series_trendlines.iter().any(|v| !v.is_empty()) {
