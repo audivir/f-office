@@ -631,6 +631,11 @@ value = "VerticalAlternates"
 [quirks.HorizontalRuns]
 value = "Upright"
 
+# A phonetic guide's base text narrower than its guide text spreads as the guide's alignment
+# (w:rubyAlign) says, with the spread of a narrower guide text.
+[quirks.NarrowBaseText]
+value = "GuideAlignment"
+
 # An inline picture of a turned cell's text stays upright on the page: on its line it takes its
 # height along and its width across, and for btLr it lies at the mirror place of its room along
 # the cell.

@@ -342,9 +342,10 @@ pub enum RubyMark {
     End,
 }
 
-/// How a phonetic guide's text stands over a wider base text (`w:rubyAlign`). A guide text
-/// wider than its base text starts where the base text starts, and the base text's characters
-/// spread as with `distributeSpace`, whatever the alignment.
+/// How the narrower text of a phonetic guide stands in the span of the wider one
+/// (`w:rubyAlign`): a guide text over a wider base text, and, on a target that spreads a base
+/// text by the guide's alignment, a base text under a wider guide text, which then starts where
+/// the base text would start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RubyAlign {
     /// In the middle of the base text (`center`).

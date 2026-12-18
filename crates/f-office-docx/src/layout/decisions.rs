@@ -12,7 +12,7 @@ use f_office_units::{Edges, Length, div_round};
 use std::borrow::Cow;
 
 use crate::Fonts;
-use crate::body::{Content, Run};
+use crate::body::{Content, RubyAlign, Run};
 use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
@@ -58,6 +58,7 @@ use crate::quirks::HorizontalRuns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::MarkShrinkBefore15;
+use crate::quirks::NarrowBaseText;
 use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
@@ -4005,6 +4006,17 @@ pub(in crate::layout) fn stands_horizontal_runs(quirks: &Quirks) -> bool {
         HorizontalRuns::Turned => false,
         // quirk: HorizontalRuns::Upright (src/quirks.rs)
         HorizontalRuns::Upright => true,
+    }
+}
+
+/// The alignment by which a phonetic guide's base text that is narrower than its guide text
+/// spreads over the guide's span: `distributeSpace` whatever the guide declares
+/// (`NarrowBaseText::DistributeSpace`), or the guide's own alignment `align`.
+pub(in crate::layout) fn narrow_base_align(quirks: &Quirks, align: RubyAlign) -> RubyAlign {
+    match quirks.narrow_base_text {
+        NarrowBaseText::DistributeSpace => RubyAlign::DistributeSpace,
+        // quirk: NarrowBaseText::GuideAlignment (src/quirks.rs)
+        NarrowBaseText::GuideAlignment => align,
     }
 }
 

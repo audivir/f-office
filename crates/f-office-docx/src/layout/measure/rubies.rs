@@ -5,7 +5,9 @@
 use f_office_units::Length;
 
 use crate::body::{RubyAlign, RubyMark};
+use crate::layout::decisions;
 use crate::lines::{Piece, advance};
+use crate::quirks::Quirks;
 
 /// A phonetic guide whose end is still to come: how its guide text is aligned, the index of
 /// its base text's first piece among a paragraph's pieces, and the index of its guide text's
@@ -68,22 +70,29 @@ pub(in crate::layout) fn mark(
 }
 
 /// Puts the guide text of each of `rubies`, whose indices count from `offset` in `pieces`,
-/// over its base text ([`place`]), the last first, so that the indices of the others hold.
-pub(in crate::layout) fn place_all(pieces: &mut Vec<Piece>, offset: usize, rubies: &[Ruby]) {
+/// over its base text ([`place`]), the last first, so that the indices of the others hold. A
+/// base text narrower than its guide text spreads as the target's `quirks` say: as the guide's
+/// alignment, or as `distributeSpace` whatever the alignment.
+pub(in crate::layout) fn place_all(
+    pieces: &mut Vec<Piece>,
+    offset: usize,
+    rubies: &[Ruby],
+    quirks: &Quirks,
+) {
     for ruby in rubies.iter().rev() {
-        place(pieces, offset, ruby);
+        let base_align = decisions::narrow_base_align(quirks, ruby.align);
+        place(pieces, offset, ruby, base_align);
     }
 }
 
-/// Puts the guide text of `ruby`, whose pieces follow its base text's in `pieces`,
-/// over its base text. The narrower text spreads over the width of the wider one: a guide text
-/// as its alignment says, a base text as with `distributeSpace`, with a part of the room
-/// between each two of its letters and half a part before the first and after the last. The
-/// base text's pieces come first, then shifts back to the guide text's start and the guide
-/// text's pieces, the last of which ends at the guide's end. A shift between each two letters
-/// keeps the line from breaking inside the guide, and the line breaks before its first letter
-/// and after its last as it breaks around any other letters.
-fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby) {
+/// Puts the guide text of `ruby`, whose pieces follow its base text's in `pieces`, over its base
+/// text. The narrower text spreads over the width of the wider one: a guide text as its
+/// alignment says, a base text as `base_align` says. The base text's pieces come first, then
+/// shifts back to the guide text's start and the guide text's pieces, the last of which ends at
+/// the guide's end. A shift between each two letters keeps the line from breaking inside the
+/// guide, and the line breaks before its first letter and after its last as it breaks around
+/// any other letters.
+fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby, base_align: RubyAlign) {
     let (start, guide_at, end) = (offset + ruby.base, offset + ruby.guide, offset + ruby.end);
     let (Some(base), Some(guide)) = (pieces.get(start..guide_at), pieces.get(guide_at..end)) else {
         return;
@@ -95,7 +104,7 @@ fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby) {
     let base_width = base.iter().map(advance).sum::<Length>();
     let guide_width = guide.iter().map(advance).sum::<Length>();
     let width = base_width.max(guide_width);
-    let base_room = spread(width - base_width, base_letters, RubyAlign::DistributeSpace);
+    let base_room = spread(width - base_width, base_letters, base_align);
     let guide_room = spread(width - guide_width, guide_letters, ruby.align);
     let mut placed = Vec::with_capacity(2 * (base.len() + guide.len()) + 1);
     let mut pen = Length::ZERO;

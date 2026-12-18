@@ -6707,15 +6707,52 @@ fn the_narrower_text_of_a_phonetic_guide_spreads_over_the_wider_one() {
     let narrow = ruby_xml("distributeSpace", ("g", 20, 24), ("AB", 40)) + &run("X", 40);
     assert_eq!(x(&narrow, 'g') - x(&narrow, 'A'), (base_ab - guide_g) / 2);
     assert_eq!(x(&narrow, 'X'), left + base_ab);
-    // A guide text wider than its base text: one base letter stands in the middle of the
-    // guide text, which starts where the guide starts, and the text after the guide follows
-    // the guide text, whatever the alignment.
+    // A guide text wider than its base text: on the base target, one base letter stands in the
+    // middle of the guide text, which starts where the guide starts, and the text after the
+    // guide follows the guide text, whatever the alignment.
     for align in ["distributeSpace", "center", "right"] {
         let wide = ruby_xml(align, ("ggggg", 20, 24), ("A", 40)) + &run("X", 40);
         assert_eq!(x(&wide, 'A') - left, (guide_ggggg - base_a) / 2, "{align}");
         assert_eq!(x(&wide, 'g'), left, "{align}");
         assert_eq!(x(&wide, 'X'), left + guide_ggggg, "{align}");
     }
+}
+
+#[test]
+fn a_narrower_base_text_spreads_as_its_guides_alignment_on_a_target_that_says_so() {
+    use super::testing::{NORMAL, find, on_base_with, pass_with};
+    use crate::quirks::NarrowBaseText;
+    let x = |body: &str, ch: char| {
+        let target = on_base_with(|p| p.with_variant(NarrowBaseText::GuideAlignment));
+        let body = format!("<w:p>{body}</w:p>");
+        let pass = pass_with(
+            &body,
+            (NORMAL, None),
+            None,
+            crate::numbering::Numbering::default(),
+            target,
+        );
+        find(&pass.list, ch).1
+    };
+    let run = |text: &str, size: u32| {
+        format!(r#"<w:r><w:rPr><w:sz w:val="{size}"/></w:rPr><w:t>{text}</w:t></w:r>"#)
+    };
+    let left = x(&run("A", 40), 'A');
+    let base_a = x(&(run("A", 40) + &run("X", 40)), 'X') - left;
+    let base_ab = x(&(run("AB", 40) + &run("X", 40)), 'X') - left;
+    let guide = x(&(run("gggggggg", 20) + &run("X", 40)), 'X') - left;
+    let room = guide - base_ab;
+    // The places of the two base letters from the guide's start, under each alignment.
+    let at = |align: &str| {
+        let body = ruby_xml(align, ("gggggggg", 20, 24), ("AB", 40)) + &run("X", 40);
+        (x(&body, 'A') - left, x(&body, 'B') - left)
+    };
+    assert_eq!(at("left"), (0, base_a));
+    assert_eq!(at("right"), (room, room + base_a));
+    assert_eq!(at("center"), (room / 2, room / 2 + base_a));
+    assert_eq!(at("distributeLetter"), (0, base_a + room));
+    let (lead, gap) = (room / 4, room / 2);
+    assert_eq!(at("distributeSpace"), (lead, lead + base_a + gap));
 }
 
 #[test]

@@ -329,6 +329,11 @@ value = "CharacterMap"
 [quirks.HorizontalRuns]
 value = "Turned"
 
+# A phonetic guide's base text narrower than its guide text spreads as distributeSpace, whatever
+# the guide's alignment.
+[quirks.NarrowBaseText]
+value = "DistributeSpace"
+
 # An inline picture of a turned cell's text stays upright where the frame drew it.
 [quirks.TurnedPicture]
 value = "InFrame"

@@ -2154,6 +2154,24 @@ pub enum HorizontalRuns {
 }
 quirk!(HorizontalRuns: Turned, Upright);
 
+/// How a phonetic guide's base text that is narrower than its guide text spreads over the
+/// guide's span (`layout::measure`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NarrowBaseText {
+    /// As `distributeSpace` says, whatever alignment (`w:rubyAlign`) the guide declares.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DistributeSpace,
+    /// As the guide's alignment says, with the same spread as a guide text that is narrower
+    /// than its base text.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    GuideAlignment,
+}
+quirk!(NarrowBaseText: DistributeSpace, GuideAlignment);
+
 /// Where an inline picture of a turned cell's text is drawn (`layout::table::turned`): the
 /// text of a cell whose text direction is `btLr` or `tbRl` is laid out upright in a frame that
 /// is then turned onto the cell.
@@ -10056,6 +10074,8 @@ pub struct Quirks {
     pub(crate) upright_forms: UprightForms,
     /// See [`HorizontalRuns`].
     pub(crate) horizontal_runs: HorizontalRuns,
+    /// See [`NarrowBaseText`].
+    pub(crate) narrow_base_text: NarrowBaseText,
     /// See [`TurnedPicture`].
     pub(crate) turned_picture: TurnedPicture,
     /// See [`BorderDashes`].
@@ -10874,6 +10894,7 @@ pub const NAMES: &[&str] = &[
     UprightAcross::NAME,
     UprightForms::NAME,
     HorizontalRuns::NAME,
+    NarrowBaseText::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
     ThreeDBorders::NAME,
@@ -11339,6 +11360,7 @@ impl Quirks {
             upright_across: one(variant)?,
             upright_forms: one(variant)?,
             horizontal_runs: one(variant)?,
+            narrow_base_text: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
             three_d_borders: one(variant)?,
@@ -11772,6 +11794,7 @@ impl Quirks {
             |quirks| chosen(quirks.upright_across),
             |quirks| chosen(quirks.upright_forms),
             |quirks| chosen(quirks.horizontal_runs),
+            |quirks| chosen(quirks.narrow_base_text),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),
             |quirks| chosen(quirks.three_d_borders),

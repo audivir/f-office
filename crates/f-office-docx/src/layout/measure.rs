@@ -2152,7 +2152,7 @@ impl Layout<'_> {
             &measured.page_fields,
         );
         fit_text::apply(&mut self.shaper, &mut pieces, offset, &measured.fit_runs);
-        rubies::place_all(&mut pieces, offset, &measured.rubies);
+        rubies::place_all(&mut pieces, offset, &measured.rubies, &self.context.quirks);
         self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
         self.snap_cells(
             pieces.get_mut(offset..).unwrap_or_default(),
