@@ -127,6 +127,51 @@ impl Fonts for Joining {
     }
 }
 
+/// The fake fonts with a shaper that joins each mark of [`CLUSTER_MARKS`] to the cluster of
+/// the character before it, as a glyph of no advance. Every other character is its own glyph,
+/// its code, 500 units wide, in a cluster of its own.
+pub(super) struct Clusters;
+
+/// The marks that [`Clusters`] joins to the character before them: the Devanagari vowel sign e
+/// and the Hebrew qamats.
+pub(super) const CLUSTER_MARKS: [char; 2] = ['\u{0947}', '\u{05B8}'];
+
+impl Fonts for Clusters {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<ChosenFace> {
+        Fake.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+        Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, font: FontId, glyph: u32) -> Option<u16> {
+        Fake.advance(font, glyph)
+    }
+
+    fn shape(
+        &self,
+        _font: FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let mut glyphs: Vec<f_office_fonts::ShapedGlyph> = Vec::new();
+        for (at, ch) in request.text.char_indices() {
+            let joined = CLUSTER_MARKS.contains(&ch);
+            let cluster = glyphs
+                .last()
+                .filter(|_| joined)
+                .map_or(at, |before| before.cluster);
+            glyphs.push(f_office_fonts::ShapedGlyph {
+                glyph: u32::from(ch),
+                advance: if joined { 0 } else { 500 },
+                offset: (0, 0),
+                cluster,
+            });
+        }
+        Ok(glyphs)
+    }
+}
+
 /// The family that the fake fonts make for East Asian text.
 pub(super) const EAST_ASIAN_FAKE: &str = "Fake Mincho";
 

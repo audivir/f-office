@@ -7331,6 +7331,8 @@ fn kern_test_glyph(ch: char, id: u32, side: super::FontSide) -> super::Glyph {
         trailing_auto_space: Length::ZERO,
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
+        split: None,
+        marks_only: false,
         ea_space_shrink: Length::ZERO,
         grid_pitch: Length::ZERO,
         counted: Length::ZERO,
@@ -9012,7 +9014,7 @@ fn shaped_stretches_groups_hebrew_indic_zwj_and_combining_marks_without_slowing_
     use super::{ShapedScript, shaped_stretches};
     let stretches_of = |s: &str| {
         let chars: Vec<char> = s.chars().collect();
-        shaped_stretches(&chars, true, |_| false)
+        shaped_stretches(&chars, (true, ""), |_| false)
             .into_iter()
             .map(|st| (st.range, st.script))
             .collect::<Vec<_>>()
@@ -9096,7 +9098,7 @@ fn groups_emoji_sequences_and_keeps_plain_bmp_symbols_unshaped() {
 
     let stretches = |s: &str| -> Vec<(std::ops::Range<usize>, ShapedScript)> {
         let chars: Vec<char> = s.chars().collect();
-        super::shaped_stretches(&chars, true, |_| false)
+        super::shaped_stretches(&chars, (true, ""), |_| false)
             .into_iter()
             .map(|st| (st.range, st.script))
             .collect()

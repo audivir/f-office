@@ -811,6 +811,8 @@ impl Glyph {
             trailing_auto_space: Length::ZERO,
             cell_lead: Length::ZERO,
             cell_trail: Length::ZERO,
+            split: None,
+            marks_only: false,
             ea_space_shrink: Length::ZERO,
             grid_pitch: Length::ZERO,
             counted: Length::ZERO,
@@ -1076,6 +1078,22 @@ pub struct Glyph {
     /// `advance` holds it, and the device steps it in whole dots on its own. Zero for every
     /// other glyph.
     pub(crate) cell_trail: Length,
+    /// The characters of its cluster that the glyph's run holds, when the cluster is a split
+    /// cluster, a cluster whose characters lie in more than one run, which the run of its first
+    /// character draws: on each glyph of the run's last cluster when characters of the next run
+    /// lie in it, and on a glyph that only carries its run's fills and lines (`marks_only`).
+    /// Each run's fills and lines cover its characters' share of the cluster's width on the
+    /// device ([`SplitPart`]). `None` for every other glyph.
+    ///
+    /// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+    pub(crate) split: Option<SplitPart>,
+    /// Whether the glyph draws nothing and only carries its run's fills and lines: it stands for
+    /// the characters of a run that lie wholly in a split cluster that the run before draws, at
+    /// the cluster's end, with no advance, and its `split` says which characters of the cluster
+    /// the run holds.
+    ///
+    /// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+    pub(crate) marks_only: bool,
     /// What line breaking counts beside `advance` when it tests whether the glyph fits, at the
     /// nominal size: one font unit of a synthetic bold face, the font size over its units per
     /// em, a space too, except a later part of a ligature, on a target that counts it; else
@@ -1273,6 +1291,35 @@ pub(crate) enum GapIsland {
     NoteMark,
     /// Glyph of an inline equation (`m:oMath`) under an East Asian default font.
     Equation,
+}
+
+/// The characters of a split cluster that a run holds: of the cluster's `chars` characters, in
+/// the order of reading, those from `from` up to `to`.
+///
+/// On the device, the cluster's width is its whole dots from the place of its glyph furthest
+/// left to the place of the glyph right after it. Each of its characters takes that width
+/// divided by the count of its characters, in whole dots rounded down, and its first character
+/// also takes the dots that the division leaves; the characters lie in the order of reading,
+/// from the left on text that reads from the left, from the right on text that reads from the
+/// right. A run's fills and lines cover the dots of its characters.
+///
+/// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SplitPart {
+    /// The characters of the cluster.
+    pub(crate) chars: u16,
+    /// The characters of the cluster before the run's first one.
+    pub(crate) from: u16,
+    /// The characters of the cluster up to the run's last one.
+    pub(crate) to: u16,
+}
+
+impl SplitPart {
+    /// Whether characters of a later run lie in the cluster.
+    #[must_use]
+    pub(crate) const fn goes_on(self) -> bool {
+        self.to < self.chars
+    }
 }
 
 /// Line-break and cluster-boundary role of a glyph produced by complex-script shaping.

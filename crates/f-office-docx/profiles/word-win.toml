@@ -911,7 +911,9 @@ value = "OnDots"
 # The letters of a word that lies in two runs join across their border where the runs differ
 # only in how Word draws the same glyphs: the face hint, the East Asian face, the colour, the
 # position, the kerning, the underline, the strikethrough, the shading or the highlight, or, in
-# runs of complex script formatting, only in their Latin properties.
+# runs of complex script formatting, only in their Latin properties. A cluster then forms across
+# the border: the run of its first character draws it, and each run's fills and lines cover its
+# characters' share of the cluster's width in whole dots.
 [quirks.LetterJoins]
 value = "DrawingDifferences"
 

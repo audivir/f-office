@@ -1621,6 +1621,167 @@ fn the_letters_of_two_runs_join_across_their_border_where_the_runs_draw_the_same
 }
 
 #[test]
+fn a_cluster_across_two_runs_takes_the_first_runs_colour_and_shares_the_highlight() {
+    use crate::layout::testing::Clusters;
+    use crate::quirks::LetterJoins;
+    // A word whose first run is a letter, and whose second run, red and highlighted, starts with
+    // a mark of the letter's cluster and goes on with another letter. Each letter is 5 pt wide
+    // and the mark has no width, so the cluster is 5 pt wide, 2.5 pt for each of its two
+    // characters. Where the runs join their letters, the mark is drawn with the letter, in the
+    // first run's colour, and the second run's highlight starts at its share of the cluster:
+    // 2.5 pt into it on the left to right, and from 2.5 pt to the cluster's left edge on the
+    // right to left. Without the joins, the mark is the second run's own glyph and its
+    // highlight starts at the cluster's end.
+    let word = |(rtl, first, rest): (bool, char, &str)| {
+        let (bidi, run_rtl) = if rtl {
+            ("<w:pPr><w:bidi/></w:pPr>", "<w:rtl/>")
+        } else {
+            ("", "")
+        };
+        format!(
+            r#"<w:p>{bidi}<w:r><w:rPr>{run_rtl}</w:rPr><w:t>{first}</w:t></w:r><w:r><w:rPr><w:color w:val="FF0000"/><w:highlight w:val="yellow"/>{run_rtl}</w:rPr><w:t>{rest}</w:t></w:r></w:p>"#
+        )
+    };
+    let draw = |body: &str, value: LetterJoins| {
+        let (device, quirks) = on_base_with(|p| p.with_variant(value));
+        let settings = crate::text::ShaperSettings::base_with(|p| p.with_variant(value));
+        let pass = crate::layout::testing::pass_on(
+            body,
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&Clusters as &dyn crate::Fonts, settings),
+        );
+        let mut red = Vec::new();
+        let mut black = Vec::new();
+        let mut glyphs = Vec::new();
+        let mut highlight = None;
+        for item in pass.list.pages()[0].items() {
+            match item {
+                Item::Glyphs(run) => {
+                    for glyph in &run.glyphs {
+                        glyphs.push(glyph.x.units());
+                        if run.color == (f_office_paint::Rgb { r: 0xFF, g: 0, b: 0 }) {
+                            red.push(glyph.id);
+                        } else {
+                            black.push(glyph.id);
+                        }
+                    }
+                }
+                Item::Rect(rect) => {
+                    highlight = Some((rect.x.units(), (rect.x + rect.width).units()));
+                }
+                _ => {}
+            }
+        }
+        red.sort_unstable();
+        black.sort_unstable();
+        ((black, red), glyphs, highlight)
+    };
+    let half = Length::from_half_points(5).unwrap_or(Length::ZERO).units();
+    for (rtl, first, mark, second) in [
+        (false, '\u{0915}', '\u{0947}', '\u{0916}'),
+        (true, '\u{05D1}', '\u{05B8}', '\u{05D2}'),
+    ] {
+        let body = word((rtl, first, &format!("{mark}{second}")));
+        let ((black, red), xs, Some((start, end))) = draw(&body, LetterJoins::DrawingDifferences)
+        else {
+            panic!("the second run has no highlight");
+        };
+        let mut cluster_glyphs = vec![u32::from(first), u32::from(mark)];
+        cluster_glyphs.sort_unstable();
+        assert_eq!(black, cluster_glyphs);
+        assert_eq!(red, vec![u32::from(second)]);
+        let cluster = *xs.iter().min().unwrap_or(&0);
+        if rtl {
+            let left = cluster + 2 * half;
+            assert!(
+                (end - left - half).abs() <= DOT,
+                "{start} {end} {left}"
+            );
+        } else {
+            let right = cluster + 2 * half;
+            assert!(
+                (start - right + half).abs() <= DOT,
+                "{start} {end} {right}"
+            );
+        }
+        let ((_, red), _, _) = draw(&body, LetterJoins::OneText);
+        let mut own = vec![u32::from(mark), u32::from(second)];
+        own.sort_unstable();
+        assert_eq!(red, own);
+    }
+}
+
+#[test]
+fn a_run_inside_a_cluster_draws_its_highlight_over_its_share() {
+    use crate::layout::testing::Clusters;
+    // A word of three runs: a letter, a mark of its cluster alone in a highlighted run, and
+    // another letter. The letter's run draws the mark, so the middle run has no glyph of its
+    // own, and its highlight covers its share of the cluster, 2.5 pt of 5 pt: the right half on
+    // the left to right, and the left half on the right to left.
+    let word = |(rtl, first, mark, second): (bool, char, char, char)| {
+        let (bidi, run_rtl) = if rtl {
+            ("<w:pPr><w:bidi/></w:pPr>", "<w:rtl/>")
+        } else {
+            ("", "")
+        };
+        format!(
+            r#"<w:p>{bidi}<w:r><w:rPr>{run_rtl}</w:rPr><w:t>{first}</w:t></w:r><w:r><w:rPr><w:highlight w:val="yellow"/>{run_rtl}</w:rPr><w:t>{mark}</w:t></w:r><w:r><w:rPr>{run_rtl}</w:rPr><w:t>{second}</w:t></w:r></w:p>"#
+        )
+    };
+    let half = Length::from_half_points(5).unwrap_or(Length::ZERO);
+    for (rtl, first, mark, second) in [
+        (false, '\u{0915}', '\u{0947}', '\u{0916}'),
+        (true, '\u{05D1}', '\u{05B8}', '\u{05D2}'),
+    ] {
+        let joins = crate::quirks::LetterJoins::DrawingDifferences;
+        let (device, quirks) = on_base_with(|p| p.with_variant(joins));
+        let settings = crate::text::ShaperSettings::base_with(|p| p.with_variant(joins));
+        let list = crate::layout::testing::pass_on(
+            &word((rtl, first, mark, second)),
+            (NORMAL, None),
+            None,
+            Numbering::default(),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&Clusters as &dyn crate::Fonts, settings),
+        )
+        .list;
+        let items = list.pages()[0].items();
+        let xs: Vec<Length> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Glyphs(run) => Some(run.glyphs.iter().map(|glyph| glyph.x)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        let rects: Vec<(Length, Length)> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(rect) => Some((rect.x, rect.x + rect.width)),
+                _ => None,
+            })
+            .collect();
+        let left = xs.iter().copied().min().unwrap_or(Length::ZERO);
+        // The cluster lies right of the other letter on the right to left, and left of it on
+        // the left to right.
+        let cluster = if rtl { left + half * 2 } else { left };
+        let share = if rtl {
+            (cluster, cluster + half)
+        } else {
+            (cluster + half, cluster + half * 2)
+        };
+        let [(start, end)] = rects.as_slice() else {
+            panic!("one highlight expected, got {rects:?}");
+        };
+        assert!((*start - share.0).units().abs() <= DOT, "{start:?} {share:?}");
+        assert!((*end - share.1).units().abs() <= DOT, "{end:?} {share:?}");
+    }
+}
+
+#[test]
 fn east_asian_auto_space_uses_average_width_half_for_non_east_asian_faces() {
     use crate::layout::decisions::east_asian_auto_space;
     use crate::quirks::EastAsianAutoSpace;

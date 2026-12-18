@@ -5755,7 +5755,12 @@ pub enum LetterJoins {
     /// two runs of complex script formatting, the Latin face, bold, italic and size. Each run
     /// keeps its own drawing, and its first and last letters take their forms from the letters
     /// of the neighbouring run. A difference in the complex script face, bold, italic or size,
-    /// the scale, the character spacing or the direction still breaks the joining.
+    /// the scale, the character spacing or the direction still breaks the joining. The letters
+    /// of a complex script at the border are shaped as one text with the run's own, so that a
+    /// cluster also forms across the border: the run of the cluster's first character draws
+    /// all its glyphs, in its colour and at its baseline, and the fills and lines of each run
+    /// cover its characters' share of the cluster's width in whole dots of the device, where
+    /// the first character takes the dots that an equal share leaves.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -845,7 +845,7 @@ pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
     BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GlyphSource,
     HorizontalGlyph, HorizontalPart, NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex,
-    SeaLineBreak, ShapedBreak, SlashBreak, TrailingItalic,
+    SeaLineBreak, ShapedBreak, SlashBreak, SplitPart, TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -1131,6 +1131,150 @@ fn stretch_context<'a>(
     ShapeContext::new(before, after)
 }
 
+/// The letters of the neighbouring runs that a stretch of a run's text is shaped with, where its
+/// text has a context: the letters of the stretch's script just before the text, back to a
+/// character of another script or none, and just after it. Word shapes the text of two runs
+/// whose letters join as one text, so that a cluster forms across their border and the glyphs
+/// at the border take the places of the joined text. The rest of the context stays the context
+/// of the shaping.
+///
+/// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+struct BorderLetters<'a> {
+    /// The letters before the text.
+    head: &'a str,
+    /// The letters after the text.
+    tail: &'a str,
+    /// The characters around the head, the text and the tail.
+    context: ShapeContext<'a>,
+}
+
+impl<'a> BorderLetters<'a> {
+    /// The border letters of a stretch of `script` whose context is `context`: none for Latin
+    /// text and emoji, whose glyphs keep the shaping of their own run.
+    fn of(context: ShapeContext<'a>, script: ShapedScript) -> Self {
+        let complex = !matches!(script, ShapedScript::Latin | ShapedScript::Emoji);
+        let joins = |ch: char| complex && ShapedScript::of(ch) == Some(script);
+        let head_start = context
+            .before
+            .char_indices()
+            .rev()
+            .take_while(|&(_, ch)| joins(ch))
+            .last()
+            .map_or(context.before.len(), |(at, _)| at);
+        let tail_end = context
+            .after
+            .char_indices()
+            .find(|&(_, ch)| !joins(ch))
+            .map_or(context.after.len(), |(at, _)| at);
+        let (before, head) = context
+            .before
+            .split_at_checked(head_start)
+            .unwrap_or((context.before, ""));
+        let (tail, after) = context
+            .after
+            .split_at_checked(tail_end)
+            .unwrap_or(("", context.after));
+        Self {
+            head,
+            tail,
+            context: ShapeContext::new(before, after),
+        }
+    }
+
+    /// The text to shape: `text` with the head before it and the tail after it.
+    fn around<'t>(&'t self, text: &'t str) -> Cow<'t, str> {
+        if self.head.is_empty() && self.tail.is_empty() {
+            Cow::Borrowed(text)
+        } else {
+            Cow::Owned(format!("{}{text}{}", self.head, self.tail))
+        }
+    }
+}
+
+/// The glyphs of a stretch's own text, of a text shaped with its border letters
+/// ([`BorderLetters`]): the glyphs of the clusters that start in the own text, each cluster
+/// counted from the own text's start. A cluster that starts in the head is drawn by the run
+/// before, and one that starts in the tail by the run after.
+///
+/// quirk: `LetterJoins::DrawingDifferences` (src/quirks.rs)
+struct OwnGlyphs {
+    /// The glyphs.
+    glyphs: Vec<ShapedGlyph>,
+    /// The end, in bytes from the own text's start, of the own text and of the characters of
+    /// the tail that its last cluster holds.
+    end: usize,
+    /// The characters of a split cluster that the own text holds: of its last cluster, when
+    /// characters of the tail lie in it, or of the cluster that starts in the head and holds the
+    /// whole own text, when no cluster starts in the own text.
+    split: Option<SplitPart>,
+}
+
+impl OwnGlyphs {
+    /// The own glyphs of `glyphs`, shaped from `text`, whose own text is the bytes `own`.
+    fn of(glyphs: &[ShapedGlyph], text: &str, own: std::ops::Range<usize>) -> Self {
+        let mut starts: Vec<usize> = glyphs.iter().map(|glyph| glyph.cluster).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        let end_of = |cluster: usize| {
+            starts
+                .iter()
+                .copied()
+                .find(|&start| start > cluster)
+                .unwrap_or(text.len())
+        };
+        let chars = |range: std::ops::Range<usize>| {
+            u16::try_from(text.get(range).map_or(0, |part| part.chars().count()))
+                .unwrap_or(u16::MAX)
+        };
+        let part = |cluster: usize, (from, to): (usize, usize)| SplitPart {
+            chars: chars(cluster..end_of(cluster)),
+            from: chars(cluster..from),
+            to: chars(cluster..to.min(end_of(cluster))),
+        };
+        let head = starts
+            .iter()
+            .copied()
+            .rfind(|&start| start < own.start)
+            .filter(|&cluster| end_of(cluster) > own.start);
+        let last = starts.iter().copied().rfind(|start| own.contains(start));
+        let split = match last {
+            Some(cluster) => (end_of(cluster) > own.end).then(|| part(cluster, (cluster, own.end))),
+            None => head.map(|cluster| part(cluster, (own.start, own.end))),
+        };
+        let end = last.map_or(own.end, |cluster| end_of(cluster).max(own.end));
+        let glyphs = glyphs
+            .iter()
+            .filter(|glyph| own.contains(&glyph.cluster))
+            .map(|&glyph| {
+                let mut glyph = glyph;
+                glyph.cluster -= own.start;
+                glyph
+            })
+            .collect();
+        Self {
+            glyphs,
+            end: end - own.start,
+            split,
+        }
+    }
+}
+
+/// Gives the glyphs of the last cluster of a stretch's glyphs `pushed`, in the order of reading,
+/// the characters `split` of a split cluster that their run holds ([`Glyph::split`]): every
+/// glyph from the last that starts a cluster on.
+fn mark_split_cluster(pushed: &mut [Glyph], split: Option<SplitPart>) {
+    let Some(split) = split else {
+        return;
+    };
+    let last_start = pushed
+        .iter()
+        .rposition(|glyph| glyph.shaped_break != ShapedBreak::Continuation)
+        .unwrap_or(0);
+    for glyph in pushed.iter_mut().skip(last_start) {
+        glyph.split = Some(split);
+    }
+}
+
 /// Puts the spaces of a run's glyphs `measured` that no rule gives a side and that lie next to
 /// the run's complex script text, past the spaces between them, on the other side: the run's
 /// ASCII font draws them, apart from the complex script font of that text. Other spaces keep
@@ -1180,10 +1324,12 @@ fn push_stretch(stretches: &mut Vec<Stretch>, start: usize, index: usize, script
 /// Arabic stretches so OpenType `GPOS`/`GSUB` lookups across word boundaries apply. Zero-width
 /// joiners/non-joiners inherit an immediately preceding shaped script so Indic/Arabic conjuncts
 /// stay unbroken, and combining diacritical marks attach to a preceding unshaped base character
-/// as a [`ShapedScript::Latin`] cluster without slowing plain ASCII runs.
+/// as a [`ShapedScript::Latin`] cluster without slowing plain ASCII runs. `after` is the text's
+/// context after it, whose border letters a stretch at the text's end is shaped with
+/// ([`BorderLetters`]).
 fn shaped_stretches(
     chars: &[char],
-    allow_combining: bool,
+    (allow_combining, after): (bool, &str),
     mut arabic_neutral: impl FnMut(char) -> bool,
 ) -> Vec<Stretch> {
     let mut stretches: Vec<Stretch> = Vec::new();
@@ -1218,7 +1364,7 @@ fn shaped_stretches(
         }
         index += 1;
     }
-    retain_shaped_stretches(&mut stretches, chars);
+    retain_shaped_stretches(&mut stretches, chars, after);
     stretches
 }
 
@@ -1331,20 +1477,28 @@ fn is_emoji_join_target(ch: char) -> bool {
 }
 
 /// Drops unpointed Hebrew stretches that contain no marks, presentation forms, or joiners so
-/// non-joining Hebrew letters stay on the fast cmap + `w:kern` path.
-fn retain_shaped_stretches(stretches: &mut Vec<Stretch>, chars: &[char]) {
+/// non-joining Hebrew letters stay on the fast cmap + `w:kern` path. A stretch at the text's end
+/// stays when the Hebrew letters of the context `after` it, its border letters, hold such a
+/// character: a point after the border joins the cluster of the stretch's last letter.
+fn retain_shaped_stretches(stretches: &mut Vec<Stretch>, chars: &[char], after: &str) {
+    let pointed = |ch: char| {
+        matches!(
+            ch,
+            '\u{0591}'..='\u{05C7}' | '\u{FB1D}'..='\u{FB4F}' | '\u{200C}' | '\u{200D}'
+        )
+    };
+    let border_pointed = after
+        .chars()
+        .take_while(|&ch| ShapedScript::of(ch) == Some(ShapedScript::Hebrew))
+        .any(pointed);
     stretches.retain(|stretch| {
         stretch.script != ShapedScript::Hebrew
+            || (border_pointed && stretch.range.end == chars.len())
             || chars
                 .get(stretch.range.clone())
                 .unwrap_or_default()
                 .iter()
-                .any(|&ch| {
-                    matches!(
-                        ch,
-                        '\u{0591}'..='\u{05C7}' | '\u{FB1D}'..='\u{FB4F}' | '\u{200C}' | '\u{200D}'
-                    )
-                })
+                .any(|&ch| pointed(ch))
     });
 }
 
@@ -3259,7 +3413,7 @@ impl<'a> Shaper<'a> {
         );
         let allow_combining = !(caps || small_caps || symbol_font.is_some());
         let east_asia_non_default = self.named_east_asia_non_default(props);
-        let stretches = shaped_stretches(&chars, allow_combining, |ch| {
+        let stretches = shaped_stretches(&chars, (allow_combining, context.after), |ch| {
             let Some(face) = arabic_face else {
                 return false;
             };
@@ -3749,21 +3903,36 @@ impl<'a> Shaper<'a> {
             return;
         };
         let text: String = letters.iter().collect();
+        let border = BorderLetters::of(
+            stretch_context(context, &stretch.range, chars.len()),
+            stretch.script,
+        );
+        let shaped = border.around(&text);
         let request = ShapeRequest {
-            text: &text,
+            text: &shaped,
             script: stretch.script,
             direction: stretch.script.direction(),
             language: None,
-            context: stretch_context(context, &stretch.range, chars.len()),
+            context: border.context,
         };
         match self.fonts.shape(font, &request) {
-            Ok(glyphs) => self.push_shaped(
-                face,
-                stretch.script,
-                (&text, &glyphs, stretch.range.start, letters.len()),
-                math,
-                (out, format_characters, char_offsets),
-            ),
+            Ok(glyphs) => {
+                let own_start = border.head.len();
+                let own = OwnGlyphs::of(&glyphs, &shaped, own_start..own_start + text.len());
+                let own_text = shaped.get(own_start..own_start + own.end).unwrap_or(&text);
+                let from = out.len();
+                self.push_shaped(
+                    face,
+                    stretch.script,
+                    (own_text, &own.glyphs, stretch.range.start, letters.len()),
+                    math,
+                    (out, format_characters, char_offsets),
+                );
+                if own.glyphs.is_empty() && own.split.is_some() {
+                    out.extend(self.marks_only_glyph(face, lead));
+                }
+                mark_split_cluster(out.get_mut(from..).unwrap_or_default(), own.split);
+            }
             Err(cause) => {
                 self.notes.get_mut().unshaped.insert((font, cause));
                 for (offset, &ch) in letters.iter().enumerate() {
@@ -3927,6 +4096,18 @@ impl<'a> Shaper<'a> {
                 out.len(),
             );
         }
+    }
+
+    /// The glyph of a stretch whose characters lie wholly in a split cluster that the run before
+    /// draws: it draws nothing and takes no room, and stands for the stretch's characters, with
+    /// `lead`, their first, as its character, so that the run's fills and lines cover their
+    /// share of the cluster ([`Glyph::marks_only`]).
+    fn marks_only_glyph(&self, face: FaceIndex, lead: char) -> Option<Glyph> {
+        let mut glyph = self.glyph(face, lead)?;
+        glyph.advance = Length::ZERO;
+        glyph.marks_only = true;
+        glyph.shaped_break = ShapedBreak::Continuation;
+        Some(glyph)
     }
 
     /// Emits all shaped output glyphs of an emoji cluster mapped across its visible characters.
@@ -6514,6 +6695,8 @@ fn text_glyph(
         trailing_auto_space: Length::ZERO,
         cell_lead: Length::ZERO,
         cell_trail: Length::ZERO,
+        split: None,
+        marks_only: false,
         ea_space_shrink: Length::ZERO,
         grid_pitch: Length::ZERO,
         counted: Length::ZERO,
