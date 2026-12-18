@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-19
+
+### Added
+
+- **GPUI editor (`editor/`)**: Added the native and WebAssembly GPUI editor (`f-office-editor`), with a frameless `chrome.paperOnly` embedding mode, locale-aware blank document defaults (`f_office::BlankDocument::east_asian`, `f_office::EastAsianDefaults` for Japanese, Simplified/Traditional Chinese, and Korean; thanks @Ryujiyasu), and automatic East Asian font-slot assignment (`w:eastAsia`) when picking CJK fonts (`EditableLayoutEngine::east_asian_family`, `SourceHost::east_asian_family`, `EditorSession::give_waiting_fonts`; thanks @Ryujiyasu).
+- **2-D and 3-D chart types and axes (`f-office-docx`, `f-office-effects`, `f-office-drawingml`)**: Added flat 2-D bubble charts (`c:bubbleChart`, area/width sizing, negative hollow bubbles, plot clipping, circular legend keys) and extended scatter charts (`valAx` × `valAx`, negative bounds, `crossBetween=between`, `dispBlanksAs=span`, line/smooth styles); logarithmic (`c:logBase`) and reversed (`maxMin`) value axes and automatic daily `c:dateAx` calendar stepping; `c:stockChart` with `c:upDownBars`, `c:ofPieChart` (pie/bar split modes), and `c:radarChart` (standard, marker, filled); and 3-D chart rendering (`bar3DChart` shapes and standard grouping, `line3DChart`, `area3DChart`, `surface3DChart`, and top-down 2-D `surfaceChart` contour bands).
+- **East Asian vertical text, ruby, and punctuation (`f-office-docx`, `f-office-fonts`)**: Added vertical text sections (`w:textDirection` `tbRl`) with upright floating drawings on turned pages, OpenType GSUB `vert` vertical punctuation alternates (`Fonts::vertical_alternate`), upright horizontal runs in vertical lines (*tate-chū-yoko*, `w:eastAsianLayout/@w:vert`), and narrow-base phonetic guide alignment (`w:rubyAlign`).
+- **Equation wrapping, phantoms, matrices, and radicals (`f-office-docx`)**: Added display equation wrapping before binary operators and relations with indented continuation lines, inline equation break-rank selection in lines of text, `m:phant` (`zeroAsc`, `zeroDesc`, `zeroWid`, `show`, `transp`, `ctrlPr`), exact row growth (`m:rSpRule=3`) for equation arrays and matrices, matrix column gaps (`m:cGpRule`/`m:cGp`), and nested radical `RadicalExtraAscender` sizing.
+- **Section vertical justification (`f-office-docx`)**: Implemented `w:vAlign=both` vertical justification across columns, tables, body-anchored floats, `beneathText` vs. `pageBottom` footnotes across compatibility modes, and continuous section joins.
+
+### Fixed
+
+- **VML shapes, gradients, strokes, and rotation (`f-office-docx`, `f-office-drawingml`)**: Fixed linear and rectangular Chebyshev radial `v:fill` gradients (including negative angles, focus, and opacity), floating `v:line` CSS margins, `v:group` combined flip and rotation, `v:roundrect` `arcsize` corner radii, inline VML rotation and shadow axis swapping, and unified stroke gradient bounding boxes (`ShapeLook`).
+- **Fixed-table layout, cell spacing, and pagination (`f-office-docx`)**: Fixed column width resolution from row needs and percent rounding in fixed tables, explicit-width cell spacing, first-row `w:tblPrEx` alignment from compatibility mode 15, vertically merged cell pagination, and inline table interaction with floating wraps.
+- **Turned-line and typography fidelity (`f-office-docx`)**: Aligned turned lines and upright East Asian glyphs to whole device dots on Word for Windows, and fixed East Asian justification, punctuation wrapping, check-box stroke alignment, and page border positioning.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added
@@ -419,7 +435,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/f-hq/f-office/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/f-hq/f-office/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/f-hq/f-office/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/f-hq/f-office/compare/v0.8.0...v0.9.0
