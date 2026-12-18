@@ -11,6 +11,7 @@ mod delete_and_backspace;
 mod documents;
 mod enter_and_tab;
 mod frames;
+mod i18n;
 mod links;
 mod new_tables;
 mod page_menu;
