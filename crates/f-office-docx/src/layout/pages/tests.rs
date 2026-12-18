@@ -1478,7 +1478,7 @@ fn vertically_justifies_blocks_with_valign_both() {
     // Single paragraph stays at top.
     let top_only = valign_layout(
         &format!(
-            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{}"#,
+            "<w:p><w:r><w:t>a</w:t></w:r></w:p>{}",
             sect.replace("both", "top")
         ),
         None,
@@ -1486,7 +1486,7 @@ fn vertically_justifies_blocks_with_valign_both() {
         "TopWithNotes",
     );
     let one = valign_layout(
-        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#),
+        &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
         "TopWithNotes",
@@ -1496,7 +1496,7 @@ fn vertically_justifies_blocks_with_valign_both() {
     // Three paragraphs spread equally from top margin to bottom margin.
     let three = valign_layout(
         &format!(
-            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"#
+            "<w:p><w:r><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p><w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"
         ),
         None,
         15,
@@ -1517,9 +1517,7 @@ fn vertically_justifies_blocks_with_valign_both() {
         r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>y</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#
     );
     let with_tbl = valign_layout(
-        &format!(
-            r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"#
-        ),
+        &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{tbl}<w:p><w:r><w:t>c</w:t></w:r></w:p>{sect}"),
         None,
         15,
         "TopWithNotes",
@@ -1592,7 +1590,7 @@ fn aligns_beneath_text_footnotes_and_mode_dependent_both_notes() {
 }
 
 #[test]
-fn joins_continuous_section_valign_and_includes_floats() {
+fn joins_continuous_section_valign() {
     use super::join_page_align;
     use crate::body::PageAlign;
 
@@ -1620,7 +1618,10 @@ fn joins_continuous_section_valign_and_includes_floats() {
         join_page_align(PageAlign::Both, PageAlign::Center),
         PageAlign::Both
     );
+}
 
+#[test]
+fn centers_floating_shape_with_body() {
     // Floating box in a centered section shifts with the body and extends the aligned height.
     let box_xml = format!(
         concat!(
@@ -1638,13 +1639,13 @@ fn joins_continuous_section_valign_and_includes_floats() {
     );
     let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:vAlign w:val="center"/></w:sectPr>"#;
     let plain = valign_layout(
-        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"#),
+        &format!("<w:p><w:r><w:t>a</w:t></w:r></w:p>{sect}"),
         None,
         15,
         "TopWithNotes",
     );
     let with_box = valign_layout(
-        &format!(r#"<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"#),
+        &format!("<w:p><w:r><w:t>a</w:t></w:r>{box_xml}</w:p>{sect}"),
         None,
         15,
         "TopWithNotes",
