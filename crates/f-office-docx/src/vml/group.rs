@@ -8,7 +8,7 @@ use std::rc::Rc;
 use f_office_drawingml::shape::turned_clockwise;
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_units::measure::decimal_thousandths;
-use f_office_units::scale::THOUSANDTHS;
+use f_office_units::scale::{FULL_TURN, THOUSANDTHS};
 use f_office_units::{Length, div_round_i128, lowest_terms};
 use f_office_vml::css::{self, Style};
 use f_office_xml::{Document, NodeId};
@@ -172,7 +172,8 @@ fn inline_group_room(
 }
 
 /// Rotates all collected `parts` of a `v:group` clockwise about its doubled box center `center2`
-/// by `rotation` (when unflipped). A flipped group with non-zero rotation warns and stays upright.
+/// by `rotation`, adjusting the sign for an odd axis flip (`vml_to_drawingml_rotation`) because
+/// VML rotates before flipping while [`GroupAxis`] flips before this pass.
 fn apply_group_rotation(
     reader: &mut PartReader,
     parts: &mut [(Length, Length, Floating)],
@@ -183,12 +184,9 @@ fn apply_group_rotation(
     if rotation == 0 {
         return;
     }
-    if flip != [false; 2] {
-        reader.feature_not_supported(Feature::VmlRotation);
-        return;
-    }
+    let effective = super::vml_to_drawingml_rotation(rotation, flip).rem_euclid(FULL_TURN);
     for (left, top, part) in parts {
-        rotate_group_part(reader, (left, top), part, center2, rotation);
+        rotate_group_part(reader, (left, top), part, center2, effective);
     }
 }
 

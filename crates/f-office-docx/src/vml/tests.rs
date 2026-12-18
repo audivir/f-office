@@ -372,10 +372,15 @@ fn warns_of_what_it_leaves_out_or_draws_in_another_way() {
             format!(r#"<v:oval style="{floating};rotation:ninety"/>"#),
             vec![("invalid-value", 1)],
         ),
-        // A fill of another type than solid is drawn as a solid fill.
+        // An unsupported fill type (`tile`, `pattern`) warns and falls back to solid fill;
+        // `gradient` and `gradientRadial` are drawn as gradients without a warning.
+        (
+            format!(r#"<v:rect style="{floating}"><v:fill type="tile"/></v:rect>"#),
+            vec![("value-not-supported", 1)],
+        ),
         (
             format!(r#"<v:rect style="{floating}"><v:fill type="gradient"/></v:rect>"#),
-            vec![("value-not-supported", 1)],
+            vec![],
         ),
         // The elements that the reader does not read.
         (
@@ -1358,7 +1363,7 @@ fn reads_the_corners_of_a_rounded_rectangle() {
         r#"<v:roundrect arcsize="10923f" style="position:absolute;width:10pt;height:10pt"/>"#,
     );
     let floating = read_floating(&mut PartReader::new(&doc), doc.root().unwrap()).unwrap();
-    assert_eq!(floating.look.unwrap().geometry, Geometry::RoundRect(8_333));
+    assert_eq!(floating.look.unwrap().geometry, Geometry::RoundRect(16_667));
     // Without a wrap, the shape does not move the text.
     assert_eq!(floating.wrap, None);
     let doc =
@@ -2059,4 +2064,86 @@ fn rotates_and_places_vml_frame_picture_fills() {
         r#"<v:group style="position:absolute;width:160pt;height:100pt" coordorigin="0,0" coordsize="1600,1000"><v:rect style="left:200;top:200;width:1200;height:600" stroked="f"><v:fill r:id="rId3" type="frame"/></v:rect></v:group>"#,
     );
     assert_eq!(group.parts[0].2.picture.as_ref().unwrap().embed, "rId3");
+}
+
+#[test]
+fn adds_vml_line_from_to_to_css_margins_and_rotates_flipped_groups() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let (line, warnings) = read_floating_with_warnings(
+        r#"<v:line style="position:absolute;margin-left:100pt;margin-top:60pt" from="10pt,20pt" to="130pt,80pt"/>"#,
+    );
+    assert!(warnings.is_empty());
+    assert_eq!((line.h.offset, line.v.offset), (pt(110), pt(80)));
+    assert_eq!((line.width, line.height), (pt(120), pt(60)));
+
+    let (neg_line, _) = read_floating_with_warnings(
+        r#"<v:line style="position:absolute;margin-left:100pt;margin-top:60pt" from="-20pt,-10pt" to="80pt,40pt"/>"#,
+    );
+    assert_eq!((neg_line.h.offset, neg_line.v.offset), (pt(80), pt(50)));
+    assert_eq!((neg_line.width, neg_line.height), (pt(100), pt(50)));
+
+    // Flipped group + rotation: VML rotates before flipping, so an odd flip negates the rotation
+    // applied after GroupAxis has already flipped the children.
+    let (group, group_warnings) = read_floating_with_warnings(
+        r#"<v:group style="position:absolute;margin-left:90pt;margin-top:60pt;width:120pt;height:80pt;flip:x;rotation:90" coordorigin="0,0" coordsize="120,80"><v:rect style="position:absolute;left:10;top:10;width:40;height:20"/></v:group>"#,
+    );
+    assert!(group_warnings.is_empty());
+    let (left, top, child) = &group.parts[0];
+    // Original rect center (30, 20), offset from (60, 40) is (-30, -20);
+    // flip:x -> (+30, -20); rotate -90° CW -> (-20, -30) -> center (40, 10) -> top-left (20, 0).
+    assert_eq!((*left, *top), (pt(20), pt(0)));
+    assert_eq!(child.look.as_ref().unwrap().quarter_turns(), Some(3));
+}
+
+#[test]
+fn reads_vml_linear_and_radial_gradients_and_inline_rotation_with_shadow() {
+    use f_office_drawingml::theme::ShapeTheme;
+    use f_office_paint::Item;
+
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let theme = ShapeTheme::default();
+    let frame = Edges::sized(pt(220), pt(80));
+
+    let (linear, lin_warn) = read_floating_with_warnings(
+        r##"<v:rect style="position:absolute;width:220pt;height:80pt" fillcolor="#00FF00"><v:fill type="gradient" color="#FF0000" color2="#0000FF" angle="0"/></v:rect>"##,
+    );
+    assert!(lin_warn.is_empty());
+    let items = linear
+        .look
+        .as_ref()
+        .unwrap()
+        .items_with_theme(&theme, frame, None, None, &[])
+        .unwrap();
+    assert!(
+        items.iter().any(|it| matches!(it, Item::Gradient(_))),
+        "opaque VML linear gradient emits vector GradientItem"
+    );
+
+    let (radial, rad_warn) = read_floating_with_warnings(
+        r##"<v:rect style="position:absolute;width:220pt;height:80pt" fillcolor="#00FF00"><v:fill type="gradientRadial" color="#FFC000" color2="#1F4E79" focusposition="0.5,0.5"/></v:rect>"##,
+    );
+    assert!(rad_warn.is_empty());
+    let resolved = radial
+        .look
+        .as_ref()
+        .unwrap()
+        .resolve_effect_gradient(&theme, frame)
+        .unwrap();
+    assert!(
+        resolved.is_some(),
+        "VML gradientRadial resolves to rectangular effect gradient"
+    );
+
+    let inline_doc = parse(
+        r##"<v:rect style="width:180pt;height:70pt;rotation:25" fillcolor="#4472C4" strokecolor="#1F3864" strokeweight="1.5pt"><v:shadow on="t" color="#7F7F7F" offset="5pt,5pt"/></v:rect>"##,
+    );
+    let mut reader = PartReader::new(&inline_doc);
+    let Some(Content::Drawing(inline)) = super::read(&mut reader, inline_doc.root().unwrap())
+    else {
+        panic!("expected inline drawing");
+    };
+    assert!(reader.finish().is_empty());
+    assert!(inline.shape.vml_shadow.is_some());
+    assert!(inline.height > pt(140), "rotated + shadowed height expands");
+    assert!(inline.width > pt(195), "rotated + shadowed width expands");
 }

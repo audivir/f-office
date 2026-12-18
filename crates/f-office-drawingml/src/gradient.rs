@@ -360,6 +360,52 @@ impl ShapeFillGradient {
         }
     }
 
+    /// Builds a drawable linear gradient from explicit `(place, color)` stops (`0..=100_000`),
+    /// choosing vector `Linear` when every stop is opaque and `Effect` when any stop is translucent.
+    pub(crate) fn from_linear(
+        stops: Vec<(i64, DrawColor)>,
+        angle: i64,
+        scaled: bool,
+        rot_with_shape: bool,
+    ) -> Option<Self> {
+        if stops.len() < FEWEST_STOPS || stops.len() > MOST_STOPS {
+            return None;
+        }
+        if stops.iter().all(|(_, color)| color.opaque()) {
+            Some(Self::Linear(LinearGradient {
+                stops,
+                angle,
+                scaled,
+                rot_with_shape,
+            }))
+        } else {
+            Some(Self::Effect(EffectGradient {
+                stops,
+                kind: EffectGradientKind::Linear { angle, scaled },
+                rot_with_shape,
+            }))
+        }
+    }
+
+    /// Builds a drawable rectangular Chebyshev path gradient centered at `focus` (`0..=100_000`).
+    pub(crate) fn from_rect(
+        stops: Vec<(i64, DrawColor)>,
+        focus: (i64, i64),
+        rot_with_shape: bool,
+    ) -> Option<Self> {
+        if stops.len() < FEWEST_STOPS || stops.len() > MOST_STOPS {
+            return None;
+        }
+        Some(Self::Effect(EffectGradient {
+            stops,
+            kind: EffectGradientKind::Path {
+                kind: PathGradientKind::Rect,
+                focus,
+            },
+            rot_with_shape,
+        }))
+    }
+
     /// The color of the first stop (lowest position).
     pub(crate) fn first_color(&self) -> Option<DrawColor> {
         let stops = match self {

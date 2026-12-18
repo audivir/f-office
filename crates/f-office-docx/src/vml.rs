@@ -1,6 +1,7 @@
 //! VML (`w:pict` and `w:object`), the older drawing markup of ECMA-376 Part 4: pictures in
 //! their text line, and floating shapes, groups, and text boxes.
 
+mod gradient;
 mod group;
 
 use std::rc::Rc;
@@ -312,20 +313,32 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     if flip != [false; 2] {
         floating.look = floating.look.take().map(|look| look.flipped(flip));
     }
-    let quarters = quarter_turns_of(reader, shape, style);
+    let rotation = rotation_of(reader, shape, style);
     let rotate_fill = attach_frame_fill(reader, shape, &mut floating);
     if rotate_fill.is_some() {
         apply_frame_fill_rotation(
             reader,
             &mut floating,
-            quarters * QUARTER_TURN,
+            rotation,
             flip,
             rotate_fill == Some(true),
         );
-    } else {
-        turn_drawing(&mut floating, quarters);
+    } else if rotation != 0 {
+        apply_floating_rotation(reader, &mut floating, rotation, flip, flip);
     }
-    text_box(reader, shape, &mut floating, quarters != 0);
+    let kind = doc
+        .attribute(shape, None, "type")
+        .and_then(|id| reader.shape_type(id.trim().trim_start_matches('#')));
+    if floating.look.is_some() && !rule && !doc.is(shape, V, "line") {
+        floating.vml_shadow = vml_shadow(reader, shape, kind);
+    }
+    let (width, height) = inline_rotated_shadow_room(
+        (width, height),
+        (drawn_width, drawn_height),
+        rotation,
+        floating.vml_shadow,
+    );
+    text_box(reader, shape, &mut floating, rotation != 0);
     Some(Content::Drawing(Rc::new(InlineDrawing {
         width,
         height,
@@ -337,6 +350,35 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         anchor_locked,
         extent: None,
     })))
+}
+
+/// Expands inline room `(room_w, room_h)` for a non-quarter CSS rotation (using the rotated
+/// bounding box of `(drawn_w, drawn_h)`) and/or an active `v:shadow` offset.
+fn inline_rotated_shadow_room(
+    (room_w, room_h): (Length, Length),
+    (drawn_w, drawn_h): (Length, Length),
+    rotation: i64,
+    shadow: Option<VmlShadow>,
+) -> (Length, Length) {
+    let (mut width, mut height) = if rotation != 0 && quarter_turns(rotation).is_none() {
+        let [sin, cos] = fixed::sin_cos(i128::from(rotation) * fixed::ONE);
+        let (sa, ca) = (sin.abs(), cos.abs());
+        let rw = fixed::product(i128::from(drawn_w.units()), ca)
+            + fixed::product(i128::from(drawn_h.units()), sa);
+        let rh = fixed::product(i128::from(drawn_w.units()), sa)
+            + fixed::product(i128::from(drawn_h.units()), ca);
+        (
+            Length::from_units(i64::try_from(rw).unwrap_or(room_w.units())),
+            Length::from_units(i64::try_from(rh).unwrap_or(room_h.units())),
+        )
+    } else {
+        (room_w, room_h)
+    };
+    if let Some(shadow) = shadow {
+        width += Length::from_units(shadow.offset.across.units().abs());
+        height += Length::from_units(shadow.offset.down.units().abs());
+    }
+    (width, height)
 }
 
 /// The horizontal rule of the shape `shape` (`o:hr`), whose style writes the size `width` by
@@ -912,8 +954,8 @@ fn apply_floating_geometry(
         else {
             return false;
         };
-        floating.h.offset = x0.min(x1);
-        floating.v.offset = y0.min(y1);
+        floating.h.offset += x0.min(x1);
+        floating.v.offset += y0.min(y1);
         floating.width = x0.max(x1) - x0.min(x1);
         floating.height = y0.max(y1) - y0.min(y1);
         let flip = [x1 < x0, y1 < y0];
@@ -979,18 +1021,6 @@ fn quarter_turns_of(reader: &mut PartReader, shape: NodeId, style: &Style) -> i6
         reader.feature_not_supported(Feature::VmlRotation);
         0
     })
-}
-
-/// Turns the look or the picture of `floating` clockwise about the center of its box by
-/// `quarters` whole quarter turns ([`quarter_turns_of`]); its box keeps its place and size.
-fn turn_drawing(floating: &mut Floating, quarters: i64) {
-    floating.look = floating
-        .look
-        .take()
-        .map(|look| look.turned(quarters * QUARTER_TURN));
-    if let Some(picture) = &mut floating.picture {
-        picture.turn = turn(quarters, [false; 2]);
-    }
 }
 
 /// Parses a VML `v:imagedata` fraction (`gain` or `blacklevel`) in 100,000ths, supporting
@@ -1358,17 +1388,22 @@ fn on_unless_off(value: Option<&str>) -> bool {
 enum FillType {
     /// One color, the shape's `fillcolor`.
     Solid,
+    /// A linear gradient (`v:fill type="gradient"`).
+    Gradient,
+    /// A rectangular focus gradient (`v:fill type="gradientRadial"`).
+    GradientRadial,
     /// A picture fill (`v:fill type="frame"`).
     Frame,
 }
 
 /// The fill types of VML (`ST_FillType` of `v:fill type`, ECMA-376 Part 4). `solid` draws the
-/// shape's `fillcolor` and `frame` draws the embedded picture of `r:id` over it; `gradient`,
-/// `gradientRadial`, `tile` and `pattern` are drawn as a solid fill, with a warning.
+/// shape's `fillcolor`, `gradient` / `gradientRadial` draw linear / rectangular gradients, and
+/// `frame` draws the embedded picture of `r:id` over it; `tile` and `pattern` are drawn as a
+/// solid fill, with a warning.
 const FILL_TYPE: &Values<FillType> = &Values::new(&[
     own("solid", FillType::Solid),
-    another("gradient", FillType::Solid),
-    another("gradientRadial", FillType::Solid),
+    own("gradient", FillType::Gradient),
+    own("gradientRadial", FillType::GradientRadial),
     another("tile", FillType::Solid),
     another("pattern", FillType::Solid),
     own("frame", FillType::Frame),
@@ -1499,12 +1534,12 @@ fn vml_geometry(
         return Geometry::Ellipse;
     }
     if doc.is(shape, V, "roundrect") {
-        // `arcsize` is the corner radius as a share of half the shorter side, 0.2 by default,
-        // and when it does not read, with a warning.
+        // `arcsize` is the corner radius as a share of the shorter side (0.2 by default, clamped
+        // to 0.5 for a capsule), matching `DrawingML`'s `RoundRect` adjust value.
         let arc = reader
             .or_missing_in(shape, (None, "arcsize"), css::fraction)
             .unwrap_or(VML_ARC_SIZE);
-        return Geometry::RoundRect(arc / 2);
+        return Geometry::RoundRect(arc.min(DRAWING_WHOLE / 2));
     }
     if doc.is(shape, V, "arc") {
         if let Some(custom) = arc_geometry(doc, shape) {
@@ -1743,7 +1778,7 @@ pub(super) fn look_with_geometry(
     // The type of a fill that is drawn: `solid` uses `fillcolor`, `frame` uses `v:fill color`
     // (falling back to `fillcolor`) and `v:fill opacity` beneath its picture, and the table warns
     // of the others.
-    let (fill, fill_opacity) = if fill_on {
+    let (fill, fill_opacity, gradient_kind) = if fill_on {
         let fill_type =
             fill_child.and_then(|fill| reader.enumeration_in(fill, (None, "type"), FILL_TYPE));
         match fill_type {
@@ -1755,8 +1790,10 @@ pub(super) fn look_with_geometry(
                 let opacity = fill_child
                     .and_then(|f| reader.or_missing_in(f, (None, "opacity"), vml_color_fraction))
                     .map_or(Opacity::FULL, Opacity::clamped);
-                (Some(color), opacity)
+                (Some(color), opacity, None)
             }
+            Some(FillType::Gradient) => (Some(Rgb::WHITE), Opacity::FULL, Some(false)),
+            Some(FillType::GradientRadial) => (Some(Rgb::WHITE), Opacity::FULL, Some(true)),
             Some(FillType::Solid) | None => (
                 Some(
                     reader
@@ -1764,10 +1801,11 @@ pub(super) fn look_with_geometry(
                         .unwrap_or(Rgb::WHITE),
                 ),
                 Opacity::FULL,
+                None,
             ),
         }
     } else {
-        (None, Opacity::FULL)
+        (None, Opacity::FULL, None)
     };
     // A `v:stroke` child gives the line's color and weight too, and wins over the shape's
     // attributes (ECMA-376 Part 4, 14.1.2.21). A color that does not read counts as missing,
@@ -1790,7 +1828,13 @@ pub(super) fn look_with_geometry(
             .unwrap_or(VML_STROKE_WEIGHT);
         (color, width)
     });
-    ShapeLook::plain(geometry, fill, line).with_fill_opacity(fill_opacity)
+    let look = ShapeLook::plain(geometry, fill, line).with_fill_opacity(fill_opacity);
+    match (gradient_kind, fill_child) {
+        (Some(radial), Some(fill_node)) => {
+            gradient::apply_vml_gradient(reader, shape, fill_node, radial, look)
+        }
+        _ => look,
+    }
 }
 
 /// Parses a VML `v:stroke weight` or `v:shape strokeweight` value. Explicit units (`pt`, `px`,

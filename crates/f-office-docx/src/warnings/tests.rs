@@ -1844,7 +1844,8 @@ fn warns_of_the_vml_that_it_does_not_draw_with_its_part_and_holds_no_text() {
         pict(&format!(
             r##"<v:shape type="#_x0000_t5" style="{floating}"/>"##
         )),
-        pict(r#"<v:rect style="width:10pt;height:10pt;rotation:30"><v:fill type="pattern"/></v:rect>"#),
+        pict(r#"<v:rect style="width:10pt;height:10pt"><v:fill type="pattern"/></v:rect>"#),
+        pict(r#"<v:group style="width:10pt;height:10pt;rotation:30"/>"#),
         // A picture in its line with an unsupported VML color attribute, whose image the package lacks.
         pict(
             r#"<v:shape style="width:10pt;height:10pt"><v:imagedata r:id="lost" embosscolor="gray"/></v:shape>"#,
@@ -1852,7 +1853,7 @@ fn warns_of_the_vml_that_it_does_not_draw_with_its_part_and_holds_no_text() {
         pict("<v:polyline/><v:image/>"),
     ]
     .concat();
-    let header = pict(r#"<v:oval style="width:10pt;height:10pt;rotation:100"/>"#);
+    let header = pict(r#"<v:group style="width:10pt;height:10pt;rotation:100"/>"#);
     let (_, warnings) = laid_out(&body, &header);
     let feature = |part: &str, feature| Warning::FeatureNotSupported {
         part: Name::new(part),

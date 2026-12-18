@@ -878,6 +878,41 @@ impl ShapeLook {
         self
     }
 
+    /// Attaches a linear gradient fill with explicit `(place, rgb, opacity)` stops (`0..=100_000`),
+    /// clockwise `angle` in 60,000ths of a degree, box-`scaled` axis flag, and `rot_with_shape`.
+    #[must_use]
+    pub fn with_linear_gradient(
+        mut self,
+        stops: Vec<(i64, Rgb, Opacity)>,
+        angle: i64,
+        scaled: bool,
+        rot_with_shape: bool,
+    ) -> Self {
+        let stops = stops
+            .into_iter()
+            .map(|(pos, rgb, opacity)| (pos, DrawColor::rgb(rgb).with_opacity(opacity)))
+            .collect();
+        self.fill_gradient = ShapeFillGradient::from_linear(stops, angle, scaled, rot_with_shape);
+        self
+    }
+
+    /// Attaches a rectangular Chebyshev path gradient fill with explicit `(place, rgb, opacity)`
+    /// stops (`0..=100_000`), `focus` center in `0..=100_000`, and `rot_with_shape`.
+    #[must_use]
+    pub fn with_rect_gradient(
+        mut self,
+        stops: Vec<(i64, Rgb, Opacity)>,
+        focus: (i64, i64),
+        rot_with_shape: bool,
+    ) -> Self {
+        let stops = stops
+            .into_iter()
+            .map(|(pos, rgb, opacity)| (pos, DrawColor::rgb(rgb).with_opacity(opacity)))
+            .collect();
+        self.fill_gradient = ShapeFillGradient::from_rect(stops, focus, rot_with_shape);
+        self
+    }
+
     /// The shape mirrored across (`flip[0]`) and down (`flip[1]`), such as a line that runs up
     /// to the right.
     #[must_use]
