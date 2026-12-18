@@ -1255,6 +1255,7 @@ pub(super) fn legend_order(chart: &Columns) -> Vec<&Series> {
         ChartGroup::Bars { .. }
         | ChartGroup::Columns { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }

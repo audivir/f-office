@@ -338,6 +338,8 @@ pub struct Columns {
     /// Whether a scatter or bubble chart's X or Y `<c:valAx>` explicitly sets
     /// `<c:crossBetween val="between"/>`, shifting the axis crossing by `-0.5` in data units.
     pub scatter_cross_between: ScatterCrossBetween,
+    /// Optional depth-axis (`<c:serAx>`) label settings for 3-D depth-series and surface charts.
+    pub(crate) series_axis: Option<Box<SeriesAxis>>,
 }
 
 /// Whether line/scatter segments break at blank points or span across them (`<c:dispBlanksAs>`).
@@ -1054,6 +1056,8 @@ pub enum ChartGroup {
         gap_depth: i64,
         /// Whether the series' columns stand side by side, stacked, or 100%-stacked.
         stacking: BarStacking,
+        /// Whether series stand in separate depth rows (`c:grouping val="standard"`).
+        depth_series: bool,
         /// The view.
         view: ColumnView,
         /// The floor, side wall, and back wall fills and outlines (`[floor, sideWall, backWall]`).
@@ -1061,6 +1065,9 @@ pub enum ChartGroup {
         /// The shape of each series' columns, in the order of the series.
         shapes: Vec<BarShape>,
     },
+    /// A 3-D line (`c:line3DChart`), 3-D area (`c:area3DChart`), 3-D surface (`c:surface3DChart`),
+    /// or top-down 2-D surface (`c:surfaceChart`) group drawn in a single 3-D scene picture.
+    Scene3D(Box<Scene3DGroup>),
     /// A doughnut (`c:doughnutChart`), on a target that draws it (`PlotRules::doughnut_group`):
     /// one concentric annular ring per series from inside (`hole_size` percent of the outer
     /// radius) out to the outer circle, each ring's slices colored by its `SeriesFill::Points`.
@@ -1096,6 +1103,11 @@ pub enum ChartGroup {
 }
 
 impl ChartGroup {
+    /// Whether this group draws inside a 3-D scene picture (`Columns3D` or `Scene3D`).
+    pub(crate) const fn is_3d(&self) -> bool {
+        matches!(self, Self::Columns3D { .. } | Self::Scene3D(_))
+    }
+
     /// Whether a chart of this group draws a blank point of a series, as its `c:dispBlanksAs`
     /// says, where the target draws blank points.
     const fn has_blank_points(&self) -> bool {
@@ -1103,6 +1115,7 @@ impl ChartGroup {
             Self::Columns { .. }
             | Self::Bars { .. }
             | Self::Columns3D { .. }
+            | Self::Scene3D(_)
             | Self::Lines { .. }
             | Self::Areas { .. }
             | Self::Scatter { .. }
@@ -1128,6 +1141,10 @@ impl ChartGroup {
             | Self::Bars { stacking, .. }
             | Self::Columns3D { stacking, .. }
             | Self::Combo { stacking, .. } => Some(stacking),
+            Self::Scene3D(ref scene) => match scene.kind {
+                Scene3DKind::Areas { stacking } => Some(stacking),
+                Scene3DKind::Lines | Scene3DKind::Surface { .. } => None,
+            },
             Self::Lines { .. }
             | Self::Areas { .. }
             | Self::Scatter { .. }
@@ -1152,6 +1169,7 @@ impl ChartGroup {
             Self::Columns { .. }
             | Self::Bars { .. }
             | Self::Columns3D { .. }
+            | Self::Scene3D(_)
             | Self::Scatter { .. }
             | Self::Bubble(_)
             | Self::Pie { .. }
@@ -1603,9 +1621,10 @@ impl Columns {
     #[must_use]
     pub(crate) fn bar_series(&self) -> &[Series] {
         match self.group {
-            ChartGroup::Columns { .. } | ChartGroup::Bars { .. } | ChartGroup::Columns3D { .. } => {
-                &self.series
-            }
+            ChartGroup::Columns { .. }
+            | ChartGroup::Bars { .. }
+            | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_) => &self.series,
             ChartGroup::Combo { bar_count, .. } => self.series.get(..bar_count).unwrap_or_default(),
             ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
@@ -1631,6 +1650,7 @@ impl Columns {
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Bubble(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. }
@@ -1652,6 +1672,7 @@ impl Columns {
             | ChartGroup::OfPie(_)
             | ChartGroup::Radar(_)
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Areas { .. } => ChartReason::OtherGroup,
             ChartGroup::Combo { .. } => ChartReason::NotOneGroup,
             ChartGroup::Columns {
@@ -4937,6 +4958,8 @@ enum Group {
     OfPie(of_pie::OfPieMarkup),
     /// A 2-D radar chart (`c:radarChart`).
     Radar(radar::RadarMarkup),
+    /// A 3-D line, 3-D area, 3-D surface, or 2-D surface chart.
+    Scene3D(columns_3d::Scene3DMarkup),
 }
 
 /// A 2-D area chart (`c:areaChart`, ECMA-376 Part 1, 21.2.2.4).
@@ -6356,7 +6379,7 @@ impl Group {
             .collect();
         let group_labels = doc.child(node, C, "dLbls");
         if let Some(non_bar) =
-            Self::read_non_bar(reader, node, (series.clone(), group_labels), view)
+            Self::read_non_bar(reader, node, (series.clone(), group_labels), (view, walls))
         {
             return Ok(non_bar);
         }
@@ -6403,7 +6426,7 @@ impl Group {
         reader: &mut PartReader,
         node: NodeId,
         parts: (Vec<NodeId>, Option<NodeId>),
-        view: Option<NodeId>,
+        (view, walls): (Option<NodeId>, &Option<[WallLook; 3]>),
     ) -> Option<Self> {
         let doc = reader.doc;
         if doc.is(node, C, "lineChart") {
@@ -6412,6 +6435,27 @@ impl Group {
             Some(Self::Lines(Lines::read_stock(reader, node, parts)))
         } else if doc.is(node, C, "areaChart") {
             Some(Self::Areas(Areas::read(reader, node, parts)))
+        } else if doc.is(node, C, "line3DChart") {
+            Some(Self::Scene3D(columns_3d::Scene3DMarkup::read_line_3d(
+                reader,
+                node,
+                parts,
+                (view, walls.clone()),
+            )))
+        } else if doc.is(node, C, "area3DChart") {
+            Some(Self::Scene3D(columns_3d::Scene3DMarkup::read_area_3d(
+                reader,
+                node,
+                parts,
+                (view, walls.clone()),
+            )))
+        } else if doc.is(node, C, "surface3DChart") || doc.is(node, C, "surfaceChart") {
+            Some(Self::Scene3D(columns_3d::Scene3DMarkup::read_surface(
+                reader,
+                node,
+                parts,
+                (view, walls.clone()),
+            )))
         } else if doc.is(node, C, "scatterChart") {
             Some(Self::Scatter(Scatter::read(reader, node, parts)))
         } else if doc.is(node, C, "bubbleChart") {
@@ -7113,7 +7157,7 @@ fn assign_marker_style_color(
 /// The series/slice color palette of a supported Office chart style (`1..=48` and their Office
 /// 2010 `c14:style` counterparts `101..=148`, plus omitted style = style 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StylePalette {
+pub(crate) enum StylePalette {
     /// Column 0 of light-background rows (`1, 9, 17, 25, 33`): monochrome `dk1` cycling
     /// [`CHART_STYLE_DARK_TINTS`] across cycles of six with the lightness ramp.
     DarkMono,
@@ -7187,7 +7231,7 @@ fn style_slot_count(series: &[ChartSeries], offset: usize) -> usize {
 }
 
 /// The color that `palette` gives item `index` of a group of `count` items (series or slices).
-pub(super) fn style_color_for(
+pub(crate) fn style_color_for(
     palette: StylePalette,
     index: usize,
     count: usize,
@@ -7730,6 +7774,7 @@ impl Part {
                 vary_points: resolved.vary_points,
                 span_blanks,
                 scatter_cross_between,
+                series_axis: axis_text.series_axis,
             },
         };
         if dark_style {
@@ -8014,6 +8059,7 @@ fn resolve_vary_points(
             legend_names,
         }),
         ChartGroup::Areas { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Combo { .. }
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
@@ -8115,6 +8161,9 @@ pub(super) fn apply_dark_text_defaults(columns: &mut Columns) {
     fill_default_color(&mut columns.legend_fill, &fallback);
     if let Some(secondary) = &mut columns.secondary_axis {
         apply_dark_secondary_defaults(secondary, &fallback);
+    }
+    if let Some(series_axis) = &mut columns.series_axis {
+        fill_default_color(&mut series_axis.label_fill, &fallback);
     }
     for ser in &mut columns.series {
         if let SeriesLabels::Values(label) = &mut ser.labels {
@@ -8264,7 +8313,7 @@ fn drawn_lines(
         category_axis.line,
         category_axis.tick_marks,
     );
-    let is_2d = !matches!(group, ChartGroup::Columns3D { .. });
+    let is_2d = !group.is_3d();
     let x_gridlines = (group.is_xy_values() || (axis_lines && is_2d))
         .then_some(category_axis.gridlines)
         .flatten();
@@ -8318,7 +8367,7 @@ fn axis_crossings(
         return matches!((category, value), (Crossing::AutoZero, Crossing::AutoZero))
             .then_some((CategoryCrossing::AutoZero, ValueCrossing::Start));
     }
-    let allow_extended = !matches!(group, ChartGroup::Columns3D { .. });
+    let allow_extended = !group.is_3d();
     rules.axis_crossings(category, value, allow_extended)
 }
 
@@ -8542,6 +8591,9 @@ fn drawn_group(
                 rules,
                 warnings,
             );
+        }
+        Ok([Group::Scene3D(scene)]) => {
+            return scene.drawn(style_palette, rules);
         }
         // Pies, doughnuts, and of-pies have their own drawn cases (`pie::part`, `pie::doughnut_part`, `of_pie::part`).
         Ok([Group::Pie(_) | Group::Doughnut(_) | Group::OfPie(_)]) => {
@@ -9098,6 +9150,7 @@ fn retain_group_looks(group: &mut ChartGroup, keep: &[bool]) -> Result<(), Chart
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::OfPie(_) => {}
@@ -9209,6 +9262,7 @@ fn drawn_series_of(
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Areas { .. }
             | ChartGroup::Bubble(_)
             | ChartGroup::Combo {
@@ -9286,7 +9340,7 @@ const fn drawn_label_positions(
     if is_combo_area
         || matches!(
             group,
-            ChartGroup::Columns3D { .. } | ChartGroup::Areas { .. }
+            ChartGroup::Columns3D { .. } | ChartGroup::Scene3D(_) | ChartGroup::Areas { .. }
         )
     {
         &[DataLabelPosition::Default]
@@ -9371,6 +9425,8 @@ struct AxisText {
     titles: Look<AxisTitles>,
     /// The unit label of the value axis in a form that F-Office draws ([`drawn_unit_label`]).
     unit_label: Option<Box<AxisTitle>>,
+    /// Resolved depth-axis (`<c:serAx>`) label settings, when present on a 3-D chart.
+    series_axis: Option<Box<SeriesAxis>>,
 }
 
 /// The axis across and the value axis of a drawn case whose group is `group`, with the size
@@ -9401,24 +9457,29 @@ fn drawn_axes(
     let text_categories = has_text_categories(series);
     let numeric_categories = date_axis::has_numeric_categories(series);
     let cat_ctx = (text_categories, numeric_categories, rules);
-    let (mut category_axis, mut value_axis, secondary_axes) = match group {
+    let (mut category_axis, mut value_axis, secondary_axes, raw_series_axis) = match group {
         ChartGroup::Scatter { .. } | ChartGroup::Bubble(_) => {
             let (x, y) = x_and_y(axes, rules)?;
-            (x, y, None)
+            (x, y, None, None)
         }
         ChartGroup::Combo { .. }
         | ChartGroup::Lines {
             secondary: Some(_), ..
-        } if axes.len() > 2 => combo_secondary_axes(axes, line_ax_ids, cat_ctx)?,
+        } if axes.len() > 2 => {
+            let (cat, val, sec) = combo_secondary_axes(axes, line_ax_ids, cat_ctx)?;
+            (cat, val, sec, None)
+        }
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
-            let (cat, val) = category_and_value(axes, cat_ctx).ok_or(ChartReason::Axes)?;
-            (cat, val, None)
+            let (cat, val, ser) =
+                category_value_and_series(axes, cat_ctx).ok_or(ChartReason::Axes)?;
+            (cat, val, None, ser)
         }
         // Pies, doughnuts, and of-pies have no axes and their own drawn cases.
         ChartGroup::Pie { .. } | ChartGroup::Doughnut { .. } | ChartGroup::OfPie(_) => {
@@ -9427,8 +9488,7 @@ fn drawn_axes(
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
     let forms = axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?;
-    let allow_extended_scale =
-        rules.draws_style_look() && !matches!(group, ChartGroup::Columns3D { .. });
+    let allow_extended_scale = rules.draws_style_look() && !group.is_3d();
     check_value_scale(&value_axis, allow_extended_scale)?;
     if let Some(sec) = sec_val_ref {
         check_value_scale(sec, allow_extended_scale)?;
@@ -9474,6 +9534,21 @@ fn drawn_axes(
         text,
         &mut warnings,
     );
+    let series_axis = raw_series_axis.map(|ser| {
+        let (ser_bold, ser_italic) = ser.label_emphasis.drawn(text.bold);
+        warnings.extend(ser.label_fill.warnings, std::convert::identity);
+        Box::new(SeriesAxis {
+            hidden: ser.deleted || ser.labels == LabelPosition::None,
+            label_size: text.size(ser.label_size),
+            font: text.font(ser.label_font),
+            style: AxisTextStyle {
+                bold: ser_bold,
+                italic: ser_italic,
+                caps: ser.label_emphasis.capitals(text.caps),
+            },
+            label_fill: ser.label_fill.value,
+        })
+    });
     let axis_text = AxisText {
         size,
         value_size,
@@ -9489,6 +9564,7 @@ fn drawn_axes(
         forms,
         titles: Warned::new(titles, warnings),
         unit_label,
+        series_axis,
     };
     apply_group_axis_settings(group, &category_axis, &value_axis);
     Ok((category_axis, value_axis, secondary_axes, axis_text))
@@ -9721,6 +9797,7 @@ fn category_cross(
         ChartGroup::Lines { .. } | ChartGroup::Columns { .. } | ChartGroup::Combo { .. } => false,
         ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Scatter { .. }
         | ChartGroup::Bubble(_)
         | ChartGroup::Pie { .. }
@@ -9770,17 +9847,15 @@ fn axis_forms(
     let allow_edges = is_2d_category && rules.draws_low_labels();
     let reversed = category.scaling.orientation == Orientation::MaxMin
         && rules.draws_style_look()
-        && !matches!(
-            group,
-            ChartGroup::Scatter { .. } | ChartGroup::Bubble(_) | ChartGroup::Columns3D { .. }
-        );
+        && !matches!(group, ChartGroup::Scatter { .. } | ChartGroup::Bubble(_))
+        && !group.is_3d();
     let forms = AxisForms {
         value_labels: resolved_value_labels(value, allow_hidden, allow_edges),
         category_hidden: (category.deleted || category.labels == LabelPosition::None)
             && allow_hidden,
         low_labels: !category.deleted
             && category.labels == LabelPosition::Low
-            && (is_2d_category || matches!(group, ChartGroup::Columns3D { .. }))
+            && (is_2d_category || group.is_3d())
             && rules.draws_low_labels(),
         high_labels: !category.deleted && category.labels == LabelPosition::High && allow_edges,
         category_label_skip: category.label_skip,
@@ -9849,15 +9924,20 @@ fn is_category_axis(
     }
 }
 
-/// The one category axis (`catAx` or supported `dateAx`) and the one value axis of `axes`, or
-/// `None` when it has another number of either.
-fn category_and_value(axes: Vec<Axis>, cat_ctx: (bool, bool, PlotRules)) -> Option<(Axis, Axis)> {
-    let (mut category, mut value) = (None, None);
+/// The one category axis (`catAx` or supported `dateAx`), the one value axis, and an optional
+/// series depth axis (`serAx`) of `axes`, or `None` when it has another number of any kind.
+fn category_value_and_series(
+    axes: Vec<Axis>,
+    cat_ctx: (bool, bool, PlotRules),
+) -> Option<(Axis, Axis, Option<Axis>)> {
+    let (mut category, mut value, mut series) = (None, None, None);
     for axis in axes {
         let slot = if is_category_axis(&axis, cat_ctx) {
             &mut category
         } else if axis.kind == AxisKind::Value {
             &mut value
+        } else if axis.kind == AxisKind::Series {
+            &mut series
         } else {
             continue;
         };
@@ -9865,7 +9945,7 @@ fn category_and_value(axes: Vec<Axis>, cat_ctx: (bool, bool, PlotRules)) -> Opti
             return None;
         }
     }
-    Some((category?, value?))
+    Some((category?, value?, series))
 }
 
 /// The line of a chart element (`a:ln` of its `c:spPr`), as a shape whose geometry is a line,
@@ -10738,6 +10818,7 @@ impl Columns {
             vary_points: None,
             span_blanks: BlankSpan::Gap,
             scatter_cross_between: ScatterCrossBetween::default(),
+            series_axis: None,
         }
     }
 }
@@ -10757,7 +10838,9 @@ pub use bubble::{BubbleGroup, BubbleSizeRepresents};
 pub use of_pie::{OfPieGroup, OfPieSplit, OfPieType};
 pub use radar::{RadarGroup, RadarStyle};
 
-pub(crate) use columns_3d::{BarShape, ColumnView, WallLook};
+pub(crate) use columns_3d::{
+    BarShape, ColumnView, Scene3DGroup, Scene3DKind, SeriesAxis, WallLook,
+};
 pub use error_bars::{ErrorBarType, ErrorBarValue, ErrorBars};
 pub(crate) use pie::PieView;
 #[cfg(test)]

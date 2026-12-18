@@ -968,6 +968,7 @@ pub(super) fn radial_part(
             vary_points: None,
             span_blanks: super::BlankSpan::Gap,
             scatter_cross_between: super::ScatterCrossBetween::default(),
+            series_axis: None,
         },
     };
     if line_mode.is_dark() {

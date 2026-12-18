@@ -454,6 +454,62 @@ pub struct ColumnChart {
     /// otherwise a perspective frustum with vertical field of view `angle_of_view` fits all
     /// eight corners of the rotated box leaving `margin` on each side.
     pub perspective: Option<(Angle, Share)>,
+    /// Flat-lit 3-D triangular facets (3-D lines, 3-D area prisms, and filled surfaces) in the
+    /// chart's `[0..front_width] x [0..front_height] x [0..floor_depth]` coordinates.
+    pub facets: Vec<ChartFacet>,
+    /// 3-D colored line strokes (wireframe surface edges, contour isolines, and axis ticks) in
+    /// the chart's 3-D coordinates.
+    pub strokes: Vec<ChartStroke>,
+}
+
+/// A flat-lit 3-D triangular facet inside a [`ColumnChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChartFacet {
+    /// The three triangle vertices `[across, up, depth]` in picture pixels.
+    pub vertices: [[PixelLength; 3]; 3],
+    /// The base RGB fill color, lit by the facet's viewer-facing geometric normal.
+    pub color: [u8; 3],
+}
+
+impl ChartFacet {
+    /// A 3-D triangular facet with `vertices` and base fill `color`.
+    #[must_use]
+    pub const fn new(vertices: [[PixelLength; 3]; 3], color: [u8; 3]) -> Self {
+        Self { vertices, color }
+    }
+}
+
+/// A 3-D line stroke inside a [`ColumnChart`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ChartStroke {
+    /// The starting 3-D endpoint `[across, up, depth]` in picture pixels.
+    pub from: [PixelLength; 3],
+    /// The ending 3-D endpoint `[across, up, depth]` in picture pixels.
+    pub to: [PixelLength; 3],
+    /// The stroke width in picture pixels.
+    pub width: PixelLength,
+    /// The stroke RGB color.
+    pub color: [u8; 3],
+}
+
+impl ChartStroke {
+    /// A 3-D stroke from `from` to `to` of `width` in `color`.
+    #[must_use]
+    pub const fn new(
+        from: [PixelLength; 3],
+        to: [PixelLength; 3],
+        width: PixelLength,
+        color: [u8; 3],
+    ) -> Self {
+        Self {
+            from,
+            to,
+            width,
+            color,
+        }
+    }
 }
 
 /// The fill and border stroke of a 3-D chart wall or floor (`c:floor`, `c:sideWall`, `c:backWall`).
@@ -500,6 +556,8 @@ impl ColumnChart {
             vertical_gridlines: Vec::new(),
             columns: Vec::new(),
             perspective: None,
+            facets: Vec::new(),
+            strokes: Vec::new(),
         }
     }
 
@@ -567,6 +625,10 @@ pub struct Column {
     pub fill: [u8; 3],
     /// Its shape in its box.
     pub shape: ColumnShape,
+    /// Whether a non-box shape (`Cylinder`, `Cone`, `Pyramid`) lies horizontally along `+X` from
+    /// `left` to `right` instead of standing vertically along `+Y` from `bottom` to
+    /// `bottom + height`.
+    pub horizontal: bool,
 }
 
 impl Column {
@@ -588,6 +650,7 @@ impl Column {
             back,
             fill,
             shape: ColumnShape::Box,
+            horizontal: false,
         }
     }
 
@@ -602,6 +665,13 @@ impl Column {
     #[must_use]
     pub const fn with_shape(mut self, shape: ColumnShape) -> Self {
         self.shape = shape;
+        self
+    }
+
+    /// Returns this column oriented horizontally (`true`) or vertically (`false`).
+    #[must_use]
+    pub const fn with_horizontal(mut self, horizontal: bool) -> Self {
+        self.horizontal = horizontal;
         self
     }
 }

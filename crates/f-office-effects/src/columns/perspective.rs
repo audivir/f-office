@@ -11,9 +11,12 @@
 //! true camera depth.
 
 use super::light::{FRONT, FlatLight, SIDE, TOP, TOWARD_LIGHT};
-use super::{Vector, dot, pixels, share_of, unit};
+use super::{Vector, dot, facet_normal, pixels, share_of, unit};
 use crate::samples::{Projected, Triangle, TriangleFill};
-use crate::{Angle, Column, ColumnChart, DEGREE, PicturePoint, PixelLength, Share, WHOLE, trig};
+use crate::{
+    Angle, ChartFacet, ChartStroke, Column, ColumnChart, ColumnShape, DEGREE, PicturePoint,
+    PixelLength, Share, WHOLE, trig,
+};
 
 /// Half of a full turn in sixty-thousandths of a degree (180 degrees).
 const HALF_TURN: i64 = 180 * DEGREE;
@@ -33,7 +36,7 @@ const BORDER_DEPTH_BIAS: f64 = 1.2e-3;
 const LINE_DEPTH_BIAS: f64 = 6.0e-4;
 
 /// Camera parameters for a perspective or 3-D orthographic [`ColumnChart`].
-struct Camera {
+pub(super) struct Camera {
     size: (f64, f64),
     center: Vector,
     box_diag: f64,
@@ -72,7 +75,7 @@ impl Camera {
             pixels(chart.front_height),
             pixels(chart.floor_depth),
         );
-        if pw <= 0.0 || ph <= 0.0 || fw <= 0.0 || fh <= 0.0 || fd < 0.0 {
+        if pw <= 0.0 || ph <= 0.0 || fw <= 0.0 || fh < 0.0 || fd < 0.0 || (fh == 0.0 && fd == 0.0) {
             return None;
         }
         let m = f64::from(margin.0) / f64::from(WHOLE);
@@ -119,7 +122,7 @@ impl Camera {
     }
 
     /// Projects a model-space point `point` into picture pixels with camera depth plus `bias`.
-    fn project(&self, point: Vector, bias: f64) -> Projected {
+    pub(super) fn project(&self, point: Vector, bias: f64) -> Projected {
         let [x1, y2, z2] = self.rotate(point);
         match self.mode {
             Mode::Ortho { scale, base_depth } => Projected {
@@ -145,7 +148,7 @@ impl Camera {
     }
 
     /// Unit vector from `point` toward the viewer, in model space.
-    fn viewer_at(&self, point: Vector) -> Vector {
+    pub(super) fn viewer_at(&self, point: Vector) -> Vector {
         match self.mode {
             Mode::Ortho { .. } => unit(inv_rotate(
                 [0.0, 0.0, -1.0],
@@ -167,8 +170,16 @@ impl Camera {
         }
     }
 
-    /// Directional light unit vector in model space (mirrored horizontally when `rotY > 180°`).
+    /// Directional light unit vector in model space (mirrored horizontally when `rotY > 180°`, or
+    /// rotated from camera space when viewing straight down at `rotX = 90°`).
     fn light_dir(&self) -> Vector {
+        if self.sin_cos_tilt.1.abs() < 1e-6 {
+            return unit(inv_rotate(
+                TOWARD_LIGHT,
+                self.sin_cos_turn,
+                self.sin_cos_tilt,
+            ));
+        }
         let lx = if self.right_side_wall {
             -TOWARD_LIGHT[0]
         } else {
@@ -223,9 +234,46 @@ pub(crate) fn triangles(
     push_walls(&camera, light_dir, chart, (width, height, depth), &mut out);
     push_gridlines(&camera, chart, (width, height, depth), &mut out);
     for column in &chart.columns {
-        push_box(&camera, light_dir, column, &mut out);
+        if column.shape == ColumnShape::Box {
+            push_box(&camera, light_dir, column, &mut out);
+        } else {
+            super::shapes::push_perspective(&camera, column, &mut out);
+        }
+    }
+    for facet in &chart.facets {
+        push_facet(&camera, light_dir, facet, &mut out);
+    }
+    let stroke_bias = -camera.depth_scale() * LINE_DEPTH_BIAS;
+    for stroke in &chart.strokes {
+        push_stroke(&camera, stroke, stroke_bias, &mut out);
     }
     Some(out)
+}
+
+/// Emits one flat-lit 3-D triangle facet with its normal oriented toward the viewer.
+fn push_facet(camera: &Camera, light_dir: Vector, facet: &ChartFacet, out: &mut Vec<Triangle>) {
+    let pts = facet.vertices.map(|v| v.map(pixels));
+    let mid = [
+        (pts[0][0] + pts[1][0] + pts[2][0]) / 3.0,
+        (pts[0][1] + pts[1][1] + pts[2][1]) / 3.0,
+        (pts[0][2] + pts[1][2] + pts[2][2]) / 3.0,
+    ];
+    let normal = facet_normal(pts, camera.viewer_at(mid));
+    let proj = pts.map(|p| camera.project(p, 0.0));
+    let lit =
+        pts.map(|p| FlatLight::directed(light_dir, camera.viewer_at(p)).corner(normal, facet.color));
+    out.push(Triangle {
+        corners: proj,
+        fill: TriangleFill::Lit(lit),
+    });
+}
+
+/// Emits one 3-D colored line stroke with screen-space half-width scaled by the camera center.
+fn push_stroke(camera: &Camera, stroke: &ChartStroke, bias: f64, out: &mut Vec<Triangle>) {
+    let from = stroke.from.map(pixels);
+    let to = stroke.to.map(pixels);
+    let half = camera.center_scale() * pixels(stroke.width) / 2.0;
+    push_line(camera, (from, to), half, stroke.color, bias, out);
 }
 
 /// Emits wall fills and borders (`floor`, `sideWall`, `backWall`) in perspective 3-D.
@@ -562,7 +610,7 @@ fn ortho_mode((pw, ph): (f64, f64), corners: &[Vector; 8], m: f64) -> Option<Mod
     // rasterized triangles is linear in z to well below coplanar bias tolerances.
     (scale > 0.0).then_some(Mode::Ortho {
         scale,
-        base_depth: max_z * 1.0e4 + 10.0,
+        base_depth: max_z.max(max_x).max(max_y) * 1.0e4 + 10.0,
     })
 }
 

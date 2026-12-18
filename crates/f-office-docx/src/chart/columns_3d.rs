@@ -12,15 +12,18 @@ use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use super::{
-    BarDirection, BarGrouping, BarStacking, ChartGroup, ChartReason, Flag, PlotRules, read_value,
-    val_case,
+    AxisTextStyle, BarDirection, BarGrouping, BarStacking, ChartGroup, ChartReason, ChartSeries,
+    DrawnGroup, Flag, PlotRules, StylePalette, line_or_area_grouping, read_value, style_color_for,
+    style_slot_count, val_case,
 };
 use crate::ns::{A, C};
 use crate::params::{
     CHART_DEPTH_PERCENT, CHART_DEPTH_PERCENTS, CHART_GAP_DEPTH, CHART_HEIGHT_PERCENTS,
     CHART_LARGEST_GAP, CHART_VIEW_DEFAULT_PERSPECTIVE, CHART_VIEW_LARGEST_PERSPECTIVE,
 };
+use crate::props::FontRef;
 use crate::reader::PartReader;
+use f_office_warnings::Warned;
 
 /// The largest tilt and turn of a drawn right-angle 3-D column chart's view, in degrees: a
 /// quarter turn.
@@ -74,6 +77,283 @@ pub(crate) struct WallLook {
     /// Solid outline of the wall, read as a line shape (`a:ln`), or `None` when omitted or
     /// `a:noFill`.
     pub(crate) line: Option<ShapeLook>,
+}
+
+/// The kind of a non-bar 3-D (or top-down 2-D surface) chart group (`c:line3DChart`,
+/// `c:area3DChart`, `c:surface3DChart`, or `c:surfaceChart`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Scene3DKind {
+    /// `<c:line3DChart>`: one 3-D ribbon strip per series depth row (`grouping="standard"`).
+    Lines,
+    /// `<c:area3DChart>`: `Clustered` (`standard`, one prism per series depth row), `Stacked`, or
+    /// `PercentStacked` (single depth slice).
+    Areas {
+        /// Stacking mode of the 3-D area series.
+        stacking: BarStacking,
+    },
+    /// `<c:surface3DChart>` or top-down 2-D `<c:surfaceChart>`.
+    Surface {
+        /// Whether `<c:wireframe val="1"/>` draws contour-colored wireframe strokes instead of
+        /// filled shaded elevation bands.
+        wireframe: bool,
+        /// Whether the chart is a top-down 2-D `<c:surfaceChart>` (`rotX = 90°`, `rotY = 0°`).
+        top_down: bool,
+        /// Style palette used to color elevation bands when series omit explicit `<c:spPr>`.
+        palette: Option<StylePalette>,
+    },
+}
+
+/// A resolved `<c:line3DChart>`, `<c:area3DChart>`, `<c:surface3DChart>`, or `<c:surfaceChart>`
+/// group.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Scene3DGroup {
+    /// Which 3-D chart kind this group draws.
+    pub(crate) kind: Scene3DKind,
+    /// Gap in depth between/around depth rows, as a percentage of one series depth (`c:gapDepth`).
+    pub(crate) gap_depth: i64,
+    /// The 3-D view (`c:view3D`, or top-down `rotX = 90°, rotY = 0°` for `<c:surfaceChart>`).
+    pub(crate) view: ColumnView,
+    /// The floor, side wall, and back wall looks (`[floor, sideWall, backWall]`).
+    pub(crate) walls: Box<[WallLook; 3]>,
+}
+
+/// Resolved depth-axis (`<c:serAx>`) label settings for a 3-D chart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SeriesAxis {
+    /// Whether `<c:serAx>` is deleted or sets `<c:tickLblPos val="none"/>`.
+    pub(crate) hidden: bool,
+    /// Font size of depth-axis labels, in half-points.
+    pub(crate) label_size: i64,
+    /// Font of depth-axis labels.
+    pub(crate) font: FontRef,
+    /// Bold, italic, and capitalization of depth-axis labels.
+    pub(crate) style: AxisTextStyle,
+    /// Explicit fill color of depth-axis labels, if any.
+    pub(crate) label_fill: Option<DrawColor>,
+}
+
+/// Parsed markup of a `<c:line3DChart>`, `<c:area3DChart>`, `<c:surface3DChart>`, or
+/// `<c:surfaceChart>` group before target-rule resolution.
+pub(super) struct Scene3DMarkup {
+    kind: Scene3DMarkupKind,
+    gap_depth: i64,
+    view: Option<WrittenView>,
+    walls: Option<Box<[WallLook; 3]>>,
+    series: Vec<ChartSeries>,
+}
+
+enum Scene3DMarkupKind {
+    Lines { supported_grouping: bool },
+    Areas { grouping: Option<BarStacking> },
+    Surface { wireframe: bool, top_down: bool },
+}
+
+impl Scene3DMarkup {
+    /// Reads `<c:line3DChart>` from `node`.
+    pub(super) fn read_line_3d(
+        reader: &mut PartReader,
+        node: NodeId,
+        (series, group_labels): (Vec<NodeId>, Option<NodeId>),
+        (view, walls): (Option<NodeId>, Option<[WallLook; 3]>),
+    ) -> Self {
+        let doc = reader.doc;
+        let supported_grouping = matches!(
+            doc.child(node, C, "grouping")
+                .and_then(|g| doc.attribute(g, None, "val")),
+            None | Some("standard")
+        );
+        let gap_depth = read_gap_depth(reader, node);
+        let parsed = series
+            .into_iter()
+            .map(|ser| ChartSeries::read(reader, (ser, group_labels), ribbon_fill_node, "val"))
+            .collect();
+        Self {
+            kind: Scene3DMarkupKind::Lines { supported_grouping },
+            gap_depth,
+            view: read_view_or_default(reader, view, false),
+            walls: walls.map(Box::new),
+            series: parsed,
+        }
+    }
+
+    /// Reads `<c:area3DChart>` from `node`.
+    pub(super) fn read_area_3d(
+        reader: &mut PartReader,
+        node: NodeId,
+        (series, group_labels): (Vec<NodeId>, Option<NodeId>),
+        (view, walls): (Option<NodeId>, Option<[WallLook; 3]>),
+    ) -> Self {
+        let doc = reader.doc;
+        let grouping = line_or_area_grouping(doc, node);
+        let gap_depth = read_gap_depth(reader, node);
+        let parsed = series
+            .into_iter()
+            .map(|ser| ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val"))
+            .collect();
+        Self {
+            kind: Scene3DMarkupKind::Areas { grouping },
+            gap_depth,
+            view: read_view_or_default(reader, view, false),
+            walls: walls.map(Box::new),
+            series: parsed,
+        }
+    }
+
+    /// Reads `<c:surface3DChart>` or `<c:surfaceChart>` from `node`.
+    pub(super) fn read_surface(
+        reader: &mut PartReader,
+        node: NodeId,
+        (series, group_labels): (Vec<NodeId>, Option<NodeId>),
+        (view, walls): (Option<NodeId>, Option<[WallLook; 3]>),
+    ) -> Self {
+        let doc = reader.doc;
+        let top_down = doc.is(node, C, "surfaceChart");
+        let wireframe =
+            Flag::of(doc, node, "wireframe").reads_on(reader.missing_chart_flags(), false);
+        let parsed = series
+            .into_iter()
+            .map(|ser| ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val"))
+            .collect();
+        Self {
+            kind: Scene3DMarkupKind::Surface {
+                wireframe,
+                top_down,
+            },
+            gap_depth: CHART_GAP_DEPTH,
+            view: read_view_or_default(reader, view, top_down),
+            walls: walls.map(Box::new),
+            series: parsed,
+        }
+    }
+
+    /// Resolves this 3-D chart group under `style_palette` and `rules`.
+    pub(super) fn drawn(
+        mut self,
+        style_palette: Option<StylePalette>,
+        rules: PlotRules,
+    ) -> Result<DrawnGroup, ChartReason> {
+        if !rules.draws_columns_3d() || !rules.draws_style_look() {
+            return Err(ChartReason::OtherGroup);
+        }
+        let view = self
+            .view
+            .and_then(|v| v.seen(rules.missing_view_degrees()))
+            .ok_or(ChartReason::OtherGroup)?;
+        let walls = self.walls.ok_or(ChartReason::OtherGroup)?;
+        let kind = match self.kind {
+            Scene3DMarkupKind::Lines { supported_grouping } => {
+                if !supported_grouping {
+                    return Err(ChartReason::OtherGroup);
+                }
+                assign_style_colors(&mut self.series, style_palette)?;
+                Scene3DKind::Lines
+            }
+            Scene3DMarkupKind::Areas { grouping } => {
+                let stacking = rules.bar_stacking(grouping)?;
+                assign_style_colors(&mut self.series, style_palette)?;
+                Scene3DKind::Areas { stacking }
+            }
+            Scene3DMarkupKind::Surface {
+                wireframe,
+                top_down,
+            } => {
+                if self.series.len() < 2 {
+                    return Err(ChartReason::OtherGroup);
+                }
+                for one in &mut self.series {
+                    if !one.fill_written {
+                        one.no_fill = true;
+                    }
+                }
+                Scene3DKind::Surface {
+                    wireframe,
+                    top_down,
+                    palette: style_palette,
+                }
+            }
+        };
+        Ok(DrawnGroup {
+            group: ChartGroup::Scene3D(Box::new(Scene3DGroup {
+                kind,
+                gap_depth: self.gap_depth,
+                view,
+                walls,
+            })),
+            series: self.series,
+            vary_by_category: false,
+            vary_line: false,
+            x_format: None,
+            line_ax_ids: Vec::new(),
+        })
+    }
+}
+
+/// Assigns style-palette fills to any series without an explicit `<c:spPr>` fill.
+fn assign_style_colors(
+    series: &mut [ChartSeries],
+    style_palette: Option<StylePalette>,
+) -> Result<(), ChartReason> {
+    let Some(palette) = style_palette else {
+        return Ok(());
+    };
+    let total = style_slot_count(series, 0);
+    for (index, one) in series.iter_mut().enumerate() {
+        if !one.fill_written {
+            let slot = one.index.unwrap_or(index);
+            let color = style_color_for(palette, slot, total).ok_or(ChartReason::StyleColors)?;
+            one.fill = Warned::new(Some(color), Warnings::new());
+        }
+    }
+    Ok(())
+}
+
+/// Selects `<c:spPr>` when it has a direct `<a:solidFill>`, otherwise `<c:spPr><a:ln>` for
+/// `<c:line3DChart>` ribbons that specify color on the line element.
+fn ribbon_fill_node(doc: &Document, props: NodeId) -> Option<NodeId> {
+    if doc.child(props, A, "solidFill").is_some() {
+        Some(props)
+    } else {
+        doc.child(props, A, "ln").or(Some(props))
+    }
+}
+
+/// Reads `<c:gapDepth>`, falling back to [`CHART_GAP_DEPTH`] when omitted or out of range.
+fn read_gap_depth(reader: &mut PartReader, node: NodeId) -> i64 {
+    read_value(reader, node, "gapDepth", f_office_drawingml::chart_percent)
+        .filter(|gap| (0..=CHART_LARGEST_GAP).contains(gap))
+        .unwrap_or(CHART_GAP_DEPTH)
+}
+
+/// Reads `<c:view3D>` or constructs a default right-angle (or top-down 2-D surface) view.
+fn read_view_or_default(
+    reader: &mut PartReader,
+    view: Option<NodeId>,
+    top_down: bool,
+) -> Option<WrittenView> {
+    if top_down {
+        let depth = view
+            .and_then(|v| {
+                read_value(reader, v, "depthPercent", f_office_drawingml::chart_percent)
+            })
+            .unwrap_or(CHART_DEPTH_PERCENT);
+        return Some(WrittenView {
+            tilt: Some(LARGEST_ANGLE),
+            turn: Some(0),
+            depth,
+            height_percent: None,
+            perspective: Some(0),
+        });
+    }
+    match view {
+        Some(v) => WrittenView::read(reader, v),
+        None => Some(WrittenView {
+            tilt: None,
+            turn: None,
+            depth: CHART_DEPTH_PERCENT,
+            height_percent: None,
+            perspective: None,
+        }),
+    }
 }
 
 /// What a 3-D bar group adds to a bar group, with the chart's view and walls.
@@ -156,9 +436,7 @@ impl Solid {
             .into_iter()
             .map(|ser| val_case(reader, ser, "shape", BAR_SHAPE).unwrap_or(group_shape))
             .collect();
-        let gap_depth = read_value(reader, node, "gapDepth", f_office_drawingml::chart_percent)
-            .filter(|gap| (0..=CHART_LARGEST_GAP).contains(gap))
-            .unwrap_or(CHART_GAP_DEPTH);
+        let gap_depth = read_gap_depth(reader, node);
         Self {
             gap_depth,
             shapes,
@@ -169,8 +447,7 @@ impl Solid {
 
     /// The drawn group of these 3-D columns of `direction` and `grouping`, with the gap width
     /// `gap` and overlap `overlap`, on a target that draws 3-D columns (`rules`), or why it is
-    /// not one: [`ChartReason::OtherGroup`] for another form. Columns of a shape other than a
-    /// box are drawn clustered and upright only.
+    /// not one: [`ChartReason::OtherGroup`] for another form.
     pub(super) fn drawn(
         &self,
         (direction, grouping): (BarDirection, BarGrouping),
@@ -178,23 +455,27 @@ impl Solid {
         rules: PlotRules,
     ) -> Result<ChartGroup, ChartReason> {
         let raw_stacking = match grouping {
-            BarGrouping::Clustered if overlap == 0 => Some(BarStacking::Clustered),
+            BarGrouping::Clustered if overlap == 0 => Some((BarStacking::Clustered, false)),
+            BarGrouping::Standard if overlap == 0 => Some((BarStacking::Clustered, true)),
             BarGrouping::Stacked if overlap == 0 || overlap == PERCENT => {
-                Some(BarStacking::Stacked)
+                Some((BarStacking::Stacked, false))
             }
             BarGrouping::PercentStacked if overlap == 0 || overlap == PERCENT => {
-                Some(BarStacking::PercentStacked)
+                Some((BarStacking::PercentStacked, false))
             }
             _ => None,
         };
-        let stacking = raw_stacking.and_then(|s| rules.bar_stacking(Some(s)).ok());
+        let (stacking, depth_series) = match raw_stacking {
+            Some((s, depth)) => (rules.bar_stacking(Some(s)).ok(), depth),
+            None => (None, false),
+        };
         let horizontal = direction == BarDirection::Horizontal;
         let boxes = self.shapes.iter().all(|&shape| shape == BarShape::Box);
-        let right_angle = self.view.is_some_and(|v| v.perspective.is_none());
-        let shaped =
-            boxes || (right_angle && !horizontal && stacking == Some(BarStacking::Clustered));
-        let drawn =
-            rules.draws_columns_3d() && shaped && (!horizontal || rules.draws_horizontal_bars());
+        let shaped = boxes || stacking == Some(BarStacking::Clustered);
+        let drawn = rules.draws_columns_3d()
+            && shaped
+            && (!horizontal || rules.draws_horizontal_bars())
+            && (!depth_series || (!horizontal && rules.draws_style_look()));
         let view = self
             .view
             .and_then(|view| view.seen(rules.missing_view_degrees()));
@@ -205,6 +486,7 @@ impl Solid {
                 gap,
                 gap_depth: self.gap_depth,
                 stacking,
+                depth_series,
                 view,
                 walls: walls.clone(),
                 shapes: self.shapes.clone(),

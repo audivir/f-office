@@ -2743,6 +2743,7 @@ impl Layout<'_> {
                 gap,
                 gap_depth,
                 stacking,
+                depth_series,
                 view,
                 walls,
                 shapes,
@@ -2751,20 +2752,24 @@ impl Layout<'_> {
                     .then(|| {
                         self.columns_3d(
                             chart,
-                            (
-                                *horizontal,
-                                *gap,
-                                *gap_depth,
-                                *stacking,
-                                *view,
+                            columns_3d::Bars3dForm {
+                                horizontal: *horizontal,
+                                gap: *gap,
+                                gap_depth: *gap_depth,
+                                stacking: *stacking,
+                                depth_series: *depth_series,
+                                view: *view,
                                 walls,
                                 shapes,
-                            ),
+                            },
                             frame,
                         )
                     })
                     .flatten(),
             ),
+            ChartGroup::Scene3D(scene) => {
+                SpecialLayout::Handled(allowed.then(|| self.scene_3d(chart, scene, frame)).flatten())
+            }
             ChartGroup::Columns { .. }
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
@@ -2806,6 +2811,7 @@ impl Layout<'_> {
             // Horizontal bars, 3-D columns, pies, doughnuts, of-pies, and radars have their own layouts.
             ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. }
             | ChartGroup::OfPie(_)
@@ -3089,6 +3095,7 @@ impl Layout<'_> {
             // Horizontal bars, 3-D columns, pies, doughnuts, of-pies, and radars have their own layouts.
             ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Pie { .. }
             | ChartGroup::Doughnut { .. }
             | ChartGroup::OfPie(_)
@@ -3512,7 +3519,7 @@ impl Layout<'_> {
         if let Some(table) = chart.data_table.as_deref() {
             let base = self.data_table_metrics(chart, table, None)?;
             let plot_left = left.max(frame.left + CHART_DATA_TABLE_LEFT + base.stub_width);
-            let metrics = if matches!(chart.group, ChartGroup::Columns3D { .. }) {
+            let metrics = if chart.group.is_3d() {
                 base
             } else {
                 self.data_table_metrics(chart, table, Some((plot_left, right)))?
@@ -5887,6 +5894,7 @@ mod pie;
 mod radar;
 mod scatter;
 mod smooth;
+mod surface_3d;
 #[cfg(test)]
 mod tests;
 mod title;

@@ -7,8 +7,15 @@ mod perspective;
 mod shapes;
 
 use crate::samples::{CornerLight, Projected, Triangle, TriangleFill};
-use crate::{ColumnChart, ColumnShape, PicturePoint, PixelLength, SUBPIXELS, Share, WHOLE, trig};
+use crate::{
+    ChartFacet, ChartStroke, ColumnChart, ColumnShape, DEGREE, PicturePoint, PixelLength,
+    SUBPIXELS, Share, WHOLE, trig,
+};
 use light::{FRONT, FlatLight, SIDE, TOP};
+
+/// A right angle in sixty-thousandths of a degree (90 degrees), used to detect top-down 2-D
+/// surface projections (`rotX = 90°`, `front_height = 0`).
+const RIGHT_ANGLE: i64 = 90 * DEGREE;
 
 /// A point or a direction in the chart before the projection: across to the right, up, and in
 /// depth away from the viewer.
@@ -32,13 +39,47 @@ fn unit(vector: Vector) -> Vector {
     }
 }
 
+/// The cross product `a x b`.
+fn cross(a: Vector, b: Vector) -> Vector {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// The unit geometric normal of triangle `pts`, flipped toward `viewer` so double-sided ribbons
+/// and surfaces are lit on their visible face.
+pub(super) fn facet_normal(pts: [Vector; 3], viewer: Vector) -> Vector {
+    let e1 = [
+        pts[1][0] - pts[0][0],
+        pts[1][1] - pts[0][1],
+        pts[1][2] - pts[0][2],
+    ];
+    let e2 = [
+        pts[2][0] - pts[0][0],
+        pts[2][1] - pts[0][1],
+        pts[2][2] - pts[0][2],
+    ];
+    let n = unit(cross(e1, e2));
+    if dot(n, n) == 0.0 {
+        return unit(viewer);
+    }
+    if dot(n, viewer) < 0.0 {
+        [-n[0], -n[1], -n[2]]
+    } else {
+        n
+    }
+}
+
 /// The figure of a chart in a picture: the scales from the chart's pixels to the picture's
-/// across and down, where the floor's front left corner lands, and the steps of one unit of
-/// depth.
+/// across and down, where the floor's front left corner lands, the steps of one unit of depth,
+/// and whether vertical height `up` collapses to zero (top-down 2-D surface view).
 struct Projection {
     scale: (f64, f64),
     origin: (f64, f64),
     depth_step: (f64, f64),
+    top_down: bool,
 }
 
 impl Projection {
@@ -57,14 +98,20 @@ impl Projection {
             scale,
             origin: (scale.0 * margin, f64::from(height) - scale.1 * margin),
             depth_step: (needs.sin_turn, needs.sin_tilt),
+            top_down: needs.top_down,
         })
     }
 
     /// Where the point `across`, `up` and `depth` of the chart lands in the picture, in pixels.
     fn project(&self, (across, up, depth): (f64, f64, f64)) -> (f64, f64) {
+        let vertical = if self.top_down {
+            depth * self.depth_step.1
+        } else {
+            up + depth * self.depth_step.1
+        };
         (
             self.origin.0 + self.scale.0 * (across + depth * self.depth_step.0),
-            self.origin.1 - self.scale.1 * (up + depth * self.depth_step.1),
+            self.origin.1 - self.scale.1 * vertical,
         )
     }
 }
@@ -75,24 +122,29 @@ struct Needs {
     height: f64,
     sin_turn: f64,
     sin_tilt: f64,
+    top_down: bool,
 }
 
 impl Needs {
-    /// The needs of `chart`, or `None` when its front has no width or height.
+    /// The needs of `chart`, or `None` when its front has no width or height (except a top-down
+    /// 2-D surface view where `tilt = 90°`, `front_height = 0`, and `floor_depth > 0`).
     fn of(chart: &ColumnChart) -> Option<Self> {
         let front = (pixels(chart.front_width), pixels(chart.front_height));
-        if front.0 <= 0.0 || front.1 <= 0.0 {
+        let depth = pixels(chart.floor_depth);
+        let top_down = chart.tilt.0 == RIGHT_ANGLE && front.1 == 0.0 && depth > 0.0;
+        if front.0 <= 0.0 || (!top_down && front.1 <= 0.0) {
             return None;
         }
         let (sin_turn, _) = trig::sin_cos(chart.turn.0);
         let (sin_tilt, _) = trig::sin_cos(chart.tilt.0);
-        let depth = pixels(chart.floor_depth);
         let (margin, room) = (pixels(chart.margin), pixels(chart.room));
+        let eff_room = if top_down { 0.0 } else { room };
         Some(Self {
-            width: front.0 + (depth + room) * sin_turn + 2.0 * margin,
-            height: front.1 + (depth + room) * sin_tilt + 2.0 * margin,
+            width: front.0 + (depth + eff_room) * sin_turn + 2.0 * margin,
+            height: front.1 + (depth + eff_room) * sin_tilt + 2.0 * margin,
             sin_turn,
             sin_tilt,
+            top_down,
         })
     }
 }
@@ -107,8 +159,10 @@ pub(crate) fn box_shares_in(
         return None;
     }
     if chart.perspective.is_some() {
-        return (pixels(chart.front_width) > 0.0 && pixels(chart.front_height) > 0.0)
-            .then_some((Share(WHOLE), Share(WHOLE)));
+        let fw = pixels(chart.front_width);
+        let fh = pixels(chart.front_height);
+        let fd = pixels(chart.floor_depth);
+        return (fw > 0.0 && (fh > 0.0 || fd > 0.0)).then_some((Share(WHOLE), Share(WHOLE)));
     }
     let needs = Needs::of(chart)?;
     let scale = (bw / needs.width).min(bh / needs.height);
@@ -176,7 +230,140 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
     for column in &chart.columns {
         push_column((&projection, &light), &mut faces, column);
     }
+    if !chart.facets.is_empty() || !chart.strokes.is_empty() {
+        push_oblique_mesh(
+            (&projection, &light),
+            &mut faces,
+            chart,
+            (width, height, depth),
+        );
+    }
     Some(faces.triangles)
+}
+
+/// Emits depth-buffered 3-D [`ChartFacet`] triangles and [`ChartStroke`] segments into an oblique
+/// projection, mapping true orthographic distance along the view ray strictly in front of all
+/// previously emitted walls, gridlines, and columns.
+fn push_oblique_mesh(
+    (projection, light): (&Projection, &FlatLight),
+    faces: &mut Faces,
+    chart: &ColumnChart,
+    (width, height, depth): (f64, f64, f64),
+) {
+    let viewer = if projection.top_down {
+        UP
+    } else {
+        unit([projection.depth_step.0, projection.depth_step.1, -1.0])
+    };
+    let mut min_d = f64::INFINITY;
+    let mut max_d = f64::NEG_INFINITY;
+    let mut observe = |p: Vector| {
+        let d = -dot(p, viewer);
+        min_d = min_d.min(d);
+        max_d = max_d.max(d);
+    };
+    for x in [0.0, width] {
+        for y in [0.0, height] {
+            for z in [0.0, depth] {
+                observe([x, y, z]);
+            }
+        }
+    }
+    for facet in &chart.facets {
+        for v in facet.vertices {
+            observe(v.map(pixels));
+        }
+    }
+    for stroke in &chart.strokes {
+        observe(stroke.from.map(pixels));
+        observe(stroke.to.map(pixels));
+    }
+    let span = (max_d - min_d).max(1.0);
+    let slot = 1.0 / f64::from(faces.count + 1);
+    let map_depth = |p: Vector, bias: f64| {
+        let t = ((-dot(p, viewer) - min_d) / span).clamp(0.0, 1.0);
+        slot * (0.05 + 0.85 * t + bias).max(1e-4)
+    };
+    for facet in &chart.facets {
+        push_oblique_facet((projection, light), viewer, facet, &map_depth, faces);
+    }
+    for stroke in &chart.strokes {
+        push_oblique_stroke(projection, stroke, &map_depth, faces);
+    }
+}
+
+/// Emits one flat-lit [`ChartFacet`] triangle into `faces` with true oblique depth.
+fn push_oblique_facet(
+    (projection, light): (&Projection, &FlatLight),
+    viewer: Vector,
+    facet: &ChartFacet,
+    map_depth: &impl Fn(Vector, f64) -> f64,
+    faces: &mut Faces,
+) {
+    let pts = facet.vertices.map(|v| v.map(pixels));
+    let normal = facet_normal(pts, viewer);
+    let color = light.face(normal, facet.color);
+    let corners = pts.map(|p| {
+        let (x, y) = projection.project((p[0], p[1], p[2]));
+        Projected {
+            x,
+            y,
+            depth: map_depth(p, 0.0),
+        }
+    });
+    faces.triangles.push(Triangle::solid(corners, color));
+}
+
+/// Emits one 3-D [`ChartStroke`] segment into `faces` slightly nearer than coplanar facets.
+fn push_oblique_stroke(
+    projection: &Projection,
+    stroke: &ChartStroke,
+    map_depth: &impl Fn(Vector, f64) -> f64,
+    faces: &mut Faces,
+) {
+    let from = stroke.from.map(pixels);
+    let to = stroke.to.map(pixels);
+    let half = 0.5 * (projection.scale.0 + projection.scale.1) * pixels(stroke.width) / 2.0;
+    if half <= 0.0 {
+        return;
+    }
+    let (ax, ay) = projection.project((from[0], from[1], from[2]));
+    let (bx, by) = projection.project((to[0], to[1], to[2]));
+    let (dx, dy) = (bx - ax, by - ay);
+    let len = dx.hypot(dy);
+    if len == 0.0 {
+        return;
+    }
+    let (ux, uy) = (dx / len * half, dy / len * half);
+    let (nx, ny) = (-uy, ux);
+    let da = map_depth(from, -0.004);
+    let db = map_depth(to, -0.004);
+    let a0 = Projected {
+        x: ax - ux - nx,
+        y: ay - uy - ny,
+        depth: da,
+    };
+    let b0 = Projected {
+        x: bx + ux - nx,
+        y: by + uy - ny,
+        depth: db,
+    };
+    let b1 = Projected {
+        x: bx + ux + nx,
+        y: by + uy + ny,
+        depth: db,
+    };
+    let a1 = Projected {
+        x: ax - ux + nx,
+        y: ay - uy + ny,
+        depth: da,
+    };
+    faces
+        .triangles
+        .push(Triangle::solid([a0, b0, b1], stroke.color));
+    faces
+        .triangles
+        .push(Triangle::solid([a0, b1, a1], stroke.color));
 }
 
 /// Paints the back wall, left side wall, and floor quads and borders before gridlines and columns,

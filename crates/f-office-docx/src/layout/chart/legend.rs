@@ -88,6 +88,7 @@ impl Keys {
             ChartGroup::Columns { .. }
             | ChartGroup::Bars { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Areas { .. }
             | ChartGroup::Bubble(_)
             | ChartGroup::Combo {
@@ -210,11 +211,47 @@ impl Layout<'_> {
         plot: Edges<Length>,
         frame: Edges<Length>,
     ) -> Option<Vec<Item>> {
+        self.chart_legend_with_axis(chart, None, plot, frame)
+    }
+
+    /// Like [`Self::chart_legend`], passing an already-resolved [`ValueAxis`] so surface chart
+    /// legends list the exact elevation bands of the plotted surface.
+    pub(super) fn chart_legend_with_axis(
+        &mut self,
+        chart: &Columns,
+        axis: Option<&ValueAxis>,
+        plot: Edges<Length>,
+        frame: Edges<Length>,
+    ) -> Option<Vec<Item>> {
         if chart.legend_text.unsupported_entries {
             return None;
         }
         let place = chart.legend?;
         let lines = self.legend_lines(chart)?;
+        if let ChartGroup::Scene3D(scene) = &chart.group
+            && let crate::chart::Scene3DKind::Surface {
+                wireframe,
+                top_down,
+                palette,
+            } = scene.kind
+        {
+            let fallback_axis;
+            let resolved_axis = match axis {
+                Some(a) => a,
+                None => {
+                    let most = if top_down {
+                        crate::params::CHART_AXIS_STEPS / 2
+                    } else {
+                        crate::params::CHART_AXIS_STEPS
+                    };
+                    fallback_axis = ValueAxis::flush_for_chart(chart, most)?;
+                    &fallback_axis
+                }
+            };
+            let bands =
+                super::surface_3d::surface_band_entries(chart, resolved_axis, wireframe, palette)?;
+            return self.surface_legend_items(chart, &bands, wireframe, (place, lines, plot, frame));
+        }
         let names = self.legend_names(chart)?;
         if names.is_empty() {
             return matches!(
@@ -258,6 +295,71 @@ impl Layout<'_> {
         };
         let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
         items.extend(self.legend_items(chart, names, &keys, (kind, side, lines))?);
+        Some(items)
+    }
+
+    /// Lays out and paints a surface chart's elevation-band legend entries (`"0-5"`, `"5-10"`, ...),
+    /// using hollow colored square outlines when `wireframe` is true and solid squares otherwise.
+    fn surface_legend_items(
+        &mut self,
+        chart: &Columns,
+        bands: &[(String, DrawColor)],
+        wireframe: bool,
+        (place, lines, plot, frame): (LegendPlace, LabelLines, Edges<Length>, Edges<Length>),
+    ) -> Option<Vec<Item>> {
+        let props = legend_entry_props(chart, None);
+        let names: Vec<ChartText> = bands
+            .iter()
+            .map(|(label, _)| self.chart_text(&props, label))
+            .collect::<Option<_>>()?;
+        if names.is_empty() {
+            return Some(Vec::new());
+        }
+        let side = lines.of_line(CHART_LEGEND_KEY)?;
+        let kind = Keys::Squares;
+        let (keys, box_rect) = match chart.legend_box {
+            LegendBox::Automatic => {
+                let keys = self.automatic_keys(
+                    chart,
+                    (place, &names),
+                    (kind, side, lines),
+                    (plot, frame),
+                )?;
+                let rect = chart.legend_box_look.as_ref().and_then(|_| {
+                    self.automatic_legend_box(chart, (place, &names), (kind, side, lines), frame)
+                });
+                (keys, rect)
+            }
+            LegendBox::Manual(layout) => {
+                let edges = self.resolve_legend_box(
+                    chart,
+                    (place, &names),
+                    (kind, side, lines),
+                    layout.edges,
+                    frame,
+                )?;
+                (
+                    boxed_keys(&names, place, (kind, side, lines), edges)?,
+                    Some(edges),
+                )
+            }
+            LegendBox::Other => return None,
+        };
+        let mut items = box_rect.map_or_default(|rect| self.legend_box_items(chart, rect));
+        let lead = kind.lead(side);
+        let down = lines.value_baseline()?;
+        let text_color = self.label_color(chart.legend_fill.as_ref());
+        for (((_, band_color), name), &(left, middle)) in bands.iter().zip(names).zip(&keys) {
+            let fill = if wireframe {
+                KeyFill::Outline(band_color)
+            } else {
+                KeyFill::Color(band_color)
+            };
+            self.push_square_key(chart, (0, fill), (left, middle), (side, lines.size), &mut items)?;
+            if !name.is_empty() {
+                name.push_items(left + lead, middle + down, text_color, &mut items)?;
+            }
+        }
         Some(items)
     }
 
@@ -695,7 +797,7 @@ impl Layout<'_> {
                 items.extend(self.gradient_line_key(look, gradient, area, center)?);
             }
             KeyFill::None => {}
-            KeyFill::Pattern(_) => return None,
+            KeyFill::Pattern(_) | KeyFill::Outline(_) => return None,
         }
         Some(())
     }
@@ -1032,7 +1134,7 @@ fn circle_key_item(
             super::MarkerPaint::Gradient(gradient, &theme.colors).fill_item(cmds, bounds)
         }
         KeyFill::Pattern(pattern) => pattern_item(cmds, pattern, theme),
-        KeyFill::None => None,
+        KeyFill::Outline(_) | KeyFill::None => None,
     }
 }
 
@@ -1075,6 +1177,21 @@ pub(super) fn filled_key_item(
             pattern,
             theme,
         ),
+        KeyFill::Outline(color) => {
+            let paint = decisions::translucent_paint(quirks, color.resolve(&theme.colors)?);
+            let half = Length::from_points(3)?.div_toward_zero(8);
+            let corners = [
+                Point { x, y },
+                Point { x: x + width, y },
+                Point {
+                    x: x + width,
+                    y: y + height,
+                },
+                Point { x, y: y + height },
+            ];
+            let commands = f_office_paint::stroke::round_outline(&corners, half);
+            Some(paint.layered_item(path(commands, paint.color)))
+        }
         KeyFill::None => None,
     }
 }
@@ -1103,6 +1220,8 @@ pub(super) enum KeyFill<'a> {
     Gradient(&'a LinearGradient),
     /// A bar series' or point's preset pattern fill (`<a:pattFill>`).
     Pattern(&'a PatternFill),
+    /// A hollow square stroked in a wireframe surface elevation band's color.
+    Outline(&'a DrawColor),
     /// Transparent / no fill (`a:noFill`), keeping the legend entry's text without a swatch.
     None,
 }
@@ -1176,6 +1295,7 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::Lines { .. }
         | ChartGroup::Areas { .. }
         | ChartGroup::Scatter { .. }
@@ -1246,6 +1366,34 @@ pub(super) struct ShownLegendEntry<'a> {
 /// legend's order ([`legend_order`]), with `<c:legendEntry>` deletions removed and per-entry
 /// `<c:txPr>` style overrides attached.
 pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
+    if let ChartGroup::Scene3D(scene) = &chart.group
+        && let crate::chart::Scene3DKind::Surface {
+            wireframe,
+            top_down,
+            palette,
+        } = scene.kind
+        && let Some(axis) = ValueAxis::flush_for_chart(
+            chart,
+            if top_down {
+                crate::params::CHART_AXIS_STEPS / 2
+            } else {
+                crate::params::CHART_AXIS_STEPS
+            },
+        )
+        && let Some(bands) =
+            super::surface_3d::surface_band_entries(chart, &axis, wireframe, palette)
+    {
+        return bands
+            .into_iter()
+            .enumerate()
+            .map(|(raw_index, (label, _))| ShownLegendEntry {
+                raw_index,
+                name: Some(Cow::Owned(label)),
+                fill: KeyFill::None,
+                style: None,
+            })
+            .collect();
+    }
     let mut raw: Vec<(Option<Cow<'_, str>>, KeyFill<'_>)> =
         if let Some(fills) = category_legend_fills(chart) {
             let names = chart.category_names.as_deref().unwrap_or_default();

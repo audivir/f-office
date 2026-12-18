@@ -9,10 +9,11 @@
 //! four bytes for each pixel, its red, green, blue and alpha, row by row from the top left.
 
 use crate::{
-    Angle, ColoredLayer, Column, ColumnChart, ColumnShape, FillRule, Gradient, GradientKind,
-    GradientStop, InnerShadow, MaskFormat, MaskSource, Outline, Picture, PictureMask, Pie,
-    PixelLength, Pixels, Place, Reflection, ReflectionContent, Scene, SceneKind, Segment, Shadow,
-    Share, Slice, SliceGradient, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
+    Angle, ChartFacet, ChartStroke, ColoredLayer, Column, ColumnChart, ColumnShape, FillRule,
+    Gradient, GradientKind, GradientStop, InnerShadow, MaskFormat, MaskSource, Outline, Picture,
+    PictureMask, Pie, PixelLength, Pixels, Place, Reflection, ReflectionContent, Scene, SceneKind,
+    Segment, Shadow, Share, Slice, SliceGradient, SoftEdge, SoftEdgeBorder, Stencil,
+    SurfaceReflection, WallLine,
 };
 
 /// The first bytes of a picture.
@@ -194,6 +195,7 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
         }
         out.extend(column.fill);
         write_column_shape(column.shape, out);
+        out.push(u8::from(column.horizontal));
     }
     match chart.perspective {
         None => out.push(0),
@@ -202,6 +204,26 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
             out.extend(angle_of_view.0.to_le_bytes());
             out.extend(margin.0.to_le_bytes());
         }
+    }
+    out.extend(count(chart.facets.len()));
+    for facet in &chart.facets {
+        for vertex in facet.vertices {
+            for coord in vertex {
+                out.extend(coord.0.to_le_bytes());
+            }
+        }
+        out.extend(facet.color);
+    }
+    out.extend(count(chart.strokes.len()));
+    for stroke in &chart.strokes {
+        for coord in stroke.from {
+            out.extend(coord.0.to_le_bytes());
+        }
+        for coord in stroke.to {
+            out.extend(coord.0.to_le_bytes());
+        }
+        out.extend(stroke.width.0.to_le_bytes());
+        out.extend(stroke.color);
     }
 }
 
@@ -675,6 +697,8 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
     chart.vertical_gridlines = read_wall_lines(input)?;
     chart.columns = read_column_entries(input)?;
     chart.perspective = read_column_perspective(input).ok()?;
+    chart.facets = read_chart_facets(input)?;
+    chart.strokes = read_chart_strokes(input)?;
     Some(chart)
 }
 
@@ -686,11 +710,63 @@ fn read_column_entries(input: &mut Input) -> Option<Vec<Column>> {
                 [(); 6].map(|()| input.i64().map(PixelLength));
             let fill = input.take::<3>()?;
             let shape = read_column_shape(input)?;
+            let horizontal = match input.take::<1>()? {
+                [0] => false,
+                [1] => true,
+                _ => return None,
+            };
             Some(
                 Column::new((left?, right?), height?, (front?, back?), fill)
                     .with_bottom(bottom?)
-                    .with_shape(shape),
+                    .with_shape(shape)
+                    .with_horizontal(horizontal),
             )
+        })
+        .collect()
+}
+
+/// Reads length-prefixed 3-D chart facets from `input`.
+fn read_chart_facets(input: &mut Input) -> Option<Vec<ChartFacet>> {
+    (0..input.u32()?)
+        .map(|_| {
+            let v0 = [
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+            ];
+            let v1 = [
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+            ];
+            let v2 = [
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+            ];
+            let color = input.take::<3>()?;
+            Some(ChartFacet::new([v0, v1, v2], color))
+        })
+        .collect()
+}
+
+/// Reads length-prefixed 3-D chart strokes from `input`.
+fn read_chart_strokes(input: &mut Input) -> Option<Vec<ChartStroke>> {
+    (0..input.u32()?)
+        .map(|_| {
+            let from = [
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+            ];
+            let to = [
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+                PixelLength(input.i64()?),
+            ];
+            let width = PixelLength(input.i64()?);
+            let color = input.take::<3>()?;
+            Some(ChartStroke::new(from, to, width, color))
         })
         .collect()
 }

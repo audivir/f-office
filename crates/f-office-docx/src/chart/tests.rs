@@ -215,6 +215,7 @@ fn line_looks(xml: &str) -> Result<Vec<LineLook>, ChartReason> {
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::OfPie(_)
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => Err(ChartReason::OtherGroup),
@@ -2344,6 +2345,7 @@ fn line_forms(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::OfPie(_)
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
@@ -2380,6 +2382,7 @@ fn line_strokes(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::OfPie(_)
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
@@ -2452,6 +2455,7 @@ fn line_compounds(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::OfPie(_)
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
@@ -2514,6 +2518,7 @@ fn line_markers(
         | ChartGroup::Pie { .. }
         | ChartGroup::Doughnut { .. }
         | ChartGroup::Columns3D { .. }
+        | ChartGroup::Scene3D(_)
         | ChartGroup::OfPie(_)
         | ChartGroup::Radar(_)
         | ChartGroup::Combo { .. } => {
@@ -3204,6 +3209,7 @@ fn reads_clustered_3d_columns_of_box_shape_seen_with_right_angle_axes() {
             gap: 219,
             gap_depth: 80,
             stacking: super::BarStacking::Clustered,
+            depth_series: false,
             view,
             walls: plain_walls.clone(),
             shapes: vec![super::BarShape::Box; 2],
@@ -3219,6 +3225,7 @@ fn reads_clustered_3d_columns_of_box_shape_seen_with_right_angle_axes() {
             gap: 219,
             gap_depth: 150,
             stacking: super::BarStacking::Clustered,
+            depth_series: false,
             view,
             walls: plain_walls,
             shapes: vec![super::BarShape::Box; 2],

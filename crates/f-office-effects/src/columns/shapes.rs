@@ -19,9 +19,10 @@
 //! faces: a cylinder's top and a cut cone's top in the column's own space, and a pyramid's faces
 //! and cut top as a box column's faces, with the directions of the faces in the chart.
 
-use super::light::FlatLight;
+use super::light::{FlatLight, SIDE};
+use super::perspective::Camera;
 use super::{Faces, Projection, UP, Vector, dot, pixels, unit};
-use crate::samples::CornerLight;
+use crate::samples::{CornerLight, Triangle, TriangleFill};
 use crate::{Column, ColumnShape, DEGREE, trig};
 
 /// The share of each channel of a fill that a corner keeps without light.
@@ -63,12 +64,7 @@ pub(super) fn push(projection: &Projection, faces: &mut Faces, column: &Column) 
     };
     let fill = column.fill;
     let view = projection.depth_step;
-    let drawn = match column.shape {
-        ColumnShape::Box => Vec::new(),
-        ColumnShape::Cylinder => place.cylinder(view),
-        ColumnShape::Cone { apex } => place.cone(view, pixels(apex)),
-        ColumnShape::Pyramid { apex } => place.pyramid(view, pixels(apex)),
-    };
+    let drawn = place.faces(column.shape, view);
     for (triangles, light) in &drawn {
         let lit: Vec<_> = triangles
             .iter()
@@ -85,13 +81,40 @@ pub(super) fn push(projection: &Projection, faces: &mut Faces, column: &Column) 
     }
 }
 
-/// The place of a column's shape in the chart: the middle of its footprint, half its width and
-/// half its depth, and the heights of its base and its top.
+/// Emits depth-buffered triangles for a non-box `column` seen through a perspective `camera`.
+pub(super) fn push_perspective(camera: &Camera, column: &Column, out: &mut Vec<Triangle>) {
+    let Some(place) = Place::of(column) else {
+        return;
+    };
+    let center = place.centre(0.5 * (place.base + place.end));
+    let viewer = camera.viewer_at(center);
+    let view = if viewer[2].abs() > 1e-6 {
+        (-viewer[0] / viewer[2], -viewer[1] / viewer[2])
+    } else {
+        (viewer[0], viewer[1])
+    };
+    let fill = column.fill;
+    for (triangles, light) in &place.faces(column.shape, view) {
+        for corners in triangles {
+            let projected = corners.map(|(point, _)| camera.project(point, 0.0));
+            let lit = corners.map(|(_, normal)| light.corner(normal, fill));
+            out.push(Triangle {
+                corners: projected,
+                fill: TriangleFill::Lit(lit),
+            });
+        }
+    }
+}
+
+/// The place of a column's shape in the chart: whether it lies horizontally along `+X` (instead
+/// of vertically along `+Y`), the middle of its cross-section, half its cross-section spans
+/// `(across_or_up, depth)`, and the start and end positions along its main axis.
 struct Place {
+    horizontal: bool,
     middle: (f64, f64),
     half: (f64, f64),
-    bottom: f64,
-    top: f64,
+    base: f64,
+    end: f64,
 }
 
 /// One face of a shape, the later over the earlier: its triangles and its light.
@@ -118,41 +141,109 @@ impl FaceLight {
 }
 
 impl Place {
-    /// The place of `column`, or `None` when its footprint has no width or no depth.
+    /// The place of `column`, or `None` when its cross-section has no width or no depth.
     fn of(column: &Column) -> Option<Self> {
         let (left, right) = (pixels(column.left), pixels(column.right));
         let (front, back) = (pixels(column.front), pixels(column.back));
-        let half = ((right - left) / 2.0, (back - front) / 2.0);
-        if half.0 <= 0.0 || half.1 <= 0.0 {
-            return None;
-        }
         let bottom = pixels(column.bottom);
-        Some(Self {
-            middle: (left + half.0, front + half.1),
-            half,
-            bottom,
-            top: bottom + pixels(column.height),
-        })
+        let top = bottom + pixels(column.height);
+        let half_depth = (back - front) / 2.0;
+        if column.horizontal {
+            let half_height = (top - bottom) / 2.0;
+            if half_height <= 0.0 || half_depth <= 0.0 {
+                return None;
+            }
+            Some(Self {
+                horizontal: true,
+                middle: (bottom + half_height, front + half_depth),
+                half: (half_height, half_depth),
+                base: left,
+                end: right,
+            })
+        } else {
+            let half_width = (right - left) / 2.0;
+            if half_width <= 0.0 || half_depth <= 0.0 {
+                return None;
+            }
+            Some(Self {
+                horizontal: false,
+                middle: (left + half_width, front + half_depth),
+                half: (half_width, half_depth),
+                base: bottom,
+                end: top,
+            })
+        }
     }
 
-    /// The depth of the column as a share of its width.
+    /// Generates all visible faces for `shape` seen at oblique view sines `view`.
+    fn faces(&self, shape: ColumnShape, view: (f64, f64)) -> Vec<Face> {
+        match shape {
+            ColumnShape::Box => Vec::new(),
+            ColumnShape::Cylinder => self.cylinder(view),
+            ColumnShape::Cone { apex } => self.cone(view, pixels(apex)),
+            ColumnShape::Pyramid { apex } => self.pyramid(view, pixels(apex)),
+        }
+    }
+
+    /// The depth of the column as a share of its cross-section width/height.
     fn ratio(&self) -> f64 {
         self.half.1 / self.half.0
     }
 
-    /// The point of the base ellipse at `angle` [`DEGREE`]s from its front, at the height `up`.
-    fn ring(&self, angle: i64, up: f64) -> Vector {
+    /// The point of the base ellipse at `angle` [`DEGREE`]s from its front, at axis coordinate
+    /// `along`.
+    fn ring(&self, angle: i64, along: f64) -> Vector {
         let (sin, cos) = trig::sin_cos(angle);
-        [
-            self.middle.0 + self.half.0 * sin,
-            up,
-            self.middle.1 - self.half.1 * cos,
-        ]
+        let cross = self.middle.0 + self.half.0 * sin;
+        let depth = self.middle.1 - self.half.1 * cos;
+        if self.horizontal {
+            [along, cross, depth]
+        } else {
+            [cross, along, depth]
+        }
     }
 
-    /// The middle of the footprint at the height `up`.
-    const fn centre(&self, up: f64) -> Vector {
-        [self.middle.0, up, self.middle.1]
+    /// The middle of the cross-section at axis coordinate `along`.
+    const fn centre(&self, along: f64) -> Vector {
+        if self.horizontal {
+            [along, self.middle.0, self.middle.1]
+        } else {
+            [self.middle.0, along, self.middle.1]
+        }
+    }
+
+    /// Outward normal of the flat end cap (`UP` for upright columns, `SIDE` for horizontal bars).
+    const fn cap_normal(&self) -> Vector {
+        if self.horizontal { SIDE } else { UP }
+    }
+
+    /// Whether the flat end cap faces the viewer at oblique view sines `view`.
+    fn cap_visible(&self, view: (f64, f64)) -> bool {
+        if self.horizontal {
+            view.0 > 0.0
+        } else {
+            view.1 > 0.0
+        }
+    }
+
+    /// Cylinder side normal at `angle` in the column's own space.
+    fn cyl_normal(&self, angle: i64) -> Vector {
+        let [x, y, z] = side_normal(angle);
+        if self.horizontal {
+            [y, x, z]
+        } else {
+            [x, y, z]
+        }
+    }
+
+    /// Cone side normal at `angle` with `rise` along the axis, in the column's own space.
+    fn tip_normal(&self, angle: i64, rise: f64) -> Vector {
+        let [x, y, z] = cone_normal(angle, self.half.0, rise);
+        if self.horizontal {
+            [y, x, z]
+        } else {
+            [x, y, z]
+        }
     }
 
     /// The faces of the cylinder in this place seen at the sines `view` of the turn and the
@@ -161,12 +252,12 @@ impl Place {
         let seen = own_view(view, self.ratio());
         let mut out = Vec::new();
         for (from, to) in facets() {
-            if dot(side_normal(from + FACET / 2), seen) <= 0.0 {
+            if dot(self.cyl_normal(from + FACET / 2), seen) <= 0.0 {
                 continue;
             }
-            let (normal_from, normal_to) = (side_normal(from), side_normal(to));
-            let base = (self.ring(from, self.bottom), self.ring(to, self.bottom));
-            let top = (self.ring(from, self.top), self.ring(to, self.top));
+            let (normal_from, normal_to) = (self.cyl_normal(from), self.cyl_normal(to));
+            let base = (self.ring(from, self.base), self.ring(to, self.base));
+            let top = (self.ring(from, self.end), self.ring(to, self.end));
             out.push((
                 vec![
                     [
@@ -183,31 +274,31 @@ impl Place {
                 FaceLight::Round(Light::of(self.ratio(), view)),
             ));
         }
-        if view.1 > 0.0 {
+        if self.cap_visible(view) {
             out.push((
-                self.fan(self.top, |angle| self.ring(angle, self.top)),
+                self.fan(self.end, |angle| self.ring(angle, self.end)),
                 FaceLight::Flat(FlatLight::own(self.ratio(), view)),
             ));
         }
         out
     }
 
-    /// The faces of the cone in this place whose apex stands `apex` above its base, seen at
-    /// the sines `view` of the turn and the tilt: cut flat at the column's top when the apex
-    /// stands higher.
+    /// The faces of the cone in this place whose apex stands `apex` beyond its base, seen at
+    /// the sines `view` of the turn and the tilt: cut flat at the column's end when the apex
+    /// stands further.
     fn cone(&self, view: (f64, f64), apex: f64) -> Vec<Face> {
         let seen = own_view(view, self.ratio());
         let rise = apex.max(0.0);
-        let tip = self.centre(self.bottom + rise);
+        let tip = self.centre(self.base + rise);
         let reach = self.reach(rise);
-        let normal = |angle| cone_normal(angle, self.half.0, rise);
         let mut out = Vec::new();
         for (from, to) in facets() {
-            if dot(normal(from + FACET / 2), seen) <= 0.0 {
+            if dot(self.tip_normal(from + FACET / 2, rise), seen) <= 0.0 {
                 continue;
             }
-            let (normal_from, normal_to) = (normal(from), normal(to));
-            let base = (self.ring(from, self.bottom), self.ring(to, self.bottom));
+            let (normal_from, normal_to) =
+                (self.tip_normal(from, rise), self.tip_normal(to, rise));
+            let base = (self.ring(from, self.base), self.ring(to, self.base));
             let triangles = match reach {
                 None => vec![[(tip, normal_to), (base.0, normal_from), (base.1, normal_to)]],
                 Some(reach) => {
@@ -229,11 +320,11 @@ impl Place {
             out.push((triangles, FaceLight::Round(Light::of(self.ratio(), view))));
         }
         if let Some(reach) = reach
-            && view.1 > 0.0
+            && self.cap_visible(view)
         {
             out.push((
-                self.fan(self.top, |angle| {
-                    toward(self.ring(angle, self.bottom), tip, reach)
+                self.fan(self.end, |angle| {
+                    toward(self.ring(angle, self.base), tip, reach)
                 }),
                 FaceLight::Flat(FlatLight::own(self.ratio(), view)),
             ));
@@ -241,28 +332,31 @@ impl Place {
         out
     }
 
-    /// The faces of the pyramid in this place whose apex stands `apex` above its base, seen at
-    /// the sines `view` of the turn and the tilt: cut flat at the column's top when the apex
-    /// stands higher.
+    /// The faces of the pyramid in this place whose apex stands `apex` beyond its base, seen at
+    /// the sines `view` of the turn and the tilt: cut flat at the column's end when the apex
+    /// stands further.
     fn pyramid(&self, view: (f64, f64), apex: f64) -> Vec<Face> {
         let rise = apex.max(0.0);
-        let tip = self.centre(self.bottom + rise);
+        let tip = self.centre(self.base + rise);
         let reach = self.reach(rise);
-        let (half_width, half_depth) = self.half;
-        let corner = |across: f64, depth: f64| {
-            [
-                self.middle.0 + across * half_width,
-                self.bottom,
-                self.middle.1 + depth * half_depth,
-            ]
+        let (half_span, half_depth) = self.half;
+        let corner = |span: f64, depth: f64| {
+            let s = self.middle.0 + span * half_span;
+            let z = self.middle.1 + depth * half_depth;
+            if self.horizontal {
+                [self.base, s, z]
+            } else {
+                [s, self.base, z]
+            }
         };
-        let (front_left, front_right) = (corner(-1.0, -1.0), corner(1.0, -1.0));
-        let (back_right, back_left) = (corner(1.0, 1.0), corner(-1.0, 1.0));
+        let (front_lo, front_hi) = (corner(-1.0, -1.0), corner(1.0, -1.0));
+        let (back_hi, back_lo) = (corner(1.0, 1.0), corner(-1.0, 1.0));
+        let dir = |a, b, c| if self.horizontal { [b, a, c] } else { [a, b, c] };
         let sides = [
-            (front_left, front_right, [0.0, half_depth, -rise]),
-            (front_right, back_right, [rise, half_width, 0.0]),
-            (back_left, front_left, [-rise, half_width, 0.0]),
-            (back_right, back_left, [0.0, half_depth, rise]),
+            (front_lo, front_hi, dir(0.0, half_depth, -rise)),
+            (front_hi, back_hi, dir(rise, half_span, 0.0)),
+            (back_lo, front_lo, dir(-rise, half_span, 0.0)),
+            (back_hi, back_lo, dir(0.0, half_depth, rise)),
         ];
         let seen = [view.0, view.1, -1.0];
         let mut out = Vec::new();
@@ -284,14 +378,14 @@ impl Place {
             out.push((triangles, FaceLight::Flat(FlatLight::of(view))));
         }
         if let Some(reach) = reach
-            && view.1 > 0.0
+            && self.cap_visible(view)
         {
-            let cut = [front_left, front_right, back_right, back_left]
-                .map(|point| toward(point, tip, reach));
+            let cap = self.cap_normal();
+            let cut = [front_lo, front_hi, back_hi, back_lo].map(|point| toward(point, tip, reach));
             out.push((
                 vec![
-                    [(cut[0], UP), (cut[1], UP), (cut[2], UP)],
-                    [(cut[0], UP), (cut[2], UP), (cut[3], UP)],
+                    [(cut[0], cap), (cut[1], cap), (cut[2], cap)],
+                    [(cut[0], cap), (cut[2], cap), (cut[3], cap)],
                 ],
                 FaceLight::Flat(FlatLight::of(view)),
             ));
@@ -299,19 +393,20 @@ impl Place {
         out
     }
 
-    /// The share of the way from the base to an apex `rise` above it at which the column's top
-    /// cuts the shape, or `None` when the apex stands no higher than the top.
+    /// The share of the way from the base to an apex `rise` beyond it at which the column's end
+    /// cuts the shape, or `None` when the apex stands no further than the end.
     fn reach(&self, rise: f64) -> Option<f64> {
-        let height = self.top - self.bottom;
-        (rise > height).then(|| height / rise)
+        let length = self.end - self.base;
+        (rise > length).then(|| length / rise)
     }
 
-    /// The fan of triangles from the middle of the footprint at the height `up` to the points
-    /// `edge` of each facet's angles, a flat top facing up.
-    fn fan(&self, up: f64, edge: impl Fn(i64) -> Vector) -> Vec<Corners> {
-        let centre = self.centre(up);
+    /// The fan of triangles from the middle of the cross-section at `along` to the points `edge`
+    /// of each facet's angles, a flat end cap facing [`Self::cap_normal`].
+    fn fan(&self, along: f64, edge: impl Fn(i64) -> Vector) -> Vec<Corners> {
+        let centre = self.centre(along);
+        let cap = self.cap_normal();
         facets()
-            .map(|(from, to)| [(centre, UP), (edge(from), UP), (edge(to), UP)])
+            .map(|(from, to)| [(centre, cap), (edge(from), cap), (edge(to), cap)])
             .collect()
     }
 }
@@ -440,10 +535,11 @@ mod tests {
     #[test]
     fn a_cylinder_shows_the_facets_that_face_the_viewer_and_its_top() {
         let place = Place {
+            horizontal: false,
             middle: (50.0, 50.0),
             half: (50.0, 50.0),
-            bottom: 0.0,
-            top: 100.0,
+            base: 0.0,
+            end: 100.0,
         };
         // At a turn and a tilt of 30 degrees and a depth equal to the width, the facets whose
         // middle lies within a quarter turn of the direction (0.5, 0, -1) toward the viewer
@@ -464,10 +560,11 @@ mod tests {
     #[test]
     fn a_cones_apex_takes_the_direction_of_the_facets_later_corner() {
         let place = Place {
+            horizontal: false,
             middle: (50.0, 50.0),
             half: (50.0, 50.0),
-            bottom: 0.0,
-            top: 100.0,
+            base: 0.0,
+            end: 100.0,
         };
         // A cone's side leans back, so more of its facets face the viewer than a cylinder's:
         // those whose middle lies from -75 to 125 degrees.
@@ -483,10 +580,11 @@ mod tests {
     #[test]
     fn a_cone_cut_below_its_apex_has_two_triangles_a_facet_and_a_top() {
         let place = Place {
+            horizontal: false,
             middle: (50.0, 50.0),
             half: (50.0, 50.0),
-            bottom: 0.0,
-            top: 50.0,
+            base: 0.0,
+            end: 50.0,
         };
         let faces = place.cone((0.5, 0.5), 100.0);
         assert_eq!(faces.len(), 22);
@@ -509,10 +607,11 @@ mod tests {
         // A pyramid 4 times as deep as it is wide and as high as it is wide, seen from where
         // the sine of the tilt is above 0.5, shows its back face too, and not its left side.
         let place = Place {
+            horizontal: false,
             middle: (10.0, 40.0),
             half: (10.0, 40.0),
-            bottom: 0.0,
-            top: 20.0,
+            base: 0.0,
+            end: 20.0,
         };
         let faces = place.pyramid((0.342, 0.6), 20.0);
         assert_eq!(faces.len(), 3);
@@ -562,10 +661,11 @@ mod tests {
     #[test]
     fn a_pyramids_faces_and_cut_top_have_the_colors_of_a_box_columns_faces() {
         let place = Place {
+            horizontal: false,
             middle: (50.0, 50.0),
             half: (50.0, 50.0),
-            bottom: 0.0,
-            top: 50.0,
+            base: 0.0,
+            end: 50.0,
         };
         let view = (0.342, 0.259);
         let fill = [0x80, 0x40, 0xC0];
@@ -582,10 +682,11 @@ mod tests {
     #[test]
     fn a_pyramid_cut_below_its_apex_has_a_flat_top_of_two_triangles() {
         let place = Place {
+            horizontal: false,
             middle: (50.0, 50.0),
             half: (50.0, 50.0),
-            bottom: 0.0,
-            top: 50.0,
+            base: 0.0,
+            end: 50.0,
         };
         let faces = place.pyramid((0.342, 0.259), 100.0);
         let (top, _) = faces.last().unwrap();

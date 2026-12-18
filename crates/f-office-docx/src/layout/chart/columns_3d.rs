@@ -59,26 +59,26 @@ use crate::params::{
     CHART_PIE_3D_MARGIN, CHART_PLOT_RIGHT,
 };
 
-/// The form of a 3-D column or horizontal bar chart passed through layout helpers: whether its
-/// bars run horizontally, its gap width, its gap depth, its stacking, its view, its walls and the
-/// shape of each series' columns.
-type ColumnForm<'a> = (
-    bool,
-    i64,
-    i64,
-    BarStacking,
-    ColumnView,
-    &'a [WallLook; 3],
-    &'a [BarShape],
-);
+/// The form of a 3-D column or horizontal bar chart passed through layout helpers.
+#[derive(Clone, Copy)]
+pub(super) struct Bars3dForm<'a> {
+    pub(super) horizontal: bool,
+    pub(super) gap: i64,
+    pub(super) gap_depth: i64,
+    pub(super) stacking: BarStacking,
+    pub(super) depth_series: bool,
+    pub(super) view: ColumnView,
+    pub(super) walls: &'a [WallLook; 3],
+    pub(super) shapes: &'a [BarShape],
+}
 
-/// Resolved 2-D twin geometry for a 3-D column or horizontal 3-D bar chart.
-struct Twin3d {
-    axis: ValueAxis,
-    twin: Edges<Length>,
-    legend_twin: Edges<Length>,
-    category_rows: Vec<WrappedLines>,
-    category_cap: Option<Length>,
+/// Resolved 2-D twin geometry for a 3-D column, horizontal 3-D bar, or 3-D scene chart.
+pub(super) struct Twin3d {
+    pub(super) axis: ValueAxis,
+    pub(super) twin: Edges<Length>,
+    pub(super) legend_twin: Edges<Length>,
+    pub(super) category_rows: Vec<WrappedLines>,
+    pub(super) category_cap: Option<Length>,
 }
 
 impl Layout<'_> {
@@ -89,14 +89,13 @@ impl Layout<'_> {
     pub(super) fn columns_3d(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         frame: Edges<Length>,
     ) -> Option<(Vec<Item>, DrawnParts)> {
         if chart.plot_place == PlotPlace::Other {
             return None;
         }
-        let (horizontal, _, _, _, view, _, _) = shape;
-        let resolved = if horizontal {
+        let resolved = if shape.horizontal {
             self.flush_horizontal_axis_and_plot(chart, shape, frame)?
         } else {
             self.flush_axis_and_plot(chart, shape, frame)?
@@ -105,9 +104,9 @@ impl Layout<'_> {
             return None;
         }
         let plot = moved(resolved.twin);
-        let front_h = front_height(view, plot)?;
+        let front_h = front_height(shape.view, plot, shape.depth_series)?;
         let picture = self.column_picture(chart, shape, (&resolved.axis, plot))?;
-        let front = picture.front(plot, front_h, view)?;
+        let front = picture.front(plot, front_h, shape.view)?;
         let mut items = vec![picture.item()];
         let context = self.context;
         let data_labels = decisions::chart_data_labels(&context.quirks, || {
@@ -138,7 +137,7 @@ impl Layout<'_> {
     fn columns_3d_texts(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (resolved, plot, front_h, front, picture): (
             &Twin3d,
             Edges<Length>,
@@ -149,8 +148,7 @@ impl Layout<'_> {
         frame: Edges<Length>,
         items: &mut Vec<Item>,
     ) -> bool {
-        let (horizontal, _, _, _, view, _, _) = shape;
-        match (view.perspective.is_some(), horizontal) {
+        let mut all = match (shape.view.perspective.is_some(), shape.horizontal) {
             (true, true) => self.perspective_horizontal_3d_texts(
                 chart,
                 shape,
@@ -172,7 +170,23 @@ impl Layout<'_> {
                 (resolved.legend_twin, frame),
                 items,
             ),
+        };
+        if shape.depth_series {
+            let width = plot.right - plot.left;
+            let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
+                .and_then(|c| {
+                    let (_, row_depth, _) = column_depths(c.thickness, shape.gap_depth, shape.view)?;
+                    let depths = super::surface_3d::series_label_depths(
+                        chart.bar_series().len(),
+                        row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
+                        Some(row_depth),
+                    )?;
+                    self.paint_series_axis_labels(chart, (width, &depths), (picture, frame), items)
+                })
+                .is_some();
+            all &= ser_ok;
         }
+        all
     }
 
     /// The labels of a horizontal 3-D bar chart: category labels left of `front.left`, value
@@ -297,7 +311,7 @@ impl Layout<'_> {
     fn perspective_column_texts(
         &mut self,
         chart: &Columns,
-        (_, gap, gap_depth, stacking, view, _, _): ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (axis, plot, front_h, front, picture): (
             &ValueAxis,
             Edges<Length>,
@@ -313,10 +327,17 @@ impl Layout<'_> {
             return false;
         };
         let width = plot.right - plot.left;
-        let floor_depth = Clusters::of(chart, (gap, cluster_overlap(stacking)), width)
-            .and_then(|clusters| column_depths(clusters.thickness, gap_depth, view))
-            .map_or(Length::ZERO, |(_, fd, _)| fd);
-        let axis_depth = if view.looks_from_left() {
+        let overlap = cluster_overlap(shape.stacking, shape.depth_series);
+        let rows = if shape.depth_series {
+            chart.bar_series().len().max(1)
+        } else {
+            1
+        };
+        let floor_depth = Clusters::of(chart, (shape.gap, overlap), width)
+            .and_then(|clusters| column_depths(clusters.thickness, shape.gap_depth, shape.view))
+            .and_then(|(_, row_d, _)| row_d.checked_mul(i64::try_from(rows).ok()?))
+            .unwrap_or(Length::ZERO);
+        let axis_depth = if shape.view.looks_from_left() {
             floor_depth
         } else {
             Length::ZERO
@@ -349,7 +370,7 @@ impl Layout<'_> {
     }
 
     /// Value labels along a perspective 3-D column chart's vertical axis edge `(axis_x, up, depth)`.
-    fn perspective_value_labels(
+    pub(super) fn perspective_value_labels(
         &mut self,
         chart: &Columns,
         (axis, width, front_h, axis_depth): (&ValueAxis, Length, Length, Length),
@@ -391,7 +412,7 @@ impl Layout<'_> {
 
     /// Category labels along the sloped front bottom edge `(0..width, 0, 0)` of a perspective 3-D
     /// column chart, each cleared below the sloped edge by `(label_width / 2) * |rise / run|`.
-    fn perspective_category_labels(
+    pub(super) fn perspective_category_labels(
         &mut self,
         chart: &Columns,
         (width, frame): (Length, Edges<Length>),
@@ -494,7 +515,7 @@ impl Layout<'_> {
     fn perspective_horizontal_3d_texts(
         &mut self,
         chart: &Columns,
-        (_, gap, gap_depth, stacking, view, _, _): ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (resolved, plot, front_h, front, picture): (
             &Twin3d,
             Edges<Length>,
@@ -510,10 +531,14 @@ impl Layout<'_> {
             return false;
         };
         let width = plot.right - plot.left;
-        let floor_depth = Clusters::of(chart, (gap, cluster_overlap(stacking)), front_h)
-            .and_then(|clusters| column_depths(clusters.thickness, gap_depth, view))
-            .map_or(Length::ZERO, |(_, fd, _)| fd);
-        let axis_depth = if view.looks_from_left() {
+        let floor_depth = Clusters::of(
+            chart,
+            (shape.gap, cluster_overlap(shape.stacking, shape.depth_series)),
+            front_h,
+        )
+        .and_then(|clusters| column_depths(clusters.thickness, shape.gap_depth, shape.view))
+        .map_or(Length::ZERO, |(_, fd, _)| fd);
+        let axis_depth = if shape.view.looks_from_left() {
             floor_depth
         } else {
             Length::ZERO
@@ -635,27 +660,30 @@ impl Layout<'_> {
     fn column_3d_data_labels(
         &mut self,
         chart: &Columns,
-        (horizontal, gap, gap_depth, stacking, view, _, _): ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (axis, plot, frame): (&ValueAxis, Edges<Length>, Edges<Length>),
         picture: &ColumnPicture,
     ) -> Option<Vec<Item>> {
         let width = plot.right - plot.left;
-        let height = front_height(view, plot)?;
-        let span = if horizontal { height } else { width };
-        let clusters = Clusters::of(chart, (gap, cluster_overlap(stacking)), span)?;
-        let spans = column_spans(chart, stacking)?;
-        let depth = clusters
-            .thickness
-            .checked_mul(view.depth)?
-            .div_toward_zero(PERCENT);
-        let front_depth = depth.checked_mul(gap_depth)?.div_toward_zero(2 * PERCENT);
-        let depth_anchor = DepthAnchor::for_view(view, front_depth)?;
-        let value_span = if horizontal { width } else { height };
+        let height = front_height(shape.view, plot, shape.depth_series)?;
+        let span = if shape.horizontal { height } else { width };
+        let overlap = cluster_overlap(shape.stacking, shape.depth_series);
+        let clusters = Clusters::of(chart, (shape.gap, overlap), span)?;
+        let spans = column_spans(chart, shape.stacking)?;
+        let (_, row_depth, front_pad) =
+            column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
+        let value_span = if shape.horizontal { width } else { height };
         let mut items = Vec::new();
         for (index, series) in (0_i64..).zip(chart.bar_series()) {
+            let front_depth = if shape.depth_series {
+                row_depth.checked_mul(index)? + front_pad
+            } else {
+                front_pad
+            };
+            let depth_anchor = DepthAnchor::for_view(shape.view, front_depth)?;
             self.push_column_3d_series_labels(
                 &mut items,
-                (chart, series, index, horizontal),
+                (chart, series, index, shape.horizontal, shape.depth_series),
                 (&clusters, &spans, axis, value_span, depth_anchor),
                 (frame, picture),
             )?;
@@ -667,7 +695,7 @@ impl Layout<'_> {
     fn push_column_3d_series_labels(
         &mut self,
         items: &mut Vec<Item>,
-        (chart, series, index, horizontal): (&Columns, &Series, i64, bool),
+        (chart, series, index, horizontal, depth_series): (&Columns, &Series, i64, bool, bool),
         (clusters, spans, axis, value_span, depth_anchor): (
             &Clusters,
             &BarSpans,
@@ -681,6 +709,7 @@ impl Layout<'_> {
             return Some(());
         };
         let stacked = matches!(spans, BarSpans::Stacked(_));
+        let slot_index = if stacked || depth_series { 0 } else { index };
         let bar_dir = if horizontal {
             BarDirection::Right
         } else {
@@ -696,7 +725,7 @@ impl Layout<'_> {
                 continue;
             };
             let (band_anchor, val_anchor_pt) = column_3d_label_anchor(
-                (horizontal, stacked, category, index, value),
+                (horizontal, stacked, category, (index, slot_index), value),
                 (clusters, spans, axis, value_span, depth_anchor),
                 picture,
             )?;
@@ -706,7 +735,7 @@ impl Layout<'_> {
                 .filter(|_| !stacked)
                 .and_then(|lines| {
                     let bar = column_3d_front_box(
-                        (horizontal, category, index, value),
+                        (horizontal, category, (index, slot_index), value),
                         (clusters, spans, axis, value_span, depth_anchor),
                         picture,
                     )?;
@@ -750,7 +779,7 @@ impl Layout<'_> {
     fn flush_horizontal_axis_and_plot(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         frame: Edges<Length>,
     ) -> Option<Twin3d> {
         let manual_inner = match chart.plot_place {
@@ -814,7 +843,7 @@ impl Layout<'_> {
     fn refit_perspective_horizontal_axis(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (axis, twin, legend_twin): (ValueAxis, Edges<Length>, Edges<Length>),
         (manual_inner, props, zero, widest, labels_at_left, frame): (
             Option<Edges<Length>>,
@@ -825,12 +854,12 @@ impl Layout<'_> {
             Edges<Length>,
         ),
     ) -> Option<(ValueAxis, Edges<Length>, Edges<Length>)> {
-        let (_, _, _, _, view, _, _) = shape;
+        let view = shape.view;
         if view.perspective.is_none() {
             return Some((axis, twin, legend_twin));
         }
         let plot = moved(twin);
-        let front_h = front_height(view, plot)?;
+        let front_h = front_height(view, plot, shape.depth_series)?;
         let front = self
             .column_picture(chart, shape, (&axis, plot))?
             .front(plot, front_h, view)?;
@@ -857,19 +886,23 @@ impl Layout<'_> {
     fn flush_axis_and_plot(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         frame: Edges<Length>,
     ) -> Option<Twin3d> {
-        let (_, _, _, _, view, _, _) = shape;
+        let view = shape.view;
+        let ser_room = self.series_axis_room(chart, shape.depth_series)?;
         let axis = ValueAxis::flush_for_chart(chart, CHART_AXIS_STEPS)?;
-        let plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+        let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+        if chart.plot_place == PlotPlace::Automatic {
+            plot.right -= ser_room;
+        }
         let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
         let context = self.context;
         let (axis, twin) =
             decisions::chart_axis_room(&context.quirks, (axis, plot), |(axis, plot)| {
                 let line = self.chart_line(chart, chart.value_label_size)?;
                 let moved = moved(plot);
-                let front_h = front_height(view, moved)?;
+                let front_h = front_height(view, moved, shape.depth_series)?;
                 let front = self
                     .column_picture(chart, shape, (&axis, moved))?
                     .front(moved, front_h, view)?;
@@ -878,7 +911,10 @@ impl Layout<'_> {
                     return Some((axis, plot));
                 }
                 let axis = ValueAxis::flush_for_chart(chart, most)?;
-                let plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+                let mut plot = self.font_line_plot_with(chart, (&axis, None), frame)?;
+                if chart.plot_place == PlotPlace::Automatic {
+                    plot.right -= ser_room;
+                }
                 let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
                 Some((axis, plot))
             })?;
@@ -907,7 +943,7 @@ impl Layout<'_> {
     fn fit_3d_data_table_twin(
         &mut self,
         chart: &Columns,
-        shape: ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         axis: &ValueAxis,
         mut twin: Edges<Length>,
     ) -> Option<Edges<Length>> {
@@ -917,11 +953,11 @@ impl Layout<'_> {
         if chart.plot_place != PlotPlace::Automatic {
             return Some(twin);
         }
-        let (_, _, _, _, view, _, _) = shape;
+        let view = shape.view;
         let base_bottom = twin.bottom;
         for _ in 0..2 {
             let moved = moved(twin);
-            let front_h = front_height(view, moved)?;
+            let front_h = front_height(view, moved, shape.depth_series)?;
             let front = self
                 .column_picture(chart, shape, (axis, moved))?
                 .front(moved, front_h, view)?;
@@ -944,33 +980,45 @@ impl Layout<'_> {
     fn column_picture(
         &self,
         chart: &Columns,
-        (horizontal, gap, gap_depth, stacking, view, walls, shapes): ColumnForm<'_>,
+        shape: Bars3dForm<'_>,
         (axis, plot): (&ValueAxis, Edges<Length>),
     ) -> Option<ColumnPicture> {
         let width = plot.right - plot.left;
-        let height = front_height(view, plot)?;
-        let cluster_span = if horizontal { height } else { width };
-        let clusters = Clusters::of(chart, (gap, cluster_overlap(stacking)), cluster_span)?;
-        let (depth, floor_depth, front_depth) = column_depths(clusters.thickness, gap_depth, view)?;
-        let mut scene = new_column_scene(view, (width, height), floor_depth)?;
-        scene.walls = self.wall_surfaces(walls, horizontal && view.perspective.is_some())?;
-        let value_span = if horizontal { width } else { height };
+        let height = front_height(shape.view, plot, shape.depth_series)?;
+        let cluster_span = if shape.horizontal { height } else { width };
+        let overlap = cluster_overlap(shape.stacking, shape.depth_series);
+        let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?;
+        let (depth, row_depth, front_depth) =
+            column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
+        let depth_rows = if shape.depth_series {
+            i64::try_from(chart.bar_series().len()).ok()?.max(1)
+        } else {
+            1
+        };
+        let floor_depth = row_depth.checked_mul(depth_rows)?;
+        let mut scene = new_column_scene(shape.view, (width, height), floor_depth)?;
+        scene.walls = self.wall_surfaces(
+            shape.walls,
+            shape.horizontal && shape.view.perspective.is_some(),
+        )?;
+        let value_span = if shape.horizontal { width } else { height };
         let gridlines = self.wall_lines(chart, (axis, value_span))?;
-        if horizontal {
+        if shape.horizontal {
             scene.vertical_gridlines = gridlines;
         } else {
             scene.gridlines = gridlines;
         }
         let fronts = ColumnFronts {
-            horizontal,
+            horizontal: shape.horizontal,
+            depth_series: shape.depth_series,
             clusters: &clusters,
             axis,
             value_span,
-            depths: (front_depth, depth),
-            shapes,
+            depths: (front_depth, depth, row_depth),
+            shapes: shape.shapes,
             largest: largest_height(chart, axis, value_span)?,
         };
-        scene.columns = self.solid_columns(chart, stacking, &fronts)?;
+        scene.columns = self.solid_columns(chart, shape.stacking, shape.depth_series, &fronts)?;
         ColumnPicture::placed(plot, scene)
     }
 
@@ -978,7 +1026,7 @@ impl Layout<'_> {
     /// white, which the figure lights, and each outline in its tone. When `swap_floor_side` is
     /// true (perspective horizontal 3-D bars), `c:sideWall` maps to the bottom wall (`walls[0]`)
     /// and `c:floor` maps to the left vertical wall (`walls[1]`).
-    fn wall_surfaces(
+    pub(super) fn wall_surfaces(
         &self,
         walls: &[WallLook; 3],
         swap_floor_side: bool,
@@ -1020,7 +1068,7 @@ impl Layout<'_> {
 
     /// The gridlines of `chart`'s value axis `axis` on the walls of a front `height` high, in
     /// their tone and width in 3-D.
-    fn wall_lines(
+    pub(super) fn wall_lines(
         &self,
         chart: &Columns,
         (axis, height): (&ValueAxis, Length),
@@ -1051,20 +1099,37 @@ impl Layout<'_> {
         &self,
         chart: &Columns,
         stacking: BarStacking,
+        depth_series: bool,
         fronts: &ColumnFronts<'_>,
     ) -> Option<Vec<Column>> {
         let theme = &self.shaper.theme().shapes;
         let spans = column_spans(chart, stacking)?;
+        let cats = i64::try_from(chart.categories).ok()?;
         let mut columns = Vec::new();
-        for category in 0..i64::try_from(chart.categories).ok()? {
-            for (index, series) in (0_i64..).zip(chart.bar_series()) {
-                fronts.push_column(
-                    &mut columns,
-                    series,
-                    (category, index),
-                    &spans,
-                    (theme, &self.context.quirks),
-                )?;
+        if depth_series {
+            for (idx, series) in chart.bar_series().iter().enumerate().rev() {
+                let index = i64::try_from(idx).ok()?;
+                for category in 0..cats {
+                    fronts.push_column(
+                        &mut columns,
+                        series,
+                        (category, index),
+                        &spans,
+                        (theme, &self.context.quirks),
+                    )?;
+                }
+            }
+        } else {
+            for category in 0..cats {
+                for (index, series) in (0_i64..).zip(chart.bar_series()) {
+                    fronts.push_column(
+                        &mut columns,
+                        series,
+                        (category, index),
+                        &spans,
+                        (theme, &self.context.quirks),
+                    )?;
+                }
             }
         }
         Some(columns)
@@ -1072,8 +1137,11 @@ impl Layout<'_> {
 }
 
 /// The cluster overlap for a 3-D column chart: `0` for clustered columns, `100` (`PERCENT`) for
-/// stacked and 100%-stacked columns (one column per category).
-const fn cluster_overlap(stacking: BarStacking) -> i64 {
+/// stacked, 100%-stacked, and standard depth-series columns (one column per category slot).
+const fn cluster_overlap(stacking: BarStacking, depth_series: bool) -> i64 {
+    if depth_series {
+        return PERCENT;
+    }
     match stacking {
         BarStacking::Clustered => 0,
         BarStacking::Stacked | BarStacking::PercentStacked => PERCENT,
@@ -1105,12 +1173,20 @@ fn column_depths(
 }
 
 /// The unscaled front height of the 3-D figure over `plot`: `plot_width * hPercent / 100` when
-/// `view.height_percent` is set, else `plot_height`.
-fn front_height(view: ColumnView, plot: Edges<Length>) -> Option<Length> {
+/// `view.height_percent` is set, else `3/4 * plot_height` on a 3-axis depth-series chart
+/// (`depth_series`), else `plot_height`.
+pub(super) fn front_height(
+    view: ColumnView,
+    plot: Edges<Length>,
+    depth_series: bool,
+) -> Option<Length> {
     let height = match view.height_percent {
         Some(hp) => (plot.right - plot.left)
             .checked_mul(hp)?
             .div_toward_zero(PERCENT),
+        None if depth_series => (plot.bottom - plot.top)
+            .checked_mul(3)?
+            .div_toward_zero(4),
         None => plot.bottom - plot.top,
     };
     (height > Length::ZERO).then_some(height)
@@ -1122,14 +1198,16 @@ fn front_height(view: ColumnView, plot: Edges<Length>) -> Option<Length> {
 struct ColumnFronts<'a> {
     /// Whether the bars run horizontally (`barDir="bar"`) instead of vertically (`col`).
     horizontal: bool,
+    /// Whether series stand in separate depth rows (`c:grouping val="standard"`).
+    depth_series: bool,
     /// The clusters of the columns' or bars' fronts across the category span.
     clusters: &'a Clusters,
     /// The value axis.
     axis: &'a ValueAxis,
     /// The front's value-axis span (`height` for columns, `width` for horizontal bars).
     value_span: Length,
-    /// The depth of the columns' fronts behind the floor's front edge, and of the columns.
-    depths: (Length, Length),
+    /// `(front_pad, depth, row_depth)` in depth coordinates.
+    depths: (Length, Length, Length),
     /// The shape of each series' columns, in the order of the series.
     shapes: &'a [BarShape],
     /// The height of the chart's largest value, where the apex of a shape cut at the largest
@@ -1170,9 +1248,19 @@ impl ColumnFronts<'_> {
         }
         let stacked = matches!(spans, BarSpans::Stacked(_));
         let (left, right, bottom, bar_height) =
-            self.column_rect((category, index, stacked), (from, to))?;
-        let (front, depth) = self.depths;
-        let shape = self.shape(index, bar_height)?;
+            self.column_rect((category, index, stacked || self.depth_series), (from, to))?;
+        let (front_pad, depth, row_depth) = self.depths;
+        let front = if self.depth_series {
+            row_depth.checked_mul(index)? + front_pad
+        } else {
+            front_pad
+        };
+        let along = if self.horizontal {
+            right - left
+        } else {
+            bar_height
+        };
+        let shape = self.shape(index, along)?;
         columns.push(
             Column::new(
                 (pixels(left)?, pixels(right)?),
@@ -1181,7 +1269,8 @@ impl ColumnFronts<'_> {
                 channels(fill),
             )
             .with_bottom(pixels(bottom)?)
-            .with_shape(shape),
+            .with_shape(shape)
+            .with_horizontal(self.horizontal),
         );
         Some(())
     }
@@ -1252,7 +1341,7 @@ fn largest_height(chart: &Columns, axis: &ValueAxis, span: Length) -> Option<Len
 }
 
 /// Constructs an empty [`ColumnChart`] scene for `view`, front `(width, height)`, and `floor_depth`.
-fn new_column_scene(
+pub(super) fn new_column_scene(
     view: ColumnView,
     (width, height): (Length, Length),
     floor_depth: Length,
@@ -1308,7 +1397,13 @@ const fn orient_pair(swap: bool, (a, b): (Length, Length)) -> (Length, Length) {
 
 /// Projects one 3-D column or horizontal bar data-label anchor into `(band_anchor, value_anchor)`.
 fn column_3d_label_anchor(
-    (horizontal, stacked, category, index, value): (bool, bool, i64, i64, crate::chart::Decimal),
+    (horizontal, stacked, category, (index, slot_index), value): (
+        bool,
+        bool,
+        i64,
+        (i64, i64),
+        crate::chart::Decimal,
+    ),
     (clusters, spans, axis, value_span, depth_anchor): (
         &Clusters,
         &BarSpans,
@@ -1319,7 +1414,7 @@ fn column_3d_label_anchor(
     picture: &ColumnPicture,
 ) -> Option<(Length, Length)> {
     let half = clusters.thickness.div_toward_zero(2);
-    let band_mid = clusters.start((category, if stacked { 0 } else { index }))? + half;
+    let band_mid = clusters.start((category, slot_index))? + half;
     let (from, to) = spans.endpoints((index, category), (ZERO, value))?;
     let outer = share(value_span, to.min(axis.high), axis.high)?;
     let val_anchor = if stacked {
@@ -1343,7 +1438,12 @@ fn column_3d_label_anchor(
 /// its front at the depth of its label's anchor ([`column_3d_label_anchor`]), across its band and
 /// from the value axis' crossing to its value.
 fn column_3d_front_box(
-    (horizontal, category, index, value): (bool, i64, i64, crate::chart::Decimal),
+    (horizontal, category, (index, slot_index), value): (
+        bool,
+        i64,
+        (i64, i64),
+        crate::chart::Decimal,
+    ),
     (clusters, spans, axis, value_span, depth_anchor): (
         &Clusters,
         &BarSpans,
@@ -1353,7 +1453,7 @@ fn column_3d_front_box(
     ),
     picture: &ColumnPicture,
 ) -> Option<Edges<Length>> {
-    let band = clusters.start((category, index))?;
+    let band = clusters.start((category, slot_index))?;
     let (from, to) = spans.endpoints((index, category), (ZERO, value))?;
     let inner = share(value_span, from.min(axis.high), axis.high)?;
     let outer = share(value_span, to.min(axis.high), axis.high)?;
@@ -1415,7 +1515,7 @@ fn place_3d_data_label(
 }
 
 /// The picture of a 3-D column chart and the box on the page that it covers.
-struct ColumnPicture {
+pub(super) struct ColumnPicture {
     /// The box that the picture covers.
     place: Edges<Length>,
     /// The picture.
@@ -1425,7 +1525,7 @@ struct ColumnPicture {
 impl ColumnPicture {
     /// The picture of the figure `scene` in the middle of the plot area `plot`, which its box
     /// fills in one direction.
-    fn placed(plot: Edges<Length>, scene: ColumnChart) -> Option<Self> {
+    pub(super) fn placed(plot: Edges<Length>, scene: ColumnChart) -> Option<Self> {
         let (width, height) = (plot.right - plot.left, plot.bottom - plot.top);
         let (across, down) = scene.box_shares_in((pixels(width)?, pixels(height)?))?;
         let box_width = part(width, across)?;
@@ -1448,7 +1548,7 @@ impl ColumnPicture {
     }
 
     /// The picture's item, an image over its box.
-    fn item(&self) -> Item {
+    pub(super) fn item(&self) -> Item {
         Item::Image(ImageItem {
             x: self.place.left,
             y: self.place.top,
@@ -1469,7 +1569,7 @@ impl ColumnPicture {
     /// The front of the floor and the walls on the page: from the floor's front left corner to
     /// the top of the value axis edge and the right end of the floor's front edge, for the plot
     /// area `plot`, unscaled front height `height`, and `view`.
-    fn front(
+    pub(super) fn front(
         &self,
         plot: Edges<Length>,
         height: Length,
@@ -1510,7 +1610,12 @@ impl ColumnPicture {
     }
 
     /// Where the 3-D point `(across, up, depth)` (in [`Length`]) lands on the page.
-    fn page_point_3d(&self, across: Length, up: Length, depth: Length) -> Option<(Length, Length)> {
+    pub(super) fn page_point_3d(
+        &self,
+        across: Length,
+        up: Length,
+        depth: Length,
+    ) -> Option<(Length, Length)> {
         self.page_point_px(pixels(across)?, pixels(up)?, pixels(depth)?)
     }
 
@@ -1532,7 +1637,7 @@ impl ColumnPicture {
 
 /// The figure's plot area: the plot area `twin` of the 2-D twin with its edges moved by
 /// [`CHART_COLUMN_3D_PLOT_MOVES`].
-fn moved(twin: Edges<Length>) -> Edges<Length> {
+pub(super) fn moved(twin: Edges<Length>) -> Edges<Length> {
     let [left, top, right, bottom] = CHART_COLUMN_3D_PLOT_MOVES;
     Edges {
         left: twin.left + left,
@@ -1543,7 +1648,7 @@ fn moved(twin: Edges<Length>) -> Edges<Length> {
 }
 
 /// `length` in pixels at [`CHART_COLUMN_3D_PIXELS_PER_INCH`].
-fn pixels(length: Length) -> Option<PixelLength> {
+pub(super) fn pixels(length: Length) -> Option<PixelLength> {
     PixelLength::ratio(
         length
             .units()
@@ -1602,7 +1707,7 @@ fn slope_clearance(label_width: Length, run_units: i64, rise_units: i64) -> Opti
 }
 
 /// The red, green and blue of `color`.
-const fn channels(color: Rgb) -> [u8; 3] {
+pub(super) const fn channels(color: Rgb) -> [u8; 3] {
     [color.r, color.g, color.b]
 }
 

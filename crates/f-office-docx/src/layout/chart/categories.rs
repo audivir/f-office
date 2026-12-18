@@ -291,6 +291,7 @@ impl Layout<'_> {
         let (
             ChartGroup::Columns { .. }
             | ChartGroup::Columns3D { .. }
+            | ChartGroup::Scene3D(_)
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }
             | ChartGroup::Combo { .. },

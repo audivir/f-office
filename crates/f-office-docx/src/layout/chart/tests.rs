@@ -5804,6 +5804,7 @@ fn places_manual_3d_columns_in_their_layout_box_with_automatic_right_legend() {
         gap: 150,
         gap_depth: 150,
         stacking: BarStacking::Clustered,
+        depth_series: false,
         view: ColumnView {
             tilt: 15,
             turn: 20,
@@ -7553,6 +7554,7 @@ fn lay_out_3d_column_labels(
         gap: 150,
         gap_depth,
         stacking: BarStacking::Clustered,
+        depth_series: false,
         view: ColumnView {
             tilt: 20,
             turn: 30,
@@ -8397,6 +8399,7 @@ fn lays_out_stacked_3d_columns_with_reversed_side_legend_centered_labels_walls_a
         gap: 150,
         gap_depth: 0,
         stacking: BarStacking::Stacked,
+        depth_series: false,
         view: ColumnView {
             tilt: 15,
             turn: 20,
@@ -9621,6 +9624,7 @@ fn paints_3d_column_data_table_on_front_and_reverses_stacked_rows() {
             gap: 150,
             gap_depth: 150,
             stacking,
+            depth_series: false,
             view: ColumnView {
                 tilt: 15,
                 turn: 20,
@@ -10210,6 +10214,7 @@ fn wraps_data_table_category_headers_on_2d_and_3d_charts() {
             gap: 150,
             gap_depth: 150,
             stacking: crate::chart::BarStacking::Clustered,
+            depth_series: false,
             view: ColumnView {
                 tilt: 15,
                 turn: 20,
@@ -10915,6 +10920,7 @@ fn draws_horizontal_3d_bars_with_vertical_gridlines_and_legend_order() {
             gap: 150,
             gap_depth: 150,
             stacking,
+            depth_series: false,
             view: ColumnView {
                 tilt: 15,
                 turn: 20,
@@ -11202,6 +11208,7 @@ fn draws_bar_column_and_line_leader_lines_and_keeps_moved_labels_in_frame() {
         gap: 150,
         gap_depth: 0,
         stacking: BarStacking::Clustered,
+        depth_series: false,
         view: ColumnView {
             tilt: 20,
             turn: 30,
@@ -12423,6 +12430,7 @@ fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i
         gap: 150,
         gap_depth: 150,
         stacking: BarStacking::Clustered,
+        depth_series: false,
         view: ColumnView {
             tilt: 15,
             turn,
@@ -12447,6 +12455,7 @@ fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i
                 gap,
                 gap_depth,
                 stacking,
+                depth_series,
                 view,
                 ref walls,
                 ref shapes,
@@ -12457,7 +12466,16 @@ fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i
             items = layout
                 .columns_3d(
                     &chart,
-                    (horizontal, gap, gap_depth, stacking, view, walls, shapes),
+                    super::columns_3d::Bars3dForm {
+                        horizontal,
+                        gap,
+                        gap_depth,
+                        stacking,
+                        depth_series,
+                        view,
+                        walls,
+                        shapes,
+                    },
                     frame,
                 )
                 .unwrap()
