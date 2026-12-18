@@ -182,50 +182,51 @@ fn draws_small_capitals_smaller_except_the_capitals() {
 
 #[test]
 fn a_phantom_that_is_not_shown_takes_its_room_and_draws_nothing() {
-    // The equation 1, a phantom of 23, then 4, in normal text (m:nor) of Carlito, the test's
-    // only font. The display is centered, so each case gives the drawn text and the places of
-    // the 2, when it is drawn, and of the 4 from the place of the 1.
-    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
-    let r =
-        |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr>{CARLITO_RUN}<m:t>{text}</m:t></m:r>");
-    let equation = |settings: &str| {
-        let body = format!(
-            r#"<w:p><m:oMath xmlns:m="{math}">{}<m:phant><m:phantPr>{settings}</m:phantPr><m:e>{}</m:e></m:phant>{}</m:oMath></w:p>"#,
-            r("1"),
-            r("23"),
-            r("4")
-        );
-        let list = render(&docx(&body, &[], ""));
-        let mut text = String::new();
-        let mut places = std::collections::HashMap::new();
-        for item in list.pages()[0].items() {
-            let Item::Glyphs(run) = item else { continue };
-            for g in &run.glyphs {
-                let ch = run.glyph_text(g).unwrap();
-                text.push_str(ch);
-                places.insert(ch.to_owned(), g.x.units());
-            }
-        }
-        let one = places["1"];
-        (text, places.get("2").map(|x| x - one), places["4"] - one)
-    };
-    let (shown, start, at) = equation("");
+    let (shown, start, at) = phantom_places("");
     assert_eq!(shown, "1234");
     let start = start.unwrap();
     // Not shown, the phantom keeps its width; with zero width it takes none. After the gap the
     // 4 starts at its exact place, without the drawn rounding of the run before it, so the
     // places agree to a hundredth of a point.
-    let (text, _, hidden) = equation(r#"<m:show m:val="0"/>"#);
+    let (text, _, hidden) = phantom_places(r#"<m:show m:val="0"/>"#);
     assert_eq!(text, "14");
     assert!((hidden - at).abs() < 254, "{hidden} {at}");
-    let (text, _, narrow) = equation(r#"<m:show m:val="0"/><m:zeroWid/>"#);
+    let (text, _, narrow) = phantom_places(r#"<m:show m:val="0"/><m:zeroWid/>"#);
     assert_eq!(text, "14");
     assert!((narrow - start).abs() < 254, "{narrow} {start}");
     // Shown with zero width, the phantom draws its content, and the 4 starts where it starts.
-    let (text, two, over) = equation("<m:zeroWid/>");
+    let (text, two, over) = phantom_places("<m:zeroWid/>");
     assert_eq!(text, "1234");
     assert_eq!(two, Some(start));
     assert!((over - start).abs() < 254, "{over} {start}");
+}
+
+/// The equation 1, a phantom of 23 with the settings `settings`, then 4, in normal text (m:nor)
+/// of Carlito, the test's only font: its drawn text, and the places of the 2, when it is drawn,
+/// and of the 4 from the place of the 1, as the display is centered.
+fn phantom_places(settings: &str) -> (String, Option<i64>, i64) {
+    let math = "http://schemas.openxmlformats.org/officeDocument/2006/math";
+    let r =
+        |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr>{CARLITO_RUN}<m:t>{text}</m:t></m:r>");
+    let body = format!(
+        r#"<w:p><m:oMath xmlns:m="{math}">{}<m:phant><m:phantPr>{settings}</m:phantPr><m:e>{}</m:e></m:phant>{}</m:oMath></w:p>"#,
+        r("1"),
+        r("23"),
+        r("4")
+    );
+    let list = render(&docx(&body, &[], ""));
+    let mut text = String::new();
+    let mut places = std::collections::HashMap::new();
+    for item in list.pages()[0].items() {
+        let Item::Glyphs(run) = item else { continue };
+        for g in &run.glyphs {
+            let ch = run.glyph_text(g).unwrap();
+            text.push_str(ch);
+            places.insert(ch.to_owned(), g.x.units());
+        }
+    }
+    let one = places["1"];
+    (text, places.get("2").map(|x| x - one), places["4"] - one)
 }
 
 #[test]
