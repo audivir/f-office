@@ -167,26 +167,37 @@ impl Layout<'_> {
             };
             self.place_turned_lines((start, lines), &frame);
         }
+        self.turn_onto_cell((start, lines), (from, origin), turn, line_dots);
+    }
+
+    /// Turns the items of a turned cell's frame, from the item `start`, and the records of its
+    /// lines, from the record `lines`, onto the cell, with the frame's point of `places` landing
+    /// on the cell's. With `line_dots`, the lines lie on the page's dots and their items take the
+    /// place across that the writer writes for a text object's start there.
+    fn turn_onto_cell(
+        &mut self,
+        (start, lines): (usize, usize),
+        places: Places,
+        turn: Turn,
+        line_dots: bool,
+    ) {
         let images = if decisions::upright_picture(&self.context.quirks, ()).is_some() {
             TurnedImages::MoveUpright
         } else {
             TurnedImages::KeepPlace
         };
         for item in self.items.items_mut_from(start) {
-            turn_item(item, (from, origin), turn, images);
+            turn_item(item, places, turn, images);
         }
-        // Lines on the page's dots take the place across that the writer writes for a text
-        // object's start there.
         if line_dots {
             let object = TextObject::of(&self.device);
             for item in self.items.items_mut_from(start) {
                 write_across(item, &object);
             }
         }
-        let placed = self.output.placed.get_mut(lines..).unwrap_or_default();
-        for line in placed {
+        for line in self.output.placed.get_mut(lines..).unwrap_or_default() {
             let own = line.text.turn.as_deref().copied();
-            line.text.turn = Some(Box::new(turn_frame(own, (from, origin), turn)));
+            line.text.turn = Some(Box::new(turn_frame(own, places, turn)));
         }
     }
 
