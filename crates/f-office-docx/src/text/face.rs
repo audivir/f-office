@@ -441,7 +441,7 @@ impl Face {
     }
     /// Scales a value in font units to the nominal size.
     #[must_use]
-    pub fn scale(&self, font_units: i64) -> Length {
+    pub fn scale(&self, font_units: impl Into<i64>) -> Length {
         self.scale_to(font_units, self.size)
     }
 
@@ -467,9 +467,9 @@ impl Face {
 
     /// Scales a value in font units to the size `size`, to the nearest half-EMU.
     #[must_use]
-    pub(crate) fn scale_to(&self, font_units: i64, size: Length) -> Length {
+    pub(crate) fn scale_to(&self, font_units: impl Into<i64>, size: Length) -> Length {
         let em = i64::from(self.metrics.units_per_em.max(1));
-        Length::from_units(div_round(font_units * size.units(), em))
+        Length::from_units(div_round(font_units.into() * size.units(), em))
     }
 
     /// The single line height: the font's own line ([`Self::own_line`]), at the line size.

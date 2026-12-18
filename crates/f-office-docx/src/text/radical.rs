@@ -56,7 +56,6 @@ impl Shaper<'_> {
         let f = self.faces().get(face).copied()?;
         let radical = self.fonts.math_radical(f.font)?;
         let em = i64::from(f.metrics.units_per_em.max(1));
-        let at = |units: i32| f.scale(i64::from(units));
         let leading = self.math_leading(props, f.font, em)?;
         let gap = if display {
             radical.display_style_vertical_gap
@@ -64,15 +63,15 @@ impl Shaper<'_> {
             radical.vertical_gap
         };
         Some(RadicalLengths {
-            gap: at(gap),
+            gap: f.scale(gap),
             display,
-            rule: at(radical.rule_thickness),
-            room_above: at(radical.extra_ascender) + leading,
-            extra_ascender: at(radical.extra_ascender),
-            kern_before_degree: at(radical.kern_before_degree),
-            kern_after_degree: at(radical.kern_after_degree),
+            rule: f.scale(radical.rule_thickness),
+            room_above: f.scale(radical.extra_ascender) + leading,
+            extra_ascender: f.scale(radical.extra_ascender),
+            kern_before_degree: f.scale(radical.kern_before_degree),
+            kern_after_degree: f.scale(radical.kern_after_degree),
             degree_raise_percent: i64::from(radical.degree_bottom_raise_percent),
-            least_top: at(radical.flattened_accent_base_height),
+            least_top: f.scale(radical.flattened_accent_base_height),
         })
     }
 

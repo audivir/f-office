@@ -36,28 +36,26 @@ impl Shaper<'_> {
         let f = self.faces().get(face).copied()?;
         let bars = self.fonts.math_bars(f.font)?;
         let bar_size = self.settings.bar_size(f.size);
-        let at_size = |units: i32| f.scale(i64::from(units));
-        let drawn = |units: i32| f.scale_to(i64::from(units), bar_size);
         Some(match side {
             BarSide::Top => {
                 let em = i64::from(f.metrics.units_per_em.max(1));
                 let leading = self.math_leading(props, f.font, em)?;
                 let (gap, rule) = (bars.overbar_vertical_gap, bars.overbar_rule_thickness);
                 BarLengths {
-                    gap: at_size(gap),
-                    rule: at_size(rule),
-                    drawn: (drawn(gap), drawn(rule)),
-                    room: at_size(bars.overbar_extra_ascender) + leading,
-                    clear: at_size(bars.overbar_extra_ascender),
+                    gap: f.scale(gap),
+                    rule: f.scale(rule),
+                    drawn: (f.scale_to(gap, bar_size), f.scale_to(rule, bar_size)),
+                    room: f.scale(bars.overbar_extra_ascender) + leading,
+                    clear: f.scale(bars.overbar_extra_ascender),
                 }
             }
             BarSide::Bottom => {
                 let (gap, rule) = (bars.underbar_vertical_gap, bars.underbar_rule_thickness);
                 BarLengths {
-                    gap: at_size(gap),
-                    rule: at_size(rule),
-                    drawn: (drawn(gap), drawn(rule)),
-                    room: at_size(bars.underbar_extra_descender),
+                    gap: f.scale(gap),
+                    rule: f.scale(rule),
+                    drawn: (f.scale_to(gap, bar_size), f.scale_to(rule, bar_size)),
+                    room: f.scale(bars.underbar_extra_descender),
                     clear: Length::ZERO,
                 }
             }
