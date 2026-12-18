@@ -51,7 +51,8 @@ pub enum ValueKind {
     Ligatures,
     /// The other glyphs that a character takes: its script glyphs
     /// ([`FontDb::script_glyph`]), its flattened accent ([`FontDb::flattened_accent`]), its
-    /// dotless form ([`FontDb::dotless_form`]) and its OpenType figure forms
+    /// dotless form ([`FontDb::dotless_form`]), its vertical alternate
+    /// ([`FontDb::vertical_alternate`]) and its OpenType figure forms
     /// ([`FontDb::figure_glyph`]), each by the glyph's advance and box.
     Forms,
     /// The values of the `MATH` table that the layout reads: the constants and each
@@ -538,6 +539,10 @@ impl Reader<'_> {
                 ),
                 ("flattened accent", self.db.flattened_accent(self.id, glyph)),
                 ("dotless form", self.db.dotless_form(self.id, glyph)),
+                (
+                    "vertical alternate",
+                    self.db.vertical_alternate(self.id, glyph),
+                ),
             ];
             for (name, form) in forms {
                 if let Some(form) = form {
