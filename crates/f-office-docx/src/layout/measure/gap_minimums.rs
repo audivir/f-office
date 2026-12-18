@@ -144,6 +144,18 @@ pub(super) fn boxed(
     extent(shaper, Place::Drawn(device), pieces, Clear::Every)
 }
 
+/// The lowest and the highest point of `pieces` above the line's baseline as a radical around
+/// them measures its element: their ink ([`ink`]), with the white space that the box of each
+/// radical among them holds above its bar, the bars of bar structures by their ink; none when
+/// nothing among them has ink.
+pub(super) fn with_radical_boxes(
+    shaper: &Shaper,
+    device: &Device,
+    pieces: &[Piece],
+) -> Option<(Length, Length)> {
+    extent(shaper, Place::Drawn(device), pieces, Clear::RadicalBoxes)
+}
+
 /// The box of `pieces` as [`boxed`] measures it, where only the bars whose runs lie in a part
 /// of a fraction when `in_fraction` is set, and outside one when it is not, hold the white
 /// space above them: the box of the pieces on the line of a structure that `in_fraction` says.
@@ -163,14 +175,15 @@ pub(super) fn boxed_on_line(
 
 /// Which bars of an extent hold the white space that the box of their structure holds: none,
 /// as the ink has it; the white space above every bar; the white space above those whose runs
-/// lie in a part of a fraction or outside one, as the value says; or the white space above and
-/// below the bars of bar structures alone.
+/// lie in a part of a fraction or outside one, as the value says; the white space above and
+/// below the bars of bar structures alone; or the white space above the bars of radicals alone.
 #[derive(Clone, Copy)]
 enum Clear {
     Never,
     Every,
     InFraction(bool),
     BarBoxes,
+    RadicalBoxes,
 }
 
 impl Clear {
@@ -194,7 +207,8 @@ impl Clear {
                 (none, if on_side { above } else { none })
             }
             Self::BarBoxes if of == VinculumOf::Bar => (below, above),
-            Self::Never | Self::BarBoxes => (none, none),
+            Self::RadicalBoxes if of == VinculumOf::Radical => (none, above),
+            Self::Never | Self::BarBoxes | Self::RadicalBoxes => (none, none),
         }
     }
 }

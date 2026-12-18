@@ -5271,6 +5271,26 @@ fn raises_a_display_root_sign_to_keep_the_display_gap_over_its_element() {
 }
 
 #[test]
+fn measures_a_radical_in_a_radical_to_the_white_space_over_its_bar() {
+    let inner = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
+    let list = display_equation_list(&format!("<m:rad><m:e>{inner}</m:e></m:rad>"));
+    // In a display, the inner root of x draws the variant 16 pt tall and rises 1 pt, so its
+    // ink runs from -4 pt to the top of its bar at 12 pt. The outer root's element reaches
+    // from there to the 0.5 pt of white space over that bar, 12.5 pt, and the outer root draws
+    // the variant 24 pt tall, with ink from -9 to 15 pt. Its place by the middle of the
+    // element's height would raise it 1.75 pt, which leaves less than the display's gap of
+    // 4 pt and the bar's 0.5 pt over 12.5 pt, so it rises 2 pt, where the element's ink alone
+    // would raise it 1.5 pt.
+    let signs = find_all(&list, '\u{221A}');
+    let [(_, _, outer), (_, _, inner)] = signs[..] else {
+        panic!("{signs:?}");
+    };
+    let baseline = find(&list, '\u{1D465}').2;
+    assert_eq!(baseline - inner, nearest_dots(points(1)));
+    assert_eq!(baseline - outer, nearest_dots(points(2)));
+}
+
+#[test]
 fn keeps_the_gap_minimum_over_a_radical_in_a_denominator_from_the_room_over_its_bar() {
     // A display fraction of 1 over the root of a parenthesis at 10 pt: the root draws the
     // variant 16 pt tall, and at the denominator's shift its bar comes closer to the fraction's

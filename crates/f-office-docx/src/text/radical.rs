@@ -76,10 +76,10 @@ impl Shaper<'_> {
         })
     }
 
-    /// Draws `glyph`, the root sign of a radical whose element's ink lies from the first to the
-    /// second of `ink` above the line's baseline, or nowhere for an element without ink. The
-    /// element's height runs from the bottom of its ink to its top, or to `least_top` above the
-    /// radical's baseline when its ink is lower. The sign draws the first vertical variant of
+    /// Draws `glyph`, the root sign of a radical whose element reaches from the first to the
+    /// second of `extent` above the line's baseline, or nowhere for an element without ink. The
+    /// element's height runs from the bottom of that extent to its top, or to `least_top` above
+    /// the radical's baseline when the extent is lower. The sign draws the first vertical variant of
     /// its glyph in the font's `MATH` table whose height reaches that height with the gap and
     /// the bar's thickness, or else the tallest one, with the middle of its ink the bar's
     /// thickness above the middle of the element's height, in whole dots, and the room of its
@@ -92,7 +92,7 @@ impl Shaper<'_> {
     pub fn root_sign(
         &mut self,
         glyph: &mut Glyph,
-        ink: Option<(Length, Length)>,
+        extent: Option<(Length, Length)>,
         lengths: &RadicalLengths,
     ) -> Option<RootSign> {
         let f = self.faces().get(glyph.face).copied()?;
@@ -100,7 +100,7 @@ impl Shaper<'_> {
         let em = i64::from(f.metrics.units_per_em.max(1));
         let dot = self.settings.dot;
         let baseline = dot.snap(f.rise);
-        let (low, high) = ink.unwrap_or((baseline, baseline));
+        let (low, high) = extent.unwrap_or((baseline, baseline));
         let top = high.max(baseline + lengths.least_top);
         let need = top - low + lengths.gap + lengths.rule;
         // The least height in font units, up: the variant's height is at least the need.

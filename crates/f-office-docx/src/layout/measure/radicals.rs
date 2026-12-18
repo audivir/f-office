@@ -28,8 +28,8 @@ pub(in crate::layout) struct OpenRadical {
 /// Places a mark of a radical in a paragraph's `pieces`, with the properties `props` of its
 /// run. A degree starts `kern_before_degree` after the place of the radical, and the root sign
 /// `kern_after_degree` after the end of the degree; the bar takes its place at the end of the
-/// sign. At the radical's end, the sign draws its glyph for the ink of the element
-/// ([`Shaper::root_sign`]), the bar runs over the element's width and the italic correction of
+/// sign. At the radical's end, the sign draws its glyph for the ink of the element, with the
+/// white space that each radical in it holds above its bar ([`Shaper::root_sign`]), the bar runs over the element's width and the italic correction of
 /// its last glyph with its top at the top of the sign's ink, `rule` thick, what comes after the
 /// radical starts at the bar's end, and the degree's baseline rises to `degree_raise_percent` of the
 /// sign's ink height above the bottom of the sign's ink, to the nearest dot. A radical in a
@@ -104,14 +104,14 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, radical
         return;
     };
     let element = pieces.get(bar + 1..).unwrap_or(&[]);
-    let ink = gap_minimums::ink(shaper, &device, element);
+    let extent = gap_minimums::with_radical_boxes(shaper, &device, element);
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;
     pieces.push(Piece::Shift(correction));
     let Some(Piece::Glyph(glyph)) = pieces.get_mut(sign) else {
         return;
     };
-    let Some(drawn) = shaper.root_sign(glyph, ink, &lengths) else {
+    let Some(drawn) = shaper.root_sign(glyph, extent, &lengths) else {
         return;
     };
     let face = glyph.face;
