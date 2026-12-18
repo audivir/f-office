@@ -1,9 +1,7 @@
 //! The columns of tables of fixed layout with an explicit width and cell spacing, and the place
 //! of a table whose first row has its own alignment.
 
-use f_office_units::Length;
-
-use crate::grid::DOT;
+use super::spanning_widths::{assert_near, starts_on};
 use crate::layout::testing::{find, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
 use crate::quirks::{FixedTableColumns, OwnRowAlignment, SpacedColumns};
@@ -33,21 +31,7 @@ fn starts(spaced: SpacedColumns, body: &str, letters: &[char]) -> Vec<i64> {
             .with_variant(FixedTableColumns::RowNeeds)
             .with_variant(spaced)
     });
-    let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), target);
-    let xs: Vec<i64> = letters.iter().map(|ch| find(&pass.list, *ch).1).collect();
-    xs.iter().map(|x| x - xs[0]).collect()
-}
-
-/// Asserts that each of `found` lies within a dot of the twips of `expected`.
-fn assert_near(found: &[i64], expected: &[i64]) {
-    assert_eq!(found.len(), expected.len());
-    for (x, twips) in found.iter().zip(expected) {
-        let want = twips * Length::UNITS_PER_TWIP;
-        assert!(
-            (x - want).abs() <= DOT,
-            "{found:?} against {expected:?} twips"
-        );
-    }
+    starts_on(target, body, letters)
 }
 
 #[test]

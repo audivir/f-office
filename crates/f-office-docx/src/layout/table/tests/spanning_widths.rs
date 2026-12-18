@@ -58,14 +58,27 @@ fn starts(body: &str, letters: &[char]) -> Vec<i64> {
 
 /// [`starts`] where the columns of a fixed table come as `columns` says.
 fn starts_with(columns: FixedTableColumns, body: &str, letters: &[char]) -> Vec<i64> {
-    let target = on_base_with(|profile| profile.with_variant(columns));
+    starts_on(
+        on_base_with(|profile| profile.with_variant(columns)),
+        body,
+        letters,
+    )
+}
+
+/// The x of each letter of `letters` in a pass of `body` in mode 15 on the device and quirks
+/// `target`, from the x of the first.
+pub(super) fn starts_on(
+    target: (crate::grid::Device, crate::quirks::Quirks),
+    body: &str,
+    letters: &[char],
+) -> Vec<i64> {
     let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), target);
     let xs: Vec<i64> = letters.iter().map(|ch| find(&pass.list, *ch).1).collect();
     xs.iter().map(|x| x - xs[0]).collect()
 }
 
 /// Asserts that each of `found` lies within a dot of the twips of `expected`.
-fn assert_near(found: &[i64], expected: &[i64]) {
+pub(super) fn assert_near(found: &[i64], expected: &[i64]) {
     assert_eq!(found.len(), expected.len());
     for (x, twips) in found.iter().zip(expected) {
         let want = twips * Length::UNITS_PER_TWIP;
