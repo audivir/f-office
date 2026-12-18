@@ -194,10 +194,17 @@ fn a_phantom_that_is_not_shown_takes_its_room_and_draws_nothing() {
     let (text, _, narrow) = phantom_places(r#"<m:show m:val="0"/><m:zeroWid/>"#);
     assert_eq!(text, "14");
     assert!((narrow - start).abs() < 254, "{narrow} {start}");
-    // Shown with zero width, the phantom draws its content, and the 4 starts where it starts.
+}
+
+#[test]
+fn a_shown_phantom_of_no_width_draws_its_content_where_what_follows_starts() {
+    // Shown with zero width, the phantom draws its content where it starts, and the 4 starts
+    // there too.
+    let (_, start, _) = phantom_places("");
     let (text, two, over) = phantom_places("<m:zeroWid/>");
     assert_eq!(text, "1234");
-    assert_eq!(two, Some(start));
+    assert_eq!(two, start);
+    let start = start.unwrap();
     assert!((over - start).abs() < 254, "{over} {start}");
 }
 
