@@ -323,6 +323,9 @@ pub struct Columns {
     /// used so line series connect across calendar gaps while still breaking on explicit blank
     /// values. Empty for non-date axes.
     pub empty_date_slots: Vec<Vec<bool>>,
+    /// Major tick boundary slot indices (`0..=categories`) for a stepped serial numeric
+    /// `<c:dateAx>`; empty for regular category axes or unstepped date axes.
+    pub date_major_ticks: Vec<usize>,
     /// Per-point variation of a single-series bar, 3-D column, line, or scatter chart whose
     /// `<c:varyColors>` is on or omitted (ECMA-376 default `true`).
     pub vary_points: Option<VaryPoints>,
@@ -3188,6 +3191,10 @@ pub struct SetScale {
     pub major_unit: Option<Decimal>,
     /// The step between two minor gridlines (`c:minorUnit`), above zero.
     pub minor_unit: Option<Decimal>,
+    /// The base of a logarithmic value scale (`c:scaling/c:logBase`), in `[2, 1000]`.
+    pub log_base: Option<Decimal>,
+    /// Whether the value axis runs in reverse (`c:scaling/c:orientation val="maxMin"`).
+    pub reversed: bool,
 }
 
 impl SetScale {
@@ -3203,6 +3210,8 @@ impl SetScale {
             max: divided(self.max)?,
             major_unit: divided(self.major_unit)?,
             minor_unit: divided(self.minor_unit)?,
+            log_base: self.log_base,
+            reversed: self.reversed,
         })
     }
 }
@@ -5435,6 +5444,8 @@ impl Axis {
             max: self.scaling.max,
             major_unit: self.major_unit,
             minor_unit: self.minor_unit,
+            log_base: self.scaling.log_base,
+            reversed: matches!(self.scaling.orientation, Orientation::MaxMin),
         }
     }
 }
@@ -7567,6 +7578,7 @@ impl Part {
                 series_error_bars: resolved.series_error_bars,
                 series_trendlines: resolved.series_trendlines,
                 empty_date_slots: resolved.empty_date_slots,
+                date_major_ticks: resolved.date_major_ticks,
                 vary_points: resolved.vary_points,
                 span_blanks,
                 scatter_cross_between,
@@ -7648,6 +7660,7 @@ struct ResolvedSeries {
     category_levels: Option<CategoryLevels>,
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
+    date_major_ticks: Vec<usize>,
     vary_points: Option<VaryPoints>,
 }
 
@@ -7759,6 +7772,7 @@ fn resolve_series_table(
         category_levels: cat_labels.levels,
         date_label_skip: cat_labels.date_label_skip,
         empty_date_slots: cat_labels.empty_date_slots,
+        date_major_ticks: cat_labels.date_major_ticks,
         vary_points,
     })
 }
@@ -7769,6 +7783,7 @@ struct ResolvedCategoryLabels {
     levels: Option<CategoryLevels>,
     date_label_skip: Option<u32>,
     empty_date_slots: Vec<Vec<bool>>,
+    date_major_ticks: Vec<usize>,
 }
 
 /// Resolves category labels, multi-level hierarchy, date skip step, and empty date-slot masks.
@@ -7787,6 +7802,7 @@ fn resolve_category_labels(
             levels: None,
             date_label_skip: expanded.label_skip,
             empty_date_slots: expanded.empty_date_slots,
+            date_major_ticks: expanded.major_ticks,
         }
     } else {
         let (names, levels) =
@@ -7796,6 +7812,7 @@ fn resolve_category_labels(
             levels,
             date_label_skip: None,
             empty_date_slots: Vec::new(),
+            date_major_ticks: Vec::new(),
         }
     }
 }
@@ -9214,9 +9231,11 @@ fn drawn_axes(
     };
     let sec_val_ref = secondary_axes.as_ref().map(|(_, v)| v);
     let forms = axis_forms((&category_axis, &value_axis, sec_val_ref), group, rules)?;
-    check_value_scale(&value_axis)?;
+    let allow_extended_scale =
+        rules.draws_style_look() && !matches!(group, ChartGroup::Columns3D { .. });
+    check_value_scale(&value_axis, allow_extended_scale)?;
     if let Some(sec) = sec_val_ref {
-        check_value_scale(sec)?;
+        check_value_scale(sec, allow_extended_scale)?;
     }
     let size = text.size(category_axis.label_size);
     let cat_font = text.font(category_axis.label_font.clone());
@@ -9308,11 +9327,31 @@ fn drawn_unit_label(
 }
 
 /// Validates a value axis' scale bounds, orientation, and major unit.
-fn check_value_scale(axis: &Axis) -> Result<(), ChartReason> {
+fn check_value_scale(axis: &Axis, allow_extended: bool) -> Result<(), ChartReason> {
     let scaling = &axis.scaling;
+    let min_log_base = Decimal {
+        digits: 2,
+        exponent: 0,
+    };
+    let max_log_base = Decimal {
+        digits: i64::from(f_office_units::scale::THOUSANDTHS),
+        exponent: 0,
+    };
+    let valid_log = match scaling.log_base {
+        None => true,
+        Some(base) => {
+            allow_extended
+                && base >= min_log_base
+                && base <= max_log_base
+                && scaling.min.is_none_or(Decimal::is_positive)
+                && scaling.max.is_none_or(Decimal::is_positive)
+        }
+    };
+    let valid_orientation = scaling.orientation == Orientation::MinMax
+        || (allow_extended && scaling.orientation == Orientation::MaxMin);
     meets([(
-        scaling.log_base.is_none()
-            && scaling.orientation == Orientation::MinMax
+        valid_log
+            && valid_orientation
             && axis.major_unit.is_none_or(Decimal::is_positive)
             && axis.minor_unit.is_none_or(Decimal::is_positive)
             && scaling
@@ -9583,7 +9622,7 @@ fn x_and_y(axes: Vec<Axis>, rules: PlotRules) -> Result<(Axis, Axis), ChartReaso
             ChartReason::XGridlines,
         ),
     ])?;
-    check_value_scale(&x)?;
+    check_value_scale(&x, rules.draws_style_look())?;
     Ok((x, y))
 }
 
@@ -10493,6 +10532,7 @@ impl Columns {
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
+            date_major_ticks: Vec::new(),
             vary_points: None,
             span_blanks: BlankSpan::Gap,
             scatter_cross_between: ScatterCrossBetween::default(),

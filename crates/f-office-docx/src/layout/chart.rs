@@ -147,16 +147,20 @@ fn ten_power(exponent: i32, low: i32) -> Option<i128> {
 /// the category axis crosses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ValueAxis {
-    /// The lowest value, at the plot area's bottom.
+    /// The lowest value, at the plot area's bottom (or top when `reversed`).
     pub(super) low: Decimal,
-    /// The highest value, at the plot area's top.
+    /// The highest value, at the plot area's top (or bottom when `reversed`).
     pub(super) high: Decimal,
-    /// The major unit, the distance between two gridlines.
+    /// The major unit, the distance between two gridlines (or `log_base` for a log axis).
     pub(super) unit: Decimal,
     /// The number of units from the lowest value to the last label, at or below the highest.
     pub(super) steps: i64,
     /// The value at which the category axis crosses.
     pub(super) crossing: Decimal,
+    /// The logarithmic base (`c:scaling/c:logBase`), or `None` for a linear axis.
+    pub(super) log_base: Option<Decimal>,
+    /// Whether values run in reverse (`c:scaling/c:orientation val="maxMin"`).
+    pub(super) reversed: bool,
 }
 
 /// The digits that [`ValueAxis::of`] adds below the lowest power of ten of the chart's numbers:
@@ -175,6 +179,8 @@ impl ValueAxis {
             unit: scale.unit,
             steps: scale.steps,
             crossing: ZERO,
+            log_base: None,
+            reversed: false,
         })
     }
 
@@ -209,7 +215,10 @@ impl ValueAxis {
         let mut axis = Self::unadjusted_for_chart(chart, most)?;
         match chart.category_crossing {
             Some(CategoryCrossing::AutoZero) | None => {
-                if chart.scatter_cross_between.x_between && axis.low.digits.is_negative() {
+                if axis.log_base.is_none()
+                    && chart.scatter_cross_between.x_between
+                    && axis.low.digits.is_negative()
+                {
                     let half_neg = Decimal {
                         digits: -(TENTHS / 2),
                         exponent: -1,
@@ -349,8 +358,11 @@ impl ValueAxis {
         set: SetScale,
         most: i64,
     ) -> Option<Self> {
+        if let Some(base) = set.log_base {
+            return Self::of_log(values, set, base);
+        }
         let needs = AxisNeeds::of(values, set, (false, true, true))?;
-        Self::of_needs_with(&needs, most, true)
+        Self::of_needs_with(&needs, most, true, set.reversed)
     }
 
     /// The value axis of a bubble chart whose values are padded outward by half the bubble
@@ -362,12 +374,15 @@ impl ValueAxis {
         most: i64,
         bubble_scale: u32,
     ) -> Option<Self> {
+        if let Some(base) = set.log_base {
+            return Self::of_log(values, set, base);
+        }
         let padded = bubble::bubble_padded_bounds(values.clone(), bubble_scale);
         let needs = match padded {
             Some(bounds) => AxisNeeds::of(bounds.into_iter(), set, (false, false, false))?,
             None => AxisNeeds::of(values, set, (false, false, false))?,
         };
-        Self::of_needs_with(&needs, most, true)
+        Self::of_needs_with(&needs, most, true, set.reversed)
     }
 
     /// The axis of [`Self::over`], clamping automatic headroom to `[-1, 1]` when `clamp_unit`
@@ -379,8 +394,70 @@ impl ValueAxis {
         most: i64,
         (clamp_unit, allow_nonzero): (bool, bool),
     ) -> Option<Self> {
+        if let Some(base) = set.log_base {
+            return Self::of_log(values, set, base);
+        }
         let needs = AxisNeeds::of(values, set, (clamp_unit, true, allow_nonzero))?;
-        Self::of_needs(&needs, most)
+        Self::of_needs(&needs, most, set.reversed)
+    }
+
+    /// Logarithmic value axis with base `base`: automatic bounds snap outward to exact integer
+    /// powers of `base` (without extra headroom), major labels step by powers of `base`, and
+    /// `autoZero` crosses at `1` (`base^0`) clamped to `[low, high]`.
+    fn of_log(
+        values: impl Iterator<Item = Decimal>,
+        set: SetScale,
+        base: Decimal,
+    ) -> Option<Self> {
+        let mut min_pos: Option<Decimal> = None;
+        let mut max_pos: Option<Decimal> = None;
+        for value in values.filter(|v| v.is_positive()) {
+            min_pos = Some(min_pos.map_or(value, |m| m.min(value)));
+            max_pos = Some(max_pos.map_or(value, |m| m.max(value)));
+        }
+        let low = match set.min {
+            Some(min) if min.is_positive() => min,
+            Some(_) => return None,
+            None => {
+                let (k_min, _) = log_bounds_exp(min_pos?, base)?;
+                log_power_decimal(base, k_min)?
+            }
+        };
+        let mut high = match set.max {
+            Some(max) if max.is_positive() => max,
+            Some(_) => return None,
+            None => {
+                let (_, k_max) = log_bounds_exp(max_pos?, base)?;
+                log_power_decimal(base, k_max)?
+            }
+        };
+        if high <= low {
+            if set.max.is_some() {
+                return None;
+            }
+            high = mul_decimal(low, base)?;
+        }
+        let mut steps = 0_i64;
+        let mut current = low;
+        while steps < CHART_AXIS_STEP_LIMIT {
+            let Some(next) = mul_decimal(current, base) else {
+                break;
+            };
+            if next > high {
+                break;
+            }
+            current = next;
+            steps += 1;
+        }
+        Some(Self {
+            low,
+            high,
+            unit: base,
+            steps,
+            crossing: ONE.clamp(low, high),
+            log_base: Some(base),
+            reversed: set.reversed,
+        })
     }
 
     /// The axis of `chart`'s series values whose automatic major unit takes at most `most`
@@ -395,18 +472,23 @@ impl ValueAxis {
         );
         let vals = axis_bar_values(chart, stacked)?;
         let needs = AxisNeeds::of(vals.into_iter(), chart.scale, (false, false, false))?;
-        Self::of_needs(&needs, most)
+        Self::of_needs(&needs, most, chart.scale.reversed)
     }
 
     /// The axis that `needs` ask for, whose automatic major unit takes at most `most` units.
-    fn of_needs(needs: &AxisNeeds, most: i64) -> Option<Self> {
-        Self::of_needs_with(needs, most, false)
+    fn of_needs(needs: &AxisNeeds, most: i64, reversed: bool) -> Option<Self> {
+        Self::of_needs_with(needs, most, false, reversed)
     }
 
     /// The axis that `needs` ask for; when `span_fit` holds and an automatic axis straddles zero,
     /// accepts a unit whenever the needed span fits in `most` units even if snapping both ends
     /// outward adds one interval.
-    fn of_needs_with(needs: &AxisNeeds, most: i64, span_fit: bool) -> Option<Self> {
+    fn of_needs_with(
+        needs: &AxisNeeds,
+        most: i64,
+        span_fit: bool,
+        reversed: bool,
+    ) -> Option<Self> {
         let (unit, (low, high, units)) = needs.unit_and_ends(most, span_fit)?;
         if units > i128::from(CHART_AXIS_STEP_LIMIT) {
             return None;
@@ -417,11 +499,37 @@ impl ValueAxis {
             unit: needs.decimal(unit)?,
             steps: i64::try_from(high.checked_sub(low)?.div_euclid(unit)).ok()?,
             crossing: needs.decimal(0_i128.clamp(low, high))?,
+            log_base: None,
+            reversed,
         })
+    }
+
+    /// Whether `self.crossing` sits at the visual start edge (bottom for vertical, left for
+    /// horizontal).
+    pub(super) fn crossing_at_start(&self) -> bool {
+        if self.reversed {
+            self.crossing == self.high
+        } else {
+            self.crossing == self.low
+        }
+    }
+
+    /// Whether `self.crossing` sits at the visual end edge (top for vertical, right for
+    /// horizontal).
+    pub(super) fn crossing_at_end(&self) -> bool {
+        if self.reversed {
+            self.crossing == self.low
+        } else {
+            self.crossing == self.high
+        }
     }
 
     /// The value of the label `step` units above the lowest value.
     pub(super) fn label(&self, step: i64) -> Option<Decimal> {
+        if let Some(base) = self.log_base {
+            let exp = i32::try_from(step).ok()?;
+            return mul_decimal(self.low, log_power_decimal(base, exp)?);
+        }
         let rise = Decimal {
             digits: self.unit.digits.checked_mul(step)?,
             exponent: self.unit.exponent,
@@ -438,6 +546,9 @@ impl ValueAxis {
     /// `self.unit / CHART_MINOR_GRID_SUBDIVISIONS` when omitted), including `self.low`,
     /// `self.high`, `self.crossing`, and major positions.
     pub(super) fn minor_steps(&self, explicit_minor: Option<Decimal>) -> Vec<Decimal> {
+        if let Some(base) = self.log_base {
+            return self.log_minor_steps(base);
+        }
         let minor_unit = match explicit_minor {
             Some(unit) if unit.is_positive() => unit,
             _ => {
@@ -471,6 +582,41 @@ impl ValueAxis {
         out
     }
 
+    /// Logarithmic minor steps `m * base^k` for integer `2 <= m < ceil(base)` inside `(low, high)`.
+    fn log_minor_steps(&self, base: Decimal) -> Vec<Decimal> {
+        let Some(ceil_base) = decimal_ceil_int(base) else {
+            return Vec::new();
+        };
+        let limit = usize::try_from(MAX_CHART_MINOR_GRIDLINES).unwrap_or(usize::MAX);
+        let mut out = Vec::new();
+        for step in 0..=self.steps {
+            let Some(decade) = self.label(step) else {
+                break;
+            };
+            for mult in 2..ceil_base {
+                let Some(val) = mul_decimal(
+                    decade,
+                    Decimal {
+                        digits: mult,
+                        exponent: 0,
+                    },
+                ) else {
+                    break;
+                };
+                if val >= self.high {
+                    break;
+                }
+                if val > self.low {
+                    out.push(val);
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Minor gridline values strictly between `self.low` and `self.high` at step `explicit_minor`
     /// (or `self.unit / CHART_MINOR_GRID_SUBDIVISIONS` when omitted), omitting values that
     /// coincide with any major gridline or `self.crossing`.
@@ -495,15 +641,132 @@ impl ValueAxis {
         self.along_unclamped((from, to), value.clamp(self.low, self.high))
     }
 
-    /// Where `value` lies linearly along `(from, to)` without clamping to `[self.low, self.high]`,
-    /// so clipped line and scatter segments keep their true slope across the plot boundary.
+    /// Where `value` lies linearly (or logarithmically when `self.log_base` is set) along
+    /// `(from, to)` without clamping to `[self.low, self.high]`, flipping endpoints when
+    /// `self.reversed` is set.
     pub(super) fn along_unclamped(
         &self,
         (from, to): (Length, Length),
         value: Decimal,
     ) -> Option<Length> {
+        let (from, to) = if self.reversed {
+            (to, from)
+        } else {
+            (from, to)
+        };
+        if self.log_base.is_some() {
+            let ln_low = trendline_math::Fixed::from_decimal(self.low)?.ln()?;
+            let ln_high = trendline_math::Fixed::from_decimal(self.high)?.ln()?;
+            let ln_val = trendline_math::Fixed::from_decimal(value)?.ln()?;
+            let span = ln_high.sub(ln_low)?.raw();
+            if span <= 0 {
+                return None;
+            }
+            let num = ln_val.sub(ln_low)?.raw();
+            let dist = i128::from((to - from).units());
+            let offset = i64::try_from(dist.checked_mul(num)? / span).ok()?;
+            return Some(from + Length::from_units(offset));
+        }
         let span = sum(self.high, negated(self.low)?)?;
         Some(from + share(to - from, sum(value, negated(self.low)?)?, span)?)
+    }
+}
+
+/// Multiplies two [`Decimal`] values in `i128` precision and normalizes trailing zeros.
+fn mul_decimal(a: Decimal, b: Decimal) -> Option<Decimal> {
+    let mut digits = i128::from(a.digits).checked_mul(i128::from(b.digits))?;
+    let mut exponent = a.exponent.checked_add(b.exponent)?;
+    if digits == 0 {
+        return Some(ZERO);
+    }
+    let ten = i128::from(TENTHS);
+    while digits % ten == 0 {
+        digits /= ten;
+        exponent = exponent.checked_add(1)?;
+    }
+    Some(Decimal {
+        digits: i64::try_from(digits).ok()?,
+        exponent,
+    })
+}
+
+/// Ceiling integer `ceil(value)` for positive `value`.
+fn decimal_ceil_int(value: Decimal) -> Option<i64> {
+    if !value.is_positive() {
+        return None;
+    }
+    let digits = i128::from(value.digits);
+    let ten = i128::from(TENTHS);
+    let whole = if value.exponent >= 0 {
+        digits.checked_mul(ten.checked_pow(u32::try_from(value.exponent).ok()?)?)?
+    } else {
+        let pow = ten.checked_pow(u32::try_from(-value.exponent).ok()?)?;
+        digits.checked_add(pow - 1)? / pow
+    };
+    i64::try_from(whole).ok()
+}
+
+/// Exact power `base^exp` in [`Decimal`], using exact multiplication/division where possible and
+/// falling back to 128-bit fixed-point `exp(exp * ln(base))` for non-terminating negative powers.
+fn log_power_decimal(base: Decimal, exp: i32) -> Option<Decimal> {
+    const MAX_LOG_EXP: i32 = 64;
+    if exp.abs() > MAX_LOG_EXP {
+        return None;
+    }
+    if exp == 0 {
+        return Some(ONE);
+    }
+    let mut acc = ONE;
+    if exp > 0 {
+        for _ in 0..exp {
+            acc = mul_decimal(acc, base)?;
+        }
+        return Some(acc);
+    }
+    let mut exact = Some(ONE);
+    for _ in 0..(-exp) {
+        exact = exact.and_then(|v| v.divided_by(base));
+    }
+    if let Some(value) = exact {
+        return Some(value.normalized());
+    }
+    let ln_base = trendline_math::Fixed::from_decimal(base)?.ln()?;
+    ln_base
+        .mul(trendline_math::Fixed::from_i64(i64::from(exp))?)?
+        .exp()?
+        .to_decimal()
+}
+
+/// Exact integer bounds `(floor(log_base(val)), ceil(log_base(val)))` for `val > 0, base >= 2`.
+fn log_bounds_exp(val: Decimal, base: Decimal) -> Option<(i32, i32)> {
+    const MAX_LOG_EXP: i32 = 64;
+    if !val.is_positive() {
+        return None;
+    }
+    if val >= ONE {
+        let mut k = 0_i32;
+        let mut pow = ONE;
+        while pow < val && k < MAX_LOG_EXP {
+            k += 1;
+            pow = log_power_decimal(base, k)?;
+        }
+        if pow == val {
+            Some((k, k))
+        } else {
+            Some((k - 1, k))
+        }
+    } else {
+        let mut k = 0_i32;
+        let mut pow = ONE;
+        while pow > val && k > -MAX_LOG_EXP {
+            k -= 1;
+            pow = log_power_decimal(base, k)?;
+        }
+        if pow == val {
+            Some((k, k))
+        } else {
+            Some((k, k + 1))
+        }
     }
 }
 
@@ -562,8 +825,8 @@ pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && !chart.group.is_xy_values()
-        && (chart.axis_forms.high_labels || axis.crossing == axis.high)
+        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels)
+            || axis.crossing_at_end())
 }
 
 /// Exact position of the primary value axis line along the category run of `plot`.
@@ -2356,7 +2619,7 @@ impl Layout<'_> {
             crossing,
         )?;
         items.extend(group);
-        items.extend(self.ticks_across(chart, across, plot, crossing));
+        items.extend(self.ticks_across(chart, across, plot, (crossing, axis.crossing_at_end())));
         let (tl_strokes, tl_labels) = self.chart_trendlines(
             chart,
             (&axis, secondary.as_ref(), across),
@@ -3000,7 +3263,7 @@ impl Layout<'_> {
         let labels_below = below != BelowLines::Absent
             && !chart.axis_forms.category_hidden
             && !labels_above
-            && (axis.crossing == axis.low || chart.axis_forms.low_labels);
+            && (axis.crossing_at_start() || chart.axis_forms.low_labels);
         let mut plot = self.label_plot(
             chart,
             (left_widest, right_room),
@@ -3499,7 +3762,7 @@ impl Layout<'_> {
         } else {
             !chart.axis_forms.category_hidden
                 && !category_labels_above(chart, axis)
-                && (axis.crossing == axis.low || chart.axis_forms.low_labels)
+                && (axis.crossing_at_start() || chart.axis_forms.low_labels)
         };
         if labels_below {
             let (_, _, room) = self.below_room(
@@ -4521,7 +4784,7 @@ impl Layout<'_> {
     ) -> Length {
         if let Some(x_ax) = x_axis
             && direction == BarDirection::Up
-            && x_ax.crossing > x_ax.low
+            && !x_ax.crossing_at_start()
             && let Some(x) = self.place(x_ax, (plot.left, plot.right), x_ax.crossing)
         {
             x
@@ -4585,24 +4848,26 @@ impl Layout<'_> {
         chart: &Columns,
         across: Across<'_>,
         plot: Edges<Length>,
-        crossing: Length,
+        (crossing, at_end): (Length, bool),
     ) -> Vec<Item> {
         match across {
-            Across::Bands => self.category_ticks(chart, (plot, BarDirection::Up), crossing),
-            Across::Values(x_axis, _) => self.x_ticks(chart, &x_axis, plot, crossing),
+            Across::Bands => {
+                self.category_ticks(chart, (plot, BarDirection::Up), (crossing, at_end))
+            }
+            Across::Values(x_axis, _) => self.x_ticks(chart, &x_axis, plot, (crossing, at_end)),
         }
     }
 
     /// The category axis' major and minor tick marks on its line at `crossing`, when drawn
-    /// ([`Columns::ticks`]): major ticks at each band boundary (length [`LabelLines::top_part`])
-    /// and minor ticks at each interval midpoint plus the far end (length
-    /// [`LabelLines::minor_tick`]), in the axis line's look. Suppressed when a data table is
-    /// present.
+    /// ([`Columns::ticks`]): major ticks at each band boundary (or at `chart.date_major_ticks`
+    /// for a stepped `<c:dateAx>`, length [`LabelLines::top_part`]) and minor ticks at each
+    /// interval midpoint plus the far end (length [`LabelLines::minor_tick`]), in the axis line's
+    /// look. Suppressed when a data table is present.
     fn category_ticks(
         &mut self,
         chart: &Columns,
         (plot, direction): (Edges<Length>, BarDirection),
-        crossing: Length,
+        (crossing, at_end): (Length, bool),
     ) -> Vec<Item> {
         if !chart.ticks.category.is_drawn() || chart.data_table.is_some() {
             return Vec::new();
@@ -4619,16 +4884,30 @@ impl Layout<'_> {
         let cross = chart.category_cross();
         let reversed = chart.axis_forms.is_reversed();
         let run = direction.run(plot);
-        let outward_positive = direction == BarDirection::Up;
+        let outward_positive = (direction == BarDirection::Up) ^ at_end;
         let offsets: Vec<Length> = if cross.start_mid == cross.end_mid {
             let steps = if cross.both_mid() {
                 (count - 1).max(1)
             } else {
                 count
             };
-            (0..=steps)
-                .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
-                .collect()
+            if chart.date_major_ticks.is_empty() {
+                (0..=steps)
+                    .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
+                    .collect()
+            } else {
+                chart
+                    .date_major_ticks
+                    .iter()
+                    .filter_map(|&edge| {
+                        let edge = i64::try_from(edge).ok()?;
+                        if edge > steps {
+                            return None;
+                        }
+                        Some(run.checked_mul(edge)?.div_toward_zero(steps))
+                    })
+                    .collect()
+            }
         } else {
             (0..count)
                 .filter_map(|edge| areas::category_offset(run, count, edge, cross))

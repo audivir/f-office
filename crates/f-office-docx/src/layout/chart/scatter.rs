@@ -64,9 +64,12 @@ impl Layout<'_> {
         if chart.axis_forms.category_hidden || manual_inner {
             return Some(plot.right);
         }
-        let last = self
-            .chart_text(props, &all_digits(axis.label(axis.steps)?))?
-            .width();
+        let right_val = if axis.reversed {
+            axis.low
+        } else {
+            axis.label(axis.steps)?
+        };
+        let last = self.chart_text(props, &all_digits(right_val))?.width();
         Some(plot.right - last.div_toward_zero(2))
     }
 
@@ -84,7 +87,12 @@ impl Layout<'_> {
         let first_half = if chart.axis_forms.category_hidden {
             Length::ZERO
         } else {
-            self.chart_text(props, &all_digits(axis.low))?
+            let left_val = if axis.reversed {
+                axis.label(axis.steps)?
+            } else {
+                axis.low
+            };
+            self.chart_text(props, &all_digits(left_val))?
                 .width()
                 .div_toward_zero(2)
         };
@@ -97,7 +105,7 @@ impl Layout<'_> {
             Length::ZERO
         };
         let edge_left = frame.left + CHART_PLOT_RIGHT + first_half + value_title + left_legend;
-        if axis.crossing > axis.low && chart.axis_forms.value_labels == ValueLabels::Shown {
+        if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {
             Some(plot.left.max(edge_left))
@@ -132,7 +140,7 @@ impl Layout<'_> {
         chart: &Columns,
         axis: &ValueAxis,
         plot: Edges<Length>,
-        crossing: Length,
+        (crossing, at_end): (Length, bool),
     ) -> Vec<Item> {
         if !chart.ticks.category.is_drawn() {
             return Vec::new();
@@ -140,10 +148,14 @@ impl Layout<'_> {
         let Some(lines) = self.label_lines(chart) else {
             return Vec::new();
         };
+        let outward_positive = !at_end;
         let mut items = Vec::new();
-        if let Some(span) =
-            super::tick_span(chart.ticks.category.major, crossing, lines.top_part(), true)
-        {
+        if let Some(span) = super::tick_span(
+            chart.ticks.category.major,
+            crossing,
+            lines.top_part(),
+            outward_positive,
+        ) {
             for value in axis.labels() {
                 if let Some(x) = self.place(axis, (plot.left, plot.right), value) {
                     items.extend(self.chart_upright(&chart.axis, span, x));
@@ -159,7 +171,7 @@ impl Layout<'_> {
             chart.ticks.category.minor,
             crossing,
             lines.minor_tick(),
-            true,
+            outward_positive,
         ) {
             for value in axis.minor_steps(minor_unit) {
                 if let Some(x) = self.place(axis, (plot.left, plot.right), value) {

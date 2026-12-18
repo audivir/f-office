@@ -148,7 +148,7 @@ fn axis_of(values: &[&str], set: [Option<&str>; 3]) -> [String; 4] {
         min,
         max,
         major_unit,
-        minor_unit: None,
+        ..SetScale::default()
     };
     let axis = ValueAxis::of(&chart).unwrap();
     [axis.low, axis.high, axis.unit, axis.crossing].map(all_digits)
@@ -5095,7 +5095,7 @@ fn applies_explicit_scatter_x_scale_and_keeps_unclamped_clipped_slope() {
         min: Some(decimal("2")),
         max: Some(decimal("8")),
         major_unit: Some(decimal("2")),
-        minor_unit: None,
+        ..SetScale::default()
     };
     let xs = vec![vec![
         decimal("0"),
@@ -10605,7 +10605,7 @@ fn draws_value_and_scatter_minor_gridlines_auto_and_explicit() {
         min: Some(decimal("0")),
         max: Some(decimal("40")),
         major_unit: Some(decimal("10")),
-        minor_unit: None,
+        ..SetScale::default()
     };
     cols.minor_gridlines = Some(grid.clone());
     assert_eq!(count_red(&cols, true), 16);
@@ -10727,14 +10727,14 @@ fn draws_dual_axis_line_charts_with_independent_scales() {
         min: Some(decimal("0")),
         max: Some(decimal("40")),
         major_unit: Some(decimal("20")),
-        minor_unit: None,
+        ..SetScale::default()
     };
     chart.secondary_axis = Some(Box::new(SecondaryValueAxis {
         scale: SetScale {
             min: Some(decimal("0")),
             max: Some(decimal("400")),
             major_unit: Some(decimal("200")),
-            minor_unit: None,
+            ..SetScale::default()
         },
         format: LabelFormat::all_digits(),
         label_size: chart.value_label_size,

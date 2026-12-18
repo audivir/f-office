@@ -441,7 +441,11 @@ impl Layout<'_> {
         items.extend(self.bar_error_bars(chart, (gap, overlap), (&axis, right), plot));
         items.extend(self.value_axis(chart, (&axis, right), plot));
         items.extend(self.chart_upright(&chart.axis, (plot.top, plot.bottom), crossing));
-        items.extend(self.category_ticks(chart, (plot, right), crossing));
+        items.extend(self.category_ticks(
+            chart,
+            (plot, right),
+            (crossing, axis.crossing_at_end()),
+        ));
         let context = self.context;
         let data_labels = decisions::chart_data_labels(&context.quirks, || {
             self.data_labels(chart, (gap, overlap), (&axis, right), (plot, frame))
@@ -506,10 +510,10 @@ impl Layout<'_> {
         let (manual_inner, axis) = self.horizontal_axis(chart, &props, frame)?;
         let labels_at_right = !chart.axis_forms.category_hidden
             && !chart.axis_forms.low_labels
-            && (chart.axis_forms.high_labels || axis.crossing == axis.high);
+            && (chart.axis_forms.high_labels || axis.crossing_at_end());
         let labels_at_left = !chart.axis_forms.category_hidden
             && !labels_at_right
-            && (axis.crossing == axis.low || chart.axis_forms.low_labels);
+            && (axis.crossing_at_start() || chart.axis_forms.low_labels);
         let (widest, category_rows, category_cap) =
             self.horizontal_categories(chart, manual_inner, labels_at_left, frame)?;
         let (plot, twin) = match manual_inner {
@@ -686,12 +690,17 @@ impl Layout<'_> {
             return Some(plot);
         }
         let format = chart.value_format.as_ref()?;
+        let (left_val, right_val) = if axis.reversed {
+            (axis.label(axis.steps)?, axis.label(0)?)
+        } else {
+            (axis.label(0)?, axis.label(axis.steps)?)
+        };
         if !labels_at_left {
-            let (first, _) = self.written_text(props, (format, axis.label(0)?))?;
+            let (first, _) = self.written_text(props, (format, left_val))?;
             plot.left += first.room().div_toward_zero(2);
         }
         if !labels_at_right {
-            let (last, _) = self.written_text(props, (format, axis.label(axis.steps)?))?;
+            let (last, _) = self.written_text(props, (format, right_val))?;
             plot.right -= last.room().div_toward_zero(2);
         }
         Some(plot)

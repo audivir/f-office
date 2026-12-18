@@ -73,7 +73,7 @@ impl Layout<'_> {
         let above = super::category_labels_above(chart, axis);
         let anchor = if above {
             plot.top
-        } else if axis.crossing == axis.low || chart.axis_forms.low_labels {
+        } else if axis.crossing_at_start() || chart.axis_forms.low_labels {
             plot.bottom
         } else {
             crossing
@@ -171,11 +171,15 @@ impl Layout<'_> {
             return (Vec::new(), false);
         };
         let (edge, left_aligned) = if let Some(x_ax) = x_axis
-            && x_ax.crossing > x_ax.low
+            && !x_ax.crossing_at_start()
             && chart.axis_forms.value_labels == crate::chart::ValueLabels::Shown
             && let Some(axis_x) = x_ax.along((plot.left, plot.right), x_ax.crossing)
         {
-            (axis_x - gap, false)
+            if x_ax.crossing_at_end() {
+                (axis_x + gap, true)
+            } else {
+                (axis_x - gap, false)
+            }
         } else {
             match super::vertical_value_label_side(chart) {
                 super::ValueLabelSide::LeftEdge => (plot.left - gap, false),
@@ -1717,7 +1721,7 @@ fn bar_data_label_place(
     let span = direction.values(plot);
     let from_px = axis.along(span, from)?;
     let to_px = axis.along(span, to)?;
-    let beyond = to >= from;
+    let beyond = (to >= from) ^ axis.reversed;
     let place = match resolved {
         DataLabelPosition::OutsideEnd => data_label_place(
             direction,

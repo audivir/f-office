@@ -1720,7 +1720,7 @@ fn reads_the_names_layout_and_scale_of_a_drawn_chart() {
         min: Decimal::parse("-2"),
         max: None,
         major_unit: Decimal::parse("0.5"),
-        minor_unit: None,
+        ..super::SetScale::default()
     };
     assert_eq!(
         (columns.plot_place, columns.scale),
@@ -2216,7 +2216,7 @@ fn reads_a_scatter_chart_with_its_x_values_where_the_target_draws_it() {
             min: Some(Decimal::parse("2").unwrap()),
             max: Some(Decimal::parse("12").unwrap()),
             major_unit: Some(Decimal::parse("2.5").unwrap()),
-            minor_unit: None,
+            ..super::SetScale::default()
         }
     );
 }

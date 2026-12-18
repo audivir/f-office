@@ -38,6 +38,9 @@ pub(super) struct CategoryLayout {
     /// Per-category text of a label turned 45 degrees that Word cuts short, its kept start and
     /// `'\u{2026}'`, or `None` for a label drawn whole; empty when no label is cut.
     pub(super) turned_cuts: Vec<Option<String>>,
+    /// Whether this layout comes from a calendar-stepped `<c:dateAx>` (non-uniform tick mask)
+    /// where `skip == 1` visits only non-empty major ticks while spacing spans multiple slots.
+    pub(super) stepped_date: bool,
 }
 
 impl CategoryLayout {
@@ -51,11 +54,12 @@ impl CategoryLayout {
         self.form.left_reach_with_skip(span, self.skip, cross)
     }
 
-    /// Right overhang past `plot.right` on an automatic plot area when `skip > 1`: half the
-    /// widest drawn upright line or `diagonal(line)` for diagonal labels, less half a category
-    /// band; zero for `skip == 1` or vertical labels.
+    /// Right overhang past `plot.right` on an automatic plot area when `skip > 1` or on a
+    /// calendar-stepped `<c:dateAx>`: half the widest drawn upright line or `diagonal(line)` for
+    /// diagonal labels, less half a category band; zero for `skip == 1` (unstepped) or vertical
+    /// labels.
     pub(super) fn right_overhang(&self, cat_width: Length, lines: LabelLines) -> Option<Length> {
-        if self.skip <= 1 {
+        if self.skip <= 1 && !self.stepped_date {
             return Some(Length::ZERO);
         }
         let half_cat = cat_width.div_toward_zero(2);
@@ -139,7 +143,7 @@ impl CategoryForm {
         let count = i64::try_from(widths.len()).ok()?.max(1);
         let mut reach: Option<Length> = None;
         for (idx, width) in widths.iter().enumerate() {
-            if idx % step != 0 {
+            if idx % step != 0 || *width <= Length::ZERO {
                 continue;
             }
             let index = i64::try_from(idx).ok()?;
@@ -197,6 +201,22 @@ enum VerticalCap {
     Fits,
     /// Wrap vertical labels into lines of height at most this cap.
     WrapAt(Length),
+}
+
+/// Minimum positive slot stride between consecutive major ticks of a calendar-stepped `<c:dateAx>`
+/// whose tick mask already emptied non-tick labels (`category_label_skip` is `None`).
+fn date_tick_stride(chart: &Columns) -> Option<usize> {
+    if chart.axis_forms.category_label_skip.is_some() || chart.date_major_ticks.len() < 2 {
+        return None;
+    }
+    chart
+        .date_major_ticks
+        .windows(2)
+        .filter_map(|pair| {
+            let gap = pair[1].checked_sub(pair[0])?;
+            (gap > 1).then_some(gap)
+        })
+        .min()
 }
 
 impl Layout<'_> {
@@ -551,10 +571,15 @@ impl Layout<'_> {
         line: Length,
         explicit_skip: Option<usize>,
     ) -> Option<CategoryLayout> {
+        let date_stride = date_tick_stride(chart);
         let base_skip = explicit_skip.unwrap_or(1);
-        let slot = width.checked_mul(i64::try_from(base_skip).ok()?)?;
+        let slot_stride = date_stride.unwrap_or(base_skip);
+        let slot = width.checked_mul(i64::try_from(slot_stride).ok()?)?;
         match self.wrap_upright_rows(chart, slot, base_skip, Overwide::Fail)? {
-            UprightWrap::Fit(layout) => Some(layout),
+            UprightWrap::Fit(mut layout) => {
+                layout.stepped_date = date_stride.is_some();
+                Some(layout)
+            }
             UprightWrap::Wider => self.auto_turned_layout(chart, width, line, explicit_skip),
         }
     }
@@ -567,14 +592,19 @@ impl Layout<'_> {
         line: Length,
         explicit_skip: Option<usize>,
     ) -> Option<CategoryLayout> {
-        let skip = match explicit_skip {
-            Some(n) => n,
-            None => auto_skip(width, line)?,
+        let date_stride = date_tick_stride(chart);
+        let (skip, eff_stride) = match (explicit_skip, date_stride) {
+            (Some(n), _) => (n, n),
+            (None, Some(stride)) => (1, stride),
+            (None, None) => {
+                let auto = auto_skip(width, line)?;
+                (auto, auto)
+            }
         };
         if !allows_multiline_or_turned(chart) {
             return None;
         }
-        let eff_slot = width.checked_mul(i64::try_from(skip).ok()?)?;
+        let eff_slot = width.checked_mul(i64::try_from(eff_stride).ok()?)?;
         let form = self.turned_form(chart, eff_slot, line, skip)?;
         Some(CategoryLayout {
             form,
@@ -582,6 +612,7 @@ impl Layout<'_> {
             widest_upright: Length::ZERO,
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
+            stepped_date: date_stride.is_some(),
         })
     }
 
@@ -645,6 +676,7 @@ impl Layout<'_> {
             widest_upright,
             upright_shifts: shifts,
             turned_cuts: Vec::new(),
+            stepped_date: false,
         }))
     }
 
@@ -677,6 +709,7 @@ impl Layout<'_> {
             widest_upright: Length::ZERO,
             upright_shifts: Vec::new(),
             turned_cuts: Vec::new(),
+            stepped_date: date_tick_stride(chart).is_some(),
         })
     }
 

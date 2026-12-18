@@ -964,6 +964,7 @@ fn radial_part(
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),
+            date_major_ticks: Vec::new(),
             vary_points: None,
             span_blanks: super::BlankSpan::Gap,
             scatter_cross_between: super::ScatterCrossBetween::default(),

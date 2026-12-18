@@ -313,6 +313,7 @@ pub(super) struct ExpandedDateAxis {
     pub(super) category_names: Vec<String>,
     pub(super) label_skip: Option<u32>,
     pub(super) empty_date_slots: Vec<Vec<bool>>,
+    pub(super) major_ticks: Vec<usize>,
 }
 
 /// Returns whether the first series carries numeric categories (`<c:cat><c:numRef>` or `<c:numLit>`)
@@ -361,7 +362,7 @@ pub(super) fn expand_date_axis(
         .ok()
         .filter(|&n| n > 0 && n <= MAX_CHART_DATE_SLOTS)
         .ok_or(ChartReason::Axes)?;
-    let (label_skip, tick_mask) =
+    let (label_skip, tick_mask, major_ticks) =
         resolve_major_ticks(axis, (min_slot, max_slot, count), base_unit, date_1904)?;
     let format_code = effective_date_format_code(axis, raw_categories.first());
     let category_names = if axis.deleted || axis.labels == LabelPosition::None {
@@ -394,6 +395,7 @@ pub(super) fn expand_date_axis(
         category_names,
         label_skip,
         empty_date_slots,
+        major_ticks,
     })
 }
 
@@ -466,56 +468,92 @@ fn resolve_slot_bounds(
     Ok((min_slot, max_slot))
 }
 
-/// Resolves explicit `majorUnit` / `majorTimeUnit` into either a uniform `tickLblSkip` or a
-/// per-slot tick visibility mask (when stepping months/years on a daily base axis).
+/// Automatic `(major_unit, major_time_unit)` for a daily `<c:dateAx>` when `<c:majorUnit>` is
+/// omitted: 1 day up to one month, 7 days up to ~7 months, and 1 month beyond that.
+const fn auto_daily_major_step(span_days: i64) -> Option<(u32, TimeUnit)> {
+    const DAYS_IN_WEEK: u32 = 7;
+    const DAILY_SPAN_LIMIT: i64 = 30;
+    const WEEKLY_SPAN_LIMIT: i64 = 210;
+    if span_days <= DAILY_SPAN_LIMIT {
+        None
+    } else if span_days <= WEEKLY_SPAN_LIMIT {
+        Some((DAYS_IN_WEEK, TimeUnit::Days))
+    } else {
+        Some((1, TimeUnit::Months))
+    }
+}
+
+/// Resolves explicit or automatic `majorUnit` / `majorTimeUnit` into `(label_skip, tick_mask,
+/// major_tick_edges)`: either a uniform `tickLblSkip` or a per-slot tick visibility mask (when
+/// stepping months/years on a daily base axis), plus the boundary indices `0..=count` where major
+/// ticks stand.
+#[allow(clippy::type_complexity)]
 fn resolve_major_ticks(
     axis: &Axis,
     (min_slot, max_slot, count): (i64, i64, usize),
     base_unit: TimeUnit,
     date1904: bool,
-) -> Result<(Option<u32>, Option<Vec<bool>>), ChartReason> {
-    let Some(unit_dec) = axis.major_unit else {
-        return Ok((axis.label_skip, None));
+) -> Result<(Option<u32>, Option<Vec<bool>>, Vec<usize>), ChartReason> {
+    let (step, major_unit) = match axis.major_unit {
+        Some(unit_dec) => {
+            let step = decimal_floor_int(unit_dec)
+                .and_then(|v| u32::try_from(v).ok())
+                .filter(|&v| v >= 1)
+                .ok_or(ChartReason::Axes)?;
+            (step, axis.major_time_unit.unwrap_or(base_unit))
+        }
+        None if axis.label_skip.is_none() && base_unit == TimeUnit::Days => {
+            let Some(auto) = auto_daily_major_step(max_slot.saturating_sub(min_slot)) else {
+                return Ok((None, None, Vec::new()));
+            };
+            auto
+        }
+        None => return Ok((axis.label_skip, None, Vec::new())),
     };
-    let step = decimal_floor_int(unit_dec)
-        .and_then(|v| u32::try_from(v).ok())
-        .filter(|&v| v >= 1)
-        .ok_or(ChartReason::Axes)?;
-    let major_unit = axis.major_time_unit.unwrap_or(base_unit);
     match (base_unit, major_unit) {
         (TimeUnit::Days, TimeUnit::Days)
         | (TimeUnit::Months, TimeUnit::Months)
-        | (TimeUnit::Years, TimeUnit::Years) => Ok((Some(step), None)),
-        (TimeUnit::Months, TimeUnit::Years) => Ok((
-            Some(
-                step.checked_mul(u32::from(MONTHS_PER_YEAR))
-                    .ok_or(ChartReason::Axes)?,
-            ),
-            None,
-        )),
+        | (TimeUnit::Years, TimeUnit::Years) => {
+            let stride = usize::try_from(step).map_err(|_| ChartReason::Axes)?;
+            let ticks = if stride > 1 {
+                (0..=count).step_by(stride).collect()
+            } else {
+                Vec::new()
+            };
+            Ok((Some(step), None, ticks))
+        }
+        (TimeUnit::Months, TimeUnit::Years) => {
+            let months = step
+                .checked_mul(u32::from(MONTHS_PER_YEAR))
+                .ok_or(ChartReason::Axes)?;
+            let stride = usize::try_from(months).map_err(|_| ChartReason::Axes)?;
+            let ticks = (0..=count).step_by(stride).collect();
+            Ok((Some(months), None, ticks))
+        }
         (TimeUnit::Days, TimeUnit::Months | TimeUnit::Years) => {
-            let mask =
+            let (mask, ticks) =
                 calendar_day_tick_mask((min_slot, max_slot, count), step, major_unit, date1904)?;
-            Ok((None, Some(mask)))
+            Ok((None, Some(mask), ticks))
         }
         _ => Err(ChartReason::Axes),
     }
 }
 
-/// Builds a boolean mask over `count` daily slots marking ticks stepped by `step` `major_unit`s
-/// starting from `min_slot`.
+/// Builds a boolean mask over `count` daily slots and boundary tick edges (`0..=count`) stepped by
+/// `step` `major_unit`s starting from `min_slot`.
 fn calendar_day_tick_mask(
     (min_slot, max_slot, count): (i64, i64, usize),
     step: u32,
     major_unit: TimeUnit,
     date1904: bool,
-) -> Result<Vec<bool>, ChartReason> {
+) -> Result<(Vec<bool>, Vec<usize>), ChartReason> {
     let start = DateTime::from_excel_serial(min_slot, date1904).ok_or(ChartReason::Axes)?;
     let mut mask = vec![false; count];
+    let mut ticks = Vec::new();
     let step_i64 = i64::from(step);
     let mpy = i64::from(MONTHS_PER_YEAR);
     let start_months = i64::from(start.year) * mpy + i64::from(start.month - 1);
-    for k in 0..count {
+    for k in 0..=count {
         let k_i64 = i64::try_from(k).map_err(|_| ChartReason::Axes)?;
         let (year, month) = match major_unit {
             TimeUnit::Months => {
@@ -547,17 +585,20 @@ fn calendar_day_tick_mask(
         let Some(serial) = dt.to_excel_serial(date1904) else {
             break;
         };
-        if serial > max_slot {
+        let Some(edge) = usize::try_from(serial - min_slot).ok() else {
+            continue;
+        };
+        if edge > count {
             break;
         }
-        if let Some(slot) = usize::try_from(serial - min_slot)
-            .ok()
-            .and_then(|idx| mask.get_mut(idx))
+        ticks.push(edge);
+        if serial <= max_slot
+            && let Some(slot) = mask.get_mut(edge)
         {
             *slot = true;
         }
     }
-    Ok(mask)
+    Ok((mask, ticks))
 }
 
 /// Chooses the effective format code for a `<c:dateAx>`: own unlinked `c:numFmt`, else cache
