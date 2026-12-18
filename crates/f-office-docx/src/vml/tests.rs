@@ -2067,7 +2067,7 @@ fn rotates_and_places_vml_frame_picture_fills() {
 }
 
 #[test]
-fn adds_vml_line_from_to_to_css_margins_and_rotates_flipped_groups() {
+fn adds_vml_line_from_to_to_css_margins() {
     let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
     let (line, warnings) = read_floating_with_warnings(
         r#"<v:line style="position:absolute;margin-left:100pt;margin-top:60pt" from="10pt,20pt" to="130pt,80pt"/>"#,
@@ -2081,9 +2081,12 @@ fn adds_vml_line_from_to_to_css_margins_and_rotates_flipped_groups() {
     );
     assert_eq!((neg_line.h.offset, neg_line.v.offset), (pt(80), pt(50)));
     assert_eq!((neg_line.width, neg_line.height), (pt(100), pt(50)));
+}
 
-    // Flipped group + rotation: VML rotates before flipping, so an odd flip negates the rotation
-    // applied after GroupAxis has already flipped the children.
+#[test]
+fn rotates_flipped_vml_groups_with_negated_angle_on_odd_flip() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    // VML rotates before flipping, so an odd flip negates the rotation applied after GroupAxis.
     let (group, group_warnings) = read_floating_with_warnings(
         r#"<v:group style="position:absolute;margin-left:90pt;margin-top:60pt;width:120pt;height:80pt;flip:x;rotation:90" coordorigin="0,0" coordsize="120,80"><v:rect style="position:absolute;left:10;top:10;width:40;height:20"/></v:group>"#,
     );
@@ -2096,7 +2099,7 @@ fn adds_vml_line_from_to_to_css_margins_and_rotates_flipped_groups() {
 }
 
 #[test]
-fn reads_vml_linear_and_radial_gradients_and_inline_rotation_with_shadow() {
+fn reads_vml_linear_and_radial_gradients() {
     use f_office_drawingml::theme::ShapeTheme;
     use f_office_paint::Item;
 
@@ -2114,10 +2117,7 @@ fn reads_vml_linear_and_radial_gradients_and_inline_rotation_with_shadow() {
         .unwrap()
         .items_with_theme(&theme, frame, None, None, &[])
         .unwrap();
-    assert!(
-        items.iter().any(|it| matches!(it, Item::Gradient(_))),
-        "opaque VML linear gradient emits vector GradientItem"
-    );
+    assert!(items.iter().any(|it| matches!(it, Item::Gradient(_))));
 
     let (radial, rad_warn) = read_floating_with_warnings(
         r##"<v:rect style="position:absolute;width:220pt;height:80pt" fillcolor="#00FF00"><v:fill type="gradientRadial" color="#FFC000" color2="#1F4E79" focusposition="0.5,0.5"/></v:rect>"##,
@@ -2129,11 +2129,12 @@ fn reads_vml_linear_and_radial_gradients_and_inline_rotation_with_shadow() {
         .unwrap()
         .resolve_effect_gradient(&theme, frame)
         .unwrap();
-    assert!(
-        resolved.is_some(),
-        "VML gradientRadial resolves to rectangular effect gradient"
-    );
+    assert!(resolved.is_some());
+}
 
+#[test]
+fn reads_inline_vml_rotation_and_shadow_room() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
     let inline_doc = parse(
         r##"<v:rect style="width:180pt;height:70pt;rotation:25" fillcolor="#4472C4" strokecolor="#1F3864" strokeweight="1.5pt"><v:shadow on="t" color="#7F7F7F" offset="5pt,5pt"/></v:rect>"##,
     );
@@ -2142,8 +2143,110 @@ fn reads_vml_linear_and_radial_gradients_and_inline_rotation_with_shadow() {
     else {
         panic!("expected inline drawing");
     };
-    assert!(reader.finish().is_empty());
+    let mut warnings = crate::Warnings::new();
+    reader.finish(&mut warnings);
+    assert!(warnings.is_empty());
     assert!(inline.shape.vml_shadow.is_some());
-    assert!(inline.height > pt(140), "rotated + shadowed height expands");
-    assert!(inline.width > pt(195), "rotated + shadowed width expands");
+    assert!(inline.height > pt(140));
+    assert!(inline.width > pt(195));
+    assert_eq!((inline.left, inline.top), (Length::ZERO, Length::ZERO));
+}
+
+fn read_vml_linear_gradient(attrs: &str) -> f_office_paint::GradientItem {
+    use f_office_drawingml::theme::ShapeTheme;
+    use f_office_paint::Item;
+
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let (shape, warn) = read_floating_with_warnings(&format!(
+        r##"<v:rect style="position:absolute;width:220pt;height:80pt"><v:fill type="gradient" color="#FF0000" color2="#0000FF" {attrs}/></v:rect>"##
+    ));
+    assert!(warn.is_empty());
+    let items = shape
+        .look
+        .as_ref()
+        .unwrap()
+        .items_with_theme(
+            &ShapeTheme::default(),
+            Edges::sized(pt(220), pt(80)),
+            None,
+            None,
+            &[],
+        )
+        .unwrap();
+    items
+        .into_iter()
+        .find_map(|item| match item {
+            Item::Gradient(g) => Some(g),
+            _ => None,
+        })
+        .expect("gradient item")
+}
+
+#[test]
+fn vml_gradient_negative_angles_shift_by_half_turn() {
+    assert_eq!(
+        read_vml_linear_gradient(r#"angle="-45""#),
+        read_vml_linear_gradient(r#"angle="135""#)
+    );
+    assert_eq!(
+        read_vml_linear_gradient(r#"angle="-90""#),
+        read_vml_linear_gradient(r#"angle="90""#)
+    );
+    assert_eq!(
+        read_vml_linear_gradient(r#"angle="-180""#),
+        read_vml_linear_gradient(r#"angle="0""#)
+    );
+}
+
+#[test]
+fn vml_gradient_percent_focus_mirrors_and_reverses_stops() {
+    let f0 = read_vml_linear_gradient(r#"angle="0""#);
+    let f100 = read_vml_linear_gradient(r#"angle="0" focus="100%""#);
+    assert_eq!(
+        f100.stops.first().unwrap().color,
+        f0.stops.last().unwrap().color
+    );
+    let f50 = read_vml_linear_gradient(r#"angle="0" focus="50%""#);
+    assert_eq!(
+        f50.stops.first().unwrap().color,
+        f50.stops.last().unwrap().color
+    );
+    let fneg50 = read_vml_linear_gradient(r#"angle="0" focus="-50%""#);
+    assert_eq!(
+        fneg50.stops.first().unwrap().color,
+        f50.stops[f50.stops.len() / 2].color
+    );
+    assert_eq!(
+        fneg50.stops[fneg50.stops.len() / 2].color,
+        f50.stops.first().unwrap().color
+    );
+}
+
+#[test]
+fn inline_vml_rotation_swaps_placement_box_in_45_to_135_quadrants() {
+    let pt = |n: i64| Length::from_units(n * Length::UNITS_PER_POINT);
+    let read_rot = |deg: i64| {
+        let doc = parse(&format!(
+            r##"<v:rect style="width:120pt;height:50pt;rotation:{deg}" fillcolor="#4472C4" stroked="f"/>"##
+        ));
+        let mut reader = PartReader::new(&doc);
+        let Some(Content::Drawing(inline)) = super::read(&mut reader, doc.root().unwrap()) else {
+            panic!("expected inline drawing for {deg}°");
+        };
+        let mut warnings = crate::Warnings::new();
+        reader.finish(&mut warnings);
+        assert!(warnings.is_empty());
+        inline
+    };
+
+    for deg in [44, 135] {
+        let inline = read_rot(deg);
+        assert_eq!((inline.left, inline.top), (Length::ZERO, Length::ZERO));
+    }
+    for deg in [45, 90, 134, 270] {
+        let inline = read_rot(deg);
+        assert_eq!((inline.left, inline.top), (pt(-35), pt(35)));
+    }
+    let r90 = read_rot(90);
+    assert_eq!((r90.width, r90.height), (pt(50), pt(120)));
 }

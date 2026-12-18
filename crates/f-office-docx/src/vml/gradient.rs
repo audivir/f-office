@@ -55,9 +55,15 @@ pub(super) fn apply_vml_gradient(
     let vml_angle = reader
         .or_missing_in(fill, (None, "angle"), css::angle)
         .unwrap_or(0);
-    // VML angle=0 runs bottom-to-top (DrawingML 270°) and increases counter-clockwise,
-    // so DrawingML clockwise angle is `(270° - vml_angle) mod 360°` with `scaled = true`.
-    let dml_angle = (3 * QUARTER_TURN - vml_angle).rem_euclid(FULL_TURN);
+    // VML angle=0 runs bottom-to-top (DrawingML 270°) and increases counter-clockwise, while
+    // negative VML angles (-45°, -90°, -135°, -180°) shift by +180° (135°, 90°, 45°, 0°) before
+    // converting to DrawingML's clockwise angle with `scaled = true`.
+    let effective_angle = if vml_angle < 0 {
+        vml_angle + FULL_TURN / 2
+    } else {
+        vml_angle
+    };
+    let dml_angle = (FULL_TURN - QUARTER_TURN - effective_angle).rem_euclid(FULL_TURN);
     let focus = parse_signed_fraction(doc.attribute(fill, None, "focus")).unwrap_or(0);
     let stops = apply_focus(stops, focus);
     look.with_linear_gradient(stops, dml_angle, true, rot_with_shape)
@@ -73,7 +79,7 @@ fn parse_colors(text: &str, op1: Opacity, op2: Opacity) -> Option<Vec<Stop>> {
             continue;
         }
         let (pos_str, col_str) = entry.split_once(char::is_whitespace)?;
-        let pos = css::fraction(pos_str.trim())?.clamp(0, DRAWING_WHOLE);
+        let pos = vml_color_fraction(pos_str.trim())?.clamp(0, DRAWING_WHOLE);
         let rgb = css::color(col_str.trim())?;
         let share = op1.share() + div_round((op2.share() - op1.share()) * pos, DRAWING_WHOLE);
         stops.push((pos, rgb, Opacity::clamped(share)));
@@ -94,7 +100,7 @@ fn parse_focus_position(text: Option<&str>) -> (i64, i64) {
     let mut parts = text.split(',');
     let parse = |part: Option<&str>| {
         part.map(str::trim)
-            .and_then(css::fraction)
+            .and_then(vml_color_fraction)
             .map_or(0, |v| v.clamp(0, DRAWING_WHOLE))
     };
     (parse(parts.next()), parse(parts.next()))
@@ -102,12 +108,7 @@ fn parse_focus_position(text: Option<&str>) -> (i64, i64) {
 
 /// Parses a signed VML fraction (e.g. `50%`, `-50%`, `0.5`, `-100%`) in `-100_000..=100_000`.
 fn parse_signed_fraction(text: Option<&str>) -> Option<i64> {
-    let trimmed = text?.trim();
-    if let Some(rest) = trimmed.strip_prefix('-') {
-        Some(-css::fraction(rest.trim())?.clamp(0, DRAWING_WHOLE))
-    } else {
-        Some(css::fraction(trimmed)?.clamp(0, DRAWING_WHOLE))
-    }
+    Some(vml_color_fraction(text?)?.clamp(-DRAWING_WHOLE, DRAWING_WHOLE))
 }
 
 /// Reverses gradient stops along `0..=100_000`.

@@ -38,7 +38,7 @@ use crate::picture::{
     FillAspect, Picture, VML_IMAGE, any_turn, embedded_image, scale_to_original, turn,
 };
 use crate::props::Align;
-use crate::reader::settings::{InlineVml, InlineVmlKind, VmlHolder};
+use crate::reader::settings::{InlineVml, InlineVmlKind, VmlHolder, VmlSizes};
 use crate::reader::{PartReader, attribute};
 use crate::source_tree::SourceTree;
 use crate::warnings::{Drawing, Feature, ReadAs, Reason};
@@ -289,7 +289,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
         return None;
     };
     let anchor_locked = doc.child(shape, W10, "anchorlock").is_some();
-    let kind = if rule {
+    let size_kind = if rule {
         InlineVmlKind::HorizontalRule
     } else if outlined(doc, shape) {
         InlineVmlKind::Outlined
@@ -300,7 +300,7 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     let InlineVml {
         drawn: (drawn_width, drawn_height),
         room: (width, height),
-    } = reader.vml_sizes().inline((width, height), kind);
+    } = reader.vml_sizes().inline((width, height), size_kind);
     let mut floating = Floating {
         width: drawn_width,
         height: drawn_height,
@@ -332,7 +332,9 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     if floating.look.is_some() && !rule && !doc.is(shape, V, "line") {
         floating.vml_shadow = vml_shadow(reader, shape, kind);
     }
-    let (width, height) = inline_rotated_shadow_room(
+    let (width, height, left, top) = inline_rotated_shadow_room(
+        reader.vml_sizes(),
+        size_kind,
         (width, height),
         (drawn_width, drawn_height),
         rotation,
@@ -342,8 +344,8 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     Some(Content::Drawing(Rc::new(InlineDrawing {
         width,
         height,
-        left: Length::ZERO,
-        top: Length::ZERO,
+        left,
+        top,
         shape: floating,
         drops: !rule,
         rule: rule.then(|| horizontal_rule(reader, shape, (width, height))),
@@ -352,33 +354,46 @@ fn read_inline_shape(reader: &mut PartReader, shape: NodeId, style: &Style) -> O
     })))
 }
 
-/// Expands inline room `(room_w, room_h)` for a non-quarter CSS rotation (using the rotated
-/// bounding box of `(drawn_w, drawn_h)`) and/or an active `v:shadow` offset.
+/// Computes inline room `(width, height)` and placement offset `(left, top)` for a rotated and/or
+/// shadowed inline VML shape. Rotated shapes take their rotated bounding box as inline room and
+/// swap the placement box axes in `[45°, 135°) ∪ [225°, 315°)` so the shape rotates around the
+/// swapped box center.
 fn inline_rotated_shadow_room(
+    vml_sizes: VmlSizes,
+    size_kind: InlineVmlKind,
     (room_w, room_h): (Length, Length),
     (drawn_w, drawn_h): (Length, Length),
     rotation: i64,
     shadow: Option<VmlShadow>,
-) -> (Length, Length) {
-    let (mut width, mut height) = if rotation != 0 && quarter_turns(rotation).is_none() {
+) -> (Length, Length, Length, Length) {
+    let (mut width, mut height, left, top) = if rotation != 0 {
         let [sin, cos] = fixed::sin_cos(i128::from(rotation) * fixed::ONE);
         let (sa, ca) = (sin.abs(), cos.abs());
         let rw = fixed::product(i128::from(drawn_w.units()), ca)
             + fixed::product(i128::from(drawn_h.units()), sa);
         let rh = fixed::product(i128::from(drawn_w.units()), sa)
             + fixed::product(i128::from(drawn_h.units()), ca);
-        (
+        let rotated = (
             Length::from_units(i64::try_from(rw).unwrap_or(room_w.units())),
             Length::from_units(i64::try_from(rh).unwrap_or(room_h.units())),
-        )
+        );
+        let (width, height) = vml_sizes.inline(rotated, size_kind).room;
+        let swapped = ((rotation + QUARTER_TURN / 2) / QUARTER_TURN) % 2 == 1;
+        let (left, top) = if swapped {
+            let half = div_round((drawn_h - drawn_w).units(), 2);
+            (Length::from_units(half), Length::from_units(-half))
+        } else {
+            (Length::ZERO, Length::ZERO)
+        };
+        (width, height, left, top)
     } else {
-        (room_w, room_h)
+        (room_w, room_h, Length::ZERO, Length::ZERO)
     };
     if let Some(shadow) = shadow {
         width += Length::from_units(shadow.offset.across.units().abs());
         height += Length::from_units(shadow.offset.down.units().abs());
     }
-    (width, height)
+    (width, height, left, top)
 }
 
 /// The horizontal rule of the shape `shape` (`o:hr`), whose style writes the size `width` by
