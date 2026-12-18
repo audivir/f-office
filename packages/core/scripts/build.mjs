@@ -21,6 +21,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -78,6 +79,18 @@ function versionOf(tool) {
   }
 }
 
+/**
+ * The machine's WebAssembly tools folder, which holds one copy of each pinned tool for every
+ * checkout of the machine: f-office/wasm-tools in the user's cache folder, the folder that
+ * XDG_CACHE_HOME names when it is absolute, else .cache in the home folder.
+ */
+function wasmToolsDir() {
+  const cacheHome = process.env.XDG_CACHE_HOME;
+  const cache =
+    cacheHome && path.isAbsolute(cacheHome) ? cacheHome : path.join(homedir(), ".cache");
+  return path.join(cache, "f-office", "wasm-tools");
+}
+
 /** The first of `candidates` whose version `accepts`; the build fails without one. */
 function pinnedTool(candidates, accepts, what) {
   for (const candidate of candidates) {
@@ -113,13 +126,17 @@ function main() {
   const targetDir = process.env.CARGO_TARGET_DIR
     ? path.resolve(repoDir, process.env.CARGO_TARGET_DIR)
     : path.join(repoDir, "target");
+  const toolsDir = wasmToolsDir();
   const wasmBindgen = pinnedTool(
-    ["wasm-bindgen", path.join(targetDir, "tools", "bin", "wasm-bindgen")],
+    [
+      "wasm-bindgen",
+      path.join(toolsDir, `wasm-bindgen-${WASM_BINDGEN_VERSION}`, "bin", "wasm-bindgen"),
+    ],
     (version) => version === `wasm-bindgen ${WASM_BINDGEN_VERSION}`,
     `wasm-bindgen ${WASM_BINDGEN_VERSION} (cargo install wasm-bindgen-cli --version ${WASM_BINDGEN_VERSION} --locked)`,
   );
   const wasmOpt = pinnedTool(
-    ["wasm-opt", path.join(targetDir, "tools", `binaryen-${BINARYEN_VERSION}`, "bin", "wasm-opt")],
+    ["wasm-opt", path.join(toolsDir, `binaryen-${BINARYEN_VERSION}`, "bin", "wasm-opt")],
     (version) => version.includes(`(${BINARYEN_VERSION})`),
     `wasm-opt of Binaryen ${BINARYEN_VERSION}`,
   );

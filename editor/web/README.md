@@ -14,7 +14,7 @@ When the socket is bound, the server prints `READY http://127.0.0.1:8765/` and s
 
 - Rust target: `rustup target add wasm32-unknown-unknown`
 - Matching `wasm-bindgen`: `cargo install --locked wasm-bindgen-cli --version 0.2.130`
-- Optional for `--release`: Binaryen `wasm-opt` on `PATH` (or in `target/tools/binaryen-version_133/bin/`)
+- Optional for `--release`: Binaryen `wasm-opt` on `PATH` (or in `~/.cache/f-office/wasm-tools/binaryen-version_133/bin/`)
 
 ## Commands and Flags
 
