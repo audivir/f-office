@@ -133,7 +133,7 @@ mod tests {
 
     /// The bar of a bar structure: its top, its thickness, the room below it and the white space
     /// above it in the layout, and the top with which the device draws it.
-    struct Drawn {
+    struct Bar {
         top: Length,
         thickness: Length,
         below: Length,
@@ -143,7 +143,7 @@ mod tests {
 
     /// The bars of the equation `math`, alone in a paragraph, in the order of their pieces, and
     /// the lowest and the highest point of the ink of its x, with the fonts [`FakeScripts`].
-    fn bars(math: &str) -> (Vec<Drawn>, (Length, Length)) {
+    fn bars(math: &str) -> (Vec<Bar>, (Length, Length)) {
         bars_on(math, Clone::clone)
     }
 
@@ -151,7 +151,7 @@ mod tests {
     fn bars_on(
         math: &str,
         change: impl FnOnce(&Profile) -> Profile,
-    ) -> (Vec<Drawn>, (Length, Length)) {
+    ) -> (Vec<Bar>, (Length, Length)) {
         let xml = format!(
             r#"<w:hdr xmlns:w="{W}" xmlns:m="{M}"><w:p><m:oMath>{math}</m:oMath></w:p></w:hdr>"#
         );
@@ -166,7 +166,7 @@ mod tests {
                         beyond: (_, below),
                         clear,
                         ..
-                    } => Some(Drawn {
+                    } => Some(Bar {
                         top,
                         thickness,
                         below,
