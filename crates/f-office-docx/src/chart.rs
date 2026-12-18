@@ -163,6 +163,9 @@ pub struct VaryPoints {
     /// Whether a bare single-series line or scatter chart also strokes each line segment
     /// `(prev -> k)` and legend line key `k` in `colors[k]`.
     pub vary_line: bool,
+    /// Formatted raw data-point labels for the legend when a varied single-series `<c:dateAx>`
+    /// expands onto a wider calendar slot grid; empty for regular category/scatter charts.
+    pub legend_names: Vec<String>,
 }
 
 /// The chart of a drawing: the relationship ID of its part (`r:id` of `c:chart`) and, once the
@@ -6192,7 +6195,7 @@ impl ChartModel {
             blanks: BlankPoints::read(doc, chart),
             area,
             plot_area_props,
-            date_1904: Flag::of(doc, space, "date1904").is_on(),
+            date_1904: Flag::of(doc, space, "date1904") != Flag::Off,
         })
     }
 }
@@ -7751,14 +7754,22 @@ fn resolve_series_table(
             ser.values.resize(categories, None);
         }
     }
-    let is_date_expanded = date_expanded.is_some();
+    let raw_date_labels = date_expanded
+        .as_ref()
+        .map(|d| d.raw_point_labels.clone())
+        .unwrap_or_default();
     let cat_labels = resolve_category_labels(
         date_expanded,
         (first_categories, category_axis, categories, rules),
     );
     let other_labels = series.iter().any(|s| s.labels == SeriesLabels::Other);
-    let varied = vary_by_category && series.len() == 1 && !is_date_expanded;
-    let vary_points = resolve_vary_points(group, (varied, vary_line), (categories, style_palette));
+    let varied = vary_by_category && series.len() == 1;
+    let vary_points = resolve_vary_points(
+        group,
+        (varied, vary_line),
+        (categories, style_palette),
+        raw_date_labels,
+    );
     Ok(ResolvedSeries {
         series,
         other_labels,
@@ -7822,15 +7833,20 @@ fn resolve_vary_points(
     group: &ChartGroup,
     (active, vary_line): (bool, bool),
     (categories, style_palette): (usize, Option<StylePalette>),
+    legend_names: Vec<String>,
 ) -> Option<VaryPoints> {
     if !active {
         return None;
     }
     match group {
         ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
-            let point_count = match group {
-                ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
-                _ => categories,
+            let point_count = if !legend_names.is_empty() {
+                legend_names.len()
+            } else {
+                match group {
+                    ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
+                    _ => categories,
+                }
             };
             let colors = style_palette
                 .and_then(|palette| {
@@ -7839,7 +7855,11 @@ fn resolve_vary_points(
                         .collect::<Option<Vec<_>>>()
                 })
                 .unwrap_or_default();
-            Some(VaryPoints { colors, vary_line })
+            Some(VaryPoints {
+                colors,
+                vary_line,
+                legend_names,
+            })
         }
         ChartGroup::Columns { .. }
         | ChartGroup::Bars { .. }
@@ -7847,6 +7867,7 @@ fn resolve_vary_points(
         | ChartGroup::Bubble(_) => Some(VaryPoints {
             colors: Vec::new(),
             vary_line: false,
+            legend_names,
         }),
         ChartGroup::Areas { .. }
         | ChartGroup::Combo { .. }

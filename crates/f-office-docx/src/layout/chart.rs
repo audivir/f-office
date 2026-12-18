@@ -420,7 +420,7 @@ impl ValueAxis {
             Some(_) => return None,
             None => {
                 let (k_min, _) = log_bounds_exp(min_pos?, base)?;
-                log_power_decimal(base, k_min)?
+                log_power_decimal(base, k_min.min(0))?
             }
         };
         let mut high = match set.max {
@@ -2619,7 +2619,8 @@ impl Layout<'_> {
             crossing,
         )?;
         items.extend(group);
-        items.extend(self.ticks_across(chart, across, plot, (crossing, axis.crossing_at_end())));
+        let ticks_up = axis.crossing_at_end() || (axis.reversed && !axis.crossing_at_start());
+        items.extend(self.ticks_across(chart, across, plot, (crossing, ticks_up)));
         let (tl_strokes, tl_labels) = self.chart_trendlines(
             chart,
             (&axis, secondary.as_ref(), across),
@@ -4224,7 +4225,18 @@ impl Layout<'_> {
         let Some(marker) = &look.marker else {
             return Some(());
         };
+        let mut raw_idx = 0_usize;
         for (point_index, item) in points.iter().copied().enumerate() {
+            let populated = empty_slots
+                .is_none_or(|empty| !empty.get(point_index).copied().unwrap_or(false));
+            let color_idx = if empty_slots.is_some() {
+                raw_idx
+            } else {
+                point_index
+            };
+            if populated {
+                raw_idx += 1;
+            }
             let Some((_, place)) = item else {
                 continue;
             };
@@ -4234,7 +4246,7 @@ impl Layout<'_> {
                     || place.y < plot.top
                     || place.y > plot.bottom);
             if !outside {
-                if let Some(point_color) = vary.and_then(|v| v.colors.get(point_index)) {
+                if let Some(point_color) = vary.and_then(|v| v.colors.get(color_idx)) {
                     let point_marker = Marker {
                         style_color: Some(point_color.clone()),
                         ..marker.clone()
@@ -4726,7 +4738,9 @@ impl Layout<'_> {
         x_axis: Option<&ValueAxis>,
     ) -> Vec<Item> {
         let base_reversed = match direction {
-            BarDirection::Up => primary_value_at_right(chart),
+            BarDirection::Up => {
+                primary_value_at_right(chart) || x_axis.is_some_and(ValueAxis::crossing_at_end)
+            }
             BarDirection::Right => chart.axis_forms.is_reversed(),
         };
         let reversed = base_reversed ^ (chart.value_crossing == crate::chart::ValueCrossing::Max);

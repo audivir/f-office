@@ -64,6 +64,7 @@ impl CategoryLayout {
         }
         let half_cat = cat_width.div_toward_zero(2);
         match self.form {
+            CategoryForm::Upright(_) if self.stepped_date => Some(Length::ZERO),
             CategoryForm::Upright(_) => {
                 Some((self.widest_upright.div_toward_zero(2) - half_cat).max(Length::ZERO))
             }

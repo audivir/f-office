@@ -12716,6 +12716,7 @@ fn lays_out_varied_multilevel_bar_and_trendline_suppressed_legends() {
     bar.vary_points = Some(VaryPoints {
         colors: Vec::new(),
         vary_line: false,
+        legend_names: Vec::new(),
     });
     let bar_entries = super::legend::legend_entries(&bar);
     let bar_names: Vec<_> = bar_entries.iter().map(|e| e.name.as_deref()).collect();
@@ -12800,6 +12801,7 @@ fn lays_out_varied_scatter_x_value_legend_and_marker_colors() {
             }),
         ],
         vary_line: false,
+        legend_names: Vec::new(),
     });
     let scat_entries = super::legend::legend_entries(&scatter);
     let scat_names: Vec<_> = scat_entries.iter().map(|e| e.name.as_deref()).collect();

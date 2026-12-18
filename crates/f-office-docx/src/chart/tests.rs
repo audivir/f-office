@@ -7729,7 +7729,7 @@ fn reads_numeric_date_axis_monthly_gaps_and_gating() {
     use crate::quirks::ChartStyleLook;
 
     let xml = date_axis_test_xml(
-        "",
+        r#"<c:date1904 val="0"/>"#,
         r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:baseTimeUnit val="months"/>"#,
         r#"<c:formatCode>mmm-yy</c:formatCode><c:pt idx="0"><c:v>45292</c:v></c:pt><c:pt idx="1"><c:v>45383</c:v></c:pt>"#,
     );
@@ -7761,7 +7761,7 @@ fn reads_numeric_date_axis_scaling_and_1904_epoch() {
     use crate::quirks::ChartStyleLook;
 
     let scaled_xml = date_axis_test_xml(
-        "",
+        r#"<c:date1904 val="0"/>"#,
         r#"<c:scaling><c:orientation val="minMax"/><c:min val="45292"/><c:max val="45627"/></c:scaling>
            <c:numFmt formatCode="d-mmm-yy" sourceLinked="0"/>
            <c:baseTimeUnit val="months"/><c:majorUnit val="3"/><c:majorTimeUnit val="months"/>"#,

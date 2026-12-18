@@ -48,9 +48,21 @@ impl Layout<'_> {
             None => ValueAxis::over_xy(x_values.iter().flatten().copied(), x_scale, most)?,
         };
         apply_scatter_y_crossing(&mut axis, chart.scatter_cross_between.y_between);
-        let right = self.scatter_plot_right(chart, &props, &axis, plot, manual_inner)?;
+        let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
         let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
         Some((axis, left, right))
+    }
+
+    fn scatter_left_chrome(&mut self, chart: &Columns, frame_left: Length) -> Option<Length> {
+        let (value_title, _) = self.axis_title_rooms(chart)?;
+        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
+        {
+            let legend = self.legend_lines(chart)?;
+            self.side_legend(chart, legend)?
+        } else {
+            Length::ZERO
+        };
+        Some(frame_left + CHART_PLOT_RIGHT + value_title + left_legend)
     }
 
     fn scatter_plot_right(
@@ -58,19 +70,31 @@ impl Layout<'_> {
         chart: &Columns,
         props: &crate::props::RunProps,
         axis: &ValueAxis,
-        plot: Edges<Length>,
+        (frame, plot): (Edges<Length>, Edges<Length>),
         manual_inner: bool,
     ) -> Option<Length> {
-        if chart.axis_forms.category_hidden || manual_inner {
+        if manual_inner {
             return Some(plot.right);
         }
-        let right_val = if axis.reversed {
-            axis.low
+        let x_half = if chart.axis_forms.category_hidden {
+            Length::ZERO
         } else {
-            axis.label(axis.steps)?
+            let right_val = if axis.reversed {
+                axis.low
+            } else {
+                axis.label(axis.steps)?
+            };
+            self.chart_text(props, &all_digits(right_val))?
+                .width()
+                .div_toward_zero(2)
         };
-        let last = self.chart_text(props, &all_digits(right_val))?.width();
-        Some(plot.right - last.div_toward_zero(2))
+        let y_right =
+            if axis.crossing_at_end() && chart.axis_forms.value_labels == ValueLabels::Shown {
+                (plot.left - self.scatter_left_chrome(chart, frame.left)?).max(Length::ZERO)
+            } else {
+                Length::ZERO
+            };
+        Some(plot.right - x_half.max(y_right))
     }
 
     fn scatter_plot_left(
@@ -96,15 +120,7 @@ impl Layout<'_> {
                 .width()
                 .div_toward_zero(2)
         };
-        let (value_title, _) = self.axis_title_rooms(chart)?;
-        let left_legend = if chart.legend_reserves_room() && chart.legend == Some(LegendPlace::Left)
-        {
-            let legend = self.legend_lines(chart)?;
-            self.side_legend(chart, legend)?
-        } else {
-            Length::ZERO
-        };
-        let edge_left = frame.left + CHART_PLOT_RIGHT + first_half + value_title + left_legend;
+        let edge_left = self.scatter_left_chrome(chart, frame.left)? + first_half;
         if !axis.crossing_at_start() && chart.axis_forms.value_labels == ValueLabels::Shown {
             Some(edge_left)
         } else {

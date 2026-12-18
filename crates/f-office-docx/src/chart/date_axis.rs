@@ -314,6 +314,7 @@ pub(super) struct ExpandedDateAxis {
     pub(super) label_skip: Option<u32>,
     pub(super) empty_date_slots: Vec<Vec<bool>>,
     pub(super) major_ticks: Vec<usize>,
+    pub(super) raw_point_labels: Vec<String>,
 }
 
 /// Returns whether the first series carries numeric categories (`<c:cat><c:numRef>` or `<c:numLit>`)
@@ -365,6 +366,12 @@ pub(super) fn expand_date_axis(
     let (label_skip, tick_mask, major_ticks) =
         resolve_major_ticks(axis, (min_slot, max_slot, count), base_unit, date_1904)?;
     let format_code = effective_date_format_code(axis, raw_categories.first());
+    let raw_point_labels = format_raw_point_labels(
+        series_slots.first().map_or(&[], Vec::as_slice),
+        (base_unit, date_1904),
+        &format_code,
+        rules,
+    )?;
     let category_names = if axis.deleted || axis.labels == LabelPosition::None {
         vec![String::new(); count]
     } else {
@@ -396,6 +403,7 @@ pub(super) fn expand_date_axis(
         label_skip,
         empty_date_slots,
         major_ticks,
+        raw_point_labels,
     })
 }
 
@@ -469,18 +477,44 @@ fn resolve_slot_bounds(
 }
 
 /// Automatic `(major_unit, major_time_unit)` for a daily `<c:dateAx>` when `<c:majorUnit>` is
-/// omitted: 1 day up to one month, 7 days up to ~7 months, and 1 month beyond that.
-const fn auto_daily_major_step(span_days: i64) -> Option<(u32, TimeUnit)> {
-    const DAYS_IN_WEEK: u32 = 7;
-    const DAILY_SPAN_LIMIT: i64 = 30;
-    const WEEKLY_SPAN_LIMIT: i64 = 210;
-    if span_days <= DAILY_SPAN_LIMIT {
-        None
-    } else if span_days <= WEEKLY_SPAN_LIMIT {
-        Some((DAYS_IN_WEEK, TimeUnit::Days))
-    } else {
-        Some((1, TimeUnit::Months))
+/// omitted: picks the finest calendar step in Word's sequence (`1d, 2d, 7d, 1mo, 2mo, 3mo, 6mo,
+/// 1yr, 2yr, 5yr, 10yr`) whose major tick count across `[min_slot, max_slot]` stays within 28.
+fn auto_daily_major_step(
+    (min_slot, max_slot, count): (i64, i64, usize),
+    date1904: bool,
+) -> Option<(u32, TimeUnit)> {
+    const MAX_AUTO_DATE_TICKS: usize = 28;
+    const LADDER: [(u32, TimeUnit); 11] = [
+        (1, TimeUnit::Days),
+        (2, TimeUnit::Days),
+        (7, TimeUnit::Days),
+        (1, TimeUnit::Months),
+        (2, TimeUnit::Months),
+        (3, TimeUnit::Months),
+        (6, TimeUnit::Months),
+        (1, TimeUnit::Years),
+        (2, TimeUnit::Years),
+        (5, TimeUnit::Years),
+        (10, TimeUnit::Years),
+    ];
+    let span = max_slot.saturating_sub(min_slot);
+    for (step, unit) in LADDER {
+        let ticks = match unit {
+            TimeUnit::Days => usize::try_from(span / i64::from(step) + 1).unwrap_or(usize::MAX),
+            TimeUnit::Months | TimeUnit::Years => {
+                calendar_day_tick_mask((min_slot, max_slot, count), step, unit, date1904)
+                    .map_or(usize::MAX, |(_, edges)| edges.len())
+            }
+        };
+        if ticks <= MAX_AUTO_DATE_TICKS {
+            return if step == 1 && unit == TimeUnit::Days {
+                None
+            } else {
+                Some((step, unit))
+            };
+        }
     }
+    Some((10, TimeUnit::Years))
 }
 
 /// Resolves explicit or automatic `majorUnit` / `majorTimeUnit` into `(label_skip, tick_mask,
@@ -503,7 +537,7 @@ fn resolve_major_ticks(
             (step, axis.major_time_unit.unwrap_or(base_unit))
         }
         None if axis.label_skip.is_none() && base_unit == TimeUnit::Days => {
-            let Some(auto) = auto_daily_major_step(max_slot.saturating_sub(min_slot)) else {
+            let Some(auto) = auto_daily_major_step((min_slot, max_slot, count), date1904) else {
                 return Ok((None, None, Vec::new()));
             };
             auto
@@ -618,6 +652,61 @@ fn effective_date_format_code(axis: &Axis, first: Option<&CategoryCache>) -> For
     FormatCode::general()
 }
 
+/// Formatter for one `<c:dateAx>` slot (either a parsed [`DateFormat`] or a general number format).
+enum SlotFormatter {
+    Date(DateFormat),
+    Number(super::LabelFormat),
+}
+
+impl SlotFormatter {
+    fn of(format_code: &FormatCode, rules: PlotRules) -> Result<Self, ChartReason> {
+        if let Some(df) = DateFormat::parse(&format_code.0) {
+            Ok(Self::Date(df))
+        } else {
+            Ok(Self::Number(
+                format_code
+                    .decided(rules, LabelPlace::CategoryAxis)
+                    .ok_or(ChartReason::OtherNumberFormat)?,
+            ))
+        }
+    }
+
+    fn format_slot(
+        &self,
+        slot: i64,
+        (unit, date1904): (TimeUnit, bool),
+    ) -> Result<String, ChartReason> {
+        let serial = slot_serial(slot, unit, date1904).ok_or(ChartReason::Axes)?;
+        match self {
+            Self::Date(df) => df.format_serial(serial, date1904).ok_or(ChartReason::Axes),
+            Self::Number(nf) => {
+                let dec = Decimal {
+                    digits: serial,
+                    exponent: 0,
+                };
+                plain_written(&nf.write(dec).ok_or(ChartReason::OtherNumberFormat)?)
+                    .ok_or(ChartReason::OtherNumberFormat)
+            }
+        }
+    }
+}
+
+/// Formats the raw populated data points of series 0 for a single-series varied `<c:dateAx>`
+/// legend.
+fn format_raw_point_labels(
+    slots: &[Option<i64>],
+    (unit, date1904): (TimeUnit, bool),
+    format_code: &FormatCode,
+    rules: PlotRules,
+) -> Result<Vec<String>, ChartReason> {
+    let fmt = SlotFormatter::of(format_code, rules)?;
+    let mut out = Vec::with_capacity(slots.len());
+    for slot in slots.iter().flatten().copied() {
+        out.push(fmt.format_slot(slot, (unit, date1904))?);
+    }
+    Ok(out)
+}
+
 /// Formats the `count` calendar slot labels starting at `min_slot`.
 fn format_slot_labels(
     (min_slot, count): (i64, usize),
@@ -626,16 +715,7 @@ fn format_slot_labels(
     format_code: &FormatCode,
     rules: PlotRules,
 ) -> Result<Vec<String>, ChartReason> {
-    let date_fmt = DateFormat::parse(&format_code.0);
-    let num_fmt = if date_fmt.is_none() {
-        Some(
-            format_code
-                .decided(rules, LabelPlace::CategoryAxis)
-                .ok_or(ChartReason::OtherNumberFormat)?,
-        )
-    } else {
-        None
-    };
+    let fmt = SlotFormatter::of(format_code, rules)?;
     let mut labels = Vec::with_capacity(count);
     for k in 0..count {
         if tick_mask.is_some_and(|mask| !mask.get(k).copied().unwrap_or(false)) {
@@ -643,21 +723,7 @@ fn format_slot_labels(
             continue;
         }
         let slot = min_slot + i64::try_from(k).map_err(|_| ChartReason::Axes)?;
-        let serial = slot_serial(slot, unit, date1904).ok_or(ChartReason::Axes)?;
-        let text = if let Some(df) = &date_fmt {
-            df.format_serial(serial, date1904)
-                .ok_or(ChartReason::Axes)?
-        } else if let Some(nf) = &num_fmt {
-            let dec = Decimal {
-                digits: serial,
-                exponent: 0,
-            };
-            plain_written(&nf.write(dec).ok_or(ChartReason::OtherNumberFormat)?)
-                .ok_or(ChartReason::OtherNumberFormat)?
-        } else {
-            return Err(ChartReason::OtherNumberFormat);
-        };
-        labels.push(text);
+        labels.push(fmt.format_slot(slot, (unit, date1904))?);
     }
     Ok(labels)
 }

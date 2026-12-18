@@ -70,13 +70,13 @@ impl Layout<'_> {
         if chart.axis_forms.category_hidden || chart.data_table.is_some() {
             return (items, all);
         }
-        let above = super::category_labels_above(chart, axis);
-        let anchor = if above {
-            plot.top
+        let above_plot = super::category_labels_above(chart, axis);
+        let (anchor, above) = if above_plot {
+            (plot.top, true)
         } else if axis.crossing_at_start() || chart.axis_forms.low_labels {
-            plot.bottom
+            (plot.bottom, false)
         } else {
-            crossing
+            (crossing, axis.reversed)
         };
         if let Across::Values(x_axis, _) = across {
             let general = LabelFormat::all_digits();
