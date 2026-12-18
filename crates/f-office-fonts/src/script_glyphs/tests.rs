@@ -104,12 +104,12 @@ fn extension(kind: u16, subtable: &[u8]) -> Vec<u8> {
 /// A `GSUB` table: each script's default language takes the features at its indices, and each
 /// feature (all `ssty`) the lookups at its indices.
 fn gsub(scripts: &[(&[u8; 4], &[u16])], features: &[&[u16]], lookups: &[Vec<u8>]) -> Vec<u8> {
-    gsub_of(b"ssty", scripts, features, lookups)
+    gsub_of(*b"ssty", scripts, features, lookups)
 }
 
 /// A `GSUB` table as [`gsub`] builds it, with every feature named `tag`.
 fn gsub_of(
-    tag: &[u8; 4],
+    tag: [u8; 4],
     scripts: &[(&[u8; 4], &[u16])],
     features: &[&[u16]],
     lookups: &[Vec<u8>],
@@ -135,7 +135,7 @@ fn gsub_of(
             .collect(),
     );
     let feature_list = tagged(
-        features.iter().map(|_| tag).collect(),
+        features.iter().map(|_| &tag).collect(),
         features
             .iter()
             .map(|lookups| words(&[&[0, len16(lookups.len())], *lookups].concat()))
@@ -351,7 +351,7 @@ fn takes_the_vertical_alternates_of_every_record_of_the_feature() {
     // The Han script's language takes the first `vert` record (lookups 1 and 2), the kana
     // script's the second (lookup 3); lookup 0 belongs to no record.
     let font = Glyphs::new(&gsub_of(
-        b"vert",
+        *b"vert",
         &[(b"hani", &[0]), (b"kana", &[1])],
         &[&[1, 2], &[3]],
         &lookups(&plain),
