@@ -7756,8 +7756,7 @@ fn resolve_series_table(
     }
     let raw_date_labels = date_expanded
         .as_ref()
-        .map(|d| d.raw_point_labels.clone())
-        .unwrap_or_default();
+        .map_or_else(Vec::new, |d| d.raw_point_labels.clone());
     let cat_labels = resolve_category_labels(
         date_expanded,
         (first_categories, category_axis, categories, rules),
@@ -7840,13 +7839,13 @@ fn resolve_vary_points(
     }
     match group {
         ChartGroup::Lines { .. } | ChartGroup::Scatter { .. } => {
-            let point_count = if !legend_names.is_empty() {
-                legend_names.len()
-            } else {
+            let point_count = if legend_names.is_empty() {
                 match group {
                     ChartGroup::Scatter { x_values, .. } => x_values.first().map_or(0, Vec::len),
                     _ => categories,
                 }
+            } else {
+                legend_names.len()
             };
             let colors = style_palette
                 .and_then(|palette| {
@@ -9355,7 +9354,7 @@ fn check_value_scale(axis: &Axis, allow_extended: bool) -> Result<(), ChartReaso
         exponent: 0,
     };
     let max_log_base = Decimal {
-        digits: i64::from(f_office_units::scale::THOUSANDTHS),
+        digits: f_office_units::scale::THOUSANDTHS,
         exponent: 0,
     };
     let valid_log = match scaling.log_base {

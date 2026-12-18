@@ -404,51 +404,9 @@ impl ValueAxis {
     /// Logarithmic value axis with base `base`: automatic bounds snap outward to exact integer
     /// powers of `base` (without extra headroom), major labels step by powers of `base`, and
     /// `autoZero` crosses at `1` (`base^0`) clamped to `[low, high]`.
-    fn of_log(
-        values: impl Iterator<Item = Decimal>,
-        set: SetScale,
-        base: Decimal,
-    ) -> Option<Self> {
-        let mut min_pos: Option<Decimal> = None;
-        let mut max_pos: Option<Decimal> = None;
-        for value in values.filter(|v| v.is_positive()) {
-            min_pos = Some(min_pos.map_or(value, |m| m.min(value)));
-            max_pos = Some(max_pos.map_or(value, |m| m.max(value)));
-        }
-        let low = match set.min {
-            Some(min) if min.is_positive() => min,
-            Some(_) => return None,
-            None => {
-                let (k_min, _) = log_bounds_exp(min_pos?, base)?;
-                log_power_decimal(base, k_min.min(0))?
-            }
-        };
-        let mut high = match set.max {
-            Some(max) if max.is_positive() => max,
-            Some(_) => return None,
-            None => {
-                let (_, k_max) = log_bounds_exp(max_pos?, base)?;
-                log_power_decimal(base, k_max)?
-            }
-        };
-        if high <= low {
-            if set.max.is_some() {
-                return None;
-            }
-            high = mul_decimal(low, base)?;
-        }
-        let mut steps = 0_i64;
-        let mut current = low;
-        while steps < CHART_AXIS_STEP_LIMIT {
-            let Some(next) = mul_decimal(current, base) else {
-                break;
-            };
-            if next > high {
-                break;
-            }
-            current = next;
-            steps += 1;
-        }
+    fn of_log(values: impl Iterator<Item = Decimal>, set: SetScale, base: Decimal) -> Option<Self> {
+        let (low, high) = log_axis_bounds(values, set, base)?;
+        let steps = log_step_count(low, high, base);
         Some(Self {
             low,
             high,
@@ -483,12 +441,7 @@ impl ValueAxis {
     /// The axis that `needs` ask for; when `span_fit` holds and an automatic axis straddles zero,
     /// accepts a unit whenever the needed span fits in `most` units even if snapping both ends
     /// outward adds one interval.
-    fn of_needs_with(
-        needs: &AxisNeeds,
-        most: i64,
-        span_fit: bool,
-        reversed: bool,
-    ) -> Option<Self> {
+    fn of_needs_with(needs: &AxisNeeds, most: i64, span_fit: bool, reversed: bool) -> Option<Self> {
         let (unit, (low, high, units)) = needs.unit_and_ends(most, span_fit)?;
         if units > i128::from(CHART_AXIS_STEP_LIMIT) {
             return None;
@@ -649,27 +602,90 @@ impl ValueAxis {
         (from, to): (Length, Length),
         value: Decimal,
     ) -> Option<Length> {
-        let (from, to) = if self.reversed {
+        let ends = if self.reversed {
             (to, from)
         } else {
             (from, to)
         };
         if self.log_base.is_some() {
-            let ln_low = trendline_math::Fixed::from_decimal(self.low)?.ln()?;
-            let ln_high = trendline_math::Fixed::from_decimal(self.high)?.ln()?;
-            let ln_val = trendline_math::Fixed::from_decimal(value)?.ln()?;
-            let span = ln_high.sub(ln_low)?.raw();
-            if span <= 0 {
-                return None;
-            }
-            let num = ln_val.sub(ln_low)?.raw();
-            let dist = i128::from((to - from).units());
-            let offset = i64::try_from(dist.checked_mul(num)? / span).ok()?;
-            return Some(from + Length::from_units(offset));
+            return log_along_unclamped(ends, (self.low, self.high), value);
         }
         let span = sum(self.high, negated(self.low)?)?;
-        Some(from + share(to - from, sum(value, negated(self.low)?)?, span)?)
+        Some(ends.0 + share(ends.1 - ends.0, sum(value, negated(self.low)?)?, span)?)
     }
+}
+
+/// Minimum and maximum strictly positive values in `values`, or `None` when none exist.
+fn positive_range(values: impl Iterator<Item = Decimal>) -> Option<(Decimal, Decimal)> {
+    values
+        .filter(|v| v.is_positive())
+        .fold(None, |acc, v| match acc {
+            Some((lo, hi)) => Some((lo.min(v), hi.max(v))),
+            None => Some((v, v)),
+        })
+}
+
+/// Resolves one logarithmic axis end bound (`low` when `clamp_unit` is true, else `high`).
+fn log_end_bound(
+    explicit: Option<Decimal>,
+    data_bound: Option<Decimal>,
+    base: Decimal,
+    is_low: bool,
+) -> Option<Decimal> {
+    if let Some(bound) = explicit {
+        return bound.is_positive().then_some(bound);
+    }
+    let (lo_exp, hi_exp) = log_bounds_exp(data_bound?, base)?;
+    let exp = if is_low { lo_exp.min(0) } else { hi_exp };
+    log_power_decimal(base, exp)
+}
+
+/// Resolves `(low, high)` bounds of a logarithmic value axis with base `base`.
+fn log_axis_bounds(
+    values: impl Iterator<Item = Decimal>,
+    set: SetScale,
+    base: Decimal,
+) -> Option<(Decimal, Decimal)> {
+    let range = positive_range(values);
+    let low = log_end_bound(set.min, range.map(|r| r.0), base, true)?;
+    let mut high = log_end_bound(set.max, range.map(|r| r.1), base, false)?;
+    if high <= low {
+        high = set.max.is_none().then(|| mul_decimal(low, base))??;
+    }
+    Some((low, high))
+}
+
+/// Counts multiplicative `base` steps from `low` up to `high`, capped at `CHART_AXIS_STEP_LIMIT`.
+fn log_step_count(low: Decimal, high: Decimal, base: Decimal) -> i64 {
+    let mut steps = 0_i64;
+    let mut current = low;
+    while steps < CHART_AXIS_STEP_LIMIT {
+        let Some(next) = mul_decimal(current, base).filter(|&v| v <= high) else {
+            break;
+        };
+        current = next;
+        steps += 1;
+    }
+    steps
+}
+
+/// Maps `value` logarithmically along `(from, to)` for bounds `(low, high)` using 128-bit `Fixed`.
+fn log_along_unclamped(
+    (from, to): (Length, Length),
+    (low, high): (Decimal, Decimal),
+    value: Decimal,
+) -> Option<Length> {
+    let ln_low = trendline_math::Fixed::from_decimal(low)?.ln()?;
+    let ln_high = trendline_math::Fixed::from_decimal(high)?.ln()?;
+    let ln_val = trendline_math::Fixed::from_decimal(value)?.ln()?;
+    let span = ln_high.sub(ln_low)?.raw();
+    if span <= 0 {
+        return None;
+    }
+    let num = ln_val.sub(ln_low)?.raw();
+    let dist = i128::from((to - from).units());
+    let offset = i64::try_from(dist.checked_mul(num)? / span).ok()?;
+    Some(from + Length::from_units(offset))
 }
 
 /// Multiplies two [`Decimal`] values in `i128` precision and normalizes trailing zeros.
@@ -709,8 +725,7 @@ fn decimal_ceil_int(value: Decimal) -> Option<i64> {
 /// Exact power `base^exp` in [`Decimal`], using exact multiplication/division where possible and
 /// falling back to 128-bit fixed-point `exp(exp * ln(base))` for non-terminating negative powers.
 fn log_power_decimal(base: Decimal, exp: i32) -> Option<Decimal> {
-    const MAX_LOG_EXP: i32 = 64;
-    if exp.abs() > MAX_LOG_EXP {
+    if exp.abs() > crate::params::CHART_LOG_AXIS_MAX_EXP {
         return None;
     }
     if exp == 0 {
@@ -739,14 +754,14 @@ fn log_power_decimal(base: Decimal, exp: i32) -> Option<Decimal> {
 
 /// Exact integer bounds `(floor(log_base(val)), ceil(log_base(val)))` for `val > 0, base >= 2`.
 fn log_bounds_exp(val: Decimal, base: Decimal) -> Option<(i32, i32)> {
-    const MAX_LOG_EXP: i32 = 64;
+    let max_exp = crate::params::CHART_LOG_AXIS_MAX_EXP;
     if !val.is_positive() {
         return None;
     }
     if val >= ONE {
         let mut k = 0_i32;
         let mut pow = ONE;
-        while pow < val && k < MAX_LOG_EXP {
+        while pow < val && k < max_exp {
             k += 1;
             pow = log_power_decimal(base, k)?;
         }
@@ -758,7 +773,7 @@ fn log_bounds_exp(val: Decimal, base: Decimal) -> Option<(i32, i32)> {
     } else {
         let mut k = 0_i32;
         let mut pow = ONE;
-        while pow > val && k > -MAX_LOG_EXP {
+        while pow > val && k > -max_exp {
             k -= 1;
             pow = log_power_decimal(base, k)?;
         }
@@ -825,8 +840,7 @@ pub(super) fn category_labels_above(chart: &Columns, axis: &ValueAxis) -> bool {
     chart.data_table.is_none()
         && !chart.axis_forms.category_hidden
         && !chart.axis_forms.low_labels
-        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels)
-            || axis.crossing_at_end())
+        && ((!chart.group.is_xy_values() && chart.axis_forms.high_labels) || axis.crossing_at_end())
 }
 
 /// Exact position of the primary value axis line along the category run of `plot`.
@@ -4227,8 +4241,8 @@ impl Layout<'_> {
         };
         let mut raw_idx = 0_usize;
         for (point_index, item) in points.iter().copied().enumerate() {
-            let populated = empty_slots
-                .is_none_or(|empty| !empty.get(point_index).copied().unwrap_or(false));
+            let populated =
+                empty_slots.is_none_or(|empty| !empty.get(point_index).copied().unwrap_or(false));
             let color_idx = if empty_slots.is_some() {
                 raw_idx
             } else {
@@ -4899,34 +4913,7 @@ impl Layout<'_> {
         let reversed = chart.axis_forms.is_reversed();
         let run = direction.run(plot);
         let outward_positive = (direction == BarDirection::Up) ^ at_end;
-        let offsets: Vec<Length> = if cross.start_mid == cross.end_mid {
-            let steps = if cross.both_mid() {
-                (count - 1).max(1)
-            } else {
-                count
-            };
-            if chart.date_major_ticks.is_empty() {
-                (0..=steps)
-                    .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
-                    .collect()
-            } else {
-                chart
-                    .date_major_ticks
-                    .iter()
-                    .filter_map(|&edge| {
-                        let edge = i64::try_from(edge).ok()?;
-                        if edge > steps {
-                            return None;
-                        }
-                        Some(run.checked_mul(edge)?.div_toward_zero(steps))
-                    })
-                    .collect()
-            }
-        } else {
-            (0..count)
-                .filter_map(|edge| areas::category_offset(run, count, edge, cross))
-                .collect()
-        };
+        let offsets = category_tick_offsets(chart, run, count, cross);
         let mut items = Vec::new();
         if let Some(span) = tick_span(
             chart.ticks.category.major,
@@ -5694,6 +5681,42 @@ fn styled_props(
 /// axis line at `axis`, where `outward_positive` is `true` when the outside of the plot area lies
 /// in the `+` coordinate direction (right or down) and `false` when it lies in the `-` direction
 /// (left or up). `TickMark::Cross` spans `length` on both sides (`2 * length` total).
+/// Boundary offsets along `run` where category major ticks stand (every band edge, or the
+/// stepped boundary indices of `chart.date_major_ticks` for a stepped `<c:dateAx>`).
+fn category_tick_offsets(
+    chart: &Columns,
+    run: Length,
+    count: i64,
+    cross: crate::chart::CategoryCross,
+) -> Vec<Length> {
+    if cross.start_mid != cross.end_mid {
+        return (0..count)
+            .filter_map(|edge| areas::category_offset(run, count, edge, cross))
+            .collect();
+    }
+    let steps = if cross.both_mid() {
+        (count - 1).max(1)
+    } else {
+        count
+    };
+    if chart.date_major_ticks.is_empty() {
+        return (0..=steps)
+            .filter_map(|edge| Some(run.checked_mul(edge)?.div_toward_zero(steps)))
+            .collect();
+    }
+    chart
+        .date_major_ticks
+        .iter()
+        .filter_map(|&edge| {
+            let edge = i64::try_from(edge).ok()?;
+            (edge <= steps)
+                .then(|| run.checked_mul(edge))??
+                .div_toward_zero(steps)
+                .into()
+        })
+        .collect()
+}
+
 fn tick_span(
     form: TickMark,
     axis: Length,

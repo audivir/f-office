@@ -3035,6 +3035,20 @@ pub const EXCEL_MAX_DATE_SERIAL: i64 = 2_958_465;
 /// - status: limit
 pub const MAX_CHART_DATE_SLOTS: usize = 10_000;
 
+/// Maximum automatic major ticks on a daily `<c:dateAx>` before Word advances to the next calendar
+/// step in `[1d, 2d, 7d, 1mo, 2mo, 3mo, 6mo, 1yr, 2yr, 5yr, 10yr]`.
+///
+/// - unit: ticks
+/// - status: measured
+pub const CHART_DATE_AUTO_MAX_TICKS: usize = 28;
+
+/// Maximum integer exponent magnitude `|k|` evaluated when snapping or labeling a logarithmic
+/// chart value axis (`base^k`), bounding arithmetic on extreme values.
+///
+/// - unit: exponents
+/// - status: limit
+pub const CHART_LOG_AXIS_MAX_EXP: i32 = 64;
+
 // Lists.
 
 /// The levels of a list (`w:ilvl` from 0 to 8, ECMA-376 Part 1, 17.9.3).

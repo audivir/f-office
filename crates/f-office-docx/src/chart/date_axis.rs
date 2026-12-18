@@ -15,8 +15,8 @@ use super::{
 };
 use crate::dates::{DateTime, days_in_month};
 use crate::params::{
-    FULL_NAME_LETTERS, MAX_CHART_DATE_SLOTS, MONTHS_PER_YEAR, SHORT_NAME_LETTERS, YEAR_DIGITS,
-    YEARS_PER_CENTURY,
+    CHART_DATE_AUTO_MAX_TICKS, DAYS_PER_WEEK, FULL_NAME_LETTERS, MAX_CHART_DATE_SLOTS,
+    MONTHS_PER_YEAR, SHORT_NAME_LETTERS, YEAR_DIGITS, YEARS_PER_CENTURY,
 };
 use crate::reader::PartReader;
 
@@ -478,27 +478,32 @@ fn resolve_slot_bounds(
 
 /// Automatic `(major_unit, major_time_unit)` for a daily `<c:dateAx>` when `<c:majorUnit>` is
 /// omitted: picks the finest calendar step in Word's sequence (`1d, 2d, 7d, 1mo, 2mo, 3mo, 6mo,
-/// 1yr, 2yr, 5yr, 10yr`) whose major tick count across `[min_slot, max_slot]` stays within 28.
+/// 1yr, 2yr, 5yr, 10yr`) whose major tick count across `[min_slot, max_slot]` stays within
+/// [`CHART_DATE_AUTO_MAX_TICKS`].
 fn auto_daily_major_step(
     (min_slot, max_slot, count): (i64, i64, usize),
     date1904: bool,
 ) -> Option<(u32, TimeUnit)> {
-    const MAX_AUTO_DATE_TICKS: usize = 28;
-    const LADDER: [(u32, TimeUnit); 11] = [
+    let week = DAYS_PER_WEEK.unsigned_abs();
+    let half_year = u32::from(MONTHS_PER_YEAR / 2);
+    let quarter_year = half_year / 2;
+    let decade = u32::try_from(TENTHS).unwrap_or(1);
+    let half_decade = decade / 2;
+    let ladder = [
         (1, TimeUnit::Days),
         (2, TimeUnit::Days),
-        (7, TimeUnit::Days),
+        (week, TimeUnit::Days),
         (1, TimeUnit::Months),
         (2, TimeUnit::Months),
-        (3, TimeUnit::Months),
-        (6, TimeUnit::Months),
+        (quarter_year, TimeUnit::Months),
+        (half_year, TimeUnit::Months),
         (1, TimeUnit::Years),
         (2, TimeUnit::Years),
-        (5, TimeUnit::Years),
-        (10, TimeUnit::Years),
+        (half_decade, TimeUnit::Years),
+        (decade, TimeUnit::Years),
     ];
     let span = max_slot.saturating_sub(min_slot);
-    for (step, unit) in LADDER {
+    for (step, unit) in ladder {
         let ticks = match unit {
             TimeUnit::Days => usize::try_from(span / i64::from(step) + 1).unwrap_or(usize::MAX),
             TimeUnit::Months | TimeUnit::Years => {
@@ -506,7 +511,7 @@ fn auto_daily_major_step(
                     .map_or(usize::MAX, |(_, edges)| edges.len())
             }
         };
-        if ticks <= MAX_AUTO_DATE_TICKS {
+        if ticks <= CHART_DATE_AUTO_MAX_TICKS {
             return if step == 1 && unit == TimeUnit::Days {
                 None
             } else {
@@ -514,7 +519,7 @@ fn auto_daily_major_step(
             };
         }
     }
-    Some((10, TimeUnit::Years))
+    Some((decade, TimeUnit::Years))
 }
 
 /// Resolves explicit or automatic `majorUnit` / `majorTimeUnit` into `(label_skip, tick_mask,

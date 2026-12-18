@@ -1152,14 +1152,14 @@ fn category_legend_fills(chart: &Columns) -> Option<Vec<KeyFill<'_>>> {
     match chart.series.as_slice() {
         [one] => {
             if let Some(vary) = &chart.vary_points {
-                let count = if !vary.legend_names.is_empty() {
-                    vary.legend_names.len()
-                } else {
+                let count = if vary.legend_names.is_empty() {
                     match &chart.group {
                         ChartGroup::Scatter { x_values, .. } => x_values.first()?.len(),
                         ChartGroup::Bubble(b) => b.x_values.first()?.len(),
                         _ => chart.categories,
                     }
+                } else {
+                    vary.legend_names.len()
                 };
                 if vary.vary_line && !vary.colors.is_empty() {
                     return Some(vary.colors.iter().take(count).map(KeyFill::Color).collect());
@@ -1225,20 +1225,22 @@ pub(super) fn legend_entries(chart: &Columns) -> Vec<ShownLegendEntry<'_>> {
                             .first()
                             .and_then(|xs| xs.get(index))
                             .map(|&v| Cow::Owned(all_digits(v))),
-                        _ => if let Some(vary_name) = chart
-                            .vary_points
-                            .as_ref()
-                            .and_then(|v| v.legend_names.get(index))
-                        {
-                            Some(Cow::Borrowed(vary_name.as_str()))
-                        } else {
-                            match &chart.category_levels {
-                                Some(levels) => {
-                                    Some(Cow::Owned(levels.flattened_name(index, chart.categories)))
+                        _ => {
+                            if let Some(vary_name) = chart
+                                .vary_points
+                                .as_ref()
+                                .and_then(|v| v.legend_names.get(index))
+                            {
+                                Some(Cow::Borrowed(vary_name.as_str()))
+                            } else {
+                                match &chart.category_levels {
+                                    Some(levels) => Some(Cow::Owned(
+                                        levels.flattened_name(index, chart.categories),
+                                    )),
+                                    None => names.get(index).map(|s| Cow::Borrowed(s.as_str())),
                                 }
-                                None => names.get(index).map(|s| Cow::Borrowed(s.as_str())),
                             }
-                        },
+                        }
                     };
                     (name, fill)
                 })

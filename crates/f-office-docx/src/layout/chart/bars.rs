@@ -441,11 +441,7 @@ impl Layout<'_> {
         items.extend(self.bar_error_bars(chart, (gap, overlap), (&axis, right), plot));
         items.extend(self.value_axis(chart, (&axis, right), plot));
         items.extend(self.chart_upright(&chart.axis, (plot.top, plot.bottom), crossing));
-        items.extend(self.category_ticks(
-            chart,
-            (plot, right),
-            (crossing, axis.crossing_at_end()),
-        ));
+        items.extend(self.category_ticks(chart, (plot, right), (crossing, axis.crossing_at_end())));
         let context = self.context;
         let data_labels = decisions::chart_data_labels(&context.quirks, || {
             self.data_labels(chart, (gap, overlap), (&axis, right), (plot, frame))

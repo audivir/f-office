@@ -13121,3 +13121,69 @@ fn lays_out_2d_bubble_charts() {
     );
     assert_eq!(results, Some((true, true, true)));
 }
+
+#[test]
+fn lays_out_logarithmic_and_reversed_value_axes() {
+    let make_log = |vals: &[&str], base: &str| {
+        ValueAxis::over(
+            vals.iter().map(|v| decimal(v)),
+            SetScale {
+                log_base: Some(decimal(base)),
+                ..SetScale::default()
+            },
+            10,
+        )
+        .expect("log axis")
+    };
+    let span = (points(300), points(100));
+    let log10 = make_log(&["25", "80", "900"], "10");
+    let log_sub = make_log(&["0.5", "420"], "10");
+    let log2 = make_log(&["1", "64"], "2");
+    let y_10 = log10.along(span, decimal("10")).unwrap();
+    let y_100 = log10.along(span, decimal("100")).unwrap();
+    assert_eq!(
+        (
+            [log10.low, log10.high, log10.crossing].map(all_digits),
+            log10.labels().map(all_digits).collect::<Vec<_>>(),
+            log10.minor_steps(None).len(),
+            (y_10.units() - points(233).units()).abs() < points(1).units(),
+            (y_100.units() - points(167).units()).abs() < points(1).units(),
+        ),
+        (
+            ["1".into(), "1000".into(), "1".into()],
+            vec!["1".into(), "10".into(), "100".into(), "1000".into()],
+            24,
+            true,
+            true,
+        )
+    );
+    let rev = ValueAxis::over(
+        [decimal("10"), decimal("55")].into_iter(),
+        SetScale {
+            reversed: true,
+            ..SetScale::default()
+        },
+        10,
+    )
+    .expect("reversed axis");
+    assert_eq!(
+        (
+            [log_sub.low, log_sub.high, log_sub.crossing].map(all_digits),
+            log2.steps,
+            log2.minor_steps(None).len(),
+            rev.crossing_at_end(),
+            rev.crossing_at_start(),
+            rev.along(span, rev.low),
+            rev.along(span, rev.high),
+        ),
+        (
+            ["0.1".into(), "1000".into(), "1".into()],
+            6,
+            0,
+            true,
+            false,
+            Some(points(100)),
+            Some(points(300)),
+        )
+    );
+}

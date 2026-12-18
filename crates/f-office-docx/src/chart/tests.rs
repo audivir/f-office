@@ -9067,6 +9067,7 @@ fn reads_single_series_vary_colors_for_bars_and_ignores_area() {
             Some(&super::VaryPoints {
                 colors: Vec::new(),
                 vary_line: false,
+                legend_names: Vec::new(),
             }),
             None,
             None,
@@ -9305,5 +9306,110 @@ fn reads_2d_bubble_charts() {
             Some(false),
             Some(ChartReason::OtherGroup),
         )
+    );
+}
+
+#[test]
+fn reads_log_and_reversed_value_axes_and_rejects_invalid_log_bases() {
+    use crate::quirks::ChartStyleLook;
+
+    let base = date_axis_test_xml(
+        r#"<c:date1904 val="0"/>"#,
+        r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="yyyy-mm-dd" sourceLinked="0"/><c:baseTimeUnit val="days"/>"#,
+        r#"<c:pt idx="0"><c:v>46023</c:v></c:pt><c:pt idx="1"><c:v>46024</c:v></c:pt>"#,
+    );
+    let with_scaling = |scaling: &str| {
+        base.replacen(
+            r#"<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>"#,
+            &format!(r#"<c:valAx><c:axId val="2"/><c:scaling>{scaling}</c:scaling>"#),
+            1,
+        )
+    };
+
+    let log_rev = read_date_axis_test(
+        &with_scaling(r#"<c:orientation val="maxMin"/><c:logBase val="10"/>"#),
+        ChartStyleLook::StyleTwo,
+    )
+    .expect("log + maxMin chart should read on StyleTwo");
+    assert_eq!(log_rev.columns.scale.log_base, Decimal::parse("10"));
+    assert!(log_rev.columns.scale.reversed);
+
+    // Invalid logBase (< 2, > 1000, non-positive min) and non-StyleTwo reject cleanly.
+    for (scaling, look, expected) in [
+        (
+            r#"<c:orientation val="minMax"/><c:logBase val="1.5"/>"#,
+            ChartStyleLook::StyleTwo,
+            ChartReason::ValueScale,
+        ),
+        (
+            r#"<c:orientation val="minMax"/><c:logBase val="10"/><c:min val="0"/>"#,
+            ChartStyleLook::StyleTwo,
+            ChartReason::ValueScale,
+        ),
+        (
+            r#"<c:orientation val="maxMin"/>"#,
+            ChartStyleLook::Unknown,
+            ChartReason::Axes,
+        ),
+    ] {
+        assert_eq!(
+            read_date_axis_test(&with_scaling(scaling), look).err(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn steps_auto_daily_date_axis_defaults_omitted_date1904_and_varies_legend() {
+    let (win_rules, _) = vary_test_rules();
+    let read_daily = |d1904: &str, fmt: &str, a: u32, b: u32| {
+        let axis = format!(
+            r#"<c:scaling><c:orientation val="minMax"/></c:scaling><c:numFmt formatCode="{fmt}" sourceLinked="0"/><c:baseTimeUnit val="days"/>"#
+        );
+        let pts =
+            format!(r#"<c:pt idx="0"><c:v>{a}</c:v></c:pt><c:pt idx="1"><c:v>{b}</c:v></c:pt>"#);
+        let xml = date_axis_test_xml(d1904, &axis, &pts).replacen(
+            r#"<c:marker><c:symbol val="none"/></c:marker>"#,
+            "",
+            1,
+        );
+        let doc = parse(&xml);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), win_rules)
+            .expect("auto daily dateAx")
+    };
+
+    // 60-day span with omitted <c:date1904> and omitted <c:varyColors>: uses 1904 epoch, 7-day
+    // automatic stepping (9 ticks across 60 slots), and lists the 2 raw dates in VaryPoints.
+    let part = read_daily("", "yyyy-mm-dd", 46023, 46082);
+    let p30 = read_daily(r#"<c:date1904 val="0"/>"#, "yyyy-mm-dd", 46023, 46053);
+    let p450 = read_daily(r#"<c:date1904 val="0"/>"#, "mmm-yy", 45658, 46108);
+    assert_eq!(
+        (
+            part.columns.categories,
+            part.columns.axis_forms.category_label_skip,
+            part.columns.date_major_ticks,
+            part.columns.category_names.as_ref().unwrap()[0].as_str(),
+            part.columns
+                .vary_points
+                .as_ref()
+                .map(|v| v.legend_names.clone()),
+        ),
+        (
+            60,
+            Some(7),
+            vec![0, 7, 14, 21, 28, 35, 42, 49, 56],
+            "2030-01-02",
+            Some(vec!["2030-01-02".to_owned(), "2030-03-02".to_owned()]),
+        )
+    );
+    assert_eq!(
+        (
+            p30.columns.axis_forms.category_label_skip,
+            p450.columns.axis_forms.category_label_skip,
+            p450.columns.date_major_ticks.len(),
+            p450.columns.category_names.as_ref().unwrap()[0].as_str(),
+            p450.columns.category_names.as_ref().unwrap()[31].as_str(),
+        ),
+        (Some(2), None, 15, "Jan-25", "Feb-25")
     );
 }

@@ -214,7 +214,8 @@ fn date_tick_stride(chart: &Columns) -> Option<usize> {
         .date_major_ticks
         .windows(2)
         .filter_map(|pair| {
-            let gap = pair[1].checked_sub(pair[0])?;
+            let [a, b] = *pair else { return None };
+            let gap = b.checked_sub(a)?;
             (gap > 1).then_some(gap)
         })
         .min()
