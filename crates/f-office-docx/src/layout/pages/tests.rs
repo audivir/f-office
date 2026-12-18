@@ -1622,21 +1622,19 @@ fn joins_continuous_section_valign_and_includes_floats() {
     );
 
     // Floating box in a centered section shifts with the body and extends the aligned height.
-    let box_xml = concat!(
-        r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
-        r#"behindDoc="0" distL="0" distR="0" distT="0" distB="0" simplePos="0" relativeHeight="1" locked="0" layoutInCell="1" allowOverlap="1">"#,
-        r#"<wp:simplePos x="0" y="0"/>"#,
-        r#"<wp:positionH relativeFrom="column"><wp:posOffset>2000000</wp:posOffset></wp:positionH>"#,
-        r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
-        r#"<wp:extent cx="1371600" cy="1371600"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>"#,
-        r#"<wp:docPr id="1" name="B"/><wp:cNvGraphicFramePr/>"#,
-        r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">"#,
-        r#"<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
-        r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
-        r#"<wps:cNvSpPr txBox="1"/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1371600" cy="1371600"/></a:xfrm>"#,
-        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>"#,
-        r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>q</w:t></w:r></w:p></w:txbxContent></wps:txbx>"#,
-        r#"<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
+    let box_xml = format!(
+        concat!(
+            r#"<w:r><w:drawing><wp:anchor xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+            r#"behindDoc="0" distL="0" distR="0" distT="0" distB="0" simplePos="0" relativeHeight="1" locked="0" layoutInCell="1" allowOverlap="1">"#,
+            r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>2000000</wp:posOffset></wp:positionH>"#,
+            r#"<wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV>"#,
+            r#"<wp:extent cx="{sz}" cy="{sz}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="1" name="B"/><wp:cNvGraphicFramePr/>"#,
+            r#"<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+            r#"<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:cNvSpPr txBox="1"/>"#,
+            r#"<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{sz}" cy="{sz}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr>"#,
+            r#"<wps:txbx><w:txbxContent><w:p><w:r><w:t>q</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#,
+        ),
+        sz = 1_371_600,
     );
     let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:vAlign w:val="center"/></w:sectPr>"#;
     let plain = valign_layout(
