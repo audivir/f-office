@@ -1669,6 +1669,16 @@ pub struct Layout<'a> {
     /// The items of the floating drawings of the page being filled that lie in front of the
     /// text, each with its drawing's place in the stack.
     front: Vec<(u64, Item)>,
+    /// The effective vertical alignment of the page being filled, joined across continuous
+    /// sections on the page (`pages::join_page_align`).
+    page_align: crate::body::PageAlign,
+    /// Top-level body blocks laid out on the current page, for `w:vAlign="both"` gap
+    /// distribution.
+    align_blocks: Vec<pages::AlignBlock>,
+    /// In-progress top-level body block being laid out on the current page.
+    active_align_block: Option<pages::ActiveAlignBlock>,
+    /// Deepest bottom edge of any body floating drawing placed on the current page.
+    page_float_bottom: Option<Length>,
     /// The records of the lines of the text of the floating drawings of the page being filled
     /// that stand upright on a turned page: they join the page's records once its body has
     /// turned onto it.
@@ -2069,6 +2079,10 @@ impl<'a> Layout<'a> {
             line_floor: None,
             behind: Vec::new(),
             front: Vec::new(),
+            page_align: section.vertical,
+            align_blocks: Vec::new(),
+            active_align_block: None,
+            page_float_bottom: None,
             upright_lines: Vec::new(),
             column,
             columns,

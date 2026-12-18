@@ -25,10 +25,53 @@ use super::output::{BodyArea, PassOutput};
 use super::page_items::{BodyPlaces, painted};
 use super::sections::Parity;
 use super::style_refs::StyledPages;
+use super::table::move_items;
 use super::{
     BodyTop, Kind, Layout, LineStory, PartStory, PlacedLine, Story, StoryKind, StoryNumbers,
 };
 use super::{art_borders, piece_borders};
+
+/// Combines the current page's effective vertical alignment with a continuous section that starts
+/// on the same page. Word applies `both` whenever any section on the page sets `both`, preserves a
+/// common `center`/`bottom` alignment across matching sections, and otherwise falls back to `top`.
+pub(super) const fn join_page_align(current: PageAlign, next: PageAlign) -> PageAlign {
+    match (current, next) {
+        (PageAlign::Both, _) | (_, PageAlign::Both) => PageAlign::Both,
+        (PageAlign::Center, PageAlign::Center) => PageAlign::Center,
+        (PageAlign::Bottom, PageAlign::Bottom) => PageAlign::Bottom,
+        _ => PageAlign::Top,
+    }
+}
+
+/// One top-level body block (paragraph part or table part) laid out in a column on the current
+/// page, recorded so `w:vAlign="both"` can distribute unused vertical room across inter-block gaps
+/// and shift each block's items, placed lines, and anchored floating drawings together.
+#[derive(Clone, Debug)]
+pub(super) struct AlignBlock {
+    column: usize,
+    top: Length,
+    bottom: Length,
+    after: Length,
+    items: Range<usize>,
+    behind: Range<usize>,
+    front: Range<usize>,
+    placed: Range<usize>,
+    float_bottom: Option<Length>,
+}
+
+/// In-progress [`AlignBlock`] while a top-level paragraph or table is being laid out on the
+/// current page.
+#[derive(Clone, Debug)]
+pub(super) struct ActiveAlignBlock {
+    column: usize,
+    top: Length,
+    has_line_top: bool,
+    items_start: usize,
+    behind_start: usize,
+    front_start: usize,
+    placed_start: usize,
+    float_bottom: Option<Length>,
+}
 
 /// The height of the page on which a story (a header, a footer, a footnote, a text box) is
 /// laid out. It is endless because a story never breaks to a next page: its lines go onto the
@@ -1115,25 +1158,292 @@ impl<'a> Layout<'a> {
         (items, BodyPlaces::new(prefix, places), body)
     }
 
-    /// Moves the body of the page being filled down by half the room below it, or by all of
-    /// it, when its section centers the body or puts it at the bottom margin. Drawings that
-    /// float and the notes stay where they are.
-    fn align_page(&mut self) {
-        // The body ends below the space after its last paragraph.
-        let after = self.previous.as_ref().map_or(Length::ZERO, |p| p.after);
-        let notes = self.notes_height();
-        let room = self.page_bottom() - notes - self.y - after;
-        let Some(room) = decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room)
-        else {
+    /// Whether the layout is laying out the top-level document body (outside nested stories and
+    /// table cells), where page vertical alignment (`w:vAlign`) applies.
+    const fn tracks_page_align(&self) -> bool {
+        self.story.is_none() && self.column.cell.is_none()
+    }
+
+    /// Starts recording a top-level body block for `w:vAlign="both"` gap distribution.
+    pub(super) fn begin_align_block(&mut self) {
+        if !self.tracks_page_align() {
+            return;
+        }
+        self.active_align_block = Some(ActiveAlignBlock {
+            column: self.column_index,
+            top: self.y,
+            has_line_top: false,
+            items_start: self.items.len(),
+            behind_start: self.behind.len(),
+            front_start: self.front.len(),
+            placed_start: self.output.placed.len(),
+            float_bottom: None,
+        });
+    }
+
+    /// Tightens the active block's top to the first line's actual top (after `space_before`).
+    pub(super) fn note_align_line_top(&mut self, line_top: Length) {
+        if !self.tracks_page_align() {
+            return;
+        }
+        if let Some(active) = self.active_align_block.as_mut()
+            && !active.has_line_top
+        {
+            active.top = line_top;
+            active.has_line_top = true;
+        }
+    }
+
+    /// Records the bottom edge of a body floating drawing on the current page for vertical page
+    /// alignment extent and `both` block grouping.
+    pub(super) fn note_align_float_bottom(&mut self, bottom: Length) {
+        if !self.tracks_page_align() {
+            return;
+        }
+        self.page_float_bottom = Some(
+            self.page_float_bottom
+                .map_or(bottom, |prev| prev.max(bottom)),
+        );
+        if let Some(active) = self.active_align_block.as_mut() {
+            active.float_bottom = Some(active.float_bottom.map_or(bottom, |prev| prev.max(bottom)));
+        }
+    }
+
+    /// Closes the portion of the active block laid out in the current column/page, pushing an
+    /// [`AlignBlock`] if it placed any lines, items, or anchored floating drawings.
+    pub(super) fn close_align_block_part(&mut self, take_after: bool) {
+        if !self.tracks_page_align() {
+            return;
+        }
+        let Some(active) = self.active_align_block.as_ref() else {
             return;
         };
-        let dy = match self.section.vertical {
-            PageAlign::Top => return,
-            PageAlign::Center => room.div_toward_zero(2),
-            PageAlign::Bottom => room,
+        let items_end = self.items.len();
+        let behind_end = self.behind.len();
+        let front_end = self.front.len();
+        let placed_end = self.output.placed.len();
+        if items_end > active.items_start
+            || behind_end > active.behind_start
+            || front_end > active.front_start
+            || placed_end > active.placed_start
+        {
+            let after = if take_after {
+                self.previous.as_ref().map_or(Length::ZERO, |p| p.after)
+            } else {
+                Length::ZERO
+            };
+            self.align_blocks.push(AlignBlock {
+                column: active.column,
+                top: active.top,
+                bottom: self.y,
+                after,
+                items: active.items_start..items_end,
+                behind: active.behind_start..behind_end,
+                front: active.front_start..front_end,
+                placed: active.placed_start..placed_end,
+                float_bottom: active.float_bottom,
+            });
+        }
+    }
+
+    /// Restarts the active block tracker after a mid-block column or page break.
+    pub(super) fn restart_align_block_after_break(&mut self) {
+        if !self.tracks_page_align() {
+            return;
+        }
+        if self.active_align_block.is_some() {
+            self.begin_align_block();
+        }
+    }
+
+    /// Finishes the active top-level body block after all of its lines/rows have been placed.
+    pub(super) fn finish_align_block(&mut self, is_paragraph: bool) {
+        if !self.tracks_page_align() || self.active_align_block.is_none() {
+            return;
+        }
+        self.close_align_block_part(is_paragraph);
+        self.active_align_block = None;
+    }
+
+    /// Shifts every body item, floating drawing, and placed line on the current page down by `dy`.
+    fn shift_whole_page(&mut self, dy: Length) {
+        if dy <= Length::ZERO {
+            return;
+        }
+        let page = self.output.pages.len();
+        self.items.move_all_down(dy);
+        for (_, item) in &mut self.behind {
+            move_items(std::slice::from_mut(item), dy);
+        }
+        for (_, item) in &mut self.front {
+            move_items(std::slice::from_mut(item), dy);
+        }
+        for line in &mut self.output.placed {
+            if line.page == page {
+                line.move_down(dy);
+            }
+        }
+        for line in &mut self.upright_lines {
+            if line.page == page {
+                line.move_down(dy);
+            }
+        }
+    }
+
+    /// Shifts the items, anchored floating drawings, and placed lines of one [`AlignBlock`] down
+    /// by `dy`.
+    fn shift_align_block(&mut self, block: &AlignBlock, dy: Length) {
+        if dy <= Length::ZERO {
+            return;
+        }
+        let page = self.output.pages.len();
+        self.items.move_down(block.items.clone(), dy);
+        if let Some(slice) = self.behind.get_mut(block.behind.clone()) {
+            for (_, item) in slice {
+                move_items(std::slice::from_mut(item), dy);
+            }
+        }
+        if let Some(slice) = self.front.get_mut(block.front.clone()) {
+            for (_, item) in slice {
+                move_items(std::slice::from_mut(item), dy);
+            }
+        }
+        if let Some(slice) = self.output.placed.get_mut(block.placed.clone()) {
+            for line in slice {
+                if line.page == page {
+                    line.move_down(dy);
+                }
+            }
+        }
+    }
+
+    /// Vertically justifies each column's top-level blocks (`w:vAlign="both"`) inside
+    /// `page_top .. (page_bottom - notes)`. Consecutive blocks that overlap the vertical span of
+    /// an earlier block's anchored floating drawing move as one group, and unused room is shared
+    /// equally across inter-group gaps.
+    fn align_page_both(&mut self, notes: Length) {
+        let bottom_limit = self.page_bottom() - notes;
+        let blocks = std::mem::take(&mut self.align_blocks);
+        if blocks.is_empty() {
+            return;
+        }
+        let col_count = self.columns.len().max(1);
+        for col in 0..col_count {
+            let col_blocks: Vec<&AlignBlock> =
+                blocks.iter().filter(|b| b.column == col).collect();
+            if col_blocks.len() < 2 {
+                continue;
+            }
+            // Merge overlapping blocks (where a later block starts above an earlier block's
+            // anchored float bottom) into vertical-justification groups.
+            let mut groups: Vec<Range<usize>> = Vec::new();
+            let mut content_bottom = Length::ZERO;
+            let last_idx = col_blocks.len() - 1;
+            let mut group_start = 0usize;
+            let mut group_end_y = Length::ZERO;
+            for (idx, block) in col_blocks.iter().enumerate() {
+                let trailing = if idx == last_idx {
+                    block.after
+                } else {
+                    Length::ZERO
+                };
+                let block_text_end = block.bottom + trailing;
+                let block_end = block
+                    .float_bottom
+                    .map_or(block_text_end, |fb| block_text_end.max(fb));
+                if idx == 0 {
+                    content_bottom = block_end;
+                    group_start = 0;
+                    group_end_y = block_end;
+                } else {
+                    content_bottom = content_bottom.max(block_end);
+                    if block.top < group_end_y {
+                        group_end_y = group_end_y.max(block_end);
+                    } else {
+                        groups.push(group_start..idx);
+                        group_start = idx;
+                        group_end_y = block_end;
+                    }
+                }
+            }
+            groups.push(group_start..col_blocks.len());
+            if groups.len() < 2 {
+                continue;
+            }
+            let room = bottom_limit - content_bottom;
+            if room <= Length::ZERO {
+                continue;
+            }
+            let gaps = i64::try_from(groups.len() - 1).unwrap_or(1);
+            for (g_idx, range) in groups.iter().enumerate().skip(1) {
+                let step = i64::try_from(g_idx).unwrap_or(0);
+                let dy = Length::from_units(f_office_units::div_round(
+                    room.units().saturating_mul(step),
+                    gaps,
+                ));
+                for block in &col_blocks[range.clone()] {
+                    self.shift_align_block(block, dy);
+                }
+            }
+            if let Some(end) = self.column_ends.get_mut(col) {
+                *end += room;
+            }
+            if col == self.column_index {
+                self.y += room;
+            }
+        }
+    }
+
+    /// Applies vertical page alignment (`w:vAlign`) and places the current page's footnotes in the
+    /// order required by the alignment and footnote position (`beneathText` vs `pageBottom`).
+    fn align_page(&mut self, notes: Length) {
+        if !self.tracks_page_align() || self.page_align == PageAlign::Top {
+            self.place_notes();
+            return;
+        }
+        if self.page_align == PageAlign::Both {
+            self.align_page_both(notes);
+            self.place_notes();
+            return;
+        }
+        let after = self.previous.as_ref().map_or(Length::ZERO, |p| p.after);
+        let text_bottom = self
+            .column_ends
+            .iter()
+            .copied()
+            .fold(self.y + after, Length::max);
+        let beneath_text = notes > Length::ZERO
+            && self
+                .section_layout(self.section_index)
+                .footnotes_beneath_text;
+        let room = if beneath_text {
+            // Beneath-text footnotes sit directly below the body and align together with it, while
+            // Word still reserves `notes` at the page foot when computing available vertical room.
+            let bottom_limit = self.page_bottom() - notes;
+            let notes_top = self.notes_top(bottom_limit + self.notes_slack());
+            let notes_bottom = notes_top + notes;
+            let content_bottom = self
+                .page_float_bottom
+                .map_or(notes_bottom, |fb| notes_bottom.max(fb));
+            self.place_notes();
+            Some(bottom_limit - content_bottom)
+        } else {
+            let content_bottom = self
+                .page_float_bottom
+                .map_or(text_bottom, |fb| text_bottom.max(fb));
+            let room = self.page_bottom() - notes - content_bottom;
+            decisions::aligned_room(&self.context.quirks, notes > Length::ZERO, room)
         };
-        if dy > Length::ZERO && self.column.cell.is_none() {
-            self.shift(0..self.items.len(), dy);
+        if let Some(room) = room {
+            let dy = match self.page_align {
+                PageAlign::Center => room.div_toward_zero(2),
+                PageAlign::Bottom => room,
+                PageAlign::Top | PageAlign::Both => Length::ZERO,
+            };
+            self.shift_whole_page(dy);
+        }
+        if !beneath_text {
+            self.place_notes();
         }
     }
 
@@ -1156,16 +1466,19 @@ impl<'a> Layout<'a> {
         self.place_endnote_continuation_notice();
         // Before the page's alignment, which moves the lines with the text.
         self.close_frame_part();
+        self.close_align_block_part(false);
         self.paint_column_separators();
         self.clip_column_pictures();
-        self.align_page();
         let index = self.output.pages.len();
+        let notes = self.notes_height();
         let area = BodyArea {
             top: self.page_top(index),
             end: self.body_bottom_of(index),
-            notes: self.notes_height(),
+            notes,
         };
-        self.place_notes();
+        self.align_page(notes);
+        self.align_blocks.clear();
+        self.page_float_bottom = None;
         let info = self.page_info(index);
         self.output.page_infos.push(info);
         let page_text =
@@ -1215,9 +1528,11 @@ impl<'a> Layout<'a> {
         if self.context.earlier.header_styles.0.is_some() {
             self.measure_body();
         }
+        self.page_align = self.section.vertical;
         self.start_wraps();
         self.move_to_body_top(self.output.pages.len());
         self.first_column();
+        self.restart_align_block_after_break();
         if self.endnote.is_some() {
             self.endnote_continuation();
         }

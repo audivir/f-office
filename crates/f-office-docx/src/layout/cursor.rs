@@ -482,7 +482,9 @@ impl Layout<'_> {
                 walk.row_start = Some(start);
                 return false;
             }
+            self.begin_align_block();
             self.table_resumed(table, rest, &start);
+            self.finish_align_block(false);
             stop = self.stopped_rows(observer);
         }
         true
@@ -514,10 +516,16 @@ impl Layout<'_> {
                 match joined.as_mut() {
                     Some(whole) => whole.rows.extend(table.rows.iter().cloned()),
                     None if more => *joined = Some(Table::clone(table)),
-                    None => self.table(table, rest),
+                    None => {
+                        self.begin_align_block();
+                        self.table(table, rest);
+                        self.finish_align_block(false);
+                    }
                 }
                 if let Some(whole) = joined.take_if(|_| !more) {
+                    self.begin_align_block();
                     self.table(&whole, rest);
+                    self.finish_align_block(false);
                 }
                 count += 1;
             }

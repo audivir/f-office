@@ -90,6 +90,10 @@ pub(super) struct Mark {
     row: RowMark,
     behind: usize,
     front: usize,
+    page_align: crate::body::PageAlign,
+    align_blocks: usize,
+    active_align_block: Option<super::pages::ActiveAlignBlock>,
+    page_float_bottom: Option<Length>,
     upright_lines: usize,
     bands: usize,
     squares: usize,
@@ -450,6 +454,7 @@ impl Layout<'_> {
     pub(super) fn next_column(&mut self) {
         self.flush_paragraph_pictures();
         self.close_frame_part();
+        self.close_align_block_part(false);
         self.end_column();
         if let Some(balance) = self.balance.as_mut()
             && self
@@ -470,6 +475,7 @@ impl Layout<'_> {
             self.column.origin = left;
             self.column.width = width;
             self.move_to(self.column_top);
+            self.restart_align_block_after_break();
         } else if let Some(balance) = self.balance.as_mut() {
             // A trial that runs past the last column has failed; it goes on in that column.
             balance.overflowed = true;
@@ -1018,6 +1024,10 @@ impl Layout<'_> {
             // Kept.
             behind,
             front,
+            page_align,
+            align_blocks,
+            active_align_block,
+            page_float_bottom,
             upright_lines,
             bands,
             squares,
@@ -1185,6 +1195,10 @@ impl Layout<'_> {
             row: self.row_mark(),
             behind: behind.len(),
             front: front.len(),
+            page_align: *page_align,
+            align_blocks: align_blocks.len(),
+            active_align_block: active_align_block.clone(),
+            page_float_bottom: *page_float_bottom,
             upright_lines: upright_lines.len(),
             bands: bands.len(),
             squares: squares.len(),
@@ -1212,6 +1226,10 @@ impl Layout<'_> {
             row,
             behind,
             front,
+            page_align,
+            align_blocks,
+            active_align_block,
+            page_float_bottom,
             upright_lines,
             bands,
             squares,
@@ -1242,6 +1260,10 @@ impl Layout<'_> {
         self.back_to_row_mark(row);
         self.behind.truncate(*behind);
         self.front.truncate(*front);
+        self.page_align = *page_align;
+        self.align_blocks.truncate(*align_blocks);
+        self.active_align_block.clone_from(active_align_block);
+        self.page_float_bottom = *page_float_bottom;
         self.upright_lines.truncate(*upright_lines);
         self.bands.truncate(*bands);
         self.squares.truncate(*squares);

@@ -147,6 +147,8 @@ pub enum PageAlign {
     Top,
     /// In the middle.
     Center,
+    /// Spread across the height between the top and bottom margins.
+    Both,
     /// At the bottom margin.
     Bottom,
 }
@@ -695,7 +697,7 @@ pub(super) const HEADER_KIND: &Values<HeaderKind> = &Values::new(&[
 pub(super) const SECTION_V_ALIGN: &Values<PageAlign> = &Values::new(&[
     own("top", PageAlign::Top),
     own("center", PageAlign::Center),
-    another("both", PageAlign::Top),
+    own("both", PageAlign::Both),
     own("bottom", PageAlign::Bottom),
 ]);
 

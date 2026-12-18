@@ -2682,7 +2682,7 @@ impl Layout<'_> {
         [
             (self.section.columns.count > 1, FastPathBailout::Columns),
             (
-                self.section.vertical != PageAlign::Top,
+                self.section.vertical != PageAlign::Top || self.page_align != PageAlign::Top,
                 FastPathBailout::VerticalAlignment,
             ),
             (self.balance.is_some(), FastPathBailout::BalancedSection),

@@ -432,6 +432,16 @@ impl PageItems {
         }
     }
 
+    /// Moves every item on the page — both the page's own fills and every entry, clip, and
+    /// deferred picture clip — down by `dy`.
+    pub(in crate::layout) fn move_all_down(&mut self, dy: Length) {
+        if dy == Length::ZERO {
+            return;
+        }
+        move_items(&mut self.page_fills, dy);
+        self.move_down(0..self.entries.len(), dy);
+    }
+
     /// Takes the items of the page, each fills entry's fills at its place and the items of
     /// each cell grouped under its clip ([`CellClips::apply`]), with the **item places** of the
     /// entries' flat items, and starts afresh.

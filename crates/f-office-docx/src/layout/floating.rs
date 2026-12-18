@@ -988,12 +988,15 @@ impl Layout<'_> {
         let behind = drawing.behind && drawing.wrap.is_none();
         if self.column.cell.is_some() {
             self.cell_drawing(items, !behind);
-        } else if behind {
-            self.behind
-                .extend(items.into_iter().map(|item| (drawing.stack, item)));
         } else {
-            self.front
-                .extend(items.into_iter().map(|item| (drawing.stack, item)));
+            self.note_align_float_bottom(bounds.bottom);
+            if behind {
+                self.behind
+                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+            } else {
+                self.front
+                    .extend(items.into_iter().map(|item| (drawing.stack, item)));
+            }
         }
     }
 

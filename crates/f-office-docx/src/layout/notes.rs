@@ -367,6 +367,11 @@ impl<'a> Layout<'a> {
         self.page_notes.height
     }
 
+    /// The trailing footnote slack recorded on this page.
+    pub(super) fn notes_slack(&self) -> Length {
+        self.page_notes.slack
+    }
+
     /// The height of the footnotes that a line of the body has below it on this page: none
     /// for a line in a table cell, which the page does not fit by itself.
     pub(super) fn body_notes(&self) -> Length {
@@ -549,7 +554,7 @@ impl<'a> Layout<'a> {
     /// Top of the footnote separator on this page: `bottom` (`page_bottom - height`) for
     /// `PageBottom`, or directly below the deepest body content (including trailing paragraph
     /// `after` spacing, clamped to `bottom`) for `BeneathText`.
-    fn notes_top(&self, bottom: Length) -> Length {
+    pub(super) fn notes_top(&self, bottom: Length) -> Length {
         if !self
             .section_layout(self.section_index)
             .footnotes_beneath_text

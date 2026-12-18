@@ -1204,7 +1204,7 @@ fn reads_the_vertical_alignment_of_a_section() {
     assert_eq!(align("center"), super::PageAlign::Center);
     assert_eq!(align("bottom"), super::PageAlign::Bottom);
     // Vertical justification is not done yet.
-    assert_eq!(align("both"), super::PageAlign::Top);
+    assert_eq!(align("both"), super::PageAlign::Both);
 }
 
 #[test]

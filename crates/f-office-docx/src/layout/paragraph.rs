@@ -1238,9 +1238,11 @@ impl Layout<'_> {
             }
         });
         self.kept_tail = self.kept_tail(paragraphs, &state.resolved, index, rest);
+        self.begin_align_block();
         self.before_frame_band((paragraphs, &state.resolved), index, |layout| {
             layout.paragraph(paragraph, resolved_paragraph, group);
         });
+        self.finish_align_block(true);
         self.following_after = None;
         self.kept_tail = None;
         let last = index + 1 == paragraphs.len();

@@ -201,6 +201,7 @@ impl Layout<'_> {
                 self.section.char_pitch = next.char_pitch;
                 self.section.indent_char_space = next.indent_char_space;
                 self.section.char_cells = next.char_cells;
+                self.page_align = super::pages::join_page_align(self.page_align, next.vertical);
                 self.adopt_continuous_line_numbers(&next);
                 self.set_columns();
                 self.section_top = if self.columns.len() > 1 {
@@ -333,6 +334,7 @@ impl Layout<'_> {
             self.output.line_count.0 = 0;
         }
         self.section = section.body_frame();
+        self.page_align = self.section.vertical;
         self.section_index = SectionIndex(index);
         self.take_section_device();
         self.section_first_page = self.output.pages.len();
