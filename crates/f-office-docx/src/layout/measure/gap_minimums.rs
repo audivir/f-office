@@ -8,7 +8,7 @@ use f_office_units::Length;
 
 use crate::body::GapMinimum;
 use crate::grid::Device;
-use crate::layout::decisions::{BarExtent, BarPlace};
+use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
 use crate::text::{FaceIndex, Shaper};
@@ -101,14 +101,13 @@ pub(in crate::layout) fn keep(
 }
 
 /// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, each
-/// glyph by its ink and each bar at its place in the layout; as that, with the bar of each bar
-/// structure where the device draws it; or as the device draws the bar of a bar structure over
-/// or under them, each glyph by its ink as that bar takes it ([`Shaper::bar_ink`]) and each bar
-/// at its drawn place; or at its exact shift, the drawn baseline with its shift rest.
+/// glyph by its ink and each bar at its place in the layout, or as the device draws the bar of
+/// a bar structure over or under them, each glyph by its ink as that bar takes it
+/// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
+/// baseline with its shift rest.
 #[derive(Clone, Copy)]
 enum Place<'a> {
     Drawn(&'a Device),
-    DrawnBars(&'a Device),
     BarBase(&'a Device),
     Exact,
 }
@@ -165,23 +164,19 @@ pub(super) fn boxed(
 
 /// The lowest and the highest point of `pieces` above the line's baseline as a radical around
 /// them measures its element: their ink ([`ink`]), with the white space that the box of each
-/// radical among them holds above its bar, and the bar of each bar structure at the place
-/// `place` and by what `bars` says; none when nothing among them has ink.
+/// radical among them holds above its bar, and the bar of each bar structure by what `bars`
+/// says, at its place in the layout; none when nothing among them has ink.
 pub(super) fn with_radical_boxes(
     shaper: &Shaper,
     device: &Device,
     pieces: &[Piece],
-    (place, bars): (BarPlace, BarExtent),
+    bars: BarExtent,
 ) -> Option<(Length, Length)> {
-    let place = match place {
-        BarPlace::Layout => Place::Drawn(device),
-        BarPlace::Drawn => Place::DrawnBars(device),
-    };
     let clear = match bars {
         BarExtent::Ink => Clear::RadicalBoxes,
         BarExtent::Box => Clear::RadicalAndBarBoxes,
     };
-    extent(shaper, place, pieces, clear)
+    extent(shaper, Place::Drawn(device), pieces, clear)
 }
 
 /// The box of `pieces` as [`boxed`] measures it, where only the bars whose runs lie in a part
@@ -261,9 +256,7 @@ fn extent(
             let (face, (low, high)) = match piece {
                 Piece::Glyph(glyph) => match place {
                     Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
-                    Place::Drawn(_) | Place::DrawnBars(_) | Place::Exact => {
-                        (glyph.face, shaper.ink(glyph)?)
-                    }
+                    Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
                 },
                 Piece::Vinculum {
                     face,
@@ -278,8 +271,7 @@ fn extent(
                     let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
                     let (top, thickness) = match place {
                         Place::BarBase(_) => *drawn,
-                        Place::DrawnBars(_) if *of == VinculumOf::Bar => *drawn,
-                        Place::Drawn(_) | Place::DrawnBars(_) | Place::Exact => (*top, *thickness),
+                        Place::Drawn(_) | Place::Exact => (*top, *thickness),
                     };
                     (*face, (top - thickness - below, top + above))
                 }
@@ -288,9 +280,7 @@ fn extent(
             let face = shaper.faces().get(face)?;
             let (low, high) = face.math.room_limit.of((low, high))?;
             let base = match place {
-                Place::Drawn(device) | Place::DrawnBars(device) | Place::BarBase(device) => {
-                    device.shift_dots(face.rise)
-                }
+                Place::Drawn(device) | Place::BarBase(device) => device.shift_dots(face.rise),
                 Place::Exact => face.rise + face.math.shift_rest,
             };
             Some((base + low, base + high))

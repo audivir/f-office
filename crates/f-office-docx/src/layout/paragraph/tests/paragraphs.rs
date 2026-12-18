@@ -5296,6 +5296,32 @@ fn measures_a_radical_in_a_radical_to_the_white_space_over_its_bar() {
 }
 
 #[test]
+fn measures_a_bar_structure_in_a_radical_by_the_box_of_the_structure_or_the_bar_ink() {
+    use crate::quirks::RadicalBarStructures;
+    use testing::FakeScripts;
+    // The root of x with a bar over it and with a bar under it, inside a 10 pt line of text. x's
+    // ink runs from 0 to 7 pt, and the bar lies the gap of 1 pt from it and is 0.5 pt thick, so
+    // the bar's ink reaches 8.5 pt over x or 1.5 pt under it. By that ink the element with the
+    // radical's gap of 1 pt and its bar of 0.5 pt needs 10 pt, and the sign's own glyph, 10 pt
+    // tall, draws. The box of the structure holds 0.5 pt of white space more over an overbar
+    // and under an underbar: the element needs 10.5 pt, and the variant 16 pt tall draws.
+    for side in ["top", "bot"] {
+        let bar = format!(
+            "<m:bar><m:barPr><m:pos m:val=\"{side}\"/></m:barPr><m:e>{}</m:e></m:bar>",
+            math_run("x")
+        );
+        let root = format!("<m:rad><m:e>{bar}</m:e></m:rad>");
+        let glyph = |variant: RadicalBarStructures| {
+            root_sign_glyph(&equation_list_on(&root, &FakeScripts, |p| {
+                p.with_variant(variant)
+            }))
+        };
+        assert_eq!(glyph(RadicalBarStructures::Ink), Some(0x221A), "{side}");
+        assert_eq!(glyph(RadicalBarStructures::Boxes), Some(8000), "{side}");
+    }
+}
+
+#[test]
 fn keeps_the_gap_minimum_over_a_radical_in_a_denominator_from_the_room_over_its_bar() {
     // A display fraction of 1 over the root of a parenthesis at 10 pt: the root draws the
     // variant 16 pt tall, and at the denominator's shift its bar comes closer to the fraction's

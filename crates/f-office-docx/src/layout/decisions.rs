@@ -1236,14 +1236,6 @@ pub(in crate::layout) fn bar_drawn(
     }
 }
 
-/// Where a radical around a bar structure takes the structure's bar: at its place in the layout,
-/// or where the device draws it.
-#[derive(Clone, Copy)]
-pub(in crate::layout) enum BarPlace {
-    Layout,
-    Drawn,
-}
-
 /// What a radical around a bar structure takes of the structure's bar: its ink, or the box of
 /// the structure, the ink with the white space above an overbar and below an underbar.
 #[derive(Clone, Copy)]
@@ -1252,19 +1244,15 @@ pub(in crate::layout) enum BarExtent {
     Box,
 }
 
-/// Where a radical (`m:rad`) takes the bar of a bar structure (`m:bar`) in its element when it
-/// measures the element for its root sign, and what it takes of it: the bar's ink at its place
-/// in the layout; or, by the target's `RadicalBarStructures`, the box of the structure with the
-/// white space above an overbar and below an underbar, or the bar where the device draws it.
-pub(in crate::layout) const fn radical_bar_structures(quirks: &Quirks) -> (BarPlace, BarExtent) {
+/// What a radical (`m:rad`) takes of the bar of a bar structure (`m:bar`) in its element when it
+/// measures the element for its root sign, at the bar's place in the layout: the bar's ink; or,
+/// by the target's `RadicalBarStructures`, the box of the structure, with the white space above
+/// an overbar and below an underbar.
+pub(in crate::layout) const fn radical_bar_structures(quirks: &Quirks) -> BarExtent {
     match quirks.radical_bar_structures {
-        RadicalBarStructures::Ink => (BarPlace::Layout, BarExtent::Ink),
+        RadicalBarStructures::Ink => BarExtent::Ink,
         // quirk: RadicalBarStructures::Boxes (src/quirks.rs)
-        RadicalBarStructures::Boxes => (BarPlace::Layout, BarExtent::Box),
-        // quirk: RadicalBarStructures::DrawnBoxes (src/quirks.rs)
-        RadicalBarStructures::DrawnBoxes => (BarPlace::Drawn, BarExtent::Box),
-        // quirk: RadicalBarStructures::DrawnInk (src/quirks.rs)
-        RadicalBarStructures::DrawnInk => (BarPlace::Drawn, BarExtent::Ink),
+        RadicalBarStructures::Boxes => BarExtent::Box,
     }
 }
 

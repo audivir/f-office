@@ -3465,10 +3465,9 @@ pub enum BarStructureDots {
 quirk!(BarStructureDots: Exact, GlyphBoxes);
 
 /// How a radical (`m:rad`) measures a bar structure (`m:bar`) in its element when it chooses its
-/// root sign and the sign's place: by the bar's ink at its place in the layout; with the white
+/// root sign and the sign's place: by the bar's ink at its place in the layout, or with the white
 /// space that the box of the structure holds above an overbar (`OverbarExtraAscender`) and below
-/// an underbar (`UnderbarExtraDescender`), at that place; or at the place where the device draws
-/// the bar ([`BarStructureDots`]), with that white space or by the bar's ink alone.
+/// an underbar (`UnderbarExtraDescender`), at that place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RadicalBarStructures {
     /// By the ink of the bar at its place in the layout, as a glyph of the element counts.
@@ -3480,21 +3479,10 @@ pub enum RadicalBarStructures {
     /// overbar and below an underbar that the box of a bar structure holds.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Boxes,
-    /// By the box of the bar at the place where the device draws it: the drawn bar with the
-    /// white space above an overbar and below an underbar.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    DrawnBoxes,
-    /// By the ink of the bar at the place where the device draws it.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    DrawnInk,
 }
-quirk!(RadicalBarStructures: Ink, Boxes, DrawnBoxes, DrawnInk);
+quirk!(RadicalBarStructures: Ink, Boxes);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
