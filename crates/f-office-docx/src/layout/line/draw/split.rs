@@ -218,7 +218,11 @@ impl SplitRuns {
         let place = |edge: SplitEdge| match edge {
             SplitEdge::After(before) => {
                 let dots = device.dots(dots_before(chars, width, before));
-                SplitEdge::At(if right_to_left { after - dots } else { at + dots })
+                SplitEdge::At(if right_to_left {
+                    after - dots
+                } else {
+                    at + dots
+                })
             }
             SplitEdge::At(_) => edge,
         };

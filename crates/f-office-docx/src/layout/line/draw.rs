@@ -339,7 +339,9 @@ impl Layout<'_> {
             }
             if run.as_ref().is_some_and(|r| !r.takes(&glyph)) {
                 edge_steps.finish(run.as_mut());
-                let ended = run.take().and_then(|r| edge_steps.split.end(r, (&glyph, in_rtl)));
+                let ended = run
+                    .take()
+                    .and_then(|r| edge_steps.split.end(r, (&glyph, in_rtl)));
                 self.flush(ended, origin, Some(&mut line_marks));
                 drawn = None;
             }
@@ -537,7 +539,9 @@ impl Layout<'_> {
             split: (edge_steps.split.take_left(), None),
             ..RunBuilder::new(glyph.face)
         });
-        edge_steps.left_ends.write_before(index, (line, placed), builder);
+        edge_steps
+            .left_ends
+            .write_before(index, (line, placed), builder);
         if glyph.marks_only {
             builder.widen(glyph.ch, (at, at), trailing);
             return;
@@ -3018,7 +3022,10 @@ impl RunBuilder {
     /// Whether an edge of its fill and lines lies inside a split cluster whose width on the
     /// device is not known yet.
     const fn waits(&self) -> bool {
-        matches!(self.split, (Some(SplitEdge::After(_)), _) | (_, Some(SplitEdge::After(_))))
+        matches!(
+            self.split,
+            (Some(SplitEdge::After(_)), _) | (_, Some(SplitEdge::After(_)))
+        )
     }
 
     /// Whether the run takes `glyph`: a glyph of its face, which continues its horizontal run

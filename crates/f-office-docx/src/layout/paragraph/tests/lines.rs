@@ -1662,7 +1662,13 @@ fn a_cluster_across_two_runs_takes_the_first_runs_colour_and_shares_the_highligh
                 Item::Glyphs(run) => {
                     for glyph in &run.glyphs {
                         glyphs.push(glyph.x.units());
-                        if run.color == (f_office_paint::Rgb { r: 0xFF, g: 0, b: 0 }) {
+                        if run.color
+                            == (f_office_paint::Rgb {
+                                r: 0xFF,
+                                g: 0,
+                                b: 0,
+                            })
+                        {
                             red.push(glyph.id);
                         } else {
                             black.push(glyph.id);
@@ -1696,16 +1702,10 @@ fn a_cluster_across_two_runs_takes_the_first_runs_colour_and_shares_the_highligh
         let cluster = *xs.iter().min().unwrap_or(&0);
         if rtl {
             let left = cluster + 2 * half;
-            assert!(
-                (end - left - half).abs() <= DOT,
-                "{start} {end} {left}"
-            );
+            assert!((end - left - half).abs() <= DOT, "{start} {end} {left}");
         } else {
             let right = cluster + 2 * half;
-            assert!(
-                (start - right + half).abs() <= DOT,
-                "{start} {end} {right}"
-            );
+            assert!((start - right + half).abs() <= DOT, "{start} {end} {right}");
         }
         let ((_, red), _, _) = draw(&body, LetterJoins::OneText);
         let mut own = vec![u32::from(mark), u32::from(second)];
@@ -1776,7 +1776,10 @@ fn a_run_inside_a_cluster_draws_its_highlight_over_its_share() {
         let [(start, end)] = rects.as_slice() else {
             panic!("one highlight expected, got {rects:?}");
         };
-        assert!((*start - share.0).units().abs() <= DOT, "{start:?} {share:?}");
+        assert!(
+            (*start - share.0).units().abs() <= DOT,
+            "{start:?} {share:?}"
+        );
         assert!((*end - share.1).units().abs() <= DOT, "{end:?} {share:?}");
     }
 }
