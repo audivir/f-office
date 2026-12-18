@@ -3,9 +3,9 @@ use super::{
     display_alignment, holds_only_equations, read,
 };
 use crate::body::{
-    BarMark, BarSide, BaseBox, CellJustification, Content, GapMinimum, GridKind, GrownMark,
-    MathBoxMark, MatrixBase, MatrixMark, MatrixSettings, NaryMark, PhantomMark, PhantomZeros,
-    RadicalMark, RowSpacing, Run, ScriptMark, ScriptSide, StackMark,
+    BarMark, BarSide, BaseBox, CellJustification, ColumnSpacing, Content, GapMinimum, GridKind,
+    GrownMark, MathBoxMark, MatrixBase, MatrixMark, MatrixSettings, NaryMark, PhantomMark,
+    PhantomZeros, RadicalMark, RowSpacing, Run, ScriptMark, ScriptSide, StackMark,
 };
 use crate::enumerations::assert_names;
 use crate::ns::{M, W};
@@ -1254,8 +1254,9 @@ fn leaves_the_scripts_that_end_a_bars_base_unfollowed_for_the_bars_end() {
 fn marks_the_cells_and_rows_of_a_matrix_with_its_settings() {
     let x = "<m:e><m:r><m:t>x</m:t></m:r></m:e>";
     // Two rows of three cells: the first column flush left, the next two flush right, the
-    // last row on the baseline, rows exactly 360 twips apart and columns at least 720 wide.
-    let settings = r#"<m:mPr><m:baseJc m:val="bot"/><m:rSpRule m:val="3"/><m:rSp m:val="360"/><m:cSp m:val="720"/><m:mcs><m:mc><m:mcPr><m:mcJc m:val="left"/></m:mcPr></m:mc><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="right"/></m:mcPr></m:mc></m:mcs></m:mPr>"#;
+    // last row on the baseline, rows exactly 360 twips apart, and columns at least 720 wide
+    // and exactly 240 twips apart.
+    let settings = r#"<m:mPr><m:baseJc m:val="bot"/><m:rSpRule m:val="3"/><m:cGpRule m:val="3"/><m:rSp m:val="360"/><m:cSp m:val="720"/><m:cGp m:val="240"/><m:mcs><m:mc><m:mcPr><m:mcJc m:val="left"/></m:mcPr></m:mc><m:mc><m:mcPr><m:count m:val="2"/><m:mcJc m:val="right"/></m:mcPr></m:mc></m:mcs></m:mPr>"#;
     let read = runs(&format!(
         "<m:m>{settings}<m:mr>{x}{x}{x}</m:mr><m:mr>{x}{x}{x}</m:mr></m:m>"
     ));
@@ -1267,6 +1268,7 @@ fn marks_the_cells_and_rows_of_a_matrix_with_its_settings() {
                 kind: GridKind::Matrix,
                 base: MatrixBase::Bottom,
                 rows: RowSpacing::Exactly(Length::from_twips(360).unwrap()),
+                columns: ColumnSpacing::Exactly(Length::from_twips(240).unwrap()),
                 column_width: Length::from_twips(720).unwrap(),
                 aligned: false,
             }),
@@ -1305,9 +1307,51 @@ fn reads_the_default_settings_and_the_row_spacing_rules_of_a_matrix() {
             kind: GridKind::Matrix,
             base: MatrixBase::Center,
             rows: RowSpacing::Single,
+            columns: ColumnSpacing::Single,
             column_width: Length::ZERO,
             aligned: false,
         }))
+    );
+}
+
+#[test]
+fn reads_the_column_spacing_rules_of_a_matrix_by_the_names_of_the_standard() {
+    let x = "<m:e><m:r><m:t>x</m:t></m:r></m:e>";
+    let columns = |elements: &str| {
+        let matrix = format!("<m:m><m:mPr>{elements}</m:mPr><m:mr>{x}</m:mr></m:m>");
+        match matrix_marks(&runs(&matrix)).first() {
+            Some(MatrixMark::Start(settings)) => settings.columns,
+            other => panic!("{other:?}"),
+        }
+    };
+    let rule = |value: &str| format!(r#"<m:cGpRule m:val="{value}"/><m:cGp m:val="3"/>"#);
+    // The rules 0 to 4 by `m:cGpRule`; an unknown rule, `m:cGp` without a rule and the names
+    // `m:cGapRule` and `m:cGap`, which the standard does not have, give the default.
+    let read = [
+        rule("0"),
+        rule("1"),
+        rule("2"),
+        rule("3"),
+        rule("4"),
+        rule("9"),
+        r#"<m:cGp m:val="360"/>"#.to_owned(),
+        r#"<m:cGapRule m:val="3"/><m:cGap m:val="720"/>"#.to_owned(),
+    ]
+    .map(|elements| columns(&elements));
+    let exact = ColumnSpacing::Exactly(Length::from_twips(3).unwrap());
+    let single = ColumnSpacing::Single;
+    assert_eq!(
+        read,
+        [
+            single,
+            ColumnSpacing::OneAndAHalf,
+            ColumnSpacing::Double,
+            exact,
+            ColumnSpacing::HalfEms(3),
+            single,
+            single,
+            single,
+        ]
     );
 }
 
@@ -1926,6 +1970,7 @@ fn stacks_the_rows_of_an_equation_array_as_a_matrix_of_one_centered_column() {
                 kind: GridKind::EquationArray,
                 base: MatrixBase::Top,
                 rows: RowSpacing::Double,
+                columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: false,
             }),
@@ -3357,6 +3402,7 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
                 kind: GridKind::EquationArray,
                 base: MatrixBase::Center,
                 rows: RowSpacing::Single,
+                columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: true,
             }),

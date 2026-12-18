@@ -9,7 +9,7 @@ use f_office_xml::{Document, NodeId};
 use f_office_units::Length;
 
 use crate::body::{
-    BarSide, BaseBox, BorderBoxFlags, CellJustification, Content, DEFAULT_ACCENT,
+    BarSide, BaseBox, BorderBoxFlags, CellJustification, ColumnSpacing, Content, DEFAULT_ACCENT,
     DEFAULT_GROUP_CHR, GridKind, GroupChrPlacement, LimitSide, MatrixBase, MatrixSettings,
     PhantomZeros, RowSpacing, Run, RunWrapper, ScriptMark, read_break, read_symbol_char,
 };
@@ -1414,21 +1414,22 @@ fn has_alignment_amp(doc: &Document, row: NodeId) -> bool {
         .any(|t| doc.text_content(t).contains('&'))
 }
 
+/// A rule of the spacing of a matrix's rows (`m:rSpRule`) or columns (`m:cGpRule`), by its value.
 #[derive(Clone, Copy)]
-enum RowRule {
+enum SpacingRule {
     Single,
     OneAndAHalf,
     Double,
     Exactly,
-    HalfLines,
+    Halves,
 }
 
-const ROW_RULES: [RowRule; 5] = [
-    RowRule::Single,
-    RowRule::OneAndAHalf,
-    RowRule::Double,
-    RowRule::Exactly,
-    RowRule::HalfLines,
+const SPACING_RULES: [SpacingRule; 5] = [
+    SpacingRule::Single,
+    SpacingRule::OneAndAHalf,
+    SpacingRule::Double,
+    SpacingRule::Exactly,
+    SpacingRule::Halves,
 ];
 
 fn matrix_settings(reader: &mut PartReader, settings: Option<NodeId>) -> MatrixSettings {
@@ -1441,18 +1442,30 @@ fn matrix_settings(reader: &mut PartReader, settings: Option<NodeId>) -> MatrixS
         setting(name)
             .and_then(|n| reader.or_missing_in(n, (Some(M), "val"), crate::numbers::decimal))
     };
+    let rule = |reader: &mut PartReader, name: &str| {
+        number(reader, name)
+            .and_then(|value| usize::try_from(value).ok())
+            .and_then(|value| SPACING_RULES.get(value).copied())
+    };
     let distance = number(reader, "rSp").unwrap_or(0).max(0);
-    let rule = number(reader, "rSpRule")
-        .and_then(|value| usize::try_from(value).ok())
-        .and_then(|value| ROW_RULES.get(value));
-    let rows = match rule {
-        Some(RowRule::OneAndAHalf) => RowSpacing::OneAndAHalf,
-        Some(RowRule::Double) => RowSpacing::Double,
-        Some(RowRule::Exactly) => {
+    let rows = match rule(reader, "rSpRule") {
+        Some(SpacingRule::OneAndAHalf) => RowSpacing::OneAndAHalf,
+        Some(SpacingRule::Double) => RowSpacing::Double,
+        Some(SpacingRule::Exactly) => {
             Length::from_twips(distance).map_or(RowSpacing::Single, RowSpacing::Exactly)
         }
-        Some(RowRule::HalfLines) => RowSpacing::HalfLines(distance),
-        Some(RowRule::Single) | None => RowSpacing::Single,
+        Some(SpacingRule::Halves) => RowSpacing::HalfLines(distance),
+        Some(SpacingRule::Single) | None => RowSpacing::Single,
+    };
+    let gap = number(reader, "cGp").unwrap_or(0).max(0);
+    let columns = match rule(reader, "cGpRule") {
+        Some(SpacingRule::OneAndAHalf) => ColumnSpacing::OneAndAHalf,
+        Some(SpacingRule::Double) => ColumnSpacing::Double,
+        Some(SpacingRule::Exactly) => {
+            Length::from_twips(gap).map_or(ColumnSpacing::Single, ColumnSpacing::Exactly)
+        }
+        Some(SpacingRule::Halves) => ColumnSpacing::HalfEms(gap),
+        Some(SpacingRule::Single) | None => ColumnSpacing::Single,
     };
     let column_width = number(reader, "cSp")
         .and_then(|twips| Length::from_twips(twips.max(0)))
@@ -1461,6 +1474,7 @@ fn matrix_settings(reader: &mut PartReader, settings: Option<NodeId>) -> MatrixS
         kind: GridKind::Matrix,
         base,
         rows,
+        columns,
         column_width,
         aligned: false,
     }

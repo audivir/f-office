@@ -611,6 +611,8 @@ pub struct MatrixSettings {
     pub base: MatrixBase,
     /// The distance between the baselines of two rows (`m:rSpRule` and `m:rSp`).
     pub rows: RowSpacing,
+    /// The gap between two columns (`m:cGpRule` and `m:cGp`).
+    pub columns: ColumnSpacing,
     /// The least width of a column (`m:cSp`).
     pub column_width: Length,
     /// Whether columns touch with no inter-column gap (`m:eqArr` `&` alignment columns) rather
@@ -645,6 +647,23 @@ pub enum RowSpacing {
     Exactly(Length),
     /// A number of half lines (4).
     HalfLines(i64),
+}
+
+/// The gap between two columns of a matrix of an equation, by `m:cGpRule` with the value of
+/// `m:cGp`: the rule of the rows' spacing with the em of the matrix's size in place of the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ColumnSpacing {
+    /// One em (0, the default).
+    #[default]
+    Single,
+    /// One and a half ems (1).
+    OneAndAHalf,
+    /// Two ems (2).
+    Double,
+    /// A gap given in twips (3).
+    Exactly(Length),
+    /// A number of half ems (4).
+    HalfEms(i64),
 }
 
 /// How a column of a matrix of an equation places a cell narrower than the column

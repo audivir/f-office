@@ -4987,11 +4987,12 @@ pub const MATH_FRACTION_DISPLAY_GAP_MIN: (i64, i64) = (260, 2048);
 pub const MATH_MATRIX_COLUMNS: i64 = 255;
 
 /// The distance between the baselines of two rows of a matrix of an equation with one and a
-/// half lines' spacing (`m:rSpRule` 1), in lines of the matrix's font.
+/// half lines' spacing (`m:rSpRule` 1), in lines of the matrix's font, and the gap between two
+/// of its columns with one and a half ems' spacing (`m:cGpRule` 1), in ems of its size.
 ///
-/// - unit: lines
+/// - unit: lines or ems
 /// - status: specified
-pub const MATH_MATRIX_ONE_AND_A_HALF_LINES: (i64, i64) = (3, 2);
+pub const MATH_MATRIX_ONE_AND_A_HALF: (i64, i64) = (3, 2);
 
 /// How far a subscript drops: a quarter of the size that it loses.
 ///

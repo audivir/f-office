@@ -19,8 +19,8 @@ use crate::FaceMetrics;
 use crate::body::RowSpacing;
 use crate::font_choice::HELVETICA;
 use crate::params::{
-    ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF_LINES,
-    OUTLINE_THEME_COLOR, SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
+    ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF, OUTLINE_THEME_COLOR,
+    SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
 };
 use crate::props::{
     EastAsianScript, HighlightColor, RunProps, Strike, TextGlow, TextReflection, TextShadow,
@@ -1014,7 +1014,7 @@ impl ShaperSettings {
         let (distance, grows) = match spacing {
             RowSpacing::Single => (line, true),
             RowSpacing::OneAndAHalf => {
-                let (times, parts) = MATH_MATRIX_ONE_AND_A_HALF_LINES;
+                let (times, parts) = MATH_MATRIX_ONE_AND_A_HALF;
                 ((line * times).div_round(parts), true)
             }
             RowSpacing::Double => (line * 2, true),

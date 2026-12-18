@@ -7,7 +7,9 @@ use f_office_units::Length;
 
 use super::gap_minimums::{ink, lift_part_with_leading};
 use super::structures::last_italic_correction;
-use crate::body::{CellJustification, GridKind, MatrixBase, MatrixMark, MatrixSettings};
+use crate::body::{
+    CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
+};
 use crate::grid::Device;
 use crate::lines::{Piece, advance};
 use crate::params;
@@ -166,8 +168,8 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
 /// stands in its column by its justification, and ends the matrix where the widest cell of its
 /// last column ends, which leaves out the room of a wider last column after its cells. A
 /// cell is as wide as its advances and the italic correction of its last glyph, and a column
-/// as its widest cell, at least the matrix's least width; the columns stand an em of the
-/// matrix's `size` apart.
+/// as its widest cell, at least the matrix's least width; the columns stand the gap of the
+/// rule of their spacing apart, an em of the matrix's `size` by default.
 fn place_columns(
     shaper: &Shaper,
     pieces: &mut Vec<Piece>,
@@ -229,7 +231,7 @@ fn columns(matrix: &OpenMatrix, widths: &[Length], size: Length) -> (Vec<Length>
     let gap = if matrix.settings.aligned {
         Length::ZERO
     } else {
-        size
+        column_gap(matrix.settings.columns, size)
     };
     let mut starts = Vec::with_capacity(count);
     let mut x = Length::ZERO;
@@ -238,6 +240,21 @@ fn columns(matrix: &OpenMatrix, widths: &[Length], size: Length) -> (Vec<Length>
         x += *width + gap;
     }
     (starts, columns)
+}
+
+/// The gap between two columns of a matrix whose size is `em`, by the rule of its columns'
+/// spacing: the rule of the rows' spacing with the em in place of the line.
+fn column_gap(spacing: ColumnSpacing, em: Length) -> Length {
+    match spacing {
+        ColumnSpacing::Single => em,
+        ColumnSpacing::OneAndAHalf => {
+            let (times, parts) = params::MATH_MATRIX_ONE_AND_A_HALF;
+            (em * times).div_round(parts)
+        }
+        ColumnSpacing::Double => em * 2,
+        ColumnSpacing::Exactly(gap) => gap,
+        ColumnSpacing::HalfEms(halves) => (em * halves).div_round(2),
+    }
 }
 
 /// The sum of the advances of `pieces`.
@@ -306,8 +323,8 @@ fn centered(size: Length, baselines: &[Length], inks: &[Option<(Length, Length)>
 
 #[cfg(test)]
 mod tests {
-    use super::{Cell, OpenMatrix, baselines, columns, rows_line};
-    use crate::body::{CellJustification, GridKind, MatrixSettings, RowSpacing};
+    use super::{Cell, OpenMatrix, baselines, column_gap, columns, rows_line};
+    use crate::body::{CellJustification, ColumnSpacing, GridKind, MatrixSettings, RowSpacing};
     use crate::props::MathStyle;
     use f_office_units::Length;
 
@@ -346,6 +363,7 @@ mod tests {
                 kind: GridKind::Matrix,
                 base: crate::body::MatrixBase::Center,
                 rows: RowSpacing::Single,
+                columns: ColumnSpacing::Single,
                 column_width: pt(8),
                 aligned: false,
             },
@@ -364,12 +382,29 @@ mod tests {
     }
 
     #[test]
+    fn stands_the_columns_the_gap_of_the_rule_of_their_spacing_apart() {
+        // At 10 pt: an em, one and a half ems, two ems, exactly 18 pt or nothing, and three
+        // half ems.
+        let gaps = [
+            ColumnSpacing::Single,
+            ColumnSpacing::OneAndAHalf,
+            ColumnSpacing::Double,
+            ColumnSpacing::Exactly(pt(18)),
+            ColumnSpacing::Exactly(Length::ZERO),
+            ColumnSpacing::HalfEms(3),
+        ]
+        .map(|spacing| column_gap(spacing, pt(10)));
+        assert_eq!(gaps, [10, 15, 20, 18, 0, 15].map(pt));
+    }
+
+    #[test]
     fn sets_the_rows_of_an_array_in_a_smaller_part_closer_than_a_line_of_their_size() {
         let open = |style, kind| OpenMatrix {
             settings: MatrixSettings {
                 kind,
                 base: crate::body::MatrixBase::Center,
                 rows: RowSpacing::Single,
+                columns: ColumnSpacing::Single,
                 column_width: Length::ZERO,
                 aligned: false,
             },
