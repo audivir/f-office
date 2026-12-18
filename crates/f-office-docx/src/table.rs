@@ -679,8 +679,10 @@ pub struct Row {
     /// The preferred width of the skipped grid columns after the last cell (`w:wAfter`).
     pub(crate) width_after: Option<PreferredWidth>,
     /// The row's own alignment between the margins (`w:jc` of `w:trPr`, ECMA-376 Part 1,
-    /// 17.4.80). F-Office places each row where the table's alignment places the table, and
-    /// the layout warns of a row whose alignment differs in a table narrower than its column.
+    /// 17.4.80). F-Office places each row where the table's alignment places the table; on a
+    /// target where the first row's own alignment places the whole table, from the
+    /// compatibility mode of Word 2013, the first row's places it. The layout warns of a row
+    /// whose own alignment would move it alone, in a table narrower than its column.
     pub alignment: Option<TableAlignment>,
     /// The row's own cell spacing (`w:tblCellSpacing` of `w:trPr`, 17.4.44); one below zero
     /// is no spacing. F-Office keeps the table's spacing in each row, and the layout warns of a

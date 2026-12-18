@@ -2086,42 +2086,49 @@ impl TableGrid<'_> {
         self.solve_autofit(ncols, column, rules, cells)
     }
 
-    /// Fixed-layout column solver (`w:tblLayout="fixed"`).
+    /// Fixed-layout column solver (`w:tblLayout="fixed"`). A table with an explicit width
+    /// `w:tblW` takes its columns from what the parts of its rows ask for, where the target
+    /// takes them so (`TableRules::fixed_columns_from_rows`, `fixed_columns_of_rows`), else from
+    /// the saved grid and the cells of one column (`fixed_columns_of_grid`); a table without one
+    /// from its grid (`solve_fixed_unbounded`). Where the target gives each column the spacing
+    /// beside its cells (`TableRules::cell_width_spacing`), the columns of the rows' parts share
+    /// out the table's width less each column's spacing part, and the other columns are the
+    /// widths of their cells with their spacing parts (`with_spacing_parts`).
     fn solve_fixed(&mut self, room: Length, rules: ModeRules) -> Vec<Length> {
-        let mut widths = if self.has_explicit_table_width() {
-            self.solve_fixed_with_table_width(room, rules)
+        let spacing = self.table_rules.cell_width_spacing(self.spacing());
+        if !self.has_explicit_table_width() {
+            let widths = self.solve_fixed_unbounded(room, rules);
+            return self.with_spacing_parts(widths, spacing);
+        }
+        let table = self.preferred_table_width(room, rules).unwrap_or(room);
+        if self.table_rules.fixed_columns_from_rows() {
+            self.fixed_columns_of_rows(table, spacing)
         } else {
-            self.solve_fixed_unbounded(room, rules)
-        };
-        if let Some(spacing) = self.table_rules.cell_width_spacing(self.spacing()) {
-            let last = widths.len().saturating_sub(1);
-            for (column, width) in widths.iter_mut().enumerate() {
-                if let Some(cell) = self.cell_length(column) {
-                    let edges = i64::from(column == 0) + i64::from(column == last);
-                    *width = cell + spacing * (2 + edges);
-                }
+            let widths = self.fixed_columns_of_grid(table);
+            self.with_spacing_parts(widths, spacing)
+        }
+    }
+
+    /// `widths` with each column that a cell of one column gives a width in twips
+    /// (`cell_length`) set to that width and the column's spacing part of the cell spacing
+    /// `spacing` (`spacing_for_column`); `widths` as they are without a spacing.
+    fn with_spacing_parts(&self, mut widths: Vec<Length>, spacing: Option<Length>) -> Vec<Length> {
+        if spacing.is_none() {
+            return widths;
+        }
+        let count = widths.len();
+        for (column, width) in widths.iter_mut().enumerate() {
+            if let Some(cell) = self.cell_length(column) {
+                *width = cell + spacing_for_column(column, count, spacing);
             }
         }
         widths
     }
 
-    /// The columns of a fixed table with an explicit width `w:tblW`: from what the parts of its
-    /// rows ask for, where the target takes them so (`TableRules::fixed_columns_from_rows`,
-    /// `fixed_columns_of_rows`), else from the saved grid and the cells of one column
-    /// (`fixed_columns_of_grid`).
-    fn solve_fixed_with_table_width(&self, room: Length, rules: ModeRules) -> Vec<Length> {
-        let table = self.preferred_table_width(room, rules).unwrap_or(room);
-        if self.table_rules.fixed_columns_from_rows() {
-            self.fixed_columns_of_rows(table)
-        } else {
-            self.fixed_columns_of_grid(table)
-        }
-    }
-
-    /// Whether the saved grid is as wide as the fixed table's width `table`: to the twip for a
+    /// Whether the grid `grid` is as wide as the fixed table's width `table`: to the twip for a
     /// width of a length, within `FIXED_TABLE_GRID_TOLERANCE` for a percent.
-    fn grid_fits(&self, table: Length) -> bool {
-        let grid_sum: Length = self.table.grid.iter().copied().sum();
+    fn grid_fits(&self, grid: &[Length], table: Length) -> bool {
+        let grid_sum: Length = grid.iter().copied().sum();
         let tolerance = if matches!(self.props.width, Some(PreferredWidth::Length(_))) {
             0
         } else {
@@ -2130,26 +2137,57 @@ impl TableGrid<'_> {
         grid_sum > Length::ZERO && (round_twip(grid_sum) - round_twip(table)).abs() <= tolerance
     }
 
-    /// The columns of a fixed table of width `table`, one set for every row, as the cells and
-    /// the skipped parts of the rows need them (`fixed_columns_from_cells`). When a part of a row
-    /// asks for a percent of the table, they become whole twips as `percent_columns_of_rows`
-    /// says. Else the grid stays when they are the grid and it is as wide as the table, and the
-    /// columns scale to the table's width otherwise, narrowing down to their column floors
-    /// (`fixed_column_floors`), with the twips that the rounding leaves given one to each column
-    /// from the first on (`FixedRounding::Spread`). A width that a percent of the text column
-    /// makes a fraction of a twip is first rounded to the nearest whole twip, a half up, and the
-    /// parts in percents resolve against that whole width.
-    fn fixed_columns_of_rows(&self, table: Length) -> Vec<Length> {
+    /// The columns of a fixed table of width `table` with the cell spacing `spacing` that the
+    /// target gives each column beside its cells (`TableRules::cell_width_spacing`), one set for
+    /// every row. Each column has its spacing part (`spacing_for_column`): the columns' parts
+    /// come off the table's width and off the saved grid, the rows' parts share out what is
+    /// left (`shared_fixed_columns`), and each column takes its spacing part back. Without a
+    /// spacing the parts are zero. A width that a percent of the text column makes a fraction of
+    /// a twip is first rounded to the nearest whole twip, a half up.
+    fn fixed_columns_of_rows(&self, table: Length, spacing: Option<Length>) -> Vec<Length> {
         let table = Length::from_twips(round_twip(table)).unwrap_or(table);
+        let parts: Vec<Length> = (0..self.columns)
+            .map(|column| spacing_for_column(column, self.columns, spacing))
+            .collect();
+        let grid: Vec<Length> = self
+            .table
+            .grid
+            .iter()
+            .zip(parts.iter().chain(std::iter::repeat(&Length::ZERO)))
+            .map(|(width, part)| {
+                if *part > Length::ZERO {
+                    (*width - *part).max(Length::ZERO)
+                } else {
+                    *width
+                }
+            })
+            .collect();
+        let inner = table - parts.iter().copied().sum::<Length>();
+        self.shared_fixed_columns(&grid, inner)
+            .into_iter()
+            .zip(parts)
+            .map(|(column, part)| column + part)
+            .collect()
+    }
+
+    /// The columns of a fixed table that share out the width `table` with the grid `grid`, as
+    /// the cells and the skipped parts of the rows need them (`fixed_columns_from_cells`). When a
+    /// part of a row asks for a percent of the table, they become whole twips as
+    /// `percent_columns_of_rows` says. Else the grid stays when they are the grid and it is as
+    /// wide as the table, and the columns scale to the table's width otherwise, narrowing down to
+    /// their column floors (`fixed_column_floors`), with the twips that the rounding leaves
+    /// given one to each column from the first on (`FixedRounding::Spread`). The parts in
+    /// percents resolve against `table`.
+    fn shared_fixed_columns(&self, grid: &[Length], table: Length) -> Vec<Length> {
         let floors = self.fixed_column_floors();
         if self.rows_ask_percents() {
-            return self.percent_columns_of_rows(table, &floors);
+            return self.percent_columns_of_rows(grid, table, &floors);
         }
-        let base = self.fixed_columns_from_cells(table, &floors);
-        let grid_twips: Vec<i64> = self.table.grid.iter().map(|w| round_twip(*w)).collect();
+        let base = self.fixed_columns_from_cells(grid, table, &floors);
+        let grid_twips: Vec<i64> = grid.iter().map(|w| round_twip(*w)).collect();
         let base_twips: Vec<i64> = base.iter().map(|w| round_twip(*w)).collect();
-        if base_twips == grid_twips && self.grid_fits(table) {
-            return self.table.grid.clone();
+        if base_twips == grid_twips && self.grid_fits(grid, table) {
+            return grid.to_vec();
         }
         scale_fixed_columns(base, &floors, table, FixedRounding::Spread)
     }
@@ -2165,16 +2203,21 @@ impl TableGrid<'_> {
     /// its share of their sum in whole fiftieths of a percent as its share of the table
     /// (`whole_fiftieths_twips`). Each column is then rounded to the nearest twip, a half up,
     /// and the twips left go one to each column from the first on (`whole_twips`). The saved
-    /// grid gives only the columns that no part ends at.
-    fn percent_columns_of_rows(&self, table: Length, floors: &[i64]) -> Vec<Length> {
-        let columns = self.fixed_columns_from_cells(table, floors);
+    /// grid `grid` gives only the columns that no part ends at.
+    fn percent_columns_of_rows(
+        &self,
+        grid: &[Length],
+        table: Length,
+        floors: &[i64],
+    ) -> Vec<Length> {
+        let columns = self.fixed_columns_from_cells(grid, table, floors);
         let total: Length = columns.iter().copied().sum();
         let target = round_twip(table).max(0);
         let twips = match total.cmp(&table) {
             Ordering::Greater => whole_twips(&cut_from_first(&columns, floors, table), target),
             Ordering::Less => {
                 let ends: Vec<bool> = self
-                    .parts_by_end(table)
+                    .parts_by_end(grid, table)
                     .iter()
                     .map(|parts| parts.iter().any(|part| part.percent))
                     .collect();
@@ -2206,7 +2249,7 @@ impl TableGrid<'_> {
     /// (`fixed_column_pads`), and the twips that the rounding leaves go to the first column
     /// (`FixedRounding::FirstColumn`). A spanning cell changes nothing.
     fn fixed_columns_of_grid(&self, table: Length) -> Vec<Length> {
-        if self.grid_fits(table) {
+        if self.grid_fits(&self.table.grid, table) {
             return self.table.grid.clone();
         }
         if let Some(scaled) = self.scaled_percent_columns(self.columns, table) {
@@ -2237,12 +2280,12 @@ impl TableGrid<'_> {
         )
     }
 
-    /// The parts of `row` of a fixed table of width `table`, in order: the skipped columns
-    /// before its cells (`w:gridBefore`), its cells and the skipped columns after them
-    /// (`w:gridAfter`), leaving out parts of no column. A cell that continues a merged cell over
+    /// The parts of `row` of a fixed table of width `table` with the grid `grid`, in order: the
+    /// skipped columns before its cells (`w:gridBefore`), its cells and the skipped columns after
+    /// them (`w:gridAfter`), leaving out parts of no column. A cell that continues a merged cell over
     /// rows (`w:vMerge` without `restart`) asks for nothing and gives no part: only the other
     /// parts set its columns.
-    fn fixed_row_parts(&self, row: &Row, table: Length) -> Vec<RowPart> {
+    fn fixed_row_parts(row: &Row, grid: &[Length], table: Length) -> Vec<RowPart> {
         let parts = std::iter::once((row.grid_before, row.width_before, false, true))
             .chain(row.cells.iter().map(|cell| {
                 (
@@ -2264,21 +2307,20 @@ impl TableGrid<'_> {
             .filter_map(|(count, width, single, asks)| {
                 let start = first;
                 first += count;
-                asks.then(|| self.fixed_row_part(start..first, width, single, table))
+                asks.then(|| Self::fixed_row_part(start..first, width, single, (grid, table)))
             })
             .collect()
     }
 
-    /// The part of a row of a fixed table of width `table` over the grid columns `columns`: what
-    /// `width` asks for, or the sum of its grid columns when it asks for no length.
+    /// The part of a row of a fixed table of width `table` with the grid `grid` over the grid
+    /// columns `columns`: what `width` asks for, or the sum of its grid columns when it asks for
+    /// no length.
     fn fixed_row_part(
-        &self,
         columns: std::ops::Range<usize>,
         width: Option<PreferredWidth>,
         single: bool,
-        table: Length,
+        (grid, table): (&[Length], Length),
     ) -> RowPart {
-        let grid = &self.table.grid;
         let grid_part: Length = grid
             .get(columns.start.min(grid.len())..columns.end.min(grid.len()))
             .map_or(Length::ZERO, |widths| widths.iter().copied().sum());
@@ -2295,15 +2337,15 @@ impl TableGrid<'_> {
         }
     }
 
-    /// The parts of the rows of a fixed table of width `table` (`fixed_row_parts`), for each
-    /// grid column the parts that end at it.
-    fn parts_by_end(&self, table: Length) -> Vec<Vec<RowPart>> {
+    /// The parts of the rows of a fixed table of width `table` with the grid `grid`
+    /// (`fixed_row_parts`), for each grid column the parts that end at it.
+    fn parts_by_end(&self, grid: &[Length], table: Length) -> Vec<Vec<RowPart>> {
         let mut ending: Vec<Vec<RowPart>> = vec![Vec::new(); self.columns];
         for part in self
             .table
             .rows
             .iter()
-            .flat_map(|row| self.fixed_row_parts(row, table))
+            .flat_map(|row| Self::fixed_row_parts(row, grid, table))
         {
             if let Some(parts_here) = part
                 .end
@@ -2316,14 +2358,18 @@ impl TableGrid<'_> {
         ending
     }
 
-    /// The columns of a fixed table of width `table` before they scale. Each column, from the
-    /// first to the last, takes what the parts of rows ending at it need (`column_need`). A
-    /// column that no part ends at keeps its grid width, and one beyond the grid takes an equal
-    /// share of what the others leave. Then each column that a cell of its own covers rises to
-    /// its floor of `floors` (whole twips, `fixed_column_floors`).
-    fn fixed_columns_from_cells(&self, table: Length, floors: &[i64]) -> Vec<Length> {
-        let grid = &self.table.grid;
-        let ending = self.parts_by_end(table);
+    /// The columns of a fixed table of width `table` with the grid `grid` before they scale.
+    /// Each column, from the first to the last, takes what the parts of rows ending at it need
+    /// (`column_need`). A column that no part ends at keeps its grid width, and one beyond the
+    /// grid takes an equal share of what the others leave. Then each column that a cell of its
+    /// own covers rises to its floor of `floors` (whole twips, `fixed_column_floors`).
+    fn fixed_columns_from_cells(
+        &self,
+        grid: &[Length],
+        table: Length,
+        floors: &[i64],
+    ) -> Vec<Length> {
+        let ending = self.parts_by_end(grid, table);
         let mut columns: Vec<Length> = Vec::with_capacity(self.columns);
         for (end, parts) in ending.iter().enumerate() {
             let need = column_need(&columns, end, parts);

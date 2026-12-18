@@ -355,6 +355,14 @@ impl ModeRules {
         self.holds_from(params::HIDDEN_MARK_BORDERS_MODE)
     }
 
+    /// Whether the own alignment of a table's first row places the whole table, and the other
+    /// rows' own alignments move nothing, rather than each row lying at its own
+    /// (`FIRST_ROW_ALIGNMENT_MODE`).
+    #[must_use]
+    pub fn takes_first_row_alignment(self) -> bool {
+        self.holds_from(params::FIRST_ROW_ALIGNMENT_MODE)
+    }
+
     /// Whether every line of a run-on paragraph takes the indents and the alignment of its
     /// first run-on lead, and not only its first line (`RUN_ON_LEAD_LINES_MODE`).
     #[must_use]

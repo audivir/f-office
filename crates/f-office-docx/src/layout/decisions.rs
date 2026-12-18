@@ -94,14 +94,14 @@ use crate::quirks::{
     LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
     MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
     NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
-    ObjectLineMultiple, PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround,
-    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PatternFills, PictureLinePlace,
-    PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders,
-    RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
-    SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
-    TallObjectAscent, TallObjectBaseline, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm,
-    WrapEdgeDot, ZeroRevision,
+    ObjectLineMultiple, OwnRowAlignment, PageBorderCorners, PageBorderDashes, PageBorderGaps,
+    PageBorderSurround, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames,
+    PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects,
+    RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns,
+    SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare,
+    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize,
+    VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -1501,6 +1501,19 @@ fn darkness(color: Color) -> (u16, u16, u8) {
     (r + b + 2 * g16, b + 2 * g16, g)
 }
 
+/// Where the rows of a table take their alignment from (`TableRules::row_alignment_source`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum RowAlignmentSource {
+    /// Every row lies at the table's alignment.
+    Table,
+    /// The own alignment of the table's first row (`w:jc` of `w:trPr`) places the whole table,
+    /// in the place of the table's.
+    FirstRow,
+    /// Each row lies at its own alignment (`w:jc` of `w:trPr`, else of `w:tblPrEx`), which
+    /// F-Office does not do yet.
+    EachRow,
+}
+
 impl TableRules {
     /// The rules of the target whose resolved quirks are `quirks`.
     pub(in crate::layout) const fn of(quirks: &Quirks) -> Self {
@@ -1533,6 +1546,21 @@ impl TableRules {
             SpacedColumns::Grid => None,
             // quirk: SpacedColumns::CellWidths (src/quirks.rs)
             SpacedColumns::CellWidths => spacing,
+        }
+    }
+
+    /// Where the rows of a table in a document of the rules `rules` take their alignment from:
+    /// the table's alone (`OwnRowAlignment::Ignored`), or, where the target takes the mode's
+    /// rule (`OwnRowAlignment::ByMode`), the first row's own from `FIRST_ROW_ALIGNMENT_MODE` on
+    /// and each row's own before it.
+    pub(in crate::layout) fn row_alignment_source(self, rules: ModeRules) -> RowAlignmentSource {
+        match self.0.own_row_alignment {
+            OwnRowAlignment::Ignored => RowAlignmentSource::Table,
+            // quirk: OwnRowAlignment::ByMode (src/quirks.rs)
+            OwnRowAlignment::ByMode if rules.takes_first_row_alignment() => {
+                RowAlignmentSource::FirstRow
+            }
+            OwnRowAlignment::ByMode => RowAlignmentSource::EachRow,
         }
     }
 

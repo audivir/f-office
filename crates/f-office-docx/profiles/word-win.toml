@@ -1806,6 +1806,11 @@ value = "InsideLines"
 [quirks.SpacedColumns]
 value = "CellWidths"
 
+# From mode 15 the own alignment of a table's first row places the whole table, and the other
+# rows' own alignments move nothing; before it each row lies at its own alignment.
+[quirks.OwnRowAlignment]
+value = "ByMode"
+
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
 # line one spacing below the last boxes at a page's foot, and a row that splits keeps its

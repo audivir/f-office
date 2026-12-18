@@ -4088,6 +4088,14 @@ pub const DELETED_TABLE_TOP_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: measured
 pub const HIDDEN_MARK_BORDERS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which the own alignment of a table's first row
+/// (`w:jc` of `w:trPr`) places the whole table and the other rows' own alignments move nothing.
+/// Before it, each row lies at its own alignment.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const FIRST_ROW_ALIGNMENT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which every line of a run-on paragraph takes the
 /// indents and the alignment of its first run-on lead. Before it, only the first line does, and
 /// the other lines take those of the paragraph that the leads run on into.

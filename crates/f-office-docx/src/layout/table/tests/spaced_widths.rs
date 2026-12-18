@@ -1,0 +1,140 @@
+//! The columns of tables of fixed layout with an explicit width and cell spacing, and the place
+//! of a table whose first row has its own alignment.
+
+use f_office_units::Length;
+
+use crate::grid::DOT;
+use crate::layout::testing::{find, on_base_with, p, pass_with, table};
+use crate::numbering::Numbering;
+use crate::quirks::{FixedTableColumns, OwnRowAlignment, SpacedColumns};
+
+/// A cell that holds the paragraph `text` and asks for `twips`, or for nothing.
+fn cell(twips: Option<i64>, text: &str) -> String {
+    let width = twips.map_or_else(String::new, |twips| {
+        format!(r#"<w:tcW w:w="{twips}" w:type="dxa"/>"#)
+    });
+    format!("<w:tcPr>{width}</w:tcPr>{}", p(text))
+}
+
+/// The table's properties: an explicit width of `width` twips, a cell spacing of `spacing`
+/// twips, and cells without margins or lines.
+fn props(width: i64, spacing: i64) -> String {
+    format!(
+        r#"<w:tblW w:w="{width}" w:type="dxa"/><w:tblCellSpacing w:w="{spacing}" w:type="dxa"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#
+    )
+}
+
+/// The x of each letter of `letters` in a pass of `body` in mode 15, from the x of the first,
+/// where the columns of a fixed table come from what its rows ask for and take the widths of
+/// their cells with the spacing beside them as `spaced` says.
+fn starts(spaced: SpacedColumns, body: &str, letters: &[char]) -> Vec<i64> {
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(FixedTableColumns::RowNeeds)
+            .with_variant(spaced)
+    });
+    let pass = pass_with(body, ("", Some(15)), None, Numbering::default(), target);
+    let xs: Vec<i64> = letters.iter().map(|ch| find(&pass.list, *ch).1).collect();
+    xs.iter().map(|x| x - xs[0]).collect()
+}
+
+/// Asserts that each of `found` lies within a dot of the twips of `expected`.
+fn assert_near(found: &[i64], expected: &[i64]) {
+    assert_eq!(found.len(), expected.len());
+    for (x, twips) in found.iter().zip(expected) {
+        let want = twips * Length::UNITS_PER_TWIP;
+        assert!(
+            (x - want).abs() <= DOT,
+            "{found:?} against {expected:?} twips"
+        );
+    }
+}
+
+#[test]
+fn spaced_cells_share_out_the_width_less_the_spacing_parts() {
+    // A table of 10,000 twips with a spacing of 200: the spacing parts are 600, 400 and 600,
+    // so the cells of 1,000, 4,000 and 1,000 share out 8,400 as 1,400, 5,600 and 1,400, and the
+    // columns are 2,000, 6,000 and 2,000. The first box starts twice the spacing inside the
+    // table and the others one spacing inside their columns: the texts lie 1,800 and 7,800
+    // twips right of the first.
+    let row = [
+        cell(Some(1000), "a"),
+        cell(Some(4000), "b"),
+        cell(Some(1000), "c"),
+    ];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let body = table(&props(10_000, 200), &[1000, 4000, 1000], &[("", &cells)]);
+    assert_near(
+        &starts(SpacedColumns::CellWidths, &body, &['a', 'b', 'c']),
+        &[0, 1800, 7800],
+    );
+}
+
+#[test]
+fn spaced_cells_that_ask_for_nothing_keep_the_grid() {
+    // The grid of 2,000, 3,500 and 1,500 is as wide as the table: less the spacing parts of
+    // 240, 160 and 240 it is what the cells, which ask for nothing, share out, so it stays.
+    let row = [cell(None, "a"), cell(None, "b"), cell(None, "c")];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let body = table(&props(7000, 80), &[2000, 3500, 1500], &[("", &cells)]);
+    assert_near(
+        &starts(SpacedColumns::CellWidths, &body, &['a', 'b', 'c']),
+        &[0, 1920, 5420],
+    );
+}
+
+#[test]
+fn spaced_cells_keep_the_grid_columns_without_spacing_parts() {
+    // Under `Grid` the columns take no spacing parts: the cells of 1,000, 4,000 and 1,000
+    // scale to 10,000 as 1,666, 6,667 and 1,667, and the boxes lie in them.
+    let row = [
+        cell(Some(1000), "a"),
+        cell(Some(4000), "b"),
+        cell(Some(1000), "c"),
+    ];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let body = table(&props(10_000, 200), &[1000, 4000, 1000], &[("", &cells)]);
+    assert_near(
+        &starts(SpacedColumns::Grid, &body, &['a', 'b', 'c']),
+        &[0, 1466, 8133],
+    );
+}
+
+/// The x of the text of a table of two cells of 2,400 twips in a table of 4,800, with the
+/// table's properties `table_props` and its first row's properties `first`, in a pass in mode
+/// `mode` under the quirk `own`.
+fn first_text_x(own: OwnRowAlignment, mode: u32, (table_props, first): (&str, &str)) -> i64 {
+    let row = [cell(Some(2400), "a"), cell(Some(2400), "b")];
+    let other = [cell(Some(2400), "c"), cell(Some(2400), "d")];
+    let cells: [&str; 2] = [&row[0], &row[1]];
+    let others: [&str; 2] = [&other[0], &other[1]];
+    let props = format!(r#"<w:tblW w:w="4800" w:type="dxa"/>{table_props}"#);
+    let body = table(&props, &[2400, 2400], &[(first, &cells), ("", &others)]);
+    let target = on_base_with(|profile| profile.with_variant(own));
+    let pass = pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
+    find(&pass.list, 'c').1
+}
+
+#[test]
+fn first_rows_own_alignment_places_the_table_from_mode_15() {
+    // Under `ByMode`, from mode 15, a first row centered in `w:trPr` places the whole table,
+    // its second row too, where a centered table lies; before mode 15, and under `Ignored`,
+    // F-Office keeps the table at the left.
+    let centered_row = ("", r#"<w:jc w:val="center"/>"#);
+    let centered_table = (r#"<w:jc w:val="center"/>"#, "");
+    let left = first_text_x(OwnRowAlignment::Ignored, 15, ("", ""));
+    let center = first_text_x(OwnRowAlignment::Ignored, 15, centered_table);
+    assert!(center > left);
+    assert_eq!(
+        first_text_x(OwnRowAlignment::ByMode, 15, centered_row),
+        center
+    );
+    assert_eq!(
+        first_text_x(OwnRowAlignment::Ignored, 15, centered_row),
+        left
+    );
+    assert_eq!(
+        first_text_x(OwnRowAlignment::ByMode, 14, centered_row),
+        first_text_x(OwnRowAlignment::Ignored, 14, ("", ""))
+    );
+}

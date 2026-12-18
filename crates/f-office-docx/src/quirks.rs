@@ -5996,18 +5996,47 @@ pub enum SpacedColumns {
     /// - status: derived
     #[default]
     Grid,
-    /// In a table of fixed layout (`w:tblLayout` `fixed`), a column that a cell of one column
-    /// gives a width in twips is that width plus twice the spacing, and the first and the last
-    /// column one spacing more: each cell's box is as wide as the cell, and the boxes stand
-    /// twice the spacing apart and from the table's edges, also with a spacing of zero. A
-    /// column that no such cell gives a width keeps its grid column, and so does every column
-    /// of a table whose layout fits its columns to their content.
+    /// In a table of fixed layout (`w:tblLayout` `fixed`), each column has a spacing part:
+    /// twice the spacing, and once more at the table's first and last column. Without an
+    /// explicit width, a column that a cell of one column gives a width in twips is that width
+    /// and its spacing part: each cell's box is as wide as the cell, and the boxes stand twice
+    /// the spacing apart and from the table's edges, also with a spacing of zero. With an
+    /// explicit width, where the columns come from what the rows' parts ask for
+    /// (`FixedTableColumns::RowNeeds`), the spacing parts come off the table's width and off the
+    /// grid, the cells' own widths share out what is left as in a table without spacing, and
+    /// each column takes its spacing part back, so that the table keeps its width. A column that
+    /// no such cell gives a width keeps its grid column, and so does every column of a table
+    /// whose layout fits its columns to their content.
     ///
     /// - class: undocumented
     /// - status: derived
     CellWidths,
 }
 quirk!(SpacedColumns: Grid, CellWidths);
+
+/// What a row's own alignment (`w:jc` of `w:trPr`, or of the row's table property exceptions
+/// `w:tblPrEx`) does to the place of a table's rows (`layout/table/shape.rs`, the table's
+/// properties).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OwnRowAlignment {
+    /// Nothing: every row lies where the table's alignment places the table. This keeps
+    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Ignored,
+    /// From compatibility mode 15 (`FIRST_ROW_ALIGNMENT_MODE`), the own alignment of the
+    /// table's first row in `w:trPr` places the whole table, in the place of the table's, and
+    /// the other rows' own alignments move nothing. Before that mode each row lies at its own
+    /// alignment, from `w:trPr` or `w:tblPrEx`, which F-Office does not do yet: it keeps those
+    /// rows at the table's alignment and warns of them.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ByMode,
+}
+quirk!(OwnRowAlignment: Ignored, ByMode);
 
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
@@ -10111,6 +10140,8 @@ pub struct Quirks {
     pub(crate) spaced_cell_text: SpacedCellText,
     /// See [`SpacedColumns`].
     pub(crate) spaced_columns: SpacedColumns,
+    /// See [`OwnRowAlignment`].
+    pub(crate) own_row_alignment: OwnRowAlignment,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -10817,6 +10848,7 @@ pub const NAMES: &[&str] = &[
     CellTopBand::NAME,
     SpacedCellText::NAME,
     SpacedColumns::NAME,
+    OwnRowAlignment::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -11276,6 +11308,7 @@ impl Quirks {
             cell_top_band: one(variant)?,
             spaced_cell_text: one(variant)?,
             spaced_columns: one(variant)?,
+            own_row_alignment: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -11703,6 +11736,7 @@ impl Quirks {
             |quirks| chosen(quirks.cell_top_band),
             |quirks| chosen(quirks.spaced_cell_text),
             |quirks| chosen(quirks.spaced_columns),
+            |quirks| chosen(quirks.own_row_alignment),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),

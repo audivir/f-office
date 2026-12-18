@@ -601,6 +601,10 @@ value = "LineMiddles"
 [quirks.SpacedColumns]
 value = "Grid"
 
+# A row's own alignment moves no row: every row lies at its table's alignment.
+[quirks.OwnRowAlignment]
+value = "Ignored"
+
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.
 [quirks.SpacedTableBreaks]

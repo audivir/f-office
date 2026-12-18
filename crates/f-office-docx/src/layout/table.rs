@@ -24,7 +24,9 @@ use std::rc::Rc;
 use f_office_paint::{Item, Point};
 use f_office_units::Length;
 
-use super::decisions::{self, CellGaps, CellParts, DeletedTableAtTop, TableRules};
+use super::decisions::{
+    self, CellGaps, CellParts, DeletedTableAtTop, RowAlignmentSource, TableRules,
+};
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
 use crate::body::Block;
 use crate::props::{Anchor, Border, Color};
@@ -474,20 +476,27 @@ impl Layout<'_> {
     }
 
     /// Warns once for each row of a table whose own alignment or cell spacing F-Office does
-    /// not apply, where it would move the row's cells:
-    /// an alignment (`w:jc` of `w:trPr`)
-    /// other than the table's, in a table narrower than its column, and a cell spacing
-    /// (`w:tblCellSpacing` of `w:trPr` or of `w:tblPrEx`) other than the table's, which Word
-    /// applies to the row. F-Office lays out each row with the table's. The alignment of a
-    /// row's table property exceptions (`w:tblPrEx`) gives no warning: Word does not move such a
-    /// row either. The warnings name the part that
-    /// holds the table, which sets its rows' own properties.
+    /// not apply, where it would move the row's cells: an alignment other than the table's, in
+    /// a table narrower than its column, where each row lies at its own
+    /// (`RowAlignmentSource::EachRow`, from `w:jc` of `w:trPr`, else of `w:tblPrEx`) or where the
+    /// target keeps every row at the table's (`RowAlignmentSource::Table`, from `w:trPr` only),
+    /// and a cell spacing (`w:tblCellSpacing` of `w:trPr` or of `w:tblPrEx`) other than the
+    /// table's, which Word applies to the row. F-Office lays out each row with the table's. The
+    /// warnings name the part that holds the table, which sets its rows' own properties.
     fn warn_of_row_features(&mut self, grid: &TableGrid) {
         let alignment = grid.props.alignment.unwrap_or(TableAlignment::Start);
         let narrower = grid.width() < self.column.width;
         let spacing = grid.spacing();
+        let source = grid
+            .table_rules
+            .row_alignment_source(self.settings.mode_rules);
         for row in &grid.table.rows {
-            let aligns = row.alignment.is_some_and(|own| own != alignment);
+            let own = match source {
+                RowAlignmentSource::Table => row.alignment,
+                RowAlignmentSource::FirstRow => None,
+                RowAlignmentSource::EachRow => row.alignment.or(row.exceptions.alignment),
+            };
+            let aligns = own.is_some_and(|own| own != alignment);
             let spaces = [row.cell_spacing, row.exceptions.cell_spacing]
                 .into_iter()
                 .flatten()

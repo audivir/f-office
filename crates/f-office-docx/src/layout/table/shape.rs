@@ -13,7 +13,7 @@ use super::{
     width,
 };
 use crate::layout::Column;
-use crate::layout::decisions::TableRules;
+use crate::layout::decisions::{RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
 use crate::props::{Border, Color};
 use crate::styles::TableStyle;
@@ -452,6 +452,12 @@ impl<'t> TableGrid<'t> {
     ) -> Self {
         let mut props = style.table.clone();
         props.apply(&table.props);
+        // Where the first row's own alignment places the whole table, it is the table's.
+        if table_rules.row_alignment_source(rules) == RowAlignmentSource::FirstRow
+            && let Some(own) = table.rows.first().and_then(|row| row.alignment)
+        {
+            props.alignment = Some(own);
+        }
         let mut grid = Self {
             table,
             props,
