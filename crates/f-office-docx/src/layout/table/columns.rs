@@ -6,6 +6,7 @@
 //! constraints (`w:tblW` and room) rather than relying on cached `w:tblGrid` widths, so Word-saved
 //! and generator-authored tables follow the same rules.
 
+use std::cmp::Ordering;
 use std::num::NonZeroUsize;
 
 use f_office_units::{Length, div_round, div_round_i128};
@@ -2169,20 +2170,20 @@ impl TableGrid<'_> {
         let columns = self.fixed_columns_from_cells(table, floors);
         let total: Length = columns.iter().copied().sum();
         let target = round_twip(table).max(0);
-        let twips = if total > table {
-            whole_twips(&cut_from_first(&columns, floors, table), target)
-        } else if total < table {
-            let ends: Vec<bool> = self
-                .parts_by_end(table)
-                .iter()
-                .map(|parts| parts.iter().any(|part| part.percent))
-                .collect();
-            widen_other_columns(&columns, &ends, table).map_or_else(
-                || whole_fiftieths_twips(&columns, target),
-                |widened| whole_twips(&widened, target),
-            )
-        } else {
-            whole_twips(&columns, target)
+        let twips = match total.cmp(&table) {
+            Ordering::Greater => whole_twips(&cut_from_first(&columns, floors, table), target),
+            Ordering::Less => {
+                let ends: Vec<bool> = self
+                    .parts_by_end(table)
+                    .iter()
+                    .map(|parts| parts.iter().any(|part| part.percent))
+                    .collect();
+                widen_other_columns(&columns, &ends, table).map_or_else(
+                    || whole_fiftieths_twips(&columns, target),
+                    |widened| whole_twips(&widened, target),
+                )
+            }
+            Ordering::Equal => whole_twips(&columns, target),
         };
         twips_to_lengths(twips)
     }
@@ -2654,7 +2655,7 @@ fn cut_from_first(columns: &[Length], floors: &[i64], table: Length) -> Vec<Leng
         let room = table - used - Length::from_twips(after).unwrap_or(Length::ZERO);
         let width = (*column).min(room).max(Length::ZERO);
         out.push(width);
-        used = used + width;
+        used += width;
     }
     out.push(table - used);
     out
