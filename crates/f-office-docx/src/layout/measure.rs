@@ -2590,6 +2590,11 @@ impl Layout<'_> {
                 } else {
                     crate::lines::DashBreak::All
                 },
+                text_main_places: decisions::text_main_places(
+                    &self.context.quirks,
+                    self.settings.mode_rules,
+                    props.alignment.is_some_and(Alignment::justified),
+                ),
                 ..self.line_breaking()
             },
             limits_past_end: self.settings.mode_rules.limits_text_past_the_line_end(),

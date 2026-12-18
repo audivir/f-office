@@ -3408,14 +3408,17 @@ impl<'a> Shaper<'a> {
     }
 
     /// Holds equation run spaces and sizes operator spaces for math runs.
-    fn finish_math_spaces(&self, math: Option<bool>, measured: &mut [Glyph]) {
-        let Some(italic_math) = math else {
+    fn finish_math_spaces(&self, props: &RunProps, measured: &mut [Glyph]) {
+        let Some(italic_math) = props.math else {
             return;
         };
         for glyph in measured.iter_mut() {
             glyph.equation_text = EquationText::Inside;
         }
-        hold_math_spaces(measured);
+        hold_math_spaces(
+            measured,
+            u16::try_from(props.drawn_half_points()).unwrap_or(u16::MAX),
+        );
         if italic_math {
             self.size_operator_spaces(measured);
         }
@@ -3505,7 +3508,7 @@ impl<'a> Shaper<'a> {
         };
         self.assign_font_sides(props, measured, direction, east_asia_non_default);
         Self::mark_form_blanks(props.form_text, measured);
-        self.finish_math_spaces(props.math, measured);
+        self.finish_math_spaces(props, measured);
         // Character spacing keeps the letters apart.
         let spaced = props.spacing.is_some_and(|s| s != Length::ZERO);
         self.apply_figure_forms(props, measured);

@@ -426,10 +426,12 @@ value = "Always"
 value = "WholeDots"
 
 # A line of text that an equation fills ends at the last place of a binary operator other than
-# the multiplication sign or of a relation only where it leaves at most 0.188 of the column's
-# width empty after the operator's glyph; else at the last multiplication sign or slash that fits.
+# the multiplication sign or of a relation only where it leaves little room empty after the
+# operator's glyph: from mode 15, at most 0.188 of the column's width, or 2.348 times the width
+# of the spaces that a justified line stretches; before mode 15, 5.777 times the size of the
+# equation's text. Else the line ends at the last multiplication sign or slash that fits.
 [quirks.TextEquationBreaks]
-value = "ColumnShare"
+value = "LittleRoom"
 
 # The PDF writer counts the glyphs of a text object of right-to-left text in reading order, from
 # the right end of the text and from each run or text piece, and starts the next object, left

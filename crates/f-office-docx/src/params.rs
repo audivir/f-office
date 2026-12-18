@@ -158,6 +158,17 @@ pub const TEXT_PIECE_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: measured
 pub const NUMBERING_INDENT_SETTING_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which, in an equation in a line of text, the last
+/// place of the main rank on a line ends the line by the room that it leaves of the line: a
+/// share of the column ([`TEXT_EQUATION_MAIN_PLACE_ROOM`]) or, in a justified line, of the
+/// spaces that the line stretches ([`TEXT_EQUATION_SPACE_ROOM`]). Before it, and in a document
+/// that names no mode, the room is measured by the size of the equation's text
+/// ([`TEXT_EQUATION_SIZE_ROOM`]), in every alignment.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const TEXT_EQUATION_LINE_ROOM_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The lowest compatibility mode in which the outer edge of a table's left border, and not the
 /// text of its first cell, sits at the table indent.
 ///
@@ -363,6 +374,26 @@ pub const DISPLAY_WRAP_INDENT: i64 = 1440;
 /// - unit: share of the column's width
 /// - status: measured
 pub const TEXT_EQUATION_MAIN_PLACE_ROOM: (i64, i64) = (188, 1000);
+
+/// In an equation in a justified line of text, from [`TEXT_EQUATION_LINE_ROOM_MODE`], the
+/// largest room that the last place of the main rank on a line may leave empty, from the end of
+/// its operator's glyph to the line's end, as a multiple of the width of the spaces that the line
+/// stretches before the place, for the line to end there when a later place of the low rank fits
+/// too: 2.348 times. A line with no such space ends at the place of the low rank.
+///
+/// - unit: multiple of the width of the line's stretched spaces
+/// - status: fitted
+pub const TEXT_EQUATION_SPACE_ROOM: (i64, i64) = (2348, 1000);
+
+/// In an equation in a line of text, before [`TEXT_EQUATION_LINE_ROOM_MODE`], the largest room
+/// that the last place of the main rank on a line may leave empty, from the end of its
+/// operator's glyph to the line's end, as a multiple of the size of the equation's text at the
+/// place, for the line to end there when a later place of the low rank fits too: 5.777 times,
+/// in every alignment.
+///
+/// - unit: multiple of the size of the equation's text
+/// - status: fitted
+pub const TEXT_EQUATION_SIZE_ROOM: (i64, i64) = (5777, 1000);
 
 /// The hyphenation zone when the settings turn automatic hyphenation on and give no zone
 /// (ECMA-376 Part 1, 17.15.1.53).

@@ -474,10 +474,10 @@ pub(super) fn spread(
 /// Makes each space typed in an equation's math run an equation space
 /// ([`SpaceKind::Equation`]), with its own glyph and width, and each operator break space a
 /// no-break space where the line may break ([`SpaceKind::Operator`]) at a place of its rank,
-/// together with the hair space of a relation's space just before it. A slash or a backslash
-/// where the line may break shows its own character and keeps its place to break
-/// ([`Glyph::slash_break`]).
-pub(super) fn hold_math_spaces(glyphs: &mut [Glyph]) {
+/// together with the hair space of a relation's space just before it, with the size of their
+/// run in `half_points`. A slash or a backslash where the line may break shows its own
+/// character and keeps its place to break ([`Glyph::slash_break`]).
+pub(super) fn hold_math_spaces(glyphs: &mut [Glyph], half_points: u16) {
     let mut before: Option<&mut Glyph> = None;
     for glyph in glyphs.iter_mut() {
         let rank = match glyph.ch {
@@ -487,11 +487,12 @@ pub(super) fn hold_math_spaces(glyphs: &mut [Glyph]) {
         };
         if let Some(rank) = rank {
             glyph.ch = '\u{00A0}';
-            glyph.space = SpaceKind::Operator(rank);
+            let space = SpaceKind::Operator { rank, half_points };
+            glyph.space = space;
             if let Some(before) = before
                 && before.ch == crate::math::HAIR_SPACE
             {
-                before.space = SpaceKind::Operator(rank);
+                before.space = space;
             }
         } else if glyph.ch == ' ' {
             glyph.space = SpaceKind::Equation;

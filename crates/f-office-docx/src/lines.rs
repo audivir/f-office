@@ -911,17 +911,40 @@ pub struct LineBreaking {
 }
 
 /// Which places of the main rank end a line of text that an equation fills, when a later place
-/// of the low rank fits too ([`Breaker::break_at_rank`]).
+/// of the low rank fits too ([`Breaker::break_at_rank`]). Every variant but [`Self::AnyRoom`]
+/// takes the last place of a binary operator other than `×` or of a relation, only where it
+/// leaves little room empty, from the end of the operator's glyph to the line's end, by its own
+/// measure.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextMainPlaces {
     /// The last place of a binary operator other than `×`, whatever room it leaves; the space
     /// of a relation is no such place.
     #[default]
     AnyRoom,
-    /// The last place of a binary operator other than `×` or of a relation, only where it
-    /// leaves at most [`crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM`] of the column's width
-    /// empty, from the end of the operator's glyph to the line's end.
+    /// At most [`crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM`] of the column's width.
     ColumnShare,
+    /// At most [`crate::params::TEXT_EQUATION_SPACE_ROOM`] times the width of the spaces that
+    /// the line stretches before the place, as in a justified line.
+    SpaceWidths,
+    /// At most [`crate::params::TEXT_EQUATION_SIZE_ROOM`] times the size of the equation's
+    /// text at the place.
+    EquationSize,
+}
+
+impl TextMainPlaces {
+    /// Whether a place of the main rank that leaves `room` empty ends the line, on a line in a
+    /// column of `column` that stretches spaces of `spaces` before the place, in an equation
+    /// whose text is of `size` at the place.
+    fn ends_line(self, room: Length, (column, spaces, size): (Length, Length, Length)) -> bool {
+        let ((part, whole), measure) = match self {
+            Self::AnyRoom => return true,
+            Self::ColumnShare => (crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM, column),
+            Self::SpaceWidths => (crate::params::TEXT_EQUATION_SPACE_ROOM, spaces),
+            Self::EquationSize => (crate::params::TEXT_EQUATION_SIZE_ROOM, size),
+        };
+        i128::from(room.units()) * i128::from(whole)
+            <= i128::from(measure.units()) * i128::from(part)
+    }
 }
 
 /// How the line fit takes the width of a line, which it compares with where the text that it
@@ -1085,10 +1108,11 @@ impl Frame {
     }
 
     /// Whether the paragraph's equations stand in lines of text whose places of the main rank
-    /// end a line only where they leave little room ([`TextMainPlaces::ColumnShare`]).
+    /// end a line only where they leave little room (every [`TextMainPlaces`] but
+    /// [`TextMainPlaces::AnyRoom`]).
     fn main_places_by_room(&self) -> bool {
         self.equations == EquationLines::InText
-            && self.breaking.text_main_places == TextMainPlaces::ColumnShare
+            && self.breaking.text_main_places != TextMainPlaces::AnyRoom
     }
 }
 
@@ -2395,6 +2419,8 @@ struct BreakerMark<'a> {
 struct RankMark<'a> {
     mark: BreakerMark<'a>,
     glyph_end: Length,
+    /// The size of the equation's text at the place.
+    size: Length,
 }
 
 impl Breaker<'_> {
@@ -2699,6 +2725,7 @@ impl Breaker<'_> {
                         state: Box::new(state),
                     },
                     glyph_end: self.x - hanging_operator_space(word),
+                    size: operator_size(word),
                 });
             }
             None => self.rank_mark = None,
@@ -2709,20 +2736,24 @@ impl Breaker<'_> {
     /// [`Self::mark_operator_rank`] kept a place of the main rank earlier on the line, after
     /// which the line holds only places of the low rank: the breaker goes back to its state at
     /// that place, where the line then ends. In a line of text it goes back only where the
-    /// place leaves at most [`crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM`] of the column's width
-    /// empty, from the end of the operator's glyph to the line's end; else the line ends at the
-    /// last place of the low rank that fits. Returns the index to go on from, or `None` where
-    /// the line holds no such place.
+    /// place leaves little room empty, from the end of the operator's glyph to the line's end,
+    /// by the measure of [`LineBreaking::text_main_places`]: the column, the spaces that the
+    /// line stretches before the place, or the size of the equation's text there; else the line
+    /// ends at the last place of the low rank that fits. Returns the index to go on from, or
+    /// `None` where the line holds no such place.
     fn break_at_rank(&mut self, i: usize) -> Option<usize> {
-        let RankMark { mark, glyph_end } = self.rank_mark.take()?;
-        if self.frame.main_places_by_room() {
-            let (part, whole) = crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM;
-            let room = self.width() - glyph_end;
-            if i128::from(room.units()) * i128::from(whole)
-                > i128::from(self.frame.area_width.units()) * i128::from(part)
-            {
-                return None;
-            }
+        let RankMark {
+            mark,
+            glyph_end,
+            size,
+        } = self.rank_mark.take()?;
+        if self.frame.main_places_by_room()
+            && !self.frame.breaking.text_main_places.ends_line(
+                self.width() - glyph_end,
+                (self.frame.area_width, mark.state.spaces, size),
+            )
+        {
+            return None;
         }
         self.go_back((mark.index, mark.lines, mark.state), i)
     }
@@ -4401,7 +4432,7 @@ fn word_end_with_joined(
                     ) =>
             {
                 j += 1;
-                if (matches!(g.space, SpaceKind::Operator(_))
+                if (matches!(g.space, SpaceKind::Operator { .. })
                     && !pieces.get(j).is_some_and(is_operator_space))
                     || (break_auto_hyphen && is_hyphen_point(g.ch))
                     || ends_word_after(g, pieces.get(j), frame.kinsoku, frame.breaking.dash_break)
@@ -5463,7 +5494,7 @@ pub fn shrinks_space(piece: &Piece) -> bool {
 /// Whether a piece is the space of an operator where an equation may break
 /// ([`SpaceKind::Operator`]).
 pub(crate) fn is_operator_space(piece: &Piece) -> bool {
-    matches!(piece, Piece::Glyph(g) if matches!(g.space, SpaceKind::Operator(_)))
+    matches!(piece, Piece::Glyph(g) if matches!(g.space, SpaceKind::Operator { .. }))
 }
 
 /// The rank of the place where a line may break at the end of `word`, a word of an equation, with
@@ -5477,7 +5508,7 @@ fn place_rank(word: &[Piece], next: Option<&Piece>) -> Option<OperatorRank> {
     match (word.last(), next) {
         (
             Some(Piece::Glyph(Glyph {
-                space: SpaceKind::Operator(rank),
+                space: SpaceKind::Operator { rank, .. },
                 ..
             })),
             _,
@@ -5487,6 +5518,18 @@ fn place_rank(word: &[Piece], next: Option<&Piece>) -> Option<OperatorRank> {
             Some(OperatorRank::Low)
         }
         _ => None,
+    }
+}
+
+/// The size of the equation's text at the operator break space that ends `word`, or zero where
+/// `word` ends in none.
+fn operator_size(word: &[Piece]) -> Length {
+    match word.last() {
+        Some(Piece::Glyph(Glyph {
+            space: SpaceKind::Operator { half_points, .. },
+            ..
+        })) => Length::from_units(i64::from(*half_points) * Length::UNITS_PER_HALF_POINT),
+        _ => Length::ZERO,
     }
 }
 
@@ -6164,7 +6207,10 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if g.ch == '\u{a0}' => {
-                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
+                    g.space = SpaceKind::Operator {
+                        rank: crate::text::OperatorRank::Main,
+                        half_points: 20,
+                    };
                     Piece::Glyph(g)
                 }
                 other => other,
@@ -6176,10 +6222,10 @@ mod tests {
         assert!(!is_space(&pieces[2]));
     }
 
-    /// The pieces of `text`, of 10 units each, in an equation in a line of text: a no-break
-    /// space after `×` is the operator break space of the low rank, and every other no-break
-    /// space and hair space one of the main rank.
-    fn ranked_pieces(text: &str) -> Vec<Piece> {
+    /// The pieces of `text`, of 10 units each, in an equation in a line of text whose text is of
+    /// `half_points`: a no-break space after `×` is the operator break space of the low rank,
+    /// and every other no-break space and hair space one of the main rank.
+    fn ranked_pieces(text: &str, half_points: u16) -> Vec<Piece> {
         let mut pieces = glyphs(text);
         let mut before = None;
         for piece in &mut pieces {
@@ -6190,7 +6236,7 @@ mod tests {
                     } else {
                         crate::text::OperatorRank::Main
                     };
-                    g.space = SpaceKind::Operator(rank);
+                    g.space = SpaceKind::Operator { rank, half_points };
                 }
                 before = Some(g.ch);
             }
@@ -6219,7 +6265,102 @@ mod tests {
         f.area_width = Length::from_units(area);
         f.equations = equations;
         f.breaking.text_main_places = TextMainPlaces::ColumnShare;
-        texts(&break_lines(&ranked_pieces(&text), &f))
+        texts(&break_lines(&ranked_pieces(&text, 24), &f))
+    }
+
+    /// The lines of `prefix`, `left` letters `a`, `+` with its break space, and products of
+    /// `×`, each 10 pt wide, in an equation whose text is of `half_points`, on a line of 200 pt
+    /// in a column of 200 pt whose places of the main rank end a line as `places` says.
+    fn measured_lines(
+        places: TextMainPlaces,
+        prefix: &str,
+        left: usize,
+        half_points: u16,
+    ) -> Vec<String> {
+        let text = format!(
+            "{prefix}{}+\u{a0}b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e",
+            "a".repeat(left)
+        );
+        let point = Length::UNITS_PER_POINT;
+        let mut pieces = ranked_pieces(&text, half_points);
+        for piece in &mut pieces {
+            if let Piece::Glyph(g) = piece {
+                g.advance = Length::from_units(10 * point);
+            }
+        }
+        let mut f = frame(200 * point);
+        f.breaking.text_main_places = places;
+        texts(&break_lines(&pieces, &f))
+    }
+
+    #[test]
+    fn a_justified_line_of_text_measures_the_room_of_the_main_place_by_its_spaces() {
+        // After "x " and 14 letters, the glyph of `+` ends at 170 pt and leaves 30 pt: less
+        // than 0.188 of the column, 37.6 pt, but more than 2.348 times the one space of 10 pt
+        // that the line stretches, 23.48 pt. The line ends at the `+` by the column and at the
+        // `×` after it by the spaces.
+        let one_space = |places| measured_lines(places, "x ", 14, 24);
+        assert_eq!(
+            one_space(TextMainPlaces::ColumnShare),
+            [
+                format!("x {}+\u{a0}", "a".repeat(14)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        assert_eq!(
+            one_space(TextMainPlaces::SpaceWidths),
+            [
+                format!("x {}+\u{a0}b\u{d7}\u{a0}", "a".repeat(14)),
+                "c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        // With two spaces of 10 pt, the bound is 46.96 pt, and the 30 pt that `+` leaves after
+        // "x x " and 12 letters end the line there.
+        assert_eq!(
+            measured_lines(TextMainPlaces::SpaceWidths, "x x ", 12, 24),
+            [
+                format!("x x {}+\u{a0}", "a".repeat(12)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_of_text_of_an_older_mode_measures_the_room_of_the_main_place_by_the_equation() {
+        // In an equation of 10 pt, the bound is 5.777 times its size, 57.77 pt. After 14
+        // letters, `+` leaves 50 pt, more than 0.188 of the column, 37.6 pt: the line ends at
+        // the `+` by the size of the equation and at the `×` after it by the column.
+        assert_eq!(
+            measured_lines(TextMainPlaces::EquationSize, "", 14, 20),
+            [
+                format!("{}+\u{a0}", "a".repeat(14)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        assert_eq!(
+            measured_lines(TextMainPlaces::ColumnShare, "", 14, 20),
+            [
+                format!("{}+\u{a0}b\u{d7}\u{a0}", "a".repeat(14)),
+                "c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        // After 13 letters, `+` leaves 60 pt, more than 57.77 pt: the line ends at the `×`
+        // that fits last; in an equation of 11 pt the bound is 63.547 pt, and the line ends at
+        // the `+`.
+        assert_eq!(
+            measured_lines(TextMainPlaces::EquationSize, "", 13, 20),
+            [
+                format!("{}+\u{a0}b\u{d7}\u{a0}c\u{d7}\u{a0}", "a".repeat(13)),
+                "d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        assert_eq!(
+            measured_lines(TextMainPlaces::EquationSize, "", 13, 22),
+            [
+                format!("{}+\u{a0}", "a".repeat(13)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
     }
 
     #[test]
@@ -6299,7 +6440,10 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if g.ch == '\u{a0}' => {
-                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
+                    g.space = SpaceKind::Operator {
+                        rank: crate::text::OperatorRank::Main,
+                        half_points: 20,
+                    };
                     Piece::Glyph(g)
                 }
                 other => other,
@@ -6333,7 +6477,10 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if matches!(g.ch, '\u{200a}' | '\u{a0}') => {
-                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
+                    g.space = SpaceKind::Operator {
+                        rank: crate::text::OperatorRank::Main,
+                        half_points: 20,
+                    };
                     Piece::Glyph(g)
                 }
                 other => other,

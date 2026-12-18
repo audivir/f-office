@@ -867,15 +867,19 @@ pub enum TextEquationBreaks {
     /// - status: derived
     AnyRoom,
     /// At the last place of the main rank, the space of a binary operator other than `×` or of
-    /// a relation, only where it leaves at most `params::TEXT_EQUATION_MAIN_PLACE_ROOM` of the
-    /// column's width empty, from the end of the operator's glyph to the line's end; else at the
-    /// last place of the low rank that fits.
+    /// a relation, only where it leaves little room empty, from the end of the operator's glyph
+    /// to the line's end; else at the last place of the low rank that fits. From
+    /// `params::TEXT_EQUATION_LINE_ROOM_MODE`, little room is at most
+    /// `params::TEXT_EQUATION_MAIN_PLACE_ROOM` of the column's width in a line that is not
+    /// justified, and at most `params::TEXT_EQUATION_SPACE_ROOM` times the width of the spaces
+    /// that a justified line stretches before the place; before that mode, at most
+    /// `params::TEXT_EQUATION_SIZE_ROOM` times the size of the equation's text at the place.
     ///
     /// - class: undocumented
     /// - status: measured
-    ColumnShare,
+    LittleRoom,
 }
-quirk!(TextEquationBreaks: AnyRoom, ColumnShare);
+quirk!(TextEquationBreaks: AnyRoom, LittleRoom);
 
 /// The order in which the PDF writer counts the glyphs and leading spaces of right-to-left
 /// text when starting text objects (`grid::TextObjects`).

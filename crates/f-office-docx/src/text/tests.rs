@@ -3133,6 +3133,7 @@ fn an_operator_break_space_shapes_as_the_no_break_space_of_an_operator() {
     let math = RunProps {
         font_ascii: Some(crate::props::FontRef::Name("Any".into())),
         math: Some(true),
+        size: Some(28),
         ..RunProps::default()
     };
     let (mut no_break, mut operator) = (Vec::new(), Vec::new());
@@ -3143,9 +3144,13 @@ fn an_operator_break_space_shapes_as_the_no_break_space_of_an_operator() {
         &mut operator,
     );
     assert_eq!(operator[1].ch, '\u{a0}');
+    // It keeps the size of its run, the size of the equation's text at the place.
     assert_eq!(
         operator[1].space,
-        SpaceKind::Operator(crate::text::OperatorRank::Main)
+        SpaceKind::Operator {
+            rank: crate::text::OperatorRank::Main,
+            half_points: 28,
+        }
     );
     assert_eq!(operator[1].id, no_break[1].id);
     assert_eq!(operator[1].advance, no_break[1].advance);
@@ -3178,10 +3183,13 @@ fn a_low_break_space_and_a_slash_place_shape_as_their_characters() {
         super::slash_break_char('/', SlashBreak::After),
         super::slash_break_char('\\', SlashBreak::Before),
     ));
-    assert_eq!(
+    assert!(matches!(
         placed[1].space,
-        SpaceKind::Operator(crate::text::OperatorRank::Low)
-    );
+        SpaceKind::Operator {
+            rank: crate::text::OperatorRank::Low,
+            ..
+        }
+    ));
     assert_eq!(
         [1, 3, 5].map(|k| (placed[k].ch, placed[k].slash_break)),
         [

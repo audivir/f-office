@@ -633,17 +633,34 @@ pub(in crate::layout) fn line_breaking(
         },
         past_end_text: past_end_text(quirks, past_end_mode),
         fit_width: fit_width(quirks),
-        text_main_places: text_main_places(quirks),
+        // A paragraph's frame gives its alignment (`Measurer::frame_with`).
+        text_main_places: text_main_places(quirks, rules, false),
     }
 }
 
 /// Which places of the main rank end a line of text that an equation fills, when a later place
-/// of the low rank fits too.
-fn text_main_places(quirks: &Quirks) -> crate::lines::TextMainPlaces {
+/// of the low rank fits too, in a paragraph whose lines are `justified` or not: where the place
+/// leaves little room, by the size of the equation's text before the mode
+/// `TEXT_EQUATION_LINE_ROOM_MODE`, and from it by the spaces that a justified line stretches or
+/// by the column.
+pub(in crate::layout) fn text_main_places(
+    quirks: &Quirks,
+    rules: ModeRules,
+    justified: bool,
+) -> crate::lines::TextMainPlaces {
+    use crate::lines::TextMainPlaces;
     match quirks.text_equation_breaks {
-        TextEquationBreaks::AnyRoom => crate::lines::TextMainPlaces::AnyRoom,
-        // quirk: TextEquationBreaks::ColumnShare (src/quirks.rs)
-        TextEquationBreaks::ColumnShare => crate::lines::TextMainPlaces::ColumnShare,
+        TextEquationBreaks::AnyRoom => TextMainPlaces::AnyRoom,
+        // quirk: TextEquationBreaks::LittleRoom (src/quirks.rs)
+        TextEquationBreaks::LittleRoom => {
+            if !rules.measures_text_equation_room_by_line() {
+                TextMainPlaces::EquationSize
+            } else if justified {
+                TextMainPlaces::SpaceWidths
+            } else {
+                TextMainPlaces::ColumnShare
+            }
+        }
     }
 }
 

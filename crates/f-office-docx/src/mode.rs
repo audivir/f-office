@@ -202,6 +202,14 @@ impl ModeRules {
         !self.holds_from(params::NUMBERING_INDENT_SETTING_MODE)
     }
 
+    /// Whether the last place of the main rank in an equation in a line of text ends the line by
+    /// the room that it leaves of the line, a share of the column or of the line's stretched
+    /// spaces, rather than by the size of the equation's text (`TEXT_EQUATION_LINE_ROOM_MODE`).
+    #[must_use]
+    pub fn measures_text_equation_room_by_line(self) -> bool {
+        self.holds_from(params::TEXT_EQUATION_LINE_ROOM_MODE)
+    }
+
     /// Whether `w:splitPgBreakAndParaMark` keeps the paragraph-mark line after a page break at
     /// the end of a paragraph (before `SPLIT_MARK_IGNORED_MODE`).
     #[must_use]

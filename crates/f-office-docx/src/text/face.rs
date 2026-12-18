@@ -835,7 +835,14 @@ pub enum SpaceKind {
     /// all of it hangs past the line's end there, but a justified line neither stretches nor
     /// shrinks it. Its rank says whether the line takes it only where it holds no other place
     /// that fits.
-    Operator(OperatorRank),
+    Operator {
+        /// The rank of the place.
+        rank: OperatorRank,
+        /// The size of the run that holds it, the size of the equation's text at the place, in
+        /// half points, at most `u16::MAX`: Word's sizes stop at 3,276 half points. Two bytes
+        /// keep the glyph as small as before.
+        half_points: u16,
+    },
     /// A no-break space that a justified line stretches or shrinks as a free space, where the
     /// target gives it a plain space's share: a line does not break at it.
     NoBreak,
