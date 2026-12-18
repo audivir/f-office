@@ -2003,7 +2003,7 @@ struct Breaker<'a> {
     relation_mark: Option<BreakerMark<'a>>,
     /// The breaker as it stood after the line's last place of the main rank where an equation
     /// may break, when only places of the low rank follow it ([`Self::mark_operator_rank`]).
-    rank_mark: Option<BreakerMark<'a>>,
+    rank_mark: Option<RankMark<'a>>,
     /// Whether a part of a display equation that has no place to break did not fit a later
     /// line at the wrap indent ([`Frame::display_wrap`]).
     indent_fit: IndentFit,
@@ -2337,6 +2337,15 @@ struct BreakerMark<'a> {
     state: Box<Breaker<'a>>,
 }
 
+/// The breaker's state after a place of the main rank where an equation may break
+/// ([`Breaker::mark_operator_rank`]), with where the glyph of the place's operator ends, from the
+/// line's start.
+#[derive(Clone)]
+struct RankMark<'a> {
+    mark: BreakerMark<'a>,
+    glyph_end: Length,
+}
+
 impl Breaker<'_> {
     fn step(&mut self, pieces: &[Piece], i: usize) -> usize {
         if self.forced_break == Some(i) {
@@ -2589,13 +2598,7 @@ impl Breaker<'_> {
         if !is_relation_break_end(word) {
             return;
         }
-        let hanging: Length = word
-            .iter()
-            .rev()
-            .take_while(|piece| is_operator_space(piece))
-            .map(advance)
-            .sum();
-        if self.continuation_indent() + self.x - hanging < indent {
+        if self.continuation_indent() + self.x - hanging_operator_space(word) < indent {
             return;
         }
         let mut state = self.clone();
@@ -2617,12 +2620,20 @@ impl Breaker<'_> {
     }
 
     /// Keeps the breaker's state after `word`, which ends at `end` before `next`, where it ends
-    /// at a place of the main rank where an equation may break ([`place_rank`]); keeps the state
-    /// that it kept after a place of the low rank, and forgets it after every other end of a
-    /// word. A later word that does not fit on the line then ends the line at that place rather
-    /// than at a place of the low rank after it ([`Self::break_at_rank`]).
+    /// at a place of the main rank where an equation may break ([`place_rank`]), with where the
+    /// operator's glyph ends on the line; keeps the state that it kept after a place of the low
+    /// rank, and forgets it after every other end of a word. In a line of text, the space of a
+    /// relation is a place of the main rank too; in a display, a relation has its own mark
+    /// ([`Self::mark_relation_break`]). A later word that does not fit on the line then ends the
+    /// line at that place rather than at a place of the low rank after it
+    /// ([`Self::break_at_rank`]).
     fn mark_operator_rank(&mut self, word: &[Piece], next: Option<&Piece>, end: usize) {
-        match place_rank(word, next) {
+        let rank = if self.frame.display_wrap.is_none() && is_relation_break_end(word) {
+            Some(OperatorRank::Main)
+        } else {
+            place_rank(word, next)
+        };
+        match rank {
             Some(OperatorRank::Low) => {}
             Some(OperatorRank::Main) => {
                 let lines = std::mem::take(&mut self.lines);
@@ -2630,10 +2641,13 @@ impl Breaker<'_> {
                 self.lines = lines;
                 state.relation_mark = None;
                 state.rank_mark = None;
-                self.rank_mark = Some(BreakerMark {
-                    index: end,
-                    lines: self.lines.len(),
-                    state: Box::new(state),
+                self.rank_mark = Some(RankMark {
+                    mark: BreakerMark {
+                        index: end,
+                        lines: self.lines.len(),
+                        state: Box::new(state),
+                    },
+                    glyph_end: self.x - hanging_operator_space(word),
                 });
             }
             None => self.rank_mark = None,
@@ -2643,10 +2657,22 @@ impl Breaker<'_> {
     /// Where the line breaks when the word at `i` does not fit on it and
     /// [`Self::mark_operator_rank`] kept a place of the main rank earlier on the line, after
     /// which the line holds only places of the low rank: the breaker goes back to its state at
-    /// that place, where the line then ends. Returns the index to go on from, or `None` where
+    /// that place, where the line then ends. In a line of text it goes back only where the
+    /// place leaves at most [`crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM`] of the column's width
+    /// empty, from the end of the operator's glyph to the line's end; else the line ends at the
+    /// last place of the low rank that fits. Returns the index to go on from, or `None` where
     /// the line holds no such place.
     fn break_at_rank(&mut self, i: usize) -> Option<usize> {
-        let mark = self.rank_mark.take()?;
+        let RankMark { mark, glyph_end } = self.rank_mark.take()?;
+        if self.frame.display_wrap.is_none() {
+            let (part, whole) = crate::params::TEXT_EQUATION_MAIN_PLACE_ROOM;
+            let room = self.width() - glyph_end;
+            if i128::from(room.units()) * i128::from(whole)
+                > i128::from(self.frame.area_width.units()) * i128::from(part)
+            {
+                return None;
+            }
+        }
         self.go_back((mark.index, mark.lines, mark.state), i)
     }
 
@@ -5420,6 +5446,16 @@ fn is_relation_break_end(word: &[Piece]) -> bool {
     matches!(word, [.., before, last] if is_operator_space(before) && is_operator_space(last))
 }
 
+/// The width of the operator spaces at the end of `word` ([`is_operator_space`]), which hang
+/// where the line ends after it.
+fn hanging_operator_space(word: &[Piece]) -> Length {
+    word.iter()
+        .rev()
+        .take_while(|piece| is_operator_space(piece))
+        .map(advance)
+        .sum()
+}
+
 /// The glyph of a piece that is text of a run; none for a list label, which is not a run of
 /// the text and keeps its UAX 9 classes, and for a piece that is no glyph.
 pub(crate) const fn run_glyph(piece: &Piece) -> Option<&Glyph> {
@@ -6086,6 +6122,85 @@ mod tests {
         assert_eq!(texts(&lines), vec!["a+\u{a0}b+\u{a0}", "cd"]);
         assert_eq!(lines[0].last_visible(), Some(4));
         assert!(!is_space(&pieces[2]));
+    }
+
+    /// The pieces of `text`, of 10 units each, in an equation in a line of text: a no-break
+    /// space after `×` is the operator break space of the low rank, and every other no-break
+    /// space and hair space one of the main rank.
+    fn ranked_pieces(text: &str) -> Vec<Piece> {
+        let mut pieces = glyphs(text);
+        let mut before = None;
+        for piece in &mut pieces {
+            if let Piece::Glyph(g) = piece {
+                if matches!(g.ch, '\u{a0}' | '\u{200a}') {
+                    let rank = if before == Some('\u{d7}') {
+                        crate::text::OperatorRank::Low
+                    } else {
+                        crate::text::OperatorRank::Main
+                    };
+                    g.space = SpaceKind::Operator(rank);
+                }
+                before = Some(g.ch);
+            }
+        }
+        pieces
+    }
+
+    /// The lines of `left` letters `a`, `operator` with its break spaces, and products of `×`,
+    /// on a line of `width` in a column of `area`.
+    fn ranked_lines(left: usize, operator: &str, (width, area): (i64, i64)) -> Vec<String> {
+        let text = format!(
+            "{}{operator}b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e",
+            "a".repeat(left)
+        );
+        let mut f = frame(width);
+        f.area_width = Length::from_units(area);
+        texts(&break_lines(&ranked_pieces(&text), &f))
+    }
+
+    #[test]
+    fn a_line_of_text_ends_at_a_later_place_of_the_low_rank_where_the_main_place_leaves_much_room()
+    {
+        // On a line of 200, 0.188 of the column is 37.6. After 15 letters, the glyph of `+` ends
+        // at 160 and leaves 40: the line ends at the `×` after it, whose glyph ends at 190.
+        assert_eq!(
+            ranked_lines(15, "+\u{a0}", (200, 200)),
+            [
+                format!("{}+\u{a0}b\u{d7}\u{a0}", "a".repeat(15)),
+                "c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        // After 16 letters, `+` leaves 30, and the line ends there.
+        assert_eq!(
+            ranked_lines(16, "+\u{a0}", (200, 200)),
+            [
+                format!("{}+\u{a0}", "a".repeat(16)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+        // The share is of the column's width, not of the line's: on a line of 200 in a column
+        // of 240, 0.188 of the column is 45.12, and the 40 that `+` leaves after 15 letters are
+        // less.
+        assert_eq!(
+            ranked_lines(15, "+\u{a0}", (200, 240)),
+            [
+                format!("{}+\u{a0}", "a".repeat(15)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_relation_in_a_line_of_text_is_a_place_of_the_main_rank() {
+        // After 16 letters, `=` ends at 170 and leaves 30 of the line of 200: the line ends
+        // after its hair space and break space rather than at the later `×`.
+        assert_eq!(
+            ranked_lines(16, "=\u{200a}\u{a0}", (200, 200)),
+            [
+                format!("{}=\u{200a}\u{a0}", "a".repeat(16)),
+                "b\u{d7}\u{a0}c\u{d7}\u{a0}d\u{d7}\u{a0}e".to_owned()
+            ]
+        );
     }
 
     #[test]

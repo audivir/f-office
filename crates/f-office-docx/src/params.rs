@@ -355,6 +355,15 @@ pub const DEFAULT_TAB_DISTANCE: i64 = 720;
 /// - status: specified
 pub const DISPLAY_WRAP_INDENT: i64 = 1440;
 
+/// In an equation in a line of text, the largest share of the column's width that the last
+/// place of the main rank on a line (a binary operator or a relation) may leave empty, from the
+/// end of its operator's glyph to the line's end, for the line to end there when a later place
+/// of the low rank (`×`, `/`, `\`) fits too: 188 thousandths.
+///
+/// - unit: share of the column's width
+/// - status: fitted
+pub const TEXT_EQUATION_MAIN_PLACE_ROOM: (i64, i64) = (188, 1000);
+
 /// The hyphenation zone when the settings turn automatic hyphenation on and give no zone
 /// (ECMA-376 Part 1, 17.15.1.53).
 ///
