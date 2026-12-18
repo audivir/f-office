@@ -2042,8 +2042,13 @@ impl Layout<'_> {
                         Length::ZERO
                     };
                     let fonts = self.shaper.fonts();
+                    let across = decisions::upright_across(
+                        &self.context.quirks,
+                        &self.device,
+                        (glyphs.size, axis),
+                    );
                     self.items.extend(
-                        upright_east_asian(glyphs, axis, turn, |gid| {
+                        upright_east_asian(glyphs, across, turn, |gid| {
                             fonts
                                 .vertical_origin_y(face.font, gid)
                                 .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)))
@@ -2328,10 +2333,11 @@ fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
 /// its glyphs of the East Asian font side in a run of its own that stands upright on the page
 /// ([`TurnedGlyphs::EastAsianUpright`]): each of those glyphs is turned back, its em box starting
 /// at its origin along the line, where its vertical origin `top_of(glyph)` above the baseline lies,
-/// and centred across the line on the axis `axis` above the baseline.
+/// and centred across the line on its axis, so that its side toward the descent lies `across`
+/// from the baseline ([`decisions::upright_across`]).
 fn upright_east_asian(
     run: GlyphRun,
-    axis: Length,
+    across: Length,
     turn: Turn,
     top_of: impl Fn(u32) -> Length,
 ) -> Vec<GlyphRun> {
@@ -2351,9 +2357,8 @@ fn upright_east_asian(
         yy: turn.yy,
     };
     // The upright glyph's origin lies `top_of(glyph)` along the line from the glyph's origin, and
-    // its left edge half an em below the axis, which in a line that runs down the page lies down
-    // the frame.
-    let across_shift = run.size.div_toward_zero(2) - axis;
+    // its left edge `across` below the baseline, which in a line that runs down the page lies
+    // down the frame.
     let stood = Some(run.turn.map_or(back, |own| after(back, own)));
     let template = GlyphRun {
         text: String::new(),
@@ -2381,7 +2386,7 @@ fn upright_east_asian(
                         } else {
                             Length::ZERO
                         },
-                    y: glyph.y + if stands { across_shift } else { Length::ZERO },
+                    y: glyph.y + if stands { across } else { Length::ZERO },
                     text_start: glyph.text_start - start,
                     text_end: glyph.text_end - start,
                     ..*glyph

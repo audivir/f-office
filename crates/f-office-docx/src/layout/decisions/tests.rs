@@ -7,7 +7,7 @@ use super::{
     inline_picture_cut, justifies_east_asian, kept_end_spaces, lowered_picture_ascent,
     opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
     share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, vinculum_rounding, vml_metafile_shift,
+    translucent_paint, upright_across, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -24,7 +24,7 @@ use crate::quirks::{
     EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    UnderlineRoom, UnderlineSize, VmlPictureRoom, WmfForm,
+    UnderlineRoom, UnderlineSize, UprightAcross, VmlPictureRoom, WmfForm,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -367,6 +367,27 @@ fn ends_a_line_of_check_boxes_at_the_whole_dot_step_of_its_last_box_where_the_ta
     );
     // A target that keeps the line's exact start gives it no end.
     assert_eq!(aligned_check_box_end(&unended, &device, (x, width)), None);
+}
+
+#[test]
+fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
+    let base = Profile::base();
+    let drawn = base.with_variant(UprightAcross::DrawnDots).quirks();
+    let exact = base.with_variant(UprightAcross::Exact).quirks();
+    let device = Device::per_inch(600).unwrap();
+    // 10.5 pt is 87.5 dots, drawn at 88; the axis lies 92/256 of the size above the baseline.
+    let size = Length::from_half_points(21).unwrap();
+    let axis = size.checked_mul(92).unwrap().div_toward_zero(256);
+    // Half the drawn size, 44 dots, less the axis at the drawn size, 31.625 dots rounded to 32.
+    assert_eq!(
+        upright_across(&drawn, &device, (size, axis)),
+        device.dots(12)
+    );
+    // The exact distance is 36/256 of the size, about 12.3 dots.
+    assert_eq!(
+        upright_across(&exact, &device, (size, axis)),
+        size.div_toward_zero(2) - axis
+    );
 }
 
 #[test]

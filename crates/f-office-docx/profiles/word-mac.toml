@@ -314,6 +314,11 @@ value = "Upright"
 [quirks.TurnedAcrossDots]
 value = "FrameDots"
 
+# An upright East Asian glyph of a turned frame lies across its line at its exact distance from
+# the baseline.
+[quirks.UprightAcross]
+value = "Exact"
+
 # An inline picture of a turned cell's text stays upright where the frame drew it.
 [quirks.TurnedPicture]
 value = "InFrame"

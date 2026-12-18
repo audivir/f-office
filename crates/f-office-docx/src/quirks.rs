@@ -2094,6 +2094,26 @@ pub enum TurnedAcrossDots {
 }
 quirk!(TurnedAcrossDots: FrameDots, PageDots);
 
+/// Where an East Asian glyph that a turned frame stands upright lies across its line
+/// (`layout::line::draw`): its em box is centred on the line's axis, which lies half the largest
+/// win ascent less the largest win descent of the line's faces above the baseline, so that its
+/// side toward the descent lies half the size less the axis from the baseline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UprightAcross {
+    /// At that exact distance from the baseline.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// At that distance in whole dots: half the drawn size, the size in whole dots, rounded to
+    /// the nearest dot with a half up, less the axis at the drawn size rounded the same way.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DrawnDots,
+}
+quirk!(UprightAcross: Exact, DrawnDots);
+
 /// Where an inline picture of a turned cell's text is drawn (`layout::table::turned`): the
 /// text of a cell whose text direction is `btLr` or `tbRl` is laid out upright in a frame that
 /// is then turned onto the cell.
@@ -9969,6 +9989,8 @@ pub struct Quirks {
     pub(crate) turned_line_room: TurnedLineRoom,
     /// See [`TurnedAcrossDots`].
     pub(crate) turned_across_dots: TurnedAcrossDots,
+    /// See [`UprightAcross`].
+    pub(crate) upright_across: UprightAcross,
     /// See [`TurnedPicture`].
     pub(crate) turned_picture: TurnedPicture,
     /// See [`BorderDashes`].
@@ -10782,6 +10804,7 @@ pub const NAMES: &[&str] = &[
     EdgeTableText::NAME,
     TurnedLineRoom::NAME,
     TurnedAcrossDots::NAME,
+    UprightAcross::NAME,
     TurnedPicture::NAME,
     BorderDashes::NAME,
     ThreeDBorders::NAME,
@@ -11243,6 +11266,7 @@ impl Quirks {
             edge_table_text: one(variant)?,
             turned_line_room: one(variant)?,
             turned_across_dots: one(variant)?,
+            upright_across: one(variant)?,
             turned_picture: one(variant)?,
             border_dashes: one(variant)?,
             three_d_borders: one(variant)?,
@@ -11672,6 +11696,7 @@ impl Quirks {
             |quirks| chosen(quirks.edge_table_text),
             |quirks| chosen(quirks.turned_line_room),
             |quirks| chosen(quirks.turned_across_dots),
+            |quirks| chosen(quirks.upright_across),
             |quirks| chosen(quirks.turned_picture),
             |quirks| chosen(quirks.border_dashes),
             |quirks| chosen(quirks.three_d_borders),

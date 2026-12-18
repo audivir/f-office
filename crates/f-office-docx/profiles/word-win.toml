@@ -616,6 +616,11 @@ value = "GrownEastAsianRoom"
 [quirks.TurnedAcrossDots]
 value = "PageDots"
 
+# An upright East Asian glyph of a turned frame lies across its line half the drawn size in
+# whole dots, rounded, less the line's axis at the drawn size, rounded, from the baseline.
+[quirks.UprightAcross]
+value = "DrawnDots"
+
 # An inline picture of a turned cell's text stays upright on the page: on its line it takes its
 # height along and its width across, and for btLr it lies at the mirror place of its room along
 # the cell.

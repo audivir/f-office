@@ -76,8 +76,8 @@ use crate::quirks::{
     PolygonWrap, RestartSide, RightToLeftEdge, RightToLeftEndSpace, RightToLeftSectionColumns,
     SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing, SpaceAfterFill, StepEnd,
     StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15, TableJoints, TextBoxClip,
-    TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, VmlAlignedBox,
-    VmlBoxOutline, WidowForecast, WordPerfectJustification,
+    TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, UprightAcross,
+    VmlAlignedBox, VmlBoxOutline, WidowForecast, WordPerfectJustification,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -3963,6 +3963,29 @@ pub(in crate::layout) fn page_dots_turn<T>(quirks: &Quirks, turn: T) -> Option<T
         TurnedAcrossDots::FrameDots => None,
         // quirk: TurnedAcrossDots::PageDots (src/quirks.rs)
         TurnedAcrossDots::PageDots => Some(turn),
+    }
+}
+
+/// How far across its line an East Asian glyph of a run of `size` that a turned frame stands
+/// upright lies from the baseline toward the descent, where the line's axis lies `axis` above
+/// the baseline: half the size less the axis, at that exact distance, or in whole dots of the
+/// drawn size (`UprightAcross::DrawnDots`).
+pub(in crate::layout) fn upright_across(
+    quirks: &Quirks,
+    device: &Device,
+    (size, axis): (Length, Length),
+) -> Length {
+    match quirks.upright_across {
+        UprightAcross::Exact => size.div_toward_zero(2) - axis,
+        // quirk: UprightAcross::DrawnDots (src/quirks.rs)
+        UprightAcross::DrawnDots => {
+            let drawn = device.snap(size);
+            let drawn_axis = axis
+                .checked_mul(drawn.units())
+                .and_then(|scaled| scaled.checked_div_round(size.units()))
+                .unwrap_or(axis);
+            device.snap(drawn.div_toward_zero(2)) - device.snap(drawn_axis)
+        }
     }
 }
 
