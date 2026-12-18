@@ -5,9 +5,7 @@ use std::fmt::Write as _;
 
 use f_office_drawingml::shape::ShapeLook;
 use f_office_paint::{Group, GroupClip, Item, Point, Rgb, stroke};
-use f_office_units::scale::{
-    DRAWING_WHOLE, HALF_POINTS_PER_POINT, PERCENT, TENTHS, THOUSANDTHS_DIGITS,
-};
+use f_office_units::scale::{DRAWING_WHOLE, HALF_POINTS_PER_POINT};
 use f_office_units::{Edges, Length};
 
 use super::labels::ChartText;
@@ -17,21 +15,11 @@ use crate::chart::{
     ChartGroup, Columns, Decimal, Series, Trendline, TrendlineLabel, TrendlineRichRun,
     TrendlineType,
 };
-use crate::params::{CHART_DATA_LABEL_GAP, CHART_DATA_LABEL_INSETS};
+use crate::params::{
+    CHART_DATA_LABEL_GAP, CHART_DATA_LABEL_INSETS, CHART_TRENDLINE_CURVE_SAMPLES,
+    CHART_TRENDLINE_SCRIPT_SCALE, CHART_TRENDLINE_SUPERSCRIPT_BASELINE,
+};
 use crate::props::RunProps;
-
-/// Number of evenly spaced curve samples for non-linear trendlines (`poly`, `exp`, `log`, `power`).
-const CURVE_SAMPLES: i64 = PERCENT;
-/// DrawingML subscript/superscript font scale numerator (`2 / 3`).
-const SCRIPT_SCALE_NUM: i64 = 2;
-
-fn script_scale_den() -> i64 {
-    i64::try_from(THOUSANDTHS_DIGITS).unwrap_or(1)
-}
-
-fn superscript_baseline() -> i64 {
-    DRAWING_WHOLE * script_scale_den() / TENTHS
-}
 
 /// Fitted regression model ready to evaluate, sample, and format.
 #[derive(Clone, Debug)]
@@ -140,7 +128,7 @@ fn sup_run(text: String) -> TrendlineRichRun {
         size: None,
         bold: None,
         italic: None,
-        baseline: superscript_baseline(),
+        baseline: CHART_TRENDLINE_SUPERSCRIPT_BASELINE,
         fill: None,
     }
 }
@@ -280,7 +268,7 @@ fn sample_curve(
     let count = if fitted.kind == TrendlineType::Linear {
         1
     } else {
-        usize::try_from(CURVE_SAMPLES).ok()?
+        CHART_TRENDLINE_CURVE_SAMPLES
     };
     let span = x_end.sub(x_start)?;
     let denom = Fixed::from_usize(count)?;
@@ -630,9 +618,9 @@ impl Layout<'_> {
         let mut width = Length::ZERO;
         for run in runs {
             let base_sz = run.size.unwrap_or(lbl.size);
-            let scale_den = script_scale_den();
+            let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
             let eff_sz = if run.baseline != 0 {
-                (base_sz * SCRIPT_SCALE_NUM + scale_den / 2) / scale_den
+                (base_sz * scale_num + scale_den / 2) / scale_den
             } else {
                 base_sz
             };

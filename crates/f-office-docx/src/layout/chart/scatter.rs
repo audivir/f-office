@@ -47,7 +47,7 @@ impl Layout<'_> {
             }
             None => ValueAxis::over_xy(x_values.iter().flatten().copied(), x_scale, most)?,
         };
-        apply_scatter_y_crossing(&mut axis, chart.scatter_cross_between.y_between);
+        axis.apply_cross_between(chart.scatter_cross_between.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
         let left = self.scatter_plot_left(chart, &props, &axis, (frame, plot), manual_inner)?;
         Some((axis, left, right))
@@ -248,14 +248,4 @@ pub(super) fn x_units_in_span(span: Length, zero: Length) -> i64 {
     i64::try_from(room.div_euclid(unit))
         .unwrap_or(CHART_AXIS_STEPS)
         .clamp(1, CHART_AXIS_STEPS)
-}
-
-fn apply_scatter_y_crossing(axis: &mut ValueAxis, y_between: bool) {
-    if y_between && axis.low.digits.is_negative() {
-        let half_neg = Decimal {
-            digits: -(TENTHS / 2),
-            exponent: -1,
-        };
-        axis.crossing = half_neg.clamp(axis.low, axis.high);
-    }
 }

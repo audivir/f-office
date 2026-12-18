@@ -3,7 +3,7 @@
 
 use f_office_drawingml::color::{DrawColor, SchemeSlot};
 use f_office_drawingml::shape::{Geometry, ShapeLook};
-use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, TENTHS, THOUSANDTHS_DIGITS};
+use f_office_units::scale::{HALF_POINTS_PER_POINT, PERCENT, TENTHS};
 use f_office_warnings::Warnings;
 use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
@@ -13,6 +13,7 @@ use super::{
     StyleLineMode, line_look, read_label_box, read_value, text_font, text_size, val_case,
 };
 use crate::ns::{A, C};
+use crate::params::CHART_TRENDLINE_MAX_ORDER;
 use crate::props::FontRef;
 use crate::reader::PartReader;
 use crate::reader::settings::PlotRules;
@@ -190,8 +191,6 @@ const ZERO_DEC: Decimal = Decimal {
     exponent: 0,
 };
 const MIN_POLY_ORDER: u8 = 2;
-/// ECMA-376 `ST_Order` maximum polynomial degree (`6`).
-const MAX_POLY_ORDER: usize = 2 * THOUSANDTHS_DIGITS;
 const MIN_MA_PERIOD: u32 = 2;
 
 impl TrendlineMarkup {
@@ -214,10 +213,9 @@ impl TrendlineMarkup {
         let kind = match raw_kind {
             RawTrendlineType::Linear => TrendlineType::Linear,
             RawTrendlineType::Poly => {
-                let max_order = u8::try_from(MAX_POLY_ORDER).unwrap_or(MIN_POLY_ORDER);
                 let order = read_value(reader, node, "order", |s| s.parse::<u8>().ok())
                     .unwrap_or(MIN_POLY_ORDER)
-                    .clamp(MIN_POLY_ORDER, max_order);
+                    .clamp(MIN_POLY_ORDER, CHART_TRENDLINE_MAX_ORDER);
                 TrendlineType::Poly { order }
             }
             RawTrendlineType::Exp => TrendlineType::Exp,

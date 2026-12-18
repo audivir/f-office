@@ -1,31 +1,22 @@
 //! Pure-integer 128-bit fixed-point arithmetic (`10^12` scale) and Householder QR ordinary least
 //! squares regression for chart trendlines, bit-identical across native and WASM targets.
 
-use f_office_units::scale::{PERCENT, TENTHS, THOUSANDTHS, THOUSANDTHS_DIGITS};
+use f_office_units::scale::TENTHS;
 
 use crate::chart::Decimal;
 use crate::fields_eval::mul_div_u128_round_half_away;
+use crate::params::{
+    CHART_TRENDLINE_AUTO_DECIMALS, CHART_TRENDLINE_AUTO_SIG_DIGITS, CHART_TRENDLINE_DECIMAL_DIGITS,
+    CHART_TRENDLINE_EXP_SHIFT_LIMIT, CHART_TRENDLINE_FIXED_DIGITS, CHART_TRENDLINE_LN_TWO_DENOM,
+    CHART_TRENDLINE_RANK_EPS, CHART_TRENDLINE_SERIES_STEPS,
+};
 
-/// Fractional decimal digits of [`Fixed`] (`12`).
-const FIXED_DIGITS: usize = 2 * 2 * THOUSANDTHS_DIGITS;
-/// Fixed-point unit `1.0` (`10^12`).
-const SCALE: i128 =
-    (THOUSANDTHS as i128) * (THOUSANDTHS as i128) * (THOUSANDTHS as i128) * (THOUSANDTHS as i128);
+/// Fixed-point unit `1.0` (`10^CHART_TRENDLINE_FIXED_DIGITS`).
+const SCALE: i128 = (TENTHS as i128).pow(CHART_TRENDLINE_FIXED_DIGITS);
 const SCALE_U: u128 = SCALE.unsigned_abs();
-/// Output decimal digits when converting [`Fixed`] back to [`Decimal`] (`6`).
-const DECIMAL_OUT_DIGITS: usize = 2 * THOUSANDTHS_DIGITS;
-/// Divisor from `10^12` to `10^6` (`10^6`).
-const DECIMAL_OUT_DIV: i128 = (THOUSANDTHS as i128) * (THOUSANDTHS as i128);
-/// Small non-zero floor (`10^-9` = `1_000` in `10^12` units) for rank/variance checks.
-const TINY: u128 = (THOUSANDTHS as i128).unsigned_abs();
-/// Maximum fractional digits for Excel/Word `General` trendline coefficients (`4`).
-const AUTO_MAX_DECIMALS: usize = 2 + 2;
-/// Significant digits for Excel/Word `General` trendline coefficients (`5`).
-const AUTO_SIG_DIGITS: usize = 2 + THOUSANDTHS_DIGITS;
-/// Number of Taylor/atanh iterations for `ln` and `exp` (`20`, full 12-digit convergence).
-const SERIES_STEPS: i64 = 2 * TENTHS;
-/// Denominator `3` in `ln(2) = 2 * atanh(1/3)`.
-const LN_TWO_DENOM: usize = THOUSANDTHS_DIGITS;
+/// Divisor from `10^12` to `10^6` (`10^(FIXED_DIGITS - DECIMAL_DIGITS)`).
+const DECIMAL_OUT_DIV: i128 =
+    (TENTHS as i128).pow(CHART_TRENDLINE_FIXED_DIGITS - CHART_TRENDLINE_DECIMAL_DIGITS);
 
 /// Signed fixed-point real number scaled by `10^12` (`±1.7e26` range, 12 fractional digits).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -52,7 +43,9 @@ impl Fixed {
         if digits == 0 {
             return Some(Self::ZERO);
         }
-        let shift = d.exponent.checked_add(i32::try_from(FIXED_DIGITS).ok()?)?;
+        let shift = d
+            .exponent
+            .checked_add(i32::try_from(CHART_TRENDLINE_FIXED_DIGITS).ok()?)?;
         let ten = i128::from(TENTHS);
         let raw = if shift >= 0 {
             let pow = ten.checked_pow(u32::try_from(shift).ok()?)?;
@@ -69,7 +62,7 @@ impl Fixed {
     pub(super) fn to_decimal(self) -> Option<Decimal> {
         let scaled = round_div_i128(self.0, DECIMAL_OUT_DIV)?;
         let digits = i64::try_from(scaled).ok()?;
-        let exponent = -i32::try_from(DECIMAL_OUT_DIGITS).ok()?;
+        let exponent = -i32::try_from(CHART_TRENDLINE_DECIMAL_DIGITS).ok()?;
         Some(Decimal { digits, exponent }.normalized())
     }
 
@@ -89,7 +82,7 @@ impl Fixed {
     }
 
     pub(super) const fn is_tiny(self) -> bool {
-        self.0.unsigned_abs() < TINY
+        self.0.unsigned_abs() < CHART_TRENDLINE_RANK_EPS
     }
 
     pub(super) const fn add(self, rhs: Self) -> Option<Self> {
@@ -182,14 +175,15 @@ impl Fixed {
         let mag = self.0.unsigned_abs();
         let whole = mag / SCALE_U;
         let decimals = if whole >= 1 {
-            AUTO_SIG_DIGITS
+            CHART_TRENDLINE_AUTO_SIG_DIGITS
                 .saturating_sub(count_digits(whole))
-                .min(AUTO_MAX_DECIMALS)
+                .min(CHART_TRENDLINE_AUTO_DECIMALS)
         } else {
-            AUTO_MAX_DECIMALS
+            CHART_TRENDLINE_AUTO_DECIMALS
         };
         let ten = u128::try_from(TENTHS).unwrap_or(1);
-        let drop_pow = ten.pow(u32::try_from(FIXED_DIGITS - decimals).unwrap_or(0));
+        let drop_pow = ten
+            .pow(CHART_TRENDLINE_FIXED_DIGITS.saturating_sub(u32::try_from(decimals).unwrap_or(0)));
         let rounded = (mag + drop_pow / 2) / drop_pow;
         if rounded == 0 {
             return "0".to_owned();
@@ -233,7 +227,7 @@ fn reduce_to_unit_interval(mut mantissa: Fixed) -> Option<(Fixed, i64)> {
 fn exp_taylor(rem: Fixed) -> Option<Fixed> {
     let mut term = Fixed::ONE;
     let mut sum = Fixed::ONE;
-    for step in 1..=SERIES_STEPS {
+    for step in 1..=CHART_TRENDLINE_SERIES_STEPS {
         term = term.mul(rem)?.div(Fixed::from_i64(step)?)?;
         sum = sum.add(term)?;
         if term.0 == 0 {
@@ -262,7 +256,7 @@ fn atanh_series(arg: Fixed) -> Option<Fixed> {
     let arg_sq = arg.mul(arg)?;
     let mut pow = arg;
     let mut sum = Fixed::ZERO;
-    for step in 0..SERIES_STEPS {
+    for step in 0..CHART_TRENDLINE_SERIES_STEPS {
         let denom = Fixed::from_i64(2 * step + 1)?;
         let term = pow.div(denom)?;
         sum = sum.add(term)?;
@@ -275,12 +269,12 @@ fn atanh_series(arg: Fixed) -> Option<Fixed> {
 }
 
 fn ln_two() -> Option<Fixed> {
-    let third = Fixed::ONE.div(Fixed::from_usize(LN_TWO_DENOM)?)?;
+    let third = Fixed::ONE.div(Fixed::from_usize(CHART_TRENDLINE_LN_TWO_DENOM)?)?;
     atanh_series(third)?.mul(Fixed::from_i64(2)?)
 }
 
 fn scale_pow2(mut val: Fixed, shift_k: i64) -> Option<Fixed> {
-    if !(-PERCENT..=PERCENT).contains(&shift_k) {
+    if !(-CHART_TRENDLINE_EXP_SHIFT_LIMIT..=CHART_TRENDLINE_EXP_SHIFT_LIMIT).contains(&shift_k) {
         return None;
     }
     if shift_k >= 0 {

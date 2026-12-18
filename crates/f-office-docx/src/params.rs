@@ -1874,6 +1874,82 @@ pub const CHART_RADAR_CATEGORY_GAP: (i64, i64) = (2, 49);
 /// - unit: points
 /// - status: measured
 pub const CHART_RADAR_DATA_LABEL_GAP: Length = point_parts(1_080, PERCENT);
+/// Fractional decimal digits of the 128-bit fixed-point arithmetic used for chart trendline
+/// regression (`10^12` scale).
+///
+/// - unit: decimal digits
+/// - status: derived
+pub const CHART_TRENDLINE_FIXED_DIGITS: u32 = 12;
+/// Fractional decimal digits kept when converting a fitted chart trendline value back to
+/// `Decimal` (`10^-6` precision).
+///
+/// - unit: decimal digits
+/// - status: derived
+pub const CHART_TRENDLINE_DECIMAL_DIGITS: u32 = 6;
+/// Small non-zero floor (`10^-9` = `1_000` in `10^12` fixed-point units) for Householder QR rank
+/// and R² variance checks in chart trendline regression.
+///
+/// - unit: 10^-12 fixed units
+/// - status: derived
+pub const CHART_TRENDLINE_RANK_EPS: u128 = 1_000;
+/// Maximum fractional digits shown for automatic `General` chart trendline equation coefficients
+/// and `R²` values: 4.
+///
+/// - unit: decimal digits
+/// - status: measured
+pub const CHART_TRENDLINE_AUTO_DECIMALS: usize = 4;
+/// Significant digits shown for automatic `General` chart trendline equation coefficients: 5.
+///
+/// - unit: significant digits
+/// - status: measured
+pub const CHART_TRENDLINE_AUTO_SIG_DIGITS: usize = 5;
+/// Taylor / `atanh` iteration count for fixed-point `ln` and `exp` in chart trendline regression
+/// (20 terms for full 12-digit convergence).
+///
+/// - unit: iterations
+/// - status: derived
+pub const CHART_TRENDLINE_SERIES_STEPS: i64 = 20;
+/// Denominator `3` in the mathematical identity `ln(2) = 2 * atanh(1/3)`.
+///
+/// - unit: ratio
+/// - status: specified
+pub const CHART_TRENDLINE_LN_TWO_DENOM: usize = 3;
+/// Maximum binary exponent shift `±100` permitted in fixed-point `exp` during chart trendline
+/// evaluation before returning overflow/underflow.
+///
+/// - unit: binary exponent
+/// - status: limit
+pub const CHART_TRENDLINE_EXP_SHIFT_LIMIT: i64 = 100;
+/// Maximum polynomial degree permitted for `<c:trendlineType val="poly"/>` (`ST_Order`, ECMA-376
+/// Part 1, 21.2.3.32): 6.
+///
+/// - unit: polynomial order
+/// - status: specified
+pub const CHART_TRENDLINE_MAX_ORDER: u8 = 6;
+/// Number of evenly spaced curve segments sampled along non-linear chart trendlines (`poly`,
+/// `exp`, `log`, `power`): 100.
+///
+/// - unit: segments
+/// - status: measured
+pub const CHART_TRENDLINE_CURVE_SAMPLES: usize = 100;
+/// Font-size scale factor for subscript and superscript runs in `<c:trendlineLbl>` equation
+/// labels: 2/3 of the base run size.
+///
+/// - unit: share
+/// - status: measured
+pub const CHART_TRENDLINE_SCRIPT_SCALE: (i64, i64) = (2, 3);
+/// DrawingML `a:rPr baseline` value for superscript exponents in automatic `<c:trendlineLbl>`
+/// equations: `+30%` (`30_000` thousandths of a percent).
+///
+/// - unit: thousandths of a percent
+/// - status: specified
+pub const CHART_TRENDLINE_SUPERSCRIPT_BASELINE: i64 = 30_000;
+/// Crossing offset in tenths (`-0.5`, written as `-5` tenths) applied to a scatter or bubble value
+/// axis with explicit `<c:crossBetween val="between"/>` when the axis minimum is negative.
+///
+/// - unit: tenths
+/// - status: measured
+pub const CHART_SCATTER_CROSS_BETWEEN_TENTHS: i64 = -5;
 
 // Justified lines.
 

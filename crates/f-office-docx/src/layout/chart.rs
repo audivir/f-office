@@ -35,10 +35,11 @@ use crate::params::{
     CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP,
     CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP,
     CHART_LINES_VALUE_BASELINE_DESCENTS, CHART_LINES_VALUE_BASELINE_PARTS,
-    CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_STYLE_LINE_STYLES,
-    CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP,
-    CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP,
-    CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
+    CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_SCATTER_CROSS_BETWEEN_TENTHS,
+    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
+    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
+    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
+    MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -215,16 +216,7 @@ impl ValueAxis {
         let mut axis = Self::unadjusted_for_chart(chart, most)?;
         match chart.category_crossing {
             Some(CategoryCrossing::AutoZero) | None => {
-                if axis.log_base.is_none()
-                    && chart.scatter_cross_between.x_between
-                    && axis.low.digits.is_negative()
-                {
-                    let half_neg = Decimal {
-                        digits: -(TENTHS / 2),
-                        exponent: -1,
-                    };
-                    axis.crossing = half_neg.clamp(axis.low, axis.high);
-                }
+                axis.apply_cross_between(chart.scatter_cross_between.x_between);
             }
             Some(CategoryCrossing::Min) => axis.crossing = axis.low,
             Some(CategoryCrossing::Max) => axis.crossing = axis.high,
@@ -304,6 +296,18 @@ impl ValueAxis {
             ChartGroup::Scatter { .. } => Self::over_xy(all.into_iter(), chart.scale, most),
             ChartGroup::Radar(_) => Self::over_radar(all.into_iter(), chart.scale, most),
             _ => Self::over(all.into_iter(), chart.scale, most),
+        }
+    }
+
+    /// Shifts the axis crossing to `clamp(-0.5, low, high)` when `between` is set on a linear
+    /// scatter or bubble axis whose minimum is negative.
+    pub(super) fn apply_cross_between(&mut self, between: bool) {
+        if self.log_base.is_none() && between && self.low.digits.is_negative() {
+            let half_neg = Decimal {
+                digits: CHART_SCATTER_CROSS_BETWEEN_TENTHS,
+                exponent: -1,
+            };
+            self.crossing = half_neg.clamp(self.low, self.high);
         }
     }
 
