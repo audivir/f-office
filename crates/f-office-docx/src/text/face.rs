@@ -781,6 +781,13 @@ impl Glyph {
                 && self.ch != '\u{00AD}'
                 && !('\u{E000}'..='\u{F8FF}').contains(&self.ch))
     }
+
+    /// Which part of a horizontal run that stands upright the glyph is; none for a glyph of no
+    /// such run.
+    #[must_use]
+    pub(crate) fn horizontal_part(&self) -> Option<HorizontalPart> {
+        self.horizontal.map(|horizontal| horizontal.part)
+    }
 }
 
 #[cfg(test)]
@@ -1181,9 +1188,22 @@ pub struct Glyph {
     pub(crate) unsticky_ea_face: Option<FaceIndex>,
     /// Where the glyph comes from: the document's text, or a kashida that a justified line adds.
     pub(crate) source: GlyphSource,
-    /// Which part of a horizontal run that stands upright in its vertical line the glyph is;
-    /// none for a glyph of no such run.
-    pub(crate) horizontal: Option<HorizontalPart>,
+    /// Which part of a horizontal run that stands upright in its vertical line the glyph is,
+    /// and its step across the line; none for a glyph of no such run.
+    pub(crate) horizontal: Option<HorizontalGlyph>,
+}
+
+/// A glyph of a horizontal run (`w:eastAsianLayout` with `w:vert` on) that stands upright in
+/// its vertical line as one block: which part of the run it is, and its step across the line to
+/// the next glyph of the run.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HorizontalGlyph {
+    /// Which part of the run the glyph is.
+    pub(crate) part: HorizontalPart,
+    /// The glyph's step across the line to the next glyph of its run: its advance as the run's
+    /// text measures it, with the run's character spacing, the glyph's pair kerning and the pitch
+    /// of the section's grid of characters.
+    pub(crate) across: Length,
 }
 
 /// Which part of a horizontal run (`w:eastAsianLayout` with `w:vert` on) a glyph is, where the
@@ -1200,7 +1220,7 @@ pub(crate) enum HorizontalPart {
 impl HorizontalPart {
     /// Whether the glyph `next` continues the horizontal run of the glyph `before`.
     pub(crate) fn continues(before: &Glyph, next: &Glyph) -> bool {
-        before.horizontal.is_some() && next.horizontal == Some(Self::Continues)
+        before.horizontal.is_some() && next.horizontal_part() == Some(Self::Continues)
     }
 }
 

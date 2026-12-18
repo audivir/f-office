@@ -23,12 +23,9 @@ const NO_BREAK_SPACE: char = '\u{a0}';
 
 /// One unit of paragraph content after measuring.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(
-    target_arch = "wasm32",
-    expect(
-        clippy::large_enum_variant,
-        reason = "nearly every piece is a glyph, and boxing it would end the `Copy` of a piece"
-    )
+#[expect(
+    clippy::large_enum_variant,
+    reason = "nearly every piece is a glyph, and boxing it would end the `Copy` of a piece"
 )]
 pub enum Piece {
     /// A glyph.

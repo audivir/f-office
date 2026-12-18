@@ -530,7 +530,7 @@ impl Layout<'_> {
         let glyph_of_piece = (glyph.ch, self.shaper.drawn_id(glyph).0, Some(index));
         builder.push(glyph_of_piece, at, placed, trailing);
         if glyph.horizontal.is_some() {
-            let shaping = (&self.shaper, &self.device);
+            let shaping = (self.shaper.faces(), &self.device);
             builder
                 .horizontal
                 .extend(horizontal_runs::place_in(&line.placed, index, shaping));
@@ -2964,7 +2964,7 @@ impl RunBuilder {
     /// that stands upright where it holds one, else of no such run.
     fn takes(&self, glyph: &crate::text::Glyph) -> bool {
         self.face == glyph.face
-            && match glyph.horizontal {
+            && match glyph.horizontal_part() {
                 None => self.horizontal.is_empty(),
                 Some(HorizontalPart::Starts) => false,
                 Some(HorizontalPart::Continues) => !self.horizontal.is_empty(),

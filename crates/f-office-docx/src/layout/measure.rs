@@ -2349,8 +2349,9 @@ impl Layout<'_> {
     /// Adds the pitch of the section's character grid to each glyph whose run snaps to the grid
     /// (`w:rPr/w:snapToGrid`, on by default; runs listed in `off_grid` turned it off): the whole
     /// pitch to an unshortened full-width cell (a [`CharacterClass::FullWidthCell`] character or
-    /// a full-em glyph on the East Asian font side), and half of it to any other glyph (including
-    /// a punctuation mark shortened by East Asian punctuation kerning).
+    /// a full-em glyph on the East Asian font side) and to a glyph of a horizontal run that
+    /// stands upright, which takes it across the line, and half of it to any other glyph
+    /// (including a punctuation mark shortened by East Asian punctuation kerning).
     fn char_grid(&self, pieces: &mut [Piece], off_grid: &[u32]) {
         let Some(pitch) = self.section.char_pitch else {
             return;
@@ -2359,7 +2360,7 @@ impl Layout<'_> {
             if let Piece::Glyph(glyph) = piece
                 && snaps_to_grid(glyph, off_grid)
             {
-                let added = if self.is_full_grid_cell(glyph) {
+                let added = if self.is_full_grid_cell(glyph) || glyph.horizontal.is_some() {
                     pitch
                 } else {
                     glyph.punctuation_half.add_grid_pitch(pitch);

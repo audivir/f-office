@@ -944,11 +944,11 @@ impl Layout<'_> {
     ) -> (Length, Length, Option<i64>) {
         let starts = line.placed.iter().enumerate().filter(|(_, placed)| {
             matches!(placed.piece, Piece::Glyph(glyph)
-                if glyph.horizontal == Some(HorizontalPart::Starts))
+                if glyph.horizontal_part() == Some(HorizontalPart::Starts))
         });
         let half = starts
             .filter_map(|(index, _)| {
-                horizontal_runs::place_in(&line.placed, index, (&self.shaper, &self.device))
+                horizontal_runs::place_in(&line.placed, index, (self.shaper.faces(), &self.device))
             })
             .map(|place| place.width.div_toward_zero(2))
             .max();
