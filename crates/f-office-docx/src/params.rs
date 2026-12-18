@@ -361,7 +361,7 @@ pub const DISPLAY_WRAP_INDENT: i64 = 1440;
 /// of the low rank (`×`, `/`, `\`) fits too: 188 thousandths.
 ///
 /// - unit: share of the column's width
-/// - status: fitted
+/// - status: measured
 pub const TEXT_EQUATION_MAIN_PLACE_ROOM: (i64, i64) = (188, 1000);
 
 /// The hyphenation zone when the settings turn automatic hyphenation on and give no zone
