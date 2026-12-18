@@ -1287,6 +1287,7 @@ impl Layout<'_> {
         let top = self.y - before - self.held_borders.top;
         let bottom = self.y + height + self.kept_after(props, last) + self.held_space_after(last);
         self.items.extend_paragraph_band(entry_start, top, bottom);
+        self.note_align_line_top(self.y);
     }
 
     /// Draws one placed `line` of a paragraph with `props`, setting the per-line centered-middle
@@ -1393,7 +1394,6 @@ impl Layout<'_> {
         let drawn = self.emit_for_line(line, props, origin, (alignment, shift.offset), &place);
         self.record_paragraph_band(entry_start, before, size.height, props, place.last);
         self.note_line_comments(line, (&size, rule, base), &drawn, &place);
-        self.note_align_line_top(self.y);
         self.output.placed.push(super::PlacedLine {
             paragraph: place.paragraph,
             page: self.output.pages.len(),

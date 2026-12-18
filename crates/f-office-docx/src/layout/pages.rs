@@ -43,6 +43,60 @@ pub(super) const fn join_page_align(current: PageAlign, next: PageAlign) -> Page
     }
 }
 
+/// Shifts stacked floating items in `range` down by `dy`.
+fn shift_layer(layer: &mut [(u64, Item)], range: Range<usize>, dy: Length) {
+    for (_, item) in layer.get_mut(range).into_iter().flatten() {
+        move_items(std::slice::from_mut(item), dy);
+    }
+}
+
+/// Shifts placed lines in `range` belonging to `page` down by `dy`.
+fn shift_placed_lines(placed: &mut [PlacedLine], range: Range<usize>, page: usize, dy: Length) {
+    for line in placed.get_mut(range).into_iter().flatten() {
+        if line.page == page {
+            line.move_down(dy);
+        }
+    }
+}
+
+/// Merges consecutive blocks in a column that overlap an earlier block's anchored floating drawing
+/// bottom into vertical-justification groups, returning `(groups, content_bottom)`.
+fn group_align_blocks(col_blocks: &[&AlignBlock]) -> (Vec<Range<usize>>, Length) {
+    let mut groups: Vec<Range<usize>> = Vec::new();
+    let mut content_bottom = Length::ZERO;
+    let last_idx = col_blocks.len().saturating_sub(1);
+    let mut group_start = 0usize;
+    let mut group_end_y = Length::ZERO;
+    for (idx, block) in col_blocks.iter().enumerate() {
+        let trailing = if idx == last_idx {
+            block.after
+        } else {
+            Length::ZERO
+        };
+        let block_text_end = block.bottom + trailing;
+        let block_end = block
+            .float_bottom
+            .map_or(block_text_end, |fb| block_text_end.max(fb));
+        if idx == 0 {
+            content_bottom = block_end;
+            group_end_y = block_end;
+        } else {
+            content_bottom = content_bottom.max(block_end);
+            if block.top < group_end_y {
+                group_end_y = group_end_y.max(block_end);
+            } else {
+                groups.push(group_start..idx);
+                group_start = idx;
+                group_end_y = block_end;
+            }
+        }
+    }
+    if !col_blocks.is_empty() {
+        groups.push(group_start..col_blocks.len());
+    }
+    (groups, content_bottom)
+}
+
 /// One top-level body block (paragraph part or table part) laid out in a column on the current
 /// page, recorded so `w:vAlign="both"` can distribute unused vertical room across inter-block gaps
 /// and shift each block's items, placed lines, and anchored floating drawings together.
@@ -1298,23 +1352,9 @@ impl<'a> Layout<'a> {
         }
         let page = self.output.pages.len();
         self.items.move_down(block.items.clone(), dy);
-        if let Some(slice) = self.behind.get_mut(block.behind.clone()) {
-            for (_, item) in slice {
-                move_items(std::slice::from_mut(item), dy);
-            }
-        }
-        if let Some(slice) = self.front.get_mut(block.front.clone()) {
-            for (_, item) in slice {
-                move_items(std::slice::from_mut(item), dy);
-            }
-        }
-        if let Some(slice) = self.output.placed.get_mut(block.placed.clone()) {
-            for line in slice {
-                if line.page == page {
-                    line.move_down(dy);
-                }
-            }
-        }
+        shift_layer(&mut self.behind, block.behind.clone(), dy);
+        shift_layer(&mut self.front, block.front.clone(), dy);
+        shift_placed_lines(&mut self.output.placed, block.placed.clone(), page, dy);
     }
 
     /// Vertically justifies each column's top-level blocks (`w:vAlign="both"`) inside
@@ -1332,70 +1372,49 @@ impl<'a> Layout<'a> {
         let col_count = self.columns.len().max(1);
         for col in 0..col_count {
             let col_blocks: Vec<&AlignBlock> = blocks.iter().filter(|b| b.column == col).collect();
-            if col_blocks.is_empty() || (col_blocks.len() < 2 && !trailing_note_gap) {
-                continue;
+            self.align_column_both(col, &col_blocks, bottom_limit, trailing_note_gap);
+        }
+    }
+
+    /// Vertically justifies a single column's top-level blocks into `bottom_limit`.
+    fn align_column_both(
+        &mut self,
+        col: usize,
+        col_blocks: &[&AlignBlock],
+        bottom_limit: Length,
+        trailing_note_gap: bool,
+    ) {
+        if col_blocks.is_empty() || (col_blocks.len() < 2 && !trailing_note_gap) {
+            return;
+        }
+        let (groups, content_bottom) = group_align_blocks(col_blocks);
+        let gap_count = groups
+            .len()
+            .saturating_sub(1)
+            .saturating_add(usize::from(trailing_note_gap));
+        let room = bottom_limit - content_bottom;
+        if gap_count == 0 || room <= Length::ZERO {
+            return;
+        }
+        let gaps = i64::try_from(gap_count).unwrap_or(1);
+        let mut last_dy = Length::ZERO;
+        for (g_idx, range) in groups.iter().enumerate().skip(1) {
+            let step = i64::try_from(g_idx).unwrap_or(0);
+            let dy = Length::from_units(f_office_units::div_round(
+                room.units().saturating_mul(step),
+                gaps,
+            ));
+            last_dy = dy;
+            for block in col_blocks.get(range.clone()).into_iter().flatten() {
+                self.shift_align_block(block, dy);
             }
-            // Merge overlapping blocks (where a later block starts above an earlier block's
-            // anchored float bottom) into vertical-justification groups.
-            let mut groups: Vec<Range<usize>> = Vec::new();
-            let mut content_bottom = Length::ZERO;
-            let last_idx = col_blocks.len() - 1;
-            let mut group_start = 0usize;
-            let mut group_end_y = Length::ZERO;
-            for (idx, block) in col_blocks.iter().enumerate() {
-                let trailing = if idx == last_idx {
-                    block.after
-                } else {
-                    Length::ZERO
-                };
-                let block_text_end = block.bottom + trailing;
-                let block_end = block
-                    .float_bottom
-                    .map_or(block_text_end, |fb| block_text_end.max(fb));
-                if idx == 0 {
-                    content_bottom = block_end;
-                    group_start = 0;
-                    group_end_y = block_end;
-                } else {
-                    content_bottom = content_bottom.max(block_end);
-                    if block.top < group_end_y {
-                        group_end_y = group_end_y.max(block_end);
-                    } else {
-                        groups.push(group_start..idx);
-                        group_start = idx;
-                        group_end_y = block_end;
-                    }
-                }
-            }
-            groups.push(group_start..col_blocks.len());
-            let gap_count = (groups.len() - 1) + usize::from(trailing_note_gap);
-            if gap_count == 0 {
-                continue;
-            }
-            let room = bottom_limit - content_bottom;
-            if room <= Length::ZERO {
-                continue;
-            }
-            let gaps = i64::try_from(gap_count).unwrap_or(1);
-            let mut last_dy = Length::ZERO;
-            for (g_idx, range) in groups.iter().enumerate().skip(1) {
-                let step = i64::try_from(g_idx).unwrap_or(0);
-                let dy = Length::from_units(f_office_units::div_round(
-                    room.units().saturating_mul(step),
-                    gaps,
-                ));
-                last_dy = dy;
-                for block in &col_blocks[range.clone()] {
-                    self.shift_align_block(block, dy);
-                }
-            }
-            let body_advance = if trailing_note_gap { room } else { last_dy };
-            if let Some(end) = self.column_ends.get_mut(col) {
-                *end += body_advance;
-            }
-            if col == self.column_index {
-                self.y += body_advance;
-            }
+        }
+        let body_advance = if trailing_note_gap { room } else { last_dy };
+        if let Some(end) = self.column_ends.get_mut(col) {
+            *end += body_advance;
+        }
+        if col == self.column_index {
+            self.y += body_advance;
         }
     }
 
