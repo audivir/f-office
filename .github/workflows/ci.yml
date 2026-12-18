@@ -25,7 +25,7 @@ jobs:
           python3 - <<'PY'
           import json, re, sys, tomllib
           ver = tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"]
-          for pkg in ("packages/core/package.json", "packages/convert/package.json", "packages/docs/package.json", "packages/docs-react/package.json"):
+          for pkg in ("packages/locales/package.json", "packages/core/package.json", "packages/convert/package.json", "packages/docs/package.json", "packages/docs-react/package.json"):
               pkg_ver = json.load(open(pkg, encoding="utf-8"))["version"]
               if pkg_ver != ver:
                   sys.exit(f"Version mismatch: Cargo.toml={ver}, {pkg}={pkg_ver}")
@@ -78,9 +78,11 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-version_133/bin" >> "${GITHUB_PATH}"
-      - name: Build, test, and verify @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react
+      - name: Build, test, and verify @f-office/locales, @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react
         run: |
           pnpm --dir packages install
+          pnpm --dir packages/locales check
+          npx --yes publint packages/locales
           node packages/core/scripts/build.mjs
           node packages/core/scripts/smoke.mjs
           npx --yes publint packages/core

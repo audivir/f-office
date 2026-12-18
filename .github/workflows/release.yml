@@ -37,12 +37,13 @@ jobs:
             exit 1
           fi
           CARGO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          LOCALES_VER=$(node -p 'require("./packages/locales/package.json").version')
           CORE_VER=$(node -p 'require("./packages/core/package.json").version')
           CONVERT_VER=$(node -p 'require("./packages/convert/package.json").version')
           DOCS_VER=$(node -p 'require("./packages/docs/package.json").version')
           DOCS_REACT_VER=$(node -p 'require("./packages/docs-react/package.json").version')
-          if [ "${CARGO_VER}" != "${VERSION}" ] || [ "${CORE_VER}" != "${VERSION}" ] || [ "${CONVERT_VER}" != "${VERSION}" ] || [ "${DOCS_VER}" != "${VERSION}" ] || [ "${DOCS_REACT_VER}" != "${VERSION}" ]; then
-            echo "Version mismatch: tag=${VERSION} Cargo.toml=${CARGO_VER} core=${CORE_VER} convert=${CONVERT_VER} docs=${DOCS_VER} docs-react=${DOCS_REACT_VER}"
+          if [ "${CARGO_VER}" != "${VERSION}" ] || [ "${LOCALES_VER}" != "${VERSION}" ] || [ "${CORE_VER}" != "${VERSION}" ] || [ "${CONVERT_VER}" != "${VERSION}" ] || [ "${DOCS_VER}" != "${VERSION}" ] || [ "${DOCS_REACT_VER}" != "${VERSION}" ]; then
+            echo "Version mismatch: tag=${VERSION} Cargo.toml=${CARGO_VER} locales=${LOCALES_VER} core=${CORE_VER} convert=${CONVERT_VER} docs=${DOCS_VER} docs-react=${DOCS_REACT_VER}"
             exit 1
           fi
           python3 - "${VERSION}" <<'PY'
@@ -114,7 +115,7 @@ jobs:
           done
 
   publish-npm:
-    name: Build and publish @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react to npm
+    name: Build and publish @f-office/locales, @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react to npm
     needs: validate
     runs-on: ubuntu-24.04
     environment: release
@@ -140,10 +141,12 @@ jobs:
           cargo install wasm-bindgen-cli --version 0.2.130 --locked
           curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "${RUNNER_TEMP}"
           echo "${RUNNER_TEMP}/binaryen-version_133/bin" >> "${GITHUB_PATH}"
-      - name: Build, verify, and publish @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react
+      - name: Build, verify, and publish @f-office/locales, @f-office/core, @f-office/convert, @f-office/docs, and @f-office/docs-react
         run: |
           VERSION="${{ needs.validate.outputs.version }}"
           pnpm --dir packages install
+          pnpm --dir packages/locales check
+          npx --yes publint packages/locales
           node packages/core/scripts/build.mjs
           node packages/core/scripts/smoke.mjs
           npx --yes publint packages/core
@@ -155,7 +158,7 @@ jobs:
           pnpm --dir packages/docs-react check
           npx --yes publint packages/docs-react
           node packages/scripts/vite-smoke.mjs
-          for pkg in core convert docs docs-react; do
+          for pkg in locales core convert docs docs-react; do
             name=$(node -p "require('./packages/${pkg}/package.json').name")
             if npm view "${name}@${VERSION}" version >/dev/null 2>&1; then
               echo "Skipping ${name}@${VERSION} (already published)"
