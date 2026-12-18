@@ -155,7 +155,47 @@ pub const KBD_SYMBOL_CHARS: [char; 19] = [
 /// GPUI resolves Mac keycap symbols cleanly on `wasm32` where no OS system fonts exist.
 #[must_use]
 pub fn ui_font_fallbacks() -> gpui::FontFallbacks {
-    gpui::FontFallbacks::from_fonts(vec![KBD_SYMBOLS_FONT_FAMILY.to_owned()])
+    ui_font_fallbacks_with(&[])
+}
+
+/// UI font fallback chain placing any active script fallback families from [`crate::i18n::Catalog`]
+/// ahead of [`KBD_SYMBOLS_FONT_FAMILY`].
+#[must_use]
+pub fn ui_font_fallbacks_for(cx: &App) -> gpui::FontFallbacks {
+    ui_font_fallbacks_with(crate::i18n::Catalog::global(cx).ui_font_fallbacks())
+}
+
+/// Builds a UI font fallback chain with `extra` script fallback families ahead of
+/// [`KBD_SYMBOLS_FONT_FAMILY`], deduplicating any repeated family name.
+#[must_use]
+pub fn ui_font_fallbacks_with(extra: &[String]) -> gpui::FontFallbacks {
+    let mut fonts = Vec::with_capacity(extra.len() + 1);
+    for family in extra {
+        if !family.is_empty()
+            && !family.eq_ignore_ascii_case(KBD_SYMBOLS_FONT_FAMILY)
+            && !fonts.iter().any(|seen: &String| seen == family)
+        {
+            fonts.push(family.clone());
+        }
+    }
+    fonts.push(KBD_SYMBOLS_FONT_FAMILY.to_owned());
+    gpui::FontFallbacks::from_fonts(fonts)
+}
+
+/// Registers UI-only font buffers (for example lazy CJK, Thai, or Arabic UI fallback fonts) into
+/// GPUI's `text_system()` ONLY. Never adds them to `FontDb` or the document font picker.
+///
+/// # Errors
+///
+/// Returns an error if GPUI's text system rejects the font bytes.
+pub fn register_ui_fonts(
+    cx: &gpui::App,
+    fonts: Vec<std::borrow::Cow<'static, [u8]>>,
+) -> anyhow::Result<()> {
+    if fonts.is_empty() {
+        return Ok(());
+    }
+    cx.text_system().add_fonts(fonts)
 }
 
 /// Registers [`KBD_SYMBOLS_FONT_BYTES`] into GPUI's UI text system once (idempotent).

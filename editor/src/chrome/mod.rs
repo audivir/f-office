@@ -785,7 +785,7 @@ impl Render for EditorShell {
             .font_family(cx.theme().font_family.clone())
             .text_color(palette.foreground.hsla())
             .text_size(gpui::px(theme::size::TEXT));
-        root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks());
+        root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks_for(cx));
         if !config.paper_only && self.draws_header_area(&state) {
             root = root.child(self.render_header(&state, window, cx));
         }
