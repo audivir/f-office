@@ -284,11 +284,13 @@ fn spaces_an_operator_by_its_math_class() {
         "\u{1D44E}\u{a0}\u{2297}\u{E0A0}\u{1D44F}\u{a0}\u{200A}\u{2208}\u{200A}\u{E0A0}\u{1D450}~\u{1D451}"
     );
     // A slash and an invisible operator get no operator's space, and a math ellipsis between
-    // two operands a thin space on each side.
+    // two operands a thin space on each side. The line may break after the slash, which its
+    // character of a slash break says.
     let read = runs("<m:r><m:t>a/b\u{22EF}c\u{2062}d</m:t></m:r>");
+    let slash = crate::text::slash_break_char('/', crate::text::SlashBreak::After);
     assert_eq!(
         text(&read),
-        "\u{1D44E}/\u{1D44F}\u{2009}\u{22EF}\u{2009}\u{1D450}\u{2062}\u{1D451}"
+        format!("\u{1D44E}{slash}\u{1D44F}\u{2009}\u{22EF}\u{2009}\u{1D450}\u{2062}\u{1D451}")
     );
 }
 

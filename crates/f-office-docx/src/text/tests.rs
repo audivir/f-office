@@ -3143,9 +3143,62 @@ fn an_operator_break_space_shapes_as_the_no_break_space_of_an_operator() {
         &mut operator,
     );
     assert_eq!(operator[1].ch, '\u{a0}');
-    assert_eq!(operator[1].space, SpaceKind::Operator);
+    assert_eq!(
+        operator[1].space,
+        SpaceKind::Operator(crate::text::OperatorRank::Main)
+    );
     assert_eq!(operator[1].id, no_break[1].id);
     assert_eq!(operator[1].advance, no_break[1].advance);
+}
+
+/// The glyphs of `text` in a math run of a font that the shaper does not have.
+fn math_glyphs(text: &str) -> Vec<super::Glyph> {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(&Joining, &theme, &table, &super::ShaperSettings::base());
+    let math = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Any".into())),
+        math: Some(true),
+        ..RunProps::default()
+    };
+    let mut glyphs = Vec::new();
+    shaper.measure(&math, text, &mut glyphs);
+    glyphs
+}
+
+#[test]
+fn a_low_break_space_and_a_slash_place_shape_as_their_characters() {
+    use super::SlashBreak;
+    let plain = math_glyphs("a\u{a0}\u{d7}/b\\");
+    let placed = math_glyphs(&format!(
+        "a{}\u{d7}{}b{}",
+        super::OPERATOR_LOW_BREAK_SPACE,
+        super::slash_break_char('/', SlashBreak::After),
+        super::slash_break_char('\\', SlashBreak::Before),
+    ));
+    assert_eq!(
+        placed[1].space,
+        SpaceKind::Operator(crate::text::OperatorRank::Low)
+    );
+    assert_eq!(
+        [1, 3, 5].map(|k| (placed[k].ch, placed[k].slash_break)),
+        [
+            ('\u{a0}', SlashBreak::None),
+            ('/', SlashBreak::After),
+            ('\\', SlashBreak::Before)
+        ]
+    );
+    let shapes =
+        |glyphs: &[super::Glyph]| glyphs.iter().map(|g| (g.id, g.advance)).collect::<Vec<_>>();
+    assert_eq!(shapes(&placed), shapes(&plain));
+    assert!(
+        placed
+            .iter()
+            .all(|g| g.equation_text == super::EquationText::Inside)
+    );
+    assert!(plain.iter().all(|g| g.slash_break == SlashBreak::None));
 }
 
 #[test]
@@ -7233,6 +7286,8 @@ fn kern_test_glyph(ch: char, id: u32, side: super::FontSide) -> super::Glyph {
         run_border: None,
         fit_text: None,
         phonetic_guide: crate::text::PhoneticGuide::Outside,
+        equation_text: crate::text::EquationText::Outside,
+        slash_break: crate::text::SlashBreak::None,
         shaped_break: super::ShapedBreak::None,
         gap_island: super::face::GapIsland::None,
         symbol_source: None,

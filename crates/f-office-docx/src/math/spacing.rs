@@ -12,7 +12,9 @@ use crate::body::{
     ScriptSide, SlashKind, SlashMark, StackMark, mark_change,
 };
 use crate::props::{BinaryBreak, Limit, MathDelimiter, MathScript, MathStyle};
-use crate::text::OPERATOR_BREAK_SPACE;
+use crate::text::{
+    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, SlashBreak, slash_break_char, slash_of_break,
+};
 
 use super::atoms::{
     AccentAtom, BarAtom, BorderBoxAtom, ControlStyle, DelimiterAtom, EquationKind, FractionAtom,
@@ -21,7 +23,7 @@ use super::atoms::{
     PhantomAtom, PhantomHide, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts,
     ScriptedPart, StructureAtom, StructureKind, symbol, text_run,
 };
-use super::classes::{OperatorClass, operator_class};
+use super::classes::{OperatorClass, operator_class, ranks_low};
 use super::{
     EM_QUAD, EN_QUAD, FRACTION_SLASH, HAIR_SPACE, OPERATOR_SPACE, THIN_SPACE, letter, shown,
 };
@@ -293,11 +295,15 @@ impl PrevState {
     }
 
     fn on_emitted_char(&mut self, ch: char, force_unary: bool) {
+        let ch = slash_of_break(ch).map_or(ch, |(slash, _)| slash);
         self.update_trailing_space(ch);
         if !is_math_space(ch) {
             self.last_char = Some(ch);
         }
-        if !matches!(ch, OPERATOR_SPACE | OPERATOR_BREAK_SPACE | HAIR_SPACE) {
+        if !matches!(
+            ch,
+            OPERATOR_SPACE | OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE | HAIR_SPACE
+        ) {
             self.after_midline_trigger = midline_ellipsis_trigger(ch);
         }
         self.preceding = if (!self.after_operand() || force_unary)
@@ -2958,6 +2964,11 @@ fn emit_math_char(
         return 1;
     };
     let next_after = next_after_in_run(chars, index, ctx.next_after);
+    let more = next_after.is_some() && !next_after.stops_after();
+    if let Some(place) = slash_break(script, ch, after_operand, more) {
+        out.push(slash_break_char(ch, place));
+        return 1;
+    }
     match operator_class(ch) {
         Some(class) if after_operand && !(unary_sign && class == OperatorClass::Sign) => {
             between(out, script, (ch, class), next_after, after_ellipsis);
@@ -3143,13 +3154,39 @@ fn operator_space(script: MathScript, ch: char) -> &'static [char] {
     }
 }
 
+/// Whether the lines of the equation of `script` break before its operators: in a display with
+/// `m:brkBin` before, the default, rather than after them, as an equation in a line and a
+/// display with `m:brkBin` after or repeat do.
+fn breaks_before_operators(script: MathScript) -> bool {
+    script.is_display() && script.binary_break() == BinaryBreak::Before
+}
+
+/// Where a line may break at `ch`, a slash `/` or a backslash `\`, which takes no space: at the
+/// top level of an equation, right before it after an operand in an equation whose lines break
+/// before its operators, and right after it before more of the equation (`more`) in another.
+fn slash_break(
+    script: MathScript,
+    ch: char,
+    after_operand: bool,
+    more: bool,
+) -> Option<SlashBreak> {
+    if !matches!(ch, '/' | '\\') || !script.in_no_structure() || script.style() >= MathStyle::Script
+    {
+        return None;
+    }
+    if breaks_before_operators(script) {
+        after_operand.then_some(SlashBreak::Before)
+    } else {
+        more.then_some(SlashBreak::After)
+    }
+}
+
 /// The space after a binary operator or a relation. At the top level of an equation in a line,
 /// and of a display that breaks after its operators (`m:brkBin` after or repeat), the line may
 /// break after it.
 fn space_after_operator(script: MathScript, ch: char) -> &'static [char] {
     let space = operator_space(script, ch);
-    let breaks_after = !script.is_display() || script.binary_break() != BinaryBreak::Before;
-    if space.is_empty() || !script.in_no_structure() || !breaks_after {
+    if space.is_empty() || !script.in_no_structure() || breaks_before_operators(script) {
         space
     } else {
         breaking_space(ch)
@@ -3161,8 +3198,7 @@ fn space_after_operator(script: MathScript, ch: char) -> &'static [char] {
 /// break after it, so that the operator starts the next line.
 fn space_before_operator(script: MathScript, ch: char) -> &'static [char] {
     let space = operator_space(script, ch);
-    let breaks_before = script.is_display() && script.binary_break() == BinaryBreak::Before;
-    if space.is_empty() || !script.in_no_structure() || !breaks_before {
+    if space.is_empty() || !script.in_no_structure() || !breaks_before_operators(script) {
         space
     } else {
         breaking_space(ch)
@@ -3170,10 +3206,13 @@ fn space_before_operator(script: MathScript, ch: char) -> &'static [char] {
 }
 
 /// The space of an operator where the line may break after it: the operator break space, after
-/// the hair space of a relation's space.
+/// the hair space of a relation's space, and of the low rank for an operator that ranks low
+/// ([`ranks_low`]).
 fn breaking_space(ch: char) -> &'static [char] {
     if relation(ch) {
         &[HAIR_SPACE, OPERATOR_BREAK_SPACE]
+    } else if ranks_low(ch) {
+        &[OPERATOR_LOW_BREAK_SPACE]
     } else {
         &[OPERATOR_BREAK_SPACE]
     }
@@ -3190,7 +3229,13 @@ fn clause_space(script: MathScript) -> &'static [char] {
 fn is_math_space(ch: char) -> bool {
     matches!(
         ch,
-        OPERATOR_SPACE | OPERATOR_BREAK_SPACE | HAIR_SPACE | THIN_SPACE | EN_QUAD | EM_QUAD
+        OPERATOR_SPACE
+            | OPERATOR_BREAK_SPACE
+            | OPERATOR_LOW_BREAK_SPACE
+            | HAIR_SPACE
+            | THIN_SPACE
+            | EN_QUAD
+            | EM_QUAD
     )
 }
 

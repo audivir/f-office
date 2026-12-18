@@ -360,8 +360,9 @@ fn display_math_shift(
 /// a later line the indent right of it; with another justification, a later line starts the
 /// indent right of the column's start, while the first line keeps its justification. With the
 /// later lines at the right (`m:wrapRight`), a later line ends at the column's end, and the
-/// first line of a group centered with its lines starts at the column's start. `free` is the
-/// line's free space.
+/// first line of a group centered with its lines starts at the column's start. A later line of a
+/// display that lost the indent starts as with an indent of zero. `free` is the line's free
+/// space.
 fn wrapped_display_shift(
     place: LinePlace,
     (display, wrap, free): (
@@ -383,13 +384,21 @@ fn wrapped_display_shift(
     };
     match (place.equation_line, wrap) {
         (EquationLine::Whole, _) | (EquationLine::First, DisplayWrap::Indent(_)) => None,
-        (EquationLine::Later, DisplayWrap::Right) => {
+        (EquationLine::Later | EquationLine::LaterWithoutIndent, DisplayWrap::Right) => {
             Some((Alignment::End, shift(Alignment::End, free, true)))
         }
         (EquationLine::First, DisplayWrap::Right) => {
             (display == DisplayLineAlign::CenterGroup).then(|| start(Length::ZERO))
         }
-        (EquationLine::Later, DisplayWrap::Indent(indent)) => {
+        (
+            later @ (EquationLine::Later | EquationLine::LaterWithoutIndent),
+            DisplayWrap::Indent(indent),
+        ) => {
+            let indent = if later == EquationLine::Later {
+                indent
+            } else {
+                Length::ZERO
+            };
             if display == DisplayLineAlign::CenterGroup {
                 let group = place.center_group_width?;
                 let left = (place.width - group).max(Length::ZERO).div_toward_zero(2);

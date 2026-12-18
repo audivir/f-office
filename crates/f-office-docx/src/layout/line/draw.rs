@@ -24,7 +24,7 @@ use crate::params;
 use crate::props::TabKind;
 use crate::text::{
     DrawnTextFill, Face, FaceIndex, FontSide, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
-    OPERATOR_BREAK_SPACE, TextRelief,
+    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, TextRelief,
 };
 
 /// The visual order of a line's pieces as [`crate::layout::bidi::visual`] produced it, along
@@ -3047,7 +3047,7 @@ const fn visual_start(starts: bool, rtl: bool, before: Option<(bool, bool)>) -> 
 fn run_text_char(ch: char, placed: &Placed) -> char {
     match (ch, &placed.piece) {
         (NON_BREAKING_HYPHEN | LINE_END_HYPHEN, _) => '-',
-        (OPERATOR_BREAK_SPACE, _) => '\u{00A0}',
+        (OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE, _) => '\u{00A0}',
         (_, Piece::Glyph(glyph)) if glyph.source == crate::text::GlyphSource::Kashida => ' ',
         _ => ch,
     }
@@ -5632,6 +5632,8 @@ mod tests {
             run_border: None,
             fit_text: None,
             phonetic_guide: crate::text::PhoneticGuide::Outside,
+            equation_text: crate::text::EquationText::Outside,
+            slash_break: crate::text::SlashBreak::None,
             shaped_break: crate::text::ShapedBreak::None,
             gap_island: crate::text::GapIsland::None,
             symbol_source: None,

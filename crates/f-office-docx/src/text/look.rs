@@ -4,7 +4,10 @@ use f_office_paint::{Join, Outline, Rgb};
 use f_office_units::Length;
 use f_office_units::scale::PERCENT;
 
-use super::{Glyph, OPERATOR_BREAK_SPACE, ShaperSettings, SpaceKind};
+use super::{
+    Glyph, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, OperatorRank, ShaperSettings, SpaceKind,
+    slash_of_break,
+};
 use crate::FaceMetrics;
 use crate::grid::{Dot, Rounding};
 use crate::props::{
@@ -470,23 +473,31 @@ pub(super) fn spread(
 
 /// Makes each space typed in an equation's math run an equation space
 /// ([`SpaceKind::Equation`]), with its own glyph and width, and each operator break space a
-/// no-break space where the line may break ([`SpaceKind::Operator`]), together with the hair
-/// space of a relation's space just before it.
+/// no-break space where the line may break ([`SpaceKind::Operator`]) at a place of its rank,
+/// together with the hair space of a relation's space just before it. A slash or a backslash
+/// where the line may break shows its own character and keeps its place to break
+/// ([`Glyph::slash_break`]).
 pub(super) fn hold_math_spaces(glyphs: &mut [Glyph]) {
     let mut before: Option<&mut Glyph> = None;
     for glyph in glyphs.iter_mut() {
-        match glyph.ch {
-            ' ' => glyph.space = SpaceKind::Equation,
-            OPERATOR_BREAK_SPACE => {
-                glyph.ch = '\u{00A0}';
-                glyph.space = SpaceKind::Operator;
-                if let Some(before) = before
-                    && before.ch == crate::math::HAIR_SPACE
-                {
-                    before.space = SpaceKind::Operator;
-                }
+        let rank = match glyph.ch {
+            OPERATOR_BREAK_SPACE => Some(OperatorRank::Main),
+            OPERATOR_LOW_BREAK_SPACE => Some(OperatorRank::Low),
+            _ => None,
+        };
+        if let Some(rank) = rank {
+            glyph.ch = '\u{00A0}';
+            glyph.space = SpaceKind::Operator(rank);
+            if let Some(before) = before
+                && before.ch == crate::math::HAIR_SPACE
+            {
+                before.space = SpaceKind::Operator(rank);
             }
-            _ => {}
+        } else if glyph.ch == ' ' {
+            glyph.space = SpaceKind::Equation;
+        } else if let Some((slash, place)) = slash_of_break(glyph.ch) {
+            glyph.ch = slash;
+            glyph.slash_break = place;
         }
         before = Some(glyph);
     }

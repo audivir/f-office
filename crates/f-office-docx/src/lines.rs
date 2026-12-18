@@ -10,8 +10,8 @@ use crate::props::{DisplayLineAlign, EastAsianLanguage, EastAsianScript};
 use crate::props::{TabKind, TabStop};
 use crate::tabs::Tabs;
 use crate::text::{
-    AUTOMATIC_HYPHEN, FaceIndex, Glyph, LINE_END_HYPHEN, NON_BREAKING_HYPHEN, SOFT_HYPHEN,
-    SpaceKind,
+    AUTOMATIC_HYPHEN, EquationText, FaceIndex, Glyph, LINE_END_HYPHEN, NON_BREAKING_HYPHEN,
+    OperatorRank, SOFT_HYPHEN, SlashBreak, SpaceKind,
 };
 
 pub(crate) mod joints;
@@ -309,6 +309,8 @@ pub struct Line {
     /// letter on the next line in a mode before `RTL_WRAP_SPACE_DROP_MODE`, so UAX #9 resolves
     /// trailing neutrals and kept wrap spaces with a following right-to-left letter.
     pub wraps_into_rtl_letter: bool,
+    /// Whether the line, a later line of a display equation, stands at the wrap indent.
+    pub wrap_indent: WrapIndent,
     /// Per-line display alignment override for an equation standing alone on a `w:br`-delimited
     /// line inside a mixed paragraph.
     pub(crate) display_align: Option<DisplayLineAlign>,
@@ -1815,7 +1817,27 @@ fn same_piece(piece: &Piece, placed: &Piece) -> bool {
 }
 
 /// Breaks pieces without anchor marks into lines.
+/// Breaks pieces into lines with [`break_pieces_once`]. When a part of a display equation that
+/// has no place to break does not fit a later line at the wrap indent, the display loses the
+/// indent: its pieces break again with no indent ([`Frame::display_wrap`]), and each of its
+/// lines says so ([`WrapIndent::Dropped`]).
 fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
+    let (lines, indent_fit) = break_pieces_once(pieces, frame);
+    if indent_fit == IndentFit::Fits {
+        return lines;
+    }
+    let mut flat = frame.clone();
+    flat.display_wrap = Some(Length::ZERO);
+    let (mut lines, _) = break_pieces_once(pieces, &flat);
+    for line in &mut lines {
+        line.wrap_indent = WrapIndent::Dropped;
+    }
+    lines
+}
+
+/// Breaks pieces into lines for `frame`, with whether a part of a display equation did not fit
+/// a later line at the wrap indent.
+fn break_pieces_once(pieces: &[Piece], frame: &Frame) -> (Vec<Line>, IndentFit) {
     let non_space_end = pieces
         .iter()
         .rposition(|piece| !is_trailing_space(piece))
@@ -1849,6 +1871,8 @@ fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
         past_end_mark: None,
         forced_break: None,
         relation_mark: None,
+        rank_mark: None,
+        indent_fit: IndentFit::Fits,
         split_word: None,
     };
     let mut i = 0;
@@ -1871,7 +1895,30 @@ fn break_pieces(pieces: &[Piece], frame: &Frame) -> Vec<Line> {
         close_line_borders(&mut breaker.line);
         breaker.lines.push(breaker.line);
     }
-    breaker.lines
+    (breaker.lines, breaker.indent_fit)
+}
+
+/// Whether a part of a display equation that has no place to break, placed whole on a later
+/// line of the display, fit that line at the wrap indent ([`Frame::display_wrap`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum IndentFit {
+    /// Every part fit, or the display has no later line at an indent.
+    #[default]
+    Fits,
+    /// A part did not fit a later line at the indent.
+    Overflows,
+}
+
+/// Whether the later lines of a display equation stand at the wrap indent
+/// ([`Frame::display_wrap`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WrapIndent {
+    /// They stand at the wrap indent, or the line is no later line of a display.
+    #[default]
+    Kept,
+    /// The display lost the indent, because a part of it that has no place to break did not
+    /// fit a later line at the indent: its later lines start where its first line does.
+    Dropped,
 }
 
 /// Per-line state of a table cell's implicit decimal tab stop.
@@ -1954,6 +2001,12 @@ struct Breaker<'a> {
     /// The breaker as it stood after the line's last relation of a display equation where the
     /// line may break before the relation ([`Self::mark_relation_break`]).
     relation_mark: Option<BreakerMark<'a>>,
+    /// The breaker as it stood after the line's last place of the main rank where an equation
+    /// may break, when only places of the low rank follow it ([`Self::mark_operator_rank`]).
+    rank_mark: Option<BreakerMark<'a>>,
+    /// Whether a part of a display equation that has no place to break did not fit a later
+    /// line at the wrap indent ([`Frame::display_wrap`]).
+    indent_fit: IndentFit,
     /// Cached suffix metrics for an overlong word currently being split across lines.
     split_word: Option<SplitWordCache>,
 }
@@ -2373,6 +2426,7 @@ impl Breaker<'_> {
         self.past_end_mark = None;
         self.forced_break = None;
         self.relation_mark = None;
+        self.rank_mark = None;
     }
 
     /// Places the tab `piece` at `i`. A tab right after text at a stop at or past the line's end
@@ -2558,14 +2612,63 @@ impl Breaker<'_> {
     /// on from, or `None` where the line holds no such mark.
     fn break_at_relation(&mut self, i: usize) -> Option<usize> {
         let mark = self.relation_mark.take()?;
-        if mark.lines != self.lines.len() || mark.index >= i {
+        self.go_back((mark.index, mark.lines, mark.state), i)
+    }
+
+    /// Keeps the breaker's state after `word`, which ends at `end` before `next`, where it ends
+    /// at a place of the main rank where an equation may break ([`place_rank`]); keeps the state
+    /// that it kept after a place of the low rank, and forgets it after every other end of a
+    /// word. A later word that does not fit on the line then ends the line at that place rather
+    /// than at a place of the low rank after it ([`Self::break_at_rank`]).
+    fn mark_operator_rank(&mut self, word: &[Piece], next: Option<&Piece>, end: usize) {
+        match place_rank(word, next) {
+            Some(OperatorRank::Low) => {}
+            Some(OperatorRank::Main) => {
+                let lines = std::mem::take(&mut self.lines);
+                let mut state = self.clone();
+                self.lines = lines;
+                state.relation_mark = None;
+                state.rank_mark = None;
+                self.rank_mark = Some(BreakerMark {
+                    index: end,
+                    lines: self.lines.len(),
+                    state: Box::new(state),
+                });
+            }
+            None => self.rank_mark = None,
+        }
+    }
+
+    /// Where the line breaks when the word at `i` does not fit on it and
+    /// [`Self::mark_operator_rank`] kept a place of the main rank earlier on the line, after
+    /// which the line holds only places of the low rank: the breaker goes back to its state at
+    /// that place, where the line then ends. Returns the index to go on from, or `None` where
+    /// the line holds no such place.
+    fn break_at_rank(&mut self, i: usize) -> Option<usize> {
+        let mark = self.rank_mark.take()?;
+        self.go_back((mark.index, mark.lines, mark.state), i)
+    }
+
+    /// Lays the line out again from the breaker's `state` at the piece `index`, a place on the
+    /// line before the word at `i` that the breaker kept when it had finished `lines` lines,
+    /// where the line then ends, keeping the lines finished before it and what the breaker found
+    /// of the wrap indent. Returns the index to go on from, or `None` where the place lies on an
+    /// earlier line or not before `i`.
+    fn go_back(
+        &mut self,
+        (index, lines, state): (usize, usize, Box<Self>),
+        i: usize,
+    ) -> Option<usize> {
+        if lines != self.lines.len() || index >= i {
             return None;
         }
-        let lines = std::mem::take(&mut self.lines);
-        *self = *mark.state;
-        self.lines = lines;
-        self.forced_break = Some(mark.index);
-        Some(mark.index)
+        let finished = std::mem::take(&mut self.lines);
+        let indent_fit = self.indent_fit;
+        *self = *state;
+        self.lines = finished;
+        self.indent_fit = indent_fit;
+        self.forced_break = Some(index);
+        Some(index)
     }
 
     /// The positive first-line indent (`first_start - start`) on the paragraph's first line, or
@@ -3040,21 +3143,46 @@ impl Breaker<'_> {
         {
             return restart;
         }
-        if !ends_within(
-            self.x + visible - self.width() - self.trailing_trim_over(word),
-            self.split_rounding(rounding),
-        ) && self.line.placed.is_empty()
+        let wider = self.wider_than_its_line(word, (visible, rounding));
+        if wider
             && !Self::holds_unsplit_span(word)
             && self.frame.word_overflow == WordOverflow::Split
         {
             return self.split_and_cache(pieces, i, end, had_joined_space || end != base_end);
+        }
+        self.place_whole_word((word, pieces.get(end)), end, (visible, rounding), wider);
+        end
+    }
+
+    /// Whether `word`, with the width and rounding that its fit tests, is wider than the line
+    /// that it starts, after any wrap before it.
+    fn wider_than_its_line(&self, word: &[Piece], (visible, rounding): (Length, i64)) -> bool {
+        self.line.placed.is_empty()
+            && !ends_within(
+                self.x + visible - self.width() - self.trailing_trim_over(word),
+                self.split_rounding(rounding),
+            )
+    }
+
+    /// Places `word`, which ends at `end` before `next`, whole on the line, with the width and
+    /// rounding that its fit tests. A word `wider` than the line that it starts makes a display
+    /// that indents its later lines lose the indent.
+    fn place_whole_word(
+        &mut self,
+        (word, next): (&[Piece], Option<&Piece>),
+        end: usize,
+        (visible, rounding): (Length, i64),
+        wider: bool,
+    ) {
+        if wider && self.continuation_indent() > Length::ZERO {
+            self.indent_fit = IndentFit::Overflows;
         }
         self.line.kept = Some(self.fit(visible, rounding));
         for piece in word {
             self.push(piece, advance(piece));
         }
         self.mark_relation_break(word, end);
-        end
+        self.mark_operator_rank(word, next, end);
     }
 
     /// The width of `word` that its fit tests, with the border padding before it, beside what the
@@ -3080,11 +3208,13 @@ impl Breaker<'_> {
     }
 
     /// Whether `word` holds a span that a line never splits by its letters: a fitted span
-    /// (`w:fitText`) or a phonetic guide.
+    /// (`w:fitText`), a phonetic guide or text of an equation.
     fn holds_unsplit_span(word: &[Piece]) -> bool {
         word.iter().any(|p| {
             matches!(p, Piece::Glyph(g)
-                if g.fit_text.is_some() || g.phonetic_guide == crate::text::PhoneticGuide::Inside)
+                if g.fit_text.is_some()
+                    || g.phonetic_guide == crate::text::PhoneticGuide::Inside
+                    || g.equation_text == EquationText::Inside)
         })
     }
 
@@ -3856,10 +3986,12 @@ impl Breaker<'_> {
         fit: Fit,
         ends_paragraph: bool,
     ) -> Option<usize> {
-        self.break_at_relation(i).or_else(|| {
-            self.wrap_before_word(pieces, i, word, fit, ends_paragraph)
-                .then_some(i)
-        })
+        self.break_at_relation(i)
+            .or_else(|| self.break_at_rank(i))
+            .or_else(|| {
+                self.wrap_before_word(pieces, i, word, fit, ends_paragraph)
+                    .then_some(i)
+            })
     }
 
     fn wrap_before_word(
@@ -4191,7 +4323,8 @@ fn word_end_with_joined(
                     ) =>
             {
                 j += 1;
-                if (g.space == SpaceKind::Operator && !pieces.get(j).is_some_and(is_operator_space))
+                if (matches!(g.space, SpaceKind::Operator(_))
+                    && !pieces.get(j).is_some_and(is_operator_space))
                     || (break_auto_hyphen && is_hyphen_point(g.ch))
                     || ends_word_after(g, pieces.get(j), frame.kinsoku, frame.breaking.dash_break)
                 {
@@ -4446,7 +4579,12 @@ fn ends_word_after(
     {
         return false;
     }
-    if before.ch == SOFT_HYPHEN {
+    if before.ch == SOFT_HYPHEN || before.slash_break == SlashBreak::After {
+        return true;
+    }
+    if let Some(Piece::Glyph(next)) = next
+        && next.slash_break == SlashBreak::Before
+    {
         return true;
     }
     let breaks_dash = match dash_break {
@@ -5247,7 +5385,31 @@ pub fn shrinks_space(piece: &Piece) -> bool {
 /// Whether a piece is the space of an operator where an equation may break
 /// ([`SpaceKind::Operator`]).
 pub(crate) fn is_operator_space(piece: &Piece) -> bool {
-    matches!(piece, Piece::Glyph(g) if g.space == SpaceKind::Operator)
+    matches!(piece, Piece::Glyph(g) if matches!(g.space, SpaceKind::Operator(_)))
+}
+
+/// The rank of the place where a line may break at the end of `word`, a word of an equation, with
+/// `next` the piece after it: the rank of its last operator break space, or the low rank where
+/// it ends at a slash where the line may break, or where the next word starts at one. `None` for
+/// the space of a relation ([`is_relation_break_end`]) and for every other end of a word.
+fn place_rank(word: &[Piece], next: Option<&Piece>) -> Option<OperatorRank> {
+    if is_relation_break_end(word) {
+        return None;
+    }
+    match (word.last(), next) {
+        (
+            Some(Piece::Glyph(Glyph {
+                space: SpaceKind::Operator(rank),
+                ..
+            })),
+            _,
+        ) => Some(*rank),
+        (Some(Piece::Glyph(g)), _) if g.slash_break == SlashBreak::After => Some(OperatorRank::Low),
+        (_, Some(Piece::Glyph(g))) if g.slash_break == SlashBreak::Before => {
+            Some(OperatorRank::Low)
+        }
+        _ => None,
+    }
 }
 
 /// Whether `word` ends with the space of a relation where an equation may break: the hair space
@@ -5913,7 +6075,7 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if g.ch == '\u{a0}' => {
-                    g.space = SpaceKind::Operator;
+                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
                     Piece::Glyph(g)
                 }
                 other => other,
@@ -5931,7 +6093,7 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if g.ch == '\u{a0}' => {
-                    g.space = SpaceKind::Operator;
+                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
                     Piece::Glyph(g)
                 }
                 other => other,
@@ -5965,7 +6127,7 @@ mod tests {
             .into_iter()
             .map(|piece| match piece {
                 Piece::Glyph(mut g) if matches!(g.ch, '\u{200a}' | '\u{a0}') => {
-                    g.space = SpaceKind::Operator;
+                    g.space = SpaceKind::Operator(crate::text::OperatorRank::Main);
                     Piece::Glyph(g)
                 }
                 other => other,

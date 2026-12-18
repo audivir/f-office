@@ -758,6 +758,8 @@ impl Glyph {
             run_border: None,
             fit_text: None,
             phonetic_guide: PhoneticGuide::Outside,
+            equation_text: EquationText::Outside,
+            slash_break: SlashBreak::None,
             shaped_break: ShapedBreak::None,
             gap_island: GapIsland::None,
             symbol_source: None,
@@ -811,8 +813,9 @@ pub enum SpaceKind {
     /// The space after a binary operator or a relation at the top level of an equation in a
     /// line, a no-break space after a hair space for a relation: a line may break after it, and
     /// all of it hangs past the line's end there, but a justified line neither stretches nor
-    /// shrinks it.
-    Operator,
+    /// shrinks it. Its rank says whether the line takes it only where it holds no other place
+    /// that fits.
+    Operator(OperatorRank),
     /// A no-break space that a justified line stretches or shrinks as a free space, where the
     /// target gives it a plain space's share: a line does not break at it.
     NoBreak,
@@ -852,6 +855,18 @@ pub enum SpaceKind {
     /// neither breaks words, strips or hangs at line end, nor stretches under justification, and
     /// sizes its line by its face.
     Symbol,
+}
+
+/// The rank of a place where a line of an equation may break at an operator
+/// ([`SpaceKind::Operator`]): a line ends at a place of the low rank only where it holds no
+/// place of the main rank that fits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OperatorRank {
+    /// A place at a binary operator or a relation.
+    #[default]
+    Main,
+    /// A place at the multiplication sign `×`, the slash `/` or the backslash `\`.
+    Low,
 }
 
 impl SpaceKind {
@@ -1068,6 +1083,11 @@ pub struct Glyph {
     /// Whether the glyph is a letter of the base text or the guide text of a phonetic guide
     /// (`w:ruby`), which a line never splits.
     pub(crate) phonetic_guide: PhoneticGuide,
+    /// Whether the glyph is text of an equation, whose parts a line never splits.
+    pub(crate) equation_text: EquationText,
+    /// Whether a line of an equation may break right before or after the glyph, a slash or a
+    /// backslash of the equation's top level.
+    pub(crate) slash_break: SlashBreak,
     /// Line-break and cluster-boundary hint emitted during complex-script shaping.
     pub(crate) shaped_break: ShapedBreak,
     /// Whether this glyph belongs to an inline East Asian gap-spread island (such as an
@@ -1094,6 +1114,31 @@ pub(crate) enum PhoneticGuide {
     Outside,
     /// The glyph is a letter of a phonetic guide.
     Inside,
+}
+
+/// Whether a glyph is text of an equation (`m:oMath`): a part of an equation between two places
+/// where its line may break stays whole on its line, also where it is wider than the line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum EquationText {
+    /// The glyph is text outside any equation.
+    #[default]
+    Outside,
+    /// The glyph is text of an equation.
+    Inside,
+}
+
+/// Where a line of an equation may break at a slash `/` or a backslash `\` of its top level,
+/// which takes no space of an operator: right before it in a display that breaks before its
+/// operators, and right after it elsewhere, at a place of the low rank ([`OperatorRank::Low`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum SlashBreak {
+    /// No line breaks at the glyph.
+    #[default]
+    None,
+    /// A line may break right before the glyph.
+    Before,
+    /// A line may break right after the glyph.
+    After,
 }
 
 /// Whether a glyph belongs to an inline East Asian gap-spread island whose outer boundaries

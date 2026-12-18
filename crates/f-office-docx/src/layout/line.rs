@@ -81,12 +81,16 @@ pub(super) enum EquationLine {
     First,
     /// A later line of a display equation, after a line that the equation wrapped.
     Later,
+    /// A later line of a display equation that lost the wrap indent
+    /// ([`crate::lines::WrapIndent::Dropped`]): it starts where the first line does.
+    LaterWithoutIndent,
 }
 
 impl EquationLine {
     /// Where line `index` of `lines`, the lines of a paragraph of display equations, lies among
-    /// the lines of its equation: after a line that wrapped, it is a later line; a line that
-    /// wraps before another line is a first line.
+    /// the lines of its equation: after a line that wrapped, it is a later line, without the
+    /// indent where the display lost it; a line that wraps before another line is a first
+    /// line.
     pub(super) fn of(lines: &[crate::lines::Line], index: usize) -> Self {
         let wrapped = |line: &crate::lines::Line| {
             matches!(
@@ -99,7 +103,10 @@ impl EquationLine {
             .and_then(|before| lines.get(before))
             .is_some_and(wrapped);
         if after_wrap {
-            Self::Later
+            match lines.get(index).map(|line| line.wrap_indent) {
+                Some(crate::lines::WrapIndent::Dropped) => Self::LaterWithoutIndent,
+                _ => Self::Later,
+            }
         } else if index + 1 < lines.len() && lines.get(index).is_some_and(wrapped) {
             Self::First
         } else {

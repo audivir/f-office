@@ -639,9 +639,12 @@ pub(crate) const fn public_text_char(ch: char) -> Option<char> {
     match ch {
         NON_BREAKING_HYPHEN => Some('\u{2011}'),
         SOFT_HYPHEN => Some('\u{00AD}'),
-        OPERATOR_BREAK_SPACE => Some('\u{00A0}'),
+        OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => Some('\u{00A0}'),
         AUTOMATIC_HYPHEN | LINE_END_HYPHEN => None,
-        other => Some(other),
+        other => match slash_of_break(other) {
+            Some((slash, _)) => Some(slash),
+            None => Some(other),
+        },
     }
 }
 
@@ -780,6 +783,37 @@ impl FormatCharacters {
 /// ([`SpaceKind::Operator`]).
 pub const OPERATOR_BREAK_SPACE: char = '\u{E0A0}';
 
+/// The character that stands for an operator break space of the low rank
+/// ([`OperatorRank::Low`]), around the multiplication sign `×`: it shapes as the operator break
+/// space does.
+pub const OPERATOR_LOW_BREAK_SPACE: char = '\u{E0A1}';
+
+/// The character that stands for a slash `/` or a backslash `\` of the top level of an
+/// equation where a line may break right before or right after it (`place`), and the slash
+/// itself for [`SlashBreak::None`] or another character. They are private-use characters, and
+/// no text holds them; each shapes as its slash ([`slash_of_break`]).
+pub(crate) const fn slash_break_char(slash: char, place: SlashBreak) -> char {
+    match (slash, place) {
+        ('/', SlashBreak::Before) => '\u{E0A2}',
+        ('/', SlashBreak::After) => '\u{E0A3}',
+        ('\\', SlashBreak::Before) => '\u{E0A4}',
+        ('\\', SlashBreak::After) => '\u{E0A5}',
+        _ => slash,
+    }
+}
+
+/// The slash and the place to break that `ch` stands for, when it is one of the characters of
+/// [`slash_break_char`].
+pub(crate) const fn slash_of_break(ch: char) -> Option<(char, SlashBreak)> {
+    match ch {
+        '\u{E0A2}' => Some(('/', SlashBreak::Before)),
+        '\u{E0A3}' => Some(('/', SlashBreak::After)),
+        '\u{E0A4}' => Some(('\\', SlashBreak::Before)),
+        '\u{E0A5}' => Some(('\\', SlashBreak::After)),
+        _ => None,
+    }
+}
+
 /// The letters by which a face counts as holding the letters of a script: alef of the Hebrew
 /// and of the Arabic script.
 const HEBREW_ALEF: char = '\u{5D0}';
@@ -809,8 +843,9 @@ use decisions::Invisible;
 pub(crate) use decisions::StandInLines;
 pub use decisions::{ShaperSettings, SingleLine};
 pub(crate) use face::{
-    BackgroundSource, BalanceWidth, ColorEmojiMode, GapIsland, GlyphSource, NoBreakSpaceWidth,
-    PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak, TrailingItalic,
+    BackgroundSource, BalanceWidth, ColorEmojiMode, EquationText, GapIsland, GlyphSource,
+    NoBreakSpaceWidth, PhoneticGuide, RunBorder, RunBorderIndex, SeaLineBreak, ShapedBreak,
+    SlashBreak, TrailingItalic,
 };
 pub(crate) use script::complex_script as is_complex_script;
 pub(crate) use script::invisible_kind;
@@ -828,8 +863,9 @@ pub(crate) fn is_selector(glyph: &Glyph) -> bool {
 }
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
-    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, PunctuationHalf,
-    RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind, Standing, TextPlace, TextRelief,
+    Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorRank,
+    PunctuationHalf, RunDirection, RunLines, ShadowForm, ShadowRoom, SpaceKind, Standing,
+    TextPlace, TextRelief,
 };
 use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
@@ -3376,6 +3412,9 @@ impl<'a> Shaper<'a> {
         let Some(italic_math) = math else {
             return;
         };
+        for glyph in measured.iter_mut() {
+            glyph.equation_text = EquationText::Inside;
+        }
         hold_math_spaces(measured);
         if italic_math {
             self.size_operator_spaces(measured);
@@ -6462,6 +6501,8 @@ fn text_glyph(
         run_border: None,
         fit_text: None,
         phonetic_guide: PhoneticGuide::Outside,
+        equation_text: EquationText::Outside,
+        slash_break: SlashBreak::None,
         shaped_break: ShapedBreak::None,
         gap_island: face::GapIsland::None,
         symbol_source: None,

@@ -6193,6 +6193,89 @@ fn display_equation_breaks_before_a_relation_after_a_left_side_as_wide_as_the_in
 }
 
 #[test]
+fn display_equation_breaks_before_a_cross_only_where_no_other_operator_fits() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let products = vec!["a\u{d7}a\u{d7}a\u{d7}a"; 24].join("+");
+    let lines = display_wrap_lines(&format!("y={products}"), &settings);
+    assert!(lines.len() >= 4, "{lines:?}");
+    // Each line ends before a `+`, also where a place before a later `×` fits.
+    assert_later_lines_at_indent(&lines, 1440);
+    assert_eq!(
+        lines.iter().flatten().filter(|g| g.0 == '\u{d7}').count(),
+        72,
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn display_equation_breaks_before_a_slash() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&format!("y={}", vec!["a"; 80].join("/")), &settings);
+    assert!(lines.len() >= 2, "{lines:?}");
+    let start = lines[0][0].1;
+    let indent = Length::from_twips(1440).unwrap().units();
+    for line in &lines[1..] {
+        assert_eq!(line[0].0, '/', "{lines:?}");
+        assert!(within_twip(line[0].1, start + indent), "{lines:?}");
+    }
+    assert_eq!(
+        lines.iter().flatten().filter(|g| g.0 == '/').count(),
+        79,
+        "{lines:?}"
+    );
+}
+
+/// `n` letters joined by commas: a part of an equation with no place to break.
+fn letter_list(n: usize) -> String {
+    vec!["a"; n].join(",")
+}
+
+#[test]
+fn display_equation_keeps_a_part_without_a_place_to_break_whole() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    // The list is far wider than the column.
+    let lines = display_wrap_lines(&format!("y=a+{}+a", letter_list(100)), &settings);
+    let commas: Vec<usize> = lines
+        .iter()
+        .map(|line| line.iter().filter(|g| g.0 == ',').count())
+        .collect();
+    assert!(commas.contains(&99), "{commas:?} {lines:?}");
+}
+
+#[test]
+fn display_equation_loses_its_indent_when_a_part_does_not_fit_a_later_line() {
+    // Later lines have 252 pt of the column's 468 pt at the indent of 216 pt, and the list is
+    // about 300 pt wide.
+    let settings = format!(
+        r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/><m:wrapIndent m:val="4320"/></m:mathPr>"#
+    );
+    let terms = vec!["a"; 30].join("+");
+    let lines = display_wrap_lines(&format!("y={terms}+{}+a", letter_list(20)), &settings);
+    assert!(lines.len() >= 3, "{lines:?}");
+    // Every line starts at the column's start, and, with no indent, the first line breaks
+    // before the relation after the left side alone.
+    let column_start = Length::from_twips(1440).unwrap().units();
+    for line in &lines {
+        assert!(within_twip(line[0].1, column_start), "{lines:?}");
+    }
+    assert_eq!(lines[0].len(), 1, "{lines:?}");
+    assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
+    assert_eq!(lines[1][0].0, '=', "{lines:?}");
+}
+
+#[test]
+fn display_equation_keeps_its_indent_when_every_part_fits_a_later_line() {
+    let settings = format!(
+        r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/><m:wrapIndent m:val="4320"/></m:mathPr>"#
+    );
+    // A list of about 150 pt fits the 252 pt of a later line.
+    let terms = vec!["a"; 30].join("+");
+    let lines = display_wrap_lines(&format!("y={terms}+{}+a", letter_list(10)), &settings);
+    assert!(lines.len() >= 2, "{lines:?}");
+    assert_later_lines_at_indent(&lines, 4320);
+}
+
+#[test]
 fn disp_def_off_applies_nested_alignment_and_ignores_math_margins() {
     let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
     let eq = |jc: Option<&str>| {

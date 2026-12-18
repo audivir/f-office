@@ -136,6 +136,13 @@ const CLASSES: [(char, char, OperatorClass); 95] = [
     ('\u{2B95}', '\u{2B95}', OperatorClass::Relation),
 ];
 
+/// Whether a line of an equation breaks at the binary operator `ch` only where it holds no place
+/// of another operator that fits: the multiplication sign `×`. The slash and the backslash, to
+/// which [`operator_class`] gives no class, rank so too.
+pub(crate) const fn ranks_low(ch: char) -> bool {
+    ch == '\u{00D7}'
+}
+
 /// Whether the character `ch` is ordinary: no operator, no space and none of the math classes
 /// unary, open, close, fence or punctuation, such as a digit, a letter or `∞`. The slash, the
 /// backslash, the invisible operators and the midline ellipsis, to which [`operator_class`] gives
@@ -145,6 +152,8 @@ const CLASSES: [(char, char, OperatorClass); 95] = [
 pub(crate) fn ordinary(ch: char) -> bool {
     !(ch.is_whitespace()
         || ch == crate::text::OPERATOR_BREAK_SPACE
+        || ch == crate::text::OPERATOR_LOW_BREAK_SPACE
+        || crate::text::slash_of_break(ch).is_some()
         || operator_class(ch).is_some()
         || matches!(
             ch,

@@ -79,6 +79,7 @@ impl Layout<'_> {
             hyphen: None,
             written_end_spaces: 0,
             wraps_into_rtl_letter: false,
+            wrap_indent: crate::lines::WrapIndent::Kept,
             display_align: None,
         };
         let left = self.device.snap(self.column.left);

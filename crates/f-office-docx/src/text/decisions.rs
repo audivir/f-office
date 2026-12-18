@@ -12,8 +12,8 @@ use super::{
     MISSING_COMPLEX, MISSING_COMPLEX_ARABIC_SERIF, MISSING_COMPLEX_SERIF, MISSING_SYMBOL_OTHER,
     MISSING_SYMBOL_ROMAN, MISSING_THAI_OTHER, MISSING_THAI_SERIF, MISSING_UNICODE_SYMBOL,
     MISSING_WITH_THEME, MISSING_WITHOUT_THEME, MathRoom, MissingFontSet, NON_BREAKING_HYPHEN,
-    OPERATOR_BREAK_SPACE, RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale, ShadowRoom, SymbolFont,
-    ThemeScript, charset_serif,
+    OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, RunLines, SOFT_HYPHEN, ScriptMove, ScriptScale,
+    ShadowRoom, SymbolFont, ThemeScript, charset_serif,
 };
 use crate::FaceMetrics;
 use crate::font_choice::HELVETICA;
@@ -552,19 +552,22 @@ impl ShaperSettings {
 
     /// The character that a glyph for the character `ch` shows: the hyphen-minus for a soft or
     /// automatic hyphen and for the hyphen at a line's end, the no-break space for an operator
-    /// break space, and for a non-breaking hyphen
+    /// break space, the slash for a slash where a line may break, and for a non-breaking hyphen
     /// U+2011 under `NonBreakingHyphen::OwnGlyph` and the hyphen-minus under `AsHyphenMinus`;
     /// every other character itself.
     pub(crate) fn shown_char(self, ch: char) -> char {
         match ch {
             SOFT_HYPHEN | AUTOMATIC_HYPHEN | LINE_END_HYPHEN => '-',
-            OPERATOR_BREAK_SPACE => '\u{00A0}',
+            OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => '\u{00A0}',
             // quirk: NonBreakingHyphen (src/quirks.rs), whose variant the target carries.
             NON_BREAKING_HYPHEN => match self.quirks.non_breaking_hyphen {
                 NonBreakingHyphen::OwnGlyph => '\u{2011}',
                 NonBreakingHyphen::AsHyphenMinus => '-',
             },
-            _ => ch,
+            _ => match super::slash_of_break(ch) {
+                Some((slash, _)) => slash,
+                None => ch,
+            },
         }
     }
 
