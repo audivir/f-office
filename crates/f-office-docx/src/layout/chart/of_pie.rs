@@ -42,7 +42,7 @@ fn partition_points(values: &[Option<Decimal>], split: &OfPieSplit) -> SplitIndi
     let mut is_secondary = vec![false; n];
     match split {
         OfPieSplit::Auto => {
-            let take = n / 3;
+            let take = n.div_ceil(3);
             for flag in is_secondary.iter_mut().skip(n.saturating_sub(take)) {
                 *flag = true;
             }
@@ -208,15 +208,19 @@ impl Layout<'_> {
             SeriesLabels::Values(cfg) => Some(cfg.as_ref()),
             SeriesLabels::Hidden | SeriesLabels::Other => None,
         };
-        let effective_w = if labels_cfg.is_some() && chart.plot_place == PlotPlace::Automatic {
+        let (effective_w, max_r_by_h) = if labels_cfg.is_some()
+            && chart.plot_place == PlotPlace::Automatic
+        {
             let (num, den) = CHART_PIE_OUTSIDE_LABEL_SHARE;
-            let shrunk = (len_pt(frame.width()) * (num as f64) / (den as f64))
+            let shrunk_w = (len_pt(frame.width()) * (num as f64) / (den as f64))
                 - 2.0 * len_pt(CHART_PLOT_RIGHT);
-            shrunk.max(1.0).min(len_pt(plot.width()))
+            let largest_h = plot.height().div_toward_zero(2);
+            let shrunk_r_h = super::pie::inside_labels_radius(largest_h)
+                .map_or(len_pt(largest_h), len_pt);
+            (shrunk_w.max(1.0).min(len_pt(plot.width())), shrunk_r_h)
         } else {
-            len_pt(plot.width())
+            (len_pt(plot.width()), len_pt(plot.height()) / 2.0)
         };
-        let plot_h = len_pt(plot.height());
         let mid_x = (len_pt(plot.left) + len_pt(plot.right)) / 2.0;
         let cy = (len_pt(plot.top) + len_pt(plot.bottom)) / 2.0;
 
@@ -226,7 +230,7 @@ impl Layout<'_> {
             OfPieType::Pie => 2.0 + gap_ratio + 2.0 * sec_ratio,
             OfPieType::Bar => 2.0 + 0.5 * gap_ratio + sec_ratio,
         };
-        let r1 = (plot_h / 2.0).min(effective_w / width_factor);
+        let r1 = max_r_by_h.min(effective_w / width_factor);
         if r1 <= 0.0 {
             return None;
         }
@@ -577,7 +581,7 @@ impl Layout<'_> {
             ) else {
                 continue;
             };
-            let center = if let Some((cx2, cy2, r2)) = sec_pie_geom {
+            if let Some((cx2, cy2, r2)) = sec_pie_geom {
                 let &(start, swing) = sec_angles.get(pos)?;
                 if swing == 0 {
                     continue;
@@ -586,22 +590,26 @@ impl Layout<'_> {
                     x: pt_len(cx2),
                     y: pt_len(cy2),
                 };
-                self.place_slice_label_center(
+                let center = self.place_slice_label_center(
                     c2,
                     pt_len(r2),
                     (start + swing / 2, swing),
                     &text,
                     eff_labels,
-                )?
+                )?;
+                self.paint_centered_label(eff_labels, &text, own_color, center, &mut items)?;
             } else if let Some(&rect) = sec_bar_rects.get(pos) {
-                Point {
-                    x: rect.left + rect.width().div_toward_zero(2),
+                let props = super::labels::data_label_props(eff_labels);
+                let width = self.text_width(&props, &text);
+                let (in_x, _) = CHART_DATA_LABEL_INSETS;
+                let center = Point {
+                    x: rect.right + in_x * 2 + width.div_toward_zero(2),
                     y: rect.top + rect.height().div_toward_zero(2),
-                }
+                };
+                self.paint_centered_label(eff_labels, &text, own_color, center, &mut items)?;
             } else {
                 continue;
-            };
-            self.paint_centered_label(eff_labels, &text, own_color, center, &mut items)?;
+            }
         }
 
         Some(items)

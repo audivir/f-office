@@ -67,7 +67,7 @@ impl Layout<'_> {
 
         let plot_box = if chart.plot_place == PlotPlace::Automatic {
             let v_inset = if show_cats {
-                len_pt(cat_lines.line) * 5.0 / 6.0
+                (len_pt(cat_lines.line) * 5.0 / 4.0 - 5.0).max(0.0)
             } else {
                 0.0
             };
@@ -330,12 +330,16 @@ impl Layout<'_> {
                 } else {
                     pt_len(ax) - width.div_toward_zero(2)
                 };
+                let box_h = cat_lines.line
+                    + (cat_lines.line - cat_lines.size)
+                        .max(Length::ZERO)
+                        .div_toward_zero(2);
                 let baseline = if sin_t.abs() <= eps && cos_t > 0.0 {
-                    pt_len(ay) - (cat_lines.taller_line - cat_lines.top)
+                    pt_len(ay) - (box_h - cat_lines.top)
                 } else if sin_t.abs() <= eps && cos_t < 0.0 {
                     pt_len(ay) + cat_lines.top
                 } else {
-                    pt_len(ay) + cat_lines.top - cat_lines.taller_line.div_toward_zero(2)
+                    pt_len(ay) + cat_lines.top - box_h.div_toward_zero(2)
                 };
                 shaped.push_items(x, baseline, cat_color, &mut items)?;
             }
@@ -481,7 +485,7 @@ impl Layout<'_> {
         n: usize,
         items: &mut Vec<Item>,
     ) {
-        let look = &chart.axis;
+        let look = &chart.value_axis;
         let Some((rgb, opacity, width)) = look.line(&self.shaper.theme().shapes) else {
             return;
         };
