@@ -18,8 +18,7 @@ pub const FRAME_UPLOAD_BYTES: u64 = 2 * 256 * 1_632 * 4;
 /// The raster time of one request of a region besides its pixels, in milliseconds: the replay of
 /// every item of the page that the rasterizer makes for each region, in which a glyph run off the
 /// region reads no outline. Measured on a page of 11 pt text at 192 dpi in a release build,
-/// fitted by least squares to the times of strips of 4, 16 and 64
-/// rows.
+/// fitted by least squares to the times of strips of 4, 16 and 64 rows.
 const REQUEST_MS: f64 = 0.072;
 
 /// The raster time of each pixel of a region of text, in nanoseconds, from the same fit.

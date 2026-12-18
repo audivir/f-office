@@ -66,13 +66,11 @@
     window.__foffice_page_clicks, adds its own menu item, and sets the theme.
 
     With ?bench, the page loads the bundle with the editor's benchmark hooks from bench/pkg/
-    (?bench=baseline: the baseline's bundle from bench/baseline/pkg/), which
-    `--features bench` makes, and exposes the latency benchmark hooks
-    as window.__foffice_latency: report() (the input ledger's report and the editor's memory),
-    reset() and injectRasterFaults(delayMs, suppress, inFrameDrawing).
-    With ?doc=NAME, the editor opens documents/NAME in place of a new document; each ?font=NAME adds the
-    font file documents/NAME to the fonts that the editor starts with, such as the font that the
-    kitchen-sink document is laid out with in the engine's tests.
+    (?bench=baseline: the baseline's bundle from bench/baseline/pkg/), built with
+    `--features bench`, and exposes window.__foffice_latency: report() (the input ledger's report
+    and the editor's memory), reset(), and injectRasterFaults(delayMs, suppress, inFrameDrawing).
+    With ?doc=NAME, the editor opens documents/NAME in place of a new document; each ?font=NAME
+    adds the font file documents/NAME to the fonts that the editor starts with.
   -->
   <header id="page-header">
     <strong>Page header</strong>
@@ -152,8 +150,8 @@
       window.__foffice_go_to_page = mod.go_to_page;
 
       // The editor holds no font: it fetches these when it starts, and draws its controls in the
-      // family that uiFont names. When /fonts/manifest.json is served, it
-      // supplies the auto-detected Latin UI font and Japanese font for the host OS.
+      // family that uiFont names. When /fonts/manifest.json is served, it supplies the host's
+      // Latin UI font and any fallback fonts.
       let uiFont = "Liberation Sans";
       let fontUrls = [
         "/fonts/LiberationSans-Regular.ttf",

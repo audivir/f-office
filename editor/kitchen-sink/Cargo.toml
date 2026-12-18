@@ -1,0 +1,27 @@
+[package]
+name = "f-office-kitchen-sink"
+description = "The kitchen-sink and pathology documents of the latency tests and the editor's browser runs: synthetic DOCX files of a given number of pages with one editing region."
+version = "0.10.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/f-hq/f-office"
+publish = false
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cognitive_complexity = "deny"
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
+[dependencies]
+f-office-opc = { path = "../../crates/f-office-opc" }
