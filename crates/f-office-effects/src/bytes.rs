@@ -181,8 +181,16 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
     }
     write_wall_lines(&chart.gridlines, out);
     write_wall_lines(&chart.vertical_gridlines, out);
-    out.extend(count(chart.columns.len()));
-    for column in &chart.columns {
+    write_column_entries(&chart.columns, out);
+    write_column_perspective(chart.perspective, out);
+    write_chart_facets(&chart.facets, out);
+    write_chart_strokes(&chart.strokes, out);
+}
+
+/// Appends length-prefixed column entries to `out`.
+fn write_column_entries(columns: &[Column], out: &mut Vec<u8>) {
+    out.extend(count(columns.len()));
+    for column in columns {
         for length in [
             column.left,
             column.right,
@@ -197,7 +205,11 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
         write_column_shape(column.shape, out);
         out.push(u8::from(column.horizontal));
     }
-    match chart.perspective {
+}
+
+/// Appends an optional perspective `(angle_of_view, margin)` pair to `out`.
+fn write_column_perspective(perspective: Option<(Angle, Share)>, out: &mut Vec<u8>) {
+    match perspective {
         None => out.push(0),
         Some((angle_of_view, margin)) => {
             out.push(1);
@@ -205,8 +217,12 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
             out.extend(margin.0.to_le_bytes());
         }
     }
-    out.extend(count(chart.facets.len()));
-    for facet in &chart.facets {
+}
+
+/// Appends length-prefixed 3-D chart facets to `out`.
+fn write_chart_facets(facets: &[crate::ChartFacet], out: &mut Vec<u8>) {
+    out.extend(count(facets.len()));
+    for facet in facets {
         for vertex in facet.vertices {
             for coord in vertex {
                 out.extend(coord.0.to_le_bytes());
@@ -214,12 +230,13 @@ fn write_columns(chart: &ColumnChart, out: &mut Vec<u8>) {
         }
         out.extend(facet.color);
     }
-    out.extend(count(chart.strokes.len()));
-    for stroke in &chart.strokes {
-        for coord in stroke.from {
-            out.extend(coord.0.to_le_bytes());
-        }
-        for coord in stroke.to {
+}
+
+/// Appends length-prefixed 3-D chart strokes to `out`.
+fn write_chart_strokes(strokes: &[crate::ChartStroke], out: &mut Vec<u8>) {
+    out.extend(count(strokes.len()));
+    for stroke in strokes {
+        for coord in stroke.from.into_iter().chain(stroke.to) {
             out.extend(coord.0.to_le_bytes());
         }
         out.extend(stroke.width.0.to_le_bytes());
@@ -682,16 +699,7 @@ fn read_wall(input: &mut Input) -> Option<crate::WallSurface> {
 
 /// The values of a column chart from `input`.
 fn read_columns(input: &mut Input) -> Option<ColumnChart> {
-    let tilt = Angle(input.i64()?);
-    let turn = Angle(input.i64()?);
-    let [front_width, front_height, floor_depth, margin, room] =
-        [(); 5].map(|()| input.i64().map(PixelLength));
-    let mut chart = ColumnChart::new(
-        (tilt, turn),
-        (front_width?, front_height?),
-        floor_depth?,
-        (margin?, room?),
-    );
+    let mut chart = read_column_chart_header(input)?;
     chart.walls = [read_wall(input)?, read_wall(input)?, read_wall(input)?];
     chart.gridlines = read_wall_lines(input)?;
     chart.vertical_gridlines = read_wall_lines(input)?;
@@ -700,6 +708,23 @@ fn read_columns(input: &mut Input) -> Option<ColumnChart> {
     chart.facets = read_chart_facets(input)?;
     chart.strokes = read_chart_strokes(input)?;
     Some(chart)
+}
+
+/// Reads the view angles and box dimensions of a column chart from `input`.
+fn read_column_chart_header(input: &mut Input) -> Option<ColumnChart> {
+    let tilt = Angle(input.i64()?);
+    let turn = Angle(input.i64()?);
+    let front_width = PixelLength(input.i64()?);
+    let front_height = PixelLength(input.i64()?);
+    let floor_depth = PixelLength(input.i64()?);
+    let margin = PixelLength(input.i64()?);
+    let room = PixelLength(input.i64()?);
+    Some(ColumnChart::new(
+        (tilt, turn),
+        (front_width, front_height),
+        floor_depth,
+        (margin, room),
+    ))
 }
 
 /// Reads the length-prefixed column entries of a column chart from `input`.

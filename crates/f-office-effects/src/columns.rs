@@ -246,59 +246,74 @@ pub(crate) fn triangles(size: (u32, u32), chart: &ColumnChart) -> Option<Vec<Tri
 /// previously emitted walls, gridlines, and columns.
 fn push_oblique_mesh(
     (projection, light): (&Projection, &FlatLight),
-    faces: &mut Faces,
+    out: &mut Faces,
     chart: &ColumnChart,
-    (width, height, depth): (f64, f64, f64),
+    bounds: (f64, f64, f64),
 ) {
     let viewer = if projection.top_down {
         UP
     } else {
         unit([projection.depth_step.0, projection.depth_step.1, -1.0])
     };
-    let mut min_d = f64::INFINITY;
-    let mut max_d = f64::NEG_INFINITY;
-    let mut observe = |p: Vector| {
-        let d = -dot(p, viewer);
-        min_d = min_d.min(d);
-        max_d = max_d.max(d);
-    };
-    for x in [0.0, width] {
-        for y in [0.0, height] {
-            for z in [0.0, depth] {
-                observe([x, y, z]);
-            }
-        }
-    }
-    for facet in &chart.facets {
-        for v in facet.vertices {
-            observe(v.map(pixels));
-        }
-    }
-    for stroke in &chart.strokes {
-        observe(stroke.from.map(pixels));
-        observe(stroke.to.map(pixels));
-    }
-    let span = (max_d - min_d).max(1.0);
-    let slot = 1.0 / f64::from(faces.count + 1);
+    let (min_d, span) = oblique_depth_range(chart, bounds, viewer);
+    let slot = 1.0 / f64::from(out.count + 1);
     let map_depth = |p: Vector, bias: f64| {
         let t = ((-dot(p, viewer) - min_d) / span).clamp(0.0, 1.0);
         slot * (0.05 + 0.85 * t + bias).max(1e-4)
     };
     for facet in &chart.facets {
-        push_oblique_facet((projection, light), viewer, facet, &map_depth, faces);
+        push_oblique_facet((projection, light), viewer, facet, &map_depth, out);
     }
     for stroke in &chart.strokes {
-        push_oblique_stroke(projection, stroke, &map_depth, faces);
+        push_oblique_stroke(projection, stroke, &map_depth, out);
     }
 }
 
-/// Emits one flat-lit [`ChartFacet`] triangle into `faces` with true oblique depth.
+/// Computes `(min_depth, span)` of all box corners, facets, and strokes along `-viewer`.
+fn oblique_depth_range(
+    chart: &ColumnChart,
+    (w, h, d): (f64, f64, f64),
+    viewer: Vector,
+) -> (f64, f64) {
+    let mut min_d = f64::INFINITY;
+    let mut max_d = f64::NEG_INFINITY;
+    let mut observe = |p: Vector| {
+        let dist = -dot(p, viewer);
+        min_d = min_d.min(dist);
+        max_d = max_d.max(dist);
+    };
+    for p in [
+        [0.0, 0.0, 0.0],
+        [w, 0.0, 0.0],
+        [0.0, h, 0.0],
+        [w, h, 0.0],
+        [0.0, 0.0, d],
+        [w, 0.0, d],
+        [0.0, h, d],
+        [w, h, d],
+    ] {
+        observe(p);
+    }
+    for facet in &chart.facets {
+        facet
+            .vertices
+            .into_iter()
+            .for_each(|v| observe(v.map(pixels)));
+    }
+    for stroke in &chart.strokes {
+        observe(stroke.from.map(pixels));
+        observe(stroke.to.map(pixels));
+    }
+    (min_d, (max_d - min_d).max(1.0))
+}
+
+/// Emits one flat-lit [`ChartFacet`] triangle into `out` with true oblique depth.
 fn push_oblique_facet(
     (projection, light): (&Projection, &FlatLight),
     viewer: Vector,
     facet: &ChartFacet,
     map_depth: &impl Fn(Vector, f64) -> f64,
-    faces: &mut Faces,
+    out: &mut Faces,
 ) {
     let pts = facet.vertices.map(|v| v.map(pixels));
     let normal = facet_normal(pts, viewer);
@@ -311,7 +326,7 @@ fn push_oblique_facet(
             depth: map_depth(p, 0.0),
         }
     });
-    faces.triangles.push(Triangle::solid(corners, color));
+    out.triangles.push(Triangle::solid(corners, color));
 }
 
 /// Emits one 3-D [`ChartStroke`] segment into `faces` slightly nearer than coplanar facets.
@@ -323,7 +338,7 @@ fn push_oblique_stroke(
 ) {
     let from = stroke.from.map(pixels);
     let to = stroke.to.map(pixels);
-    let half = 0.5 * (projection.scale.0 + projection.scale.1) * pixels(stroke.width) / 2.0;
+    let half = f64::midpoint(projection.scale.0, projection.scale.1) * pixels(stroke.width) / 2.0;
     if half <= 0.0 {
         return;
     }

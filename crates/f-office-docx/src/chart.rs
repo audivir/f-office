@@ -6435,7 +6435,23 @@ impl Group {
             Some(Self::Lines(Lines::read_stock(reader, node, parts)))
         } else if doc.is(node, C, "areaChart") {
             Some(Self::Areas(Areas::read(reader, node, parts)))
-        } else if doc.is(node, C, "line3DChart") {
+        } else if doc.is(node, C, "scatterChart") {
+            Some(Self::Scatter(Scatter::read(reader, node, parts)))
+        } else if doc.is(node, C, "bubbleChart") {
+            Some(Self::Bubble(bubble::Bubble::read(reader, node, parts)))
+        } else {
+            Self::read_scene_3d(reader, node, parts, (view, walls))
+        }
+    }
+
+    fn read_scene_3d(
+        reader: &mut PartReader,
+        node: NodeId,
+        parts: (Vec<NodeId>, Option<NodeId>),
+        (view, walls): (Option<NodeId>, &Option<[WallLook; 3]>),
+    ) -> Option<Self> {
+        let doc = reader.doc;
+        if doc.is(node, C, "line3DChart") {
             Some(Self::Scene3D(columns_3d::Scene3DMarkup::read_line_3d(
                 reader,
                 node,
@@ -6456,10 +6472,6 @@ impl Group {
                 parts,
                 (view, walls.clone()),
             )))
-        } else if doc.is(node, C, "scatterChart") {
-            Some(Self::Scatter(Scatter::read(reader, node, parts)))
-        } else if doc.is(node, C, "bubbleChart") {
-            Some(Self::Bubble(bubble::Bubble::read(reader, node, parts)))
         } else {
             Self::read_radial(reader, node, parts, view)
         }
@@ -8145,17 +8157,7 @@ fn apply_dark_secondary_defaults(secondary: &mut SecondaryValueAxis, fallback: &
 /// `columns` whose own fill was omitted.
 pub(super) fn apply_dark_text_defaults(columns: &mut Columns) {
     let fallback = DrawColor::scheme(SchemeSlot::Light1);
-    if let Some(text) = columns.title.as_mut().and_then(|t| t.text.as_mut()) {
-        fill_title_text_default(text, &fallback);
-    }
-    if let AxisTitles::Drawn { value, category } = &mut columns.axis_titles {
-        for title in [value, category].into_iter().flatten() {
-            fill_title_text_default(&mut title.text, &fallback);
-        }
-    }
-    if let Some(label) = &mut columns.unit_label {
-        fill_title_text_default(&mut label.text, &fallback);
-    }
+    apply_dark_title_defaults(columns, &fallback);
     fill_default_color(&mut columns.value_label_fill, &fallback);
     fill_default_color(&mut columns.category_label_fill, &fallback);
     fill_default_color(&mut columns.legend_fill, &fallback);
@@ -8169,6 +8171,21 @@ pub(super) fn apply_dark_text_defaults(columns: &mut Columns) {
         if let SeriesLabels::Values(label) = &mut ser.labels {
             fill_data_label_default(label, &fallback);
         }
+    }
+}
+
+/// Applies light-text defaults to chart, axis, and display-unit titles on dark chart styles.
+fn apply_dark_title_defaults(columns: &mut Columns, fallback: &DrawColor) {
+    if let Some(text) = columns.title.as_mut().and_then(|t| t.text.as_mut()) {
+        fill_title_text_default(text, fallback);
+    }
+    if let AxisTitles::Drawn { value, category } = &mut columns.axis_titles {
+        for title in [value, category].into_iter().flatten() {
+            fill_title_text_default(&mut title.text, fallback);
+        }
+    }
+    if let Some(label) = &mut columns.unit_label {
+        fill_title_text_default(&mut label.text, fallback);
     }
 }
 
@@ -9534,21 +9551,8 @@ fn drawn_axes(
         text,
         &mut warnings,
     );
-    let series_axis = raw_series_axis.map(|ser| {
-        let (ser_bold, ser_italic) = ser.label_emphasis.drawn(text.bold);
-        warnings.extend(ser.label_fill.warnings, std::convert::identity);
-        Box::new(SeriesAxis {
-            hidden: ser.deleted || ser.labels == LabelPosition::None,
-            label_size: text.size(ser.label_size),
-            font: text.font(ser.label_font),
-            style: AxisTextStyle {
-                bold: ser_bold,
-                italic: ser_italic,
-                caps: ser.label_emphasis.capitals(text.caps),
-            },
-            label_fill: ser.label_fill.value,
-        })
-    });
+    let series_axis =
+        raw_series_axis.map(|ser| Box::new(resolve_series_axis(ser, text, &mut warnings)));
     let axis_text = AxisText {
         size,
         value_size,
@@ -9568,6 +9572,27 @@ fn drawn_axes(
     };
     apply_group_axis_settings(group, &category_axis, &value_axis);
     Ok((category_axis, value_axis, secondary_axes, axis_text))
+}
+
+/// Resolves a parsed `<c:serAx>` axis into a drawn [`SeriesAxis`].
+fn resolve_series_axis(
+    ser: Axis,
+    text: &ChartText,
+    warnings: &mut Warnings<f_office_drawingml::Warning>,
+) -> SeriesAxis {
+    let (bold, italic) = ser.label_emphasis.drawn(text.bold);
+    warnings.extend(ser.label_fill.warnings, std::convert::identity);
+    SeriesAxis {
+        hidden: ser.deleted || ser.labels == LabelPosition::None,
+        label_size: text.size(ser.label_size),
+        font: text.font(ser.label_font),
+        style: AxisTextStyle {
+            bold,
+            italic,
+            caps: ser.label_emphasis.capitals(text.caps),
+        },
+        label_fill: ser.label_fill.value,
+    }
 }
 
 fn supports_axis_titles(group: &ChartGroup) -> bool {

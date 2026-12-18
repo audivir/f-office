@@ -15,14 +15,14 @@ use super::columns_3d::{
 };
 use super::{DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, room_units, share, styled_props};
 use crate::chart::{
-    BarStacking, Columns, Decimal, LegendPlace, PlotPlace, Scene3DGroup, Scene3DKind, SeriesFill,
-    StylePalette, style_color_for,
+    BarStacking, Columns, Decimal, PlotPlace, Scene3DGroup, Scene3DKind, SeriesFill, StylePalette,
+    style_color_for,
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
-    CHART_AXIS_STEPS, CHART_COLUMN_3D_CATEGORY_DROP, CHART_COLUMN_3D_LINE_TONE,
+    CHART_AXIS_STEPS, CHART_BUBBLE_NEG_OUTLINE_WIDTH, CHART_COLUMN_3D_LINE_TONE,
     CHART_COLUMN_3D_LINE_WIDTH, CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS, CHART_LINES_OUTER_GAP,
-    CHART_PLOT_RIGHT, CHART_VALUE_LABEL_LEFT,
+    CHART_VALUE_LABEL_LEFT,
 };
 
 /// A 3-D grid vertex with its exact numeric value (for contour-band clipping) and its 3-D
@@ -84,9 +84,7 @@ pub(super) fn series_label_depths(
     let n = i64::try_from(count).ok().filter(|&k| k > 0)?;
     if let Some(step) = row_step {
         let half = step.div_toward_zero(2);
-        return (0..n)
-            .map(|i| Some(step.checked_mul(i)? + half))
-            .collect();
+        return (0..n).map(|i| Some(step.checked_mul(i)? + half)).collect();
     }
     if n == 1 {
         return Some(vec![Length::ZERO]);
@@ -121,13 +119,14 @@ pub(super) fn surface_band_entries(
 ) -> Option<Vec<(String, DrawColor)>> {
     let ticks: Vec<Decimal> = axis.labels().collect();
     let steps = ticks.len().checked_sub(1).filter(|&n| n > 0)?;
-    let explicit = (!wireframe).then(|| {
-        chart.series.first().and_then(|s| match &s.fill {
-            SeriesFill::Color(color) => Some(color.clone()),
-            _ => None,
+    let explicit = (!wireframe)
+        .then(|| {
+            chart.series.first().and_then(|s| match &s.fill {
+                SeriesFill::Color(color) => Some(color.clone()),
+                _ => None,
+            })
         })
-    })
-    .flatten();
+        .flatten();
     let format = chart.value_format.as_ref();
     let mut entries = Vec::with_capacity(steps);
     for (index, pair) in ticks.windows(2).enumerate() {
@@ -202,12 +201,12 @@ impl Layout<'_> {
         let down = lines.value_baseline_with(CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS)?;
         let p_front = picture.page_point_3d(width, Length::ZERO, Length::ZERO)?;
         let p_back = picture.page_point_3d(width, Length::ZERO, *depths.last()?)?;
-        let edge_dx = (p_back.0 - p_front.0).units().abs();
-        let edge_dy = (p_front.1 - p_back.1).units().abs();
-        let slope_dx = if edge_dy > 0 && edge_dx > 0 {
-            let num = i128::from(down.units()).checked_mul(i128::from(edge_dx))?;
+        let edge_run = (p_back.0 - p_front.0).units().abs();
+        let edge_rise = (p_front.1 - p_back.1).units().abs();
+        let slope_dx = if edge_rise > 0 && edge_run > 0 {
+            let num = i128::from(down.units()).checked_mul(i128::from(edge_run))?;
             Length::from_units(
-                i64::try_from((num + i128::from(edge_dy) / 2) / i128::from(edge_dy)).ok()?,
+                i64::try_from((num + i128::from(edge_rise) / 2) / i128::from(edge_rise)).ok()?,
             )
         } else {
             Length::ZERO
@@ -249,7 +248,15 @@ impl Layout<'_> {
         let axes_and_legend = self.scene_3d_texts(
             chart,
             scene,
-            (&resolved, plot, front_h, front, &picture, floor_depth, row_step),
+            (
+                &resolved,
+                plot,
+                front_h,
+                front,
+                &picture,
+                floor_depth,
+                row_step,
+            ),
             frame,
             &mut items,
         );
@@ -305,18 +312,7 @@ impl Layout<'_> {
                 Some((axis, plot))
             })?
         };
-        let mut legend_twin = twin;
-        if chart.plot_place == PlotPlace::Automatic {
-            legend_twin.right += ser_room;
-        } else if chart.legend_reserves_room()
-            && matches!(
-                chart.legend,
-                Some(LegendPlace::Right | LegendPlace::TopRight)
-            )
-        {
-            let legend = self.legend_lines(chart)?;
-            legend_twin.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
-        }
+        let legend_twin = self.legend_twin_3d(chart, twin, ser_room, frame)?;
         Some(Twin3d {
             axis,
             twin,
@@ -338,36 +334,7 @@ impl Layout<'_> {
         let front_h = scene_front_height(chart, scene, plot)?;
         let cats = i64::try_from(chart.categories).ok().filter(|&n| n > 0)?;
         let slot_w = width.div_toward_zero(cats);
-        let (depth_layout, row_step) = match scene.kind {
-            Scene3DKind::Lines => {
-                let d = DepthLayout::of_rows(
-                    chart.series.len(),
-                    slot_w,
-                    scene.view.depth,
-                    scene.gap_depth,
-                )?;
-                (d, Some(d.row_step))
-            }
-            Scene3DKind::Areas { stacking } => {
-                let rows = if stacking == BarStacking::Clustered {
-                    chart.series.len()
-                } else {
-                    1
-                };
-                let d = DepthLayout::of_rows(rows, slot_w, scene.view.depth, scene.gap_depth)?;
-                let step = (stacking == BarStacking::Clustered).then_some(d.row_step);
-                (d, step)
-            }
-            Scene3DKind::Surface { .. } => {
-                let d = DepthLayout::of_rows(
-                    chart.series.len(),
-                    slot_w,
-                    scene.view.depth,
-                    scene.gap_depth,
-                )?;
-                (d, None)
-            }
-        };
+        let (depth_layout, row_step) = scene_depth_layout(chart, scene, slot_w)?;
         let mut col_scene = new_column_scene(scene.view, (width, front_h), depth_layout.floor)?;
         col_scene.walls = self.wall_surfaces(&scene.walls, false)?;
         if !is_top_down(scene) {
@@ -499,27 +466,7 @@ impl Layout<'_> {
         else {
             return false;
         };
-        let (Some(flat), Some(solid)) = (
-            value_lines.value_baseline(),
-            value_lines.value_baseline_with(CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS),
-        ) else {
-            return false;
-        };
-        let drop = solid - flat;
-        let lowered = Edges {
-            top: front.top + drop,
-            bottom: front.bottom + drop,
-            ..front
-        };
-        let (labels, mut all) = self.shown_value_labels(chart, (axis, None), lowered, value_lines);
-        items.extend(labels);
-        if !chart.axis_forms.category_hidden {
-            let anchor = front.bottom + CHART_COLUMN_3D_CATEGORY_DROP;
-            let categories = self.category_labels(chart, (front, anchor, frame, false), lines);
-            all &= categories.is_some();
-            items.extend(categories.into_iter().flatten());
-        }
-        all
+        self.oblique_front_axes(chart, (axis, front), (lines, value_lines), frame, items)
     }
 
     /// Paints perspective value and category labels for a `Scene3DGroup`.
@@ -622,6 +569,24 @@ fn pt3(x: Length, y: Length, z: Length) -> Option<[PixelLength; 3]> {
     Some([pixels(x)?, pixels(y)?, pixels(z)?])
 }
 
+/// Computes `(DepthLayout, optional row_step)` for `scene` over category slot width `slot_w`.
+fn scene_depth_layout(
+    chart: &Columns,
+    scene: &Scene3DGroup,
+    slot_w: Length,
+) -> Option<(DepthLayout, Option<Length>)> {
+    let (rows, spaced) = match scene.kind {
+        Scene3DKind::Lines => (chart.series.len(), true),
+        Scene3DKind::Areas { stacking } => {
+            let clustered = stacking == BarStacking::Clustered;
+            (if clustered { chart.series.len() } else { 1 }, clustered)
+        }
+        Scene3DKind::Surface { .. } => (chart.series.len(), false),
+    };
+    let d = DepthLayout::of_rows(rows, slot_w, scene.view.depth, scene.gap_depth)?;
+    Some((d, spaced.then_some(d.row_step)))
+}
+
 /// Emits 3-D ribbon strip quads for `<c:line3DChart>`.
 fn push_line_3d_ribbons(
     chart: &Columns,
@@ -632,28 +597,49 @@ fn push_line_3d_ribbons(
     let cats = i64::try_from(chart.categories).ok().filter(|&n| n > 0)?;
     for (s_idx, series) in chart.series.iter().enumerate() {
         let color = series_rgb(series, looks)?;
-        let (zf, zb) = depth.row_span(i64::try_from(s_idx).ok()?)?;
-        let mut prev: Option<(Length, Length)> = None;
-        for c in 0..cats {
-            let at = usize::try_from(c).ok()?;
-            let Some(val) = series.values.get(at).copied().flatten() else {
-                prev = None;
-                continue;
-            };
-            if val.digits < 0 {
-                return None;
-            }
-            let x = category_mid_x(width, c, cats)?;
-            let y = share(height, val.min(axis.high), axis.high)?;
-            if let Some((px, py)) = prev {
-                push_quad(
-                    facets,
-                    [pt3(px, py, zf)?, pt3(x, y, zf)?, pt3(x, y, zb)?, pt3(px, py, zb)?],
-                    color,
-                );
-            }
-            prev = Some((x, y));
+        let z_span = depth.row_span(i64::try_from(s_idx).ok()?)?;
+        push_line_3d_series(series, cats, (axis, width, height, z_span), color, facets)?;
+    }
+    Some(())
+}
+
+/// Emits ribbon strip quads for a single `<c:line3DChart>` series across `0..cats`.
+fn push_line_3d_series(
+    series: &crate::chart::Series,
+    cats: i64,
+    (axis, width, height, (zf, zb)): (&ValueAxis, Length, Length, (Length, Length)),
+    color: [u8; 3],
+    facets: &mut Vec<ChartFacet>,
+) -> Option<()> {
+    let mut prev: Option<(Length, Length)> = None;
+    for c in 0..cats {
+        let Some(val) = series
+            .values
+            .get(usize::try_from(c).ok()?)
+            .copied()
+            .flatten()
+        else {
+            prev = None;
+            continue;
+        };
+        if val.digits < 0 {
+            return None;
         }
+        let x = category_mid_x(width, c, cats)?;
+        let y = share(height, val.min(axis.high), axis.high)?;
+        if let Some((px, py)) = prev {
+            push_quad(
+                facets,
+                [
+                    pt3(px, py, zf)?,
+                    pt3(x, y, zf)?,
+                    pt3(x, y, zb)?,
+                    pt3(px, py, zb)?,
+                ],
+                color,
+            );
+        }
+        prev = Some((x, y));
     }
     Some(())
 }
@@ -736,30 +722,8 @@ fn push_area_series_quads(
     facets: &mut Vec<ChartFacet>,
 ) -> Option<()> {
     for pair in pts.windows(2) {
-        let &[(x0, lo0, hi0), (x1, lo1, hi1)] = pair else {
-            continue;
-        };
-        push_quad(
-            facets,
-            [
-                pt3(x0, lo0, zf)?,
-                pt3(x1, lo1, zf)?,
-                pt3(x1, hi1, zf)?,
-                pt3(x0, hi0, zf)?,
-            ],
-            color,
-        );
-        if has_top {
-            push_quad(
-                facets,
-                [
-                    pt3(x0, hi0, zf)?,
-                    pt3(x1, hi1, zf)?,
-                    pt3(x1, hi1, zb)?,
-                    pt3(x0, hi0, zb)?,
-                ],
-                color,
-            );
+        if let &[a, b] = pair {
+            push_area_segment_quads((a, b), (zf, zb, has_top), color, facets)?;
         }
     }
     if let Some(&(xl, lo, hi)) = pts.last()
@@ -779,17 +743,45 @@ fn push_area_series_quads(
     Some(())
 }
 
+/// Appends the front and optional top quads for one consecutive `(a, b)` area segment.
+fn push_area_segment_quads(
+    ((x0, lo0, hi0), (x1, lo1, hi1)): ((Length, Length, Length), (Length, Length, Length)),
+    (zf, zb, has_top): (Length, Length, bool),
+    color: [u8; 3],
+    facets: &mut Vec<ChartFacet>,
+) -> Option<()> {
+    push_quad(
+        facets,
+        [
+            pt3(x0, lo0, zf)?,
+            pt3(x1, lo1, zf)?,
+            pt3(x1, hi1, zf)?,
+            pt3(x0, hi0, zf)?,
+        ],
+        color,
+    );
+    if has_top {
+        push_quad(
+            facets,
+            [
+                pt3(x0, hi0, zf)?,
+                pt3(x1, hi1, zf)?,
+                pt3(x1, hi1, zb)?,
+                pt3(x0, hi0, zb)?,
+            ],
+            color,
+        );
+    }
+    Some(())
+}
+
 /// Wireframe stroke width for surface charts (matching the chart's 3-D gridline width).
 fn surface_stroke_width(chart: &Columns, theme: &ShapeTheme) -> Option<PixelLength> {
-    let base = match chart
+    let base = chart
         .gridlines
         .as_ref()
         .and_then(|look| look.line(theme))
-        .map(|(_, _, w)| w)
-    {
-        Some(w) => w,
-        None => Length::from_points(3)?.div_toward_zero(4),
-    };
+        .map_or(CHART_BUBBLE_NEG_OUTLINE_WIDTH, |(_, _, w)| w);
     pixels(
         base.checked_mul(CHART_COLUMN_3D_LINE_WIDTH.0)?
             .div_round(CHART_COLUMN_3D_LINE_WIDTH.1),
@@ -821,41 +813,55 @@ fn push_surface_geometry(
     }
     for r in 0..(rows - 1) {
         for c in 0..(cols - 1) {
-            let (Some(p00), Some(p10), Some(p01), Some(p11)) = (
+            if let (Some(p00), Some(p10), Some(p01), Some(p11)) = (
                 grid.get(r).and_then(|row| row.get(c)).copied(),
                 grid.get(r).and_then(|row| row.get(c + 1)).copied(),
                 grid.get(r + 1).and_then(|row| row.get(c)).copied(),
                 grid.get(r + 1).and_then(|row| row.get(c + 1)).copied(),
-            ) else {
-                continue;
-            };
-            let center = avg_vertex([p00, p10, p11, p01]);
-            let tris = [
-                [p00, p10, center],
-                [p10, p11, center],
-                [p11, p01, center],
-                [p01, p00, center],
-            ];
-            if wireframe {
-                push_wire_edge(p00, p10, &band_colors, stroke_w, &mut col_scene.strokes);
-                push_wire_edge(p00, p01, &band_colors, stroke_w, &mut col_scene.strokes);
-                if c + 2 == cols {
-                    push_wire_edge(p10, p11, &band_colors, stroke_w, &mut col_scene.strokes);
-                }
-                if r + 2 == rows {
-                    push_wire_edge(p01, p11, &band_colors, stroke_w, &mut col_scene.strokes);
-                }
-                for tri in tris {
-                    push_contour_isolines(tri, &band_colors, stroke_w, &mut col_scene.strokes);
-                }
-            } else {
-                for tri in tris {
-                    push_banded_triangle(tri, &band_colors, &mut col_scene.facets);
-                }
+            ) {
+                push_surface_cell(
+                    [p00, p10, p01, p11],
+                    (wireframe, c + 2 == cols, r + 2 == rows),
+                    (&band_colors, stroke_w),
+                    col_scene,
+                );
             }
         }
     }
     Some(())
+}
+
+/// Emits banded facets or wireframe edges + contour isolines for one surface grid cell.
+fn push_surface_cell(
+    [p00, p10, p01, p11]: [GridVertex; 4],
+    (wireframe, last_col, last_row): (bool, bool, bool),
+    (band_colors, stroke_w): (&[[u8; 3]], PixelLength),
+    col_scene: &mut ColumnChart,
+) {
+    let center = avg_vertex([p00, p10, p11, p01]);
+    let tris = [
+        [p00, p10, center],
+        [p10, p11, center],
+        [p11, p01, center],
+        [p01, p00, center],
+    ];
+    if wireframe {
+        push_wire_edge(p00, p10, band_colors, stroke_w, &mut col_scene.strokes);
+        push_wire_edge(p00, p01, band_colors, stroke_w, &mut col_scene.strokes);
+        if last_col {
+            push_wire_edge(p10, p11, band_colors, stroke_w, &mut col_scene.strokes);
+        }
+        if last_row {
+            push_wire_edge(p01, p11, band_colors, stroke_w, &mut col_scene.strokes);
+        }
+        for tri in tris {
+            push_contour_isolines(tri, band_colors, stroke_w, &mut col_scene.strokes);
+        }
+    } else {
+        for tri in tris {
+            push_banded_triangle(tri, band_colors, &mut col_scene.facets);
+        }
+    }
 }
 
 /// Resolves RGB colors for each elevation band `0..axis.steps`.
@@ -931,17 +937,21 @@ fn scale_to_exp(d: Decimal, target: i32) -> Option<i128> {
 }
 
 /// Computes the average center vertex of a 4-corner surface cell.
-fn avg_vertex([c0, c1, c2, c3]: [GridVertex; 4]) -> GridVertex {
+fn avg_vertex(corners: [GridVertex; 4]) -> GridVertex {
+    let count = i128::try_from(corners.len()).unwrap_or(1);
+    let [c0, c1, c2, c3] = corners;
     let avg = |a: Length, b: Length, c: Length, d: Length| {
-        let sum =
-            i128::from(a.units()) + i128::from(b.units()) + i128::from(c.units()) + i128::from(d.units());
-        Length::from_units(i64::try_from(sum / 4).unwrap_or(0))
+        let sum = i128::from(a.units())
+            + i128::from(b.units())
+            + i128::from(c.units())
+            + i128::from(d.units());
+        Length::from_units(i64::try_from(sum / count).unwrap_or(0))
     };
     let [x0, y0, z0] = c0.pos;
     let [x1, y1, z1] = c1.pos;
     let [x2, y2, z2] = c2.pos;
     let [x3, y3, z3] = c3.pos;
-    let value = (c0.value + c1.value + c2.value + c3.value) / 4;
+    let value = (c0.value + c1.value + c2.value + c3.value) / count;
     GridVertex {
         pos: [
             avg(x0, x1, x2, x3),
@@ -1034,9 +1044,6 @@ fn push_banded_triangle(
         let lo = i128::try_from(band).unwrap_or(0) * BAND_SCALE;
         let hi = lo + BAND_SCALE;
         let poly = clip_poly(&clip_poly(&tri, lo, true), hi, false);
-        if poly.len() < 3 {
-            continue;
-        }
         let Some(&v0) = poly.first() else {
             continue;
         };
@@ -1100,7 +1107,8 @@ fn push_contour_isolines(
 ) {
     let vmin = t0.value.min(t1.value).min(t2.value);
     let vmax = t0.value.max(t1.value).max(t2.value);
-    for (k, &[r, g, b]) in (1_usize..).zip(band_colors.iter().take(band_colors.len().saturating_sub(1)))
+    for (k, &[r, g, b]) in
+        (1_usize..).zip(band_colors.iter().take(band_colors.len().saturating_sub(1)))
     {
         let t = i128::try_from(k).unwrap_or(0) * BAND_SCALE;
         if vmax < t || vmin >= t {

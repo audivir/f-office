@@ -175,7 +175,8 @@ impl Layout<'_> {
             let width = plot.right - plot.left;
             let ser_ok = Clusters::of(chart, (shape.gap, PERCENT), width)
                 .and_then(|c| {
-                    let (_, row_depth, _) = column_depths(c.thickness, shape.gap_depth, shape.view)?;
+                    let (_, row_depth, _) =
+                        column_depths(c.thickness, shape.gap_depth, shape.view)?;
                     let depths = super::surface_3d::series_label_depths(
                         chart.bar_series().len(),
                         row_depth.checked_mul(i64::try_from(chart.bar_series().len()).ok()?)?,
@@ -274,6 +275,28 @@ impl Layout<'_> {
         else {
             return false;
         };
+        let all = self.oblique_front_axes(chart, (axis, front), (lines, value_lines), frame, items);
+        let title = chart.title.as_ref().map_or(Some(()), |title| {
+            self.chart_title(title, frame)
+                .map(|lines| items.extend(lines))
+        });
+        let legend = chart.legend.map_or(Some(()), |_| {
+            self.chart_legend(chart, twin, frame)
+                .map(|legend| items.extend(legend))
+        });
+        all && title.is_some() && legend.is_some()
+    }
+
+    /// Paints oblique 3-D value labels (lowered to the 3-D baseline) and either a data table or
+    /// front-edge category labels for `chart` over `front`.
+    pub(super) fn oblique_front_axes(
+        &mut self,
+        chart: &Columns,
+        (axis, front): (&ValueAxis, Edges<Length>),
+        (lines, value_lines): (super::LabelLines, super::LabelLines),
+        frame: Edges<Length>,
+        items: &mut Vec<Item>,
+    ) -> bool {
         let (Some(flat), Some(solid)) = (
             value_lines.value_baseline(),
             value_lines.value_baseline_with(CHART_COLUMN_3D_VALUE_BASELINE_DESCENTS),
@@ -298,15 +321,7 @@ impl Layout<'_> {
             all &= categories.is_some();
             items.extend(categories.into_iter().flatten());
         }
-        let title = chart.title.as_ref().map_or(Some(()), |title| {
-            self.chart_title(title, frame)
-                .map(|lines| items.extend(lines))
-        });
-        let legend = chart.legend.map_or(Some(()), |_| {
-            self.chart_legend(chart, twin, frame)
-                .map(|legend| items.extend(legend))
-        });
-        all && title.is_some() && legend.is_some()
+        all
     }
 
     /// The labels of a perspective 3-D column chart: value labels following the projected vertical
@@ -538,7 +553,10 @@ impl Layout<'_> {
         let width = plot.right - plot.left;
         let floor_depth = Clusters::of(
             chart,
-            (shape.gap, cluster_overlap(shape.stacking, shape.depth_series)),
+            (
+                shape.gap,
+                cluster_overlap(shape.stacking, shape.depth_series),
+            ),
             front_h,
         )
         .and_then(|clusters| column_depths(clusters.thickness, shape.gap_depth, shape.view))
@@ -680,11 +698,7 @@ impl Layout<'_> {
         let value_span = if shape.horizontal { width } else { height };
         let mut items = Vec::new();
         for (index, series) in (0_i64..).zip(chart.bar_series()) {
-            let front_depth = if shape.depth_series {
-                row_depth.checked_mul(index)? + front_pad
-            } else {
-                front_pad
-            };
+            let front_depth = depth_front_offset(shape.depth_series, row_depth, front_pad, index)?;
             let depth_anchor = DepthAnchor::for_view(shape.view, front_depth)?;
             self.push_column_3d_series_labels(
                 &mut items,
@@ -923,6 +937,26 @@ impl Layout<'_> {
                 let plot = self.fit_3d_data_table_twin(chart, shape, &axis, plot)?;
                 Some((axis, plot))
             })?;
+        let legend_twin = self.legend_twin_3d(chart, twin, ser_room, frame)?;
+        Some(Twin3d {
+            axis,
+            twin,
+            legend_twin,
+            category_rows: Vec::new(),
+            category_cap: None,
+        })
+    }
+
+    /// Computes the legend twin edge box for a 3-D chart: restores `ser_room` on automatic plots
+    /// so a right-side legend stands outside `<c:serAx>`, or places a right legend beside the
+    /// automatic right edge on manual plots.
+    pub(super) fn legend_twin_3d(
+        &mut self,
+        chart: &Columns,
+        twin: Edges<Length>,
+        ser_room: Length,
+        frame: Edges<Length>,
+    ) -> Option<Edges<Length>> {
         let mut legend_twin = twin;
         if chart.plot_place == PlotPlace::Automatic {
             legend_twin.right += ser_room;
@@ -935,13 +969,7 @@ impl Layout<'_> {
             let legend = self.legend_lines(chart)?;
             legend_twin.right = frame.right - CHART_PLOT_RIGHT - self.side_legend(chart, legend)?;
         }
-        Some(Twin3d {
-            axis,
-            twin,
-            legend_twin,
-            category_rows: Vec::new(),
-            category_cap: None,
-        })
+        Some(legend_twin)
     }
 
     /// Shrinks the automatic 2-D twin plot bottom upward by any extra wrapped data-table header
@@ -996,24 +1024,14 @@ impl Layout<'_> {
         let clusters = Clusters::of(chart, (shape.gap, overlap), cluster_span)?;
         let (depth, row_depth, front_depth) =
             column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
-        let depth_rows = if shape.depth_series {
-            i64::try_from(chart.bar_series().len()).ok()?.max(1)
-        } else {
-            1
-        };
-        let floor_depth = row_depth.checked_mul(depth_rows)?;
+        let floor_depth = total_floor_depth(chart, row_depth, shape.depth_series)?;
         let mut scene = new_column_scene(shape.view, (width, height), floor_depth)?;
         scene.walls = self.wall_surfaces(
             shape.walls,
             shape.horizontal && shape.view.perspective.is_some(),
         )?;
         let value_span = if shape.horizontal { width } else { height };
-        let gridlines = self.wall_lines(chart, (axis, value_span))?;
-        if shape.horizontal {
-            scene.vertical_gridlines = gridlines;
-        } else {
-            scene.gridlines = gridlines;
-        }
+        self.set_scene_gridlines(chart, (axis, value_span, shape.horizontal), &mut scene)?;
         let fronts = ColumnFronts {
             horizontal: shape.horizontal,
             depth_series: shape.depth_series,
@@ -1099,6 +1117,22 @@ impl Layout<'_> {
             .collect()
     }
 
+    /// Populates `scene.gridlines` or `scene.vertical_gridlines` depending on bar direction.
+    fn set_scene_gridlines(
+        &self,
+        chart: &Columns,
+        (axis, value_span, horizontal): (&ValueAxis, Length, bool),
+        scene: &mut ColumnChart,
+    ) -> Option<()> {
+        let gridlines = self.wall_lines(chart, (axis, value_span))?;
+        if horizontal {
+            scene.vertical_gridlines = gridlines;
+        } else {
+            scene.gridlines = gridlines;
+        }
+        Some(())
+    }
+
     /// The columns of `chart`, each series' in its place in each category's cluster or stack, or
     /// `None` when a value lies below zero or a series' fill is not one color.
     fn solid_columns(
@@ -1112,34 +1146,71 @@ impl Layout<'_> {
         let spans = column_spans(chart, stacking)?;
         let cats = i64::try_from(chart.categories).ok()?;
         let mut columns = Vec::new();
+        let looks = (theme, &self.context.quirks);
         if depth_series {
-            for (idx, series) in chart.bar_series().iter().enumerate().rev() {
-                let index = i64::try_from(idx).ok()?;
-                for category in 0..cats {
-                    fronts.push_column(
-                        &mut columns,
-                        series,
-                        (category, index),
-                        &spans,
-                        (theme, &self.context.quirks),
-                    )?;
-                }
-            }
+            push_depth_series_columns(chart, cats, fronts, (&spans, looks), &mut columns)?;
         } else {
-            for category in 0..cats {
-                for (index, series) in (0_i64..).zip(chart.bar_series()) {
-                    fronts.push_column(
-                        &mut columns,
-                        series,
-                        (category, index),
-                        &spans,
-                        (theme, &self.context.quirks),
-                    )?;
-                }
-            }
+            push_clustered_columns(chart, cats, fronts, (&spans, looks), &mut columns)?;
         }
         Some(columns)
     }
+}
+
+/// Depth offset of the front face of series `index`.
+fn depth_front_offset(
+    depth_series: bool,
+    row_depth: Length,
+    front_pad: Length,
+    index: i64,
+) -> Option<Length> {
+    if depth_series {
+        Some(row_depth.checked_mul(index)? + front_pad)
+    } else {
+        Some(front_pad)
+    }
+}
+
+/// Total floor depth for `row_depth` across all depth rows of `chart`.
+fn total_floor_depth(chart: &Columns, row_depth: Length, depth_series: bool) -> Option<Length> {
+    let rows = if depth_series {
+        i64::try_from(chart.bar_series().len()).ok()?.max(1)
+    } else {
+        1
+    };
+    row_depth.checked_mul(rows)
+}
+
+/// Pushes standard depth-series 3-D columns back-to-front so nearer rows paint over farther ones.
+fn push_depth_series_columns(
+    chart: &Columns,
+    cats: i64,
+    fronts: &ColumnFronts<'_>,
+    (spans, looks): (&BarSpans, (&ShapeTheme, &crate::quirks::Quirks)),
+    columns: &mut Vec<Column>,
+) -> Option<()> {
+    for (idx, series) in chart.bar_series().iter().enumerate().rev() {
+        let index = i64::try_from(idx).ok()?;
+        for category in 0..cats {
+            fronts.push_column(columns, series, (category, index), spans, looks)?;
+        }
+    }
+    Some(())
+}
+
+/// Pushes single-depth-row clustered or stacked 3-D columns in category order.
+fn push_clustered_columns(
+    chart: &Columns,
+    cats: i64,
+    fronts: &ColumnFronts<'_>,
+    (spans, looks): (&BarSpans, (&ShapeTheme, &crate::quirks::Quirks)),
+    columns: &mut Vec<Column>,
+) -> Option<()> {
+    for category in 0..cats {
+        for (index, series) in (0_i64..).zip(chart.bar_series()) {
+            fronts.push_column(columns, series, (category, index), spans, looks)?;
+        }
+    }
+    Some(())
 }
 
 /// The cluster overlap for a 3-D column chart: `0` for clustered columns, `100` (`PERCENT`) for
@@ -1263,11 +1334,7 @@ impl ColumnFronts<'_> {
         let (left, right, bottom, bar_height) =
             self.column_rect((category, index, stacked || self.depth_series), (from, to))?;
         let (front_pad, depth, row_depth) = self.depths;
-        let front = if self.depth_series {
-            row_depth.checked_mul(index)? + front_pad
-        } else {
-            front_pad
-        };
+        let front = depth_front_offset(self.depth_series, row_depth, front_pad, index)?;
         let along = if self.horizontal {
             right - left
         } else {

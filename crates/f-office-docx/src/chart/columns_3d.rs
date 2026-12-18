@@ -188,7 +188,9 @@ impl Scene3DMarkup {
         let gap_depth = read_gap_depth(reader, node);
         let parsed = series
             .into_iter()
-            .map(|ser| ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val"))
+            .map(|ser| {
+                ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val")
+            })
             .collect();
         Self {
             kind: Scene3DMarkupKind::Areas { grouping },
@@ -212,7 +214,9 @@ impl Scene3DMarkup {
             Flag::of(doc, node, "wireframe").reads_on(reader.missing_chart_flags(), false);
         let parsed = series
             .into_iter()
-            .map(|ser| ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val"))
+            .map(|ser| {
+                ChartSeries::read(reader, (ser, group_labels), |_, props| Some(props), "val")
+            })
             .collect();
         Self {
             kind: Scene3DMarkupKind::Surface {
@@ -332,9 +336,7 @@ fn read_view_or_default(
 ) -> Option<WrittenView> {
     if top_down {
         let depth = view
-            .and_then(|v| {
-                read_value(reader, v, "depthPercent", f_office_drawingml::chart_percent)
-            })
+            .and_then(|v| read_value(reader, v, "depthPercent", f_office_drawingml::chart_percent))
             .unwrap_or(CHART_DEPTH_PERCENT);
         return Some(WrittenView {
             tilt: Some(LARGEST_ANGLE),
@@ -454,24 +456,10 @@ impl Solid {
         (gap, overlap): (i64, i64),
         rules: PlotRules,
     ) -> Result<ChartGroup, ChartReason> {
-        let raw_stacking = match grouping {
-            BarGrouping::Clustered if overlap == 0 => Some((BarStacking::Clustered, false)),
-            BarGrouping::Standard if overlap == 0 => Some((BarStacking::Clustered, true)),
-            BarGrouping::Stacked if overlap == 0 || overlap == PERCENT => {
-                Some((BarStacking::Stacked, false))
-            }
-            BarGrouping::PercentStacked if overlap == 0 || overlap == PERCENT => {
-                Some((BarStacking::PercentStacked, false))
-            }
-            _ => None,
-        };
-        let (stacking, depth_series) = match raw_stacking {
-            Some((s, depth)) => (rules.bar_stacking(Some(s)).ok(), depth),
-            None => (None, false),
-        };
+        let (stacking, depth_series) = resolve_bar_3d_grouping(grouping, overlap, rules);
         let horizontal = direction == BarDirection::Horizontal;
-        let boxes = self.shapes.iter().all(|&shape| shape == BarShape::Box);
-        let shaped = boxes || stacking == Some(BarStacking::Clustered);
+        let shaped = self.shapes.iter().all(|&shape| shape == BarShape::Box)
+            || stacking == Some(BarStacking::Clustered);
         let drawn = rules.draws_columns_3d()
             && shaped
             && (!horizontal || rules.draws_horizontal_bars())
@@ -493,6 +481,29 @@ impl Solid {
             }),
             _ => Err(ChartReason::OtherGroup),
         }
+    }
+}
+
+/// Resolves `grouping` and `overlap` of a 3-D bar chart into `(stacking, depth_series)`.
+fn resolve_bar_3d_grouping(
+    grouping: BarGrouping,
+    overlap: i64,
+    rules: PlotRules,
+) -> (Option<BarStacking>, bool) {
+    let raw = match grouping {
+        BarGrouping::Clustered if overlap == 0 => Some((BarStacking::Clustered, false)),
+        BarGrouping::Standard if overlap == 0 => Some((BarStacking::Clustered, true)),
+        BarGrouping::Stacked if overlap == 0 || overlap == PERCENT => {
+            Some((BarStacking::Stacked, false))
+        }
+        BarGrouping::PercentStacked if overlap == 0 || overlap == PERCENT => {
+            Some((BarStacking::PercentStacked, false))
+        }
+        _ => None,
+    };
+    match raw {
+        Some((s, depth)) => (rules.bar_stacking(Some(s)).ok(), depth),
+        None => (None, false),
     }
 }
 

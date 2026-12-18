@@ -1359,9 +1359,9 @@ fn has_a_model_of_the_bar_line_and_pie_charts_only() {
         read(&mut PartReader::new(&doc), doc.root().unwrap()).err(),
         Some(ChartReason::OtherGroup)
     );
-    // A surface chart has none, and nor has a bar chart without its direction.
+    // An unknown chart group has none, and nor has a bar chart without its direction.
     assert_eq!(
-        model(&columns.replaced_all("c:barChart>", "c:surfaceChart>")),
+        model(&columns.replaced_all("c:barChart>", "c:unknownChart>")),
         Some(ChartReason::OtherGroup)
     );
     assert_eq!(
@@ -3317,20 +3317,25 @@ fn reads_the_shape_of_each_series_of_3d_columns_and_draws_shapes_in_clustered_co
     let unknown =
         PlotRules::with_area(ChartPlotArea::FontLines).with_columns_3d(ChartColumns3D::Unknown);
     assert_eq!(group(&cylinders, unknown), other);
-    // Box columns are drawn as horizontal bars and stacked on a target that draws those, and
-    // shapes other than boxes in clustered upright columns only.
+    // Box columns are drawn as horizontal bars and stacked on a target that draws those; non-box
+    // shapes are drawn in clustered upright and horizontal 3-D bars, not in stacked bars.
     let all = picture
         .with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned)
         .with_stacked_bars(crate::quirks::ChartStackedBars::Stacked);
-    for (old, new) in [
-        (r#"<c:barDir val="col"/>"#, r#"<c:barDir val="bar"/>"#),
+    for (old, new, cyl_ok) in [
+        (r#"<c:barDir val="col"/>"#, r#"<c:barDir val="bar"/>"#, true),
         (
             r#"<c:grouping val="clustered"/>"#,
             r#"<c:grouping val="stacked"/>"#,
+            false,
         ),
     ] {
         assert!(group(&xml.replaced(old, new), all).is_ok(), "{new}");
-        assert_eq!(group(&cylinders.replaced(old, new), all), other, "{new}");
+        assert_eq!(
+            group(&cylinders.replaced(old, new), all).is_ok(),
+            cyl_ok,
+            "{new}"
+        );
     }
 }
 
@@ -8993,10 +8998,6 @@ fn reads_perspective_3d_column_views_and_defaults() {
             r#"<c:view3D><c:rotX val="-10"/><c:rAngAx val="0"/></c:view3D>"#,
             "",
         ),
-        (
-            r#"<c:view3D><c:rAngAx val="0"/></c:view3D>"#,
-            r#"<c:shape val="cylinder"/>"#,
-        ),
     ] {
         assert_eq!(
             read(&columns_3d_chart(view_xml, group_extra, "")),
@@ -9004,6 +9005,15 @@ fn reads_perspective_3d_column_views_and_defaults() {
             "{view_xml} {group_extra}"
         );
     }
+    // Perspective clustered 3-D columns with non-box shapes are supported.
+    assert!(
+        read(&columns_3d_chart(
+            r#"<c:view3D><c:rAngAx val="0"/></c:view3D>"#,
+            r#"<c:shape val="cylinder"/>"#,
+            "",
+        ))
+        .is_ok()
+    );
 }
 
 fn vary_test_rules() -> (
@@ -9542,4 +9552,143 @@ fn reads_of_pie_and_radar_charts() {
     };
     assert_eq!(radar.style, super::RadarStyle::Filled);
     assert_eq!(radar_part.columns.categories, 4);
+}
+
+fn read_3d_chart_test_xml(
+    view_xml: &str,
+    plot_inner: &str,
+) -> Result<super::Part, super::ChartReason> {
+    let (win_rules, _) = vary_test_rules();
+    let rules = win_rules
+        .with_columns_3d(crate::quirks::ChartColumns3D::Picture)
+        .with_horizontal_bars(crate::quirks::ChartHorizontalBars::Turned)
+        .with_stacked_bars(crate::quirks::ChartStackedBars::Stacked);
+    let xml = format!(
+        r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/>{view_xml}<c:plotArea><c:layout/>{plot_inner}</c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend></c:chart></c:chartSpace>"#
+    );
+    let doc = parse(&xml);
+    super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+}
+
+#[test]
+fn reads_bar3d_horizontal_shapes_and_standard_grouping() {
+    let ser_ax = r#"<c:serAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/></c:serAx>"#;
+    let hbar_axes = r#"<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="1"/></c:valAx>"#;
+    let cats = chart_2d_cat_xml(&["A", "B", "C"]);
+    let vals = chart_2d_val_xml(&[10, 20, 30]);
+    for shape in ["cone", "pyramid", "cylinder", "coneToMax", "pyramidToMax"] {
+        let part = read_3d_chart_test_xml(
+            r#"<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="0"/><c:perspective val="30"/></c:view3D>"#,
+            &format!(
+                r#"<c:bar3DChart><c:barDir val="bar"/><c:grouping val="clustered"/><c:ser><c:idx val="0"/><c:order val="0"/>{cats}{vals}</c:ser><c:shape val="{shape}"/><c:axId val="1"/><c:axId val="2"/></c:bar3DChart>{hbar_axes}"#
+            ),
+        )
+        .expect("horizontal bar3DChart shape");
+        assert!(matches!(
+            part.columns.group,
+            ChartGroup::Columns3D {
+                horizontal: true,
+                depth_series: false,
+                ..
+            }
+        ));
+    }
+    let std_part = read_3d_chart_test_xml(
+        r#"<c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="1"/></c:view3D>"#,
+        &format!(
+            r#"<c:bar3DChart><c:barDir val="col"/><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/>{cats}{vals}</c:ser><c:ser><c:idx val="1"/><c:order val="1"/>{cats}{vals}</c:ser><c:shape val="cylinder"/><c:axId val="1"/><c:axId val="2"/><c:axId val="3"/></c:bar3DChart>{CHART_2D_TEST_AXES}{ser_ax}"#
+        ),
+    )
+    .expect("standard bar3DChart");
+    assert!(matches!(
+        std_part.columns.group,
+        ChartGroup::Columns3D {
+            horizontal: false,
+            depth_series: true,
+            ..
+        }
+    ));
+    assert!(std_part.columns.series_axis.is_some());
+}
+
+fn read_scene_3d_kind(view: &str, plot: &str) -> super::Scene3DKind {
+    let part = read_3d_chart_test_xml(view, plot).expect("3-D scene chart parses");
+    match part.columns.group {
+        ChartGroup::Scene3D(scene) => scene.kind,
+        other => panic!("expected Scene3D, got {other:?}"),
+    }
+}
+
+fn scene_3d_test_xml(tag: &str, head: &str, with_ser_ax: bool) -> String {
+    let cats = chart_2d_cat_xml(&["Q1", "Q2", "Q3", "Q4"]);
+    let vals = chart_2d_val_xml(&[10, 25, 18, 30]);
+    let s2 = format!(
+        r#"<c:ser><c:idx val="0"/><c:order val="0"/>{cats}{vals}</c:ser><c:ser><c:idx val="1"/><c:order val="1"/>{cats}{vals}</c:ser>"#
+    );
+    let ser_id = if with_ser_ax {
+        r#"<c:axId val="3"/>"#
+    } else {
+        ""
+    };
+    let ser_ax = if with_ser_ax {
+        r#"<c:serAx><c:axId val="3"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/><c:crossAx val="2"/></c:serAx>"#
+    } else {
+        ""
+    };
+    format!(
+        r#"<c:{tag}>{head}{s2}<c:axId val="1"/><c:axId val="2"/>{ser_id}</c:{tag}>{CHART_2D_TEST_AXES}{ser_ax}"#
+    )
+}
+
+#[test]
+fn reads_line3d_and_area3d_charts() {
+    let view = r#"<c:view3D><c:rotX val="20"/><c:rotY val="25"/><c:rAngAx val="1"/></c:view3D>"#;
+    let line = read_scene_3d_kind(
+        view,
+        &scene_3d_test_xml("line3DChart", r#"<c:grouping val="standard"/>"#, true),
+    );
+    assert!(matches!(line, super::Scene3DKind::Lines));
+    let area = read_scene_3d_kind(
+        view,
+        &scene_3d_test_xml(
+            "area3DChart",
+            r#"<c:grouping val="percentStacked"/>"#,
+            false,
+        ),
+    );
+    assert!(matches!(
+        area,
+        super::Scene3DKind::Areas {
+            stacking: super::BarStacking::PercentStacked
+        }
+    ));
+}
+
+#[test]
+fn reads_surface3d_and_surface2d_charts() {
+    let view = r#"<c:view3D><c:rotX val="20"/><c:rotY val="25"/><c:rAngAx val="1"/></c:view3D>"#;
+    let surf3d = read_scene_3d_kind(
+        view,
+        &scene_3d_test_xml("surface3DChart", r#"<c:wireframe val="1"/>"#, true),
+    );
+    assert!(matches!(
+        surf3d,
+        super::Scene3DKind::Surface {
+            wireframe: true,
+            top_down: false,
+            ..
+        }
+    ));
+    let surf2d = read_scene_3d_kind(
+        r#"<c:view3D><c:rotX val="90"/><c:rotY val="0"/><c:rAngAx val="0"/><c:perspective val="0"/></c:view3D>"#,
+        &scene_3d_test_xml("surfaceChart", r#"<c:wireframe val="0"/>"#, true),
+    );
+    assert!(matches!(
+        surf2d,
+        super::Scene3DKind::Surface {
+            wireframe: false,
+            top_down: true,
+            ..
+        }
+    ));
 }

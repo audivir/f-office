@@ -13354,3 +13354,134 @@ fn chart_and_floating_gradient_strokes_match_for_zero_and_odd_widths() {
         },
     );
 }
+
+#[test]
+fn scales_3d_depth_series_front_height() {
+    use crate::chart::{ColumnView, WallLook};
+    let view = ColumnView {
+        tilt: 20,
+        turn: 25,
+        depth: 100,
+        height_percent: None,
+        perspective: None,
+    };
+    let plot = Edges {
+        left: points(0),
+        top: points(0),
+        right: points(400),
+        bottom: points(200),
+    };
+    let mut base_chart = three_reds(ChartGroup::Columns3D {
+        horizontal: false,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: true,
+        view,
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
+        shapes: Vec::new(),
+    });
+    base_chart.categories = 4;
+    // 3-axis height factor max(C - 1, S) / C: C=4, S=1 -> 3/4 * 200 = 150 pt.
+    assert_eq!(
+        super::columns_3d::front_height(&base_chart, view, plot, true),
+        Some(points(150))
+    );
+    // Explicit hPercent=60 on 3-axis chart: 3/4 * (60% of 400) = 180 pt.
+    let hp60 = ColumnView {
+        height_percent: Some(60),
+        ..view
+    };
+    assert_eq!(
+        super::columns_3d::front_height(&base_chart, hp60, plot, true),
+        Some(points(180))
+    );
+    // 2-axis chart keeps full plot height (200 pt) and full hPercent (240 pt).
+    assert_eq!(
+        super::columns_3d::front_height(&base_chart, view, plot, false),
+        Some(points(200))
+    );
+    assert_eq!(
+        super::columns_3d::front_height(&base_chart, hp60, plot, false),
+        Some(points(240))
+    );
+}
+
+#[test]
+fn lays_out_3d_line_area_and_surface_scene_charts() {
+    use crate::chart::{
+        AxisTextStyle, ColumnView, Scene3DGroup, Scene3DKind, SeriesAxis, StylePalette, WallLook,
+    };
+    let view = ColumnView {
+        tilt: 20,
+        turn: 25,
+        depth: 100,
+        height_percent: None,
+        perspective: None,
+    };
+    let top_down = ColumnView {
+        tilt: 90,
+        turn: 0,
+        depth: 100,
+        height_percent: None,
+        perspective: Some(0),
+    };
+    let walls = Box::new([
+        WallLook::default(),
+        WallLook::default(),
+        WallLook::default(),
+    ]);
+    let groups = [
+        ChartGroup::Scene3D(Box::new(Scene3DGroup {
+            kind: Scene3DKind::Lines,
+            gap_depth: 150,
+            view,
+            walls: walls.clone(),
+        })),
+        ChartGroup::Scene3D(Box::new(Scene3DGroup {
+            kind: Scene3DKind::Areas {
+                stacking: BarStacking::Clustered,
+            },
+            gap_depth: 150,
+            view,
+            walls: walls.clone(),
+        })),
+        ChartGroup::Scene3D(Box::new(Scene3DGroup {
+            kind: Scene3DKind::Surface {
+                wireframe: false,
+                top_down: false,
+                palette: Some(StylePalette::Colorful),
+            },
+            gap_depth: 150,
+            view,
+            walls: walls.clone(),
+        })),
+        ChartGroup::Scene3D(Box::new(Scene3DGroup {
+            kind: Scene3DKind::Surface {
+                wireframe: false,
+                top_down: true,
+                palette: Some(StylePalette::Colorful),
+            },
+            gap_depth: 150,
+            view: top_down,
+            walls,
+        })),
+    ];
+    for group in groups {
+        let mut chart = three_reds(group);
+        chart.series_axis = Some(Box::new(SeriesAxis {
+            hidden: false,
+            font: chart.font.clone(),
+            label_size: chart.label_size,
+            style: AxisTextStyle::default(),
+            label_fill: None,
+        }));
+        chart.legend = Some(LegendPlace::Bottom);
+        let (items, _) = font_line_items(&chart);
+        assert!(items.iter().any(|item| matches!(item, Item::Image(_))));
+    }
+}

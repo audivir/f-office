@@ -1308,3 +1308,104 @@ fn round_trips_and_draws_ortho_3d_column_chart() {
     let rgba = draw(&encoded, u64::MAX).expect("ortho 3-D chart should draw");
     assert!(rgba_has_opaque_rgb(&rgba, [0xD9, 0xE9, 0xC9]));
 }
+
+#[test]
+fn round_trips_and_draws_horizontal_3d_shapes_oblique_and_perspective() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let shapes = [
+        ColumnShape::Cylinder,
+        ColumnShape::Cone { apex: px(120) },
+        ColumnShape::Pyramid { apex: px(120) },
+        ColumnShape::Cone { apex: px(160) },
+        ColumnShape::Pyramid { apex: px(160) },
+    ];
+    let columns: Vec<Column> = shapes
+        .iter()
+        .enumerate()
+        .map(|(i, &shape)| {
+            let base_y = px(20 + i64::try_from(i).unwrap() * 32);
+            Column::new(
+                (base_y, px(20 + i64::try_from(i).unwrap() * 32 + 24)),
+                px(120),
+                (px(10), px(50)),
+                [0x44, 0x72, 0xC4],
+            )
+            .with_bottom(px(0))
+            .with_shape(shape)
+            .with_horizontal(true)
+        })
+        .collect();
+    for perspective in [
+        None,
+        Some((Angle(30 * DEGREE), Share::ratio(14, 1000).unwrap())),
+    ] {
+        let mut chart = ColumnChart::new(
+            (Angle(15 * DEGREE), Angle(20 * DEGREE)),
+            (px(200), px(180)),
+            px(60),
+            (px(4), px(8)),
+        );
+        chart.columns = columns.clone();
+        chart.perspective = perspective;
+        let pic = Picture {
+            width: 240,
+            height: 200,
+            scene: Scene::Columns(chart),
+        };
+        let encoded = pic.encode();
+        assert_eq!(bytes::read(&encoded), Some(pic));
+        let rgba = draw(&encoded, u64::MAX).expect("horizontal 3-D shapes should draw");
+        assert!(rgba.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    }
+}
+
+#[test]
+fn round_trips_and_draws_3d_facets_strokes_and_top_down_surface() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let facet = ChartFacet::new(
+        [
+            [px(0), px(10), px(0)],
+            [px(160), px(30), px(0)],
+            [px(160), px(20), px(120)],
+        ],
+        [0xED, 0x7D, 0x31],
+    );
+    let stroke = ChartStroke::new(
+        [px(0), px(10), px(0)],
+        [px(160), px(20), px(120)],
+        px(2),
+        [0x44, 0x72, 0xC4],
+    );
+    let persp_margin = Share::ratio(14, 1000).unwrap();
+    for (tilt, front_h, perspective) in [
+        (15 * DEGREE, px(120), None),
+        (
+            15 * DEGREE,
+            px(120),
+            Some((Angle(30 * DEGREE), persp_margin)),
+        ),
+        (90 * DEGREE, px(0), Some((Angle(0), persp_margin))),
+    ] {
+        let mut chart = ColumnChart::new(
+            (
+                Angle(tilt),
+                Angle(if tilt == 90 * DEGREE { 0 } else { 20 * DEGREE }),
+            ),
+            (px(160), front_h),
+            px(120),
+            (px(4), px(6)),
+        );
+        chart.perspective = perspective;
+        chart.facets = vec![facet];
+        chart.strokes = vec![stroke];
+        let pic = Picture {
+            width: 200,
+            height: 160,
+            scene: Scene::Columns(chart),
+        };
+        let encoded = pic.encode();
+        assert_eq!(bytes::read(&encoded), Some(pic));
+        let rgba = draw(&encoded, u64::MAX).expect("3-D facets and strokes should draw");
+        assert!(rgba.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
+    }
+}

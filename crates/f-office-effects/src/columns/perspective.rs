@@ -260,8 +260,8 @@ fn push_facet(camera: &Camera, light_dir: Vector, facet: &ChartFacet, out: &mut 
     ];
     let normal = facet_normal(pts, camera.viewer_at(mid));
     let proj = pts.map(|p| camera.project(p, 0.0));
-    let lit =
-        pts.map(|p| FlatLight::directed(light_dir, camera.viewer_at(p)).corner(normal, facet.color));
+    let lit = pts
+        .map(|p| FlatLight::directed(light_dir, camera.viewer_at(p)).corner(normal, facet.color));
     out.push(Triangle {
         corners: proj,
         fill: TriangleFill::Lit(lit),

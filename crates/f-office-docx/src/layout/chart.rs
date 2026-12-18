@@ -2767,9 +2767,11 @@ impl Layout<'_> {
                     })
                     .flatten(),
             ),
-            ChartGroup::Scene3D(scene) => {
-                SpecialLayout::Handled(allowed.then(|| self.scene_3d(chart, scene, frame)).flatten())
-            }
+            ChartGroup::Scene3D(scene) => SpecialLayout::Handled(
+                allowed
+                    .then(|| self.scene_3d(chart, scene, frame))
+                    .flatten(),
+            ),
             ChartGroup::Columns { .. }
             | ChartGroup::Lines { .. }
             | ChartGroup::Areas { .. }

@@ -86,7 +86,7 @@ pub(super) fn push_perspective(camera: &Camera, column: &Column, out: &mut Vec<T
     let Some(place) = Place::of(column) else {
         return;
     };
-    let center = place.centre(0.5 * (place.base + place.end));
+    let center = place.centre(f64::midpoint(place.base, place.end));
     let viewer = camera.viewer_at(center);
     let view = if viewer[2].abs() > 1e-6 {
         (-viewer[0] / viewer[2], -viewer[1] / viewer[2])
@@ -296,8 +296,7 @@ impl Place {
             if dot(self.tip_normal(from + FACET / 2, rise), seen) <= 0.0 {
                 continue;
             }
-            let (normal_from, normal_to) =
-                (self.tip_normal(from, rise), self.tip_normal(to, rise));
+            let (normal_from, normal_to) = (self.tip_normal(from, rise), self.tip_normal(to, rise));
             let base = (self.ring(from, self.base), self.ring(to, self.base));
             let triangles = match reach {
                 None => vec![[(tip, normal_to), (base.0, normal_from), (base.1, normal_to)]],
@@ -351,7 +350,13 @@ impl Place {
         };
         let (front_lo, front_hi) = (corner(-1.0, -1.0), corner(1.0, -1.0));
         let (back_hi, back_lo) = (corner(1.0, 1.0), corner(-1.0, 1.0));
-        let dir = |a, b, c| if self.horizontal { [b, a, c] } else { [a, b, c] };
+        let dir = |a, b, c| {
+            if self.horizontal {
+                [b, a, c]
+            } else {
+                [a, b, c]
+            }
+        };
         let sides = [
             (front_lo, front_hi, dir(0.0, half_depth, -rise)),
             (front_hi, back_hi, dir(rise, half_span, 0.0)),
