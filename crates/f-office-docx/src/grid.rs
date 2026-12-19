@@ -445,19 +445,6 @@ impl Device {
         }
     }
 
-    /// The part of `room`, the room that a line of automatic spacing takes below its text, that
-    /// the line's held box holds in its descent and its height, by the device's `HeldBoxRoom`:
-    /// none, or all of it.
-    #[must_use]
-    pub const fn held_box_room(self, room: Length) -> Length {
-        match self.quirks.held_box_room {
-            // quirk: HeldBoxRoom::Text (src/quirks.rs)
-            crate::quirks::HeldBoxRoom::Text => Length::ZERO,
-            // quirk: HeldBoxRoom::RoomBelow (src/quirks.rs)
-            crate::quirks::HeldBoxRoom::RoomBelow => room,
-        }
-    }
-
     /// How the edge check of the glyph steps counts a glyph's exact right edge: the variant of
     /// the quirk `GlyphEdgeCheck` that the device carries ([`EdgeSteps`]).
     #[must_use]

@@ -25,10 +25,6 @@ pub(in crate::layout) struct LineBox {
     /// The height of its text line, without what hangs below it: with multiple spacing, its
     /// single line scaled by the spacing (see [`multiple_baseline`]).
     pub(in crate::layout) text_height: Length,
-    /// The room below its text that the ink of an equation's parts needs below the text's
-    /// descent, on a line of automatic spacing, which its held box holds in its descent and its
-    /// height where the device's `HeldBoxRoom` says so ([`Device::held_box_room`]); otherwise 0.
-    pub(in crate::layout) held_room: Length,
     /// The offset of the baseline from its top.
     pub(in crate::layout) baseline: Length,
     /// How the page puts the baseline whole dots of the device below the rounded top of the
@@ -525,9 +521,7 @@ impl Layout<'_> {
         let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room;
         let excess = self.object_excess(line, rule, ascent, descent);
         let box_parts = (ascent, descent, rise);
-        let held_room = self.device.held_box_room(below_text(rule, excess, drop));
-        let (mut height, mut baseline) =
-            line_box(&self.device, box_parts, rule, (excess, spaced, held_room));
+        let (mut height, mut baseline) = line_box(&self.device, box_parts, rule, (excess, spaced));
         // A line of SmartArt text with automatic spacing below or above single spacing places its
         // baseline by SmartArt's rule rather than Word's body-paragraph rule.
         let (smartart_base, smartart_tall) =
@@ -584,7 +578,6 @@ impl Layout<'_> {
             descent,
             height,
             text_height,
-            held_room,
             baseline,
             dots_baseline,
             text_bottom,
@@ -639,15 +632,9 @@ impl Layout<'_> {
             descent.max(fit_descent),
             Length::ZERO,
         );
-        let (fit_height, _) = line_box(
-            &self.device,
-            measured,
-            rule,
-            (Length::ZERO, false, Length::ZERO),
-        );
+        let (fit_height, _) = line_box(&self.device, measured, rule, (Length::ZERO, false));
         let own = (ascent, descent, Length::ZERO);
-        let (own_height, _) =
-            line_box(&self.device, own, rule, (Length::ZERO, false, Length::ZERO));
+        let (own_height, _) = line_box(&self.device, own, rule, (Length::ZERO, false));
         (fit_height - own_height).max(Length::ZERO)
     }
 
@@ -2101,7 +2088,7 @@ impl Layout<'_> {
                     &self.device,
                     (ascent, descent, rise),
                     LineSpacing::Auto(LINE),
-                    (excess, spaced, Length::ZERO),
+                    (excess, spaced),
                 );
                 *text_height = single_h;
                 *height = single_h + drop;
@@ -2222,7 +2209,6 @@ impl Layout<'_> {
             descent,
             height,
             text_height: height,
-            held_room: Length::ZERO,
             baseline: height - below,
             dots_baseline: None,
             text_bottom: height + self.foot_border_room(last),
@@ -2658,13 +2644,8 @@ fn boxed_baseline_and_form(
         // quirk: MultipleBaseline::DescentAboveExtra (src/quirks.rs)
         // quirk: AtLeastSpaceAfter::Held (src/quirks.rs)
         let ascent = held_ascent(size);
-        // quirk: HeldBoxRoom::RoomBelow (src/quirks.rs)
-        let height = before + size.text_height + size.held_room + size.after;
-        let descent = descent_part(
-            device,
-            (before + ascent, size.descent + size.held_room),
-            height,
-        );
+        let height = before + size.text_height + size.after;
+        let descent = descent_part(device, (before + ascent, size.descent), height);
         // The box's top rounds as a box of multiple spacing does at the body's top on a page.
         let held = ExactPlace::carried(
             exact_top,
@@ -3379,12 +3360,11 @@ pub(in crate::layout) fn text_below_object(
 /// text's ascent as it scales its line, so that the line loses height above and below its text
 /// in the ratio of its ascent and descent, and the page rounds the baseline together with the
 /// line's top. Above single spacing, the device's variant of the quirk `MultipleBaseline`
-/// places it, in a box whose descent and height hold `room`, the room below the text that the
-/// line's held box holds ([`LineBox::held_room`]). At single spacing, and above it with
-/// `MultipleBaseline::RoundedAscent`, [`text_baseline`] places it.
+/// places it. At single spacing, and above it with `MultipleBaseline::RoundedAscent`,
+/// [`text_baseline`] places it.
 fn multiple_baseline(
     device: &Device,
-    (ascent, descent, room): (Length, Length, Length),
+    (ascent, descent): (Length, Length),
     (rise, n): (Length, i64),
     spaced: bool,
 ) -> Length {
@@ -3393,8 +3373,7 @@ fn multiple_baseline(
     }
     let above_extra = || {
         let height = times_lines(ascent + descent - rise, n) + rise;
-        // quirk: HeldBoxRoom::RoomBelow (src/quirks.rs)
-        descent_above_extra(device, (ascent, descent + room), height + room)
+        descent_above_extra(device, (ascent, descent), height)
     };
     (n > LINE)
         .then(|| device.descent_above_extra(above_extra))
@@ -3427,15 +3406,14 @@ fn descent_part(device: &Device, (ascent, descent): (Length, Length), height: Le
 /// The height of a line and the offset of its baseline from the top of the line, from the
 /// line's ascent and descent and the rise of a list label above the text's ascent, with the
 /// shift room of raised and lowered runs that comes once ([`Layout::room_once`]). `excess` is
-/// how much an inline object is taller than the single line of the text, `spaced` tells
-/// whether the paragraph's space after follows the line, and `room` is the room below the text
-/// that the line's held box holds ([`LineBox::held_room`]), which the height leaves out.
-/// Multiple line spacing scales neither the rise nor the excess.
+/// how much an inline object is taller than the single line of the text, and `spaced` tells
+/// whether the paragraph's space after follows the line. Multiple line spacing scales neither
+/// the rise nor the excess.
 pub(in crate::layout) fn line_box(
     device: &Device,
     (ascent, descent, rise): (Length, Length, Length),
     rule: LineSpacing,
-    (excess, spaced, room): (Length, bool, Length),
+    (excess, spaced): (Length, bool),
 ) -> (Length, Length) {
     let single = ascent + descent;
     match rule {
@@ -3445,7 +3423,7 @@ pub(in crate::layout) fn line_box(
             let text = ascent - rise;
             (
                 times_lines(text + descent, n) + rise,
-                multiple_baseline(device, (ascent, descent, room), (rise, n), spaced),
+                multiple_baseline(device, (ascent, descent), (rise, n), spaced),
             )
         }
         // A taller object stands on the baseline with its top at the line top.
@@ -3454,7 +3432,7 @@ pub(in crate::layout) fn line_box(
         }
         LineSpacing::Auto(n) => (
             times_lines(single, n),
-            multiple_baseline(device, (ascent, descent, room), (Length::ZERO, n), spaced),
+            multiple_baseline(device, (ascent, descent), (Length::ZERO, n), spaced),
         ),
         // An exact height puts the baseline at four fifths of the line, whatever the font.
         LineSpacing::Exact(h) => {
@@ -3466,7 +3444,7 @@ pub(in crate::layout) fn line_box(
             device,
             (ascent, descent, rise),
             LineSpacing::Auto(LINE),
-            (excess, spaced, room),
+            (excess, spaced),
         ),
         // A taller object than the minimum also has its top at the line top.
         LineSpacing::AtLeast(h) if excess > Length::ZERO && h < single + excess => {

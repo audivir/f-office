@@ -10020,29 +10020,6 @@ pub enum TallObjectAscent {
 }
 quirk!(TallObjectAscent: Rounded, HeldSpaces);
 
-/// What the held box of a line of automatic spacing holds below its text, for the rounding of
-/// its baseline, where the ink of an equation's parts, scripts or n-ary operators reaches below
-/// the text's descent and the line takes that room below its text: a line of spacing above
-/// single spacing, or one whose box holds the paragraph's space after.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeldBoxRoom {
-    /// The text alone: the descent part of the box takes the text's descent and the box's
-    /// height without the room, and the room follows the box. This is F-Office's layout before
-    /// the rule.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Text,
-    /// The text and the room below it: the room joins the descent of the box and its height, so
-    /// that the descent part is the box's rounded height with the room, less the rounded part
-    /// below the descent, less the rounded descent with the room.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    RoomBelow,
-}
-quirk!(HeldBoxRoom: Text, RoomBelow);
-
 /// The font that a missing font whose font table entry names an East Asian character set gives
 /// way to, for its Latin and its East Asian text, by the entry's font class (`w:family`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11230,8 +11207,6 @@ pub struct Quirks {
     pub(crate) tall_object_baseline: TallObjectBaseline,
     /// See [`TallObjectAscent`].
     pub(crate) tall_object_ascent: TallObjectAscent,
-    /// See [`HeldBoxRoom`].
-    pub(crate) held_box_room: HeldBoxRoom,
     /// See [`CharsetClassFaces`].
     pub(crate) charset_class_faces: CharsetClassFaces,
     /// See [`LatinAlternate`].
@@ -11721,7 +11696,6 @@ pub const NAMES: &[&str] = &[
     InlineShapeBaseline::NAME,
     TallObjectBaseline::NAME,
     TallObjectAscent::NAME,
-    HeldBoxRoom::NAME,
     CharsetClassFaces::NAME,
     LatinAlternate::NAME,
     MissingFontSets::NAME,
@@ -12204,7 +12178,6 @@ impl Quirks {
             inline_shape_baseline: one(variant)?,
             tall_object_baseline: one(variant)?,
             tall_object_ascent: one(variant)?,
-            held_box_room: one(variant)?,
             charset_class_faces: one(variant)?,
             latin_alternate: one(variant)?,
             missing_font_sets: one(variant)?,
@@ -12655,7 +12628,6 @@ impl Quirks {
             |quirks| chosen(quirks.inline_shape_baseline),
             |quirks| chosen(quirks.tall_object_baseline),
             |quirks| chosen(quirks.tall_object_ascent),
-            |quirks| chosen(quirks.held_box_room),
             |quirks| chosen(quirks.charset_class_faces),
             |quirks| chosen(quirks.latin_alternate),
             |quirks| chosen(quirks.missing_font_sets),

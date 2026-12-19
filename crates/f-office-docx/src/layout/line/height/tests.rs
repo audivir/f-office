@@ -2,7 +2,7 @@
 
 use f_office_units::Length;
 
-use super::{ExactPlace, REST_PARTS, REST_PER_PART, line_box, times_lines, whole_height};
+use super::{ExactPlace, REST_PARTS, REST_PER_PART, times_lines, whole_height};
 use crate::grid::Device;
 use crate::params::{HEIGHT_PARTS_PER_POINT, MAX_FONT_SIZE, MAX_LINE_MULTIPLE};
 
@@ -170,41 +170,4 @@ fn keeps_the_baseline_of_a_bordered_low_line_at_most_a_dot_below_its_smaller_par
     // A frame's bottom above the end of the bottom border's room leaves the box at that room.
     let above = Some(line_bottom + at(12, 0));
     assert_eq!(baseline(&within, at(10, 55), &size(past, above)), 19);
-}
-
-#[test]
-fn holds_the_room_below_the_text_in_the_held_box_of_a_line_above_single_spacing() {
-    use crate::props::LineSpacing;
-    use crate::quirks::{HeldBoxRoom, MultipleBaseline};
-
-    let device = |variant: HeldBoxRoom| {
-        Device::per_inch_with(600, |p| {
-            p.with_variant(MultipleBaseline::DescentAboveExtraOneDot)
-                .with_variant(variant)
-        })
-    };
-    let dot = device(HeldBoxRoom::Text).dots(1).units();
-    let tenths = |n: i64| Length::from_units(dot * n / 10);
-    // A line of 1.5 lines whose equation rises 84.5 dots above the text, with its ascent 100.3
-    // dots and its descent 4.6 dots, adds 10.2 dots below its single line; the equation's parts
-    // reach 25.5 dots below the descent.
-    let (ascent, descent, rise, room) = (tenths(1003), tenths(46), tenths(845), tenths(255));
-    let baseline = |variant| {
-        let device = device(variant);
-        let held = device.held_box_room(room);
-        let parts = (ascent, descent, rise);
-        line_box(
-            &device,
-            parts,
-            LineSpacing::Auto(360),
-            (Length::ZERO, false, held),
-        )
-        .1
-    };
-    // Without the room, the box of 115.1 dots rounds to 115, and its descent part, 115 less 10
-    // less 5, is 100 dots, the rounded ascent.
-    assert_eq!(baseline(HeldBoxRoom::Text), tenths(1000));
-    // With it, the box of 140.6 dots rounds to 141, and its descent part, 141 less 10 less the
-    // rounded 30.1, is 101 dots, one below the ascent part.
-    assert_eq!(baseline(HeldBoxRoom::RoomBelow), tenths(1010));
 }

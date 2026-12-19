@@ -1199,7 +1199,6 @@ pub(super) fn plain_line_box(
         descent,
         height,
         text_height: height,
-        held_room: Length::ZERO,
         baseline,
         dots_baseline: None,
         text_bottom: baseline + descent,

@@ -1909,11 +1909,6 @@ value = "Rounded"
 [quirks.TallObjectAscent]
 value = "Rounded"
 
-# The held box of a line of automatic spacing holds its text alone; the room below the text
-# follows it.
-[quirks.HeldBoxRoom]
-value = "Text"
-
 # A missing font whose font table entry names an East Asian character set gives way to the one
 # font of the set for every font class.
 [quirks.CharsetClassFaces]

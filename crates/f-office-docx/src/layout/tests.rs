@@ -153,7 +153,7 @@ fn line_boxes() {
                 &base_device(),
                 (u(80), u(20), Length::ZERO),
                 rule,
-                (u(excess), false, Length::ZERO)
+                (u(excess), false)
             ),
             (u(height), u(baseline)),
             "{rule:?} {excess}"
@@ -171,14 +171,7 @@ fn space_after_puts_a_single_line_s_baseline_at_its_rounded_ascent() {
     let metrics = (at_12_pt(1912), at_12_pt(443), Length::ZERO);
     let single = LineSpacing::Auto(240);
     let low = LineSpacing::AtLeast(Length::from_units(330_200));
-    let line = |rule, spaced| {
-        line_box(
-            &base_device(),
-            metrics,
-            rule,
-            (Length::ZERO, spaced, Length::ZERO),
-        )
-    };
+    let line = |rule, spaced| line_box(&base_device(), metrics, rule, (Length::ZERO, spaced));
     assert_eq!(line(single, false).1, dots(46));
     assert_eq!(line(single, true).1, dots(47));
     assert_eq!(line(low, true).1, dots(47));
@@ -197,14 +190,7 @@ fn multiple_spacing_leaves_the_rise_of_a_list_label_unscaled() {
     let u = |n: i64| Length::from_units(n * DOT);
     // Text of 80 + 20 with a label that rises 10 above it.
     let metrics = (u(90), u(20), u(10));
-    let line = |metrics, rule| {
-        line_box(
-            &base_device(),
-            metrics,
-            rule,
-            (Length::ZERO, false, Length::ZERO),
-        )
-    };
+    let line = |metrics, rule| line_box(&base_device(), metrics, rule, (Length::ZERO, false));
     // 1.5 times the text's 100, and the 10 on top. The baseline is the label's ascent.
     assert_eq!(line(metrics, LineSpacing::Auto(360)), (u(160), u(90)));
     // Half of the text's 100 and the 10 on top: the baseline is the 10 and half the text's 80.
@@ -276,13 +262,7 @@ fn multiple_spacing_puts_the_baseline_the_rounded_descent_above_the_rounded_extr
     });
     let quarter = rounded_ascent.dots(1);
     let baseline = |device, metrics, n| {
-        line_box(
-            device,
-            metrics,
-            LineSpacing::Auto(n),
-            (Length::ZERO, false, Length::ZERO),
-        )
-        .1
+        line_box(device, metrics, LineSpacing::Auto(n), (Length::ZERO, false)).1
     };
     // Arial at 11 pt, with a single line of 2,355 of 2,048 units and a descent of 434:
     // 10.318 pt above the baseline and 2.331 pt below it.
