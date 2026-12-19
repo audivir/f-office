@@ -28,6 +28,7 @@ use crate::params::{
     BALLOON_BOTTOM, BALLOON_PADDING, BALLOON_SIZE, BALLOON_START, BALLOON_TOP, BALLOON_WIDTH,
     MARKUP_GRAY_START as GRAY_START, MARKUP_PAPER_MARGIN as PAPER_MARGIN, MARKUP_REACH,
     MARKUP_SCALE_STEPS as STEPS, MARKUP_TOP_OFFSET as TOP_OFFSET_TENTHS, MARKUP_X_PIVOT as X_PIVOT,
+    MORE_BUTTON_WIDTH,
 };
 
 /// The style whose size balloon text has.
@@ -949,8 +950,44 @@ impl Layout<'_> {
             items.extend(round::balloon(edges, sizes, (color, line)));
             items.extend(text);
             if cut {
-                items.extend(round::more_button((edges.2, edges.3), sizes));
+                let button = round::button_edges((edges.2, edges.3));
+                items.extend(round::more_button(button, sizes));
+                let start = round::button_text((button.0, button.3), sizes);
+                items.extend(self.button_text(section, round.button_face, start));
             }
+        }
+        items
+    }
+
+    /// The text "..." of the button of a round balloon that shows only a part of its text, in
+    /// the family `face` at the balloon size, its first character's origin at `left` on the
+    /// baseline `baseline`, which lies on the device's dots.
+    fn button_text(
+        &mut self,
+        section: &crate::body::Section,
+        face: &str,
+        (left, baseline): (Length, Length),
+    ) -> Vec<Item> {
+        let runs = vec![text_run(button_props(face), "...".to_owned())];
+        let blocks = balloon_blocks(&[self.label_paragraph(runs)], BALLOON_SIZE);
+        let mut column = balloon_column(section, (left, MORE_BUTTON_WIDTH));
+        column.left = left;
+        let (mut items, _) = self.story_in(&column, &blocks, Length::ZERO, BALLOON);
+        let origin = items.iter().find_map(|item| match item {
+            Item::Glyphs(run) => run.glyphs.first().map(|glyph| (glyph.x, glyph.y)),
+            _ => None,
+        });
+        let (right, down) = origin.map_or((Length::ZERO, Length::ZERO), |(x, y)| {
+            (left - x, self.device.snap(baseline) - y)
+        });
+        for item in &mut items {
+            item.map_places(
+                |p| Point {
+                    x: p.x + right,
+                    y: p.y + down,
+                },
+                |v| v,
+            );
         }
         items
     }
@@ -1041,6 +1078,18 @@ fn label_props(styles: &Styles, family: &str) -> RunProps {
     }
 }
 
+/// The properties of the text "..." of the button of a round balloon that shows only a part of
+/// its text: the family `face` at the balloon size.
+fn button_props(face: &str) -> RunProps {
+    let face = Some(FontRef::Name(face.to_owned()));
+    RunProps {
+        font_ascii: face.clone(),
+        font_hansi: face,
+        size: Some(BALLOON_SIZE),
+        ..RunProps::default()
+    }
+}
+
 /// The kinds of balloon that a document holds, whose own text the layout writes with all
 /// markup.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1053,9 +1102,10 @@ pub(crate) struct BalloonKinds {
 
 /// The properties of the text that the layout writes itself into the balloons of `kinds` in a
 /// document with `styles`, for the target of `quirks`: the label of a comment's or a deleted
-/// cell's balloon, and the words of a change of formatting's balloon where the target shows
-/// those balloons. Their family is one that the document need not name, such as the one that
-/// Word for Windows writes its own text in, so the fonts that a document needs hold it too.
+/// cell's balloon, the text "..." of the button of a round balloon that shows only a part of its
+/// text, and the words of a change of formatting's balloon where the target shows those
+/// balloons. Their family is one that the document need not name, such as the one that Word for
+/// Windows writes its own text in, so the fonts that a document needs hold it too.
 pub(crate) fn balloon_text_props(
     styles: &Styles,
     quirks: &crate::quirks::Quirks,
@@ -1065,8 +1115,13 @@ pub(crate) fn balloon_text_props(
     let format = (kinds.formats)
         .then(|| super::decisions::format_balloon_font(quirks))
         .flatten();
+    let button = (kinds.labels)
+        .then(|| super::decisions::round_balloons(quirks))
+        .flatten()
+        .map(|round| button_props(round.button_face));
     (label.into_iter().chain(format))
         .map(|family| label_props(styles, family))
+        .chain(button)
         .collect()
 }
 
@@ -1755,13 +1810,20 @@ mod tests {
             .unwrap()
     }
 
-    /// The number of black paths of `items`: the box's line and the three dots of the button of
-    /// a round balloon that shows only a part of its text.
-    fn black_paths(items: &[Item]) -> usize {
-        items
-            .iter()
+    /// The number of black paths of `items`, such as the line of the button of a round balloon
+    /// that shows only a part of its text, and of the glyphs of runs of dots only, such as the
+    /// text "..." in it.
+    fn button_parts(items: &[Item]) -> (usize, usize) {
+        let lines = (items.iter())
             .filter(|item| matches!(item, Item::Path(path) if path.color == Rgb::BLACK))
-            .count()
+            .count();
+        let dots = (items.iter())
+            .filter_map(|item| match item {
+                Item::Glyphs(run) if run.text.chars().all(|c| c == '.') => Some(run.glyphs.len()),
+                _ => None,
+            })
+            .sum();
+        (lines, dots)
     }
 
     #[test]
@@ -1770,7 +1832,7 @@ mod tests {
         // text ends at the page's bottom margin ends above the paper's bottom.
         let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
         for target in crate::Target::all() {
-            for (shape, button) in [("Round", 4), ("Square", 0)] {
+            for (shape, button) in [("Round", (1, 3)), ("Square", (0, 0))] {
                 let overrides = crate::profile::Overrides::default()
                     .with_quirk("BalloonShape", shape)
                     .with_quirk("CommentLabel", "SegoeLabel");
@@ -1783,8 +1845,8 @@ mod tests {
                     lowest_baseline(&long)
                 );
                 assert!(lowest_baseline(&long) > lowest_baseline(&short));
-                assert_eq!(black_paths(&short), 0, "{target:?} {shape}");
-                assert_eq!(black_paths(&long), button, "{target:?} {shape}");
+                assert_eq!(button_parts(&short), (0, 0), "{target:?} {shape}");
+                assert_eq!(button_parts(&long), button, "{target:?} {shape}");
             }
         }
     }

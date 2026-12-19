@@ -4299,6 +4299,9 @@ pub(in crate::layout) struct RoundPlaces {
     /// The room between the bottom of a balloon's last line and the middle of its bottom line:
     /// the room above its first line, `BALLOON_TOP`.
     pub(in crate::layout) bottom: Length,
+    /// The family of the text "..." of the button of a balloon that shows only a part of its
+    /// text.
+    pub(in crate::layout) button_face: &'static str,
 }
 
 /// The places of the round balloons, joined to their anchors by dotted connectors, of a print
@@ -4314,6 +4317,7 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             width: params::ROUND_BALLOON_WIDTH,
             gap: params::ROUND_BALLOON_GAP,
             bottom: Length::from_units(params::BALLOON_TOP * crate::grid::DOT),
+            button_face: SEGOE_UI,
         }),
     }
 }

@@ -3585,26 +3585,26 @@ pub const CHANGE_MARK_LINE: Length = point_parts(144, THOUSANDTHS);
 pub const PARAGRAPH_CHANGE_MARK_TIP: Length = point_parts(9, PERCENT);
 
 /// The width of the button of a round balloon that shows only a part of its text, a white box
-/// with round corners and three dots, from its left edge to its right edge, which lies on the
-/// middle of the balloon's right line, on the paper: 11.08 pt.
+/// with round corners with the text "..." in it, from its left edge to its right edge, which
+/// lies on the middle of the balloon's right line, on the page: 14.62 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const MORE_BUTTON_WIDTH: Length = point_parts(1_108, PERCENT);
+pub const MORE_BUTTON_WIDTH: Length = point_parts(1_462, PERCENT);
 
 /// The height of the button of a round balloon that shows only a part of its text, from its top
-/// to its bottom, which lies on the middle of the balloon's bottom line, on the paper: 8.92 pt.
+/// to its bottom, which lies on the middle of the balloon's bottom line, on the page: 11.75 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const MORE_BUTTON_HEIGHT: Length = point_parts(892, PERCENT);
+pub const MORE_BUTTON_HEIGHT: Length = point_parts(1_175, PERCENT);
 
 /// The radius of the corners of the button of a round balloon that shows only a part of its
-/// text, on the paper: 1.72 pt.
+/// text, on the page: 2.28 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const MORE_BUTTON_RADIUS: Length = point_parts(172, PERCENT);
+pub const MORE_BUTTON_RADIUS: Length = point_parts(228, PERCENT);
 
 /// The width of the black line about the button of a round balloon that shows only a part of
 /// its text, whose middle runs along the button's edge, on the paper: 0.14 pt.
@@ -3613,33 +3613,19 @@ pub const MORE_BUTTON_RADIUS: Length = point_parts(172, PERCENT);
 /// - status: measured
 pub const MORE_BUTTON_LINE: Length = point_parts(14, PERCENT);
 
-/// The width of each of the three black dots of the button of a round balloon that shows only a
-/// part of its text, on the paper: 0.745 pt.
-///
-/// - unit: thousandths of a point
-/// - status: measured
-pub const MORE_BUTTON_DOT: Length = point_parts(745, THOUSANDTHS);
-
-/// The distance from the middle of one dot of the button of a round balloon that shows only a
-/// part of its text to the middle of the next, on the paper: 1.464 pt.
-///
-/// - unit: thousandths of a point
-/// - status: measured
-pub const MORE_BUTTON_DOT_STEP: Length = point_parts(1_464, THOUSANDTHS);
-
-/// How far the middle of the first dot of the button of a round balloon that shows only a part
-/// of its text lies right of the button's left edge, on the paper: 4.295 pt.
-///
-/// - unit: thousandths of a point
-/// - status: measured
-pub const MORE_BUTTON_FIRST_DOT: Length = point_parts(4_295, THOUSANDTHS);
-
-/// How far the middles of the dots of the button of a round balloon that shows only a part of
-/// its text lie above the button's bottom edge, on the paper: 1.85 pt.
+/// How far the start of the text "..." of the button of a round balloon that shows only a part
+/// of its text lies right of the button's left edge, on the paper: 3.57 pt.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
-pub const MORE_BUTTON_DOT_RISE: Length = point_parts(185, PERCENT);
+pub const MORE_BUTTON_TEXT_LEFT: Length = point_parts(357, PERCENT);
+
+/// How far the baseline of the text "..." of the button of a round balloon that shows only a
+/// part of its text lies above the button's bottom edge, on the page: 2.10 pt.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const MORE_BUTTON_TEXT_RISE: Length = point_parts(210, PERCENT);
 
 /// How far the top of the bar of a comment's bracket lies below the top of its line in whole
 /// pixels of the layout device, on the page: 0.47 pt.

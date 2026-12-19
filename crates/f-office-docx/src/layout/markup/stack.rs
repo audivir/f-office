@@ -1,9 +1,10 @@
 //! The places of a page's balloons, from the top down: each balloon starts at the top of its
 //! anchor's line or below the balloon above it, and the text of the last one ends at the page's
 //! bottom margin at the lowest. A stack that would end lower moves up, each balloon as far as
-//! the ones below it push it; a stack that does not fit between the page's margins even so
-//! starts at the top margin, and keeps of each balloon from the top down as many of its lines
-//! as leave the balloons below it their first line each, one line at the least.
+//! the ones below it push it. A stack taller than the room between the page's margins shows only
+//! a part of the text of some balloons: each balloon keeps at most the largest number of lines
+//! at which all of them fit, and then, from the top down, each takes back as many of its other
+//! lines as still fit.
 
 use f_office_units::Length;
 
@@ -23,12 +24,6 @@ impl Need {
             .and_then(|last| self.lines.get(last))
             .copied()
             .unwrap_or(Length::ZERO)
-    }
-
-    /// The number of lines that a balloon keeps at the least: its first line, or none for a
-    /// balloon without lines.
-    fn fewest(&self) -> usize {
-        self.lines.len().min(1)
     }
 }
 
@@ -50,6 +45,12 @@ impl Room {
     fn height(self, text: Length) -> Length {
         self.above + text + self.below
     }
+
+    /// The height that a stack of balloons may take from the top of its first balloon to the
+    /// bottom of its last one.
+    fn span(self) -> Length {
+        self.bottom + self.below - self.top
+    }
 }
 
 /// Where a balloon goes: its top, and the number of its lines that it shows.
@@ -61,63 +62,69 @@ pub(super) struct Place {
 
 /// The places of the balloons `needs` of a page, from the top down, in `room`.
 pub(super) fn stack(needs: &[Need], room: Room) -> Vec<Place> {
+    let lines = shown_lines(needs, room);
     let mut tops = Vec::with_capacity(needs.len());
     let mut end: Option<Length> = None;
-    for need in needs {
+    for (need, &count) in needs.iter().zip(&lines) {
         let top = end.map_or(need.anchor, |end| need.anchor.max(end + room.gap));
-        end = Some(top + room.height(need.text(need.lines.len())));
+        end = Some(top + room.height(need.text(count)));
         tops.push(top);
     }
-    let whole = |tops: &[Length]| {
-        (tops.iter().zip(needs))
-            .map(|(&top, need)| Place {
-                top,
-                lines: need.lines.len(),
-            })
-            .collect()
-    };
-    let fits = (tops.last().zip(needs.last()))
-        .is_none_or(|(&top, need)| top + room.above + need.text(need.lines.len()) <= room.bottom);
-    if fits {
-        return whole(&tops);
-    }
-    // The stack moves up from the bottom margin, each balloon as far as the one below it
-    // pushes it.
+    // A stack whose last text ends below the bottom margin moves up from it, each balloon as
+    // far as the one below it pushes it.
     let mut below: Option<Length> = None;
-    for (top, need) in tops.iter_mut().zip(needs).rev() {
+    for ((top, need), &count) in tops.iter_mut().zip(needs).zip(&lines).rev() {
         let text_bottom = below.map_or(room.bottom, |below| below - room.gap - room.below);
-        *top = (*top).min(text_bottom - need.text(need.lines.len()) - room.above);
+        *top = (*top).min(text_bottom - need.text(count) - room.above);
         below = Some(*top);
     }
-    if tops.first().is_none_or(|&top| top >= room.top) {
-        return whole(&tops);
-    }
-    cut(needs, room)
+    (tops.into_iter().zip(lines))
+        .map(|(top, lines)| Place { top, lines })
+        .collect()
 }
 
-/// The places of the balloons `needs` that do not fit between the margins of `room` whole:
-/// from its top margin down, each balloon with as many of its lines as leave each balloon below
-/// it its first line, and one line at the least.
-fn cut(needs: &[Need], room: Room) -> Vec<Place> {
-    // The room that the balloons below each one take at the least.
-    let mut rest = vec![Length::ZERO; needs.len()];
-    let mut taken = Length::ZERO;
-    for (slot, need) in rest.iter_mut().zip(needs).rev() {
-        *slot = taken;
-        taken += room.gap + room.height(need.text(need.fewest()));
+/// The number of lines that each of the balloons `needs` shows in `room`: all of them where
+/// the whole balloons fit between the margins; else, at most the largest number of lines at
+/// which all balloons fit, one at the least, and from the top down, as many more of each
+/// balloon's lines as still fit.
+fn shown_lines(needs: &[Need], room: Room) -> Vec<usize> {
+    let whole: Vec<usize> = needs.iter().map(|need| need.lines.len()).collect();
+    if height(needs.iter().zip(whole.iter().copied()), room) <= room.span() {
+        return whole;
     }
-    let mut top = room.top;
-    let mut places = Vec::with_capacity(needs.len());
-    for (need, &rest) in needs.iter().zip(&rest) {
-        let lowest = room.bottom - rest;
-        let fitting = (need.lines.iter())
-            .take_while(|&&bottom| top + room.above + bottom <= lowest)
+    let capped = |cap: usize| {
+        needs
+            .iter()
+            .map(move |need| (need, need.lines.len().min(cap)))
+    };
+    let most = whole.iter().copied().max().unwrap_or(0);
+    let cap = (1..most)
+        .rev()
+        .find(|&cap| height(capped(cap), room) <= room.span())
+        .unwrap_or(1);
+    let mut lines: Vec<usize> = capped(cap).map(|(_, count)| count).collect();
+    let mut spare = room.span() - height(capped(cap), room);
+    for (count, need) in lines.iter_mut().zip(needs) {
+        let shown = need.text(*count);
+        let more = (*count..need.lines.len())
+            .take_while(|&more| need.text(more + 1) - shown <= spare)
             .count();
-        let lines = fitting.max(need.fewest());
-        places.push(Place { top, lines });
-        top += room.height(need.text(lines)) + room.gap;
+        spare -= need.text(*count + more) - shown;
+        *count += more;
     }
-    places
+    lines
+}
+
+/// The height of a stack of balloons, each with the number of its lines that `counts` gives,
+/// from the top of the first to the bottom of the last, in `room`.
+fn height<'a>(counts: impl Iterator<Item = (&'a Need, usize)>, room: Room) -> Length {
+    let mut height = Length::ZERO;
+    let mut gap = Length::ZERO;
+    for (need, count) in counts {
+        height += gap + room.height(need.text(count));
+        gap = room.gap;
+    }
+    height
 }
 
 #[cfg(test)]
@@ -176,17 +183,32 @@ mod tests {
     }
 
     #[test]
-    fn a_stack_taller_than_the_page_keeps_whole_balloons_from_the_top_and_cuts_the_rest() {
-        // 20 balloons of 5 lines, 55 pt each with the gap, need 1,100 pt; the 648 pt between
-        // the margins hold 8 whole ones, then one of 4 lines, then 11 of one line each.
+    fn a_stack_taller_than_the_page_keeps_whole_balloons_from_the_top_over_the_rest_cut_alike() {
+        // 20 balloons of 5 lines, 54 pt high each, need 1,099 pt with the gaps, and 650 pt
+        // hold them from the top margin to the bottom of the last one. At 2 lines each they
+        // take 499 pt; the 151 pt left give the first 5 balloons their other 3 lines each.
         let needs: Vec<Need> = (0..20).map(|index| need(72 + 13 * index, 5)).collect();
         let found = places(&stack(&needs, room()));
-        assert_eq!(found.iter().filter(|(_, lines)| *lines == 5).count(), 8);
-        assert_eq!(found.get(8), Some(&(512, 4)));
-        assert!(found.iter().skip(9).all(|&(_, lines)| lines == 1));
-        let (top, lines) = *found.last().unwrap();
-        assert_eq!(lines, 1);
-        assert!(top + 2 + 10 <= 720, "{found:?}");
+        let lines: Vec<usize> = found.iter().map(|&(_, lines)| lines).collect();
+        assert_eq!(lines, [[5; 5].as_slice(), &[2; 15]].concat());
+        assert_eq!(found.first(), Some(&(72, 5)));
+        let (top, _) = *found.last().unwrap();
+        assert_eq!(top + 2 + 20, 719, "{found:?}");
+    }
+
+    #[test]
+    fn a_cut_stack_of_low_anchors_moves_up_to_end_at_the_bottom_margin() {
+        // 16 balloons of 5 lines fit at 3 lines each in 559 pt; the 91 pt left give the first
+        // 4 balloons their other 2 lines and the fifth 1 more. The stack starts at its first
+        // anchor, 400 pt, and moves up until its last text ends at the bottom margin, so that
+        // it starts below the top margin.
+        let needs: Vec<Need> = (0..16).map(|index| need(400 + 13 * index, 5)).collect();
+        let found = places(&stack(&needs, room()));
+        let lines: Vec<usize> = found.iter().map(|&(_, lines)| lines).collect();
+        assert_eq!(lines, [[5; 4].as_slice(), &[4], &[3; 11]].concat());
+        assert_eq!(found.first(), Some(&(73, 5)));
+        let (top, _) = *found.last().unwrap();
+        assert_eq!(top + 2 + 30, 720, "{found:?}");
     }
 
     #[test]
