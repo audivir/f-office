@@ -33,8 +33,8 @@ use height::{FromBottom, LineBox, REST_PARTS, SpaceBefore, twips_rest};
 
 use super::TwipsRest;
 use shift::{
-    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, GapSpreadMode, MarkShrink,
-    MarkSides, Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
+    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShrink, MarkSides, Shift,
+    centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
     inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
 };
@@ -184,11 +184,13 @@ struct Origin {
     /// On a justified line, the part of the free space that those equal shares leave: how far
     /// the line's right edge lies past the exact right edge of its text.
     space_rest: Length,
-    /// The line's right edge on the page as F-Office keeps it, its column's left edge and the
-    /// line's start and width past it, and what rounding the column and the right indent each to
-    /// whole parts of 1/4,096 pt takes from it ([`right_edge_parts_rounding`]), as a numerator
-    /// over a positive denominator in half-EMUs: the line's right edge as Word counts it.
-    right_edge_parts: (Length, (i128, i128)),
+    /// How far the right edge that the line's exact places reach, its start where the device
+    /// lands it and its width past that, lies past its right edge as Word counts it, as a
+    /// numerator over a positive denominator in half-EMUs: the half-EMU by which the device
+    /// lands its start toward a dot (`Device::first_line_start`), and what rounding the column
+    /// and the right indent each to whole parts of 1/4,096 pt takes from it
+    /// ([`right_edge_parts_rounding`]).
+    right_edge_rounding: (i128, i128),
     /// On a justified line of a target that counts other shares in the edge check of right-edge
     /// steps (`EdgeShares::ExactFree`), the shares that the check counts.
     counted_shares: Option<CountedShares>,
@@ -373,12 +375,17 @@ impl Layout<'_> {
         room_at_least_zero(spread, self.free_rounding(line))
     }
 
-    /// The right edge on the page of a line at `place`, and what rounding the column and the
-    /// right indent each to whole parts of 1/4,096 pt takes from it
-    /// ([`Origin::right_edge_parts`]).
-    fn right_edge_parts(&self, place: &LinePlace) -> (Length, (i128, i128)) {
-        let rounding = right_edge_parts_rounding(self.column.width, place.start, place.width);
-        (self.column.left + place.start + place.width, rounding)
+    /// How far the right edge that the exact places of a line at `place` reach lies past its
+    /// right edge as Word counts it ([`Origin::right_edge_rounding`]), where the line starts
+    /// `from` past the edge that it counts from, `own` of it the first line's own indent.
+    fn right_edge_rounding(
+        &self,
+        place: &LinePlace,
+        (from, own): (Length, Length),
+    ) -> (i128, i128) {
+        let (lost, per) = right_edge_parts_rounding(self.column.width, place.start, place.width);
+        let landing = self.device.first_line_start(from, own) - from;
+        (lost + i128::from(landing.units()) * per, per)
     }
 
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
@@ -747,13 +754,9 @@ impl Layout<'_> {
         {
             return None;
         }
-        let (width, space_spread) = thai_distribute_gap_spread(line, spread);
+        let (gap_extra, space_spread) = thai_distribute_gap_spread(line, spread);
         Some(EastAsianSteps {
-            gap_extra: shift::GapExtra {
-                width,
-                mode: GapSpreadMode::ThaiDistribute,
-                ..shift::GapExtra::default()
-            },
+            gap_extra,
             space_spread,
             ..EastAsianSteps::default()
         })
@@ -1396,7 +1399,7 @@ impl Layout<'_> {
             grid_shift: self.column.left + place.start - from - left,
             space_extra: shares.per_space,
             space_rest: shares.rest,
-            right_edge_parts: self.right_edge_parts(&place),
+            right_edge_rounding: self.right_edge_rounding(&place, (from, own)),
             counted_shares,
             mark_shrink: ea.mark_shrink,
             mark_sides: self.mark_sides(),

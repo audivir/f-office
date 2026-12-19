@@ -3847,9 +3847,10 @@ impl DeviceStretchCursor {
 /// The whole dots of the room of a pre-Mode-15 non-last script-justified line with the slots
 /// `slots`, whose text ends exactly at `exact_end` and whose glyphs, by the device's steps alone,
 /// end at the dot `end_dot`: on a line whose gaps between Thai clusters take its room, from that
-/// dot to the line's right edge as Word counts it, with the column and the right indent each in
-/// whole parts of 1/4,096 pt (`Origin::right_edge_parts`), a half dot up; on another line, from
-/// the dot nearest the exact end of its text and the rest of its spaces' shares.
+/// dot to the exact end of its text and what the gaps' equal shares leave of the room
+/// (`GapExtra::rest`), less how far that end lies past the line's right edge as Word counts it
+/// (`Origin::right_edge_rounding`), a half dot up; on another line, from the dot nearest the
+/// exact end of its text and the rest of its spaces' shares.
 fn room_dots(
     device: &Device,
     slots: decisions::DeviceSlots,
@@ -3862,8 +3863,9 @@ fn room_dots(
     };
     match slots {
         decisions::DeviceSlots::ClusterGaps => {
-            let (right_edge, (lost, per)) = origin.right_edge_parts;
-            let room = i128::from((right_edge - end_dot).units()) * per - lost;
+            let (lost, per) = origin.right_edge_rounding;
+            let end = exact_end + origin.space_rest + origin.gap_extra.rest;
+            let room = i128::from((end - end_dot).units()) * per - lost;
             device.count_exact(room, per).unwrap_or_else(at_exact_end)
         }
         decisions::DeviceSlots::None | decisions::DeviceSlots::StretchedSpaces => at_exact_end(),
@@ -6338,7 +6340,7 @@ mod tests {
             grid_shift: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
-            right_edge_parts: (Length::ZERO, (0, 1)),
+            right_edge_rounding: (0, 1),
             counted_shares: None,
             mark_shrink: crate::layout::line::MarkShrink::None,
             mark_sides: crate::layout::line::MarkSides::BlankHalf,
@@ -7343,31 +7345,54 @@ mod tests {
     #[test]
     fn room_dots_count_a_line_on_a_half_dot_to_its_right_edge_in_whole_parts() {
         use crate::layout::decisions::DeviceSlots;
+        use crate::layout::line::shift::GapExtra;
         let device = Device::per_inch(600).unwrap();
         let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
         // A column of 9,360 twips at the page's left edge, and a line with a left indent of 12
         // twips (5 dots) whose right edge lies `edge` twips past the column's edge, on a half
-        // dot, and whose glyphs end on the dot `end`, 2.5 dots before it.
-        let room = |slots: DeviceSlots, (edge, end): (i64, i64)| {
+        // dot, whose text ends 3 half-EMUs before it, of which its gaps' equal shares leave
+        // `rest`, and whose glyphs end on the dot `end`, 2.5 dots before that edge.
+        let room = |(edge, end): (i64, i64), rest: i64| {
             let start = twips(12);
             let width = twips(edge) - start;
             let origin = super::Origin {
-                right_edge_parts: (
-                    twips(edge),
-                    super::super::right_edge_parts_rounding(twips(9_360), start, width),
+                gap_extra: GapExtra {
+                    rest: Length::from_units(rest),
+                    ..GapExtra::default()
+                },
+                right_edge_rounding: super::super::right_edge_parts_rounding(
+                    twips(9_360),
+                    start,
+                    width,
                 ),
                 ..test_origin()
             };
-            super::room_dots(&device, slots, &origin, (twips(edge), device.dots(end)))
+            let text_end = twips(edge) - Length::from_units(3);
+            super::room_dots(
+                &device,
+                DeviceSlots::ClusterGaps,
+                &origin,
+                (text_end, device.dots(end)),
+            )
         };
         // The right indent of 18 twips, 3,686.4 parts of 1/4,096 pt, rounds to 3,686: the edge
         // counts 0.4 part further right, and the room rounds up.
-        assert_eq!(room(DeviceSlots::ClusterGaps, (9_342, 3_890)), 3);
+        assert_eq!(room((9_342, 3_890), 3), 3);
+        // Where the shares leave nothing and the text ends short of the edge, as beside the slot
+        // of a trailing combining mark, the room ends about half a half-EMU before its half dot.
+        assert_eq!(room((9_342, 3_890), 0), 2);
         // The right indent of 6 twips, 1,228.8 parts, rounds to 1,229: the edge counts 0.2 part
         // further left, and the room rounds down.
-        assert_eq!(room(DeviceSlots::ClusterGaps, (9_354, 3_895)), 2);
-        // The stretched spaces of a line justified with kashidas count from its exact end.
-        assert_eq!(room(DeviceSlots::StretchedSpaces, (9_354, 3_895)), 3);
+        assert_eq!(room((9_354, 3_895), 3), 2);
+        // The stretched spaces of a line justified with kashidas count from the dot nearest the
+        // exact end of its text, a half dot up.
+        let kashida = super::room_dots(
+            &device,
+            DeviceSlots::StretchedSpaces,
+            &test_origin(),
+            (twips(9_354), device.dots(3_895)),
+        );
+        assert_eq!(kashida, 3);
     }
 
     #[test]

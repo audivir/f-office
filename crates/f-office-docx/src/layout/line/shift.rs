@@ -1244,6 +1244,10 @@ pub(in crate::layout) struct GapExtra {
     pub(in crate::layout) lead_total: Length,
     /// Which inner gaps qualify for `width`.
     pub(in crate::layout) mode: GapSpreadMode,
+    /// On a line of Thai distributed alignment, what its free room keeps past the equal shares
+    /// that it is cut into toward zero: the room less `width` times the gaps and the slot of a
+    /// trailing combining mark that share it; zero on another line.
+    pub(in crate::layout) rest: Length,
 }
 
 impl GapExtra {
@@ -1438,6 +1442,7 @@ fn gap_spread(
             lead_taken,
             lead_total,
             mode,
+            rest: Length::ZERO,
         },
         space_spread,
     )
@@ -1475,13 +1480,19 @@ pub(in crate::layout) fn has_thai_glyph(line: &Line) -> bool {
 /// (including both sides of spaces) without a space-only Phase-1 cap. When the line's last
 /// visible glyph is a zero-advance combining mark attached to the final base glyph (such as
 /// `ร`+`์` or `ต`+`ิ`), Word counts one extra gap slot for that trailing cluster, so the divisor
-/// includes it while only the inner gaps before the final base receive expansion.
+/// includes it while only the inner gaps before the final base receive expansion. The gaps'
+/// shares and what the room keeps past them (`GapExtra::rest`) come with the spread of the
+/// line's spaces, which take nothing.
 pub(in crate::layout) fn thai_distribute_gap_spread(
     line: &Line,
     spread: Length,
-) -> (Length, Option<Length>) {
+) -> (GapExtra, Option<Length>) {
+    let shares = GapExtra {
+        mode: GapSpreadMode::ThaiDistribute,
+        ..GapExtra::default()
+    };
     if spread <= Length::ZERO {
-        return (Length::ZERO, None);
+        return (shares, None);
     }
     let mut gaps = i64::try_from(
         (0..line.placed.len())
@@ -1490,7 +1501,7 @@ pub(in crate::layout) fn thai_distribute_gap_spread(
     )
     .unwrap_or(0);
     if gaps == 0 {
-        return (Length::ZERO, None);
+        return (shares, None);
     }
     if line.last_visible().is_some_and(|last| {
         matches!(
@@ -1500,7 +1511,16 @@ pub(in crate::layout) fn thai_distribute_gap_spread(
     }) {
         gaps += 1;
     }
-    (spread.div_toward_zero(gaps), Some(Length::ZERO))
+    let width = spread.div_toward_zero(gaps);
+    let rest = spread - width * gaps;
+    (
+        GapExtra {
+            width,
+            rest,
+            ..shares
+        },
+        Some(Length::ZERO),
+    )
 }
 
 /// East Asian justified-line multi-phase expansion of `spread` (> 0).
