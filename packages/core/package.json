@@ -37,6 +37,10 @@
       "types": "./dist/worker.d.ts",
       "default": "./dist/worker.js"
     },
+    "./compatifont": {
+      "types": "./dist/compatifont.d.ts",
+      "default": "./dist/compatifont.js"
+    },
     "./wasm-glue": {
       "types": "./dist/wasm/f_office_wasm.d.ts",
       "default": "./dist/wasm/f_office_wasm.js"

@@ -1,10 +1,19 @@
-import type { FontNeed } from "@f-office/core";
-import { z } from "zod";
+import {
+  buildCompatifontLookup,
+  canVerifySha256,
+  DEFAULT_COMPATIFONT_CDN,
+  normalizeFamilyKey,
+  parseCompatifontCatalog,
+  resolveCompatifontFamilies,
+  resolveCompatifontFileUrl,
+  sha256Hex,
+  type CompatifontFamily,
+} from "@f-office/core/compatifont";
 import { detectDeviceProfile } from "./device.js";
 import type { CachedFontFace, FontCache, FontCacheOptions } from "./types.js";
 
 /** Default immutable Compatifont CDN base URL when no self-hosted font base URL is configured. */
-export const DEFAULT_FONT_BASE_URL = "https://cdn.compatifont.com/v0.3.0";
+export const DEFAULT_FONT_BASE_URL = DEFAULT_COMPATIFONT_CDN;
 
 /** Default versioned Cache Storage bucket name for cached Compatifont faces. */
 export const DEFAULT_FONT_CACHE_NAME = "f-office-compatifont-v1";
@@ -21,74 +30,6 @@ export const COMMON_PRELOAD_FAMILIES = [
   "Aptos",
 ] as const;
 
-const catalogFileSchema = z.object({
-  filename: z.string().min(1),
-  sha256: z.string().default(""),
-});
-
-const catalogFamilySchema = z.object({
-  slug: z.string().min(1),
-  familyName: z.string().min(1),
-  files: z.array(catalogFileSchema),
-  compatibleWith: z.array(z.object({ familyName: z.string() })).default([]),
-  standsInFor: z.array(z.string()).default([]),
-});
-
-const catalogSchema = z.object({
-  baseUrl: z.string().optional(),
-  families: z.array(catalogFamilySchema),
-});
-
-type CatalogFamily = z.infer<typeof catalogFamilySchema>;
-type Catalog = z.infer<typeof catalogSchema>;
-
-function normalizeFamilyKey(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .trim()
-    .toLowerCase();
-}
-
-function buildCatalogLookup(catalog: Catalog): Map<string, CatalogFamily> {
-  const map = new Map<string, CatalogFamily>();
-  for (const family of catalog.families) {
-    map.set(normalizeFamilyKey(family.slug), family);
-    map.set(normalizeFamilyKey(family.familyName), family);
-    for (const compat of family.compatibleWith) {
-      map.set(normalizeFamilyKey(compat.familyName), family);
-    }
-    for (const alias of family.standsInFor) {
-      const key = normalizeFamilyKey(alias);
-      if (!map.has(key)) {
-        map.set(key, family);
-      }
-    }
-  }
-  return map;
-}
-
-function needCandidates(need: FontNeed): string[] {
-  const names =
-    need.family === null ? need.tried : [need.family, ...need.tried];
-  return [
-    ...new Set(names.map((name) => name.trim()).filter((n) => n.length > 0)),
-  ];
-}
-
-async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", copy.buffer);
-  return [...new Uint8Array(digest)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-function resolveFileUrl(base: string, slug: string, filename: string): string {
-  return `${base}/${encodeURIComponent(slug)}/files/${encodeURIComponent(filename)}`;
-}
-
 /**
  * Creates a persistent browser font cache backed by Cache Storage (with an in-memory layer
  * for synchronous repeat lookups and graceful fallback when Cache Storage is unavailable).
@@ -103,11 +44,7 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
   );
   const cacheName = options.cacheName ?? DEFAULT_FONT_CACHE_NAME;
   const fetchFn = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const verifySha256 =
-    options.verifySha256 ??
-    (typeof globalThis.crypto !== "undefined" &&
-      "subtle" in globalThis.crypto &&
-      globalThis.isSecureContext);
+  const verifySha256 = options.verifySha256 ?? canVerifySha256();
 
   const storage: CacheStorage | null =
     options.cacheStorage !== undefined
@@ -119,7 +56,7 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
   let cacheHandlePromise: Promise<Cache | null> | null = null;
   let lookupPromise: Promise<{
     base: string;
-    lookup: Map<string, CatalogFamily>;
+    lookup: Map<string, CompatifontFamily>;
   }> | null = null;
   const memoryCache = new Map<string, Promise<Uint8Array>>();
 
@@ -161,14 +98,16 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
     lookupPromise ??= (async () => {
       const catalogUrl = `${configuredRoot}/catalog.json`;
       const response = await fetchCachedResponse(catalogUrl);
-      const parsed = catalogSchema.parse((await response.json()) as unknown);
+      const parsed = parseCompatifontCatalog(
+        (await response.json()) as unknown,
+      );
       // If caller explicitly set a custom baseUrl (e.g. same-origin "/fonts"), keep it
       // so self-hosted mirrors never bounce back to a third-party CDN.
       const base =
         options.baseUrl !== undefined
           ? configuredRoot
           : (parsed.baseUrl ?? configuredRoot).replace(/\/+$/, "");
-      return { base, lookup: buildCatalogLookup(parsed) };
+      return { base, lookup: buildCompatifontLookup(parsed) };
     })().catch((err: unknown) => {
       lookupPromise = null;
       throw err;
@@ -186,7 +125,7 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
     let pending = memoryCache.get(key);
     if (!pending) {
       pending = (async () => {
-        const url = resolveFileUrl(base, slug, filename);
+        const url = resolveCompatifontFileUrl(base, slug, filename);
         const cache = await openCache();
         if (cache) {
           try {
@@ -236,11 +175,11 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
   };
 
   const resolveFamilies = async (
-    families: ReadonlyMap<string, CatalogFamily>,
+    families: readonly CompatifontFamily[],
     base: string,
   ): Promise<CachedFontFace[]> => {
     const jobs: Promise<CachedFontFace>[] = [];
-    for (const family of families.values()) {
+    for (const family of families) {
       for (const file of family.files) {
         const key = `${family.slug}/${file.filename}`;
         jobs.push(
@@ -266,17 +205,7 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
         return [];
       }
       const { base, lookup } = await loadLookup();
-      const chosen = new Map<string, CatalogFamily>();
-      for (const need of needs) {
-        for (const name of needCandidates(need)) {
-          const match = lookup.get(normalizeFamilyKey(name));
-          if (match) {
-            chosen.set(match.slug, match);
-            break;
-          }
-        }
-      }
-      return resolveFamilies(chosen, base);
+      return resolveFamilies(resolveCompatifontFamilies(lookup, needs), base);
     },
     async preloadCommon(
       families: readonly string[] = COMMON_PRELOAD_FAMILIES,
@@ -286,14 +215,14 @@ export function createFontCache(options: FontCacheOptions = {}): FontCache {
         return [];
       }
       const { base, lookup } = await loadLookup();
-      const chosen = new Map<string, CatalogFamily>();
+      const chosen = new Map<string, CompatifontFamily>();
       for (const familyName of families) {
         const match = lookup.get(normalizeFamilyKey(familyName));
         if (match) {
           chosen.set(match.slug, match);
         }
       }
-      return resolveFamilies(chosen, base);
+      return resolveFamilies([...chosen.values()], base);
     },
     async clear() {
       memoryCache.clear();

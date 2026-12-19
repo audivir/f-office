@@ -14,14 +14,14 @@ For a drop-in browser F-Office Docs component (`<f-office-docs>`), install `@f-o
 
 ```ts
 import { init, Renderer, loadFontsFor } from "@f-office/core";
+import { createCompatifontFetcher } from "@f-office/core/compatifont";
 
 await init();
 
 const renderer = new Renderer();
-await loadFontsFor(renderer, docxBytes, async (family) => {
-  // Fetch TTF/OTF bytes for `family` from @compatifont/fonts, your CDN, or local storage.
-  return fetchFontFamily(family);
-});
+// Opt-in Compatifont CDN loader (or pass { baseUrl: "/fonts" } for a self-hosted mirror,
+// or your own FontFetcher callback to keep @f-office/core completely offline).
+await loadFontsFor(renderer, docxBytes, createCompatifontFetcher());
 
 using doc = renderer.openDocx(docxBytes, { target: "word-win" });
 console.log("pages:", doc.pageCount());

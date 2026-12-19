@@ -620,4 +620,70 @@ const refused = await callTool(
 );
 assert.ok(refused.text.startsWith("error[network]: POST https://f-office.org/api/checks: "), refused.text);
 
+// Verify opt-in @f-office/core/compatifont shared CDN loader (zero dependencies, works in Node & browsers).
+const compatifont = await import("../dist/compatifont.js");
+assert.equal(compatifont.DEFAULT_COMPATIFONT_CDN, "https://cdn.compatifont.com/v0.3.0");
+assert.throws(() => compatifont.parseCompatifontCatalog(null), /expected an object/);
+assert.throws(() => compatifont.parseCompatifontCatalog({ families: "bad" }), /families must be an array/);
+const fakeFontBytes = new Uint8Array([0, 1, 0, 0, 11, 22, 33, 44]);
+const fakeFontSha = await compatifont.sha256Hex(fakeFontBytes);
+const testCatalog = compatifont.parseCompatifontCatalog({
+  baseUrl: "https://cdn.example/v1",
+  families: [
+    {
+      slug: "celeborn-cf",
+      familyName: "Celeborn CF",
+      compatibleWith: [{ familyName: "Calibri" }],
+      standsInFor: ["Aptos"],
+      files: [
+        { filename: "CelebornCF-Regular.ttf", sha256: fakeFontSha, weight: 400, style: "normal" },
+        { filename: "CelebornCF-Bold.ttf", sha256: fakeFontSha, weight: 700, style: "normal" },
+      ],
+    },
+  ],
+});
+const lookup = compatifont.buildCompatifontLookup(testCatalog);
+assert.equal(compatifont.resolveCompatifontFamily(lookup, { family: "Càlibri", tried: [] })?.slug, "celeborn-cf");
+assert.equal(compatifont.resolveCompatifontFamily(lookup, { family: "Aptos", tried: [] })?.slug, "celeborn-cf");
+assert.deepEqual(
+  compatifont.resolveCompatifontFiles(lookup, [{ family: "Calibri", tried: [], faces: ["bold"] }]),
+  [{ slug: "celeborn-cf", filename: "CelebornCF-Bold.ttf", sha256: fakeFontSha }],
+);
+
+// Custom baseUrl stays pinned (never bounces to catalog.baseUrl), caches faces, and verifies SHA-256.
+const seenUrls = [];
+const fetcher = compatifont.createCompatifontFetcher({
+  baseUrl: "https://self-hosted.example/fonts/",
+  fetch: async (url) => {
+    const href = String(url);
+    seenUrls.push(href);
+    if (href.endsWith("/catalog.json")) {
+      return new Response(JSON.stringify(testCatalog), { status: 200 });
+    }
+    return new Response(fakeFontBytes, { status: 200 });
+  },
+});
+const firstLoad = await fetcher("Calibri");
+assert.equal(firstLoad?.length, 2);
+firstLoad[0][0] = 255;
+const secondLoad = await fetcher("Calibri");
+assert.equal(secondLoad?.[0]?.[0], 0, "cached buffer must return a fresh copy");
+assert.equal(await fetcher("Missing Family"), null);
+assert.deepEqual(seenUrls, [
+  "https://self-hosted.example/fonts/catalog.json",
+  "https://self-hosted.example/fonts/celeborn-cf/files/CelebornCF-Regular.ttf",
+  "https://self-hosted.example/fonts/celeborn-cf/files/CelebornCF-Bold.ttf",
+]);
+
+const badFetcher = compatifont.createCompatifontFetcher({
+  baseUrl: "https://self-hosted.example/fonts",
+  fetch: async (url) => {
+    if (String(url).endsWith("/catalog.json")) {
+      return new Response(JSON.stringify(testCatalog), { status: 200 });
+    }
+    return new Response(new Uint8Array([9, 9, 9]), { status: 200 });
+  },
+});
+await assert.rejects(() => badFetcher("Calibri"), /SHA-256 mismatch/);
+
 console.log(`@f-office/core Node smoke test passed (wasmMemoryBytes=${wasmMemoryBytes()}).`);

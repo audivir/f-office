@@ -1,9 +1,21 @@
+import {
+  buildCompatifontLookup,
+  canVerifySha256,
+  DEFAULT_COMPATIFONT_CDN,
+  fetchCompatifontCatalog,
+  fetchVerifiedCompatifontBytes,
+  normalizeFamilyKey,
+  resolveCompatifontFamilies,
+  resolveCompatifontFiles,
+  resolveCompatifontFileUrl,
+  selectCompatifontFaceFile,
+  type CompatifontResolvedFile,
+} from "@f-office/core/compatifont";
 import { z } from "zod";
-import { candidates, createBufferCache, type FontSource } from "./fonts.js";
-import type { FaceStyle, FontNeed } from "./protocol.js";
+import { createBufferCache, type FontSource } from "./fonts.js";
+import type { FontNeed } from "./protocol.js";
 
-/** Default immutable Compatifont CDN release base URL used by public builds. */
-export const DEFAULT_COMPATIFONT_CDN = "https://cdn.compatifont.com/v0.3.0";
+export { DEFAULT_COMPATIFONT_CDN };
 
 const cdnFileSchema = z.object({
   filename: z.string(),
@@ -28,8 +40,6 @@ export const cdnCatalogSchema = z.object({
 /** A family of the font server's catalog: its folder, its name, its files and the families that
  * it stands in for. */
 export type CdnFamily = z.infer<typeof cdnFamilySchema>;
-/** A file of a family of the font server's catalog, with the weight and style of its face. */
-type CdnFamilyFile = z.infer<typeof cdnFileSchema>;
 /** The font server's catalog of families. */
 export type CdnCatalog = z.infer<typeof cdnCatalogSchema>;
 
@@ -45,155 +55,26 @@ export const WARM_FAMILIES: readonly string[] = [
   "intos-cf",
 ];
 
-/** Normalizes a family name for accent-insensitive, case-insensitive lookup. */
-function normalizeKey(name: string): string {
-  return name
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .trim()
-    .toLowerCase();
-}
-
-function buildLookup(catalog: CdnCatalog): Map<string, CdnFamily> {
-  const map = new Map<string, CdnFamily>();
-  for (const family of catalog.families) {
-    map.set(normalizeKey(family.slug), family);
-    map.set(normalizeKey(family.familyName), family);
-    for (const compat of family.compatibleWith) {
-      map.set(normalizeKey(compat.familyName), family);
-    }
-    for (const alias of family.standsInFor) {
-      const key = normalizeKey(alias);
-      if (!map.has(key)) {
-        map.set(key, family);
-      }
-    }
-  }
-  return map;
-}
-
-/** The family of `lookup` that `need` takes: the first of its families that the catalog has. */
-function familyFor(
-  lookup: Map<string, CdnFamily>,
-  need: FontNeed,
-): CdnFamily | undefined {
-  for (const name of candidates(need)) {
-    const match = lookup.get(normalizeKey(name));
-    if (match) return match;
-  }
-  return undefined;
-}
-
-/** The families of `lookup` that `needs` take ([`familyFor`]), each family once, in the order
- * of the needs. */
-function familiesFor(
-  lookup: Map<string, CdnFamily>,
-  needs: readonly FontNeed[],
-): CdnFamily[] {
-  const chosen = new Map<string, CdnFamily>();
-  for (const need of needs) {
-    const match = familyFor(lookup, need);
-    if (match) chosen.set(match.slug, match);
-  }
-  return [...chosen.values()];
-}
-
-/** The file of `family` that the engine draws a face of the style `style` with: of the files
- * whose face is italic when the style is, and else of all, the one whose weight is closest to
- * 700 for a bold style and to 400 for the others; the first of equal ones. */
-function faceFile(
-  family: CdnFamily,
-  style: FaceStyle,
-): CdnFamilyFile | undefined {
-  const italic = style === "italic" || style === "bold-italic";
-  const weight = style === "bold" || style === "bold-italic" ? 700 : 400;
-  const sloped = family.files.filter(
-    (file) => (file.style === "italic") === italic,
-  );
-  let best: CdnFamilyFile | undefined;
-  for (const file of sloped.length > 0 ? sloped : family.files) {
-    if (
-      !best ||
-      Math.abs(file.weight - weight) < Math.abs(best.weight - weight)
-    ) {
-      best = file;
-    }
-  }
-  return best;
-}
-
 /** The families of `catalog` whose files the font server's source fetches for `needs`. */
 export function cdnFamiliesFor(
   catalog: CdnCatalog,
   needs: readonly FontNeed[],
 ): CdnFamily[] {
-  return familiesFor(buildLookup(catalog), needs);
+  return resolveCompatifontFamilies(
+    buildCompatifontLookup(catalog),
+    needs,
+  ) as CdnFamily[];
 }
 
 /** A file of the font server: the slug of its family, its name and its SHA-256. */
-export type CdnFile = {
-  readonly slug: string;
-  readonly filename: string;
-  readonly sha256: string;
-};
-
-/** The files of `lookup` that `needs` take: for each need, the file of each face style that
- * it asks for ([`faceFile`]) in the family that it takes ([`familyFor`]), each file once, in
- * the order of the needs and their styles. */
-function filesFor(
-  lookup: Map<string, CdnFamily>,
-  needs: readonly FontNeed[],
-): CdnFile[] {
-  const files = new Map<string, CdnFile>();
-  for (const need of needs) {
-    const family = familyFor(lookup, need);
-    if (!family) continue;
-    for (const style of need.faces) {
-      const file = faceFile(family, style);
-      if (!file) continue;
-      files.set(`${family.slug}/${file.filename}`, {
-        slug: family.slug,
-        filename: file.filename,
-        sha256: file.sha256,
-      });
-    }
-  }
-  return [...files.values()];
-}
+export type CdnFile = CompatifontResolvedFile;
 
 /** The files of `catalog` that the font server's source fetches for `needs`. */
 export function cdnFilesFor(
   catalog: CdnCatalog,
   needs: readonly FontNeed[],
 ): CdnFile[] {
-  return filesFor(buildLookup(catalog), needs);
-}
-
-async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", buffer);
-  return [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function fetchVerifiedTtf(
-  url: string,
-  expectedSha256: string,
-  verify: boolean,
-  stop?: AbortSignal,
-): Promise<ArrayBuffer> {
-  const response = await fetch(url, { signal: stop ?? null });
-  if (!response.ok) {
-    throw new Error(`${url}: HTTP ${String(response.status)}`);
-  }
-  const buffer = await response.arrayBuffer();
-  if (verify && expectedSha256.length > 0) {
-    const actual = await sha256Hex(buffer);
-    if (actual !== expectedSha256.toLowerCase()) {
-      throw new Error(`${url}: SHA-256 mismatch`);
-    }
-  }
-  return buffer;
+  return resolveCompatifontFiles(buildCompatifontLookup(catalog), needs);
 }
 
 /**
@@ -218,15 +99,13 @@ export function cdnFamilyFileUrls(
   fallbackBase = DEFAULT_COMPATIFONT_CDN,
 ): string[] {
   const base = (catalog.baseUrl ?? fallbackBase).replace(/\/+$/, "");
-  const lookup = buildLookup(catalog);
+  const lookup = buildCompatifontLookup(catalog);
   const urls = new Set<string>();
   for (const slug of slugs) {
-    const family = lookup.get(normalizeKey(slug));
+    const family = lookup.get(normalizeFamilyKey(slug));
     if (!family) continue;
     for (const file of family.files) {
-      urls.add(
-        `${base}/${encodeURIComponent(family.slug)}/files/${encodeURIComponent(file.filename)}`,
-      );
+      urls.add(resolveCompatifontFileUrl(base, family.slug, file.filename));
     }
   }
   return [...urls];
@@ -256,34 +135,19 @@ export async function fetchCdnFamilyFileUrls(
  */
 export function compatifontCdnSource(
   baseUrl = DEFAULT_COMPATIFONT_CDN,
-  verify = globalThis.isSecureContext && "subtle" in globalThis.crypto,
+  verify = canVerifySha256(),
 ): FontSource {
-  const root = baseUrl.replace(/\/+$/, "");
-  let lookupPromise: Promise<{
-    base: string;
-    lookup: Map<string, CdnFamily>;
-  }> | null = null;
+  const customBase = baseUrl === DEFAULT_COMPATIFONT_CDN ? undefined : baseUrl;
+  let lookupPromise: ReturnType<typeof fetchCompatifontCatalog> | null = null;
   const cache = createBufferCache<string>();
 
   const loadLookup = () => {
-    lookupPromise ??= fetch(`${root}/catalog.json`)
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error(`${root}/catalog.json: HTTP ${String(res.status)}`);
-        }
-        return res.json() as Promise<unknown>;
-      })
-      .then((json) => {
-        const parsed = cdnCatalogSchema.parse(json);
-        return {
-          base: (parsed.baseUrl ?? root).replace(/\/+$/, ""),
-          lookup: buildLookup(parsed),
-        };
-      })
-      .catch((error: unknown) => {
+    lookupPromise ??= fetchCompatifontCatalog(customBase).catch(
+      (error: unknown) => {
         lookupPromise = null;
         throw error;
-      });
+      },
+    );
     return lookupPromise;
   };
 
@@ -297,10 +161,16 @@ export function compatifontCdnSource(
     stop?: AbortSignal,
   ): Promise<ArrayBuffer[]> => {
     const key = `${slug}/${filename}`;
-    const url = `${base}/${encodeURIComponent(slug)}/files/${encodeURIComponent(filename)}`;
-    return cache.get(key, async () => [
-      await fetchVerifiedTtf(url, sha256, verify, stop),
-    ]);
+    const url = resolveCompatifontFileUrl(base, slug, filename);
+    return cache.get(key, async () => {
+      const bytes = await fetchVerifiedCompatifontBytes(url, sha256, {
+        verifySha256: verify,
+        ...(stop ? { signal: stop } : {}),
+      });
+      const copy = new Uint8Array(bytes.byteLength);
+      copy.set(bytes);
+      return [copy.buffer];
+    });
   };
 
   const source = async (
@@ -308,7 +178,7 @@ export function compatifontCdnSource(
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<ArrayBuffer[]> => {
     const { base, lookup } = await loadLookup();
-    const items = filesFor(lookup, needs);
+    const items = resolveCompatifontFiles(lookup, needs);
     const total = items.length;
     let loaded = 0;
     onProgress?.(0, total);
@@ -330,8 +200,8 @@ export function compatifontCdnSource(
   const warm = async (stop: AbortSignal): Promise<void> => {
     const { base, lookup } = await loadLookup();
     for (const slug of WARM_FAMILIES) {
-      const family = lookup.get(normalizeKey(slug));
-      const file = family && faceFile(family, "regular");
+      const family = lookup.get(normalizeFamilyKey(slug));
+      const file = family && selectCompatifontFaceFile(family, "regular");
       if (stop.aborted) return;
       if (file) await fetchFile(base, slug, file.filename, file.sha256, stop);
     }
