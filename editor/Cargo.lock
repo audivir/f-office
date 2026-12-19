@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "f-office"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-docx",
  "f-office-fonts",
@@ -1809,7 +1809,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-docs"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office",
  "f-office-paint",
@@ -1820,7 +1820,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-docx"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "base64",
  "compatifont",
@@ -1846,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-drawingml"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-paint",
  "f-office-units",
@@ -1887,11 +1887,11 @@ dependencies = [
 
 [[package]]
 name = "f-office-effects"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-emf"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-paint",
  "f-office-units",
@@ -1900,7 +1900,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-fonts"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "compatifont",
  "f-office-truetype",
@@ -1911,22 +1911,22 @@ dependencies = [
 
 [[package]]
 name = "f-office-hyphenate"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-jpeg"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-kitchen-sink"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-opc",
 ]
 
 [[package]]
 name = "f-office-opc"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-xml",
  "flate2",
@@ -1935,7 +1935,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-paint"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-effects",
  "f-office-fonts",
@@ -1950,7 +1950,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-pdf"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-fonts",
  "f-office-paint",
@@ -1967,7 +1967,7 @@ dependencies = [
 
 [[package]]
 name = "f-office-raster"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-fonts",
  "f-office-paint",
@@ -1981,14 +1981,14 @@ dependencies = [
 
 [[package]]
 name = "f-office-schema"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-xml",
 ]
 
 [[package]]
 name = "f-office-svg"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-paint",
  "f-office-units",
@@ -1999,15 +1999,15 @@ dependencies = [
 
 [[package]]
 name = "f-office-truetype"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-units"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-vml"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "f-office-paint",
  "f-office-units",
@@ -2015,11 +2015,11 @@ dependencies = [
 
 [[package]]
 name = "f-office-warnings"
-version = "0.12.1"
+version = "0.12.2"
 
 [[package]]
 name = "f-office-xml"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "quick-xml 0.42.0",
 ]

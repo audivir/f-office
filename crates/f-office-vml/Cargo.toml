@@ -13,5 +13,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-f-office-paint = { version = "0.12.1", path = "../f-office-paint" }
-f-office-units = { version = "0.12.1", path = "../f-office-units" }
+f-office-paint = { version = "0.12.2", path = "../f-office-paint" }
+f-office-units = { version = "0.12.2", path = "../f-office-units" }

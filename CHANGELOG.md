@@ -6,6 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.2] - 2026-12-19
+
+### Added
+
+- **Shared opt-in Compatifont CDN loader (`@f-office/core/compatifont`)**: Added a zero-dependency opt-in `@f-office/core/compatifont` subpath export (`createCompatifontFetcher()` plus catalog validation, family/alias lookup, face selection, and SHA-256 verification) so bare `@f-office/core` callers can load Compatifont open fonts in one line while keeping `@f-office/core` itself completely network-free. Refactored `@f-office/docs` and `@f-office/convert` to share this loader.
+- **Integration Guide and automated snippet typecheck (`docs/integrate.md`)**: Added an end-to-end integration guide covering `@f-office/docs-react`, `@f-office/docs`, `@f-office/convert`, `@f-office/core`, React + Vite, Next.js App Router, vanilla Web Components, Node.js, CSP, self-hosted fonts, and localization, verified against workspace package types.
+
+### Fixed
+
+- **Justified Thai lines with negative room before mode 15 (`f-office-docx`)**: Pulled back glyphs exceeding the measured slot ahead limit and distributed remaining negative room across trailing gaps on Word for Windows compatibility modes before 15.
+- **Arabic and Turkish agent UI terminology (`locales/`, `@f-office/locales`)**: Aligned Turkish (`Ajan bağla` / `Ajanlar`) and Arabic (`ربط وكيل`) agent strings across the editor and web catalogs.
+
 ## [0.12.1] - 2026-12-19
 
 ### Added
@@ -460,7 +472,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/f-hq/f-office/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/f-hq/f-office/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/f-hq/f-office/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/f-hq/f-office/compare/v0.10.0...v0.11.0
