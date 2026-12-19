@@ -811,6 +811,12 @@ impl Layout<'_> {
         let total_dots = self
             .device
             .count(target_end_dot - natural.end_dot, Rounding::HalfUp);
+        // The bias and the segment of the device's own edge check: the line's numbers hold a
+        // limit and a segment that never stop its steps, because such a line steps without it.
+        let (bias, segment) = match self.device.advances() {
+            crate::grid::Advances::RightEdge { bias, segment, .. } => (bias, segment),
+            crate::grid::Advances::PdfSteps => (Length::ZERO, Length::ZERO),
+        };
         let dots = match (slots, natural.start_dot, natural.start_exact) {
             (decisions::DeviceSlots::ClusterGaps, Some(start), _) if total_dots >= 0 => {
                 placed_slot_dots(total_dots, start, &natural.slots)
@@ -820,7 +826,7 @@ impl Layout<'_> {
                 total_dots,
                 (start, exact),
                 &natural.slots,
-                (params::THAI_SLOT_AHEAD, numbers.0, numbers.2),
+                (params::THAI_SLOT_AHEAD, bias, segment),
             ),
             _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
         };
