@@ -265,8 +265,8 @@ impl<'t> Compare<'_, '_, 't> {
     fn block_steps(&mut self, old: &[Block], new: &[Block], moves: bool) -> Vec<BlockStep> {
         let keys = |blocks: &[Block]| blocks.iter().map(Block::key).collect::<Vec<_>>();
         let mut numbers = HashMap::new();
-        let one = profiles(old, &mut numbers);
-        let two = profiles(new, &mut numbers);
+        let one = traits(old, &mut numbers);
+        let two = traits(new, &mut numbers);
         let likeness =
             |i: usize, j: usize| likeness((old.get(i)?, one.get(i)?), (new.get(j)?, two.get(j)?));
         let aligned = align_alike(&keys(old), &keys(new), &likeness);
@@ -349,8 +349,8 @@ impl<'t> Compare<'_, '_, 't> {
         self.grid_change(old.node, new.node);
         let keys = |rows: &[Row]| rows.iter().map(Row::key).collect::<Vec<_>>();
         let mut numbers = HashMap::new();
-        let one = row_profiles(&old.rows, &mut numbers);
-        let two = row_profiles(&new.rows, &mut numbers);
+        let one = row_traits(&old.rows, &mut numbers);
+        let two = row_traits(&new.rows, &mut numbers);
         let likeness = |i: usize, j: usize| {
             row_likeness(
                 (old.rows.get(i)?, one.get(i)?),
@@ -495,7 +495,7 @@ pub(super) fn needed(
 
 /// What the likeness of a block or a row reads, worked out once: its words, each by its number,
 /// sorted, and the label of a paragraph's clause.
-struct Profile {
+struct Traits {
     words: Vec<u32>,
     label: Option<String>,
 }
@@ -512,13 +512,13 @@ fn numbered(words: Vec<String>, numbers: &mut HashMap<String, u32>) -> Vec<u32> 
     out
 }
 
-/// The profile of each of the blocks `blocks`, their words numbered by `numbers`.
-fn profiles(blocks: &[Block], numbers: &mut HashMap<String, u32>) -> Vec<Profile> {
+/// The traits of each of the blocks `blocks`, their words numbered by `numbers`.
+fn traits(blocks: &[Block], numbers: &mut HashMap<String, u32>) -> Vec<Traits> {
     (blocks.iter())
         .map(|block| {
             let mut words = Vec::new();
             block_words(block, &mut words);
-            Profile {
+            Traits {
                 words: numbered(words, numbers),
                 label: match block {
                     Block::Paragraph(paragraph) => paragraph.label(),
@@ -529,19 +529,19 @@ fn profiles(blocks: &[Block], numbers: &mut HashMap<String, u32>) -> Vec<Profile
         .collect()
 }
 
-/// The profile of each of the rows `rows`, their words numbered by `numbers`.
-fn row_profiles(rows: &[Row], numbers: &mut HashMap<String, u32>) -> Vec<Profile> {
+/// The traits of each of the rows `rows`, their words numbered by `numbers`.
+fn row_traits(rows: &[Row], numbers: &mut HashMap<String, u32>) -> Vec<Traits> {
     (rows.iter())
-        .map(|row| Profile {
+        .map(|row| Traits {
             words: numbered(row.words(), numbers),
             label: None,
         })
         .collect()
 }
 
-/// How alike the blocks `a` and `b` with their profiles are, of 1000 and more for shared
+/// How alike the blocks `a` and `b` with their traits are, of 1000 and more for shared
 /// labels, lists and styles; none for blocks that may not pair.
-fn likeness((a, one): (&Block, &Profile), (b, two): (&Block, &Profile)) -> Option<u32> {
+fn likeness((a, one): (&Block, &Traits), (b, two): (&Block, &Traits)) -> Option<u32> {
     match (a, b) {
         (Block::Paragraph(a), Block::Paragraph(b)) => paragraph_likeness((a, one), (b, two)),
         (Block::Table(_), Block::Table(_)) => Some(TABLES + shared(&one.words, &two.words) / 2),
@@ -549,12 +549,12 @@ fn likeness((a, one): (&Block, &Profile), (b, two): (&Block, &Profile)) -> Optio
     }
 }
 
-/// How alike the paragraphs `a` and `b` with their profiles are: the share of their words that
+/// How alike the paragraphs `a` and `b` with their traits are: the share of their words that
 /// they have in common, of 1000, with more for the same label, list level and style; none
 /// below [`MIN_LIKENESS`].
 fn paragraph_likeness(
-    (a, one): (&Paragraph, &Profile),
-    (b, two): (&Paragraph, &Profile),
+    (a, one): (&Paragraph, &Traits),
+    (b, two): (&Paragraph, &Traits),
 ) -> Option<u32> {
     let mut score = match (one.words.is_empty(), two.words.is_empty()) {
         (true, true) => 1000,
@@ -573,9 +573,9 @@ fn paragraph_likeness(
     (score >= MIN_LIKENESS).then_some(score)
 }
 
-/// How alike the rows `a` and `b` with their profiles are; none for rows of other numbers of
+/// How alike the rows `a` and `b` with their traits are; none for rows of other numbers of
 /// cells, which do not pair.
-fn row_likeness((a, one): (&Row, &Profile), (b, two): (&Row, &Profile)) -> Option<u32> {
+fn row_likeness((a, one): (&Row, &Traits), (b, two): (&Row, &Traits)) -> Option<u32> {
     if a.cells.len() != b.cells.len() {
         return None;
     }
