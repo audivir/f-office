@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Interactive Word editor for web pages (`@f-office/docs-editor`)**: Added the npm package of the GPUI document editor (`editor/`), built reproducibly as optimized WebAssembly with a `build.json` of SHA-256 digests. `createDocsEditor(container, options)` starts the editor in a page element with automatic verified Compatifont fonts (or `fontCdnUrl`, `fontFetcher`, or `fonts: "none"`), typed actions and callbacks (`onSave`, `onAction`, `onDocumentChange`, `onFirstFrame`, `onChromeChange`, `onError`), and a handle (`getDocx`, `replaceDocument`, `setHostState`, `setTheme`, `setLocale`, `addFonts`, `destroy`). `canRunDocsEditor()` checks the browser, and the `./wasm` and `./wasm-glue` exports serve pages that host the files themselves.
 
+### Fixed
+
+- **Autofit columns for cells with a sole decimal tab stop (`f-office-docx`)**: Widened a column of an automatic-layout table to the least width that Word for Windows gives a cell paragraph whose only tab stop is a decimal stop, so that amounts after the cell's implicit decimal tab no longer wrap onto a second line; a tab at that stop stays there until the document has laid out an earlier tab, as Word measures it, and a tab in hidden text no longer takes room on its line (thanks @Ancienttwo).
+
 ## [0.12.2] - 2026-12-19
 
 ### Added
