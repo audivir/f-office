@@ -1087,6 +1087,12 @@ value = "WholeTwipsHalf"
 [quirks.BoxTextTop]
 value = "NearestTwipTop"
 
+# A DrawingML text box that fits its text is as tall as its text rounded to the nearest whole
+# twip, a half up, with each inset rounded to the nearest whole twip and each half of its outline
+# in whole twips, wherever its top lies.
+[quirks.FittedBoxHeight]
+value = "WholeTwips"
+
 # The last line of a DrawingML text box outside drawing groups whose text starts at its top, and
 # whose lines are all of single spacing, or of at-least spacing whose minimum is at most their
 # single height, without space before or after, sits below its rounded top

@@ -4399,6 +4399,32 @@ pub enum BoxTextTop {
 }
 quirk!(BoxTextTop: ExactTop, NearestTwipTop);
 
+/// How tall a DrawingML text box that fits its text (`a:spAutoFit`) is: from its top through its
+/// top inset with half its outline, its text, and its bottom inset with half its outline, the two
+/// insets together at most the box's height in the file. A VML text box, and a box whose insets
+/// count from the outline's middle, keep the exact height on every variant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FittedBoxHeight {
+    /// The exact height from the box's top to the end of its text and its bottom inset. This is
+    /// F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// The height of the text rounded to the nearest whole twip, a half up, with each inset
+    /// rounded to the nearest whole twip and each half of the outline in whole twips as
+    /// [`BoxTextTop::NearestTwipTop`] takes it, the nearest whole twip with an exact half down.
+    /// The part of a twip by which the box's text starts below its top does not count: a box of
+    /// one line of Calibri at 11 pt with the default insets and an outline of 0.5 pt is 423
+    /// twips tall wherever its top lies, where its exact height is 422.56 twips at a whole twip,
+    /// and with insets of 50,000 EMU (78.74 twips) it is 437 twips tall.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WholeTwips,
+}
+quirk!(FittedBoxHeight: Exact, WholeTwips);
+
 /// Where the last line of a DrawingML text box's text sits, when the box lies outside drawing
 /// groups, its text starts at the box's top, does not fit the box to it, holds no table and only
 /// lines of single spacing, or of at-least spacing whose minimum is at most their single height,
@@ -10639,6 +10665,8 @@ pub struct Quirks {
     pub(crate) box_outline_left: BoxOutlineLeft,
     /// See [`BoxTextTop`].
     pub(crate) box_text_top: BoxTextTop,
+    /// See [`FittedBoxHeight`].
+    pub(crate) fitted_box_height: FittedBoxHeight,
     /// See [`BoxLastLine`].
     pub(crate) box_last_line: BoxLastLine,
     /// See [`AreaShare`].
@@ -11398,6 +11426,7 @@ pub const NAMES: &[&str] = &[
     HeaderTwips::NAME,
     BoxOutlineLeft::NAME,
     BoxTextTop::NAME,
+    FittedBoxHeight::NAME,
     BoxLastLine::NAME,
     AreaShare::NAME,
     AlignedEffectTop::NAME,
@@ -11879,6 +11908,7 @@ impl Quirks {
             header_twips_rest: one(variant)?,
             box_outline_left: one(variant)?,
             box_text_top: one(variant)?,
+            fitted_box_height: one(variant)?,
             box_last_line: one(variant)?,
             area_share: one(variant)?,
             aligned_effect_top: one(variant)?,
@@ -12328,6 +12358,7 @@ impl Quirks {
             |quirks| chosen(quirks.header_twips_rest),
             |quirks| chosen(quirks.box_outline_left),
             |quirks| chosen(quirks.box_text_top),
+            |quirks| chosen(quirks.fitted_box_height),
             |quirks| chosen(quirks.box_last_line),
             |quirks| chosen(quirks.area_share),
             |quirks| chosen(quirks.aligned_effect_top),

@@ -21,7 +21,8 @@ use crate::profile::Profile;
 use crate::props::Align;
 use crate::quirks::{
     AlignedEffectTop, AreaShare, BlockedLines, BoxLastLine, BoxOutlineLeft, BoxTextTop,
-    LineWrapBand, PolygonPlace, PolygonWrap, ShareSize, StepEnd, VmlAlignedBox, VmlBoxOutline,
+    FittedBoxHeight, LineWrapBand, PolygonPlace, PolygonWrap, ShareSize, StepEnd, VmlAlignedBox,
+    VmlBoxOutline,
 };
 use crate::styles::{FontTable, Settings, Styles, Theme};
 use crate::text::{Shaper, ShaperSettings};
@@ -1262,6 +1263,66 @@ fn box_top_and_line(
     let target = on_base_with(|p| p.with_variant(rule));
     let list = pass_with(&body, ("", None), None, Numbering::default(), target).list;
     (shape_top(&list), find(&list, 'a').2)
+}
+
+/// The height of the drawn box of a text box that fits its line "a", with insets of 50,000 EMU
+/// above and below its text and a black outline 0.5 pt wide, on a target whose box text tops
+/// take `NearestTwipTop` and whose fitted heights take `rule`: the box lies `down` (what the
+/// place down counts from, and the offset in whole twips) below `before` paragraphs of the line
+/// "b" spaced 250/240 of a single line.
+fn fitted_box_span(down: (&str, i64), before: usize, rule: FittedBoxHeight) -> Length {
+    let shape = AnchoredShape {
+        across: ("page", 2_000 * 635),
+        down: (down.0, down.1 * 635),
+        size: (2_540_000, 508_000),
+        wrap: "<wp:wrapNone/>",
+        outline: Some(6_350),
+        text: Some(ShapeText {
+            blocks: "<w:p><w:r><w:t>a</w:t></w:r></w:p>",
+            body: r#"<wps:bodyPr lIns="91440" tIns="50000" rIns="91440" bIns="50000"><a:spAutoFit/></wps:bodyPr>"#,
+        }),
+    };
+    let spaced = r#"<w:p><w:pPr><w:spacing w:line="250" w:lineRule="auto"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#;
+    let body = format!(
+        "{}<w:p><w:r>{}</w:r></w:p>",
+        spaced.repeat(before),
+        shape.drawing()
+    );
+    let target = on_base_with(|p| {
+        p.with_variant(BoxTextTop::NearestTwipTop)
+            .with_variant(rule)
+    });
+    let list = pass_with(&body, ("", None), None, Numbering::default(), target).list;
+    shape_y_span(&list.pages()[0]).0.1
+}
+
+#[test]
+fn fits_a_text_box_to_whole_twips_wherever_its_top_lies() {
+    use FittedBoxHeight::{Exact, WholeTwips};
+    let twip = Length::UNITS_PER_TWIP;
+    let whole = |length: Length| length.nearest_whole(twip);
+    // At a top of whole twips, the text is the exact height less the insets of 78.74 twips and
+    // the outline's halves of 5 twips; the rule rounds it, and each inset to 79 twips.
+    let exact = fitted_box_span(("page", 2_000), 0, Exact);
+    let inset = Length::from_emus(50_000).unwrap();
+    let half = Length::from_units(5 * twip);
+    let text = exact - (inset + half) * 2;
+    let rounded = whole(text) + (whole(inset) + half) * 2;
+    assert_ne!(rounded, exact);
+    assert_eq!(fitted_box_span(("page", 2_000), 0, WholeTwips), rounded);
+    // The paragraphs above put the box's top at parts of a twip: the exact height changes with
+    // them, as the text starts at the nearest whole twip, and the rule's height does not.
+    let mut changed = 0;
+    for (before, offset) in (0..6).flat_map(|before| (100..103).map(move |offset| (before, offset)))
+    {
+        assert_eq!(
+            fitted_box_span(("paragraph", offset), before, WholeTwips),
+            rounded,
+            "{before} {offset}"
+        );
+        changed += i64::from(fitted_box_span(("paragraph", offset), before, Exact) != exact);
+    }
+    assert!(changed > 0);
 }
 
 #[test]

@@ -75,17 +75,17 @@ use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
     CellLineTies, ColumnBalanceBefore15, ColumnSeparator, ColumnTopSpace, ColumnWidths,
-    ContinuousSectionEnd, DeletedTableTop, FootBorderRoom, FrameFittedWidth, FrameLastBox,
-    FrameLastLine, FrameLeft, FrameTop, FrameTwips, FromLine, HeaderTwips, HiddenHeaderFooterEnd,
-    HiddenMarkBorders, KashidaJustification, LastPageBalance, LeadingBreakBorders,
-    LeadingBreakSpace, LineWrapBand, LonePageBreakBorders, LowMultipleFoot, MovedBoxTop,
-    MultipleBottomBorder, MultipleTopBorder, PageBreakBeforeSpace, PageBreakEnd, PolygonPlace,
-    PolygonWrap, RestartSide, RightToLeftEdge, RightToLeftEndSpace, RightToLeftSectionColumns,
-    SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing, SpaceAfterFill, StepEnd,
-    StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15, TableJoints, TextBoxClip,
-    TextBoxColumns, TextEquationBreaks, TurnedAcrossDots, UnsetCellMargins, UprightAcross,
-    UprightForms, VmlAlignedBox, VmlBoxOutline, WidowForecast, WordPerfectJustification,
-    WrapEdgeMove,
+    ContinuousSectionEnd, DeletedTableTop, FittedBoxHeight, FootBorderRoom, FrameFittedWidth,
+    FrameLastBox, FrameLastLine, FrameLeft, FrameTop, FrameTwips, FromLine, HeaderTwips,
+    HiddenHeaderFooterEnd, HiddenMarkBorders, KashidaJustification, LastPageBalance,
+    LeadingBreakBorders, LeadingBreakSpace, LineWrapBand, LonePageBreakBorders, LowMultipleFoot,
+    MovedBoxTop, MultipleBottomBorder, MultipleTopBorder, PageBreakBeforeSpace, PageBreakEnd,
+    PolygonPlace, PolygonWrap, RestartSide, RightToLeftEdge, RightToLeftEndSpace,
+    RightToLeftSectionColumns, SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing,
+    SpaceAfterFill, StepEnd, StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15,
+    TableJoints, TextBoxClip, TextBoxColumns, TextEquationBreaks, TurnedAcrossDots,
+    UnsetCellMargins, UprightAcross, UprightForms, VmlAlignedBox, VmlBoxOutline, WidowForecast,
+    WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -3475,6 +3475,34 @@ pub(in crate::layout) fn box_outline_top(quirks: &Quirks, half_outline: Length) 
         // quirk: BoxTextTop::NearestTwipTop (src/quirks.rs)
         BoxTextTop::NearestTwipTop => nearest_twip_half_down(half_outline),
         BoxTextTop::ExactTop => half_outline,
+    }
+}
+
+/// The height of a DrawingML text box that fits its text, from `exact`, its exact height from
+/// its top to the end of its text and its bottom inset with the insets capped at `declared`, the
+/// box's height in the file: under `FittedBoxHeight::WholeTwips`, the height `text` of its text
+/// rounded to the nearest whole twip, a half up, and its `insets` above and below the text, each
+/// rounded to the nearest whole twip but for `half_outline`, the half of the outline in the
+/// bottom inset, which takes the nearest whole twip with an exact half down, as the top's does.
+/// The two insets together stay at most `declared`, as in `exact`.
+pub(in crate::layout) fn fitted_box_height(
+    quirks: &Quirks,
+    exact: Length,
+    text: Length,
+    (top, bottom): (Length, Length),
+    half_outline: Length,
+    declared: Length,
+) -> Length {
+    match quirks.fitted_box_height {
+        FittedBoxHeight::Exact => exact,
+        // quirk: FittedBoxHeight::WholeTwips (src/quirks.rs)
+        FittedBoxHeight::WholeTwips => {
+            let twip = Length::UNITS_PER_TWIP;
+            let insets = top.nearest_whole(twip)
+                + (bottom - half_outline).nearest_whole(twip)
+                + nearest_twip_half_down(half_outline);
+            text.nearest_whole(twip) + insets - (insets - declared).max(Length::ZERO)
+        }
     }
 }
 

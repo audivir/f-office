@@ -582,6 +582,9 @@ value = "ExactHalf"
 [quirks.BoxTextTop]
 value = "ExactTop"
 
+[quirks.FittedBoxHeight]
+value = "Exact"
+
 [quirks.BoxLastLine]
 value = "Spaced"
 

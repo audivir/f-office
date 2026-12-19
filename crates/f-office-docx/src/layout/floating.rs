@@ -1692,7 +1692,7 @@ impl Layout<'_> {
         }
         let end = self.box_text_end(drawing, section, text_top, ty + height - insets.bottom);
         if drawing.fits_text {
-            height = fitted_box_height(end, ty, insets, tsize.height);
+            height = self.fitted_height(drawing, (text_top, end), ty, insets, tsize.height);
             if !matches!(drawing.text_turn, TextTurn::UprightSwapped(_)) {
                 shape_height = height;
             }
@@ -1792,12 +1792,8 @@ impl Layout<'_> {
         }
         let insets = self.text_insets(drawing, size);
         let (section, text_top) = self.text_section(drawing, (size, insets), (x, y));
-        fitted_box_height(
-            self.text_end(drawing, &section, text_top),
-            y,
-            insets,
-            size.height,
-        )
+        let text_end = self.text_end(drawing, &section, text_top);
+        self.fitted_height(drawing, (text_top, text_end), y, insets, size.height)
     }
 
     /// The shape and the text of a text box whose body turns its text by `turn` ([`DOWN`] or
@@ -1892,11 +1888,7 @@ impl Layout<'_> {
     /// and in a VML one as the target says, with the text rectangle of the shape's type inside
     /// them, in a box of `size`.
     fn text_insets(&self, drawing: &Floating, size: Size) -> Edges<Length> {
-        let outline = drawing
-            .look
-            .as_ref()
-            .and_then(|look| look.inset_line_width(&self.shaper.theme().shapes))
-            .unwrap_or(Length::ZERO);
+        let outline = self.outline_width(drawing);
         match drawing.inset_edge {
             InsetEdge::Middle => drawing.insets,
             InsetEdge::Vml => {
@@ -1944,6 +1936,41 @@ impl Layout<'_> {
         }
     }
 
+    /// The width of the outline of `drawing` that its text keeps inside, or zero.
+    fn outline_width(&self, drawing: &Floating) -> Length {
+        drawing
+            .look
+            .as_ref()
+            .and_then(|look| look.inset_line_width(&self.shaper.theme().shapes))
+            .unwrap_or(Length::ZERO)
+    }
+
+    /// The height of `drawing`, a text box that fits its text, whose top is at `y`, whose text
+    /// runs from `text_top` to `text_end` between `insets`, and whose height in the file is
+    /// `declared`: the exact height of [`fitted_box_height`], which a DrawingML text box takes in
+    /// whole twips where the target says.
+    fn fitted_height(
+        &self,
+        drawing: &Floating,
+        (text_top, text_end): (Length, Length),
+        y: Length,
+        insets: Edges<Length>,
+        declared: Length,
+    ) -> Length {
+        let exact = fitted_box_height(text_end, y, insets, declared);
+        match drawing.inset_edge {
+            InsetEdge::Inside => decisions::fitted_box_height(
+                &self.context.quirks,
+                exact,
+                text_end - text_top,
+                (insets.top, insets.bottom),
+                self.outline_width(drawing).div_toward_zero(2),
+                declared,
+            ),
+            InsetEdge::Middle | InsetEdge::Vml => exact,
+        }
+    }
+
     /// The clip rectangle of a text box's text inside its outline and vertical insets, or `None`
     /// when the rectangle is empty on the device's dot grid.
     fn text_box_clip_rect(
@@ -1952,11 +1979,7 @@ impl Layout<'_> {
         (left, width): (Length, Length),
         (top, bottom): (Length, Length),
     ) -> Option<GroupClip> {
-        let half_outline = drawing
-            .look
-            .as_ref()
-            .and_then(|look| look.inset_line_width(&self.shaper.theme().shapes))
-            .map_or(Length::ZERO, |width| width.div_toward_zero(2));
+        let half_outline = self.outline_width(drawing).div_toward_zero(2);
         let clip_left = left + half_outline;
         let clip_right = left + width - half_outline;
         let non_empty = self.device.count(clip_right, Rounding::HalfDown)
