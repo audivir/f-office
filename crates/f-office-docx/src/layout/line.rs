@@ -184,10 +184,10 @@ struct Origin {
     /// On a justified line, the part of the free space that those equal shares leave: how far
     /// the line's right edge lies past the exact right edge of its text.
     space_rest: Length,
-    /// The line's right edge past `edge` as F-Office keeps it, and what rounding the column and
-    /// the right indent each to whole parts of 1/4,096 pt takes from it
-    /// ([`right_edge_parts_rounding`]), as a numerator over a positive denominator in half-EMUs:
-    /// the line's right edge as Word counts it.
+    /// The line's right edge on the page as F-Office keeps it, its column's left edge and the
+    /// line's start and width past it, and what rounding the column and the right indent each to
+    /// whole parts of 1/4,096 pt takes from it ([`right_edge_parts_rounding`]), as a numerator
+    /// over a positive denominator in half-EMUs: the line's right edge as Word counts it.
     right_edge_parts: (Length, (i128, i128)),
     /// On a justified line of a target that counts other shares in the edge check of right-edge
     /// steps (`EdgeShares::ExactFree`), the shares that the check counts.
@@ -373,12 +373,12 @@ impl Layout<'_> {
         room_at_least_zero(spread, self.free_rounding(line))
     }
 
-    /// The right edge of a line at `place` past its column's edge, and what rounding the column
-    /// and the right indent each to whole parts of 1/4,096 pt takes from it
+    /// The right edge on the page of a line at `place`, and what rounding the column and the
+    /// right indent each to whole parts of 1/4,096 pt takes from it
     /// ([`Origin::right_edge_parts`]).
     fn right_edge_parts(&self, place: &LinePlace) -> (Length, (i128, i128)) {
         let rounding = right_edge_parts_rounding(self.column.width, place.start, place.width);
-        (place.start + place.width, rounding)
+        (self.column.left + place.start + place.width, rounding)
     }
 
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a

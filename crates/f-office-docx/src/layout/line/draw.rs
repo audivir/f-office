@@ -3863,7 +3863,7 @@ fn room_dots(
     match slots {
         decisions::DeviceSlots::ClusterGaps => {
             let (right_edge, (lost, per)) = origin.right_edge_parts;
-            let room = i128::from((origin.edge + right_edge - end_dot).units()) * per - lost;
+            let room = i128::from((right_edge - end_dot).units()) * per - lost;
             device.count_exact(room, per).unwrap_or_else(at_exact_end)
         }
         decisions::DeviceSlots::None | decisions::DeviceSlots::StretchedSpaces => at_exact_end(),
@@ -7345,9 +7345,9 @@ mod tests {
         use crate::layout::decisions::DeviceSlots;
         let device = Device::per_inch(600).unwrap();
         let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
-        // A column of 9,360 twips, and a line with a left indent of 12 twips (5 dots) whose right
-        // edge lies `edge` twips past the column's edge, on a half dot, and whose glyphs end on
-        // the dot `end`, 2.5 dots before it.
+        // A column of 9,360 twips at the page's left edge, and a line with a left indent of 12
+        // twips (5 dots) whose right edge lies `edge` twips past the column's edge, on a half
+        // dot, and whose glyphs end on the dot `end`, 2.5 dots before it.
         let room = |slots: DeviceSlots, (edge, end): (i64, i64)| {
             let start = twips(12);
             let width = twips(edge) - start;
