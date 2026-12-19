@@ -13534,29 +13534,24 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
         bottom: points(252),
     };
     let count_kinds = |items: &[Item]| -> (usize, usize) {
-        fn walk(items: &[Item], shdw: &mut usize, bev: &mut usize) {
-            for item in items {
-                match item {
-                    Item::Image(img)
-                        if img.image.format == f_office_paint::ImageFormat::EffectPicture =>
+        let mut stack: Vec<&Item> = items.iter().collect();
+        let (mut shdw, mut bev) = (0, 0);
+        while let Some(item) = stack.pop() {
+            match item {
+                Item::Image(img)
+                    if img.image.format == f_office_paint::ImageFormat::EffectPicture =>
+                {
+                    if let Some(bytes) = img.image.load_bytes()
+                        && let Some((_, _, kind)) = Picture::encoded_header(&bytes)
                     {
-                        if let Some(bytes) = img.image.load_bytes()
-                            && let Some((_, _, kind)) = Picture::encoded_header(&bytes)
-                        {
-                            if kind == SceneKind::Shadow {
-                                *shdw += 1;
-                            } else if kind == SceneKind::Bevel {
-                                *bev += 1;
-                            }
-                        }
+                        shdw += usize::from(kind == SceneKind::Shadow);
+                        bev += usize::from(kind == SceneKind::Bevel);
                     }
-                    Item::Group(g) => walk(&g.items, shdw, bev),
-                    _ => {}
                 }
+                Item::Group(g) => stack.extend(&g.items),
+                _ => {}
             }
         }
-        let (mut shdw, mut bev) = (0, 0);
-        walk(items, &mut shdw, &mut bev);
         (shdw, bev)
     };
 
