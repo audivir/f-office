@@ -450,6 +450,10 @@ value = "Drawn"
 [quirks.SingleBoxRoom]
 value = "Text"
 
+# A limit of a growing n-ary operator keeps the shift rest of its place before the growth.
+[quirks.GrownLimitRest]
+value = "Kept"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

@@ -356,6 +356,20 @@ impl Device {
         }
     }
 
+    /// The shift rest of a limit of a grown n-ary operator that the layout moves to its place
+    /// around the grown variant, from its rest `rest` before the move, by the device's
+    /// `GrownLimitRest`: the move takes its glyphs by `by`, whole dots, and its exact place by
+    /// `exact`.
+    #[must_use]
+    pub fn grown_limit_rest(self, rest: Length, (by, exact): (Length, Length)) -> Length {
+        match self.quirks.grown_limit_rest {
+            // quirk: GrownLimitRest::Kept (src/quirks.rs)
+            crate::quirks::GrownLimitRest::Kept => rest,
+            // quirk: GrownLimitRest::Exact (src/quirks.rs)
+            crate::quirks::GrownLimitRest::Exact => rest + exact - by,
+        }
+    }
+
     /// The top and the bottom edge of the bar of a stacked fraction of the size `size` above the
     /// fraction's baseline, whose middle lies at the math axis `axis` and which is the rule
     /// thickness `thickness` thick, each in font units over units per em, by the device's
