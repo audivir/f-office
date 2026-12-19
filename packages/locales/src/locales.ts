@@ -27,7 +27,7 @@ export const LOCALE_CODES = [
 export type LocaleCode = (typeof LOCALE_CODES)[number];
 
 /** Locales currently shipped with translated catalogs in `@f-office/locales/<lang>`. */
-export const AVAILABLE_LOCALES = ["en", "zh-Hans", "ja", "ar"] as const;
+export const AVAILABLE_LOCALES = LOCALE_CODES;
 
 export type AvailableLocaleCode = (typeof AVAILABLE_LOCALES)[number];
 

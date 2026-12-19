@@ -40,7 +40,9 @@ test("locale metadata covers all 18 BCP-47 locales cleanly", () => {
   assert.equal(isLocaleCode("ja"), true);
   assert.equal(isLocaleCode("xx"), false);
   assert.equal(isAvailableLocale("zh-Hans"), true);
-  assert.equal(isAvailableLocale("de"), false);
+  assert.equal(isAvailableLocale("de"), true);
+  assert.equal(isAvailableLocale("xx"), false);
+  assert.deepEqual([...AVAILABLE_LOCALES], [...LOCALE_CODES]);
 });
 
 test("matchLanguage and preferredLocale resolve browser tags accurately", () => {
@@ -148,4 +150,84 @@ test("createTranslator supports fallback catalog and Arabic CLDR plurals", async
   const tPartial = createTranslator("ja", { "common.file": "ファイル" }, en);
   assert.equal(tPartial("common.file"), "ファイル");
   assert.equal(tPartial("common.edit"), "Edit");
+});
+
+test("Wave 2 catalogs format CLDR plurals cleanly across ru, pl, tr, de, fr, ko, and zh-Hant", async () => {
+  const { default: en } = await import("../dist/catalogs/en.js");
+  const { default: ru } = await import("../dist/catalogs/ru.js");
+  const { default: pl } = await import("../dist/catalogs/pl.js");
+  const { default: tr } = await import("../dist/catalogs/tr.js");
+  const { default: de } = await import("../dist/catalogs/de.js");
+  const { default: fr } = await import("../dist/catalogs/fr.js");
+  const { default: ko } = await import("../dist/catalogs/ko.js");
+  const { default: zhHant } = await import("../dist/catalogs/zh-Hant.js");
+
+  const tRu = createTranslator("ru", ru, en);
+  assert.equal(tRu("common.file"), "Файл");
+  assert.notEqual(
+    tRu("editor.pill.words", { count: 1 }),
+    tRu("editor.pill.words", { count: 2 }),
+  );
+  assert.notEqual(
+    tRu("editor.pill.words", { count: 2 }),
+    tRu("editor.pill.words", { count: 5 }),
+  );
+  assert.equal(
+    tRu("editor.pill.words", { count: 21 }).replace("21", "1"),
+    tRu("editor.pill.words", { count: 1 }),
+  );
+
+  const tPl = createTranslator("pl", pl, en);
+  assert.equal(tPl("common.file"), "Plik");
+  assert.notEqual(
+    tPl("editor.pill.words", { count: 1 }),
+    tPl("editor.pill.words", { count: 2 }),
+  );
+  assert.notEqual(
+    tPl("editor.pill.words", { count: 2 }),
+    tPl("editor.pill.words", { count: 5 }),
+  );
+
+  const tTr = createTranslator("tr", tr, en);
+  assert.equal(tTr("common.file"), "Dosya");
+  assert.match(tTr("editor.pill.words", { count: 1 }), /1/);
+  assert.match(tTr("editor.pill.words", { count: 5 }), /5/);
+
+  const tDe = createTranslator("de", de, en);
+  assert.equal(tDe("common.file"), "Datei");
+  assert.notEqual(
+    tDe("editor.pill.words", { count: 1 }),
+    tDe("editor.pill.words", { count: 2 }),
+  );
+
+  const tFr = createTranslator("fr", fr, en);
+  assert.equal(tFr("common.file"), "Fichier");
+  assert.notEqual(
+    tFr("editor.pill.words", { count: 1 }),
+    tFr("editor.pill.words", { count: 2 }),
+  );
+
+  const tKo = createTranslator("ko", ko, en);
+  assert.equal(tKo("common.file"), "파일");
+
+  const tZhHant = createTranslator("zh-Hant", zhHant, en);
+  assert.equal(tZhHant("common.file"), "檔案");
+
+  // Verify every shipped catalog's package.json subpath export exists and formats all plural counts.
+  const pkg = JSON.parse(
+    readFileSync(path.join(testsDir, "..", "package.json"), "utf8"),
+  );
+  for (const code of AVAILABLE_LOCALES) {
+    assert.ok(pkg.exports[`./${code}`], `package.json exports["./${code}"]`);
+    const { default: catalog } = await import(`../dist/catalogs/${code}.js`);
+    const t = createTranslator(code, catalog, en);
+    for (const count of [0, 1, 2, 3, 5, 11, 21, 102]) {
+      const words = t("editor.pill.words", { count });
+      assert.ok(words.length > 0 && !/[{}]/.test(words), `${code} words(${count})`);
+      const cols = t("editor.columns.count", { count });
+      assert.ok(cols.length > 0 && !/[{}]/.test(cols), `${code} columns(${count})`);
+      const counts = t("viewer.review.counts", { revisions: count, comments: count });
+      assert.ok(counts.length > 0 && !/[{}]/.test(counts), `${code} review.counts(${count})`);
+    }
+  }
 });

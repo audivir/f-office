@@ -32,13 +32,69 @@
       "types": "./dist/catalogs/en.d.ts",
       "default": "./dist/catalogs/en.js"
     },
-    "./zh-Hans": {
-      "types": "./dist/catalogs/zh-Hans.d.ts",
-      "default": "./dist/catalogs/zh-Hans.js"
+    "./es": {
+      "types": "./dist/catalogs/es.d.ts",
+      "default": "./dist/catalogs/es.js"
+    },
+    "./pt": {
+      "types": "./dist/catalogs/pt.d.ts",
+      "default": "./dist/catalogs/pt.js"
+    },
+    "./de": {
+      "types": "./dist/catalogs/de.d.ts",
+      "default": "./dist/catalogs/de.js"
+    },
+    "./fr": {
+      "types": "./dist/catalogs/fr.d.ts",
+      "default": "./dist/catalogs/fr.js"
+    },
+    "./it": {
+      "types": "./dist/catalogs/it.d.ts",
+      "default": "./dist/catalogs/it.js"
     },
     "./ja": {
       "types": "./dist/catalogs/ja.d.ts",
       "default": "./dist/catalogs/ja.js"
+    },
+    "./zh-Hans": {
+      "types": "./dist/catalogs/zh-Hans.d.ts",
+      "default": "./dist/catalogs/zh-Hans.js"
+    },
+    "./zh-Hant": {
+      "types": "./dist/catalogs/zh-Hant.d.ts",
+      "default": "./dist/catalogs/zh-Hant.js"
+    },
+    "./ko": {
+      "types": "./dist/catalogs/ko.d.ts",
+      "default": "./dist/catalogs/ko.js"
+    },
+    "./tr": {
+      "types": "./dist/catalogs/tr.d.ts",
+      "default": "./dist/catalogs/tr.js"
+    },
+    "./ru": {
+      "types": "./dist/catalogs/ru.d.ts",
+      "default": "./dist/catalogs/ru.js"
+    },
+    "./id": {
+      "types": "./dist/catalogs/id.d.ts",
+      "default": "./dist/catalogs/id.js"
+    },
+    "./vi": {
+      "types": "./dist/catalogs/vi.d.ts",
+      "default": "./dist/catalogs/vi.js"
+    },
+    "./pl": {
+      "types": "./dist/catalogs/pl.d.ts",
+      "default": "./dist/catalogs/pl.js"
+    },
+    "./nl": {
+      "types": "./dist/catalogs/nl.d.ts",
+      "default": "./dist/catalogs/nl.js"
+    },
+    "./th": {
+      "types": "./dist/catalogs/th.d.ts",
+      "default": "./dist/catalogs/th.js"
     },
     "./ar": {
       "types": "./dist/catalogs/ar.d.ts",

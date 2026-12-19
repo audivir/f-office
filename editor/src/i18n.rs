@@ -750,4 +750,29 @@ mod tests {
             .expect("zh-Hans.json parses");
         assert_eq!(zh.translate(MessageKey::CommonFile).as_ref(), "文件");
     }
+
+    #[test]
+    fn from_json_parses_all_18_shipped_catalogs_and_formats_cldr_plurals() {
+        let locales = [
+            "en", "es", "pt", "de", "fr", "it", "ja", "zh-Hans", "zh-Hant", "ko", "tr", "ru", "id",
+            "vi", "pl", "nl", "th", "ar",
+        ];
+        for locale in locales {
+            let path = format!("{}/../locales/{locale}.json", env!("CARGO_MANIFEST_DIR"));
+            let raw = std::fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("failed to read {path}: {e}"));
+            let catalog = Catalog::from_json(locale, &raw, Vec::new())
+                .unwrap_or_else(|e| panic!("failed to parse {path}: {e}"));
+            assert_eq!(catalog.locale(), locale);
+            assert!(!catalog.translate(MessageKey::CommonFile).is_empty());
+            for count in [0usize, 1, 2, 3, 5, 11, 21, 102] {
+                let words =
+                    catalog.format(MessageKey::EditorPillWords, &[("count", Arg::Uint(count))]);
+                assert!(
+                    !words.is_empty() && !words.contains('{') && !words.contains('}'),
+                    "{locale} words({count}) formatted badly: {words}"
+                );
+            }
+        }
+    }
 }
