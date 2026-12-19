@@ -344,33 +344,6 @@ impl ShaperSettings {
         }
     }
 
-    /// The rise at which a radical's root sign takes the room of its ink in its line: `layout`,
-    /// its rise in the layout on the nearest dot, under `RootSignRoom::Drawn`; `own`, that rise
-    /// before the rounding, with `rest`, the shift rest of the run that holds the radical, added
-    /// under `RootSignRoom::Exact`, and without it under `RootSignRoom::ExactOwn`; and under
-    /// `RootSignRoom::ExactOutsideParts` the rise of `Exact`, or of `Drawn` where the radical
-    /// lies `in_part`, a part of a stacked fraction or a limit of an n-ary operator.
-    #[must_use]
-    pub(crate) fn root_sign_room(
-        self,
-        layout: Length,
-        (own, rest): (Length, Length),
-        in_part: bool,
-    ) -> Length {
-        match self.quirks.root_sign_room {
-            // quirk: RootSignRoom::Drawn (src/quirks.rs)
-            crate::quirks::RootSignRoom::Drawn => layout,
-            // quirk: RootSignRoom::ExactOwn (src/quirks.rs)
-            crate::quirks::RootSignRoom::ExactOwn => own,
-            // quirk: RootSignRoom::ExactOutsideParts (src/quirks.rs)
-            crate::quirks::RootSignRoom::ExactOutsideParts if in_part => layout,
-            // quirk: RootSignRoom::Exact (src/quirks.rs)
-            crate::quirks::RootSignRoom::Exact | crate::quirks::RootSignRoom::ExactOutsideParts => {
-                own + rest
-            }
-        }
-    }
-
     /// What a glyph of an equation that stands at `place` does in the gap rule of a part of a
     /// stacked fraction: every glyph can give the part its own row and is measured at its exact
     /// place from it; or only a glyph that stands where the shifts of the parts that hold it put

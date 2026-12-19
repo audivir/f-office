@@ -450,11 +450,6 @@ value = "Drawn"
 [quirks.SingleBoxRoom]
 value = "Text"
 
-# The line takes the ink of a radical's root sign at the sign's rise in the layout, on the nearest
-# dot.
-[quirks.RootSignRoom]
-value = "Drawn"
-
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

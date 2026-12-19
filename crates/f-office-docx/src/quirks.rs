@@ -3648,39 +3648,6 @@ pub enum SingleBoxRoom {
 }
 quirk!(SingleBoxRoom: Text, RoomBelow);
 
-/// Where the line of an equation takes the ink of a radical's root sign (`m:rad`): at the sign's
-/// rise in the layout, by the radical's layout rule rounded to the nearest dot, or at the exact
-/// rise before that rounding, with the exact rest of the run that holds the radical, as the line
-/// takes the ink of a fraction's part or a script under `InkRoomShift::Exact`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RootSignRoom {
-    /// At the sign's rise on the nearest dot. This is F-Office's own layout.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    Drawn,
-    /// At the sign's exact rise, before the rounding to the nearest dot, with the shift rest of
-    /// the run that holds the radical.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    Exact,
-    /// At the sign's own exact rise, before the rounding to the nearest dot, without the shift
-    /// rest of the run that holds the radical, which the line adds once as it adds it for every
-    /// face with the room of its ink.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    ExactOwn,
-    /// As `Exact` for a radical outside the parts of stacked fractions and the limits of n-ary
-    /// operators, and as `Drawn` for a radical inside one.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    ExactOutsideParts,
-}
-quirk!(RootSignRoom: Drawn, Exact, ExactOwn, ExactOutsideParts);
-
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10606,8 +10573,6 @@ pub struct Quirks {
     pub(crate) matrix_row_ink: MatrixRowInk,
     /// See [`SingleBoxRoom`].
     pub(crate) single_box_room: SingleBoxRoom,
-    /// See [`RootSignRoom`].
-    pub(crate) root_sign_room: RootSignRoom,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11400,7 +11365,6 @@ pub const NAMES: &[&str] = &[
     RootSignPlace::NAME,
     MatrixRowInk::NAME,
     SingleBoxRoom::NAME,
-    RootSignRoom::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11882,7 +11846,6 @@ impl Quirks {
             root_sign_place: one(variant)?,
             matrix_row_ink: one(variant)?,
             single_box_room: one(variant)?,
-            root_sign_room: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12332,7 +12295,6 @@ impl Quirks {
             |quirks| chosen(quirks.root_sign_place),
             |quirks| chosen(quirks.matrix_row_ink),
             |quirks| chosen(quirks.single_box_room),
-            |quirks| chosen(quirks.root_sign_room),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),
