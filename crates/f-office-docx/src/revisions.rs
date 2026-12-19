@@ -420,8 +420,10 @@ fn collect_changed_paragraphs(
 }
 
 /// Rejects every tracked change of a part for [`MarkupMode::Original`]: removes inserted and
-/// moved-in content (including inserted paragraphs and table rows), restores deleted and
-/// moved-away runs and paragraph breaks, and restores saved property-change snapshots.
+/// moved-in content (including inserted table rows), restores deleted and moved-away runs and
+/// paragraph breaks, and restores saved property-change snapshots. A paragraph whose mark is
+/// inserted or moved in joins the next paragraph with what is left in it, as a paragraph
+/// whose mark is deleted does when the changes are accepted ([`join_paragraphs`]).
 pub(crate) fn reject(doc: &mut Document) {
     doc.strip_namespace_attributes(crate::ns::NOTE);
     if let Ok(root) = doc.root() {
@@ -448,10 +450,11 @@ fn reject_below(doc: &mut Document, node: NodeId) {
     let parent_is_props = doc.is(node, W, "rPr") || doc.is(node, W, "trPr");
     let mut kept = Vec::new();
     collect_rejected_children(doc, node, parent_is_props, &mut kept);
-    for &child in &kept {
+    for &(child, _) in &kept {
         reject_below(doc, child);
     }
-    doc.set_children(node, kept);
+    let children = join_paragraphs(doc, &kept, &[]);
+    doc.set_children(node, children);
 }
 
 fn restore_prop_snapshot(doc: &Document, node: NodeId) -> Option<Vec<NodeId>> {
@@ -463,17 +466,19 @@ fn restore_prop_snapshot(doc: &Document, node: NodeId) -> Option<Vec<NodeId>> {
     Some(doc.children(snapshot).to_vec())
 }
 
+/// Adds to `out` the children of `node` that stay when the changes are rejected, each with
+/// whether its paragraph mark goes.
 fn collect_rejected_children(
     doc: &Document,
     node: NodeId,
     parent_is_props: bool,
-    out: &mut Vec<NodeId>,
+    out: &mut Vec<(NodeId, bool)>,
 ) {
     for &child in doc.children(node) {
         match reject_role(doc, child, parent_is_props) {
             Role::Removed => {}
             Role::Unwrapped => collect_rejected_children(doc, child, false, out),
-            Role::Kept => out.push(child),
+            Role::Kept => out.push((child, mark_inserted(doc, child))),
         }
     }
 }
@@ -493,7 +498,6 @@ fn reject_role(doc: &Document, node: NodeId, parent_is_props: bool) -> Role {
     match local {
         _ if is_insertion_element(local) => Role::Removed,
         "tr" if marked(doc, node, "trPr", &["ins", "moveTo"]) => Role::Removed,
-        "p" if mark_inserted(doc, node) => Role::Removed,
         _ if REMOVED.contains(&local) => {
             if parent_is_props {
                 Role::Removed

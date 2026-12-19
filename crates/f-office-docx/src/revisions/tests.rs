@@ -169,6 +169,21 @@ fn joins_a_paragraph_whose_mark_is_deleted_to_the_next_one() {
     assert_eq!(names(&doc, body(&doc)), ["bookmarkEnd", "p"]);
 }
 
+/// The original of a paragraph whose mark is inserted joins the next paragraph with what it
+/// keeps, with the next paragraph's properties, and a wholly inserted paragraph leaves nothing.
+#[test]
+fn the_original_joins_a_paragraph_whose_mark_is_inserted_to_the_next_one() {
+    let inserted = r#"<w:rPr><w:ins w:author="A"/></w:rPr>"#;
+    let mut doc = parsed(&format!(
+        r#"<w:p><w:pPr><w:jc w:val="center"/>{inserted}</w:pPr><w:r><w:t>one </w:t></w:r></w:p><w:p><w:pPr>{inserted}</w:pPr><w:ins w:author="A"><w:r><w:t>new </w:t></w:r></w:ins></w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>two</w:t></w:r></w:p>"#
+    ));
+    super::reject(&mut doc);
+    assert_eq!(paragraphs(&doc), ["one two"]);
+    let p = doc.child(body(&doc), W, "p").unwrap();
+    let jc = doc.child(doc.child(p, W, "pPr").unwrap(), W, "jc").unwrap();
+    assert_eq!(doc.attribute(jc, Some(W), "val"), Some("right"));
+}
+
 #[test]
 fn drops_a_wholly_deleted_paragraph() {
     let doc = accepted(
