@@ -2004,16 +2004,19 @@ pub enum WrapIndent {
     Dropped,
 }
 
-/// Per-line state of a table cell's implicit decimal tab stop.
+/// Per-line state of a table cell's implicit decimal tab stop, with the index of the implicit
+/// tab in the line's placed pieces once the line holds it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum ImplicitDecimal {
     /// Not yet attempted on this line.
     #[default]
     Pending,
     /// Placed at the start of this line; no explicit tab has followed it yet.
-    Active,
-    /// Already attempted and either skipped or superseded by an explicit tab.
-    Done,
+    Active(usize),
+    /// Placed, and an explicit tab has followed it: the line's text goes on from that tab.
+    Superseded(usize),
+    /// Attempted, and not placed because it would not advance.
+    Skipped,
 }
 
 #[derive(Clone)]
@@ -2816,7 +2819,7 @@ impl Breaker<'_> {
     /// Whether `absolute` is sitting right at the cell's implicit decimal stop before any
     /// explicit tab has been placed on the line.
     fn is_at_implicit_decimal(&self, absolute: Length) -> bool {
-        self.implicit_decimal == ImplicitDecimal::Active
+        matches!(self.implicit_decimal, ImplicitDecimal::Active(_))
             && self
                 .frame
                 .tabs
@@ -2830,7 +2833,7 @@ impl Breaker<'_> {
         if self.implicit_decimal != ImplicitDecimal::Pending {
             return;
         }
-        self.implicit_decimal = ImplicitDecimal::Done;
+        self.implicit_decimal = ImplicitDecimal::Skipped;
         let Some(stop) = self.frame.tabs.implicit_decimal_stop() else {
             return;
         };
@@ -2841,13 +2844,14 @@ impl Breaker<'_> {
         if advance <= Length::ZERO {
             return;
         }
+        let index = self.line.placed.len();
         self.push_tab(
             &Piece::Tab(None),
             (stop, None),
             (absolute, advance, room),
             after,
         );
-        self.implicit_decimal = ImplicitDecimal::Active;
+        self.implicit_decimal = ImplicitDecimal::Active(index);
     }
 
     /// Whether a tab here would move from inside the line to a stop past its end, on a line
@@ -3020,8 +3024,8 @@ impl Breaker<'_> {
     fn place_tab(&mut self, piece: &Piece, after: &[Piece]) {
         let absolute = self.start() + self.x;
         let at_implicit = matches!(piece, Piece::Tab(_)) && self.is_at_implicit_decimal(absolute);
-        if self.implicit_decimal == ImplicitDecimal::Active {
-            self.implicit_decimal = ImplicitDecimal::Done;
+        if let ImplicitDecimal::Active(index) = self.implicit_decimal {
+            self.implicit_decimal = ImplicitDecimal::Superseded(index);
         }
         let end = self.start() + self.width();
         let stop = self.stop_of(piece, absolute, at_implicit, end);
@@ -4139,9 +4143,9 @@ impl Breaker<'_> {
         tab.is_some() && self.room == Length::ZERO
     }
 
-    /// Whether the line holds only a single tab and the first piece of `word` still fits after
-    /// it, or ends with a list label's [`Piece::LabelTab`], so an overflowing word splits in
-    /// place after the tab instead of wrapping to the next line.
+    /// Whether the line holds only a single tab ([`Self::own_placed`]) and the first piece of
+    /// `word` still fits after it, or ends with a list label's [`Piece::LabelTab`], so an
+    /// overflowing word splits in place after the tab instead of wrapping to the next line.
     fn should_split_after_tab(&self, word: &[Piece]) -> bool {
         if matches!(
             self.line.placed.last().map(|p| &p.piece),
@@ -4149,7 +4153,8 @@ impl Breaker<'_> {
         ) {
             return true;
         }
-        let [only] = self.line.placed.as_slice() else {
+        let mut own = self.own_placed();
+        let (Some(only), None) = (own.next(), own.next()) else {
             return false;
         };
         if !matches!(only.piece, Piece::Tab(_) | Piece::PositionTab(..)) {
@@ -4171,9 +4176,28 @@ impl Breaker<'_> {
         self.x + self.counted + advance(first) - end_gap + end_kern + counted(first) <= self.width()
     }
 
-    /// Removes the last tab at the end of the line when at least one piece stays before it.
+    /// The line's placed pieces without an implicit decimal tab that an explicit tab has
+    /// followed: the explicit tab then starts the line's text, as a tab at the start of a line
+    /// without the implicit tab does.
+    fn own_placed(&self) -> impl Iterator<Item = &Placed> {
+        let superseded = match self.implicit_decimal {
+            ImplicitDecimal::Superseded(index) => Some(index),
+            ImplicitDecimal::Pending | ImplicitDecimal::Active(_) | ImplicitDecimal::Skipped => {
+                None
+            }
+        };
+        self.line
+            .placed
+            .iter()
+            .enumerate()
+            .filter(move |(index, _)| Some(*index) != superseded)
+            .map(|(_, placed)| placed)
+    }
+
+    /// Removes the last tab at the end of the line when at least one piece stays before it,
+    /// besides an implicit decimal tab that the tab followed ([`Self::own_placed`]).
     fn take_trailing_tab(&mut self) -> Option<Piece> {
-        if self.line.placed.len() >= 2
+        if self.own_placed().nth(1).is_some()
             && matches!(
                 self.line.placed.last().map(|p| &p.piece),
                 Some(Piece::Tab(_) | Piece::PositionTab(..))
@@ -9117,6 +9141,35 @@ mod tests {
                 .units()
         };
         assert_eq!((first_digit_x(140), first_digit_x(100)), (140, 140));
+    }
+
+    #[test]
+    fn implicit_decimal_tab_then_explicit_tab_splits_a_word_too_long_for_the_line() {
+        // The implicit tab goes to 50, the explicit tab on to the default stop at 70, and the
+        // word of 110 does not fit the line of 150 after it: it splits after the explicit tab,
+        // as after a tab that starts a line without the implicit tab.
+        let mut lead = vec![Piece::Tab(None)];
+        lead.extend(glyphs("12345678901"));
+        let mut text = glyphs("A");
+        text.extend(lead.clone());
+        let f = implicit_decimal_frame(50, 150, 70, false);
+        let first_line = |pieces: &[Piece]| {
+            let lines = break_lines(pieces, &f);
+            let glyph_count = |line: &Line| {
+                line.placed
+                    .iter()
+                    .filter(|p| matches!(p.piece, Piece::Glyph(_)))
+                    .count()
+            };
+            let digit_x = lines
+                .iter()
+                .flat_map(|line| line.placed.iter())
+                .find(|p| matches!(p.piece, Piece::Glyph(g) if g.ch == '1'))
+                .map(|p| p.x.units());
+            (lines.len(), lines.iter().map(glyph_count).sum::<usize>(), digit_x)
+        };
+        assert_eq!(first_line(&lead), (2, 11, Some(70)));
+        assert_eq!(first_line(&text), (3, 12, Some(70)));
     }
 
     #[test]
