@@ -10,7 +10,7 @@ use f_office_docx::testing::{self, WordParts as _};
 use f_office_opc::{Limits, Package, Relationship};
 use f_office_xml::{Document as XmlDoc, NodeId};
 
-use super::{BALLOON_STYLE, assert_package_valid, open_mode, p};
+use super::{BALLOON_STYLE, assert_package_valid, content_types, open_mode, p};
 use crate::edit::{At, EditLimits, EditOptions, Operation, TrackChanges, Verb, apply};
 use crate::redline::import::RELATIONSHIP_ATTRIBUTES;
 use crate::redline::story::canonical;
@@ -97,24 +97,18 @@ fn notes(kind: &'static str, notes: &[(&str, &str)]) -> Part {
 
 /// A package whose body is `body`, with a styles part and the parts `parts`.
 fn document(body: &str, parts: &[Part]) -> Vec<u8> {
-    let mut types = String::from(concat!(
-        r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
-        r#"<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>"#,
-        r#"<Default Extension="xml" ContentType="application/xml"/>"#,
-        r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
-        r#"<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>"#,
-    ));
+    let mut overrides = String::new();
     let mut builder =
         testing::docx(body).word_part("rId1", "styles", "styles.xml", "styles", BALLOON_STYLE);
     for part in parts {
         let _ = write!(
-            types,
+            overrides,
             r#"<Override PartName="/word/{}" ContentType="{CONTENT_TYPE}{}+xml"/>"#,
             part.target, part.kind
         );
         builder = builder.word_part(part.id, part.kind, part.target, part.root, &part.content);
     }
-    types.push_str("</Types>");
+    let types = content_types(false).replace("</Types>", &format!("{overrides}</Types>"));
     builder.part("[Content_Types].xml", types).zip().unwrap()
 }
 
@@ -826,21 +820,19 @@ fn redline_inserts_deletes_and_changes_the_rows_of_a_table() {
 /// A table of the rows `rows`, each with a cell of each column, in a grid of the widths
 /// `widths`.
 fn grid_table(rows: &[&[&str]], widths: &[u32]) -> String {
-    let mut out = String::from(r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#);
-    out.push_str("<w:tblGrid>");
-    for width in widths {
-        let _ = write!(out, r#"<w:gridCol w:w="{width}"/>"#);
-    }
-    out.push_str("</w:tblGrid>");
-    for row in rows {
-        out.push_str("<w:tr>");
-        for text in *row {
-            let _ = write!(out, "<w:tc>{}</w:tc>", p(text));
-        }
-        out.push_str("</w:tr>");
-    }
-    out.push_str("</w:tbl>");
-    format!("{out}{}", p("End."))
+    let column = |width: &u32| format!(r#"<w:gridCol w:w="{width}"/>"#);
+    let row = |texts: &&[&str]| {
+        let cells: Vec<String> = (texts.iter())
+            .map(|text| format!("<w:tc>{}</w:tc>", p(text)))
+            .collect();
+        format!("<w:tr>{}</w:tr>", cells.concat())
+    };
+    format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>{}</w:tblGrid>{}</w:tbl>{}"#,
+        widths.iter().map(column).collect::<String>(),
+        rows.iter().map(row).collect::<String>(),
+        p("End.")
+    )
 }
 
 #[test]
