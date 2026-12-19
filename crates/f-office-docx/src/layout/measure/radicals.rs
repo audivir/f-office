@@ -15,7 +15,7 @@ use crate::layout::decisions;
 use crate::lines::{Piece, VinculumOf, advance};
 use crate::props::RunProps;
 use crate::quirks::Quirks;
-use crate::text::{RadicalLengths, Shaper};
+use crate::text::{RadicalElement, RadicalLengths, Shaper};
 
 /// A radical whose end is still to come: the lengths of its parts, the indexes of its degree's
 /// pieces among a paragraph's pieces, the index of its root sign's glyph and the index of its
@@ -114,15 +114,17 @@ fn end(
     };
     let element = pieces.get(bar + 1..).unwrap_or(&[]);
     let bars = decisions::radical_bar_structures(quirks);
-    let extent = gap_minimums::with_radical_boxes(shaper, &device, element, bars);
-    let box_dots = gap_minimums::with_radical_box_dots(shaper, &device, element, bars);
+    let measured = RadicalElement {
+        extent: gap_minimums::with_radical_boxes(shaper, &device, element, bars),
+        box_dots: gap_minimums::with_radical_box_dots(shaper, &device, element, bars),
+    };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;
     pieces.push(Piece::Shift(correction));
     let Some(Piece::Glyph(glyph)) = pieces.get_mut(sign) else {
         return;
     };
-    let Some(drawn) = shaper.root_sign(glyph, (extent, box_dots), &lengths) else {
+    let Some(drawn) = shaper.root_sign(glyph, measured, &lengths) else {
         return;
     };
     let face = glyph.face;

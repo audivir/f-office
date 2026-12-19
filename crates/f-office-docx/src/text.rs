@@ -871,7 +871,7 @@ use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
     math_ink_below, math_size_and_rise, outline, scale, size_and_rise, spread, superscript_cap,
 };
-pub use radical::{RadicalLengths, RadicalUnits};
+pub use radical::{RadicalElement, RadicalLengths, RadicalUnits};
 pub(crate) use script::mirror;
 use script::{
     FaceSlot, HintLanguage, HintedLatin, HintedSet, SymbolFont, complex_script, face_slot,

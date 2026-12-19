@@ -55,6 +55,16 @@ pub struct RadicalUnits {
     pub least_top: i64,
 }
 
+/// The element of a radical as its root sign measures it: the bottom and the top of the element's
+/// ink above the line's baseline, each none for an element without ink.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RadicalElement {
+    /// The extent of the element's ink at the exact places of its glyphs.
+    pub extent: Option<(Length, Length)>,
+    /// The element's box with the ink of each glyph on the nearest dot of its exact place.
+    pub box_dots: Option<(Length, Length)>,
+}
+
 /// A root sign as drawn: the bottom and the top of its ink above the line's baseline, and the
 /// height of its bar's top above the sign's own baseline, on a dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,8 +113,9 @@ impl Shaper<'_> {
     }
 
     /// Draws `glyph`, the root sign of a radical whose element reaches from the first to the
-    /// second of `extent` above the line's baseline, or nowhere for an element without ink, and
-    /// whose element's box in whole dots reaches from the first to the second of `box_dots`. The
+    /// second of `element.extent` above the line's baseline, or nowhere for an element without
+    /// ink, and whose element's box in whole dots reaches from the first to the second of
+    /// `element.box_dots`. The
     /// element's height runs from the bottom of that extent to its top, or to `least_top` above
     /// the radical's baseline when the extent is lower. The sign draws the first vertical variant of
     /// its glyph in the font's `MATH` table whose height reaches that height with the gap and
@@ -121,7 +132,7 @@ impl Shaper<'_> {
     pub fn root_sign(
         &mut self,
         glyph: &mut Glyph,
-        (extent, box_dots): (Option<(Length, Length)>, Option<(Length, Length)>),
+        RadicalElement { extent, box_dots }: RadicalElement,
         lengths: &RadicalLengths,
     ) -> Option<RootSign> {
         let f = self.faces().get(glyph.face).copied()?;
