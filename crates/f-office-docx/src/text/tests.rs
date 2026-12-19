@@ -6498,6 +6498,7 @@ fn parts_and_a_limit() -> [MathScript; 4] {
     let limit = MathStep::UpperLimit(Limit {
         operator: '\u{2211}',
         beside: false,
+        grows: false,
     });
     [
         numerator,
@@ -6612,6 +6613,7 @@ fn places_a_limit_of_normal_text_by_the_equation_math_font_under_its_limit_font(
     let sum = Limit {
         operator: '\u{2211}',
         beside: false,
+        grows: false,
     };
     let (upper, lower) = (MathStep::UpperLimit(sum), MathStep::LowerLimit(sum));
     // Under `LimitFont::EquationMathFont`, a limit of normal text in a font without a `MATH`
@@ -6664,6 +6666,7 @@ fn moves_a_limit_of_normal_text_as_a_script_under_its_own_font() {
     let sum = Limit {
         operator: '\u{2211}',
         beside: false,
+        grows: false,
     };
     // Under `LimitFont::OwnFont`, a limit of normal text in a font without a `MATH` table gets
     // no limit shift: it rises as a superscript and drops as a subscript.
