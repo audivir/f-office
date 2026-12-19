@@ -3145,7 +3145,13 @@ fn second_cell_x(tabs: &str, content: &str) -> i64 {
 
 /// As [`second_cell_x`], with the paragraphs `before` in the body before the table, `lead` in
 /// the first cell before its paragraph, and `later` in the second cell of a second row.
-fn second_cell_x_around(
+fn second_cell_x_around(around: (&str, &str, &str), tabs: &str, content: &str) -> i64 {
+    second_cell_x_in(None, around, tabs, content)
+}
+
+/// As [`second_cell_x_around`], in the compatibility mode `mode` (`None` for the default).
+fn second_cell_x_in(
+    mode: Option<u32>,
     (before, lead, later): (&str, &str, &str),
     tabs: &str,
     content: &str,
@@ -3170,7 +3176,7 @@ fn second_cell_x_around(
         rows.push(("", &bottom));
     }
     let body = format!("{before}{}", autofit_table("", &[100, 12000], &rows));
-    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), on_base()).list;
+    let list = pass_with(&body, (NORMAL, mode), None, Numbering::default(), on_base()).list;
     find(&list, 'b').1
 }
 
@@ -3252,6 +3258,23 @@ fn moves_a_tab_at_the_implicit_decimal_stop_on_after_an_earlier_tab() {
         second_cell_x_around((&sole_decimal_tab, "", ""), decimal, probe),
         goes_on
     );
+}
+
+#[test]
+fn counts_a_tab_to_a_stop_past_the_text_column_in_full() {
+    // A tab to a right stop past the end of the text column of 9,360 twips still moves the
+    // amount to the stop in the cell's least width, in the modes 15 and 14 alike, also where the
+    // line then ends the amount at the line's end: the farther the stop, the more room the first
+    // column takes from the other one.
+    let probe = "<w:tab/><w:t>12.34</w:t>";
+    for mode in [Some(15), Some(14)] {
+        let at = |position: i64| {
+            let stop = format!(r#"<w:tab w:val="right" w:pos="{position}"/>"#);
+            second_cell_x_in(mode, ("", "", ""), &stop, probe)
+        };
+        assert!(at(9_960) > at(9_260), "mode {mode:?}");
+        assert!(at(9_260) > at(6_360), "mode {mode:?}");
+    }
 }
 
 #[test]
