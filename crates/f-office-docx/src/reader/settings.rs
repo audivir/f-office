@@ -26,9 +26,10 @@ use crate::configuration::NumberSeparators;
 use crate::numbering::{Form, Format};
 use crate::params::{
     A4_PAGE_SIZE, AUTHOR_COLORS, BALLOON_FILL, BALLOON_LINE, BUILT_IN_LIST_INDENT,
-    CHART_EARLY_WORD_VIEW, FIRST_LEVEL_OCTET, FNV_32, LIST_LEVELS, MOVE_COLOR,
-    ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS, SMALLEST_PAGE_SIDE, TEXT_BUFFER_MARK_LENGTH,
-    UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS, VML_ROOM_PIXELS_PER_INCH,
+    CHART_EARLY_WORD_VIEW, CHART_STYLED_TITLE_SIZE, FIRST_LEVEL_OCTET, FNV_32, LIST_LEVELS,
+    MOVE_COLOR, ORDERED_AUTHOR_COLORS, ORDERED_AUTHOR_FILLS, SMALLEST_PAGE_SIDE,
+    TEXT_BUFFER_MARK_LENGTH, UNNUMBERED_LEVEL_OCTETS, VML_PICTURE_SCALE_STEPS,
+    VML_ROOM_PIXELS_PER_INCH,
 };
 use crate::picture::Shape;
 use crate::properties::SavingApplication;
@@ -1631,16 +1632,15 @@ impl PlotRules {
         }
     }
 
-    /// Whether an unsized chart title defaults to 18 pt ([`crate::params::CHART_STYLED_TITLE_SIZE`])
-    /// because Word 2007 or earlier (`SavingApplication::EarlyWord`) saved the document, even when
-    /// the chart part omits `<c14:style>`: true under `ChartTitleText::Drawn` for `EarlyWord`.
-    pub(crate) const fn early_word_title_size(self) -> bool {
-        match self.title_text {
-            ChartTitleText::Unknown => false,
-            // quirk: ChartTitleText::Drawn (src/quirks.rs)
-            ChartTitleText::Drawn => {
-                matches!(self.saving_application, SavingApplication::EarlyWord)
-            }
+    /// The default size of a chart's own title that writes none when the chart space's text writes
+    /// no size either, in half-points: [`CHART_STYLED_TITLE_SIZE`] (18 pt) when the chart names
+    /// its style in Word's form (`styled`, `<c14:style>`) or when Word 2007 or earlier saved the
+    /// document (`SavingApplication::EarlyWord`), else `fallback`.
+    pub(crate) const fn default_title_size(self, styled: bool, fallback: i64) -> i64 {
+        if styled || matches!(self.saving_application, SavingApplication::EarlyWord) {
+            CHART_STYLED_TITLE_SIZE
+        } else {
+            fallback
         }
     }
 

@@ -25,8 +25,8 @@ use crate::params::{
     CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT,
     CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT, CHART_STYLE_ROW4_OUTLINE_SHADE,
     CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS, CHART_STYLE_ROW5_PLOT_TINT,
-    CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX, CHART_STYLED_TITLE_SIZE,
-    CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
+    CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX, CHART_TEXT_SIZE, CHART_TITLE_KERN,
+    CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
@@ -4570,16 +4570,11 @@ impl ChartText {
     }
 
     /// The size of a title that writes none in a chart whose text writes none either, in
-    /// half-points, where the target draws a title's text: [`CHART_STYLED_TITLE_SIZE`] when the
-    /// part names its chart style in Word's form (`c14:style`) or when Word 2007 or earlier saved
-    /// the document (`rules.early_word_title_size()`), else the size of an element that writes
-    /// none.
+    /// half-points, where the target draws a title's text: delegated to
+    /// [`PlotRules::default_title_size`] (18 pt when `<c14:style>` is present or Word 2007 or
+    /// earlier saved the document, else the chart text's default).
     fn title_size(&self, rules: PlotRules) -> i64 {
-        if self.styled || rules.early_word_title_size() {
-            CHART_STYLED_TITLE_SIZE
-        } else {
-            self.size(None)
-        }
+        rules.default_title_size(self.styled, self.size(None))
     }
 
     /// The `(half_points, exact_length)` size of a chart's own title that writes none, where the
