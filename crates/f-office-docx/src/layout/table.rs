@@ -25,8 +25,7 @@ use f_office_paint::{Item, Point};
 use f_office_units::Length;
 
 use super::decisions::{
-    self, CellGaps, CellParts, DeletedTableAtTop, RowAlignmentSource, TableRules,
-    WrapsInsideTable,
+    self, CellGaps, CellParts, DeletedTableAtTop, RowAlignmentSource, TableRules, WrapsInsideTable,
 };
 use super::floating::SquareKind;
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
