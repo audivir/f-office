@@ -1789,6 +1789,7 @@ impl Layout<'_> {
             self.rule_room_of(&resolved.props),
         );
         let frame = self.frame_with(resolved, dropped_lead);
+        self.note_earlier_tab(&pieces, &frame);
         let mut lines = break_lines(&pieces, &frame);
         self.reset_line_start_sticky_fallback(&mut lines);
         if self.column.cell.is_none() && self.story.is_none() {
@@ -1802,6 +1803,15 @@ impl Layout<'_> {
             }
         }
         (lines, mark_face, features, dropped_lead)
+    }
+
+    /// Records in the numbering that the flow has laid out an earlier tab, when the paragraph of
+    /// `pieces` and `frame` lays one out: from then on, a cell paragraph's tab at its implicit
+    /// decimal tab's stop goes on in the least width.
+    fn note_earlier_tab(&mut self, pieces: &[Piece], frame: &Frame) {
+        if crate::lines::lays_out_earlier_tab(pieces, &frame.tabs) {
+            self.numbering.note_earlier_tab();
+        }
     }
 
     /// Resets sticky East Asian glyph fallback at the start of each wrapped line (`lines[1..]`),
@@ -1868,8 +1878,16 @@ impl Layout<'_> {
         } else {
             raw_right.max(Length::ZERO)
         };
-        let mut widest =
-            crate::lines::widest_word_with_indents(&pieces, &frame, right, pre_m15_list_tab);
+        let at_implicit_stop =
+            crate::lines::TabAtImplicitStop::after(self.numbering.has_earlier_tab());
+        self.note_earlier_tab(&pieces, &frame);
+        let mut widest = crate::lines::widest_word_with_indents(
+            &pieces,
+            &frame,
+            right,
+            pre_m15_list_tab,
+            at_implicit_stop,
+        );
         for run in &paragraph.runs {
             for content in &run.content {
                 if let Content::Floating(drawing) = content
@@ -4089,6 +4107,8 @@ impl Layout<'_> {
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
         match content {
             Content::Text(text) => self.measure_text(text, props, pieces),
+            // A tab in hidden text takes no room, as the text has no glyphs.
+            Content::Tab if props.hidden.unwrap_or(false) => {}
             Content::Tab => pieces.push(Piece::Tab(self.shaper.face(props, true))),
             Content::PositionTab { kind, leader } => {
                 let stop = self.position_stop(*kind, *leader);

@@ -472,9 +472,10 @@ impl Numbering {
 }
 
 /// The list counters: the counters of the lists and the list IDs that have started their
-/// levels again, in the new and the original text. They are what the layout changes in the
-/// numbering, so two numberings of one document with equal list counters number every
-/// paragraph alike.
+/// levels again, in the new and the original text, and whether the flow has laid out an earlier
+/// tab. They are what the layout changes in the numbering as it goes through the paragraphs in
+/// their order, so two numberings of one document with equal list counters number every
+/// paragraph alike and measure its cells alike.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ListCounters {
     /// The counters of the new text and of the original text, by list definition.
@@ -483,6 +484,9 @@ pub struct ListCounters {
     /// instance that overrides a start does so once, and so does a list ID of the shared
     /// built-in list.
     started: [std::collections::HashSet<NonZeroU32>; 2],
+    /// Whether the flow has laid out a paragraph with a tab or a list label's tab outside a cell
+    /// whose paragraph has an implicit decimal tab (an earlier tab).
+    earlier_tab: bool,
 }
 
 /// One level's place in the count of its list definition.
@@ -934,6 +938,18 @@ impl Numbering {
     #[must_use]
     pub const fn counters(&self) -> &ListCounters {
         &self.counters
+    }
+
+    /// Whether the flow has laid out an earlier tab: a paragraph with a tab or a list label's
+    /// tab outside a cell whose paragraph has an implicit decimal tab.
+    #[must_use]
+    pub(crate) const fn has_earlier_tab(&self) -> bool {
+        self.counters.earlier_tab
+    }
+
+    /// Records that the flow has laid out an earlier tab.
+    pub(crate) const fn note_earlier_tab(&mut self) {
+        self.counters.earlier_tab = true;
     }
 
     /// The same list definitions with the list counters `counters`.

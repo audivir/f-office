@@ -786,6 +786,23 @@ fn names_aligned_tabs_and_a_tab_that_starts_the_line() {
 }
 
 #[test]
+fn lays_out_no_tab_in_hidden_text() {
+    // A hidden tab and word before a left stop at 1,100 twips leave the visible word at the
+    // paragraph's start, as the word alone stands.
+    let x_of_y = |hidden: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1100"/></w:tabs></w:pPr>{hidden}<w:r><w:t>Y</w:t></w:r></w:p>"#
+        );
+        find(&lay_out(&body, "", None), 'Y').1
+    };
+    assert_eq!(
+        x_of_y(r"<w:r><w:rPr><w:vanish/></w:rPr><w:tab/><w:t>X</w:t></w:r>"),
+        x_of_y("")
+    );
+    assert!(x_of_y("<w:r><w:tab/></w:r>") > x_of_y(""));
+}
+
+#[test]
 fn kerns_a_pair_across_two_runs_of_the_same_font_and_size() {
     // A run of "V" and a run of "A". At 10 pt, -100 of 1000 units is -1 pt.
     let x_of_a = |second: &str| {

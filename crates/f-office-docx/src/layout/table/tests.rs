@@ -3140,14 +3140,36 @@ fn takes_the_cells_widths_of_an_autofit_table_regardless_of_saved_grid() {
 /// and 12,000 twips, where the first cell's paragraph has the tab stops `tabs` and the run
 /// content `content`: the first column keeps its least width.
 fn second_cell_x(tabs: &str, content: &str) -> i64 {
-    let first = format!(
-        r#"<w:tcPr><w:tcW w:w="100" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"#
+    second_cell_x_around(("", "", ""), tabs, content)
+}
+
+/// As [`second_cell_x`], with the paragraphs `before` in the body before the table, `lead` in
+/// the first cell before its paragraph, and `later` in the second cell of a second row.
+fn second_cell_x_around(
+    (before, lead, later): (&str, &str, &str),
+    tabs: &str,
+    content: &str,
+) -> i64 {
+    let cell = |width: i64, content: &str| {
+        format!(r#"<w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr>{content}"#)
+    };
+    let first = cell(
+        100,
+        &format!(r#"{lead}<w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"#),
     );
-    let second = format!(
-        r#"<w:tcPr><w:tcW w:w="12000" w:type="dxa"/></w:tcPr>{}"#,
-        p("b")
+    let second = cell(12000, &p("b"));
+    let (below, beside) = (
+        cell(100, &p("c")),
+        cell(12000, &format!("{later}{}", p("d"))),
     );
-    let body = autofit_table("", &[100, 12000], &[("", &[&first, &second])]);
+    let mut rows: Vec<(&str, &[&str])> = Vec::new();
+    let top = [first.as_str(), second.as_str()];
+    let bottom = [below.as_str(), beside.as_str()];
+    rows.push(("", &top));
+    if !later.is_empty() {
+        rows.push(("", &bottom));
+    }
+    let body = format!("{before}{}", autofit_table("", &[100, 12000], &rows));
     let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), on_base()).list;
     find(&list, 'b').1
 }
@@ -3188,6 +3210,47 @@ fn counts_the_tabs_before_a_tab_as_a_width_of_their_own() {
     assert_eq!(
         second_cell_x(decimal, "<w:tab/><w:tab/><w:t>12.34</w:t>"),
         second_cell_x(right, "<w:tab/><w:t>A</w:t>")
+    );
+}
+
+#[test]
+fn moves_a_tab_at_the_implicit_decimal_stop_on_after_an_earlier_tab() {
+    // Until the flow has laid out a tab outside a cell with an implicit decimal tab, an explicit
+    // tab at the implicit tab's stop of 1,100 stays there, as a tab to a left stop at 1,100 does;
+    // after a body paragraph with a tab, or a paragraph with a tab earlier in the same cell, it
+    // goes on to the default stop at 1,440, as a tab to a left stop at 1,440 does. A tab in a
+    // later row comes after the cell and leaves it as it is, and so does a hidden tab.
+    let decimal = r#"<w:tab w:val="decimal" w:pos="1100"/>"#;
+    let tab_paragraph = "<w:p><w:r><w:tab/><w:t>X</w:t></w:r></w:p>";
+    let probe = "<w:tab/><w:t>12.34</w:t>";
+    let stays = second_cell_x(r#"<w:tab w:val="left" w:pos="1100"/>"#, probe);
+    let goes_on = second_cell_x(r#"<w:tab w:val="left" w:pos="1440"/>"#, probe);
+    assert!(goes_on > stays);
+    assert_eq!(second_cell_x(decimal, probe), stays);
+    assert_eq!(
+        second_cell_x_around((tab_paragraph, "", ""), decimal, probe),
+        goes_on
+    );
+    assert_eq!(
+        second_cell_x_around(("", tab_paragraph, ""), decimal, probe),
+        goes_on
+    );
+    assert_eq!(
+        second_cell_x_around(("", "", tab_paragraph), decimal, probe),
+        stays
+    );
+    let hidden_tab = "<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:tab/><w:t>X</w:t></w:r><w:r><w:t>Y</w:t></w:r></w:p>";
+    assert_eq!(
+        second_cell_x_around((hidden_tab, "", ""), decimal, probe),
+        stays
+    );
+    // A body paragraph whose sole stop is a decimal stop has no implicit tab, so its tab counts.
+    let sole_decimal_tab = format!(
+        "<w:p><w:pPr><w:tabs>{decimal}</w:tabs></w:pPr><w:r><w:tab/><w:t>1.5</w:t></w:r></w:p>"
+    );
+    assert_eq!(
+        second_cell_x_around((&sole_decimal_tab, "", ""), decimal, probe),
+        goes_on
     );
 }
 

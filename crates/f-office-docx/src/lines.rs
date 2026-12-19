@@ -4536,25 +4536,58 @@ pub(crate) fn is_empty_list_pieces(pieces: &[Piece]) -> bool {
     widths(pieces.get(pos + 1..).unwrap_or_default()).1 == Length::ZERO
 }
 
+/// Where the least width of a cell paragraph with an implicit decimal tab places an explicit tab
+/// at the implicit tab's stop, before any text after that tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabAtImplicitStop {
+    /// The tab stays at the stop, with no advance, and so does every further tab there: before
+    /// the flow has laid out an earlier tab.
+    Stays,
+    /// The tab goes on as on the line: to the next default stop, unless the stop lies on one.
+    GoesOn,
+}
+
+impl TabAtImplicitStop {
+    /// The place of a cell paragraph's tab at the implicit tab's stop: it stays there until the
+    /// flow has laid out an earlier tab (`earlier_tab`), and goes on after that.
+    pub(crate) const fn after(earlier_tab: bool) -> Self {
+        if earlier_tab {
+            Self::GoesOn
+        } else {
+            Self::Stays
+        }
+    }
+}
+
+/// Whether `pieces`, the pieces of a paragraph of the tabs `tabs`, lay out an earlier tab: a tab
+/// or a list label's tab, where the paragraph has no implicit decimal tab.
+pub(crate) fn lays_out_earlier_tab(pieces: &[Piece], tabs: &Tabs) -> bool {
+    tabs.implicit_decimal_stop().is_none()
+        && pieces
+            .iter()
+            .any(|piece| matches!(piece, Piece::Tab(_) | Piece::LabelTab(_)))
+}
+
 /// The widest word of `pieces` with its line's start indent (`first_start` for the first word,
 /// `start` for later words) and non-negative `right` indent. A tab (`Piece::Tab`) attaches its
 /// unbroken-line advance to the following word: it goes to the first stop after its place on the
 /// unbroken line, and at a right, center or decimal stop it places the text after it as the line
 /// does ([`before_stop`]). A cell paragraph's implicit decimal tab is such a tab at the start of
-/// each unbroken line, and a tab at its stop, before any text after it, stays there. A line can
-/// break between two tabs, so the tabs before a tab count as a width of their own. Returns `None`
-/// for paragraphs with no non-space words.
+/// each unbroken line, and an explicit tab at its stop, before any text after it, goes where
+/// `at_implicit_stop` says. A line can break between two tabs, so the tabs before a tab count as
+/// a width of their own. Returns `None` for paragraphs with no non-space words.
 #[must_use]
 pub(crate) fn widest_word_with_indents(
     pieces: &[Piece],
     frame: &Frame,
     right: Length,
     pre_m15_list_tab: Length,
+    at_implicit_stop: TabAtImplicitStop,
 ) -> Option<Length> {
     if is_empty_list_pieces(pieces) {
         return None;
     }
-    let mut least = LeastWidth::new(frame, right, pieces);
+    let mut least = LeastWidth::new(frame, right, at_implicit_stop, pieces);
     let mut start = 0;
     while start < pieces.len() {
         start = match pieces.get(start) {
@@ -4586,6 +4619,8 @@ struct LeastWidth<'a> {
     frame: &'a Frame,
     /// The paragraph's right indent, not negative.
     right: Length,
+    /// Where an explicit tab at the implicit tab's stop goes.
+    at_implicit_stop: TabAtImplicitStop,
     /// The widest word so far, with its tabs and indents.
     widest: Option<Length>,
     /// The widest run of tabs before a tab, which counts only when the paragraph has a word.
@@ -4603,10 +4638,16 @@ struct LeastWidth<'a> {
 }
 
 impl<'a> LeastWidth<'a> {
-    fn new(frame: &'a Frame, right: Length, pieces: &[Piece]) -> Self {
+    fn new(
+        frame: &'a Frame,
+        right: Length,
+        at_implicit_stop: TabAtImplicitStop,
+        pieces: &[Piece],
+    ) -> Self {
         let mut least = Self {
             frame,
             right,
+            at_implicit_stop,
             widest: None,
             tabs_alone: None,
             first: true,
@@ -4645,19 +4686,25 @@ impl<'a> LeastWidth<'a> {
         taken
     }
 
-    /// A tab whose text is `after`: a tab after a tab ends a width of its own, and the tab stays
-    /// at the implicit tab's stop or goes on to the first stop after its place.
+    /// A tab whose text is `after`: a tab after a tab ends a width of its own; a tab at the
+    /// implicit tab's stop stays there or goes on as on the line ([`TabAtImplicitStop`]), and
+    /// another tab goes on to the first stop after its place.
     fn tab(&mut self, after: Option<&[Piece]>) {
         if self.after_tab {
             let alone = self.take(Length::ZERO);
             self.tabs_alone = Some(self.tabs_alone.map_or(alone, |cur| cur.max(alone)));
         }
         self.after_tab = true;
-        if self.implicit == Some(self.line_x) {
+        let at_implicit = self.implicit == Some(self.line_x);
+        if at_implicit && self.at_implicit_stop == TabAtImplicitStop::Stays {
             return;
         }
         self.implicit = None;
-        let stop = self.frame.tabs.next_stop_from(self.line_x, false).0;
+        let stop = self
+            .frame
+            .tabs
+            .next_stop_for_tab(self.line_x, false, at_implicit)
+            .0;
         let advance = least_width_tab_advance(self.frame, stop, self.line_x, after);
         self.pending_tab += advance;
         self.line_x += advance;
