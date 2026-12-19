@@ -10,15 +10,16 @@ F-Office compiles to WebAssembly so web apps can open, search, render, and expor
 
 ## Packages
 
-| Package                | Purpose                                                                                                        |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `@f-office/docs-react` | Full React 19 viewer (`<DocsApp />`), composable primitives (`<DocsProvider>`), and headless `<FOfficeDocs />` |
-| `@f-office/docs`       | Framework-agnostic `<f-office-docs>` Web Component and `FOfficeDocs` controller                                |
-| `@f-office/convert`    | Headless multi-worker batch `.docx`/`.dotx`/`.docm` to PDF and streaming ZIP converter                         |
-| `@f-office/core`       | Low-level WebAssembly renderer (`Renderer`, Web Worker client, PDF export, search, edits, redline)             |
-| `@f-office/locales`    | 18 lazy-loaded UI translation catalogs with ICU plural formatting and automatic Arabic RTL                     |
+| Package                 | Purpose                                                                                                        |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `@f-office/docs-react`  | Full React 19 viewer (`<DocsApp />`), composable primitives (`<DocsProvider>`), and headless `<FOfficeDocs />` |
+| `@f-office/docs`        | Framework-agnostic `<f-office-docs>` Web Component and `FOfficeDocs` controller                                |
+| `@f-office/convert`     | Headless multi-worker batch `.docx`/`.dotx`/`.docm` to PDF and streaming ZIP converter                         |
+| `@f-office/docs-editor` | Interactive WYSIWYG Word editor in a page element (`createDocsEditor()`), the GPUI editor as WebAssembly       |
+| `@f-office/core`        | Low-level WebAssembly renderer (`Renderer`, Web Worker client, PDF export, search, edits, redline)             |
+| `@f-office/locales`     | 18 lazy-loaded UI translation catalogs with ICU plural formatting and automatic Arabic RTL                     |
 
-`@f-office/docs-react`, `@f-office/docs`, and `@f-office/convert` load open metric-compatible fonts from the verified Compatifont CDN automatically by default (or from your own self-hosted mirror via `fontCdnUrl` / `fontBaseUrl`). Bare `@f-office/core` makes zero network calls until you wire `@f-office/core/compatifont` or your own `FontFetcher`.
+`@f-office/docs-react`, `@f-office/docs`, `@f-office/docs-editor`, and `@f-office/convert` load open metric-compatible fonts from the verified Compatifont CDN automatically by default (or from your own self-hosted mirror via `fontCdnUrl` / `fontBaseUrl`). Bare `@f-office/core` makes zero network calls until you wire `@f-office/core/compatifont` or your own `FontFetcher`.
 
 ## React 19 full viewer (`<DocsApp />`)
 
@@ -88,11 +89,11 @@ export async function renderFirstPage(
 
 ## Vite bundler & CSP configuration
 
-Exclude `@f-office/core` from dependency pre-bundling in `vite.config.ts` so Vite preserves the `.wasm` asset URL:
+Exclude `@f-office/core`, and `@f-office/docs-editor` when the app edits, from dependency pre-bundling in `vite.config.ts` so Vite preserves their `.wasm` and glue asset URLs:
 
 ```ts
 export default {
-  optimizeDeps: { exclude: ["@f-office/core"] },
+  optimizeDeps: { exclude: ["@f-office/core", "@f-office/docs-editor"] },
 };
 ```
 
@@ -104,6 +105,8 @@ worker-src 'self' blob:;
 connect-src 'self' https://cdn.compatifont.com;
 ```
 
+`@f-office/docs-editor` hands the editor its fonts as `blob:` addresses, so a page with the editor adds `blob:` to `connect-src`.
+
 ## Browser requirements
 
-Requires WebAssembly SIMD128 (Chrome 91+, Firefox 89+, Safari 16.4+, Node.js 20+). For phones or low-RAM tabs, open files with `{ limits: "mobile" }` and use `createRecyclableWorkerRenderer` from `@f-office/core/worker` so WebAssembly memory is returned to the OS when documents close.
+Requires WebAssembly SIMD128 (Chrome 91+, Firefox 89+, Safari 16.4+, Node.js 20+). The editor of `@f-office/docs-editor` also needs WebGPU or WebGL 2, and `canRunDocsEditor()` checks both. For phones or low-RAM tabs, open files with `{ limits: "mobile" }` and use `createRecyclableWorkerRenderer` from `@f-office/core/worker` so WebAssembly memory is returned to the OS when documents close.

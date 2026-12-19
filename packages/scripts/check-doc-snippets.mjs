@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * Extracts TypeScript (`ts`) and TSX (`tsx`) fenced code blocks from the
- * integration and browser guides (`integrate.md` and `browser.md`) and
- * typechecks them with strict `tsc --noEmit` against the built local workspace
- * declarations for `@f-office/{core,docs,docs-react,convert,locales}`.
+ * integration and browser guides (`integrate.md` and `browser.md`) and from the
+ * package READMEs of PACKAGE_DOC_FILES, and typechecks them with strict
+ * `tsc --noEmit` against the built local workspace declarations for
+ * `@f-office/{core,docs,docs-react,docs-editor,convert,locales}`.
  *
  * Pass `--docs-dir <path>` to check a custom docs folder; otherwise checks
  * `docs/` at the repository root (or the unique top-level mirror folder
@@ -28,6 +29,8 @@ const packagesDir = path.resolve(scriptsDir, "..");
 const repoDir = path.resolve(packagesDir, "..");
 
 const DOC_FILES = ["integrate.md", "browser.md"];
+// Package READMEs whose snippets are checked too, relative to packages/.
+const PACKAGE_DOC_FILES = ["docs-editor/README.md"];
 
 function resolveDocsDir() {
   const args = process.argv.slice(2);
@@ -58,6 +61,7 @@ const REQUIRED_DIST_FILES = [
   "core/dist/worker.d.ts",
   "docs/dist/index.d.ts",
   "docs-react/dist/index.d.ts",
+  "docs-editor/dist/index.d.ts",
   "convert/dist/index.d.ts",
   "locales/dist/index.d.ts",
   "locales/dist/catalogs/ar.d.ts",
@@ -143,7 +147,7 @@ if (missingDist.length > 0) {
     console.error(`  - packages/${rel}`);
   }
   console.error(
-    "Build workspace packages first (locales, core, convert, docs, docs-react).",
+    "Build workspace packages first (locales, core, convert, docs, docs-react, docs-editor).",
   );
   process.exit(1);
 }
@@ -156,6 +160,9 @@ for (const name of DOC_FILES) {
     process.exit(1);
   }
   snippets.push(...extractSnippets(fullPath));
+}
+for (const rel of PACKAGE_DOC_FILES) {
+  snippets.push(...extractSnippets(path.join(packagesDir, rel)));
 }
 
 if (snippets.length === 0) {
@@ -222,6 +229,12 @@ try {
         "@f-office/docs-react/*": [
           path.join(packagesDir, "docs-react/dist/*.d.ts"),
         ],
+        "@f-office/docs-editor": [
+          path.join(packagesDir, "docs-editor/dist/index.d.ts"),
+        ],
+        "@f-office/docs-editor/wasm-glue": [
+          path.join(packagesDir, "docs-editor/dist/wasm/f_office_editor.d.ts"),
+        ],
         "@f-office/convert": [
           path.join(packagesDir, "convert/dist/index.d.ts"),
         ],
@@ -285,11 +298,16 @@ try {
     process.exit(result.status ?? 1);
   }
 
-  const perFile = DOC_FILES.map((name) => {
-    const rel = path.relative(repoDir, path.join(docsDir, name));
-    const count = snippets.filter((s) => s.docRelPath === rel).length;
-    return `${rel} (${count})`;
-  }).join(", ");
+  const perFile = [
+    ...DOC_FILES.map((name) => path.join(docsDir, name)),
+    ...PACKAGE_DOC_FILES.map((rel) => path.join(packagesDir, rel)),
+  ]
+    .map((file) => {
+      const rel = path.relative(repoDir, file);
+      const count = snippets.filter((s) => s.docRelPath === rel).length;
+      return `${rel} (${count})`;
+    })
+    .join(", ");
   console.log(
     `Verified ${snippets.length} TypeScript/TSX doc snippets: ${perFile} — 0 errors.`,
   );

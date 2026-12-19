@@ -29,7 +29,8 @@ reporting.
    - Agent workflow or automation repo: use the `foffice` CLI with `SKILL.md` or
      configure the `foffice mcp` server.
    - Web or React app (`package.json`): integrate `@f-office/core`,
-     `@f-office/docs`, or `@f-office/docs-react`.
+     `@f-office/docs`, `@f-office/docs-react`, or, for editing,
+     `@f-office/docs-editor`.
    - Rust workspace (`Cargo.toml`): depend on the `f-office` crate.
 3. Check whether an existing `foffice` skill or MCP entry is already configured
    (`.agents/skills/foffice/SKILL.md`, `.claude/skills/foffice/SKILL.md`, or the
@@ -90,6 +91,8 @@ Follow [`docs/integrate.md`](docs/integrate.md) ([f-office.org/dev/integrate](ht
   `npm install @f-office/docs @f-office/core` (automatic Compatifont CDN)
 - Full React 19 viewer shell (`<DocsApp />`, composable `<DocsProvider>`, or headless `<FOfficeDocs />`):
   `npm install @f-office/docs-react @f-office/docs @f-office/core react react-dom`
+- Interactive WYSIWYG Word editor in a page element (`createDocsEditor()`, automatic Compatifont CDN):
+  `npm install @f-office/docs-editor`
 - Optional 18-language UI catalogs (with automatic Arabic RTL):
   `npm install @f-office/locales`
 

@@ -35,7 +35,7 @@ F-Office is a Rust layout, rendering, and editing engine for DOCX documents, bui
 
 In contracts, filings, and reports, pagination is part of the document. People notice where a page ends, how a table splits across pages, and which line a signature lands on, so an edit that shifts a page break can spoil a document even when every word is right. F-Office closes that loop. An agent or program can inspect paragraphs and tables by stable address, apply atomic edit lists that either land in full or leave the file untouched, see exactly which pages moved, and render full pages or cropped diffs to PNG or PDF before handing the file back.
 
-Microsoft Word lays out documents using Windows and Office fonts that are absent on Linux servers, containers, and browsers. The `foffice` CLI bundles metric-compatible open fonts from [Compatifont](https://github.com/compatifont/compatifont) (OFL-1.1) so lines break at the same word on any machine, with no copy of Word and no Windows host. The same engine compiles to WebAssembly (`@f-office/core`) for browser and Node.js apps, using lazy ZIP reading, progressive Page-1-first loading, and tiled rendering to stay within mobile memory budgets, alongside the drop-in **F-Office Docs** (`F-Docs`) browser component (`@f-office/docs`) and React 19 UI (`@f-office/docs-react`).
+Microsoft Word lays out documents using Windows and Office fonts that are absent on Linux servers, containers, and browsers. The `foffice` CLI bundles metric-compatible open fonts from [Compatifont](https://github.com/compatifont/compatifont) (OFL-1.1) so lines break at the same word on any machine, with no copy of Word and no Windows host. The same engine compiles to WebAssembly (`@f-office/core`) for browser and Node.js apps, using lazy ZIP reading, progressive Page-1-first loading, and tiled rendering to stay within mobile memory budgets, alongside the drop-in **F-Office Docs** (`F-Docs`) browser component (`@f-office/docs`), React 19 UI (`@f-office/docs-react`) and the interactive Word editor for web pages (`@f-office/docs-editor`).
 
 Currently supports **F-Office Docs** (Word for Windows `word-win` DOCX files), with **F-Office Sheets** (`@f-office/sheets`, XLSX) and **F-Office Slides** (`@f-office/slides`, PPTX) planned next. The F stands for Free. Any other reading is on you.
 
@@ -183,7 +183,13 @@ React 19 Google Docs–style UI (`<DocsApp />`, `<DocsProvider>`, `<FOfficeDocs 
 npm install @f-office/docs-react @f-office/docs @f-office/core react react-dom
 ```
 
-See [`docs/integrate.md`](docs/integrate.md) for full recipes, [`packages/core/README.md`](packages/core/README.md) for the headless WASM engine and Web Worker API, [`packages/convert/README.md`](packages/convert/README.md) for batch conversion, [`packages/docs/README.md`](packages/docs/README.md) for the framework-free `<f-office-docs>` Web Component, and [`packages/docs-react/README.md`](packages/docs-react/README.md) for the React 19 components and composable Docs UI.
+Interactive WYSIWYG Word editor in a page element (`createDocsEditor()`, the GPUI editor as WebAssembly):
+
+```sh
+npm install @f-office/docs-editor
+```
+
+See [`docs/integrate.md`](docs/integrate.md) for full recipes, [`packages/core/README.md`](packages/core/README.md) for the headless WASM engine and Web Worker API, [`packages/convert/README.md`](packages/convert/README.md) for batch conversion, [`packages/docs/README.md`](packages/docs/README.md) for the framework-free `<f-office-docs>` Web Component, [`packages/docs-react/README.md`](packages/docs-react/README.md) for the React 19 components and composable Docs UI, and [`packages/docs-editor/README.md`](packages/docs-editor/README.md) for the interactive editor.
 
 ## Reporting Word layout mismatches
 

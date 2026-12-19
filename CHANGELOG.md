@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Interactive Word editor for web pages (`@f-office/docs-editor`)**: Added the npm package of the GPUI document editor (`editor/`), built reproducibly as optimized WebAssembly with a `build.json` of SHA-256 digests. `createDocsEditor(container, options)` starts the editor in a page element with automatic verified Compatifont fonts (or `fontCdnUrl`, `fontFetcher`, or `fonts: "none"`), typed actions and callbacks (`onSave`, `onAction`, `onDocumentChange`, `onFirstFrame`, `onChromeChange`, `onError`), and a handle (`getDocx`, `replaceDocument`, `setHostState`, `setTheme`, `setLocale`, `addFonts`, `destroy`). `canRunDocsEditor()` checks the browser, and the `./wasm` and `./wasm-glue` exports serve pages that host the files themselves.
+
 ## [0.12.2] - 2026-12-19
 
 ### Added

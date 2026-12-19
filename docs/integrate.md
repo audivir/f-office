@@ -14,11 +14,12 @@ Choose the package that matches your stack, copy the matching recipe below, and 
 | --- | --- | --- |
 | `@f-office/docs-react` | Full React 19 Docs UI (`<DocsApp />`), composable `<DocsProvider>`, or headless `<FOfficeDocs />` | Automatic from verified Compatifont CDN |
 | `@f-office/docs` | Framework-agnostic `<f-office-docs>` Web Component and `FOfficeDocs` controller (Vue, Svelte, vanilla JS, custom React) | Automatic from verified Compatifont CDN |
+| `@f-office/docs-editor` | Interactive WYSIWYG Word editing in a page element (`createDocsEditor()`, the GPUI editor as WebAssembly) for vanilla JS, React, and Next.js | Automatic from verified Compatifont CDN |
 | `@f-office/convert` | Headless multi-worker batch `.docx`/`.dotx`/`.docm` to PDF + streaming ZIP converter | Automatic from verified Compatifont CDN with Cache Storage |
 | `@f-office/core` | Low-level WebAssembly engine (`Renderer`, Web Worker client, PDF export, search, edits, redline) for browsers and Node.js 20+ | Opt-in: wire `createCompatifontFetcher()` from `@f-office/core/compatifont` or your own `FontFetcher` (zero hidden network calls) |
 | `foffice` CLI / `foffice mcp` / `f-office` Rust crate | Server batch jobs, CI checks, coding agents, and native Rust services | Bundled Compatifont open fonts in `foffice`; explicit `FontDatabase` files in Rust |
 
-**Interactive editing:** The GPUI browser and desktop editor source lives in [`editor/`](https://github.com/f-hq/f-office/tree/main/editor) in the public repository. A standalone `@f-office/docs-editor` npm package is planned next.
+**Interactive editing:** `@f-office/docs-editor` runs the GPUI editor, whose source lives in [`editor/`](https://github.com/f-hq/f-office/tree/main/editor), in an element of your page (Recipe 5). The viewer packages stay small, because only a page that edits downloads the editor's WebAssembly.
 
 ---
 
@@ -288,12 +289,108 @@ export async function convertDocxInNode(
 
 ---
 
+## Recipe 5: Interactive Word Editor (`@f-office/docs-editor`)
+
+`@f-office/docs-editor` runs the F-Office document editor as WebAssembly inside an element of your page. The person edits with Word's menus and toolbar on pages with Microsoft Word's pagination, and your code gets the edited DOCX file. The package brings `@f-office/core` along for its font catalog:
+
+```sh
+npm install @f-office/docs-editor
+```
+
+### Vanilla JS
+
+`createDocsEditor()` loads the editor and the open fonts that the document names, and resolves when the editor runs. The editor fills its container, so give the container a height (for example `#editor { height: 100dvh }`):
+
+```ts
+import { canRunDocsEditor, createDocsEditor } from "@f-office/docs-editor";
+
+const container = document.getElementById("editor");
+if (container !== null && canRunDocsEditor()) {
+  const response = await fetch("/report.docx");
+  const editor = await createDocsEditor(container, {
+    docx: await response.arrayBuffer(),
+    title: "report.docx",
+    onSave: ({ fileName, bytes }) => {
+      void fetch(`/api/files/${encodeURIComponent(fileName)}`, { method: "PUT", body: bytes });
+    },
+    onDocumentChange: ({ revision }) => console.log("edited, revision", revision),
+  });
+  window.addEventListener("pagehide", () => editor.destroy());
+}
+```
+
+Leave out `docx` to start with a new document. Without `onSave`, a save becomes a download of the browser, and without `onAction` the package downloads the files of the exports and Print and opens links in a new tab. `canRunDocsEditor()` returns `false` in a browser without WebAssembly SIMD or without WebGPU and WebGL 2, where `@f-office/docs` can still show the document.
+
+### React and Next.js App Router
+
+Start the editor in an effect and end it when the component unmounts. In the Next.js App Router, put the component in a `"use client"` file:
+
+```tsx
+"use client";
+
+import { useEffect, useRef } from "react";
+import { createDocsEditor, type DocsEditor } from "@f-office/docs-editor";
+
+export function DocxEditor({ docx }: { docx: Uint8Array }) {
+  const container = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = container.current;
+    if (element === null) return;
+    let editor: DocsEditor | null = null;
+    let unmounted = false;
+    createDocsEditor(element, { docx })
+      .then((started) => {
+        if (unmounted) started.destroy();
+        else editor = started;
+      })
+      .catch((error: unknown) => console.error(error));
+    return () => {
+      unmounted = true;
+      editor?.destroy();
+    };
+  }, [docx]);
+
+  return <div ref={container} style={{ height: "100dvh" }} />;
+}
+```
+
+A page runs one editor at a time. Calls that overlap, such as the two mounts of React's Strict Mode, start their editors in the order of the calls, so the last call's editor is the one that runs.
+
+### Vite config
+
+Exclude the editor from dependency pre-bundling, as you do for `@f-office/core`, so that the development server keeps the addresses of its WebAssembly file and its JavaScript glue:
+
+```ts
+export default {
+  optimizeDeps: { exclude: ["@f-office/core", "@f-office/docs-editor"] },
+};
+```
+
+Production builds of Vite and webpack copy both files as assets. Serve the glue file unchanged, because the editor's drawing worker imports it by its own address. A page that serves the two files itself passes their addresses as `glueUrl` and `wasmUrl`.
+
+### Cross-origin isolation (COOP/COEP)
+
+The editor runs with or without cross-origin isolation, so it needs no `Cross-Origin-Opener-Policy` or `Cross-Origin-Embedder-Policy` header. An app that sends `Cross-Origin-Embedder-Policy: require-corp` for its own reasons keeps the editor working, because the font CDN answers with CORS headers and the package hands the fonts to the editor as `blob:` addresses of the page's own origin.
+
+### CSP
+
+The editor needs the same policy as the viewer, plus `blob:` in `connect-src` for its fonts:
+
+```text
+script-src 'self' 'wasm-unsafe-eval';
+worker-src 'self' blob:;
+connect-src 'self' blob: https://cdn.compatifont.com;
+```
+
+---
+
 ## Production checklist
 
 ### Fonts
 
-- **Default CDN:** `@f-office/docs-react`, `@f-office/docs`, `@f-office/convert`, and `createCompatifontFetcher()` default to `https://cdn.compatifont.com/v0.3.0` with SHA-256 verification.
-- **Self-hosted open fonts:** Serve `@compatifont/fonts` (its `catalog.json` and font files) from your own origin and pass `fontCdnUrl="/fonts"` to `<DocsApp />`, `fontBaseUrl: "/fonts"` to `createBatchConverter()`, or `createCompatifontFetcher({ baseUrl: "/fonts" })` to `@f-office/core`.
+- **Default CDN:** `@f-office/docs-react`, `@f-office/docs`, `@f-office/docs-editor`, `@f-office/convert`, and `createCompatifontFetcher()` default to `https://cdn.compatifont.com/v0.3.0` with SHA-256 verification.
+- **Self-hosted open fonts:** Serve `@compatifont/fonts` (its `catalog.json` and font files) from your own origin and pass `fontCdnUrl="/fonts"` to `<DocsApp />`, `fontCdnUrl: "/fonts"` to `createDocsEditor()`, `fontBaseUrl: "/fonts"` to `createBatchConverter()`, or `createCompatifontFetcher({ baseUrl: "/fonts" })` to `@f-office/core`.
 - **Corporate or licensed fonts:** Combine local device fonts with `installedFonts` / `installedSource` from `@f-office/docs` or load your licensed `.ttf`/`.otf` files in a custom `FontFetcher`. See [Fonts & Open Fonts](fonts.md) for font matching details.
 
 ### Content Security Policy (CSP)
@@ -306,7 +403,7 @@ worker-src 'self' blob:;
 connect-src 'self' https://cdn.compatifont.com;
 ```
 
-If you self-host Compatifont files on your own origin, `connect-src 'self'` is enough.
+If you self-host Compatifont files on your own origin, `connect-src 'self'` is enough. A page with `@f-office/docs-editor` adds `blob:` to `connect-src`, because the package hands the editor its fonts as `blob:` addresses.
 
 ### Mobile and large files
 
