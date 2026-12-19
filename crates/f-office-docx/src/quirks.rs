@@ -3561,8 +3561,14 @@ pub enum GapRow {
     /// - class: undocumented
     /// - status: unknown
     ShiftedFace,
+    /// The row of `ShiftedFace`; a glyph at a place of its own is measured where the device
+    /// draws it, at its whole-dot place with its drawn lift, not at its exact place from the row.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    DrawnOwnPlaces,
 }
-quirk!(GapRow: FirstFace, ShiftedFace);
+quirk!(GapRow: FirstFace, ShiftedFace, DrawnOwnPlaces);
 
 /// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
 /// the sign's ink the bar's thickness above the middle of the element's height, whose top is at

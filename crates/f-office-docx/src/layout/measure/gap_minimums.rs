@@ -137,12 +137,27 @@ impl GapRule {
             }
             GapInk::OnDrawnRow => {
                 let row = row_of(shaper, device, part)?;
-                let on_row = |at: Length| row.drawn + (at - row.exact);
-                let (low, high) = exact_extent;
-                (
-                    side.gap(edge + self.lift, (on_row(low), on_row(high))),
-                    None,
-                )
+                let settings = shaper.settings();
+                let measured = part
+                    .iter()
+                    .filter_map(|piece| {
+                        let face = shaper.faces().get(face_of(piece)?)?;
+                        if settings.measures_on_gap_row(face.math.place) {
+                            let (low, high) =
+                                piece_extent(shaper, Place::Exact, piece, side.clear())?;
+                            Some((
+                                row.drawn + (low - row.exact),
+                                row.drawn + (high - row.exact),
+                            ))
+                        } else {
+                            let lift = face.math.drawn_lift;
+                            let (low, high) =
+                                piece_extent(shaper, Place::Drawn(device), piece, side.clear())?;
+                            Some((low + lift, high + lift))
+                        }
+                    })
+                    .reduce(widest)?;
+                (side.gap(edge + self.lift, measured), None)
             }
         };
         let by = device.snap(side.away((self.minimum - gap).max(Length::ZERO)));
@@ -390,43 +405,57 @@ fn extent(
 ) -> Option<(Length, Length)> {
     pieces
         .iter()
-        .filter_map(|piece| {
-            let (face, (low, high)) = match piece {
-                Piece::Glyph(glyph) => match place {
-                    Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
-                    Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
-                    Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
-                },
-                Piece::Vinculum {
-                    face,
-                    top,
-                    thickness,
-                    drawn,
-                    beyond: (_, below),
-                    clear: above,
-                    of,
-                    ..
-                } if *thickness > Length::ZERO => {
-                    let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
-                    let (top, thickness) = match place {
-                        Place::BarBase(_) => *drawn,
-                        Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => (*top, *thickness),
-                    };
-                    (*face, (top - thickness - below, top + above))
-                }
-                _ => return None,
+        .filter_map(|piece| piece_extent(shaper, place, piece, clear))
+        .reduce(widest)
+}
+
+/// The lower and the higher of two extents' lowest and highest points.
+fn widest((low, high): (Length, Length), (l, h): (Length, Length)) -> (Length, Length) {
+    (low.min(l), high.max(h))
+}
+
+/// The ink of `piece`, with the white space of the box of its bar that `clear` names, at its
+/// `place`; none for a piece that draws no ink.
+fn piece_extent(
+    shaper: &Shaper,
+    place: Place,
+    piece: &Piece,
+    clear: Clear,
+) -> Option<(Length, Length)> {
+    let (face, (low, high)) = match piece {
+        Piece::Glyph(glyph) => match place {
+            Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
+            Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
+            Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
+        },
+        Piece::Vinculum {
+            face,
+            top,
+            thickness,
+            drawn,
+            beyond: (_, below),
+            clear: above,
+            of,
+            ..
+        } if *thickness > Length::ZERO => {
+            let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
+            let (top, thickness) = match place {
+                Place::BarBase(_) => *drawn,
+                Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => (*top, *thickness),
             };
-            let face = shaper.faces().get(face)?;
-            let (low, high) = face.math.room_limit.of((low, high))?;
-            let base = match place {
-                Place::Drawn(device) | Place::DrawnDots(device) | Place::BarBase(device) => {
-                    device.shift_dots(face.rise)
-                }
-                Place::Exact => face.rise + face.math.shift_rest,
-            };
-            Some((base + low, base + high))
-        })
-        .reduce(|(low, high), (l, h)| (low.min(l), high.max(h)))
+            (*face, (top - thickness - below, top + above))
+        }
+        _ => return None,
+    };
+    let face = shaper.faces().get(face)?;
+    let (low, high) = face.math.room_limit.of((low, high))?;
+    let base = match place {
+        Place::Drawn(device) | Place::DrawnDots(device) | Place::BarBase(device) => {
+            device.shift_dots(face.rise)
+        }
+        Place::Exact => face.rise + face.math.shift_rest,
+    };
+    Some((base + low, base + high))
 }
 
 /// Raises `pieces` by `by`, or lowers them when it is negative, to the nearest dot: each glyph,
