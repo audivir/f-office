@@ -241,9 +241,12 @@ Examples:
 
 /// The text after the help of `foffice redline`.
 const REDLINE_AFTER_HELP: &str = "\
-Computes a deterministic tracked-change redline DOCX from ORIGINAL to REVISED, preserving all
-untouched parts of ORIGINAL (styles, headers, footers, numbering, images, themes) byte-for-byte.
-Emits word-level w:ins/w:del revisions attributed to --author.
+Computes a deterministic tracked-change redline DOCX from ORIGINAL to REVISED, as Word's
+comparison of two documents does. It compares the body, the headers and footers, the footnotes
+and endnotes and the text boxes word by word, marks moved paragraphs when --date is given,
+records format changes and keeps the comments of both files. The revisions are attributed to
+--author, and every part of ORIGINAL that no change touches (styles, numbering, images, themes)
+stays byte-for-byte.
 
 Examples:
   foffice redline v1.docx v2.docx --author \"Alice\" --out redline.docx

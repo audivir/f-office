@@ -55,20 +55,24 @@ mod write;
 /// using OOXML tracked changes attributed to `track`.
 ///
 /// Like a comparison of two documents in Word, it reads each document as if every tracked
-/// change in it were accepted, writes each hyperlink that one of its changes touches as a
-/// HYPERLINK field, with the change marks in the field's result or around the whole field,
-/// holds the comments of both documents, each on its own text, and holds none of the original's
-/// content controls that pair with no content control of the revised document.
+/// change in it were accepted and compares every story of the two word by word: the body, the
+/// headers and footers of each section and slot, the footnotes and endnotes, and the text
+/// boxes. It marks a paragraph that moves as moved when `track` has a date, records the changes
+/// of run, paragraph, table and section properties, writes each hyperlink that one of its
+/// changes touches as a HYPERLINK field, with the change marks in the field's result or around
+/// the whole field, holds the comments of both documents, each on its own text, and holds none
+/// of the original's content controls that pair with no content control of the revised
+/// document.
 ///
 /// The returned package satisfies:
-/// - Accepting all revisions reproduces `revised_docx`'s body structure and text, with its own
-///   tracked changes accepted.
-/// - Rejecting all revisions restores `original_docx`'s body structure and text, with its own
-///   tracked changes accepted.
-/// - Identical body text emits zero revisions and returns `original_docx` with its own tracked
-///   changes accepted, unchanged when it has none, with the comments of `revised_docx` added
-///   when it has some, and without its content controls that pair with none of
-///   `revised_docx`.
+/// - Accepting all revisions reproduces the structure and text of every story of
+///   `revised_docx`, with its own tracked changes accepted.
+/// - Rejecting all revisions restores those of `original_docx`, with its own tracked changes
+///   accepted.
+/// - Documents whose stories are equal give zero revisions and return `original_docx` with its
+///   own tracked changes accepted, unchanged when it has none, with the comments of
+///   `revised_docx` added when it has some, and without its content controls that pair with
+///   none of `revised_docx`.
 ///
 /// # Errors
 ///
