@@ -33,7 +33,7 @@ pub(super) const TOWARD_LIGHT: Vector = [0.4, 0.6, -1.0];
 const HIGHLIGHT: f64 = 57.33;
 
 /// The power of the cosine by which the white part falls off away from its middle.
-const SHININESS: i32 = 8;
+const SHININESS: u32 = 8;
 
 /// The steps in which a lit face keeps each channel, from none to a full channel.
 const STEPS: u16 = 128;
@@ -120,7 +120,7 @@ impl FlatLight {
                 2.0 * lit * normal[2] - light[2],
             ];
             let facing = dot(mirror, self.toward_viewer).max(0.0);
-            whole_levels(HIGHLIGHT * facing.powi(SHININESS))
+            whole_levels(HIGHLIGHT * crate::math::pow_u32(facing, SHININESS))
         } else {
             0
         };

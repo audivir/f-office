@@ -10,18 +10,21 @@ pub fn parse_flat_json_object(input: &str) -> Result<Vec<(String, String)>, Stri
     let bytes = input.as_bytes();
     let mut i = 0;
     let skip_ws = |idx: &mut usize| {
-        while *idx < bytes.len() && matches!(bytes[*idx], b' ' | b'\t' | b'\r' | b'\n') {
+        while bytes
+            .get(*idx)
+            .is_some_and(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+        {
             *idx += 1;
         }
     };
     skip_ws(&mut i);
-    if i >= bytes.len() || bytes[i] != b'{' {
+    if bytes.get(i) != Some(&b'{') {
         return Err(format!("expected '{{' at byte {i}"));
     }
     i += 1;
     let mut pairs = Vec::new();
     skip_ws(&mut i);
-    if i < bytes.len() && bytes[i] == b'}' {
+    if bytes.get(i) == Some(&b'}') {
         i += 1;
         skip_ws(&mut i);
         if i != bytes.len() {
@@ -33,7 +36,7 @@ pub fn parse_flat_json_object(input: &str) -> Result<Vec<(String, String)>, Stri
         skip_ws(&mut i);
         let key = parse_json_string(input, &mut i)?;
         skip_ws(&mut i);
-        if i >= bytes.len() || bytes[i] != b':' {
+        if bytes.get(i) != Some(&b':') {
             return Err(format!("expected ':' after key {key:?} at byte {i}"));
         }
         i += 1;
@@ -41,10 +44,10 @@ pub fn parse_flat_json_object(input: &str) -> Result<Vec<(String, String)>, Stri
         let val = parse_json_string(input, &mut i)?;
         pairs.push((key, val));
         skip_ws(&mut i);
-        if i >= bytes.len() {
+        let Some(&next) = bytes.get(i) else {
             return Err("unexpected EOF inside JSON object".to_owned());
-        }
-        match bytes[i] {
+        };
+        match next {
             b',' => i += 1,
             b'}' => {
                 i += 1;
@@ -67,23 +70,21 @@ pub fn parse_flat_json_object(input: &str) -> Result<Vec<(String, String)>, Stri
 
 fn parse_json_string(input: &str, i: &mut usize) -> Result<String, String> {
     let bytes = input.as_bytes();
-    if *i >= bytes.len() || bytes[*i] != b'"' {
+    if bytes.get(*i) != Some(&b'"') {
         return Err(format!("expected '\"' at byte {}", *i));
     }
     *i += 1;
     let mut out = String::new();
-    while *i < bytes.len() {
-        let b = bytes[*i];
+    while let Some(&b) = bytes.get(*i) {
         if b == b'"' {
             *i += 1;
             return Ok(out);
         }
         if b == b'\\' {
             *i += 1;
-            if *i >= bytes.len() {
+            let Some(&esc) = bytes.get(*i) else {
                 return Err("unterminated escape sequence".to_owned());
-            }
-            let esc = bytes[*i];
+            };
             *i += 1;
             match esc {
                 b'"' => out.push('"'),
@@ -97,7 +98,7 @@ fn parse_json_string(input: &str, i: &mut usize) -> Result<String, String> {
                 b'u' => {
                     let code = parse_hex4(input, i)?;
                     if (0xD800..=0xDBFF).contains(&code) {
-                        if *i + 6 > bytes.len() || &bytes[*i..*i + 2] != b"\\u" {
+                        if i.checked_add(2).and_then(|end| bytes.get(*i..end)) != Some(b"\\u") {
                             return Err("unpaired high UTF-16 surrogate".to_owned());
                         }
                         *i += 2;
@@ -119,9 +120,9 @@ fn parse_json_string(input: &str, i: &mut usize) -> Result<String, String> {
                 other => return Err(format!("unknown escape \\{}", other as char)),
             }
         } else {
-            let ch = input[*i..]
-                .chars()
-                .next()
+            let ch = input
+                .get(*i..)
+                .and_then(|rest| rest.chars().next())
                 .ok_or_else(|| "unexpected EOF in string".to_owned())?;
             out.push(ch);
             *i += ch.len_utf8();
@@ -131,10 +132,42 @@ fn parse_json_string(input: &str, i: &mut usize) -> Result<String, String> {
 }
 
 fn parse_hex4(input: &str, i: &mut usize) -> Result<u16, String> {
-    if *i + 4 > input.len() {
+    let Some(end) = i.checked_add(4) else {
         return Err("truncated \\uXXXX escape".to_owned());
-    }
-    let hex = &input[*i..*i + 4];
-    *i += 4;
+    };
+    let Some(hex) = input.get(*i..end) else {
+        return Err("truncated or non-ASCII \\uXXXX escape".to_owned());
+    };
+    *i = end;
     u16::from_str_radix(hex, 16).map_err(|_| format!("invalid hex escape \\u{hex}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_flat_json_object;
+
+    #[test]
+    fn rejects_non_ascii_inside_unicode_escape_without_panicking() {
+        let err = parse_flat_json_object(r#"{"k":"\u123é"}"#).expect_err("must return Err");
+        assert!(err.contains("\\uXXXX"), "{err}");
+
+        let err2 = parse_flat_json_object(r#"{"k":"\u12"}"#).expect_err("must return Err");
+        assert!(err2.contains("invalid hex escape"), "{err2}");
+
+        let err3 = parse_flat_json_object(r#"{"k":"\u12"#).expect_err("must return Err");
+        assert!(err3.contains("\\uXXXX"), "{err3}");
+    }
+
+    #[test]
+    fn decodes_valid_unicode_and_surrogate_pair_escapes() {
+        let pairs =
+            parse_flat_json_object(r#"{"a":"\u0041","b":"\uD83D\uDE00"}"#).expect("valid JSON");
+        assert_eq!(
+            pairs,
+            vec![
+                ("a".to_owned(), "A".to_owned()),
+                ("b".to_owned(), "😀".to_owned()),
+            ]
+        );
+    }
 }

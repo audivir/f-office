@@ -9554,6 +9554,22 @@ fn reads_of_pie_and_radar_charts() {
     assert_eq!(radar_part.columns.categories, 4);
 }
 
+#[test]
+fn of_pie_refuses_series_with_written_no_fill_or_pattern_fill() {
+    let cat = chart_2d_cat_xml(&["A", "B", "C", "D"]);
+    let val = chart_2d_val_xml(&[40, 30, 20, 10]);
+    for sp_pr in [
+        "<c:spPr><a:noFill/></c:spPr>",
+        r#"<c:spPr><a:pattFill prst="pct20"><a:fgClr><a:srgbClr val="4472C4"/></a:fgClr><a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill></c:spPr>"#,
+    ] {
+        let reason = read_2d_chart_test_xml(&format!(
+            r#"<c:ofPieChart><c:ofPieType val="pie"/><c:varyColors val="1"/><c:ser><c:idx val="0"/><c:order val="0"/>{sp_pr}{cat}{val}</c:ser></c:ofPieChart>"#,
+        ))
+        .expect_err("ofPieChart with undrawn series fill must return SeriesFill");
+        assert_eq!(reason, super::ChartReason::SeriesFill);
+    }
+}
+
 fn read_3d_chart_test_xml(
     view_xml: &str,
     plot_inner: &str,

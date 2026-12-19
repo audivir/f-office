@@ -2,12 +2,31 @@
 members = [".", "kitchen-sink"]
 resolver = "3"
 
+# The editor enforces the same safety lints as the root workspace. Style and complexity lints
+# (`pedantic`, `missing_docs`, `cognitive_complexity`) are omitted for the GPUI editor crate
+# because its theme tables, color hex literals, and GPUI render trees are UI code;
+# `editor/kitchen-sink` keeps the full workspace lint table of its own manifest.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+
 [package]
 name = "f-office-editor"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
+
+[lints]
+workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]

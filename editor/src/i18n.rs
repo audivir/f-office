@@ -162,7 +162,9 @@ impl Catalog {
                 } else {
                     guard_rtl_bidi(value)
                 };
-                overrides[mk as usize] = Some(SharedString::from(value));
+                if let Some(slot) = overrides.get_mut(mk as usize) {
+                    *slot = Some(SharedString::from(value));
+                }
             }
         }
         let locale = locale.into();
@@ -364,22 +366,20 @@ fn render_segment(
 ) {
     let bytes = input.as_bytes();
     let mut i = 0;
-    while i < bytes.len() {
-        let b = bytes[i];
+    while let Some(&b) = bytes.get(i) {
         if b == b'\'' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\'') {
                 out.push('\'');
                 i += 2;
                 continue;
             }
-            if i + 1 < bytes.len()
-                && (matches!(bytes[i + 1], b'{' | b'}')
-                    || (plural_num.is_some() && bytes[i + 1] == b'#'))
-            {
+            if bytes.get(i + 1).is_some_and(|&next| {
+                matches!(next, b'{' | b'}') || (plural_num.is_some() && next == b'#')
+            }) {
                 i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\'' {
-                        if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                while let Some(&q) = bytes.get(i) {
+                    if q == b'\'' {
+                        if bytes.get(i + 1) == Some(&b'\'') {
                             out.push('\'');
                             i += 2;
                         } else {
@@ -631,18 +631,20 @@ fn extract_braced(input: &str, start: usize) -> Option<(&str, usize)> {
     }
     let mut depth = 0usize;
     let mut i = start;
-    while i < bytes.len() {
-        let b = bytes[i];
+    while let Some(&b) = bytes.get(i) {
         if b == b'\'' {
-            if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\'') {
                 i += 2;
                 continue;
             }
-            if i + 1 < bytes.len() && matches!(bytes[i + 1], b'{' | b'}' | b'#') {
+            if bytes
+                .get(i + 1)
+                .is_some_and(|&next| matches!(next, b'{' | b'}' | b'#'))
+            {
                 i += 2;
-                while i < bytes.len() {
-                    if bytes[i] == b'\'' {
-                        if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
+                while let Some(&q) = bytes.get(i) {
+                    if q == b'\'' {
+                        if bytes.get(i + 1) == Some(&b'\'') {
                             i += 2;
                         } else {
                             i += 1;
@@ -660,7 +662,7 @@ fn extract_braced(input: &str, start: usize) -> Option<(&str, usize)> {
         } else if b == b'}' {
             depth -= 1;
             if depth == 0 {
-                return Some((&input[start + 1..i], i + 1));
+                return input.get(start + 1..i).map(|body| (body, i + 1));
             }
         }
         i += 1;
@@ -674,19 +676,23 @@ fn split_top_level_commas(input: &str, max_parts: usize) -> Vec<&str> {
     let mut start = 0;
     let mut depth = 0usize;
     let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
+    while let Some(&b) = bytes.get(i) {
+        match b {
             b'{' => depth += 1,
             b'}' => depth = depth.saturating_sub(1),
             b',' if depth == 0 && parts.len() + 1 < max_parts => {
-                parts.push(&input[start..i]);
+                if let Some(part) = input.get(start..i) {
+                    parts.push(part);
+                }
                 start = i + 1;
             }
             _ => {}
         }
         i += 1;
     }
-    parts.push(&input[start..]);
+    if let Some(tail) = input.get(start..) {
+        parts.push(tail);
+    }
     parts
 }
 
@@ -695,18 +701,23 @@ fn parse_branches(input: &str) -> Vec<(&str, &str)> {
     let mut i = 0;
     let mut branches = Vec::new();
     while i < bytes.len() {
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
             i += 1;
         }
         if i >= bytes.len() {
             break;
         }
         let sel_start = i;
-        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'{' {
+        while bytes
+            .get(i)
+            .is_some_and(|&b| !b.is_ascii_whitespace() && b != b'{')
+        {
             i += 1;
         }
-        let selector = &input[sel_start..i];
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        let Some(selector) = input.get(sel_start..i) else {
+            break;
+        };
+        while bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
             i += 1;
         }
         if let Some((body, next)) = extract_braced(input, i) {

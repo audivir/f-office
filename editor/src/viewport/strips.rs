@@ -152,7 +152,10 @@ impl Strips {
         let first = self
             .strips
             .partition_point(|strip| strip.bottom() <= rows.start);
-        let crops = self.strips[first..]
+        let crops = self
+            .strips
+            .get(first..)
+            .unwrap_or_default()
             .iter()
             .take_while(|strip| strip.top < rows.end)
             .map(|strip| {
@@ -318,7 +321,9 @@ impl StripPlan {
         let mut counts = vec![0_usize; grid_strips(self.height) as usize];
         for source in &self.sources {
             for strip in self.grid_span(source) {
-                counts[strip as usize] += 1;
+                if let Some(count) = counts.get_mut(strip as usize) {
+                    *count += 1;
+                }
             }
         }
         let (strip, &count) = counts
@@ -335,7 +340,7 @@ impl StripPlan {
     fn grid_span(&self, source: &Source) -> Range<u32> {
         let rows = match source {
             Source::Kept(strip) => strip.top..strip.bottom(),
-            Source::Drawn(index) => self.regions[*index].clone(),
+            Source::Drawn(index) => self.regions.get(*index).cloned().unwrap_or(0..0),
         };
         rows.start / STRIP_ROWS..rows.end.div_ceil(STRIP_ROWS)
     }
@@ -361,7 +366,9 @@ fn hulls(drawn: &[Range<u32>], height: u32) -> Vec<Range<u32>> {
         while start < end {
             let strip = start / STRIP_ROWS;
             let part = start..end.min(grid_rows(strip, height).end);
-            widen(&mut hulls[strip as usize], &part);
+            if let Some(hull) = hulls.get_mut(strip as usize) {
+                widen(hull, &part);
+            }
             start = part.end;
         }
     }

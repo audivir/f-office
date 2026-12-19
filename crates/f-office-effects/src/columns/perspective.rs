@@ -521,40 +521,11 @@ fn push_line(
     bias: f64,
     out: &mut Vec<Triangle>,
 ) {
-    if half <= 0.0 {
-        return;
-    }
     let pa = camera.project(from, bias);
     let pb = camera.project(to, bias);
-    let (dx, dy) = (pb.x - pa.x, pb.y - pa.y);
-    let len = dx.hypot(dy);
-    if len == 0.0 {
-        return;
+    if let Some(tris) = super::line_quad_triangles((pa, pb), half, color) {
+        out.extend(tris);
     }
-    let (ux, uy) = (dx / len * half, dy / len * half);
-    let (nx, ny) = (-uy, ux);
-    let a0 = Projected {
-        x: pa.x - ux - nx,
-        y: pa.y - uy - ny,
-        depth: pa.depth,
-    };
-    let b0 = Projected {
-        x: pb.x + ux - nx,
-        y: pb.y + uy - ny,
-        depth: pb.depth,
-    };
-    let b1 = Projected {
-        x: pb.x + ux + nx,
-        y: pb.y + uy + ny,
-        depth: pb.depth,
-    };
-    let a1 = Projected {
-        x: pa.x - ux + nx,
-        y: pa.y - uy + ny,
-        depth: pa.depth,
-    };
-    out.push(Triangle::solid([a0, b0, b1], color));
-    out.push(Triangle::solid([a0, b1, a1], color));
 }
 
 /// Rotates a centered model-space vector by `Ry(turn)` then `Rx(tilt)`.

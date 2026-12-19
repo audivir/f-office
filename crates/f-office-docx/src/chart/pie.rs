@@ -356,7 +356,7 @@ impl PieGroup {
     /// The style color that a slice without a fill takes, in a chart that takes the style look
     /// (`style_look`): none when the first series names a fill, else by the series' place when
     /// the colors of the points do not vary, and else by the slice's place.
-    fn slice_style(&self, palette: Option<StylePalette>) -> SliceStyle {
+    pub(super) fn slice_style(&self, palette: Option<StylePalette>) -> SliceStyle {
         let named = self.series.first().is_some_and(|first| first.fill_written);
         match palette {
             None => SliceStyle::Unstyled,
@@ -369,6 +369,115 @@ impl PieGroup {
             Some(palette) => SliceStyle::ByPoint(palette),
         }
     }
+
+    /// Resolves the first series of a pie or of-pie group into its drawn series, slice fills,
+    /// slice outlines, shadows, categories, and label placement.
+    pub(super) fn resolve_first_series(
+        self,
+        (palette, style_row): (Option<StylePalette>, StyleRow),
+        (blanks, rules): (super::BlankPoints, PlotRules),
+        text: &super::ChartText,
+        warnings: &mut Warnings<DrawingMlWarning>,
+    ) -> Result<ResolvedPieSeries, ChartReason> {
+        let slice_style = self.slice_style(palette);
+        let uniform_colors = self.uniform_colors;
+        let series_count = self.series.len();
+        let first = self
+            .series
+            .into_iter()
+            .next()
+            .ok_or(ChartReason::NoSeries)?;
+        let label_place = label_place(&first.labels, self.label_position)?;
+        let values = first.values.drawn((true, false, blanks), rules)?;
+        let slice_count = values.len();
+        let shadows = super::series_shadows(vec![super::SeriesShadows::of(
+            first.shadow.clone(),
+            &self.point_fills,
+        )]);
+        let fills = pie_slice_fills(
+            (first.fill, first.gradient),
+            self.point_fills,
+            (slice_count, slice_style, rules.draws_style_look()),
+            warnings,
+        )?;
+        let outlines = self.outlines.slices(slice_count, |index| {
+            pie_style_outline(
+                palette,
+                style_row,
+                uniform_colors,
+                series_count,
+                slice_count,
+                index,
+            )
+        });
+        let labels = first.labels.drawn(
+            (&PIE_LABEL_POSITIONS, true, false, true, rules),
+            text,
+            warnings,
+        );
+        let series_fill = match fills.first().ok_or(ChartReason::NoSeries)? {
+            SliceFill::Color(color) => SeriesFill::Color(color.clone()),
+            SliceFill::Gradient(gradient) => SeriesFill::Gradient(gradient.clone()),
+        };
+        let series = vec![Series {
+            fill: series_fill,
+            values,
+            name: first.name,
+            labels,
+        }];
+        Ok(ResolvedPieSeries {
+            series,
+            categories: first.categories,
+            shadows,
+            fills,
+            outlines,
+            label_place,
+            point_count: slice_count,
+            series_count,
+            uniform_colors,
+            first_angle: self.first_angle,
+            view: self.view,
+            series_explosion: self.series_explosion,
+            point_explosions: self.point_explosions,
+            leader_lines: self.leader_lines,
+        })
+    }
+}
+
+/// Style-derived slice outline for a pie or of-pie slice at `index`.
+pub(super) fn pie_style_outline(
+    palette: Option<StylePalette>,
+    style_row: StyleRow,
+    uniform_colors: bool,
+    series_count: usize,
+    point_count: usize,
+    index: usize,
+) -> Option<SliceOutline> {
+    let palette = palette?;
+    let (slot, total) = if uniform_colors {
+        (0, series_count)
+    } else {
+        (index, point_count)
+    };
+    style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
+}
+
+/// Resolved first-series data shared by `<c:pieChart>` and `<c:ofPieChart>`.
+pub(super) struct ResolvedPieSeries {
+    pub(super) series: Vec<Series>,
+    pub(super) categories: super::CategoryCache,
+    pub(super) shadows: Vec<super::SeriesShadows>,
+    pub(super) fills: Vec<SliceFill>,
+    pub(super) outlines: Vec<Option<SliceOutline>>,
+    pub(super) label_place: PieLabelPlace,
+    pub(super) point_count: usize,
+    pub(super) series_count: usize,
+    pub(super) uniform_colors: bool,
+    first_angle: i64,
+    view: Option<PieView>,
+    series_explosion: u32,
+    point_explosions: Vec<(usize, u32)>,
+    leader_lines: Option<Look<LeaderLines>>,
 }
 
 /// A doughnut group (`c:doughnutChart`, ECMA-376 Part 1, 21.2.2.50) as the part writes it.
@@ -621,60 +730,25 @@ pub(super) fn part(
     }
     let (_, _, palette, style_row, line_mode) = chart_style_modes(style, rules);
     let style_look = palette.is_some();
-    let slice_style = pie.slice_style(palette);
-    let uniform_colors = pie.uniform_colors;
-    let series_count = pie.series.len();
-    let first = pie.series.into_iter().next().ok_or(ChartReason::NoSeries)?;
-    let label_place = label_place(&first.labels, pie.label_position)?;
     let mut warnings = Warnings::new();
-    let values = first.values.drawn((true, false, blanks), rules)?;
-    let slice_count = values.len();
-    let slices = slice_explosions(slice_count, pie.series_explosion, &pie.point_explosions);
-    let explosion = rules.pie_explosion(pie.series_explosion, slices)?;
-    let shadows = super::series_shadows(vec![super::SeriesShadows::of(
-        first.shadow.clone(),
-        &pie.point_fills,
-    )]);
-    let fills = pie_slice_fills(
-        (first.fill, first.gradient),
-        pie.point_fills,
-        (slice_count, slice_style, rules.draws_style_look()),
-        &mut warnings,
-    )?;
-    let outlines = pie.outlines.slices(slice_count, |index| {
-        let palette = palette?;
-        let (slot, total) = if uniform_colors {
-            (0, series_count)
-        } else {
-            (index, slice_count)
-        };
-        style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
-    });
-    let labels = first.labels.drawn(
-        (&PIE_LABEL_POSITIONS, true, false, true, rules),
-        &text,
-        &mut warnings,
+    let resolved =
+        pie.resolve_first_series((palette, style_row), (blanks, rules), &text, &mut warnings)?;
+    let slices = slice_explosions(
+        resolved.point_count,
+        resolved.series_explosion,
+        &resolved.point_explosions,
     );
-    let series_fill = match fills.first().ok_or(ChartReason::NoSeries)? {
-        SliceFill::Color(color) => SeriesFill::Color(color.clone()),
-        SliceFill::Gradient(gradient) => SeriesFill::Gradient(gradient.clone()),
-    };
-    let series = vec![Series {
-        fill: series_fill,
-        values,
-        name: first.name,
-        labels,
-    }];
-    let leaders = pie.leader_lines.map(|lines| {
+    let explosion = rules.pie_explosion(resolved.series_explosion, slices)?;
+    let leaders = resolved.leader_lines.map(|lines| {
         warnings.extend(lines.warnings, std::convert::identity);
         Box::new(lines.value)
     });
     let group = ChartGroup::Pie {
-        first_angle: pie.first_angle,
-        view: pie.view,
-        fills,
-        outlines,
-        labels: label_place,
+        first_angle: resolved.first_angle,
+        view: resolved.view,
+        fills: resolved.fills,
+        outlines: resolved.outlines,
+        labels: resolved.label_place,
         explosion,
         leaders,
     };
@@ -688,7 +762,13 @@ pub(super) fn part(
             area,
             text,
         },
-        (series, Vec::new(), shadows, Some(first.categories), group),
+        (
+            resolved.series,
+            Vec::new(),
+            resolved.shadows,
+            Some(resolved.categories),
+            group,
+        ),
         (style_look, line_mode, rules),
         warnings,
     )

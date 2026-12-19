@@ -10,6 +10,7 @@
 mod bytes;
 mod columns;
 mod gradient;
+mod math;
 mod pie;
 mod reflection;
 mod samples;

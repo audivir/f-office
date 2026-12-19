@@ -354,6 +354,10 @@ pub struct LedgerSummary {
 impl LedgerSummary {
     /// The count of the inputs that ended with `disposition`.
     #[must_use]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "const fn; Disposition::index is bounded by Disposition::ALL.len()"
+    )]
     pub const fn count(&self, disposition: Disposition) -> u64 {
         self.counts[disposition.index()]
     }
@@ -621,13 +625,22 @@ impl InputLedger {
     /// timeout, with the last input that a frame showed.
     pub fn summary(&mut self, now: f64) -> LedgerSummary {
         self.time_out(now);
-        let coalesced = self.counts[Disposition::PresentedCoalesced.index()];
-        let presented = self.counts[Disposition::PresentedIndividually.index()] + coalesced;
+        let coalesced = self
+            .counts
+            .get(Disposition::PresentedCoalesced.index())
+            .copied()
+            .unwrap_or(0);
+        let presented = self
+            .counts
+            .get(Disposition::PresentedIndividually.index())
+            .copied()
+            .unwrap_or(0)
+            + coalesced;
         let waiting = self.waiting.len();
         let unpresented = Disposition::ALL
             .iter()
             .filter(|disposition| !disposition.presented())
-            .map(|disposition| self.counts[disposition.index()])
+            .map(|disposition| self.counts.get(disposition.index()).copied().unwrap_or(0))
             .sum::<u64>()
             + u64::try_from(waiting).unwrap_or(u64::MAX);
         LedgerSummary {
@@ -703,8 +716,10 @@ impl InputLedger {
     /// Keeps the record of the ended input `record`, letting the oldest go past
     /// [`RECORDS_KEPT`].
     fn end(&mut self, record: InputRecord) {
-        if let Some(disposition) = record.disposition {
-            self.counts[disposition.index()] += 1;
+        if let Some(disposition) = record.disposition
+            && let Some(count) = self.counts.get_mut(disposition.index())
+        {
+            *count += 1;
         }
         if self.ended.len() == RECORDS_KEPT {
             self.ended.pop_front();

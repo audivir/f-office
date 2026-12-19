@@ -327,13 +327,16 @@ fn longest_moved_run(
 ) -> Option<MovedRun> {
     let mut by_shape: HashMap<u64, Vec<usize>> = HashMap::new();
     for index in old_range.clone() {
-        by_shape.entry(shape(&old[index])).or_default().push(index);
+        if let Some(item) = old.get(index) {
+            by_shape.entry(shape(item)).or_default().push(index);
+        }
     }
     let mut best: Option<MovedRun> = None;
     let mut at = new_range.start;
     while at < new_range.end {
-        let found = by_shape
-            .get(&shape(&new[at]))
+        let found = new
+            .get(at)
+            .and_then(|item| by_shape.get(&shape(item)))
             .into_iter()
             .flatten()
             .filter_map(|&from| run_from(old, (from, old_range.end), new, (at, new_range.end), dpi))
@@ -357,13 +360,14 @@ fn run_from(
     (at, new_end): (usize, usize),
     dpi: u32,
 ) -> Option<MovedRun> {
-    let length = anchor(&new[at])? - anchor(&old[from])?;
+    let length = anchor(new.get(at)?)? - anchor(old.get(from)?)?;
     if length == Length::ZERO || whole_rows(length, dpi).is_none() {
         return None;
     }
-    let count = old[from..old_end]
+    let count = old
+        .get(from..old_end)?
         .iter()
-        .zip(&new[at..new_end])
+        .zip(new.get(at..new_end)?)
         .take_while(|(old, new)| moved_equals(old, new, length))
         .count();
     (count > 0).then(|| MovedRun {

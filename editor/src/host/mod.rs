@@ -1023,7 +1023,8 @@ pub fn log_error(message: &str) {
     eprintln!("{message}");
 }
 
-#[cfg(all(test, not(target_family = "wasm")))]
+#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
 mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;

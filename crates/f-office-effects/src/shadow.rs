@@ -31,9 +31,6 @@ pub(crate) const MOST_STROKE_PIXELS: f64 = 4_096.0;
 /// The steps from no cover to full cover in which a blurred cover becomes an alpha.
 const COVER_STEPS: u64 = 1 << 16;
 
-/// The terms of the power series of the exponential after the first.
-const TERMS: u32 = 20;
-
 /// A point of the picture in pixels from its top left corner.
 type Point = (f64, f64);
 
@@ -706,7 +703,7 @@ pub(crate) fn blur(covers: Vec<f64>, (columns, rows): (usize, usize), sigma: f64
 fn weights(sigma: f64, reach: usize, used: usize) -> Vec<f64> {
     let gauss = |distance: usize| {
         let d = middle(distance) - 0.5;
-        exp_negative(d * d / (2.0 * sigma * sigma))
+        crate::math::exp_negative(d * d / (2.0 * sigma * sigma))
     };
     let sum = (1..=reach).map(gauss).sum::<f64>() * 2.0 + 1.0;
     (0..=reach.min(used)).map(|d| gauss(d) / sum).collect()
@@ -747,28 +744,6 @@ fn value(values: &[f64], at: usize) -> f64 {
     values.get(at).copied().unwrap_or(0.0)
 }
 
-/// e to the power of -`t`, for `t` of 0 or more: the power series of e to the power of -`u`,
-/// with `u` the half of `t` taken until it is at most a half, squared as many times as `t` was
-/// halved. It uses additions, multiplications and divisions alone, so that it is the same on
-/// every machine.
-fn exp_negative(t: f64) -> f64 {
-    let mut u = t;
-    let mut halvings = 0;
-    while u > 0.5 {
-        u /= 2.0;
-        halvings += 1;
-    }
-    let (mut term, mut sum) = (1.0, 1.0);
-    for n in 1..=TERMS {
-        term *= -u / f64::from(n);
-        sum += term;
-    }
-    for _ in 0..halvings {
-        sum *= sum;
-    }
-    sum
-}
-
 /// The alpha of a pixel of blurred cover `cover` at opacity `opacity` 100,000ths: the cover in
 /// [`COVER_STEPS`], times the opacity, of 255, rounded to the nearest level, a half up.
 #[expect(
@@ -786,18 +761,6 @@ pub(crate) fn alpha(cover: f64, opacity: u64) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn takes_the_exponential_as_the_platform_within_a_tiny_error() {
-        for step in 0..=400 {
-            let t = f64::from(step) / 40.0;
-            let exact = (-t).exp();
-            assert!(
-                (exp_negative(t) - exact).abs() <= 1e-15 + exact * 1e-13,
-                "{t}"
-            );
-        }
-    }
 
     #[test]
     fn rounds_the_full_cover_to_the_plateau_of_the_opacity() {

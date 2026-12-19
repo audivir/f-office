@@ -239,7 +239,7 @@ impl LatencyQuantiles {
         sorted.sort_by(f64::total_cmp);
         let at = |share: f64| -> f64 {
             let idx = ((sorted.len() - 1) as f64 * share).round() as usize;
-            sorted[idx]
+            sorted.get(idx).copied().unwrap_or(0.0)
         };
         let sum: f64 = sorted.iter().sum();
         Self {
@@ -247,7 +247,7 @@ impl LatencyQuantiles {
             p50_ms: at(0.50),
             p95_ms: at(0.95),
             p99_ms: at(0.99),
-            max_ms: sorted[sorted.len() - 1],
+            max_ms: sorted.last().copied().unwrap_or(0.0),
             mean_ms: sum / sorted.len() as f64,
         }
     }

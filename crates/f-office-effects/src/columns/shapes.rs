@@ -497,7 +497,7 @@ impl Light {
                 2.0 * lit * normal[2] - light[2],
             ];
             let facing = dot(mirror, self.toward_viewer).max(0.0);
-            (HIGHLIGHT * facing.powf(SHININESS)).min(255.0)
+            (HIGHLIGHT * crate::math::pow_unit(facing, SHININESS)).min(255.0)
         } else {
             0.0
         };

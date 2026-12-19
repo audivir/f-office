@@ -137,7 +137,7 @@ fn slice_triangles<'a>(
         let low = [(p0.0, p0.1, bottom), (p1.0, p1.1, bottom)].map(|p| camera.project(p));
         let high = [(p0.0, p0.1, top), (p1.0, p1.1, top)].map(|p| camera.project(p));
         let (x, y) = (x0 + x1, y0 + y1);
-        let length = x.hypot(y);
+        let length = crate::math::norm2(x, y);
         let wall_normal = (x / length, y / length, 0.0);
         let (t0, t1) = (param(x0, y0), param(x1, y1));
         out.push(Triangle {
@@ -280,7 +280,7 @@ fn push_edge(
     out: &mut Vec<Triangle>,
 ) {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
-    let len = dx.hypot(dy);
+    let len = crate::math::norm2(dx, dy);
     if len == 0.0 {
         return;
     }

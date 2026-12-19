@@ -289,11 +289,14 @@ impl Viewport {
         for (page, change) in changes {
             if changed.last() != Some(&page) {
                 changed.push(page);
-                self.page_versions[page] = version;
+                if let Some(slot) = self.page_versions.get_mut(page) {
+                    *slot = version;
+                }
                 self.lane.page_changed(page, self.layout_revision);
             }
-            let unshown = &mut self.unshown[page];
-            *unshown = Some(unshown.map_or(change, |earlier| earlier.and(change)));
+            if let Some(unshown) = self.unshown.get_mut(page) {
+                *unshown = Some(unshown.map_or(change, |earlier| earlier.and(change)));
+            }
         }
         let outline_t0 = web_time::Instant::now();
         let outline_ms = if outline_dirty {
@@ -923,7 +926,7 @@ impl Viewport {
         let (anchor, focus) = self.viewer.selection()?;
         let caret = frame.caret.or_else(|| {
             let end = usize::from(focus.at >= anchor.at);
-            frame.selection_ends[end]
+            frame.selection_ends.get(end).copied().flatten()
         })?;
         Some(self.in_viewport(frame, caret))
     }

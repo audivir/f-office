@@ -339,46 +339,21 @@ fn push_oblique_stroke(
     let from = stroke.from.map(pixels);
     let to = stroke.to.map(pixels);
     let half = f64::midpoint(projection.scale.0, projection.scale.1) * pixels(stroke.width) / 2.0;
-    if half <= 0.0 {
-        return;
-    }
     let (ax, ay) = projection.project((from[0], from[1], from[2]));
     let (bx, by) = projection.project((to[0], to[1], to[2]));
-    let (dx, dy) = (bx - ax, by - ay);
-    let len = dx.hypot(dy);
-    if len == 0.0 {
-        return;
+    let a = Projected {
+        x: ax,
+        y: ay,
+        depth: map_depth(from, -0.004),
+    };
+    let b = Projected {
+        x: bx,
+        y: by,
+        depth: map_depth(to, -0.004),
+    };
+    if let Some(tris) = line_quad_triangles((a, b), half, stroke.color) {
+        faces.triangles.extend(tris);
     }
-    let (ux, uy) = (dx / len * half, dy / len * half);
-    let (nx, ny) = (-uy, ux);
-    let da = map_depth(from, -0.004);
-    let db = map_depth(to, -0.004);
-    let a0 = Projected {
-        x: ax - ux - nx,
-        y: ay - uy - ny,
-        depth: da,
-    };
-    let b0 = Projected {
-        x: bx + ux - nx,
-        y: by + uy - ny,
-        depth: db,
-    };
-    let b1 = Projected {
-        x: bx + ux + nx,
-        y: by + uy + ny,
-        depth: db,
-    };
-    let a1 = Projected {
-        x: ax - ux + nx,
-        y: ay - uy + ny,
-        depth: da,
-    };
-    faces
-        .triangles
-        .push(Triangle::solid([a0, b0, b1], stroke.color));
-    faces
-        .triangles
-        .push(Triangle::solid([a0, b1, a1], stroke.color));
 }
 
 /// Paints the back wall, left side wall, and floor quads and borders before gridlines and columns,
@@ -521,23 +496,65 @@ impl Faces {
 
     /// Adds the line from `from` to `to`, `half` on each side and past each end, in `color`.
     fn line(&mut self, (from, to): ((f64, f64), (f64, f64)), half: f64, color: [u8; 3]) {
-        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
-        let length = (dx * dx + dy * dy).sqrt();
-        if length == 0.0 || half <= 0.0 {
-            return;
+        let depth = 1.0 / f64::from(self.count + 1);
+        let a = Projected {
+            x: from.0,
+            y: from.1,
+            depth,
+        };
+        let b = Projected {
+            x: to.0,
+            y: to.1,
+            depth,
+        };
+        if let Some(tris) = line_quad_triangles((a, b), half, color) {
+            self.count += 1;
+            self.triangles.extend(tris);
         }
-        let (ux, uy) = (dx / length * half, dy / length * half);
-        let (nx, ny) = (-uy, ux);
-        self.quad(
-            [
-                (from.0 - ux - nx, from.1 - uy - ny),
-                (to.0 + ux - nx, to.1 + uy - ny),
-                (to.0 + ux + nx, to.1 + uy + ny),
-                (from.0 - ux + nx, from.1 - uy + ny),
-            ],
-            color,
-        );
     }
+}
+
+/// Builds the two triangles of a screen-space line quad from `a` to `b`, expanded by `half`
+/// pixels on each side and past each end, or `None` when degenerate.
+pub(super) fn line_quad_triangles(
+    (a, b): (Projected, Projected),
+    half: f64,
+    color: [u8; 3],
+) -> Option<[Triangle; 2]> {
+    if half <= 0.0 {
+        return None;
+    }
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = crate::math::norm2(dx, dy);
+    if length == 0.0 {
+        return None;
+    }
+    let (ux, uy) = (dx / length * half, dy / length * half);
+    let (nx, ny) = (-uy, ux);
+    let a0 = Projected {
+        x: a.x - ux - nx,
+        y: a.y - uy - ny,
+        depth: a.depth,
+    };
+    let b0 = Projected {
+        x: b.x + ux - nx,
+        y: b.y + uy - ny,
+        depth: b.depth,
+    };
+    let b1 = Projected {
+        x: b.x + ux + nx,
+        y: b.y + uy + ny,
+        depth: b.depth,
+    };
+    let a1 = Projected {
+        x: a.x - ux + nx,
+        y: a.y - uy + ny,
+        depth: a.depth,
+    };
+    Some([
+        Triangle::solid([a0, b0, b1], color),
+        Triangle::solid([a0, b1, a1], color),
+    ])
 }
 
 /// `length` in pixels.

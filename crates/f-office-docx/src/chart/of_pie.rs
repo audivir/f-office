@@ -10,14 +10,11 @@ use f_office_units::scale::TENTHS;
 use f_office_warnings::Warnings;
 use f_office_xml::{Document, NodeId};
 
-use super::pie::{
-    PIE_LABEL_POSITIONS, PieGroup, RadialFrame, label_place, pie_slice_fills, radial_part,
-    style_slice_outline,
-};
+use super::pie::{PieGroup, RadialFrame, pie_style_outline, radial_part};
 use super::{
     ChartGroup, ChartModel, ChartReason, Decimal, DrawingMlWarning, Group, LineExtraMarkup, Look,
-    Part, PieLabelPlace, PlotRules, Series, SeriesFill, SliceFill, SliceOutline, StylePalette,
-    StyleRow, chart_style_modes, read_value, style_color_for, style_outline_color, value,
+    Part, PieLabelPlace, PlotRules, SliceFill, SliceOutline, StylePalette, StyleRow,
+    chart_style_modes, read_value, style_color_for, value,
 };
 use crate::ns::C;
 use crate::params::{
@@ -218,68 +215,37 @@ pub(super) fn part(
     }
     let (_, _, palette, style_row, line_mode) = chart_style_modes(style, rules);
     let style_look = palette.is_some();
-    let uniform_colors = of_pie.pie.uniform_colors;
-    let series_count = of_pie.pie.series.len();
-    let first = of_pie
-        .pie
-        .series
-        .into_iter()
-        .next()
-        .ok_or(ChartReason::NoSeries)?;
-    let label_place = label_place(&first.labels, of_pie.pie.label_position)?;
     let mut warnings = Warnings::new();
-    let values = first.values.drawn((true, false, blanks), rules)?;
-    let point_count = values.len();
-    let slice_style = of_pie_slice_style(palette, uniform_colors, series_count);
-    let shadows = super::series_shadows(vec![super::SeriesShadows::of(
-        first.shadow.clone(),
-        &of_pie.pie.point_fills,
-    )]);
-    let fills = pie_slice_fills(
-        (first.fill, first.gradient),
-        of_pie.pie.point_fills,
-        (point_count, slice_style, rules.draws_style_look()),
+    let resolved = of_pie.pie.resolve_first_series(
+        (palette, style_row),
+        (blanks, rules),
+        &text,
         &mut warnings,
     )?;
-    let (other_fill, outlines, other_outline, ser_lines) = resolve_of_pie_looks(
+    let (other_fill, other_outline, ser_lines) = resolve_of_pie_extras(
         doc,
-        (&fills, of_pie.pie.outlines, of_pie.ser_lines),
+        (&resolved.fills, of_pie.ser_lines),
         (
             palette,
             style_row,
-            uniform_colors,
-            series_count,
-            point_count,
+            resolved.uniform_colors,
+            resolved.series_count,
+            resolved.point_count,
             of_pie.ser_lines_written_sppr,
         ),
         &mut warnings,
     )?;
-    let labels = first.labels.drawn(
-        (&PIE_LABEL_POSITIONS, true, false, true, rules),
-        &text,
-        &mut warnings,
-    );
-    let series_fill = match fills.first().ok_or(ChartReason::NoSeries)? {
-        SliceFill::Color(color) => SeriesFill::Color(color.clone()),
-        SliceFill::Gradient(gradient) => SeriesFill::Gradient(gradient.clone()),
-    };
-    let series = vec![Series {
-        fill: series_fill,
-        values,
-        name: first.name,
-        labels,
-    }];
     let group = ChartGroup::OfPie(Box::new(OfPieGroup {
         of_type: of_pie.of_type,
         split: of_pie.split,
         gap_width: of_pie.gap_width,
         second_pie_size: of_pie.second_pie_size,
         ser_lines,
-        fills,
-        outlines,
+        fills: resolved.fills,
+        outlines: resolved.outlines,
         other_fill,
         other_outline,
-        labels: label_place,
+        labels: resolved.label_place,
     }));
     let frame = RadialFrame {
         legend,
@@ -292,39 +258,21 @@ pub(super) fn part(
     radial_part(
         doc,
         frame,
-        (series, Vec::new(), shadows, Some(first.categories), group),
+        (
+            resolved.series,
+            Vec::new(),
+            resolved.shadows,
+            Some(resolved.categories),
+            group,
+        ),
         (style_look, line_mode, rules),
         warnings,
     )
 }
 
-fn of_pie_slice_style(
-    palette: Option<StylePalette>,
-    uniform_colors: bool,
-    series_count: usize,
-) -> super::pie::SliceStyle {
-    match palette {
-        None => super::pie::SliceStyle::Unstyled,
-        Some(p) if uniform_colors => super::pie::SliceStyle::BySeries {
-            palette: p,
-            index: 0,
-            count: series_count,
-        },
-        Some(p) => super::pie::SliceStyle::ByPoint(p),
-    }
-}
-
-#[expect(
-    clippy::type_complexity,
-    reason = "private helper returning the four resolved ofPieChart look components"
-)]
-fn resolve_of_pie_looks(
+fn resolve_of_pie_extras(
     doc: &Document,
-    (fills, written_outlines, ser_lines_markup): (
-        &[SliceFill],
-        super::pie::WrittenOutlines,
-        Option<LineExtraMarkup>,
-    ),
+    (fills, ser_lines_markup): (&[SliceFill], Option<LineExtraMarkup>),
     (palette, style_row, uniform_colors, series_count, point_count, written_sppr): (
         Option<StylePalette>,
         StyleRow,
@@ -334,15 +282,7 @@ fn resolve_of_pie_looks(
         bool,
     ),
     warnings: &mut Warnings<DrawingMlWarning>,
-) -> Result<
-    (
-        SliceFill,
-        Vec<Option<SliceOutline>>,
-        Option<SliceOutline>,
-        Option<ShapeLook>,
-    ),
-    ChartReason,
-> {
+) -> Result<(SliceFill, Option<SliceOutline>, Option<ShapeLook>), ChartReason> {
     let other_fill = palette
         .and_then(|p| {
             let (slot, total) = if uniform_colors {
@@ -360,17 +300,14 @@ fn resolve_of_pie_looks(
             },
             SliceFill::Color,
         );
-    let outline_for = |index: usize| {
-        let palette = palette?;
-        let (slot, total) = if uniform_colors {
-            (0, series_count)
-        } else {
-            (index, point_count)
-        };
-        style_outline_color(style_row, palette, slot, total).map(style_slice_outline)
-    };
-    let outlines = written_outlines.slices(point_count, outline_for);
-    let other_outline = outline_for(point_count);
+    let other_outline = pie_style_outline(
+        palette,
+        style_row,
+        uniform_colors,
+        series_count,
+        point_count,
+        point_count,
+    );
     let ser_lines = match ser_lines_markup {
         None => None,
         Some(markup) if written_sppr => Some(markup.resolve(doc, warnings)?),
@@ -383,5 +320,5 @@ fn resolve_of_pie_looks(
             )),
         )),
     };
-    Ok((other_fill, outlines, other_outline, ser_lines))
+    Ok((other_fill, other_outline, ser_lines))
 }
