@@ -297,6 +297,21 @@ impl EditableLayoutEngine {
         (fonts, art): (&FontDb, &ArtPictures),
         last_visible_page: Option<usize>,
     ) -> Result<Self, Error> {
+        let mut engine = Self::read(package, options, last_visible_page)?;
+        match last_visible_page {
+            Some(last) if engine.opens_in_steps() => engine.open_in_steps(last, (fonts, art)),
+            _ => engine.run_full_layout(ReflowReason::Document, (fonts, art)),
+        };
+        Ok(engine)
+    }
+
+    /// The engine of `package` read with `options` and with the viewport horizon
+    /// `last_visible_page`, before its first layout: it holds no page yet.
+    fn read(
+        package: Package,
+        options: Options,
+        last_visible_page: Option<usize>,
+    ) -> Result<Self, Error> {
         let profile = options.profile().map_err(Error::Configuration)?;
         let mut parsed = ParsedDocx::parse(&package, &options, &profile)?;
         let doc_flags = DocFeatureFlags::of(&parsed, &[&parsed.body.blocks]);
@@ -304,7 +319,7 @@ impl EditableLayoutEngine {
         let buffer_fills =
             compute_buffer_fills(&mut parsed.body.blocks, parsed.reader, &rel_target_lens);
         let projection = Box::new(Projection::read(&package, &parsed)?);
-        let mut engine = Self {
+        Ok(Self {
             opened: package.clone(),
             package,
             options,
@@ -331,12 +346,7 @@ impl EditableLayoutEngine {
             stamps: Vec::new(),
             projection,
             source_left: false,
-        };
-        match last_visible_page {
-            Some(last) if engine.opens_in_steps() => engine.open_in_steps(last, (fonts, art)),
-            _ => engine.run_full_layout(ReflowReason::Document, (fonts, art)),
-        };
-        Ok(engine)
+        })
     }
 
     /// Convenience wrapper over [`Self::open`] opening a DOCX byte slice with default OPC limits.

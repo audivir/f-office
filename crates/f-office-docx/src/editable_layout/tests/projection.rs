@@ -158,7 +158,7 @@ fn check_fresh_package(
     engine.assert_windows_fresh();
     assert_eq!(engine.pages().len(), fresh.list.pages().len());
     assert_first_pages_match(engine, &fresh, engine.pages().len());
-    let opened = EditableLayoutEngine::open_bytes(bytes, options, (fonts, art), None).unwrap();
+    let opened = EditableLayoutEngine::read(package, options, None).unwrap();
     let mut blocks = engine.parsed.body.blocks.clone();
     let fresh_paragraphs = crate::body::all_paragraphs(&opened.parsed.body.blocks);
     for (paragraph, fresh) in crate::body::paragraphs_mut(&mut blocks)
