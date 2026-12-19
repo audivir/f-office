@@ -3559,8 +3559,8 @@ pub enum GapRow {
     FirstFace,
     /// The first glyph of the part's lowest script level that stands where the shifts of the
     /// parts that hold it put it, the first glyph of that level where none does, gives the row.
-    /// A glyph at a place of its own in whole dots in the layout, as a delimiter or an n-ary
-    /// operator that grows or an accent, is measured where the device draws it, at its whole-dot
+    /// A glyph at a place of its own in whole dots in the layout, as a delimiter, the slash of a
+    /// linear fraction or an accent, is measured where the device draws it, at its whole-dot
     /// place with its drawn lift, not at its exact place from the row. A root sign and its bar,
     /// which only the drawing puts at a place of their own, stay at their exact place from the
     /// row.

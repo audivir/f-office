@@ -381,8 +381,9 @@ pub enum MathPlace {
     /// Where the shifts of the parts that hold it put it, with their shift rest.
     #[default]
     Shifted,
-    /// At a place of its own in whole dots, which keeps no shift rest: a delimiter or an n-ary
-    /// operator that grows, an accent over its base and the parts of a vertical assembly.
+    /// At a place of its own in whole dots, which keeps no shift rest: a delimiter, also one that
+    /// keeps its base glyph, the slash of a linear or skewed fraction, an accent over its base and
+    /// the parts of a vertical assembly.
     Own,
     /// At the place that the layout gives it from its row, drawn at a place of its own in whole
     /// dots, which keeps no shift rest: a radical's root sign and its bar.
