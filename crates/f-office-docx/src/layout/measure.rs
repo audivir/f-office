@@ -4104,12 +4104,18 @@ impl Layout<'_> {
         decisions::header_footer_break(&context.quirks, || self.mark_face_of(props, direction))
     }
 
+    /// Measures a tab character of a run of the properties `props`. A tab in hidden text takes no
+    /// room, as the text has no glyphs.
+    fn measure_tab(&mut self, props: &RunProps, pieces: &mut Vec<Piece>) {
+        if !props.hidden.unwrap_or(false) {
+            pieces.push(Piece::Tab(self.shaper.face(props, true)));
+        }
+    }
+
     fn measure_content(&mut self, content: &Content, props: &RunProps, pieces: &mut Vec<Piece>) {
         match content {
             Content::Text(text) => self.measure_text(text, props, pieces),
-            // A tab in hidden text takes no room, as the text has no glyphs.
-            Content::Tab if props.hidden.unwrap_or(false) => {}
-            Content::Tab => pieces.push(Piece::Tab(self.shaper.face(props, true))),
+            Content::Tab => self.measure_tab(props, pieces),
             Content::PositionTab { kind, leader } => {
                 let stop = self.position_stop(*kind, *leader);
                 pieces.push(Piece::PositionTab(self.shaper.face(props, true), stop));

@@ -3155,7 +3155,7 @@ fn second_cell_x_around(
     };
     let first = cell(
         100,
-        &format!(r#"{lead}<w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"#),
+        &format!(r"{lead}<w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"),
     );
     let second = cell(12000, &p("b"));
     let (below, beside) = (
