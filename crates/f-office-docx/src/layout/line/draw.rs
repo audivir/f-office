@@ -803,11 +803,7 @@ impl Layout<'_> {
         if natural.slots.is_empty() {
             return DeviceStretchCursor::new(Vec::new());
         }
-        let total_dots = room_dots(
-            &self.device,
-            (slots, origin),
-            (exact_end, natural.start_dot, natural.end_dot),
-        );
+        let total_dots = room_dots(&self.device, slots, origin, (exact_end, natural.end_dot));
         // The segment of the device's own edge check: the line's numbers hold a limit and a
         // segment that never stop its steps, because such a line steps without it.
         let segment = match self.device.advances() {
@@ -3850,26 +3846,27 @@ impl DeviceStretchCursor {
 
 /// The whole dots of the room of a pre-Mode-15 non-last script-justified line with the slots
 /// `slots`, whose text ends exactly at `exact_end` and whose glyphs, by the device's steps alone,
-/// start at the dot `start_dot` and end at the dot `end_dot`: on a line whose gaps between Thai
-/// clusters take its room, its width as Word counts it in whole parts of 1/4,096 pt
-/// (`Origin::parts_width`) less the device's steps, a half dot up; on another line, from the dot
-/// nearest the exact end of its text and the rest of its spaces' shares.
+/// end at the dot `end_dot`: on a line whose gaps between Thai clusters take its room, from that
+/// dot to the line's right edge as Word counts it, with the column and the right indent each in
+/// whole parts of 1/4,096 pt (`Origin::right_edge_parts`), a half dot up; on another line, from
+/// the dot nearest the exact end of its text and the rest of its spaces' shares.
 fn room_dots(
     device: &Device,
-    (slots, origin): (decisions::DeviceSlots, &Origin),
-    (exact_end, start_dot, end_dot): (Length, Option<Length>, Length),
+    slots: decisions::DeviceSlots,
+    origin: &Origin,
+    (exact_end, end_dot): (Length, Length),
 ) -> i64 {
     let at_exact_end = || {
         let target = device.snap(exact_end + origin.space_rest);
         device.count(target - end_dot, Rounding::HalfUp)
     };
-    match (slots, start_dot) {
-        (decisions::DeviceSlots::ClusterGaps, Some(start)) => {
-            let (width, (lost, per)) = origin.parts_width;
-            let room = i128::from((start + width - end_dot).units()) * per - lost;
+    match slots {
+        decisions::DeviceSlots::ClusterGaps => {
+            let (right_edge, (lost, per)) = origin.right_edge_parts;
+            let room = i128::from((origin.edge + right_edge - end_dot).units()) * per - lost;
             device.count_exact(room, per).unwrap_or_else(at_exact_end)
         }
-        _ => at_exact_end(),
+        decisions::DeviceSlots::None | decisions::DeviceSlots::StretchedSpaces => at_exact_end(),
     }
 }
 
@@ -6341,7 +6338,7 @@ mod tests {
             grid_shift: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
-            parts_width: (Length::ZERO, (0, 1)),
+            right_edge_parts: (Length::ZERO, (0, 1)),
             counted_shares: None,
             mark_shrink: crate::layout::line::MarkShrink::None,
             mark_sides: crate::layout::line::MarkSides::BlankHalf,
@@ -7344,30 +7341,33 @@ mod tests {
     }
 
     #[test]
-    fn room_dots_count_a_line_on_a_half_dot_from_its_width_in_whole_parts() {
+    fn room_dots_count_a_line_on_a_half_dot_to_its_right_edge_in_whole_parts() {
         use crate::layout::decisions::DeviceSlots;
         let device = Device::per_inch(600).unwrap();
         let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
-        // A column of 9,360 twips, and a line 3,892.5 dots wide whose glyphs step 3,890 dots: a
-        // room of 2.5 dots, with the line's left indent `start`.
-        let room = |slots: DeviceSlots, start: i64| {
-            let width = twips(9_342);
-            let rounding = super::super::width_parts_rounding(twips(9_360), twips(start), width);
+        // A column of 9,360 twips, and a line with a left indent of 12 twips (5 dots) whose right
+        // edge lies `edge` twips past the column's edge, on a half dot, and whose glyphs end on
+        // the dot `end`, 2.5 dots before it.
+        let room = |slots: DeviceSlots, (edge, end): (i64, i64)| {
+            let start = twips(12);
+            let width = twips(edge) - start;
             let origin = super::Origin {
-                parts_width: (width, rounding),
+                right_edge_parts: (
+                    twips(edge),
+                    super::super::right_edge_parts_rounding(twips(9_360), start, width),
+                ),
                 ..test_origin()
             };
-            let ends = (width, Some(Length::ZERO), device.dots(3_890));
-            super::room_dots(&device, (slots, &origin), ends)
+            super::room_dots(&device, slots, &origin, (twips(edge), device.dots(end)))
         };
-        // The right indent of 18 twips, 3,686.4 parts of 1/4,096 pt, rounds to 3,686: the line
-        // counts 0.4 part wider, and its room rounds up.
-        assert_eq!(room(DeviceSlots::ClusterGaps, 0), 3);
-        // The left indent of 7 twips (1,433.6 parts) and the right indent of 11 (2,252.8) round
-        // up, and the line counts 0.6 part narrower: its room rounds down.
-        assert_eq!(room(DeviceSlots::ClusterGaps, 7), 2);
+        // The right indent of 18 twips, 3,686.4 parts of 1/4,096 pt, rounds to 3,686: the edge
+        // counts 0.4 part further right, and the room rounds up.
+        assert_eq!(room(DeviceSlots::ClusterGaps, (9_342, 3_890)), 3);
+        // The right indent of 6 twips, 1,228.8 parts, rounds to 1,229: the edge counts 0.2 part
+        // further left, and the room rounds down.
+        assert_eq!(room(DeviceSlots::ClusterGaps, (9_354, 3_895)), 2);
         // The stretched spaces of a line justified with kashidas count from its exact end.
-        assert_eq!(room(DeviceSlots::StretchedSpaces, 7), 3);
+        assert_eq!(room(DeviceSlots::StretchedSpaces, (9_354, 3_895)), 3);
     }
 
     #[test]

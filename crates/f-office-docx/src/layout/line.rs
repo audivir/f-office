@@ -184,11 +184,11 @@ struct Origin {
     /// On a justified line, the part of the free space that those equal shares leave: how far
     /// the line's right edge lies past the exact right edge of its text.
     space_rest: Length,
-    /// The line's width as F-Office keeps it, and what rounding the column, the left indent and
+    /// The line's right edge past `edge` as F-Office keeps it, and what rounding the column and
     /// the right indent each to whole parts of 1/4,096 pt takes from it
-    /// ([`width_parts_rounding`]), as a numerator over a positive denominator in half-EMUs: the
-    /// line's width as Word counts it.
-    parts_width: (Length, (i128, i128)),
+    /// ([`right_edge_parts_rounding`]), as a numerator over a positive denominator in half-EMUs:
+    /// the line's right edge as Word counts it.
+    right_edge_parts: (Length, (i128, i128)),
     /// On a justified line of a target that counts other shares in the edge check of right-edge
     /// steps (`EdgeShares::ExactFree`), the shares that the check counts.
     counted_shares: Option<CountedShares>,
@@ -373,12 +373,6 @@ impl Layout<'_> {
         room_at_least_zero(spread, self.free_rounding(line))
     }
 
-    /// The width of a line at `place` as Word counts it ([`Origin::parts_width`]).
-    fn parts_width(&self, place: &LinePlace) -> (Length, (i128, i128)) {
-        let rounding = width_parts_rounding(self.column.width, place.start, place.width);
-        (place.width, rounding)
-    }
-
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
     /// target whose edge check counts Word's shares, where the line's `shift` spreads its free
     /// space with `shares` (and `mark_shrink`): nothing on another target.
@@ -392,7 +386,8 @@ impl Layout<'_> {
         decisions::counted_edge_shares(&self.context.quirks, || {
             let mut lost = self.free_rounding(line);
             if line.fit_width() + shift.spread == place.width {
-                let (_, (w_lost, w_per)) = self.parts_width(&place);
+                let (w_lost, w_per) =
+                    width_parts_rounding(self.column.width, place.start, place.width);
                 lost =
                     f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
             }
@@ -1394,7 +1389,10 @@ impl Layout<'_> {
             grid_shift: self.column.left + place.start - from - left,
             space_extra: shares.per_space,
             space_rest: shares.rest,
-            parts_width: self.parts_width(&place),
+            right_edge_parts: (
+                place.start + place.width,
+                right_edge_parts_rounding(self.column.width, place.start, place.width),
+            ),
             counted_shares,
             mark_shrink: ea.mark_shrink,
             mark_sides: self.mark_sides(),
@@ -1723,15 +1721,34 @@ pub(super) fn first_text_place(line: &Line) -> u32 {
 /// subtracting this from `width` yields the line's available width in whole `1/4,096 pt` parts as
 /// Word computes it for [`CountedShares`].
 fn width_parts_rounding(column: Length, start: Length, width: Length) -> (i128, i128) {
+    let right = column - start - width;
+    let rounded = nearest_parts(column) - nearest_parts(start) - nearest_parts(right);
+    parts_rounding(width, rounded)
+}
+
+/// What rounding `column` and the remaining right indent `column - start - width` each to whole
+/// `1/4,096 pt` (half away from zero) takes from the line's right edge `start + width`, as a
+/// numerator over a positive denominator in half-EMUs: subtracting this from the edge yields the
+/// line's right edge in whole `1/4,096 pt` parts as Word counts it for the room of a justified
+/// line whose gaps between Thai clusters take it.
+fn right_edge_parts_rounding(column: Length, start: Length, width: Length) -> (i128, i128) {
+    let right = column - start - width;
+    parts_rounding(start + width, nearest_parts(column) - nearest_parts(right))
+}
+
+/// `length` in whole `1/4,096 pt` (`params::SHARE_PARTS_PER_POINT`), rounded half away from zero.
+fn nearest_parts(length: Length) -> i128 {
+    let whole = i128::from(Length::UNITS_PER_POINT);
+    let num = i128::from(length.units()) * i128::from(params::SHARE_PARTS_PER_POINT);
+    (2 * num + num.signum() * whole) / (2 * whole)
+}
+
+/// What `length` keeps past `rounded` whole `1/4,096 pt`, as a numerator over a positive
+/// denominator in half-EMUs.
+fn parts_rounding(length: Length, rounded: i128) -> (i128, i128) {
     let parts = i128::from(params::SHARE_PARTS_PER_POINT);
     let whole = i128::from(Length::UNITS_PER_POINT);
-    let round_parts = |length: Length| {
-        let num = i128::from(length.units()) * parts;
-        (2 * num + num.signum() * whole) / (2 * whole)
-    };
-    let right = column - start - width;
-    let rounded = round_parts(column) - round_parts(start) - round_parts(right);
-    f_office_units::lowest_terms(i128::from(width.units()) * parts - rounded * whole, parts)
+    f_office_units::lowest_terms(i128::from(length.units()) * parts - rounded * whole, parts)
 }
 
 #[cfg(test)]
