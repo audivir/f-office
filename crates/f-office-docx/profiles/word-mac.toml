@@ -433,6 +433,10 @@ value = "Ink"
 [quirks.FractionGapMinimum]
 value = "Exact"
 
+# A radical's root sign stands exactly at its drawn place, with no shift rest.
+[quirks.RootSignRest]
+value = "Drawn"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

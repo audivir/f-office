@@ -3543,6 +3543,26 @@ pub enum FractionGapMinimum {
 }
 quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 
+/// Where a radical's root sign (`m:rad`) stands exactly, once the device has placed it in whole
+/// dots from the drawn ink of its element: at that drawn place, or at that place moved by the
+/// shift rest of the sign's row, so that the sign keeps its drawn distance from its row at its
+/// exact place too. The gap rules of fractions and the room of the sign's ink read that place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootSignRest {
+    /// At its drawn place: the sign has no shift rest.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Drawn,
+    /// At its drawn place moved by the shift rest of its row: the sign takes the rest of the
+    /// run's face from which it was drawn.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Row,
+}
+quirk!(RootSignRest: Drawn, Row);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10360,6 +10380,8 @@ pub struct Quirks {
     pub(crate) radical_bar_structures: RadicalBarStructures,
     /// See [`FractionGapMinimum`].
     pub(crate) fraction_gap_minimum: FractionGapMinimum,
+    /// See [`RootSignRest`].
+    pub(crate) root_sign_rest: RootSignRest,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11140,6 +11162,7 @@ pub const NAMES: &[&str] = &[
     BarStructureDots::NAME,
     RadicalBarStructures::NAME,
     FractionGapMinimum::NAME,
+    RootSignRest::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11613,6 +11636,7 @@ impl Quirks {
             bar_structure_dots: one(variant)?,
             radical_bar_structures: one(variant)?,
             fraction_gap_minimum: one(variant)?,
+            root_sign_rest: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12054,6 +12078,7 @@ impl Quirks {
             |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.radical_bar_structures),
             |quirks| chosen(quirks.fraction_gap_minimum),
+            |quirks| chosen(quirks.root_sign_rest),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),

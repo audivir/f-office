@@ -321,6 +321,20 @@ impl ShaperSettings {
         }
     }
 
+    /// The shift rest of a radical's root sign that the device placed in whole dots from the
+    /// drawn ink of its element, drawn from a run's face whose shift rest is `row`: none, so
+    /// that the sign stands exactly at its drawn place, or `row`, so that it keeps its drawn
+    /// distance from its row at its exact place too.
+    #[must_use]
+    pub(crate) const fn root_sign_rest(self, row: Length) -> Length {
+        match self.quirks.root_sign_rest {
+            // quirk: RootSignRest::Drawn (src/quirks.rs)
+            crate::quirks::RootSignRest::Drawn => Length::ZERO,
+            // quirk: RootSignRest::Row (src/quirks.rs)
+            crate::quirks::RootSignRest::Row => row,
+        }
+    }
+
     /// The drawn shift of one step of a part of an equation whose shift is `shift`: the shift
     /// itself, or the shift to the nearest dot of the layout device, so that each part stands at
     /// whole dots from its base's drawn place.
