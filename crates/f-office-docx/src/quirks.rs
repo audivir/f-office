@@ -3543,6 +3543,35 @@ pub enum FractionGapMinimum {
 }
 quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 
+/// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
+/// the sign's ink the bar's thickness above the middle of the element's height, whose top is at
+/// least the font's `FlattenedAccentBaseHeight`, and in a display the bar's top at least the
+/// display gap and the bar's thickness above that top; at the size, to the nearest dot, or in
+/// whole dots of the element's box, the sign's glyph box and the size rounded up to whole dots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootSignPlace {
+    /// The sign's place at the size, to the nearest dot, and the bar's top on the nearest dot of
+    /// the top of the sign's ink at the size.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Nearest,
+    /// In whole dots. The element's ink bottom and top lie on the nearest dot, in a box that
+    /// holds the radical's baseline; the least top is `FlattenedAccentBaseHeight` at the size
+    /// rounded up to whole dots, on the nearest dot. The sign's ink height and top lie on the
+    /// nearest dot at the device's pixels per em (the size in dots, a half up), and the bar's
+    /// top on that top. The bar's thickness is `RadicalRuleThickness` at those pixels per em,
+    /// to the nearest 1/64 of a dot and then to the nearest dot. The sign's ink middle lies that
+    /// thickness above the middle of the element's box, a half dot down. In a display, the bar's
+    /// top lies at least that thickness and `RadicalDisplayStyleVerticalGap` at the size rounded
+    /// up to whole dots above the box's top, on the nearest dot, a half up.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WholeDots,
+}
+quirk!(RootSignPlace: Nearest, WholeDots);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10360,6 +10389,8 @@ pub struct Quirks {
     pub(crate) radical_bar_structures: RadicalBarStructures,
     /// See [`FractionGapMinimum`].
     pub(crate) fraction_gap_minimum: FractionGapMinimum,
+    /// See [`RootSignPlace`].
+    pub(crate) root_sign_place: RootSignPlace,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11140,6 +11171,7 @@ pub const NAMES: &[&str] = &[
     BarStructureDots::NAME,
     RadicalBarStructures::NAME,
     FractionGapMinimum::NAME,
+    RootSignPlace::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11613,6 +11645,7 @@ impl Quirks {
             bar_structure_dots: one(variant)?,
             radical_bar_structures: one(variant)?,
             fraction_gap_minimum: one(variant)?,
+            root_sign_place: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12054,6 +12087,7 @@ impl Quirks {
             |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.radical_bar_structures),
             |quirks| chosen(quirks.fraction_gap_minimum),
+            |quirks| chosen(quirks.root_sign_place),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),

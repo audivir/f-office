@@ -871,7 +871,7 @@ use look::{
     Edges, ScriptMove, ScriptScale, background, color, full_size, hold_math_spaces, kerned,
     math_ink_below, math_size_and_rise, outline, scale, size_and_rise, spread, superscript_cap,
 };
-pub use radical::RadicalLengths;
+pub use radical::{RadicalLengths, RadicalUnits};
 pub(crate) use script::mirror;
 use script::{
     FaceSlot, HintLanguage, HintedLatin, HintedSet, SymbolFont, complex_script, face_slot,
@@ -2539,6 +2539,24 @@ impl<'a> Shaper<'a> {
             self.settings
                 .bar_glyph_box(face.size, (low, high), em)
                 .unwrap_or_else(|| (face.scale(low), face.scale(high)))
+        })
+    }
+
+    /// The lowest and the highest point of a glyph's ink from the face's baseline, up positive,
+    /// within the room limit of its face, each on the nearest dot of its exact place at the
+    /// face's size, from the ink in font units, as the device places a radical's root sign in
+    /// whole dots from the ink of its element.
+    #[must_use]
+    pub fn ink_dots(&self, glyph: &Glyph) -> Option<(Length, Length)> {
+        self.measured_ink(glyph, |face, (low, high)| {
+            let em = i128::from(face.metrics.units_per_em.max(1));
+            let size = i128::from(face.size.units());
+            let dot = self.settings.dot;
+            let at = |units: i64| {
+                dot.count_exact(size * i128::from(units), em)
+                    .map_or_else(|| face.scale(units), |dots| dot.dots(dots))
+            };
+            (at(low), at(high))
         })
     }
 

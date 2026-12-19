@@ -299,6 +299,51 @@ impl ShaperSettings {
         }
     }
 
+    /// Where the device places a radical's root sign under `RootSignPlace::WholeDots`, at the
+    /// size `size`: from the bottom and the top `element` of the element's ink above the
+    /// radical's baseline, the bottom and the top `sign` of the sign's ink in font units, and the
+    /// radical's lengths in font units `units`. Returns the rise of the sign's baseline above the
+    /// radical's baseline, and the bottom and the top of the sign's ink above its own baseline,
+    /// whose top is the top of the bar; none under `RootSignPlace::Nearest`, where the sign
+    /// takes its place at the size.
+    #[must_use]
+    pub(crate) fn root_sign_dots(
+        self,
+        size: Length,
+        element: (Length, Length),
+        sign: (i64, i64),
+        units: &super::RadicalUnits,
+    ) -> Option<(Length, (Length, Length))> {
+        match self.quirks.root_sign_place {
+            // quirk: RootSignPlace::Nearest (src/quirks.rs)
+            crate::quirks::RootSignPlace::Nearest => None,
+            // quirk: RootSignPlace::WholeDots (src/quirks.rs)
+            crate::quirks::RootSignPlace::WholeDots => {
+                let half_up = crate::grid::Rounding::HalfUp;
+                let em = units.em.max(1);
+                let up = self.dot.count(size, crate::grid::Rounding::Up);
+                let pixels = self.dot.count(size, half_up);
+                let at = |value: i64, dots: i64| f_office_units::div_round(value * dots, em);
+                let low = self.dot.count(element.0, half_up).min(0);
+                let high = self.dot.count(element.1, half_up).max(0);
+                let top = high.max(at(units.least_top, up));
+                let one = 1_i64 << crate::params::MATH_BAR_FRACTION_BITS;
+                let rule = (at(units.rule * one, pixels) + one / 2).div_euclid(one);
+                let own_top = at(sign.1, pixels);
+                let own_height = at(sign.1 - sign.0, pixels);
+                let centered = (low + top + 2 * rule + own_height - 2 * own_top).div_euclid(2);
+                let rise = if units.display {
+                    let lifted = 2 * (top + rule - own_top) * em + 2 * units.gap * up + em;
+                    centered.max(lifted.div_euclid(2 * em))
+                } else {
+                    centered
+                };
+                let own = (self.dot.dots(own_top - own_height), self.dot.dots(own_top));
+                Some((self.dot.dots(rise), own))
+            }
+        }
+    }
+
     /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
     /// by `by` away from its base or its bar, whose drawn lift is `reference`: with whole dots,
     /// the part stands at the farther, in the move's direction, of its place with its own lift

@@ -220,13 +220,15 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 }
 
 /// Where [`extent`] takes each piece: at its drawn baseline in whole dots of the device, each
-/// glyph by its ink and each bar at its place in the layout, or as the device draws the bar of
+/// glyph by its ink and each bar at its place in the layout; the same with each glyph's ink on
+/// the nearest dot of its exact place ([`Shaper::ink_dots`]); or as the device draws the bar of
 /// a bar structure over or under them, each glyph by its ink as that bar takes it
 /// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
 /// baseline with its shift rest.
 #[derive(Clone, Copy)]
 enum Place<'a> {
     Drawn(&'a Device),
+    DrawnDots(&'a Device),
     BarBase(&'a Device),
     Exact,
 }
@@ -296,6 +298,23 @@ pub(super) fn with_radical_boxes(
         BarExtent::Box => Clear::RadicalAndBarBoxes,
     };
     extent(shaper, Place::Drawn(device), pieces, clear)
+}
+
+/// The lowest and the highest point of `pieces` above the line's baseline as
+/// [`with_radical_boxes`] measures them, with each glyph's ink on the nearest dot of its exact
+/// place at its drawn baseline ([`Shaper::ink_dots`]), as the device places a radical's root
+/// sign in whole dots from its element's box.
+pub(super) fn with_radical_box_dots(
+    shaper: &Shaper,
+    device: &Device,
+    pieces: &[Piece],
+    bars: BarExtent,
+) -> Option<(Length, Length)> {
+    let clear = match bars {
+        BarExtent::Ink => Clear::RadicalBoxes,
+        BarExtent::Box => Clear::RadicalAndBarBoxes,
+    };
+    extent(shaper, Place::DrawnDots(device), pieces, clear)
 }
 
 /// The box of `pieces` as [`boxed`] measures it, where only the bars whose runs lie in a part
@@ -375,6 +394,7 @@ fn extent(
             let (face, (low, high)) = match piece {
                 Piece::Glyph(glyph) => match place {
                     Place::BarBase(_) => (glyph.face, shaper.bar_ink(glyph)?),
+                    Place::DrawnDots(_) => (glyph.face, shaper.ink_dots(glyph)?),
                     Place::Drawn(_) | Place::Exact => (glyph.face, shaper.ink(glyph)?),
                 },
                 Piece::Vinculum {
@@ -390,7 +410,7 @@ fn extent(
                     let (below, above) = clear.held(shaper, (*face, *of), (*below, *above));
                     let (top, thickness) = match place {
                         Place::BarBase(_) => *drawn,
-                        Place::Drawn(_) | Place::Exact => (*top, *thickness),
+                        Place::Drawn(_) | Place::DrawnDots(_) | Place::Exact => (*top, *thickness),
                     };
                     (*face, (top - thickness - below, top + above))
                 }
@@ -399,7 +419,9 @@ fn extent(
             let face = shaper.faces().get(face)?;
             let (low, high) = face.math.room_limit.of((low, high))?;
             let base = match place {
-                Place::Drawn(device) | Place::BarBase(device) => device.shift_dots(face.rise),
+                Place::Drawn(device) | Place::DrawnDots(device) | Place::BarBase(device) => {
+                    device.shift_dots(face.rise)
+                }
                 Place::Exact => face.rise + face.math.shift_rest,
             };
             Some((base + low, base + high))

@@ -4148,6 +4148,55 @@ fn scripts_of_equations_take_the_math_font_sizes_and_shifts() {
 }
 
 #[test]
+fn places_a_root_sign_in_whole_dots_with_the_least_top_and_the_gap_at_the_rounded_size() {
+    use crate::quirks::RootSignPlace;
+    // A device of 600 dots per inch, whose dot is 0.12 pt, and the radical constants of a math
+    // font of 2,048 units per em: a display gap of 345, a bar 133 thick, a least top of 1,250,
+    // and a root sign whose ink runs from 85 units under its baseline to 1,886 over it.
+    let device = per_inch(600);
+    let dots = |count: i64| device.dots(count);
+    let place = |half_points: i64, (low, high): (i64, i64), display, variant| {
+        let settings = super::ShaperSettings {
+            dot: device,
+            ..super::ShaperSettings::base_with(|p| p.with_variant(variant))
+        };
+        let units = super::RadicalUnits {
+            em: 2048,
+            gap: 345,
+            display,
+            rule: 133,
+            least_top: 1250,
+        };
+        settings.root_sign_dots(
+            Length::from_half_points(half_points).unwrap(),
+            (dots(low), dots(high)),
+            (-85, 1886),
+            &units,
+        )
+    };
+    // At 15 pt, 125 dots, the least top of 1,250 units is 76.29 dots, so 76: in whole twips it
+    // would be 77. The element's box runs from 3 dots under the baseline to that least top. The
+    // bar is 8.12 dots thick, so 8; the sign's ink is 120.30 dots high, so 120, and its top
+    // 115.11 dots, so 115. The sign's middle lies 8 dots above the box's middle: its baseline
+    // (-3 + 76 + 16 + 120 - 230) / 2 = -10.5 dots, a half down to 11 dots under the baseline.
+    let sign = Some((dots(-11), (dots(-5), dots(115))));
+    assert_eq!(place(30, (-3, 55), false, RootSignPlace::WholeDots), sign);
+    // In a display, the bar's top lies at least the bar and the gap, 21.06 dots, above the
+    // box's top: 76 + 8 - 115 + 21.06 = -9.94 dots, so the sign rises to 10 dots under the
+    // baseline.
+    let sign = Some((dots(-10), (dots(-5), dots(115))));
+    assert_eq!(place(30, (-3, 55), true, RootSignPlace::WholeDots), sign);
+    // At 16 pt, 133.33 dots: the sign's box and the bar take 133 pixels per em, and the gap
+    // 134 dots, the size rounded up: 22.57 dots. Over a box from 30 dots under the baseline to
+    // 90 over it, the display puts the bar's top 90 + 9 - 122 + 22.57 = -0.43, so 0 dots, from
+    // the top of the sign's box above the baseline, where the middles would put it 19 under.
+    let sign = Some((dots(0), (dots(-6), dots(122))));
+    assert_eq!(place(32, (-30, 90), true, RootSignPlace::WholeDots), sign);
+    // A target that places the sign at the size has no place in whole dots.
+    assert_eq!(place(30, (-3, 55), false, RootSignPlace::Nearest), None);
+}
+
+#[test]
 fn parts_of_equations_are_drawn_at_each_step_in_whole_dots_at_the_rounded_size() {
     use crate::props::MathScript;
     use crate::quirks::MathShiftSize;

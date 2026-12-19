@@ -1340,6 +1340,12 @@ value = "Boxes"
 [quirks.FractionGapMinimum]
 value = "WholeDotsUp"
 
+# The device places a radical's root sign in whole dots: the element's box from its ink on the
+# nearest dots, its least top and the display gap at the size rounded up to whole dots, the
+# sign's ink and the bar's thickness at whole pixels per em, and the bar's top on the sign's box.
+[quirks.RootSignPlace]
+value = "WholeDots"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]
