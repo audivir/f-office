@@ -1909,8 +1909,11 @@ impl Layout<'_> {
                 let insets = Edges {
                     left: drawing.insets.left + horizontal,
                     right: drawing.insets.right + horizontal,
-                    top: drawing.insets.top
-                        + decisions::box_outline_top(&self.context.quirks, half_line),
+                    top: decisions::box_top_inset(
+                        &self.context.quirks,
+                        drawing.insets.top,
+                        half_line,
+                    ),
                     bottom: drawing.insets.bottom + half_line,
                 };
                 // The preset's text rectangle lies on the whole box, mirrored with the shape,
@@ -1947,8 +1950,8 @@ impl Layout<'_> {
 
     /// The height of `drawing`, a text box that fits its text, whose top is at `y`, whose text
     /// runs from `text_top` to `text_end` between `insets`, and whose height in the file is
-    /// `declared`: the exact height of [`fitted_box_height`], which a DrawingML text box takes in
-    /// whole twips where the target says.
+    /// `declared`: the exact height of [`fitted_box_height`], which a DrawingML or VML text box
+    /// takes in whole twips where the target says, and a SmartArt box keeps.
     fn fitted_height(
         &self,
         drawing: &Floating,
@@ -1959,15 +1962,14 @@ impl Layout<'_> {
     ) -> Length {
         let exact = fitted_box_height(text_end, y, insets, declared);
         match drawing.inset_edge {
-            InsetEdge::Inside => decisions::fitted_box_height(
+            InsetEdge::Inside | InsetEdge::Vml => decisions::fitted_box_height(
                 &self.context.quirks,
                 exact,
                 text_end - text_top,
                 (insets.top, insets.bottom),
-                self.outline_width(drawing).div_toward_zero(2),
                 declared,
             ),
-            InsetEdge::Middle | InsetEdge::Vml => exact,
+            InsetEdge::Middle => exact,
         }
     }
 

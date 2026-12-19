@@ -1301,13 +1301,13 @@ fn fits_a_text_box_to_whole_twips_wherever_its_top_lies() {
     use FittedBoxHeight::{Exact, WholeTwips};
     let twip = Length::UNITS_PER_TWIP;
     let whole = |length: Length| length.nearest_whole(twip);
-    // At a top of whole twips, the text is the exact height less the insets of 78.74 twips and
-    // the outline's halves of 5 twips; the rule rounds it, and each inset to 79 twips.
+    // At a top of whole twips, the text starts 84 twips below the box's top, its inset of 78.74
+    // twips and its outline's half of 5 twips rounded together, and ends that sum, 83.74 twips,
+    // above the box's exact bottom; the rule rounds the text and the bottom sum to whole twips.
     let exact = fitted_box_span(("page", 2_000), 0, Exact);
-    let inset = Length::from_emus(50_000).unwrap();
-    let half = Length::from_units(5 * twip);
-    let text = exact - (inset + half) * 2;
-    let rounded = whole(text) + (whole(inset) + half) * 2;
+    let sum = Length::from_emus(50_000).unwrap() + Length::from_units(5 * twip);
+    let text = exact - whole(sum) - sum;
+    let rounded = whole(text) + whole(sum) * 2;
     assert_ne!(rounded, exact);
     assert_eq!(fitted_box_span(("page", 2_000), 0, WholeTwips), rounded);
     // The paragraphs above put the box's top at parts of a twip: the exact height changes with

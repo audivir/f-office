@@ -4387,11 +4387,13 @@ pub enum BoxTextTop {
     /// - class: undocumented
     /// - status: derived
     ExactTop,
-    /// The box's top rounded to the nearest whole twip, and half the outline's width rounded to
-    /// the nearest whole twip, an exact half twip down, as at the left edge
-    /// ([`BoxOutlineLeft::WholeTwipsHalf`]): a box whose top lies 0.6 of a twip past a whole
-    /// twip starts its text from the next whole twip, an outline of 0.48 pt, 9.6 twips, keeps
-    /// the text 5 twips below the top edge, and one of 15 twips 7 twips.
+    /// The box's top rounded to the nearest whole twip, and the top inset with half the
+    /// outline's width rounded together to the nearest whole twip, an exact half twip down: a
+    /// box whose top lies 0.6 of a twip past a whole twip starts its text from the next whole
+    /// twip; with the default inset of 72 twips, an outline of 0.48 pt, 9.6 twips, keeps the
+    /// text 77 twips below the top edge, and one of 15 twips 79 twips; and an inset of 100,000
+    /// EMU, 157.48 twips, with an outline of 0.5 pt keeps it 162 twips below, and with one of
+    /// 0.25 pt 160 twips.
     ///
     /// - class: undocumented
     /// - status: derived
@@ -4399,10 +4401,11 @@ pub enum BoxTextTop {
 }
 quirk!(BoxTextTop: ExactTop, NearestTwipTop);
 
-/// How tall a DrawingML text box that fits its text (`a:spAutoFit`) is: from its top through its
-/// top inset with half its outline, its text, and its bottom inset with half its outline, the two
-/// insets together at most the box's height in the file. A VML text box, and a box whose insets
-/// count from the outline's middle, keep the exact height on every variant.
+/// How tall a text box that fits its text (`a:spAutoFit`, or `mso-fit-shape-to-text:t` in VML)
+/// is: from its top through its top inset with the part of its outline inside the top edge, its
+/// text, and its bottom inset with the part of its outline inside the bottom edge, the two insets
+/// together at most the box's height in the file. A box whose insets count from the outline's
+/// middle, such as a SmartArt box, keeps the exact height on every variant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FittedBoxHeight {
     /// The exact height from the box's top to the end of its text and its bottom inset. This is
@@ -4411,13 +4414,14 @@ pub enum FittedBoxHeight {
     /// - class: undocumented
     /// - status: derived
     Exact,
-    /// The height of the text rounded to the nearest whole twip, a half up, with each inset
-    /// rounded to the nearest whole twip and each half of the outline in whole twips as
-    /// [`BoxTextTop::NearestTwipTop`] takes it, the nearest whole twip with an exact half down.
-    /// The part of a twip by which the box's text starts below its top does not count: a box of
-    /// one line of Calibri at 11 pt with the default insets and an outline of 0.5 pt is 423
-    /// twips tall wherever its top lies, where its exact height is 422.56 twips at a whole twip,
-    /// and with insets of 50,000 EMU (78.74 twips) it is 437 twips tall.
+    /// The height of the text rounded to the nearest whole twip, a half up, with each inset and
+    /// the part of the outline inside its edge rounded together to the nearest whole twip, an
+    /// exact half down, as [`BoxTextTop::NearestTwipTop`] takes the top one. The part of a twip
+    /// by which the box's text starts below its top does not count: a box of one line of
+    /// Calibri at 11 pt with the default insets and an outline of 0.5 pt is 423 twips tall
+    /// wherever its top lies, where its exact height is 422.56 twips at a whole twip; with
+    /// insets of 50,000 EMU (78.74 twips) it is 437 twips tall, and with insets of 100,000 EMU
+    /// (157.48 twips) and an outline of 0.25 pt 589 twips.
     ///
     /// - class: undocumented
     /// - status: derived

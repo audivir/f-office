@@ -3444,13 +3444,12 @@ pub(in crate::layout) fn share_size(quirks: &Quirks, part: Length) -> Length {
     }
 }
 
-/// `half_outline` rounded to the nearest whole twip, an exact half twip down; none for no
-/// outline.
-fn nearest_twip_half_down(half_outline: Length) -> Length {
-    if half_outline <= Length::ZERO {
+/// `length` rounded to the nearest whole twip, an exact half twip down; none for no length.
+fn nearest_twip_half_down(length: Length) -> Length {
+    if length <= Length::ZERO {
         Length::ZERO
     } else {
-        Length::from_units(half_outline.units() + Length::UNITS_PER_TWIP / 2 - 1)
+        Length::from_units(length.units() + Length::UNITS_PER_TWIP / 2 - 1)
             .down_to_whole(Length::UNITS_PER_TWIP)
     }
 }
@@ -3466,42 +3465,42 @@ pub(in crate::layout) fn box_text_top(quirks: &Quirks, box_top: Length) -> Lengt
     }
 }
 
-/// How far below the top edge of a DrawingML text box's outline its text keeps its top inset,
-/// from `half_outline`, the exact half of the outline's width: that half rounded to the nearest
-/// whole twip (an exact half twip down), as at the left edge, under
-/// `BoxTextTop::NearestTwipTop`.
-pub(in crate::layout) fn box_outline_top(quirks: &Quirks, half_outline: Length) -> Length {
+/// How far below the top edge of a DrawingML text box its text starts, from its top `inset`
+/// and `half_outline`, the exact half of the outline's width, which lies inside the edge: their
+/// sum rounded to the nearest whole twip, an exact half twip down, under
+/// `BoxTextTop::NearestTwipTop`, and else their exact sum.
+pub(in crate::layout) fn box_top_inset(
+    quirks: &Quirks,
+    inset: Length,
+    half_outline: Length,
+) -> Length {
     match quirks.box_text_top {
         // quirk: BoxTextTop::NearestTwipTop (src/quirks.rs)
-        BoxTextTop::NearestTwipTop => nearest_twip_half_down(half_outline),
-        BoxTextTop::ExactTop => half_outline,
+        BoxTextTop::NearestTwipTop => nearest_twip_half_down(inset + half_outline),
+        BoxTextTop::ExactTop => inset + half_outline,
     }
 }
 
-/// The height of a DrawingML text box that fits its text, from `exact`, its exact height from
-/// its top to the end of its text and its bottom inset with the insets capped at `declared`, the
-/// box's height in the file: under `FittedBoxHeight::WholeTwips`, the height `text` of its text
-/// rounded to the nearest whole twip, a half up, and its `insets` above and below the text, each
-/// rounded to the nearest whole twip but for `half_outline`, the half of the outline in the
-/// bottom inset, which takes the nearest whole twip with an exact half down, as the top's does.
-/// The two insets together stay at most `declared`, as in `exact`.
+/// The height of a text box that fits its text, from `exact`, its exact height from its top to
+/// the end of its text and its bottom inset with the insets capped at `declared`, the box's
+/// height in the file: under `FittedBoxHeight::WholeTwips`, the height `text` of its text
+/// rounded to the nearest whole twip, a half up, and its insets above and below the text, `top`
+/// and `bottom` with the part of the outline inside each edge, each rounded to the nearest whole
+/// twip with an exact half down. The two insets together stay at most `declared`, as in `exact`.
 pub(in crate::layout) fn fitted_box_height(
     quirks: &Quirks,
     exact: Length,
     text: Length,
     (top, bottom): (Length, Length),
-    half_outline: Length,
     declared: Length,
 ) -> Length {
     match quirks.fitted_box_height {
         FittedBoxHeight::Exact => exact,
         // quirk: FittedBoxHeight::WholeTwips (src/quirks.rs)
         FittedBoxHeight::WholeTwips => {
-            let twip = Length::UNITS_PER_TWIP;
-            let insets = top.nearest_whole(twip)
-                + (bottom - half_outline).nearest_whole(twip)
-                + nearest_twip_half_down(half_outline);
-            text.nearest_whole(twip) + insets - (insets - declared).max(Length::ZERO)
+            let insets = nearest_twip_half_down(top) + nearest_twip_half_down(bottom);
+            text.nearest_whole(Length::UNITS_PER_TWIP) + insets
+                - (insets - declared).max(Length::ZERO)
         }
     }
 }

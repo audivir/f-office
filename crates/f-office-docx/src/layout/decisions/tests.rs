@@ -2,13 +2,13 @@
 
 use super::{
     ChartUnits, GridTies, SingleUnderline, SliceStroke, SolidPaint, TableRules,
-    aligned_check_box_end, area_share, chart_unit_label, chart_units, check_box_cross,
-    check_box_square_top, check_box_strokes, check_box_top, end_space_fit, grid_single_parts,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
-    lowered_picture_ascent, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, screen_form_share, share_size, shrinks_marks_of_every_line, single_underline,
-    slice_stroke, top_band_rows, translucent_paint, upright_across, upright_form,
-    vinculum_rounding, vml_metafile_shift,
+    aligned_check_box_end, area_share, box_top_inset, chart_unit_label, chart_units,
+    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, end_space_fit,
+    fitted_box_height, grid_single_parts, inline_picture_cut, justifies_east_asian,
+    kept_end_spaces, kept_start_moves, lowered_picture_ascent, opening_without_half,
+    own_size_share, play_emf, play_wmf, property_date, screen_form_share, share_size,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
+    upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -20,13 +20,13 @@ use crate::lines::{EndSpaceFit, OpeningWithoutHalf, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AlignedCheckBoxEnd, AreaShare, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
+    AlignedCheckBoxEnd, AreaShare, BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
-    InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom, WmfForm,
-    WrapEdgeMove,
+    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, FittedBoxHeight, GridSingleLine,
+    GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
+    OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize,
+    TranslucentPaint, UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom,
+    WmfForm, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -759,6 +759,55 @@ fn puts_a_size_from_a_share_on_the_nearest_whole_twip_only_where_the_target_does
     assert_eq!(share_size(&nearest, twips(128_520)), twips(128_500));
     let exact = base.with_variant(ShareSize::Exact).quirks();
     assert_eq!(share_size(&exact, twips(130_968)), twips(130_968));
+}
+
+#[test]
+fn rounds_each_inset_of_a_text_box_with_its_part_of_the_outline_where_the_target_does() {
+    let emus = |emus: i64| Length::from_units(2 * emus);
+    // The half of an outline of `emus` EMU.
+    let half = Length::from_units;
+    let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
+    let base = Profile::base();
+    let nearest = base.with_variant(BoxTextTop::NearestTwipTop).quirks();
+    // An inset of 100,000 EMU, 157.48 twips, with the half of an outline of 0.25 pt, 2.5 twips,
+    // starts the text 160 twips below the box's top, and with the half of 0.5 pt 162 twips. The
+    // default inset of 72 twips with the half of 0.75 pt, 7.5 twips, takes the half down.
+    assert_eq!(
+        box_top_inset(&nearest, emus(100_000), half(3_175)),
+        twips(160)
+    );
+    assert_eq!(
+        box_top_inset(&nearest, emus(100_000), half(6_350)),
+        twips(162)
+    );
+    assert_eq!(
+        box_top_inset(&nearest, emus(45_720), half(9_525)),
+        twips(79)
+    );
+    let exact_top = base.with_variant(BoxTextTop::ExactTop).quirks();
+    assert_eq!(
+        box_top_inset(&exact_top, emus(100_000), half(3_175)),
+        emus(100_000) + half(3_175)
+    );
+    // A line of 268.55 twips between the insets of 0.25 pt and 100,000 EMU fills a box of 589
+    // twips; under insets of 0.5 pt and 100,000 EMU and a height of 0.1 in in the file, one of
+    // 413 twips, its insets capped at 144 twips.
+    let text = twips(268) + Length::from_units(698);
+    let whole = base.with_variant(FittedBoxHeight::WholeTwips).quirks();
+    let fitted = |top: Length, bottom: Length, declared: i64| {
+        fitted_box_height(&whole, Length::ZERO, text, (top, bottom), emus(declared))
+    };
+    let bottom = emus(100_000) + half(3_175);
+    assert_eq!(fitted(twips(160), bottom, 457_200), twips(589));
+    let bottom = emus(100_000) + half(6_350);
+    assert_eq!(fitted(twips(162), bottom, 91_440), twips(413));
+    // Under the exact variant the box keeps its exact height.
+    let exact = base.with_variant(FittedBoxHeight::Exact).quirks();
+    let height = twips(588) + Length::from_units(25);
+    assert_eq!(
+        fitted_box_height(&exact, height, text, (twips(160), bottom), emus(457_200)),
+        height
+    );
 }
 
 #[test]
