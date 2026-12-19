@@ -389,6 +389,19 @@ pub enum MathPlace {
     DrawnOwn,
 }
 
+/// What a glyph of a part of a stacked fraction does in the gap rule that moves the part away
+/// from the fraction's bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapRowRole {
+    /// It can give the part its own row, and the rule measures its ink at its exact place from
+    /// that row.
+    Row,
+    /// It gives no row, and the rule measures its ink at its exact place from the row.
+    OnRow,
+    /// It gives no row, and the rule measures its ink where the device draws it.
+    Drawn,
+}
+
 /// How a line gives a run of an equation its room.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum MathRoom {

@@ -344,32 +344,24 @@ impl ShaperSettings {
         }
     }
 
-    /// Whether a glyph of an equation that stands at `place` can give a part of a stacked
-    /// fraction its own row, from which a gap rule measures the part's ink: every glyph, or only
-    /// one that stands where the shifts of the parts that hold it put it, since a glyph at a place
-    /// of its own in whole dots keeps no shift rest.
+    /// What a glyph of an equation that stands at `place` does in the gap rule of a part of a
+    /// stacked fraction: every glyph can give the part its own row and is measured at its exact
+    /// place from it; or only a glyph that stands where the shifts of the parts that hold it put
+    /// it gives the row, a glyph at a place of its own in whole dots in the layout is measured
+    /// where the device draws it, and a root sign and its bar, which only their drawing puts at
+    /// a place of their own, are measured on the row.
     #[must_use]
-    pub(crate) fn gives_gap_row(self, place: super::face::MathPlace) -> bool {
+    pub(crate) fn gap_row_role(self, place: super::face::MathPlace) -> super::face::GapRowRole {
+        use super::face::{GapRowRole, MathPlace};
         match self.quirks.gap_row {
             // quirk: GapRow::FirstFace (src/quirks.rs)
-            crate::quirks::GapRow::FirstFace => true,
+            crate::quirks::GapRow::FirstFace => GapRowRole::Row,
             // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
-            crate::quirks::GapRow::DrawnOwnPlaces => place == super::face::MathPlace::Shifted,
-        }
-    }
-
-    /// Whether a gap rule measures the ink of a glyph of a part of a stacked fraction that stands
-    /// at `place` at its exact place from the part's own row, or where the device draws it: every
-    /// glyph from the row, or a glyph at a place of its own in whole dots in the layout where it
-    /// is drawn, while a root sign, which only its drawing puts at a place of its own, stays on
-    /// the row.
-    #[must_use]
-    pub(crate) fn measures_on_gap_row(self, place: super::face::MathPlace) -> bool {
-        match self.quirks.gap_row {
-            // quirk: GapRow::FirstFace (src/quirks.rs)
-            crate::quirks::GapRow::FirstFace => true,
-            // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
-            crate::quirks::GapRow::DrawnOwnPlaces => place != super::face::MathPlace::Own,
+            crate::quirks::GapRow::DrawnOwnPlaces => match place {
+                MathPlace::Shifted => GapRowRole::Row,
+                MathPlace::DrawnOwn => GapRowRole::OnRow,
+                MathPlace::Own => GapRowRole::Drawn,
+            },
         }
     }
 

@@ -11,7 +11,7 @@ use crate::grid::{Device, GapInk};
 use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
-use crate::text::{FaceIndex, Shaper};
+use crate::text::{FaceIndex, GapRowRole, Shaper};
 
 /// The top and the bottom edge of the bar of a fraction of this size, above the fraction's own
 /// baseline, on dots of the device: its middle lies at the math axis and it is the fraction rule
@@ -142,18 +142,18 @@ impl GapRule {
                     .iter()
                     .filter_map(|piece| {
                         let face = shaper.faces().get(face_of(piece)?)?;
-                        if settings.measures_on_gap_row(face.math.place) {
+                        if settings.gap_row_role(face.math.place) == GapRowRole::Drawn {
+                            let lift = face.math.drawn_lift;
+                            let (low, high) =
+                                piece_extent(shaper, Place::Drawn(device), piece, side.clear())?;
+                            Some((low + lift, high + lift))
+                        } else {
                             let (low, high) =
                                 piece_extent(shaper, Place::Exact, piece, side.clear())?;
                             Some((
                                 row.drawn + (low - row.exact),
                                 row.drawn + (high - row.exact),
                             ))
-                        } else {
-                            let lift = face.math.drawn_lift;
-                            let (low, high) =
-                                piece_extent(shaper, Place::Drawn(device), piece, side.clear())?;
-                            Some((low + lift, high + lift))
                         }
                     })
                     .reduce(widest)?;
@@ -534,7 +534,7 @@ fn lift_change(shaper: &Shaper, pieces: &[Piece], by: Length, reference: Length)
 
 /// The face of the own row of the part `pieces`: its first face of the lowest script level,
 /// below the scripts and the parts of fractions that the part holds, of those that can give the
-/// row where one can ([`crate::text::ShaperSettings::gives_gap_row`]).
+/// row where one can ([`crate::text::ShaperSettings::gap_row_role`]).
 fn row_face(shaper: &Shaper, pieces: &[Piece]) -> Option<FaceIndex> {
     let settings = shaper.settings();
     let rank = |face: FaceIndex| {
@@ -544,7 +544,10 @@ fn row_face(shaper: &Shaper, pieces: &[Piece]) -> Option<FaceIndex> {
                 Some(f_office_fonts::ScriptLevel::Script) => 1,
                 Some(f_office_fonts::ScriptLevel::ScriptOfScript) => 2,
             };
-            (level, !settings.gives_gap_row(found.math.place))
+            (
+                level,
+                settings.gap_row_role(found.math.place) != GapRowRole::Row,
+            )
         })
     };
     pieces
