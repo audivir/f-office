@@ -9,7 +9,10 @@
 //! goes in one place and comes with the same text in another moves. Paired paragraphs compare
 //! by their tokens and their own properties (`super::paragraph`), paired tables by their
 //! properties, grids and rows, and paired rows of as many cells by their properties and the
-//! stories of their cells.
+//! stories of their cells. Rows of other numbers of cells do not pair: the original's row goes
+//! as deleted and the revised row comes as inserted. A mark of a deleted cell (`w:cellDel`)
+//! would not do, since Word keeps such a cell in its grid column, with what it holds, when it
+//! prints the document without markup.
 //!
 //! The paragraph mark of the last paragraph of a container stays: when that paragraph goes,
 //! the mark of the paired paragraph before it goes instead, and the last paragraph takes that
@@ -568,7 +571,8 @@ fn paragraph_likeness(a: &Paragraph, b: &Paragraph) -> Option<u32> {
     (score >= MIN_LIKENESS).then_some(score)
 }
 
-/// How alike the rows `a` and `b` are; none for rows of other numbers of cells.
+/// How alike the rows `a` and `b` are; none for rows of other numbers of cells, which do not
+/// pair.
 fn row_likeness(a: &Row, b: &Row) -> Option<u32> {
     if a.cells.len() != b.cells.len() {
         return None;

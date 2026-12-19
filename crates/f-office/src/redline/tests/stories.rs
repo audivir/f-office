@@ -803,6 +803,45 @@ fn redline_inserts_deletes_and_changes_the_rows_of_a_table() {
     assert!(main.contains("Paper") && main.contains("Tape"), "{main}");
 }
 
+/// A table of the rows `rows`, each with a cell of each column, in a grid of the widths
+/// `widths`.
+fn grid_table(rows: &[&[&str]], widths: &[u32]) -> String {
+    let mut out = String::from(r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#);
+    out.push_str("<w:tblGrid>");
+    for width in widths {
+        let _ = write!(out, r#"<w:gridCol w:w="{width}"/>"#);
+    }
+    out.push_str("</w:tblGrid>");
+    for row in rows {
+        out.push_str("<w:tr>");
+        for text in *row {
+            let _ = write!(out, "<w:tc>{}</w:tc>", p(text));
+        }
+        out.push_str("</w:tr>");
+    }
+    out.push_str("</w:tbl>");
+    format!("{out}{}", p("End."))
+}
+
+#[test]
+fn redline_replaces_the_rows_of_a_table_whose_columns_change() {
+    let three = grid_table(
+        &[&["Item", "Price", "Count"], &["Pens", "3", "10"]],
+        &[3000, 2000, 2000],
+    );
+    let two = grid_table(&[&["Item", "Price"], &["Pens", "3"]], &[4000, 3000]);
+    for (original, revised) in [(&three, &two), (&two, &three)] {
+        let redlined = round_trip(&document(original, &[]), &document(revised, &[]));
+        let main = part_xml(&redlined, testing::DOCUMENT);
+        assert_eq!(count(&main, "<w:tr>"), 4, "{main}");
+        assert_eq!(count(&main, "<w:tblGridChange "), 1, "{main}");
+        assert!(
+            !main.contains("<w:cellDel") && !main.contains("<w:cellIns"),
+            "{main}"
+        );
+    }
+}
+
 #[test]
 fn redline_records_a_change_of_a_table_grid() {
     let rows = [("Pens", "3")];
