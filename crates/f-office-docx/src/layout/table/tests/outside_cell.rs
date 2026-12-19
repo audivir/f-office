@@ -5,18 +5,13 @@
 //! into a gap beside it, or below it, and keeps the lines after the table out. Elsewhere it
 //! stays in the cell's flow (`OutsideCellDrawings::CellFlow`).
 
-use f_office_paint::DisplayList;
 use f_office_units::Length;
 
-use crate::layout::testing::{AnchoredShape, NORMAL, SQUARE_WRAP, find, p, pass_with, table};
-use crate::numbering::Numbering;
+use crate::layout::testing::{AnchoredShape, SQUARE_WRAP, TIGHT_WRAP, moves_between, p, table};
 use crate::quirks::OutsideCellDrawings;
 
 /// One point in EMU.
 const PT: i64 = 12_700;
-
-/// A tight wrap whose polygon is the drawing's box.
-const TIGHT_WRAP: &str = r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
 
 /// A rectangle of `size` points laid out outside its cell, placed `across` and `down` points
 /// from what each names, with the wrap `wrap`.
@@ -67,32 +62,11 @@ fn body(drawing: &str, (rows, anchor): (usize, usize)) -> String {
         .collect::<String>()
 }
 
-/// The layout of `body` in compatibility mode `mode` where the target lays drawings outside
-/// their cells out as `flow` says.
-fn laid(body: &str, mode: u32, flow: OutsideCellDrawings) -> DisplayList {
-    let target = crate::layout::testing::on_base_with(|p| p.with_variant(flow));
-    pass_with(
-        body,
-        (NORMAL, Some(mode)),
-        None,
-        Numbering::default(),
-        target,
-    )
-    .list
-}
-
 /// How far each of `chars` lies across, in units, and down, in dots, in the row flow less in
-/// the cell flow.
+/// the cell flow, in compatibility mode `mode`.
 fn moves(body: &str, mode: u32, chars: &str) -> Vec<(i64, i64)> {
-    let cell = laid(body, mode, OutsideCellDrawings::CellFlow);
-    let row = laid(body, mode, OutsideCellDrawings::RowFlow);
-    chars
-        .chars()
-        .map(|ch| {
-            let ((_, x0, y0), (_, x1, y1)) = (find(&cell, ch), find(&row, ch));
-            (x1 - x0, y1 - y0)
-        })
-        .collect()
+    let flows = (OutsideCellDrawings::CellFlow, OutsideCellDrawings::RowFlow);
+    moves_between(body, mode, flows, chars)
 }
 
 /// 20 pt in units: the gap beside a drawing 30 pt left of the margin and 50 pt wide starts

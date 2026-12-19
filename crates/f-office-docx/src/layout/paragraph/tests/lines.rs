@@ -6,7 +6,8 @@ use f_office_units::Length;
 
 use crate::grid::DOT;
 use crate::layout::testing::{
-    EAST_ASIAN_FAKE, NORMAL, at, base, du, find, lay_out, on_base_with, p, pass_with, rects, table,
+    EAST_ASIAN_FAKE, LETTER, NORMAL, at, base, du, find, lay_out, on_base_with, p, pass_with,
+    rects, table,
 };
 use crate::numbering::Numbering;
 use crate::quirks::{
@@ -923,8 +924,7 @@ fn adds_a_list_labels_rise_in_whole_4096ths_where_the_target_holds_heights_in_th
     // another dot.
     let numbering = r#"<w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="q"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr><w:rPr><w:sz w:val="26"/></w:rPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#;
     let paragraph = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr><w:spacing w:after="0" w:line="243" w:lineRule="auto"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>q</w:t></w:r></w:p>"#;
-    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
-    let bytes = crate::testing::docx(&format!("{}{page}", paragraph.repeat(40)))
+    let bytes = crate::testing::docx(&format!("{}{LETTER}", paragraph.repeat(40)))
         .word_part("n1", "numbering", "numbering.xml", "numbering", numbering)
         .zip()
         .unwrap();

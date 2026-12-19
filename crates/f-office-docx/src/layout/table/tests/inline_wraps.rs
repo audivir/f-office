@@ -7,11 +7,11 @@
 //! the wrap, the table stays and its rows end their room on the page at the wrap's top.
 //! Elsewhere (`InlineTableWraps::AtTop`) the table lies over it.
 
-use f_office_paint::DisplayList;
 use f_office_units::Length;
 
 use crate::layout::testing::{
-    AnchoredShape, NORMAL, SQUARE_WRAP, find, find_all, p, pass_with, table,
+    AnchoredShape, LETTER, NORMAL, SQUARE_WRAP, TIGHT_WRAP, find, find_all, lay_out_as,
+    moves_between, p, pass_with, table,
 };
 use crate::numbering::Numbering;
 use crate::quirks::{GapTableWidths, InlineTableWraps};
@@ -19,16 +19,19 @@ use crate::quirks::{GapTableWidths, InlineTableWraps};
 /// One point in EMU.
 const PT: i64 = 12_700;
 
-/// A tight wrap whose polygon is the drawing's box.
-const TIGHT_WRAP: &str = r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
-
 /// A rectangle of 100 by 30 pt, `across` points right of the column and `down` points down the
 /// page, with the wrap `wrap`.
 fn rectangle(across: i64, down: i64, wrap: &str) -> String {
+    rectangle_of(across, (down, 30), wrap)
+}
+
+/// A rectangle of 100 pt across and `height` points down, `across` points right of the column
+/// and `down` points down the page, with the wrap `wrap`.
+fn rectangle_of(across: i64, (down, height): (i64, i64), wrap: &str) -> String {
     AnchoredShape {
         across: ("column", across * PT),
         down: ("page", down * PT),
-        size: (100 * PT, 30 * PT),
+        size: (100 * PT, height * PT),
         wrap,
         outline: None,
         text: None,
@@ -62,42 +65,11 @@ fn body_with(props: &str, drawing: &str, (cells, rows): (usize, usize)) -> Strin
     lines("p") + &anchor + &lines("r") + &table(props, &vec![2000; cells], &rows) + &lines("wxyz")
 }
 
-/// The layout of `body` in compatibility mode `mode` where the wraps inside an inline table's
-/// height move it as `wraps` says.
-fn laid(body: &str, mode: u32, wraps: InlineTableWraps) -> DisplayList {
-    laid_with_header(body, None, mode, wraps)
-}
-
-/// The layout of `body` under the header `header`, as [`laid`] lays it out.
-fn laid_with_header(
-    body: &str,
-    header: Option<&str>,
-    mode: u32,
-    wraps: InlineTableWraps,
-) -> DisplayList {
-    let target = crate::layout::testing::on_base_with(|p| p.with_variant(wraps));
-    pass_with(
-        body,
-        (NORMAL, Some(mode)),
-        header,
-        Numbering::default(),
-        target,
-    )
-    .list
-}
-
 /// How far each of `chars` lies across, in units, and down, in dots, where the wraps inside
-/// the table's height move it, less where they do not.
+/// the table's height move it, less where they do not, in compatibility mode `mode`.
 fn moves(body: &str, mode: u32, chars: &str) -> Vec<(i64, i64)> {
-    let at_top = laid(body, mode, InlineTableWraps::AtTop);
-    let inside = laid(body, mode, InlineTableWraps::InsideHeight);
-    chars
-        .chars()
-        .map(|ch| {
-            let ((_, x0, y0), (_, x1, y1)) = (find(&at_top, ch), find(&inside, ch));
-            (x1 - x0, y1 - y0)
-        })
-        .collect()
+    let wraps = (InlineTableWraps::AtTop, InlineTableWraps::InsideHeight);
+    moves_between(body, mode, wraps, chars)
 }
 
 #[test]
@@ -168,27 +140,14 @@ fn moves_the_part_of_the_table_on_each_page_below_a_wrap_inside_it_from_mode_15(
     // 720 pt. A table of 20 rows of at least half an inch moves below it on the first page and
     // keeps one row there; on each later page its part, which runs past the rectangle's top,
     // moves below it again and keeps one row, until the rows left end above the rectangle.
-    let header = format!("<w:p><w:r>{}</w:r></w:p>", rectangle(150, 650, SQUARE_WRAP));
-    let letters: Vec<String> = ('a'..='t').map(|ch| p(&ch.to_string())).collect();
-    let cells: Vec<&str> = letters.iter().map(String::as_str).collect();
-    let row = r#"<w:trHeight w:val="720" w:hRule="atLeast"/>"#;
-    let rows: Vec<(&str, &[&str])> = cells
-        .iter()
-        .map(|cell| (row, std::slice::from_ref(cell)))
-        .collect();
-    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
-    let body = p("z") + &table("", &[6000], &rows) + page;
-    let pages = |wraps| {
-        let list = laid_with_header(&body, Some(&header), 15, wraps);
-        ('a'..='t')
-            .map(|ch| find_all(&list, ch)[0].0)
-            .collect::<Vec<_>>()
-    };
     // From the fifth page the 16 rows left, of 36 pt each, end at 648 pt, above the rectangle.
     let mut expected = vec![0, 1, 2, 3];
     expected.resize(20, 4);
-    assert_eq!(pages(InlineTableWraps::InsideHeight), expected);
-    assert_eq!(pages(InlineTableWraps::AtTop)[1], 0);
+    assert_eq!(
+        long_pages((650, 30), InlineTableWraps::InsideHeight),
+        expected
+    );
+    assert_eq!(long_pages((650, 30), InlineTableWraps::AtTop)[1], 0);
 }
 
 /// How far "b" lies right of "a", in units, in the layout of `body` in mode 15 where the wraps
@@ -220,17 +179,8 @@ fn keeps_the_widths_of_a_table_that_a_wrap_moves_into_a_gap_where_the_target_doe
 /// after the body line "z", in mode 15 under a header that anchors a rectangle of 100 pt across,
 /// 150 pt right of the column, from `down` points down the page and `height` points tall, where
 /// the wraps inside an inline table's height move it as `wraps` says.
-fn long_pages((down, height): (i64, i64), wraps: InlineTableWraps) -> Vec<usize> {
-    let drawing = AnchoredShape {
-        across: ("column", 150 * PT),
-        down: ("page", down * PT),
-        size: (100 * PT, height * PT),
-        wrap: SQUARE_WRAP,
-        outline: None,
-        text: None,
-    }
-    .drawing();
-    let header = format!("<w:p><w:r>{drawing}</w:r></w:p>");
+fn long_pages(place: (i64, i64), wraps: InlineTableWraps) -> Vec<usize> {
+    let header = in_header(&rectangle_of(150, place, SQUARE_WRAP));
     let letters: Vec<String> = ('a'..='t').map(|ch| p(&ch.to_string())).collect();
     let cells: Vec<&str> = letters.iter().map(String::as_str).collect();
     let row = r#"<w:trHeight w:val="720" w:hRule="atLeast"/>"#;
@@ -238,10 +188,14 @@ fn long_pages((down, height): (i64, i64), wraps: InlineTableWraps) -> Vec<usize>
         .iter()
         .map(|cell| (row, std::slice::from_ref(cell)))
         .collect();
-    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
-    let body = p("z") + &table("", &[6000], &rows) + page;
-    let list = laid_with_header(&body, Some(&header), 15, wraps);
+    let body = p("z") + &table("", &[6000], &rows) + LETTER;
+    let list = lay_out_as(&body, Some(&header), 15, wraps);
     ('a'..='t').map(|ch| find_all(&list, ch)[0].0).collect()
+}
+
+/// The header's paragraph that anchors `drawing`.
+fn in_header(drawing: &str) -> String {
+    format!("<w:p><w:r>{drawing}</w:r></w:p>")
 }
 
 #[test]
@@ -279,12 +233,11 @@ fn moves_the_row_that_a_wrap_meets_where_the_table_stays_from_mode_15() {
     );
 }
 
-/// The pages of the first lines of the two rows of a table at the margin of three cells of
-/// 100 pt after the body lines "p" and "r", in mode 15, where the wraps inside an inline
-/// table's height move it as `wraps` says. A floating table of 100 by 100 pt, 150 pt right of
-/// the margin, lies from 300 pt down the page, inside the first row, which cannot split and
-/// holds "a" and 39 more lines, too many to fit below the floating table.
-fn cant_split_pages(wraps: InlineTableWraps) -> (usize, usize) {
+/// A floating table of 100 by 100 pt, 150 pt right of the margin and from 300 pt down the
+/// page, and a table at the margin of three cells of 100 pt whose first row has the properties
+/// `row` and holds "a" and 39 lines "k" in its first cell and "b" and "c" in the others, and
+/// whose second row holds "d", "e" and "g".
+fn floating_and_tall_row(row: &str) -> (String, String) {
     let floating = table(
         r#"<w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpX="3000" w:tblpY="6000"/><w:tblW w:w="2000" w:type="dxa"/>"#,
         &[2000],
@@ -292,11 +245,20 @@ fn cant_split_pages(wraps: InlineTableWraps) -> (usize, usize) {
     );
     let first = p("a") + &p("k").repeat(39);
     let rows: [(&str, &[&str]); 2] = [
-        ("<w:cantSplit/>", &[&first, &p("b"), &p("c")]),
+        (row, &[&first, &p("b"), &p("c")]),
         ("", &[&p("d"), &p("e"), &p("g")]),
     ];
-    let body = p("p") + &floating + &p("r") + &table("", &[2000; 3], &rows);
-    let list = laid(&body, 15, wraps);
+    (floating, table("", &[2000; 3], &rows))
+}
+
+/// The pages of the first lines of the two rows of the table of [`floating_and_tall_row`],
+/// whose first row cannot split, after the body lines "p" and "r", in mode 15, where the wraps
+/// inside an inline table's height move it as `wraps` says. The floating table lies inside
+/// the first row, whose lines are too many to fit below it.
+fn cant_split_pages(wraps: InlineTableWraps) -> (usize, usize) {
+    let (floating, tall) = floating_and_tall_row("<w:cantSplit/>");
+    let body = p("p") + &floating + &p("r") + &tall;
+    let list = lay_out_as(&body, None, 15, wraps);
     (find(&list, 'a').0, find(&list, 'd').0)
 }
 
@@ -310,37 +272,17 @@ fn moves_a_first_row_that_cannot_split_below_a_floating_table_from_mode_15() {
     assert_eq!(inside, cant_split_pages(InlineTableWraps::AtTop));
 }
 
-/// The glyphs of the first row of a table at the margin of three cells of 100 pt, in mode 15
-/// where the wraps inside an inline table's height move it: "a" and 39 lines "k" in its first
-/// cell, and "d" in its second row, under a floating table of 100 by 100 pt, 150 pt right of the
-/// margin, from 300 pt down the page, and the header's rectangle of 100 by 50 pt with top and
-/// bottom wrap from 690 pt down the page, across the body's bottom at 720 pt. The table opens
-/// the body after the floating table where `top`, and follows the body line "p" otherwise.
+/// The glyphs "a", "k" and "d" of the table of [`floating_and_tall_row`], whose first row can
+/// split, in mode 15 where the wraps inside an inline table's height move it, under the
+/// header's rectangle of 100 by 50 pt with top and bottom wrap, 150 pt right of the column and
+/// from 690 pt down the page, across the body's bottom at 720 pt. The table opens the body
+/// after the floating table where `top`, and follows the body line "p" otherwise.
 fn band_rows(top: bool) -> [Vec<(usize, i64, i64)>; 3] {
-    let band = AnchoredShape {
-        across: ("column", 150 * PT),
-        down: ("page", 690 * PT),
-        size: (100 * PT, 50 * PT),
-        wrap: "<wp:wrapTopAndBottom/>",
-        outline: None,
-        text: None,
-    }
-    .drawing();
-    let header = format!("<w:p><w:r>{band}</w:r></w:p>");
-    let floating = table(
-        r#"<w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpX="3000" w:tblpY="6000"/><w:tblW w:w="2000" w:type="dxa"/>"#,
-        &[2000],
-        &[(r#"<w:trHeight w:val="2000" w:hRule="exact"/>"#, &[&p("f")])],
-    );
-    let first = p("a") + &p("k").repeat(39);
-    let rows: [(&str, &[&str]); 2] = [
-        ("", &[&first, &p("b"), &p("c")]),
-        ("", &[&p("d"), &p("e"), &p("g")]),
-    ];
-    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
+    let header = in_header(&rectangle_of(150, (690, 50), "<wp:wrapTopAndBottom/>"));
+    let (floating, tall) = floating_and_tall_row("");
     let before = if top { String::new() } else { p("p") };
-    let body = before + &floating + &table("", &[2000; 3], &rows) + page;
-    let list = laid_with_header(&body, Some(&header), 15, InlineTableWraps::InsideHeight);
+    let body = before + &floating + &tall + LETTER;
+    let list = lay_out_as(&body, Some(&header), 15, InlineTableWraps::InsideHeight);
     [
         find_all(&list, 'a'),
         find_all(&list, 'k'),

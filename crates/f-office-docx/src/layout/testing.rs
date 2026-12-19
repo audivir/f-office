@@ -720,6 +720,44 @@ pub(super) fn pass_with(
     pass_after(body, styles_and_mode, header, numbering, target)
 }
 
+/// Lays out a body under the header `header`, with the table style [`NORMAL`], in
+/// compatibility mode `mode`, on the base target with one quirk's variant.
+pub(super) fn lay_out_as<Q: crate::quirks::Quirk + PartialEq>(
+    body: &str,
+    header: Option<&str>,
+    mode: u32,
+    variant: Q,
+) -> DisplayList {
+    let target = on_base_with(|p| p.with_variant(variant));
+    pass_with(
+        body,
+        (NORMAL, Some(mode)),
+        header,
+        Numbering::default(),
+        target,
+    )
+    .list
+}
+
+/// How far each of `chars` lies across, in units, and down, in dots, in the layout of `body`
+/// that [`lay_out_as`] makes with the quirk's variant `to`, less with its variant `from`.
+pub(super) fn moves_between<Q: crate::quirks::Quirk + PartialEq>(
+    body: &str,
+    mode: u32,
+    (from, to): (Q, Q),
+    chars: &str,
+) -> Vec<(i64, i64)> {
+    let before = lay_out_as(body, None, mode, from);
+    let after = lay_out_as(body, None, mode, to);
+    chars
+        .chars()
+        .map(|ch| {
+            let ((_, x0, y0), (_, x1, y1)) = (find(&before, ch), find(&after, ch));
+            (x1 - x0, y1 - y0)
+        })
+        .collect()
+}
+
 /// Lays out a body as `pass_with` does, in a pass that shows what an earlier pass found, such
 /// as the wraps that start its pages.
 pub(super) fn pass_after(
@@ -958,6 +996,13 @@ pub(super) fn pages(body: &str, styles: &str, chars: &str) -> Vec<usize> {
 
 /// The square wrap on both sides, of the anchored shapes of the tests.
 pub(super) const SQUARE_WRAP: &str = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
+
+/// The tight wrap on both sides whose polygon is the drawing's box.
+pub(super) const TIGHT_WRAP: &str = r#"<wp:wrapTight wrapText="bothSides"><wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon></wp:wrapTight>"#;
+
+/// The section properties of a Letter page with margins of 1 inch, and the header and the
+/// footer half an inch from its edges, so that the body runs from 72 to 720 pt down the page.
+pub(super) const LETTER: &str = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
 
 /// A rectangle that a paragraph anchors (`wp:anchor` of a `wps:wsp`), as the tests write one:
 /// in front of the text and with no distances.
