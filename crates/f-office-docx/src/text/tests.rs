@@ -9495,3 +9495,38 @@ fn counts_an_east_asian_default_by_its_font_table_entry_and_by_the_runs_that_tak
     ];
     assert_eq!(taken, [true, true, false, false, false]);
 }
+
+/// Which glyphs of a part of a stacked fraction give the part's row for the gap rule, and which
+/// are measured on that row, for each choice of the gap row.
+#[test]
+fn gap_row_takes_shifted_glyphs_and_measures_own_glyphs_where_drawn() {
+    use super::face::MathPlace;
+    use crate::quirks::GapRow;
+    let places = [MathPlace::Shifted, MathPlace::Own, MathPlace::DrawnOwn];
+    let answers = |variant: GapRow| {
+        let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
+        let gives: Vec<bool> = places
+            .iter()
+            .map(|&place| settings.gives_gap_row(place))
+            .collect();
+        let on_row: Vec<bool> = places
+            .iter()
+            .map(|&place| settings.measures_on_gap_row(place))
+            .collect();
+        (gives, on_row)
+    };
+    // Every glyph gives the row, and every glyph is measured on it.
+    assert_eq!(answers(GapRow::FirstFace), (vec![true; 3], vec![true; 3]));
+    // Only a glyph that stands where the shifts put it gives the row; every glyph is measured on
+    // it.
+    assert_eq!(
+        answers(GapRow::ShiftedFace),
+        (vec![true, false, false], vec![true; 3])
+    );
+    // The row of the shifted glyphs again; a glyph at a place of its own in the layout is
+    // measured where it is drawn, and a root sign and its bar stay on the row.
+    assert_eq!(
+        answers(GapRow::DrawnOwnPlaces),
+        (vec![true, false, false], vec![true, false, true])
+    );
+}

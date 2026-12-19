@@ -150,7 +150,7 @@ impl Shaper<'_> {
                 .snap(f.rise + by + (f.size * at).div_round(em * scale));
             drawn.raised = drawn.rise;
             drawn.math.room = MathRoom::Ink { leading };
-            drawn.math.stand_at_own_place();
+            drawn.math.stand_at_own_place(super::face::MathPlace::Own);
             if k == 0 {
                 self.draw_variant(glyph, (*f, drawn), id);
             } else {

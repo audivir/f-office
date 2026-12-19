@@ -352,10 +352,11 @@ impl RoomLimit {
 }
 
 impl MathFace {
-    /// Makes the run stand at a place of its own in whole dots, which keeps no shift rest.
-    pub fn stand_at_own_place(&mut self) {
+    /// Makes the run stand at `place`, a place of its own in whole dots or one that only its
+    /// drawing has, which keeps no shift rest.
+    pub fn stand_at_own_place(&mut self, place: MathPlace) {
         self.shift_rest = Length::ZERO;
-        self.place = MathPlace::Own;
+        self.place = place;
     }
 
     /// Whether the run is math text inside an equation (`m:oMath`, excluding `m:nor`).
@@ -381,9 +382,11 @@ pub enum MathPlace {
     #[default]
     Shifted,
     /// At a place of its own in whole dots, which keeps no shift rest: a delimiter or an n-ary
-    /// operator that grows, a root sign, an accent over its base and the parts of a vertical
-    /// assembly.
+    /// operator that grows, an accent over its base and the parts of a vertical assembly.
     Own,
+    /// At the place that the layout gives it from its row, drawn at a place of its own in whole
+    /// dots, which keeps no shift rest: a radical's root sign and its bar.
+    DrawnOwn,
 }
 
 /// How a line gives a run of an equation its room.

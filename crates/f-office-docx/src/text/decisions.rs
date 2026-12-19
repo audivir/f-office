@@ -363,7 +363,9 @@ impl ShaperSettings {
 
     /// Whether a gap rule measures the ink of a glyph of a part of a stacked fraction that stands
     /// at `place` at its exact place from the part's own row, or where the device draws it: every
-    /// glyph from the row, or a glyph at a place of its own in whole dots where it is drawn.
+    /// glyph from the row, or a glyph at a place of its own in whole dots in the layout where it
+    /// is drawn, while a root sign, which only its drawing puts at a place of its own, stays on
+    /// the row.
     #[must_use]
     pub(crate) fn measures_on_gap_row(self, place: super::face::MathPlace) -> bool {
         match self.quirks.gap_row {
@@ -371,7 +373,7 @@ impl ShaperSettings {
             // quirk: GapRow::ShiftedFace (src/quirks.rs)
             crate::quirks::GapRow::FirstFace | crate::quirks::GapRow::ShiftedFace => true,
             // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
-            crate::quirks::GapRow::DrawnOwnPlaces => place == super::face::MathPlace::Shifted,
+            crate::quirks::GapRow::DrawnOwnPlaces => place != super::face::MathPlace::Own,
         }
     }
 

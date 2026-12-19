@@ -3561,8 +3561,10 @@ pub enum GapRow {
     /// - class: undocumented
     /// - status: unknown
     ShiftedFace,
-    /// The row of `ShiftedFace`; a glyph at a place of its own is measured where the device
-    /// draws it, at its whole-dot place with its drawn lift, not at its exact place from the row.
+    /// The row of `ShiftedFace`; a glyph at a place of its own in whole dots in the layout, as a
+    /// delimiter that grows, is measured where the device draws it, at its whole-dot place with
+    /// its drawn lift, not at its exact place from the row. A root sign and its bar, which only
+    /// the drawing puts at a place of their own, stay at their exact place from the row.
     ///
     /// - class: undocumented
     /// - status: unknown

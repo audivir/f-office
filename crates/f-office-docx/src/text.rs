@@ -5732,7 +5732,7 @@ impl<'a> Shaper<'a> {
         drawn.rise = self.settings.dot.snap(f.rise + by);
         drawn.raised = drawn.rise;
         drawn.math.room = MathRoom::Ink { leading };
-        drawn.math.stand_at_own_place();
+        drawn.math.stand_at_own_place(face::MathPlace::Own);
         self.draw_variant(glyph, (f, drawn), id);
         grown
     }
@@ -5955,7 +5955,7 @@ impl<'a> Shaper<'a> {
         };
         let mut grown = f;
         grown.rise = self.settings.dot.snap(target_mid - middle);
-        grown.math.stand_at_own_place();
+        grown.math.stand_at_own_place(face::MathPlace::Own);
         if skewed || id != glyph.id {
             grown.raised = grown.rise;
             grown.math.room = MathRoom::Ink { leading };

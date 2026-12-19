@@ -223,7 +223,7 @@ impl Shaper<'_> {
         drawn.math.room = MathRoom::Ink {
             leading: lengths.room_above,
         };
-        drawn.math.stand_at_own_place();
+        drawn.math.stand_at_own_place(super::face::MathPlace::Own);
         let widest = variants.last().map_or(0, |&(_, measure)| measure);
         let minimum = self.fonts.math_accent(f.font)?.min_connector_overlap;
         if room > widest && shortest(&assembly, minimum).is_some_and(|least| least <= room) {

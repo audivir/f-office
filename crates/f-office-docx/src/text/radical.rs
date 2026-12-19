@@ -183,7 +183,9 @@ impl Shaper<'_> {
         drawn.math.room = MathRoom::Ink {
             leading: lengths.room_above,
         };
-        drawn.math.stand_at_own_place();
+        drawn
+            .math
+            .stand_at_own_place(super::face::MathPlace::DrawnOwn);
         self.draw_variant(glyph, (f, drawn), variant);
         Some(RootSign {
             low: rise + at(i64::from(bottom)),
