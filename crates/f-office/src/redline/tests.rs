@@ -522,6 +522,37 @@ fn redline_of_a_new_picture(
 }
 
 #[test]
+fn redline_replaces_a_picture_whose_file_of_the_same_name_changes() {
+    let pictured = |side: u32| {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::GrayImage::new(side, side)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        testing::docx(&format!("{}{PICTURE}", p("Clause 1.")))
+            .relationship("word/document.xml", "rId1", "image", "media/image1.png")
+            .word_part("rId3", "styles", "styles.xml", "styles", BALLOON_STYLE)
+            .part("word/media/image1.png", bytes.into_inner())
+            .part("[Content_Types].xml", content_types(true))
+            .zip()
+            .unwrap()
+    };
+    let (v1, v2) = (pictured(4), pictured(8));
+    let edited = assert_redline_duality(&v1, &v2, &TrackChanges::new("Reviewer".to_owned()));
+    let package = Package::open(&edited, &Limits::default()).unwrap();
+    let main = String::from_utf8(package.part(testing::DOCUMENT).unwrap().to_vec()).unwrap();
+    let deleted = main.find("<w:del ").expect("a deletion");
+    let inserted = main.find("<w:ins ").expect("an insertion");
+    assert_eq!(main.matches("<w:drawing").count(), 2, "{main}");
+    assert!(main[deleted..].contains("<w:drawing"), "{main}");
+    assert!(main[inserted..].contains("<w:drawing"), "{main}");
+    let media: Vec<&str> = (package.part_names())
+        .filter(|name| name.starts_with("word/media/"))
+        .collect();
+    assert_eq!(media.len(), 2, "{media:?}");
+    assert_package_valid(&edited);
+}
+
+#[test]
 fn redline_gives_a_copied_picture_the_first_of_two_types_of_its_extension() {
     let types = content_types(true).replace(
         r#"<Default Extension="png" ContentType="image/png"/>"#,
