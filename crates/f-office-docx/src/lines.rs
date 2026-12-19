@@ -2944,23 +2944,7 @@ impl Breaker<'_> {
     /// `gap` from it: by the text's width at a right stop, half of it at a center stop, and the
     /// width before the decimal point at a decimal stop.
     fn at_stop(&self, stop: TabStop, gap: Length, after: &[Piece]) -> Length {
-        gap - self.before_stop(stop.kind, after).0
-    }
-
-    /// The part of the text `after` a tab that lies before its stop of `kind`, as its width and
-    /// what the line fit counts beside its advances ([`following_measure`]): all of it at a
-    /// right stop, half of it at a center stop, the part before the decimal point at a decimal
-    /// stop (after it in a right-to-left paragraph's left-to-right text), and none at a left stop.
-    fn before_stop(&self, kind: TabKind, after: &[Piece]) -> (Length, i64) {
-        match kind {
-            TabKind::Right => following_measure(after, None),
-            TabKind::Center => {
-                let (width, rounding) = following_measure(after, None);
-                (width.div_toward_zero(2), rounding / 2)
-            }
-            TabKind::Decimal => before_decimal_point(after, self.frame.tabs.is_right_to_left()),
-            TabKind::Left => (Length::ZERO, 0),
-        }
+        gap - before_stop(stop.kind, after, self.frame.tabs.is_right_to_left()).0
     }
 
     /// Computes the advance and updated overrun room for a tab moving from `absolute` to `stop`
@@ -3080,7 +3064,7 @@ impl Breaker<'_> {
         advance: Length,
         after: &[Piece],
     ) -> i64 {
-        let (before, rounding) = self.before_stop(stop.kind, after);
+        let (before, rounding) = before_stop(stop.kind, after, self.frame.tabs.is_right_to_left());
         let at_stop = stop.position - absolute - before;
         if at_stop >= Length::ZERO && advance == at_stop {
             self.twips_rounding(stop.position - self.start()) - rounding
@@ -4553,9 +4537,11 @@ pub(crate) fn is_empty_list_pieces(pieces: &[Piece]) -> bool {
 }
 
 /// The widest word of `pieces` with its line's start indent (`first_start` for the first word,
-/// `start` for later words) and non-negative `right` indent. Explicit `<w:tab/>` pieces
-/// (`Piece::Tab`) attach their unbroken-line tab advance to the following word. Returns `None`
-/// for paragraphs with no non-space words.
+/// `start` for later words) and non-negative `right` indent. A tab (`Piece::Tab`) attaches its
+/// unbroken-line advance to the following word: it goes to the first stop at or after its place
+/// on the unbroken line, and at a right, center or decimal stop it places the text after it as
+/// the line does ([`before_stop`]). A cell paragraph's implicit decimal tab is such a tab at the
+/// start of each unbroken line. Returns `None` for paragraphs with no non-space words.
 #[must_use]
 pub(crate) fn widest_word_with_indents(
     pieces: &[Piece],
@@ -4569,20 +4555,15 @@ pub(crate) fn widest_word_with_indents(
     let mut widest: Option<Length> = None;
     let mut start = 0;
     let mut first = true;
-    let mut line_x = frame.first_start;
-    let mut pending_tab = Length::ZERO;
-    let implicit = least_width_implicit_stop(pieces, frame);
-    let mut tabs_before = 0;
+    let mut pending_tab = least_width_implicit_advance(frame, frame.first_start, Some(pieces));
+    let mut line_x = frame.first_start + pending_tab;
     while start < pieces.len() {
         match pieces.get(start) {
             Some(Piece::Tab(_)) => {
-                let stop = frame.tabs.next(line_x);
-                if stop.kind == TabKind::Left {
-                    let adv = (stop.position - line_x).max(Length::ZERO);
-                    pending_tab += adv;
-                }
-                line_x = stop.position.max(line_x);
-                tabs_before += 1;
+                let stop = frame.tabs.next_stop_from(line_x, true).0;
+                let advance = least_width_tab_advance(frame, stop, line_x, pieces.get(start + 1..));
+                pending_tab += advance;
+                line_x += advance;
                 start += 1;
                 continue;
             }
@@ -4596,17 +4577,15 @@ pub(crate) fn widest_word_with_indents(
                 continue;
             }
             Some(Piece::LineBreak(_) | Piece::PageBreak | Piece::ColumnBreak) => {
-                line_x = frame.start;
-                pending_tab = Length::ZERO;
-                tabs_before = 0;
                 start += 1;
+                pending_tab = least_width_implicit_advance(frame, frame.start, pieces.get(start..));
+                line_x = frame.start + pending_tab;
                 continue;
             }
             _ => {}
         }
         let end = word_end_with(pieces, start, frame, true);
-        let word_pieces = pieces.get(start..end).unwrap_or_default();
-        let (full_w, word) = widths(word_pieces);
+        let (full_w, word) = widths(pieces.get(start..end).unwrap_or_default());
         line_x += full_w;
         if word > Length::ZERO {
             let lead = if first {
@@ -4614,57 +4593,44 @@ pub(crate) fn widest_word_with_indents(
             } else {
                 frame.start
             };
-            let start_x = implicit.map_or(pending_tab + lead, |stop| {
-                implicit_word_start(frame, stop, lead, tabs_before, word_pieces)
-            });
-            let w = start_x + word + right;
+            let w = word + pending_tab + lead + right;
             widest = Some(widest.map_or(w, |cur| cur.max(w)));
             first = false;
             pending_tab = Length::ZERO;
-            tabs_before = 0;
         }
         start = end;
     }
     widest
 }
 
-/// The stop of the implicit decimal tab of a cell's paragraph, which starts every line and so
-/// places every word that may start one in [`widest_word_with_indents`]. A list paragraph,
-/// whose label's tab follows the label, keeps the measure without it.
-fn least_width_implicit_stop(pieces: &[Piece], frame: &Frame) -> Option<TabStop> {
-    let label = pieces
-        .iter()
-        .any(|piece| matches!(piece, Piece::LabelTab(_)));
-    frame.tabs.implicit_decimal_stop().filter(|_| !label)
+/// The advance of a cell paragraph's implicit decimal tab at `line_x`, the start of an unbroken
+/// line whose text is `after`, in [`widest_word_with_indents`]; none without the implicit tab.
+fn least_width_implicit_advance(frame: &Frame, line_x: Length, after: Option<&[Piece]>) -> Length {
+    frame
+        .tabs
+        .implicit_decimal_stop()
+        .map_or(Length::ZERO, |stop| {
+            least_width_tab_advance(frame, stop, line_x, after)
+        })
 }
 
-/// Where a word starts on a line of its own in a cell whose paragraph's implicit decimal tab
-/// goes to `stop`, after the `tabs` explicit tabs before it, on a line that starts at `lead`.
-/// With no tab, the implicit tab places the word's part before the decimal point
-/// ([`before_decimal_point`]) up to the stop, and the word starts no earlier than `lead`. A
-/// first tab goes on from the stop to its next stop ([`Tabs::next_stop_for_tab`]), and each
-/// further tab to its own; where the stop lies at or before `lead`, the tabs go on from `lead`.
-fn implicit_word_start(
+/// How far a tab at `line_x` of the unbroken line moves the text `after` it to `stop` in
+/// [`widest_word_with_indents`]: to the stop at a left stop, and so that the part of the text
+/// that the stop's kind places before it ([`before_stop`]) ends there at another stop, but never
+/// back.
+fn least_width_tab_advance(
     frame: &Frame,
     stop: TabStop,
-    lead: Length,
-    tabs: usize,
-    word: &[Piece],
+    line_x: Length,
+    after: Option<&[Piece]>,
 ) -> Length {
-    if tabs == 0 {
-        let before = before_decimal_point(word, frame.tabs.is_right_to_left()).0;
-        return (stop.position - before).max(lead);
-    }
-    let at_stop = stop.position > lead;
-    let mut x = if at_stop { stop.position } else { lead };
-    for index in 0..tabs {
-        let next = frame
-            .tabs
-            .next_stop_for_tab(x, false, at_stop && index == 0)
-            .0;
-        x = next.position.max(x);
-    }
-    x
+    let before = before_stop(
+        stop.kind,
+        after.unwrap_or_default(),
+        frame.tabs.is_right_to_left(),
+    )
+    .0;
+    (stop.position - before - line_x).max(Length::ZERO)
 }
 
 /// The end of the spaces that start at `j`.
@@ -5108,6 +5074,23 @@ fn segment_has_rtl(after: &[Piece]) -> bool {
         }
     }
     false
+}
+
+/// The part of the text `after` a tab that lies before its stop of `kind`, as its width and what
+/// the line fit counts beside its advances ([`following_measure`]): all of it at a right stop,
+/// half of it at a center stop, the part before the decimal point at a decimal stop (after it in
+/// a `right_to_left` paragraph's left-to-right text, [`before_decimal_point`]), and none at a
+/// left stop.
+fn before_stop(kind: TabKind, after: &[Piece], right_to_left: bool) -> (Length, i64) {
+    match kind {
+        TabKind::Right => following_measure(after, None),
+        TabKind::Center => {
+            let (width, rounding) = following_measure(after, None);
+            (width.div_toward_zero(2), rounding / 2)
+        }
+        TabKind::Decimal => before_decimal_point(after, right_to_left),
+        TabKind::Left => (Length::ZERO, 0),
+    }
 }
 
 /// The part of the text `after` a decimal tab that its stop places before it, as its width and

@@ -3136,10 +3136,10 @@ fn takes_the_cells_widths_of_an_autofit_table_regardless_of_saved_grid() {
     assert_eq!(autofit, autofit_column_step("", &[500, 4000]));
 }
 
-/// The step from the first glyph "1" of the first of two cells of an autofit table, which ask
-/// for 100 and 12,000 twips, to the text "b" of the second, where the first cell's paragraph
-/// has the tab stops `tabs` and the run content `content`.
-fn decimal_cell_step(tabs: &str, content: &str) -> i64 {
+/// The place of the text "b" of the second of two cells of an autofit table, which ask for 100
+/// and 12,000 twips, where the first cell's paragraph has the tab stops `tabs` and the run
+/// content `content`: the first column keeps its least width.
+fn second_cell_x(tabs: &str, content: &str) -> i64 {
     let first = format!(
         r#"<w:tcPr><w:tcW w:w="100" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"#
     );
@@ -3149,23 +3149,25 @@ fn decimal_cell_step(tabs: &str, content: &str) -> i64 {
     );
     let body = autofit_table("", &[100, 12000], &[("", &[&first, &second])]);
     let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), on_base()).list;
-    find(&list, 'b').1 - find(&list, '1').1
+    find(&list, 'b').1
 }
 
 #[test]
-fn widens_an_autofit_column_to_where_a_sole_decimal_stop_places_its_amount() {
-    // The implicit decimal tab of a cell whose paragraph has a sole decimal stop places the
-    // amount's part before the decimal point up to the stop, and a tab before the amount goes on
-    // from the stop to the next default stop. The column's least width counts that place: the
-    // amount stays on its line and the column ends where it does, as for a cell of the amount
-    // alone.
-    let amount = "<w:t>12.34</w:t>";
-    let alone = decimal_cell_step("", amount);
+fn widens_an_autofit_column_to_where_its_tabs_place_the_text() {
+    // A tab to a decimal stop places the amount's part before the decimal point up to the stop,
+    // and a paragraph of a cell whose sole stop is a decimal stop starts with such a tab (the
+    // implicit decimal tab), after which an explicit tab stays at the stop. Each gives the
+    // column the least width that a left stop at the same place gives the text that ends where
+    // the amount does.
+    let left = r#"<w:tab w:val="left" w:pos="1100"/>"#;
     let decimal = r#"<w:tab w:val="decimal" w:pos="1100"/>"#;
-    assert_eq!(decimal_cell_step(decimal, amount), alone);
+    let two = r#"<w:tab w:val="decimal" w:pos="1100"/><w:tab w:val="decimal" w:pos="3000"/>"#;
+    let after_point = second_cell_x(left, "<w:tab/><w:t>.34</w:t>");
+    assert_eq!(second_cell_x(decimal, "<w:t>12.34</w:t>"), after_point);
+    assert_eq!(second_cell_x(two, "<w:tab/><w:t>12.34</w:t>"), after_point);
     assert_eq!(
-        decimal_cell_step(decimal, &format!("<w:tab/>{amount}")),
-        alone
+        second_cell_x(decimal, "<w:tab/><w:t>12.34</w:t>"),
+        second_cell_x(left, "<w:tab/><w:t>12.34</w:t>")
     );
 }
 
