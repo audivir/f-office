@@ -3665,8 +3665,21 @@ pub enum RootSignRoom {
     /// - class: undocumented
     /// - status: measured
     Exact,
+    /// At the sign's own exact rise, before the rounding to the nearest dot, without the shift
+    /// rest of the run that holds the radical, which the line adds once as it adds it for every
+    /// face with the room of its ink.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    ExactOwn,
+    /// As `Exact` for a radical outside the parts of stacked fractions and the limits of n-ary
+    /// operators, and as `Drawn` for a radical inside one.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    ExactOutsideParts,
 }
-quirk!(RootSignRoom: Drawn, Exact);
+quirk!(RootSignRoom: Drawn, Exact, ExactOwn, ExactOutsideParts);
 
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.

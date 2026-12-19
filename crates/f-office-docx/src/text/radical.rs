@@ -164,7 +164,7 @@ impl Shaper<'_> {
         } else {
             centered
         };
-        let exact = rise + f.math.shift_rest;
+        let own = rise;
         let rise = dot.snap(rise);
         let element = box_dots.map_or((Length::ZERO, Length::ZERO), |(low, high)| {
             (low - baseline, high - baseline)
@@ -180,7 +180,9 @@ impl Shaper<'_> {
             whole.map_or((rise, bar_top), |(above, own)| (baseline + above, own.1));
         let mut drawn = f;
         drawn.rise = drawn_rise;
-        drawn.raised = self.settings.root_sign_room(rise, exact);
+        drawn.raised =
+            self.settings
+                .root_sign_room(rise, (own, f.math.shift_rest), f.math.in_fraction);
         drawn.math.room = MathRoom::Ink {
             leading: lengths.room_above,
         };

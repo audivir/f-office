@@ -15,7 +15,7 @@ use crate::props::{
 };
 use crate::quirks::{
     DisplayFractionRoom, ExactRows, HighlightColors, LeadingFont, LimitFont, LineHeight,
-    MirroredBracketText, ScriptRoom, ShapedGlyphText, SymbolText, TextOutlineColor,
+    MirroredBracketText, RootSignRoom, ScriptRoom, ShapedGlyphText, SymbolText, TextOutlineColor,
 };
 
 /// One dot of a layout device with `dots` per inch.
@@ -9543,4 +9543,25 @@ fn gap_move_carries_a_glyph_at_a_place_of_its_own() {
     ] {
         assert_eq!(place.carried(), place);
     }
+}
+
+#[test]
+fn a_root_signs_room_lies_at_the_rise_of_its_variant() {
+    // The rise in the layout, the sign's own rise before the rounding, and the run's shift rest.
+    let layout = Length::from_units(25_400);
+    let (own, rest) = (Length::from_units(25_100), Length::from_units(600));
+    let room = |variant, in_part| {
+        super::ShaperSettings::base_with(|p| p.with_variant(variant)).root_sign_room(
+            layout,
+            (own, rest),
+            in_part,
+        )
+    };
+    for in_part in [false, true] {
+        assert_eq!(room(RootSignRoom::Drawn, in_part), layout);
+        assert_eq!(room(RootSignRoom::Exact, in_part), own + rest);
+        assert_eq!(room(RootSignRoom::ExactOwn, in_part), own);
+    }
+    assert_eq!(room(RootSignRoom::ExactOutsideParts, false), own + rest);
+    assert_eq!(room(RootSignRoom::ExactOutsideParts, true), layout);
 }

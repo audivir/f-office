@@ -345,16 +345,29 @@ impl ShaperSettings {
     }
 
     /// The rise at which a radical's root sign takes the room of its ink in its line: `layout`,
-    /// its rise in the layout on the nearest dot, under `RootSignRoom::Drawn`, and `exact`, that
-    /// rise before the rounding with the shift rest of the run that holds the radical, under
-    /// `RootSignRoom::Exact`.
+    /// its rise in the layout on the nearest dot, under `RootSignRoom::Drawn`; `own`, that rise
+    /// before the rounding, with `rest`, the shift rest of the run that holds the radical, added
+    /// under `RootSignRoom::Exact`, and without it under `RootSignRoom::ExactOwn`; and under
+    /// `RootSignRoom::ExactOutsideParts` the rise of `Exact`, or of `Drawn` where the radical
+    /// lies `in_part`, a part of a stacked fraction or a limit of an n-ary operator.
     #[must_use]
-    pub(crate) const fn root_sign_room(self, layout: Length, exact: Length) -> Length {
+    pub(crate) fn root_sign_room(
+        self,
+        layout: Length,
+        (own, rest): (Length, Length),
+        in_part: bool,
+    ) -> Length {
         match self.quirks.root_sign_room {
             // quirk: RootSignRoom::Drawn (src/quirks.rs)
             crate::quirks::RootSignRoom::Drawn => layout,
+            // quirk: RootSignRoom::ExactOwn (src/quirks.rs)
+            crate::quirks::RootSignRoom::ExactOwn => own,
+            // quirk: RootSignRoom::ExactOutsideParts (src/quirks.rs)
+            crate::quirks::RootSignRoom::ExactOutsideParts if in_part => layout,
             // quirk: RootSignRoom::Exact (src/quirks.rs)
-            crate::quirks::RootSignRoom::Exact => exact,
+            crate::quirks::RootSignRoom::Exact | crate::quirks::RootSignRoom::ExactOutsideParts => {
+                own + rest
+            }
         }
     }
 
