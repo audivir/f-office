@@ -120,7 +120,8 @@ fn end(
     }
 }
 
-/// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`.
+/// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`,
+/// with the shift rest that the device gives a moved limit ([`Device::grown_limit_rest`]).
 fn move_limit(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
@@ -130,19 +131,21 @@ fn move_limit(
     let Some(part) = pieces.get_mut(range) else {
         return;
     };
-    let Some(current) = part.iter().find_map(|piece| match piece {
+    let Some((current, rest)) = part.iter().find_map(|piece| match piece {
         Piece::Glyph(glyph) if !glyph.part => shaper
             .faces()
             .get(glyph.face)
-            .map(|face| device.shift_dots(face.rise)),
+            .map(|face| (device.shift_dots(face.rise), face.math.shift_rest)),
         _ => None,
     }) else {
         return;
     };
+    // The glyphs move by whole dots; the limit's exact place goes to the target or keeps its
+    // rest as the device says.
     let by = device.shift_dots(target) - current;
-    if by != Length::ZERO {
-        gap_minimums::move_part((shaper, device), part, by);
-    }
+    let exact = target - (current + rest);
+    let kept = device.grown_limit_rest(rest, (by, exact));
+    gap_minimums::move_part_exactly(shaper, part, (by, by + kept - rest, Length::ZERO));
 }
 
 /// Recomputes the horizontal shifts of stacked limits beside a grown operator using its italic
