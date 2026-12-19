@@ -303,7 +303,7 @@ pub const NEXT_WORD_SEEN_JOINT_GAPS: i64 = 9;
 /// and its exact place each counted from the line's first glyph.
 ///
 /// - unit: half-EMUs
-/// - status: fitted
+/// - status: measured
 pub const THAI_SLOT_AHEAD: Length = Length::from_units(10_668);
 
 /// The lowest compatibility mode in which automatic hyphenation ignores the hyphenation zone
