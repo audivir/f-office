@@ -975,7 +975,7 @@ fn redline_inserts_the_mark_before_paragraphs_that_come_after_the_last() {
     let centered = |text: &str| {
         format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#)
     };
-    let kept = r#"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>Terms apply.</w:t></w:r></w:p>"#;
+    let kept = r"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>Terms apply.</w:t></w:r></w:p>";
     let main = part_xml(
         &round_trip(
             &document(&p("Terms apply."), &[]),

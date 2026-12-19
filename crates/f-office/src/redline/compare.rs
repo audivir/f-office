@@ -156,13 +156,7 @@ impl<'t> Compare<'_, '_, 't> {
             }
             BlockStep::Del { old: i, keep_mark } => {
                 let block = old.get(i)?;
-                if ends.leading.is_some_and(|(at, _)| at == i) {
-                    self.deleted_before_last(block);
-                } else {
-                    let revised =
-                        (ends.trailing.filter(|_| keep_mark)).and_then(|(_, j)| new.get(j));
-                    self.deleted(block, keep_mark, revised);
-                }
+                self.deleted_at((i, block), keep_mark, new, ends);
                 Some(block.node())
             }
             BlockStep::MoveFrom(i, number) => {
@@ -174,14 +168,7 @@ impl<'t> Compare<'_, '_, 't> {
                 Some(block.node())
             }
             BlockStep::Ins(j) | BlockStep::MoveTo(j, _) => {
-                let mark = match step {
-                    BlockStep::MoveTo(_, number) => Mark::MovedIn(number),
-                    _ => Mark::Inserted,
-                };
-                let markup = match ends.leading {
-                    Some((i, at)) if at == j => self.last_new(old.get(i)?, new.get(j)?, mark),
-                    _ => self.marked_new(new.get(j)?.node(), mark),
-                };
+                let markup = self.inserted(step, j, (old, new), ends)?;
                 match last {
                     Some(node) => self.edits.after(node, &markup),
                     None => self.edits.first(container, &markup),
@@ -189,6 +176,44 @@ impl<'t> Compare<'_, '_, 't> {
                 None
             }
         }
+    }
+
+    /// Marks the original's block `block`, of the index `i`, deleted: with its paragraph mark
+    /// inserted and deleted before the revised paragraph that comes last and takes the mark
+    /// ([`LastMark::leading`]), or with its mark kept when `keep_mark`, and then with the
+    /// revised properties of the pair whose mark goes for it ([`LastMark::trailing`]).
+    fn deleted_at(
+        &mut self,
+        (i, block): (usize, &Block),
+        keep_mark: bool,
+        new: &[Block],
+        ends: LastMark,
+    ) {
+        if ends.leading.is_some_and(|(at, _)| at == i) {
+            return self.deleted_before_last(block);
+        }
+        let revised = (ends.trailing.filter(|_| keep_mark)).and_then(|(_, j)| new.get(j));
+        self.deleted(block, keep_mark, revised);
+    }
+
+    /// The markup of the revised block of the index `j`, inserted or moved in as `step` says;
+    /// the revised paragraph that comes last takes the mark of the original's last paragraph
+    /// ([`LastMark::leading`]).
+    fn inserted(
+        &mut self,
+        step: BlockStep,
+        j: usize,
+        (old, new): (&[Block], &[Block]),
+        ends: LastMark,
+    ) -> Option<String> {
+        let mark = match step {
+            BlockStep::MoveTo(_, number) => Mark::MovedIn(number),
+            _ => Mark::Inserted,
+        };
+        Some(match ends.leading {
+            Some((i, at)) if at == j => self.last_new(old.get(i)?, new.get(j)?, mark),
+            _ => self.marked_new(new.get(j)?.node(), mark),
+        })
     }
 
     /// Marks the original's block `block` deleted, with its paragraph mark kept when
