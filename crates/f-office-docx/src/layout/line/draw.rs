@@ -803,11 +803,7 @@ impl Layout<'_> {
         if natural.slots.is_empty() {
             return DeviceStretchCursor::new(Vec::new());
         }
-        // The room counts to the line's right edge: past the exact end of its text by the rest
-        // of its spaces' or its gaps' equal shares.
-        let target_end_dot = self
-            .device
-            .snap(exact_end + origin.space_rest + origin.gap_extra.rest);
+        let target_end_dot = self.device.snap(exact_end + origin.space_rest);
         let total_dots = self
             .device
             .count(target_end_dot - natural.end_dot, Rounding::HalfUp);

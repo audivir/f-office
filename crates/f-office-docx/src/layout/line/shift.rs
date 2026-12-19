@@ -1244,10 +1244,6 @@ pub(in crate::layout) struct GapExtra {
     pub(in crate::layout) lead_total: Length,
     /// Which inner gaps qualify for `width`.
     pub(in crate::layout) mode: GapSpreadMode,
-    /// On a line of `GapSpreadMode::ThaiDistribute`, the part of the spread that its gaps'
-    /// equal widths leave: how far the line's right edge lies past the exact right edge of its
-    /// text. Zero on the other lines.
-    pub(in crate::layout) rest: Length,
 }
 
 impl GapExtra {
@@ -1441,7 +1437,6 @@ fn gap_spread(
             lead_taken,
             lead_total,
             mode,
-            rest: Length::ZERO,
         },
         space_spread,
     )
@@ -1479,41 +1474,32 @@ pub(in crate::layout) fn has_thai_glyph(line: &Line) -> bool {
 /// (including both sides of spaces) without a space-only Phase-1 cap. When the line's last
 /// visible glyph is a zero-advance combining mark attached to the final base glyph (such as
 /// `ร`+`์` or `ต`+`ิ`), Word counts one extra gap slot for that trailing cluster, so the divisor
-/// includes it while only the inner gaps before the final base receive expansion. The part of
-/// the spread that the inner gaps do not take stays the line's rest past its text.
+/// includes it while only the inner gaps before the final base receive expansion.
 pub(in crate::layout) fn thai_distribute_gap_spread(
     line: &Line,
     spread: Length,
-) -> (GapExtra, Option<Length>) {
-    let empty = GapExtra {
-        mode: GapSpreadMode::ThaiDistribute,
-        ..GapExtra::default()
-    };
+) -> (Length, Option<Length>) {
     if spread <= Length::ZERO {
-        return (empty, None);
+        return (Length::ZERO, None);
     }
-    let gaps = i64::try_from(
+    let mut gaps = i64::try_from(
         (0..line.placed.len())
             .filter(|&index| spread_gap_in(line, index, GapSpreadMode::ThaiDistribute))
             .count(),
     )
     .unwrap_or(0);
     if gaps == 0 {
-        return (empty, None);
+        return (Length::ZERO, None);
     }
-    let trailing_mark = line.last_visible().is_some_and(|last| {
+    if line.last_visible().is_some_and(|last| {
         matches!(
             line.placed.get(last).map(|p| p.piece),
             Some(Piece::Glyph(g)) if !g.label && !g.part && g.advance == Length::ZERO
         )
-    });
-    let width = spread.div_toward_zero(gaps + i64::from(trailing_mark));
-    let extra = GapExtra {
-        width,
-        rest: spread - width * gaps,
-        ..empty
-    };
-    (extra, Some(Length::ZERO))
+    }) {
+        gaps += 1;
+    }
+    (spread.div_toward_zero(gaps), Some(Length::ZERO))
 }
 
 /// East Asian justified-line multi-phase expansion of `spread` (> 0).
