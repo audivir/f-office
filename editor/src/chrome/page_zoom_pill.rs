@@ -20,7 +20,7 @@ use super::command_table::{CONTEXT, RunCommand, ZOOM_LEVELS, same_zoom, zoom_lab
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, PageStatus};
 use crate::contract::{EditorCommand, ZoomLevel};
-use crate::i18n::{Arg, MessageKey, t, t_fmt};
+use crate::i18n::{Arg, MessageKey, is_rtl, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The height of the pill's buttons.
@@ -69,24 +69,29 @@ impl EditorShell {
             return None;
         }
         let palette = ChromeTheme::palette(cx);
-        let mut pill = div()
+        let rtl = is_rtl(cx);
+        let pill = div()
             .id("page-zoom-pill")
             .debug_selector(|| "page-zoom-pill".to_owned())
             .absolute()
-            .right(px(16.0))
-            .bottom(px(16.0))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .px_1()
-            .py(px(2.0))
-            .rounded_full()
-            .border_1()
-            .border_color(palette.border.hsla())
-            .bg(palette.card.hsla())
-            .shadow_sm()
-            .text_size(px(size::TEXT - 1.0));
+            .bottom(px(16.0));
+        let mut pill = if rtl {
+            pill.left(px(16.0))
+        } else {
+            pill.right(px(16.0))
+        }
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .px_1()
+        .py(px(2.0))
+        .rounded_full()
+        .border_1()
+        .border_color(palette.border.hsla())
+        .bg(palette.card.hsla())
+        .shadow_sm()
+        .text_size(px(size::TEXT - 1.0));
         if paging {
             let (before, after) = neighbours(pages);
             pill = pill

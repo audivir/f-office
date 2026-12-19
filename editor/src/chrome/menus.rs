@@ -18,7 +18,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, FocusHandle,
+    Anchor, AnyElement, App, Bounds, ClickEvent, Context, DismissEvent, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, anchored,
     canvas, deferred, div, prelude::FluentBuilder as _, px,
@@ -37,7 +37,7 @@ use super::command_table::{RunCommand, TopMenu, row, rows, same_zoom, submenu_la
 use super::table_picker::TablePicker;
 use super::{ChromeState, EditorShell};
 use crate::contract::{EditorCommand, ListKind, SelectionFormat};
-use crate::i18n::{MessageKey, t};
+use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
 
 /// The key context of the menu bar, where Left, Right and Escape move between the menus.
@@ -474,36 +474,43 @@ impl EditorShell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let rtl = is_rtl(cx);
         let titles: Vec<AnyElement> = self
             .menus(cx)
             .into_iter()
-            .map(|menu| self.render_menu_title(menu, cx))
+            .map(|menu| self.render_menu_title(menu, rtl, cx))
             .collect();
-        div()
+        let bar = div()
             .id("menu-bar")
             .debug_selector(|| "menu-bar".to_owned())
             .key_context(MENU_BAR_CONTEXT)
             .on_action(cx.listener(|shell, _: &SelectLeft, window, cx| {
-                shell.step_menu(false, window, cx);
+                // In RTL, Left moves visually left to the next menu; in LTR, to the previous menu.
+                shell.step_menu(is_rtl(cx), window, cx);
             }))
             .on_action(cx.listener(|shell, _: &SelectRight, window, cx| {
-                shell.step_menu(true, window, cx);
+                // In RTL, Right moves visually right to the previous menu; in LTR, to the next menu.
+                shell.step_menu(!is_rtl(cx), window, cx);
             }))
             .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
                 shell.menu_bar.close();
                 shell.focus_document(window, cx);
                 cx.notify();
             }))
-            .flex()
-            .flex_row()
-            .flex_none()
+            .flex();
+        let bar = if rtl {
+            bar.flex_row_reverse()
+        } else {
+            bar.flex_row()
+        };
+        bar.flex_none()
             .items_center()
             .h(px(size::MENU_ROW))
             .gap_0p5()
             .children(titles)
     }
 
-    fn render_menu_title(&self, menu: TopMenu, cx: &mut Context<Self>) -> AnyElement {
+    fn render_menu_title(&self, menu: TopMenu, rtl: bool, cx: &mut Context<Self>) -> AnyElement {
         let is_open = self.menu_bar.open == Some(menu);
         let popup = self.menu_bar.popup.clone().filter(|_| is_open);
         div()
@@ -553,15 +560,27 @@ impl EditorShell {
                 }
             }))
             .when_some(popup, |title, popup| {
-                title.child(deferred(
-                    anchored().snap_to_window_with_margin(px(8.0)).child(
-                        div()
-                            .debug_selector(|| "menu-popup".to_owned())
-                            .occlude()
-                            .top_1()
-                            .child(popup),
-                    ),
-                ))
+                let menu_popup = div()
+                    .debug_selector(|| "menu-popup".to_owned())
+                    .occlude()
+                    .top_1()
+                    .child(popup);
+                if rtl {
+                    title.child(
+                        div().absolute().right_0().top_full().child(deferred(
+                            anchored()
+                                .anchor(Anchor::TopRight)
+                                .snap_to_window_with_margin(px(8.0))
+                                .child(menu_popup),
+                        )),
+                    )
+                } else {
+                    title.child(deferred(
+                        anchored()
+                            .snap_to_window_with_margin(px(8.0))
+                            .child(menu_popup),
+                    ))
+                }
             })
             .into_any_element()
     }

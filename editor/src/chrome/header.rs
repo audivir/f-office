@@ -260,6 +260,7 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
+        let rtl = Catalog::global(cx).is_rtl();
         let (header, menu_bar) = (self.config().header, self.config().menu_bar);
         let mut column = div()
             .flex()
@@ -267,41 +268,51 @@ impl EditorShell {
             .flex_1()
             .min_w_0()
             .h_full()
-            .pt(px(TITLE_TOP))
-            .child(if header {
-                self.render_title(state, cx)
-            } else {
-                div().h(px(size::TITLE_ROW)).into_any_element()
-            });
-        if menu_bar {
-            column = column.child(
-                div()
-                    .mt(px(-MENU_OVERLAP))
-                    .ml(px(-TEXT_INSET))
-                    .child(self.render_menu_bar(state, window, cx)),
-            );
+            .pt(px(TITLE_TOP));
+        if rtl {
+            column = column.items_end();
         }
-        let mut row = div()
+        column = column.child(if header {
+            self.render_title(state, window, cx)
+        } else {
+            div().h(px(size::TITLE_ROW)).into_any_element()
+        });
+        if menu_bar {
+            let menu_wrap = div()
+                .mt(px(-MENU_OVERLAP))
+                .child(self.render_menu_bar(state, window, cx));
+            let menu_wrap = if rtl {
+                menu_wrap.mr(px(-TEXT_INSET))
+            } else {
+                menu_wrap.ml(px(-TEXT_INSET))
+            };
+            column = column.child(menu_wrap);
+        }
+        let row = div()
             .id("header")
             // Without the header, its area holds the menu bar alone.
             .debug_selector(move || if header { "header" } else { "header-area" }.to_owned())
-            .flex()
-            .flex_row()
-            .items_center()
-            .flex_none()
-            .h(px(size::HEADER))
-            .px(px(size::HEADER_PADDING))
-            .gap(px(size::HEADER_GAP))
-            .bg(palette.background.hsla())
-            .child(if header {
-                self.render_mark(cx)
-            } else {
-                div()
-                    .size(px(size::HEADER_BUTTON))
-                    .flex_none()
-                    .into_any_element()
-            })
-            .child(column);
+            .flex();
+        let mut row = if rtl {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        }
+        .items_center()
+        .flex_none()
+        .h(px(size::HEADER))
+        .px(px(size::HEADER_PADDING))
+        .gap(px(size::HEADER_GAP))
+        .bg(palette.background.hsla())
+        .child(if header {
+            self.render_mark(cx)
+        } else {
+            div()
+                .size(px(size::HEADER_BUTTON))
+                .flex_none()
+                .into_any_element()
+        })
+        .child(column);
         if header {
             row = row.child(self.render_cloud_bar(state, cx));
         }
@@ -326,8 +337,14 @@ impl EditorShell {
 
     /// The title: a field that renames the document where the host can rename it, else the
     /// title's text.
-    fn render_title(&self, state: &ChromeState, cx: &mut Context<Self>) -> AnyElement {
+    fn render_title(
+        &self,
+        state: &ChromeState,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
+        let rtl = Catalog::global(cx).is_rtl();
         let rename = Command::Host(HostAction::RenameDocument {
             title: String::new(),
         });
@@ -336,10 +353,14 @@ impl EditorShell {
             .debug_selector(|| "title".to_owned())
             .h(px(size::TITLE_ROW))
             .w(px(320.0))
-            .ml(px(-TEXT_INSET))
             .flex()
             .items_center()
             .text_size(px(size::TITLE));
+        let title = if rtl {
+            title.mr(px(-TEXT_INSET)).justify_end()
+        } else {
+            title.ml(px(-TEXT_INSET))
+        };
         if !self.available(&rename, cx) {
             return title
                 .px(px(TEXT_INSET))
@@ -347,11 +368,28 @@ impl EditorShell {
                 .into_any_element();
         }
         let border = palette.border.hsla();
-        title
+        let title = title
             .rounded(px(size::RADIUS_CONTROL - 2.0))
             .border_1()
             .border_color(gpui::transparent_black())
-            .hover(move |style| style.border_color(border))
+            .hover(move |style| style.border_color(border));
+        if rtl
+            && !self
+                .header
+                .title
+                .focus_handle(cx)
+                .contains_focused(window, cx)
+        {
+            return title
+                .px(px(TEXT_INSET - 1.0))
+                .cursor_text()
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.focus_title(window, cx);
+                }))
+                .child(state.title.clone())
+                .into_any_element();
+        }
+        title
             .on_action(cx.listener(|shell, _: &Escape, window, cx| {
                 shell.cancel_title(window, cx);
             }))
@@ -370,14 +408,17 @@ impl EditorShell {
     /// indicator, Files, Share, the theme button, and Connect agent or the agents, always last.
     fn render_cloud_bar(&self, state: &ChromeState, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
-        let mut bar = div()
-            .debug_selector(|| "cloud-bar".to_owned())
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .gap(px(CLOUD_GAP))
-            .child(self.render_sync(&state.sync, cx));
+        let rtl = Catalog::global(cx).is_rtl();
+        let bar = div().debug_selector(|| "cloud-bar".to_owned()).flex();
+        let mut bar = if rtl {
+            bar.flex_row_reverse()
+        } else {
+            bar.flex_row()
+        }
+        .flex_none()
+        .items_center()
+        .gap(px(CLOUD_GAP))
+        .child(self.render_sync(&state.sync, cx));
 
         let files = Command::Host(HostAction::OpenDocumentList);
         if self.available(&files, cx) {
@@ -408,9 +449,12 @@ impl EditorShell {
         let agents = Command::Host(HostAction::ConnectAgent);
         if self.available(&agents, cx) {
             let label = agents_label(state.agents, Catalog::global(cx));
-            let agents_box = div()
-                .debug_selector(|| "header-agents".to_owned())
-                .ml(px(CLOUD_GAP));
+            let agents_box = div().debug_selector(|| "header-agents".to_owned());
+            let agents_box = if rtl {
+                agents_box.mr(px(CLOUD_GAP))
+            } else {
+                agents_box.ml(px(CLOUD_GAP))
+            };
             bar = bar.child(agents_box.child(if state.agents == 0 {
                 self.pill("connect-agent", agents, label, cx)
                     .primary()

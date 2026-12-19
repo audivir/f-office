@@ -157,6 +157,11 @@ impl Catalog {
                 if overrides.is_empty() {
                     overrides.resize(MessageKey::COUNT, None);
                 }
+                let value = if value.contains('{') {
+                    value
+                } else {
+                    guard_rtl_bidi(value)
+                };
                 overrides[mk as usize] = Some(SharedString::from(value));
             }
         }
@@ -204,6 +209,12 @@ impl Catalog {
         self.locale.as_ref()
     }
 
+    /// Whether the active UI locale reads right-to-left (for example Arabic or Hebrew).
+    #[must_use]
+    pub fn is_rtl(&self) -> bool {
+        is_rtl_locale(self.locale())
+    }
+
     /// Extra UI fallback font family names prepended before `KBD_SYMBOLS_FONT_FAMILY`.
     #[must_use]
     pub fn ui_font_fallbacks(&self) -> &[String] {
@@ -236,8 +247,88 @@ impl Catalog {
         if args.is_empty() && !template.contains('{') && !template.contains('\'') {
             return self.translate(key);
         }
-        SharedString::from(format_icu_message(template, self.locale(), args))
+        SharedString::from(guard_rtl_bidi(format_icu_message(
+            template,
+            self.locale(),
+            args,
+        )))
     }
+}
+
+/// Returns whether the BCP-47 `locale` uses a right-to-left interface direction.
+#[must_use]
+pub fn is_rtl_locale(locale: &str) -> bool {
+    let primary = locale
+        .trim()
+        .split(['-', '_'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(primary.as_str(), "ar" | "he" | "iw" | "fa" | "ur")
+}
+
+/// Returns whether the active GPUI [`Catalog`] uses a right-to-left interface direction.
+#[must_use]
+pub fn is_rtl(cx: &App) -> bool {
+    Catalog::global(cx).is_rtl()
+}
+
+/// Returns `Some(true)` for strong RTL characters, `Some(false)` for strong LTR characters, and
+/// `None` for weak/neutral characters (digits, punctuation, whitespace, combining marks).
+fn strong_bidi_is_rtl(ch: char) -> Option<bool> {
+    match ch {
+        '\u{200F}' | '\u{061C}' => Some(true),
+        '\u{200E}' => Some(false),
+        // Hebrew letters and strong RTL punctuation (excluding combining marks).
+        '\u{05BE}'
+        | '\u{05C0}'
+        | '\u{05C3}'
+        | '\u{05C6}'
+        | '\u{05D0}'..='\u{05EA}'
+        | '\u{05F0}'..='\u{05F4}' => Some(true),
+        // Arabic letters and presentation forms (excluding Arabic-Indic digits U+0660..=U+0669
+        // and combining diacritics which are weak/NSM).
+        '\u{0620}'..='\u{064A}'
+        | '\u{066E}'..='\u{06D3}'
+        | '\u{06D5}'
+        | '\u{06EE}'..='\u{06EF}'
+        | '\u{06FA}'..='\u{06FF}'
+        | '\u{0700}'..='\u{074F}'
+        | '\u{0750}'..='\u{077F}'
+        | '\u{0780}'..='\u{07BF}'
+        | '\u{07C0}'..='\u{07FF}'
+        | '\u{08A0}'..='\u{08FF}'
+        | '\u{FB50}'..='\u{FDFF}'
+        | '\u{FE70}'..='\u{FEFC}' => Some(true),
+        _ if ch.is_alphabetic() => Some(false),
+        _ => None,
+    }
+}
+
+/// Prepends a Right-to-Left Mark (`U+200F`) when a string's first strong directional character is
+/// RTL while the string begins with a weak/neutral character (such as `"0 كلمة"`, `"5 كلمات"`,
+/// `"1.5 سطر"`, or `"1 من 5"`).
+///
+/// Workaround for `cosmic-text` 0.19.0 `ShapeLine::layout_spans`, which computes an empty
+/// `(ZERO, ZERO)` range and drops `span[0]` when `start_opt` is `None` and `span[0]` is
+/// incongruent (LTR level 2) with an RTL base line. Starting the line with `U+200F` makes
+/// `span[0]` a zero-width congruent RTL run so leading digits survive layout in RTL visual order.
+fn guard_rtl_bidi(text: String) -> String {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else {
+        return text;
+    };
+    if strong_bidi_is_rtl(first).is_some() {
+        return text;
+    }
+    let first_strong_is_rtl = chars.find_map(strong_bidi_is_rtl).unwrap_or(false);
+    if !first_strong_is_rtl {
+        return text;
+    }
+    let mut guarded = String::with_capacity(text.len() + '\u{200F}'.len_utf8());
+    guarded.push('\u{200F}');
+    guarded.push_str(&text);
+    guarded
 }
 
 /// Looks up the translated string for `key` from the active GPUI [`Catalog`].
@@ -636,7 +727,10 @@ fn next_char(input: &str, i: &mut usize) -> char {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arg, Catalog, MessageKey, cldr_cardinal_category, format_icu_message};
+    use super::{
+        Arg, Catalog, MessageKey, cldr_cardinal_category, format_icu_message, guard_rtl_bidi,
+        is_rtl_locale,
+    };
 
     #[test]
     fn key_lookup_round_trips_and_english_defaults_match() {
@@ -749,6 +843,93 @@ mod tests {
         let zh = Catalog::from_json("zh-Hans", &zh_raw, vec!["Noto Sans SC".to_owned()])
             .expect("zh-Hans.json parses");
         assert_eq!(zh.translate(MessageKey::CommonFile).as_ref(), "文件");
+        assert!(!zh.is_rtl());
+    }
+
+    #[test]
+    fn rtl_locale_detection_matches_rtl_scripts() {
+        assert!(is_rtl_locale("ar"));
+        assert!(is_rtl_locale("ar-EG"));
+        assert!(is_rtl_locale("AR_SA"));
+        assert!(is_rtl_locale("he"));
+        assert!(is_rtl_locale("fa-IR"));
+        assert!(is_rtl_locale("ur"));
+        assert!(!is_rtl_locale("en"));
+        assert!(!is_rtl_locale("en-US"));
+        assert!(!is_rtl_locale("ja"));
+        assert!(!is_rtl_locale("zh-Hans"));
+        assert!(!is_rtl_locale(""));
+    }
+
+    #[test]
+    fn rtl_bidi_guard_preserves_leading_digits_in_arabic_without_affecting_ltr() {
+        // Leading digits before Arabic text receive U+200F RLM so cosmic-text keeps span[0].
+        assert_eq!(guard_rtl_bidi("0 كلمة".to_owned()), "\u{200F}0 كلمة");
+        assert_eq!(guard_rtl_bidi("5 كلمات".to_owned()), "\u{200F}5 كلمات");
+        assert_eq!(guard_rtl_bidi("1.5 سطر".to_owned()), "\u{200F}1.5 سطر");
+        assert_eq!(guard_rtl_bidi("1 من 5".to_owned()), "\u{200F}1 من 5");
+        assert_eq!(
+            guard_rtl_bidi("12 من 1,204 كلمة".to_owned()),
+            "\u{200F}12 من 1,204 كلمة"
+        );
+        // Strings starting with strong RTL or LTR, or pure numbers, remain byte-for-byte unchanged.
+        assert_eq!(guard_rtl_bidi("صفحة 1 من 1".to_owned()), "صفحة 1 من 1");
+        assert_eq!(guard_rtl_bidi("ملف".to_owned()), "ملف");
+        assert_eq!(guard_rtl_bidi("0 words".to_owned()), "0 words");
+        assert_eq!(guard_rtl_bidi("100%".to_owned()), "100%");
+        assert_eq!(
+            guard_rtl_bidi("\u{200F}0 كلمة".to_owned()),
+            "\u{200F}0 كلمة"
+        );
+
+        // Real ar.json catalog checks: 0 كلمة, plurals, and static 1.5 سطر.
+        let ar_raw =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../locales/ar.json"))
+                .expect("ar.json exists");
+        let ar = Catalog::from_json("ar", &ar_raw, vec!["Noto Sans Arabic".to_owned()])
+            .expect("ar.json parses");
+        assert!(ar.is_rtl());
+        assert_eq!(
+            ar.format(MessageKey::EditorPillWords, &[("count", Arg::Uint(0))])
+                .as_ref(),
+            "\u{200F}0 كلمة"
+        );
+        assert_eq!(
+            ar.format(MessageKey::EditorPillWords, &[("count", Arg::Uint(1))])
+                .as_ref(),
+            "كلمة واحدة"
+        );
+        assert_eq!(
+            ar.format(MessageKey::EditorPillWords, &[("count", Arg::Uint(2))])
+                .as_ref(),
+            "كلمتان"
+        );
+        assert_eq!(
+            ar.format(MessageKey::EditorPillWords, &[("count", Arg::Uint(5))])
+                .as_ref(),
+            "\u{200F}5 كلمات"
+        );
+        assert_eq!(
+            ar.format(
+                MessageKey::EditorPillWordsSelected,
+                &[("selected", Arg::Uint(12)), ("total", Arg::Uint(1204))]
+            )
+            .as_ref(),
+            "\u{200F}12 من 1,204 كلمات"
+        );
+        assert_eq!(
+            ar.translate(MessageKey::EditorDialogSpacingOneAndHalfLines)
+                .as_ref(),
+            "\u{200F}1.5 سطر"
+        );
+        assert_eq!(
+            ar.format(
+                MessageKey::CommonPageOfTotal,
+                &[("current", Arg::Uint(1)), ("total", Arg::Uint(1))]
+            )
+            .as_ref(),
+            "صفحة 1 من 1"
+        );
     }
 
     #[test]

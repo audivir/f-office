@@ -23,7 +23,7 @@ use gpui_component::{
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, FindStatus, icon_button, surface, tagged};
 use crate::contract::{CommandOutcome, EditorCommand, FindQuery};
-use crate::i18n::{Arg, MessageKey, t, t_fmt};
+use crate::i18n::{Arg, MessageKey, is_rtl, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// The width of the find bar.
@@ -346,7 +346,8 @@ impl EditorShell {
                 )
                 .on_click(cx.listener(|shell, _, window, cx| shell.close_find_bar(window, cx))),
             );
-        let mut bar = surface(cx)
+        let rtl = is_rtl(cx);
+        let bar = surface(cx)
             .id("find-bar")
             .debug_selector(|| "find-bar".to_owned())
             .key_context(CONTEXT)
@@ -363,15 +364,19 @@ impl EditorShell {
                 shell.close_find_bar(window, cx);
             }))
             .absolute()
-            .top(px(8.0))
-            .right(px(16.0))
-            .w(px(WIDTH))
-            .p_2()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .text_color(fg)
-            .child(find_row);
+            .top(px(8.0));
+        let mut bar = if rtl {
+            bar.left(px(16.0))
+        } else {
+            bar.right(px(16.0))
+        }
+        .w(px(WIDTH))
+        .p_2()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .text_color(fg)
+        .child(find_row);
         if replace {
             bar = bar.child(
                 div()

@@ -9,7 +9,7 @@ use gpui::{
 use super::command::Command;
 use super::{ChromeState, EditorShell, WordCountStatus};
 use crate::contract::EditorCommand;
-use crate::i18n::{Arg, MessageKey, t_fmt};
+use crate::i18n::{Arg, MessageKey, is_rtl, t_fmt};
 use crate::theme::{ChromeTheme, size};
 
 /// A count with a comma between each group of three digits, as Word writes counts in English.
@@ -65,23 +65,29 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
+        let rtl = is_rtl(cx);
         let open = Command::Editor(EditorCommand::OpenWordCount);
         let clickable = self.available(&open, cx);
-        let mut pill = div()
+        let pill = div()
             .id("word-count-pill")
             .debug_selector(|| "word-count-pill".to_owned())
             .absolute()
-            .left(px(16.0))
-            .bottom(px(16.0))
-            .px_3()
-            .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(palette.border.hsla())
-            .bg(palette.card.hsla())
-            .shadow_sm()
-            .text_size(px(size::TEXT - 1.0))
-            .child(pill_text_for(state.words, cx));
+            .bottom(px(16.0));
+        let mut pill = if rtl {
+            pill.right(px(16.0))
+        } else {
+            pill.left(px(16.0))
+        }
+        .px_3()
+        .py_1()
+        .rounded_full()
+        .border_1()
+        .border_color(palette.border.hsla())
+        .bg(palette.card.hsla())
+        .shadow_sm()
+        .whitespace_nowrap()
+        .text_size(px(size::TEXT - 1.0))
+        .child(pill_text_for(state.words, cx));
         if clickable {
             pill = pill
                 .cursor_pointer()

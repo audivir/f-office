@@ -39,7 +39,7 @@ use crate::contract::{
     Alignment, BorderPen, BuiltInStyle, CellBorderSides, EditorCommand, HighlightColor, HostAction,
     LineSpacingPreset, ListKind, TriState, ZoomLevel,
 };
-use crate::i18n::{MessageKey, t};
+use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::{ChromeTheme, Palette, size};
 
 /// The space between two controls of a group.
@@ -1487,14 +1487,19 @@ impl EditorShell {
     /// The groups of the overflow, in the toolbar's order.
     fn render_overflow(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let state = self.state(cx);
+        let rtl = is_rtl(cx);
         let border = ChromeTheme::palette(cx).border.hsla();
         let mut collapsed = self.collapsed_groups(window, cx);
         collapsed.sort_by_key(|group| ToolbarGroup::ALL.iter().position(|other| other == group));
-        let mut panel = div()
+        let panel = div()
             .debug_selector(|| "toolbar-overflow-panel".to_owned())
-            .flex()
-            .flex_row()
-            .items_center();
+            .flex();
+        let mut panel = if rtl {
+            panel.flex_row_reverse()
+        } else {
+            panel.flex_row()
+        }
+        .items_center();
         for (index, group) in collapsed.into_iter().enumerate() {
             if index > 0 {
                 panel = panel.child(separator(border));
@@ -1511,6 +1516,7 @@ impl EditorShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let palette = ChromeTheme::palette(cx);
+        let rtl = is_rtl(cx);
         let collapsed = self.collapsed_groups(window, cx);
         let shown: Vec<ToolbarGroup> = self
             .toolbar_groups(cx)
@@ -1519,25 +1525,29 @@ impl EditorShell {
             .filter(|group| !collapsed.contains(group))
             .collect();
         let border = palette.border.hsla();
-        let mut row = div()
+        let row = div()
             .id("toolbar")
             .debug_selector(|| "toolbar".to_owned())
-            .flex()
-            .flex_row()
-            .flex_none()
-            .items_center()
-            .h(px(size::TOOLBAR))
-            .mx(px(MARGIN))
-            .mt(px(if self.draws_header_area(state) {
-                0.0
-            } else {
-                SPACE_ABOVE_ALONE
-            }))
-            .mb(px(SPACE_BELOW))
-            .px(px(PADDING))
-            .rounded(px(size::RADIUS * 2.0))
-            .bg(palette.secondary.hsla())
-            .overflow_hidden();
+            .flex();
+        let mut row = if rtl {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        }
+        .flex_none()
+        .items_center()
+        .h(px(size::TOOLBAR))
+        .mx(px(MARGIN))
+        .mt(px(if self.draws_header_area(state) {
+            0.0
+        } else {
+            SPACE_ABOVE_ALONE
+        }))
+        .mb(px(SPACE_BELOW))
+        .px(px(PADDING))
+        .rounded(px(size::RADIUS * 2.0))
+        .bg(palette.secondary.hsla())
+        .overflow_hidden();
         let (right_end, groups): (Vec<ToolbarGroup>, Vec<ToolbarGroup>) = shown
             .into_iter()
             .partition(|group| *group == ToolbarGroup::RightEnd);
