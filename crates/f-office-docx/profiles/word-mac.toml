@@ -776,6 +776,12 @@ value = "Equal"
 [quirks.NoBreakSpaceShare]
 value = "None"
 
+# Before compatibility mode 15, a justified line of a paragraph aligned `thaiDistribute` that is not
+# its last spreads its room in whole dots over its stretched spaces, and the gaps between its Thai
+# clusters keep their shares rounded.
+[quirks.ThaiDeviceSlots]
+value = "StretchedSpaces"
+
 # Every neutral between Arabic letters that the letters' face draws stays in their text.
 [quirks.ArabicStretchNeutrals]
 value = "SameFace"

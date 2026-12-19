@@ -618,6 +618,31 @@ pub enum NoBreakSpaceShare {
 }
 quirk!(NoBreakSpaceShare: None, EastAsianDefaults);
 
+/// Where a justified line of a paragraph aligned `thaiDistribute` that is not its last puts its
+/// room before compatibility mode 15, where its glyphs step by their device widths and the line's
+/// room in whole dots goes to its slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThaiDeviceSlots {
+    /// The slots are the line's stretched spaces, as on a line justified with kashidas, and a
+    /// line whose gaps between Thai clusters share its room keeps their shares rounded. This is
+    /// F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    StretchedSpaces,
+    /// The slots are the gaps between the line's clusters that share its room, both sides of
+    /// its spaces among them. The line's room D, from its start to its end less the device
+    /// widths of its glyphs rounded half up to whole dots, goes to them by the device places of
+    /// the glyphs after them: the glyphs up to the one after the k-th slot, P(k) right of the
+    /// line's first glyph by the device's steps, take floor(D × P(k) / P(n)) dots, where P(n) is
+    /// the place of the glyph after the last slot.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ClusterGaps,
+}
+quirk!(ThaiDeviceSlots: StretchedSpaces, ClusterGaps);
+
 /// Which neutral characters between the letters of an Arabic text of a run stay in that text,
 /// where the face that draws the letters also draws them: a neutral that stays takes its glyph
 /// from the font's layout tables with the letters, so that their kerning pairs apply across it,
@@ -10473,6 +10498,8 @@ pub struct Quirks {
     pub(crate) stretched_space_share: StretchedSpaceShare,
     /// See [`NoBreakSpaceShare`].
     pub(crate) no_break_space_share: NoBreakSpaceShare,
+    /// See [`ThaiDeviceSlots`].
+    pub(crate) thai_device_slots: ThaiDeviceSlots,
     /// See [`FontSideChange`].
     pub(crate) font_side_change: FontSideChange,
     /// See [`FormatCharacterObjects`].
@@ -11167,6 +11194,7 @@ pub const NAMES: &[&str] = &[
     SpacedLastGlyph::NAME,
     StretchedSpaceShare::NAME,
     NoBreakSpaceShare::NAME,
+    ThaiDeviceSlots::NAME,
     FontSideChange::NAME,
     FormatCharacterObjects::NAME,
     EquationObjects::NAME,
@@ -11638,6 +11666,7 @@ impl Quirks {
             spaced_last_glyph: one(variant)?,
             stretched_space_share: one(variant)?,
             no_break_space_share: one(variant)?,
+            thai_device_slots: one(variant)?,
             font_side_change: one(variant)?,
             format_character_objects: one(variant)?,
             equation_objects: one(variant)?,
@@ -12077,6 +12106,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_last_glyph),
             |quirks| chosen(quirks.stretched_space_share),
             |quirks| chosen(quirks.no_break_space_share),
+            |quirks| chosen(quirks.thai_device_slots),
             |quirks| chosen(quirks.font_side_change),
             |quirks| chosen(quirks.format_character_objects),
             |quirks| chosen(quirks.equation_objects),

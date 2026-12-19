@@ -105,9 +105,9 @@ use crate::quirks::{
     PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects,
     RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns,
     SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, TranslucentPaint, TurnedLineRoom,
-    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize,
-    VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
+    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TranslucentPaint,
+    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
+    VmlObjectSize, VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -1162,6 +1162,35 @@ pub(in crate::layout) fn no_break_spaces_stretch(
         NoBreakSpaceShare::EastAsianDefaults => {
             rules.may_stretch_no_break_spaces() && east_asian_defaults
         }
+    }
+}
+
+/// The slots of a justified line of a paragraph aligned `thaiDistribute` or justified with
+/// kashidas, but its last, before compatibility mode 15, that take the line's room in whole dots,
+/// and how the dots go to them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum DeviceSlots {
+    /// No piece: the gaps between Thai clusters keep their shares rounded.
+    None,
+    /// The stretched spaces, the dots going to them evenly by their count.
+    StretchedSpaces,
+    /// The gaps between Thai clusters that share the room, the dots going to them by the device
+    /// places of the glyphs after them.
+    ClusterGaps,
+}
+
+/// The slots of such a line, where `thai_gaps` says whether the line's gaps between Thai
+/// clusters share its room: its stretched spaces on another line, and on such a line the gaps
+/// where the target spreads the room over them (`ThaiDeviceSlots::ClusterGaps`), or no piece
+/// where their shares keep their rounding.
+pub(in crate::layout) const fn device_slots(quirks: &Quirks, thai_gaps: bool) -> DeviceSlots {
+    if !thai_gaps {
+        return DeviceSlots::StretchedSpaces;
+    }
+    match quirks.thai_device_slots {
+        ThaiDeviceSlots::StretchedSpaces => DeviceSlots::None,
+        // quirk: ThaiDeviceSlots::ClusterGaps (src/quirks.rs)
+        ThaiDeviceSlots::ClusterGaps => DeviceSlots::ClusterGaps,
     }
 }
 

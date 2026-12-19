@@ -1270,6 +1270,24 @@ impl GapExtra {
         }
         extra
     }
+
+    /// The share of the gap before the piece at `index` of `line` where the line's gaps between
+    /// Thai clusters share its room (`w:jc="thaiDistribute"`), zero for a gap that takes none;
+    /// `None` on another line.
+    pub(in crate::layout) fn thai_share(
+        self,
+        line: &Line,
+        index: usize,
+        faces: crate::text::Faces<'_>,
+    ) -> Option<Length> {
+        self.shares_thai_gaps()
+            .then(|| self.before(line, index, faces))
+    }
+
+    /// Whether the line's gaps between Thai clusters share its room (`w:jc="thaiDistribute"`).
+    pub(in crate::layout) fn shares_thai_gaps(self) -> bool {
+        self.mode == GapSpreadMode::ThaiDistribute && self.width != Length::ZERO
+    }
 }
 
 /// The natural width of the East Asian automatic space (`w:autoSpaceDE` / `w:autoSpaceDN`) before

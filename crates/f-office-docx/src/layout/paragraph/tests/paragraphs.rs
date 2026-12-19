@@ -7279,6 +7279,69 @@ fn continuous_section_end_drops_trailing_page_break_before_mode_15() {
     assert!(m14_two_col.1 < m14_lone.1);
 }
 
+/// The device dot in units, the places in units of the glyphs of the first line of a paragraph
+/// aligned `thaiDistribute` with a right indent of 3 pt in compatibility mode 14 that repeats
+/// `unit`, on the profile of a target whose device steps glyphs by whole dots
+/// (`GridAdvances::RightEdgeSteps`) with the variant `slots`, and the step from the first glyph
+/// of its last line to the second.
+fn thai_mode_14_places(unit: &str, slots: crate::quirks::ThaiDeviceSlots) -> (i64, Vec<i64>, i64) {
+    let text = unit.repeat(200);
+    let body = format!(
+        r#"<w:p><w:pPr><w:ind w:right="60"/><w:jc w:val="thaiDistribute"/></w:pPr><w:r><w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
+    );
+    let steps = crate::Target::all()
+        .map(|target| crate::profile::Profile::of(target).unwrap())
+        .find(|profile| {
+            profile.quirks().grid_advances == crate::quirks::GridAdvances::RightEdgeSteps
+        })
+        .expect("a target steps glyphs by whole dots");
+    let profile = steps.with_variant(slots);
+    let target = (profile.device(), profile.quirks());
+    let dot = target.0.dots(1).units();
+    let pass = testing::pass_with(&body, ("", Some(14)), None, Numbering::default(), target);
+    let mut lines: Vec<(i64, Vec<i64>)> = Vec::new();
+    for item in pass.list.pages()[0].painted() {
+        let Painted::Glyphs(run) = item else { continue };
+        for glyph in &run.glyphs {
+            let y = glyph.y.units();
+            match lines.iter_mut().find(|(at, _)| *at == y) {
+                Some((_, xs)) => xs.push(glyph.x.units()),
+                None => lines.push((y, vec![glyph.x.units()])),
+            }
+        }
+    }
+    lines.sort_unstable();
+    let last = &lines.last().unwrap().1;
+    (dot, lines[0].1.clone(), last[1] - last[0])
+}
+
+#[test]
+fn spreads_the_room_of_a_justified_thai_line_below_mode_15_over_its_cluster_gaps() {
+    use crate::quirks::ThaiDeviceSlots::{ClusterGaps, StretchedSpaces};
+    let (dot, spread, width) = thai_mode_14_places("\u{0E01}", ClusterGaps);
+    let steps: Vec<i64> = spread.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let gaps = i64::try_from(steps.len()).unwrap();
+    // The writer places each glyph a few units off its dot, so the extra of each step over the
+    // device width counts in dots rounded.
+    let extras: Vec<i64> = steps
+        .iter()
+        .map(|step| (step - width + dot / 2).div_euclid(dot))
+        .collect();
+    let room = extras.iter().sum::<i64>();
+    assert!(room > 0, "{steps:?}");
+    // Each glyph steps by its device width, and the k-th gap takes a dot where the even share
+    // k × room / gaps of the line's room rounded down rises.
+    for (k, extra) in (1..).zip(&extras) {
+        assert_eq!(
+            *extra,
+            k * room / gaps - (k - 1) * room / gaps,
+            "{k} {extras:?}"
+        );
+    }
+    // The other variant keeps each gap's share rounded.
+    assert_ne!(thai_mode_14_places("\u{0E01}", StretchedSpaces).1, spread);
+}
+
 fn script_justified_letter_xs(
     jc: Option<&str>,
     bidi: bool,

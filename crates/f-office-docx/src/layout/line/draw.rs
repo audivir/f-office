@@ -771,8 +771,9 @@ impl Layout<'_> {
         }
     }
 
-    /// Computes exact whole-dot space stretches for a pre-Mode-15 non-last script-justified LTR
-    /// line (`LineSteps::WordStartsDeviceSpaces`) wrapped in a [`DeviceStretchCursor`].
+    /// Computes exact whole-dot stretches of the slots of a pre-Mode-15 non-last script-justified
+    /// LTR line (`LineSteps::WordStartsDeviceSpaces`), its stretched spaces or the gaps between
+    /// its Thai clusters ([`decisions::device_slots`]), wrapped in a [`DeviceStretchCursor`].
     fn ltr_device_stretches(
         &self,
         line: &Line,
@@ -781,36 +782,76 @@ impl Layout<'_> {
         exact: &[(Length, Length)],
         (edge_steps, stretches): (&EdgeGlyphs, &[Stretch]),
     ) -> DeviceStretchCursor {
+        let slots =
+            decisions::device_slots(&self.context.quirks, origin.gap_extra.shares_thai_gaps());
         let Some(numbers) = edge_steps.numbers else {
             return DeviceStretchCursor::new(Vec::new());
         };
         if origin.line_steps != super::LineSteps::WordStartsDeviceSpaces
-            || origin.space_extra == Length::ZERO
+            || slots == decisions::DeviceSlots::None
+            || (slots == decisions::DeviceSlots::StretchedSpaces
+                && origin.space_extra == Length::ZERO)
             || !stretches.is_empty()
             || order.written == 0
         {
             return DeviceStretchCursor::new(Vec::new());
         }
-        let (spaces, natural_end_dot, exact_end) =
-            self.measure_ltr_natural_spaces(line, order, origin, exact, numbers);
-        let Some(exact_end) = exact_end else {
+        let natural = self.measure_ltr_natural_slots(line, order, origin, exact, (numbers, slots));
+        let Some(exact_end) = natural.exact_end else {
             return DeviceStretchCursor::new(Vec::new());
         };
-        if spaces.is_empty() {
+        if natural.slots.is_empty() {
             return DeviceStretchCursor::new(Vec::new());
         }
         let target_end_dot = self.device.snap(exact_end + origin.space_rest);
         let total_dots = self
             .device
-            .count(target_end_dot - natural_end_dot, Rounding::HalfUp);
-        let dots = script_justified_space_dots(&self.device, total_dots, &spaces, false);
-        let mut out = vec![None; line.placed.len()];
-        for (&(piece_index, _, _), &extra_dots) in spaces.iter().zip(&dots) {
-            if let Some(slot) = out.get_mut(piece_index) {
-                *slot = Some(self.device.dots(extra_dots));
+            .count(target_end_dot - natural.end_dot, Rounding::HalfUp);
+        let dots = match (slots, natural.start_dot) {
+            (decisions::DeviceSlots::ClusterGaps, Some(start)) if total_dots >= 0 => {
+                placed_slot_dots(total_dots, start, &natural.slots)
             }
+            _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
+        };
+        let mut out = vec![None; line.placed.len()];
+        for (&(piece_index, _, _), &extra_dots) in natural.slots.iter().zip(&dots) {
+            let (Some(slot), Some(&(_, stretch))) =
+                (out.get_mut(piece_index), exact.get(piece_index))
+            else {
+                continue;
+            };
+            // The slot's whole dots take the place of the part of its stretch that the line
+            // spreads, and the rest of its stretch stays.
+            let spread = self
+                .slot_stretch(line, order, origin, (piece_index, stretch, slots))
+                .unwrap_or(stretch);
+            *slot = Some(stretch - spread + self.device.dots(extra_dots));
         }
         DeviceStretchCursor::new(out)
+    }
+
+    /// The part of the stretch `stretch` of the piece at `index` of `line` that a pre-Mode-15
+    /// non-last script-justified line with the slots `slots` spreads in whole dots, or `None`
+    /// where the piece is no slot of the line: the whole stretch of a stretched space, or the
+    /// share of the gap after the piece between Thai clusters.
+    fn slot_stretch(
+        &self,
+        line: &Line,
+        order: VisualOrder<'_>,
+        origin: &Origin,
+        (index, stretch, slots): (usize, Length, decisions::DeviceSlots),
+    ) -> Option<Length> {
+        let placed = line.placed.get(index)?;
+        match slots {
+            decisions::DeviceSlots::None => None,
+            decisions::DeviceSlots::StretchedSpaces => order
+                .is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO)
+                .then_some(stretch),
+            decisions::DeviceSlots::ClusterGaps => origin
+                .gap_extra
+                .thai_share(line, index + 1, self.shaper.faces())
+                .filter(|&share| share != Length::ZERO),
+        }
     }
 
     /// Tells `edge_steps` about `glyph` at piece `index` and places it on the device grid,
@@ -855,23 +896,25 @@ impl Layout<'_> {
             .unwrap_or(fallback_at)
     }
 
-    /// Simulates pure unchecked device steps (with stretched spaces unstretched) across
-    /// `0..order.written` to measure each stretched space's natural post-space dot and unstretched
-    /// exact end, plus the natural device end dot and exact end of the written line.
-    fn measure_ltr_natural_spaces(
+    /// Simulates pure unchecked device steps (with the line's slots `slots` unstretched) across
+    /// `0..order.written` to measure each slot's natural dot after it and unstretched exact end,
+    /// plus the natural device dots of the line's first glyph and of its end, and the exact end
+    /// of the written line.
+    fn measure_ltr_natural_slots(
         &self,
         line: &Line,
         order: VisualOrder<'_>,
         origin: &Origin,
         exact: &[(Length, Length)],
-        numbers: (Length, Length, Length),
-    ) -> (Vec<(usize, Length, Length)>, Length, Option<Length>) {
+        (numbers, slots): ((Length, Length, Length), decisions::DeviceSlots),
+    ) -> NaturalSlots {
         let mut edge = crate::grid::EdgeSteps::default();
         edge.hands_on_start(origin.starts_at_indent);
         let mut after_label = false;
         let mut cum_stretch = Length::ZERO;
         let mut spaces = Vec::new();
         let mut last_exact_end = None;
+        let mut start_dot = None;
         for (index, (placed, &(x, stretch))) in line
             .placed
             .iter()
@@ -901,33 +944,38 @@ impl Layout<'_> {
                 origin.mark_sides,
             ));
             let unstretched_x = x - cum_stretch;
-            let adjusted =
-                order.is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO);
-            let step_stretch = if adjusted { Length::ZERO } else { stretch };
+            let slot = self.slot_stretch(line, order, origin, (index, stretch, slots));
+            let step_stretch = stretch - slot.unwrap_or(Length::ZERO);
             let extra = self.glyph_extra(line, origin, (&glyph, index, step_stretch));
             edge.with_extra(extra);
-            let _ = edge.place(
+            let at = edge.place(
                 &self.device,
                 numbers,
                 unstretched_x,
                 placed.advance + step_stretch,
             );
+            start_dot.get_or_insert(at);
             if extra != crate::grid::GlyphExtra::NONE {
                 edge.after_extra(extra);
             }
-            if adjusted {
+            if let Some(slot) = slot {
                 let mut probe = edge;
-                let exact_after = unstretched_x + placed.advance;
+                let exact_after = unstretched_x + placed.advance + step_stretch;
                 let after_dot = probe.place(&self.device, numbers, exact_after, Length::ZERO);
                 spaces.push((index, after_dot, exact_after));
-                cum_stretch += stretch;
+                cum_stretch += slot;
             }
         }
         let natural_end_dot = last_exact_end.map_or(Length::ZERO, |end| {
             let mut probe = edge;
             probe.place(&self.device, numbers, end - cum_stretch, Length::ZERO)
         });
-        (spaces, natural_end_dot, last_exact_end)
+        NaturalSlots {
+            slots: spaces,
+            start_dot,
+            end_dot: natural_end_dot,
+            exact_end: last_exact_end,
+        }
     }
 
     /// Steps a non-glyph gap piece during the natural device-width pre-pass.
@@ -3771,6 +3819,51 @@ impl DeviceStretchCursor {
         }
         (step_x, step_stretch)
     }
+}
+
+/// What the natural device steps of a pre-Mode-15 non-last script-justified line give
+/// ([`Layout::measure_ltr_natural_slots`]).
+struct NaturalSlots {
+    /// Each slot's piece index, the natural dot of the piece after it and its unstretched exact
+    /// end.
+    slots: Vec<(usize, Length, Length)>,
+    /// The natural dot of the line's first glyph, `None` on a line without one.
+    start_dot: Option<Length>,
+    /// The natural device dot of the line's end.
+    end_dot: Length,
+    /// The exact end of the written line, `None` on a line without pieces.
+    exact_end: Option<Length>,
+}
+
+/// Distributes `total_dots` (>= 0) whole device dots across the slots of a pre-Mode-15 non-last
+/// justified line whose gaps between Thai clusters share its room, by the natural device places
+/// of the pieces after them from the line's first glyph at `start_dot`: the slots up to one take
+/// `total_dots` times the place of the piece after it over the place of the piece after the last
+/// slot, rounded down. Slots of equal widths so take a dot where the even share `k * total_dots /
+/// n` of the `k`-th of `n` slots rounded down rises.
+fn placed_slot_dots(
+    total_dots: i64,
+    start_dot: Length,
+    slots: &[(usize, Length, Length)],
+) -> Vec<i64> {
+    let last = slots
+        .last()
+        .map_or(0, |&(_, after, _)| i128::from((after - start_dot).units()));
+    let mut taken = 0_i64;
+    slots
+        .iter()
+        .map(|&(_, after, _)| {
+            let place = i128::from((after - start_dot).units());
+            let upto = if last > 0 {
+                i64::try_from(i128::from(total_dots) * place / last).unwrap_or(total_dots)
+            } else {
+                total_dots
+            };
+            let dots = upto - taken;
+            taken = upto;
+            dots
+        })
+        .collect()
 }
 
 /// Distributes `total_dots` whole device dots across `spaces.len()` stretched spaces for a
@@ -7068,6 +7161,43 @@ mod tests {
         assert_eq!(
             super::script_justified_space_dots(&device, 0, &dummy, true),
             vec![0; 5]
+        );
+    }
+
+    #[test]
+    fn placed_slot_dots_spread_the_room_by_the_places_after_the_slots() {
+        let device = Device::per_inch(600).unwrap();
+        let slots = |widths: &[i64]| {
+            let mut at = 0;
+            widths
+                .iter()
+                .enumerate()
+                .map(|(index, width)| {
+                    at += width;
+                    (index, device.dots(at), Length::ZERO)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Slots of equal widths take a dot where the even share of the k-th rounded down rises.
+        let even = super::placed_slot_dots(14, Length::ZERO, &slots(&[51; 75]));
+        let rises: Vec<usize> = (1..)
+            .zip(&even)
+            .filter(|(_, d)| **d == 1)
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(&rises[..4], &[6, 11, 17, 22]);
+        assert_eq!(even.iter().sum::<i64>(), 14);
+        // Slots of other widths take them by the places of the pieces after them: with the places
+        // 100, 110 and 120, 2 dots go to the first and the last slot, where the count would give
+        // them to the second and the last.
+        let placed = super::placed_slot_dots(2, Length::ZERO, &slots(&[100, 10, 10]));
+        assert_eq!(placed, vec![1, 0, 1]);
+        // The places count from the line's first glyph.
+        let from = super::placed_slot_dots(2, device.dots(50), &slots(&[150, 10, 10]));
+        assert_eq!(from, vec![1, 0, 1]);
+        assert_eq!(
+            super::placed_slot_dots(0, Length::ZERO, &slots(&[5, 5])),
+            vec![0, 0]
         );
     }
 
