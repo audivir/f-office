@@ -13489,3 +13489,142 @@ fn lays_out_3d_line_area_and_surface_scene_charts() {
         assert!(items.iter().any(|item| matches!(item, Item::Image(_))));
     }
 }
+
+#[test]
+fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns() {
+    use crate::chart::{PieLabelPlace, SeriesAutoFills, SeriesLabels, SeriesShadows};
+    use crate::layout::testing::Fake;
+    use crate::quirks::ChartShadows;
+    use f_office_effects::{Picture, SceneKind};
+
+    let theme_xml = concat!(
+        r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="O07"><a:themeElements>"#,
+        r#"<a:clrScheme name="O07">"#,
+        r#"<a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>"#,
+        r#"<a:dk2><a:srgbClr val="1F497D"/></a:dk2><a:lt2><a:srgbClr val="EEECE1"/></a:lt2>"#,
+        r#"<a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2>"#,
+        r#"<a:accent3><a:srgbClr val="9BBB59"/></a:accent3><a:accent4><a:srgbClr val="8064A2"/></a:accent4>"#,
+        r#"<a:accent5><a:srgbClr val="4BACC6"/></a:accent5><a:accent6><a:srgbClr val="F79646"/></a:accent6>"#,
+        r#"<a:hlink><a:srgbClr val="0000FF"/></a:hlink><a:folHlink><a:srgbClr val="800080"/></a:folHlink>"#,
+        r#"</a:clrScheme>"#,
+        r#"<a:fmtScheme name="O07">"#,
+        r#"<a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill>"#,
+        r#"<a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"><a:shade val="51000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:schemeClr val="phClr"><a:shade val="94000"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="16200000" scaled="0"/></a:gradFill></a:fillStyleLst>"#,
+        r#"<a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>"#,
+        r#"<a:effectStyleLst>"#,
+        r#"<a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="20000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="38000"/></a:srgbClr></a:outerShdw></a:effectLst></a:effectStyle>"#,
+        r#"<a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="23000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr></a:outerShdw></a:effectLst></a:effectStyle>"#,
+        r#"<a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="23000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr></a:outerShdw></a:effectLst><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"><a:rot lat="0" lon="0" rev="1200000"/></a:lightRig></a:scene3d><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:effectStyle>"#,
+        r#"</a:effectStyleLst>"#,
+        r#"<a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>"#,
+        r#"</a:fmtScheme></a:themeElements></a:theme>"#,
+    );
+    let doc = f_office_xml::Document::parse(theme_xml.as_bytes(), &f_office_xml::Limits::default())
+        .unwrap();
+    let mut theme = crate::Theme::default();
+    theme.shapes = f_office_drawingml::theme::ShapeTheme::read(
+        &doc,
+        doc.root().unwrap(),
+        &mut f_office_warnings::Warnings::new(),
+    );
+    let frame = Edges {
+        left: Length::ZERO,
+        top: Length::ZERO,
+        right: points(432),
+        bottom: points(252),
+    };
+    let count_kinds = |items: &[Item]| -> (usize, usize) {
+        fn walk(items: &[Item], shdw: &mut usize, bev: &mut usize) {
+            for item in items {
+                match item {
+                    Item::Image(img)
+                        if img.image.format == f_office_paint::ImageFormat::EffectPicture =>
+                    {
+                        if let Some(bytes) = img.image.load_bytes()
+                            && let Some((_, _, kind)) = Picture::encoded_header(&bytes)
+                        {
+                            if kind == SceneKind::Shadow {
+                                *shdw += 1;
+                            } else if kind == SceneKind::Bevel {
+                                *bev += 1;
+                            }
+                        }
+                    }
+                    Item::Group(g) => walk(&g.items, shdw, bev),
+                    _ => {}
+                }
+            }
+        }
+        let (mut shdw, mut bev) = (0, 0);
+        walk(items, &mut shdw, &mut bev);
+        (shdw, bev)
+    };
+
+    let mut pie = pie_columns(
+        &[40, 60, 80],
+        pie_value_label(crate::chart::DataLabelPosition::BestFit),
+        PieLabelPlace::BestFit,
+        None,
+    );
+    pie.series[0].labels = SeriesLabels::Hidden;
+    pie.legend = Some(LegendPlace::Bottom);
+    pie.category_names = Some(vec!["A".into(), "B".into(), "C".into()]);
+    pie.style_fill_index = Some(3);
+    pie.style_effect_index = Some(3);
+    pie.series_auto_fills = vec![SeriesAutoFills {
+        series: true,
+        overridden: Vec::new(),
+    }];
+    let mut painted = None;
+    crate::layout::testing::with_layout_theme(
+        &Fake,
+        &theme,
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(crate::quirks::ChartPies::Inscribed)
+                .with_variant(ChartShadows::Picture)
+        },
+        |layout| {
+            painted = layout.columns(&pie, frame);
+        },
+    );
+    let (pie_items, _) = painted.unwrap();
+    assert_eq!(count_kinds(&pie_items), (3, 6));
+
+    let mut cols = drawn_text_columns();
+    cols.style_fill_index = Some(3);
+    cols.style_effect_index = Some(3);
+    cols.series_auto_fills = vec![
+        SeriesAutoFills {
+            series: false,
+            overridden: Vec::new(),
+        },
+        SeriesAutoFills {
+            series: true,
+            overridden: Vec::new(),
+        },
+    ];
+    cols.series_shadows = vec![
+        SeriesShadows {
+            series: None,
+            effect_written: true,
+            points: Vec::new(),
+            theme_points: Vec::new(),
+        },
+        SeriesShadows::default(),
+    ];
+    let mut painted_cols = None;
+    crate::layout::testing::with_layout_theme(
+        &Fake,
+        &theme,
+        |p| {
+            p.with_variant(ChartPlotArea::FontLines)
+                .with_variant(ChartShadows::Picture)
+        },
+        |layout| {
+            painted_cols = layout.columns(&cols, frame);
+        },
+    );
+    let (col_items, _) = painted_cols.unwrap();
+    assert_eq!(count_kinds(&col_items), (4, 10));
+}

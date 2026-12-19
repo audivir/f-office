@@ -388,3 +388,65 @@ fn warns_on_invalid_inner_shadow() {
         assert_eq!(got, (None, vec![Feature::Shadow]), "{xml}");
     }
 }
+
+#[test]
+fn reads_shape_bevel_defaults_presets_and_theme_effect_styles() {
+    use crate::color::{DrawColor, SchemeSlot};
+    use crate::effect::{BevelPreset, LightRigKind, ShapeBevel};
+    use crate::theme::ShapeTheme;
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="flat" dir="tl"/></a:scene3d><a:sp3d><a:bevelT prst="relaxedInset"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert_eq!(bevel.width, Length::from_emus(76_200).unwrap());
+    assert_eq!(bevel.height, Length::from_emus(76_200).unwrap());
+    assert_eq!(bevel.preset, BevelPreset::RelaxedInset);
+    assert_eq!(bevel.light_rig, LightRigKind::Flat);
+    assert_eq!(bevel.light_angle_60k, 2_700_000);
+    assert!(warnings.is_empty());
+
+    let theme_xml = format!(
+        r#"<a:theme xmlns:a="{A}" name="O07"><a:themeElements>
+        <a:clrScheme name="O07">
+          <a:dk1><a:srgbClr val="000000"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1>
+          <a:dk2><a:srgbClr val="1F497D"/></a:dk2><a:lt2><a:srgbClr val="EEECE1"/></a:lt2>
+          <a:accent1><a:srgbClr val="4F81BD"/></a:accent1><a:accent2><a:srgbClr val="C0504D"/></a:accent2>
+          <a:accent3><a:srgbClr val="9BBB59"/></a:accent3><a:accent4><a:srgbClr val="8064A2"/></a:accent4>
+          <a:accent5><a:srgbClr val="4BACC6"/></a:accent5><a:accent6><a:srgbClr val="F79646"/></a:accent6>
+          <a:hlink><a:srgbClr val="0000FF"/></a:hlink><a:folHlink><a:srgbClr val="800080"/></a:folHlink>
+        </a:clrScheme>
+        <a:fmtScheme name="O07">
+          <a:fillStyleLst>
+            <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+            <a:solidFill><a:schemeClr val="phClr"/></a:solidFill>
+            <a:gradFill rotWithShape="1"><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"><a:shade val="51000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:schemeClr val="phClr"><a:shade val="94000"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="16200000" scaled="0"/></a:gradFill>
+          </a:fillStyleLst>
+          <a:lnStyleLst><a:ln w="9525"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst>
+          <a:effectStyleLst>
+            <a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="20000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="38000"/></a:srgbClr></a:outerShdw></a:effectLst></a:effectStyle>
+            <a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="23000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr></a:outerShdw></a:effectLst></a:effectStyle>
+            <a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="23000" dir="5400000"><a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr></a:outerShdw></a:effectLst><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="threePt" dir="t"><a:rot lat="0" lon="0" rev="1200000"/></a:lightRig></a:scene3d><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:effectStyle>
+          </a:effectStyleLst>
+          <a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst>
+        </a:fmtScheme></a:themeElements></a:theme>"#
+    );
+    let tdoc = Document::parse(theme_xml.as_bytes(), &Limits::default()).unwrap();
+    let theme = ShapeTheme::read(&tdoc, tdoc.root().unwrap(), &mut Warnings::new());
+    let accent = DrawColor::scheme(SchemeSlot::Accent1);
+    assert!(theme.fill_style_linear_gradient(1, &accent).is_none());
+    assert!(theme.fill_style_linear_gradient(3, &accent).is_some());
+    assert!(theme.effect_style_shadow(1, None).is_some());
+    assert!(theme.effect_style_shadow(2, None).is_some());
+    assert!(theme.effect_style_shadow(3, None).is_some());
+    assert!(theme.effect_style_bevel(1).is_none());
+    assert!(theme.effect_style_bevel(2).is_none());
+    let b3 = theme.effect_style_bevel(3).unwrap();
+    assert_eq!(b3.width, Length::from_emus(63_500).unwrap());
+    assert_eq!(b3.height, Length::from_emus(25_400).unwrap());
+    assert_eq!(b3.preset, BevelPreset::Circle);
+    assert_eq!(b3.light_rig, LightRigKind::ThreePt);
+    assert_eq!(b3.light_angle_60k, 0);
+}

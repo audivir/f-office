@@ -1409,3 +1409,87 @@ fn round_trips_and_draws_3d_facets_strokes_and_top_down_surface() {
         assert!(rgba.pixels.as_chunks::<4>().0.iter().any(|p| p[3] == 255));
     }
 }
+
+#[test]
+fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
+    let px = |v: i64| PixelLength::ratio(v, 1).unwrap();
+    let outline = Outline {
+        segments: vec![
+            Segment::MoveTo(Place { x: px(2), y: px(2) }),
+            Segment::LineTo(Place {
+                x: px(58),
+                y: px(2),
+            }),
+            Segment::LineTo(Place {
+                x: px(58),
+                y: px(58),
+            }),
+            Segment::LineTo(Place {
+                x: px(2),
+                y: px(58),
+            }),
+            Segment::Close,
+        ],
+        rule: FillRule::NonZero,
+        stroke: PixelLength::ZERO,
+    };
+    let solid = BevelFill::Solid([0x4F, 0x81, 0xBD, 0xFF]);
+    let linear = BevelFill::Linear {
+        start: Place {
+            x: px(30),
+            y: px(2),
+        },
+        end: Place {
+            x: px(30),
+            y: px(58),
+        },
+        stops: vec![
+            GradientStop {
+                place: 0,
+                rgba: [0x70, 0xA0, 0xD8, 0xFF],
+            },
+            GradientStop {
+                place: 100_000,
+                rgba: [0x2B, 0x4D, 0x7A, 0xFF],
+            },
+        ],
+    };
+    for (fill, preset, rig) in [
+        (solid.clone(), BevelPreset::Circle, LightRig::ThreePt),
+        (linear, BevelPreset::Circle, LightRig::ThreePt),
+        (solid.clone(), BevelPreset::RelaxedInset, LightRig::ThreePt),
+        (solid.clone(), BevelPreset::Slope, LightRig::Flat),
+        (solid, BevelPreset::SoftRound, LightRig::Balanced),
+    ] {
+        let pic = Picture {
+            width: 60,
+            height: 60,
+            scene: Scene::Bevel(Bevel::new(
+                outline.clone(),
+                fill,
+                (px(12), px(5)),
+                preset,
+                rig,
+                0,
+            )),
+        };
+        let encoded = pic.encode();
+        assert_eq!(
+            Picture::encoded_header(&encoded),
+            Some((60, 60, SceneKind::Bevel))
+        );
+        assert_eq!(bytes::read(&encoded), Some(pic));
+        let rgba = draw(&encoded, u64::MAX).expect("2-D bevel should draw");
+        assert_eq!((rgba.width, rgba.height), (60, 60));
+        let px = |x: usize, y: usize| -> [u8; 4] {
+            let at = (y * 60 + x) * 4;
+            rgba.pixels[at..at + 4].try_into().unwrap()
+        };
+        assert_eq!(px(0, 0)[3], 0);
+        assert_eq!(px(30, 30)[3], 255);
+        if preset == BevelPreset::Circle && rig == LightRig::ThreePt {
+            // Top rim catches specular highlight brighter than bottom shadow rim.
+            assert!(px(30, 5)[0] > px(30, 55)[0]);
+        }
+    }
+}

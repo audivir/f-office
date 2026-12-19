@@ -588,8 +588,18 @@ pub(super) fn with_layout_of(
     change: impl FnOnce(&Profile) -> Profile,
     test: impl FnOnce(&mut Layout<'_>),
 ) {
+    with_layout_theme(fonts, &Theme::default(), change, test);
+}
+
+/// Runs `test` as [`with_layout_of`] does, with `theme` in place of the default theme.
+pub(super) fn with_layout_theme(
+    fonts: &dyn Fonts,
+    theme: &Theme,
+    change: impl FnOnce(&Profile) -> Profile,
+    test: impl FnOnce(&mut Layout<'_>),
+) {
     let (styles, settings) = (Styles::default(), Settings::default());
-    let (theme, table) = (Theme::default(), FontTable::default());
+    let table = FontTable::default();
     let mut context = base_context(&styles, &settings);
     (context.device, context.quirks) = on_base_with(change);
     let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
@@ -598,7 +608,7 @@ pub(super) fn with_layout_of(
     let mut layout = Layout::new(
         (&context, &stories),
         &sections,
-        Shaper::new(fonts, &theme, &table, &shaper),
+        Shaper::new(fonts, theme, &table, &shaper),
     );
     test(&mut layout);
 }

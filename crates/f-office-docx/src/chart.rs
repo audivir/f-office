@@ -3539,16 +3539,13 @@ impl SeriesShadows {
             .iter()
             .filter_map(pie::PointFill::theme_shadow_index)
             .collect();
-        (series.is_some()
-            || effect_written
-            || !own_points.is_empty()
-            || !theme_points.is_empty())
-        .then_some(Self {
-            series,
-            effect_written,
-            points: own_points,
-            theme_points,
-        })
+        (series.is_some() || effect_written || !own_points.is_empty() || !theme_points.is_empty())
+            .then_some(Self {
+                series,
+                effect_written,
+                points: own_points,
+                theme_points,
+            })
     }
 
     /// The shadow of the point `index`: its own where its properties write an effect list, else

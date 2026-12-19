@@ -73,9 +73,8 @@ struct RigLights {
 
 impl RigLights {
     fn of(rig: LightRig, light_angle_60k: i64) -> Self {
-        let rad = (f64::from(
-            i32::try_from(light_angle_60k.rem_euclid(21_600_000)).unwrap_or(0),
-        ) / ANGLE_UNITS_PER_DEGREE)
+        let rad = (f64::from(i32::try_from(light_angle_60k.rem_euclid(21_600_000)).unwrap_or(0))
+            / ANGLE_UNITS_PER_DEGREE)
             .to_radians();
         let (sin_a, cos_a) = rad.sin_cos();
         let rotate = |[lx, ly, lz]: [f64; 3]| -> [f64; 3] {

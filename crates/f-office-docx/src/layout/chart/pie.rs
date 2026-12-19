@@ -213,7 +213,8 @@ impl Layout<'_> {
             }
         };
         for (index, items) in slices {
-            let Some(shadow) = chart.resolved_point_shadow(series_idx, *index, theme_shadow.as_ref())
+            let Some(shadow) =
+                chart.resolved_point_shadow(series_idx, *index, theme_shadow.as_ref())
             else {
                 continue;
             };
@@ -396,7 +397,9 @@ impl Layout<'_> {
                         color,
                     )))
                 }
-                SliceFill::Gradient(gradient) => Some(SlicePaint::Gradient(Cow::Borrowed(gradient))),
+                SliceFill::Gradient(gradient) => {
+                    Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
+                }
             })
             .collect()
     }
@@ -427,7 +430,9 @@ impl Layout<'_> {
                         color,
                     )))
                 }
-                SliceFill::Gradient(gradient) => Some(SlicePaint::Gradient(Cow::Borrowed(gradient))),
+                SliceFill::Gradient(gradient) => {
+                    Some(SlicePaint::Gradient(Cow::Borrowed(gradient)))
+                }
             })
             .collect()
     }

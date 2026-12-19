@@ -170,12 +170,17 @@ impl ShapeTheme {
             lines.get(index).is_some() && line_colors.get(index).copied().flatten().is_none()
         });
         let parsed_effects = [0, 1, 2].map(|index| {
-            effect_styles.get(index).map_or((None, None, false), |&node| {
-                effect::effect_style(doc, node, warnings)
-            })
+            effect_styles
+                .get(index)
+                .map_or((None, None, false), |&node| {
+                    effect::effect_style(doc, node, warnings)
+                })
         });
-        let [(shadow0, bevel0, left0), (shadow1, bevel1, left1), (shadow2, bevel2, left2)] =
-            parsed_effects;
+        let [
+            (shadow0, bevel0, left0),
+            (shadow1, bevel1, left1),
+            (shadow2, bevel2, left2),
+        ] = parsed_effects;
         let line_dashes = [0, 1, 2].map(|index| {
             let line = *lines.get(index)?;
             match read_dash(doc, line) {
