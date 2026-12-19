@@ -1,0 +1,57 @@
+{
+  "name": "@f-office/docs-editor",
+  "version": "0.12.2",
+  "description": "Interactive Word-exact DOCX editor for web pages: the F-Office document editor as WebAssembly with a typed JavaScript host and automatic open fonts.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/f-hq/f-office.git",
+    "directory": "packages/docs-editor"
+  },
+  "homepage": "https://f-office.org",
+  "bugs": "https://github.com/f-hq/f-office/issues",
+  "keywords": [
+    "docx",
+    "word",
+    "editor",
+    "wysiwyg",
+    "wasm",
+    "webassembly",
+    "office"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./wasm-glue": {
+      "types": "./dist/wasm/f_office_editor.d.ts",
+      "default": "./dist/wasm/f_office_editor.js"
+    },
+    "./wasm": "./dist/wasm/f_office_editor_bg.wasm"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/smoke.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@f-office/core": "^0.12.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "publint": "0.3.25",
+    "typescript": "^5.8.3"
+  }
+}

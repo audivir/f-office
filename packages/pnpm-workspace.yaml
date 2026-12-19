@@ -4,4 +4,5 @@ packages:
   - "convert"
   - "docs"
   - "docs-react"
+  - "docs-editor"
   - "app"
