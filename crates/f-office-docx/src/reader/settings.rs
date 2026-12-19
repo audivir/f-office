@@ -1631,6 +1631,19 @@ impl PlotRules {
         }
     }
 
+    /// Whether an unsized chart title defaults to 18 pt ([`crate::params::CHART_STYLED_TITLE_SIZE`])
+    /// because Word 2007 or earlier (`SavingApplication::EarlyWord`) saved the document, even when
+    /// the chart part omits `<c14:style>`: true under `ChartTitleText::Drawn` for `EarlyWord`.
+    pub(crate) const fn early_word_title_size(self) -> bool {
+        match self.title_text {
+            ChartTitleText::Unknown => false,
+            // quirk: ChartTitleText::Drawn (src/quirks.rs)
+            ChartTitleText::Drawn => {
+                matches!(self.saving_application, SavingApplication::EarlyWord)
+            }
+        }
+    }
+
     /// The text of a chart's own title that has no text of its own, in a chart whose series are
     /// as `series` says and whose first series caches the name `name`: none under
     /// `ChartTitlePlaceholder::Unknown`; under `English` the name in a chart of one named

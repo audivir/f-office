@@ -886,6 +886,93 @@ fn takes_18_pt_for_a_title_without_a_size_only_under_c14_style() {
 }
 
 #[test]
+fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes() {
+    use crate::properties::SavingApplication::{EarlyWord, Other};
+    use crate::quirks::ChartTitleText;
+    use crate::reader::settings::PlotRules;
+
+    let read_size = |style: &str, title: &str, cs_txpr: &str, saving, quirk| {
+        let xml = default_chart("b", title)
+            .replace("<c:chart>", &format!("{style}<c:chart>"))
+            .replace("</c:chartSpace>", &format!("{cs_txpr}</c:chartSpace>"));
+        let doc = parse(&xml);
+        let rules = PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_title_text(quirk)
+            .with_saving_application(saving);
+        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+            .map(|p| p.columns.title.map(|t| (t.size, t.exact_size)))
+    };
+
+    let plain = rich_title("", "", "", &["A"]);
+    let explicit_14 = rich_title("", r#" sz="1400""#, "", &["A"]);
+    let empty_cs = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:endParaRPr/></a:p></c:txPr>"#;
+    let sz12_cs = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1200"/></a:pPr><a:endParaRPr/></a:p></c:txPr>"#;
+
+    // EarlyWord (Word 2007 / <= 12) defaults unsized chart titles to 18 pt (36 half-pts) even
+    // without c14:style, including under bare c:style and empty chartSpace c:txPr.
+    assert_eq!(
+        read_size("", &plain, "", EarlyWord, ChartTitleText::Drawn),
+        Ok(Some((36, None)))
+    );
+    assert_eq!(
+        read_size(
+            r#"<c:style val="18"/>"#,
+            &plain,
+            "",
+            EarlyWord,
+            ChartTitleText::Drawn
+        ),
+        Ok(Some((36, None)))
+    );
+    assert_eq!(
+        read_size(
+            r#"<c:style val="18"/>"#,
+            &plain,
+            empty_cs,
+            EarlyWord,
+            ChartTitleText::Drawn
+        ),
+        Ok(Some((36, None)))
+    );
+    // Explicit chartSpace sz still scales at 1.2 * S (14.4 pt), and explicit title sz still wins.
+    assert_eq!(
+        read_size(
+            r#"<c:style val="2"/>"#,
+            &plain,
+            sz12_cs,
+            EarlyWord,
+            ChartTitleText::Drawn
+        ),
+        Ok(Some((29, Some(Length::from_units(365_760)))))
+    );
+    assert_eq!(
+        read_size(
+            r#"<c:style val="18"/>"#,
+            &explicit_14,
+            "",
+            EarlyWord,
+            ChartTitleText::Drawn
+        ),
+        Ok(Some((28, None)))
+    );
+    // Later applications stay at 10 pt (20 half-pts) without c14:style; Unknown quirk stays 10 pt.
+    assert_eq!(
+        read_size("", &plain, "", Other, ChartTitleText::Drawn),
+        Ok(Some((20, None)))
+    );
+    assert_eq!(
+        read_size(
+            r#"<c:style val="18"/>"#,
+            &plain,
+            "",
+            EarlyWord,
+            ChartTitleText::Unknown
+        ),
+        Ok(Some((20, None)))
+    );
+}
+
+#[test]
 fn reads_the_corner_of_a_titles_manual_layout_in_the_edge_mode() {
     use crate::quirks::ChartTitleText;
     let layout = |values: &str| {

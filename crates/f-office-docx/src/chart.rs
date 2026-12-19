@@ -4571,9 +4571,11 @@ impl ChartText {
 
     /// The size of a title that writes none in a chart whose text writes none either, in
     /// half-points, where the target draws a title's text: [`CHART_STYLED_TITLE_SIZE`] when the
-    /// part names its chart style in Word's form, else the size of an element that writes none.
-    fn title_size(&self) -> i64 {
-        if self.styled {
+    /// part names its chart style in Word's form (`c14:style`) or when Word 2007 or earlier saved
+    /// the document (`rules.early_word_title_size()`), else the size of an element that writes
+    /// none.
+    fn title_size(&self, rules: PlotRules) -> i64 {
+        if self.styled || rules.early_word_title_size() {
             CHART_STYLED_TITLE_SIZE
         } else {
             self.size(None)
@@ -4583,7 +4585,7 @@ impl ChartText {
     /// The `(half_points, exact_length)` size of a chart's own title that writes none, where the
     /// target draws a title's text: `1.2 * S` ([`CHART_TITLE_TEXT_SCALE`]) when the chart space's
     /// text writes a positive size `S`, else [`Self::title_size`] with no sub-half-point override.
-    fn scaled_title_size(&self) -> (i64, Option<Length>) {
+    fn scaled_title_size(&self, rules: PlotRules) -> (i64, Option<Length>) {
         if let Some(hundredths) = self.size_hundredths {
             let (num, den) = CHART_TITLE_TEXT_SCALE;
             let units_per_hundredth = Length::UNITS_PER_POINT / PERCENT;
@@ -4592,7 +4594,7 @@ impl ChartText {
                 (hundredths * HALF_POINTS_PER_POINT * num + PERCENT * den / 2) / (PERCENT * den);
             return (half_pts, Some(Length::from_units(units)));
         }
-        (self.title_size(), None)
+        (self.title_size(rules), None)
     }
 
     /// The smallest kerned size of a title whose places write `own`, in half-points: its own,
@@ -4788,7 +4790,7 @@ impl OwnText {
         match self {
             Self::Lines(lines) => Some((lines, None)),
             Self::Styled(raw) => {
-                let fallback = text.scaled_title_size();
+                let fallback = text.scaled_title_size(rules);
                 Some(resolve_styled_lines(raw, text, |s| {
                     s.map_or(fallback, |hp| (hp, None))
                 }))
@@ -4966,7 +4968,7 @@ impl OwnTitle {
         let (size, exact_size) = places
             .iter()
             .find_map(|place| place.size)
-            .map_or_else(|| text.scaled_title_size(), |hp| (hp, None));
+            .map_or_else(|| text.scaled_title_size(rules), |hp| (hp, None));
         let bold = places
             .iter()
             .find_map(|place| place.bold)
