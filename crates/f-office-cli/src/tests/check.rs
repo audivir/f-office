@@ -20,6 +20,54 @@ fn finds_nothing_in_a_valid_file_and_suggests_reading_it() {
 }
 
 #[test]
+fn finds_nothing_in_google_docs_style_docx_with_comments_decimal_twips_and_no_gutter() {
+    use f_office_docx::testing::{self, WordParts as _};
+
+    let dir = tempfile::tempdir().unwrap();
+    let body = concat!(
+        r#"<w:p><w:pPr><w:pStyle w:val="Normal"/>"#,
+        r#"<w:spacing w:before="120.0" w:after="80.0" w:line="276.0" w:lineRule="auto"/>"#,
+        r#"<w:ind w:left="720.0" w:firstLine="360.0"/></w:pPr>"#,
+        r#"<w:commentRangeStart w:id="0"/>"#,
+        r#"<w:r><w:rPr><w:sz w:val="22.0"/><w:szCs w:val="22.0"/></w:rPr><w:t>Hello Google Docs</w:t></w:r>"#,
+        r#"<w:commentRangeEnd w:id="0"/>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#,
+        r#"</w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="9360.0" w:type="dxa"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4680.0"/><w:gridCol w:w="4680.0"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4680.0" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:tcPr><w:tcW w:w="4680.0" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+        r#"<w:sectPr><w:pgSz w:w="12240.0" w:h="15840.0"/>"#,
+        r#"<w:pgMar w:top="1440.0" w:right="1440.0" w:bottom="1440.0" w:left="1440.0" w:header="720.0" w:footer="720.0"/></w:sectPr>"#,
+    );
+    let content_types = testing::CONTENT_TYPES.replace(
+        "</Types>",
+        r#"<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/></Types>"#,
+    );
+    let bytes = testing::docx(body)
+        .plain_styles()
+        .word_part(
+            "c",
+            "comments",
+            "comments.xml",
+            "comments",
+            r#"<w:comment w:id="0" w:author="Reviewer"><w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr><w:r><w:t>Looks good</w:t></w:r></w:p></w:comment>"#,
+        )
+        .part(testing::CONTENT_TYPES_PART, content_types)
+        .zip()
+        .unwrap();
+    let file = dir.path().join("gdocs.docx");
+    std::fs::write(&file, bytes).unwrap();
+
+    let ran = foffice(&["check", text(&file), "--format", "json"]);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
+    let reply: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert_eq!(reply["error_count"], 0, "{}", ran.stdout);
+    assert_eq!(reply["warning_count"], 0, "{}", ran.stdout);
+    assert_eq!(reply["findings"].as_array().unwrap().len(), 0);
+}
+
+#[test]
 fn exits_with_0_when_every_finding_is_a_warning() {
     let dir = tempfile::tempdir().unwrap();
     let file = write_checked_docx(dir.path(), "doc.docx", &unstyled());

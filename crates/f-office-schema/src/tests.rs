@@ -412,3 +412,50 @@ fn enforces_tracked_deletion_text_element_context() {
         )]
     );
 }
+
+#[test]
+fn accepts_decimal_twip_measures_and_pgmar_without_gutter() {
+    let valid = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="120.0" w:after="80.0" w:line="276.0" w:lineRule="auto"/>"#,
+        r#"<w:ind w:left="720.0" w:right="-120.5" w:firstLine="360.0"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:sz w:val="22.0"/><w:szCs w:val="22.0"/></w:rPr><w:t>ok</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="9360.0" w:type="dxa"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4680.0"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4680.0" w:type="dxa"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#,
+        r#"<w:sectPr><w:pgSz w:w="12240.0" w:h="15840.0"/>"#,
+        r#"<w:pgMar w:top="1440.0" w:right="1440.0" w:bottom="1440.0" w:left="1440.0" w:header="720.0" w:footer="720.0"/></w:sectPr>"#,
+    );
+    assert_eq!(body(valid), []);
+
+    // Negative value on unsigned ST_TwipsMeasure and malformed decimals still fail.
+    let bad_values = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="-10.0" w:after="80."/></w:pPr></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="31681.0" w:h="15840.0"/>"#,
+        r#"<w:pgMar w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#,
+    );
+    assert_eq!(
+        summary(&body(bad_values)),
+        [
+            (
+                SchemaFindingKind::ValueInvalid,
+                "w:document/w:body/w:p/w:pPr/w:spacing",
+                "w:spacing/@w:before",
+            ),
+            (
+                SchemaFindingKind::ValueInvalid,
+                "w:document/w:body/w:p/w:pPr/w:spacing",
+                "w:spacing/@w:after",
+            ),
+            (
+                SchemaFindingKind::ValueInvalid,
+                "w:document/w:body/w:sectPr/w:pgSz",
+                "w:pgSz/@w:w",
+            ),
+            (
+                SchemaFindingKind::AttributeMissing,
+                "w:document/w:body/w:sectPr/w:pgMar",
+                "w:pgMar/@w:top",
+            ),
+        ]
+    );
+}

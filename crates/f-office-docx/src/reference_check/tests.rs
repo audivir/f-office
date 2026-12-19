@@ -221,6 +221,75 @@ fn finds_a_style_that_the_styles_part_does_not_define() {
 }
 
 #[test]
+fn allows_implicit_word_builtin_styles_when_omitted_from_styles_xml() {
+    let doc_body = concat!(
+        r#"<w:body>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr>"#,
+        r#"<w:commentRangeStart w:id="0"/><w:r><w:t>hi</w:t></w:r><w:commentRangeEnd w:id="0"/>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr><w:commentReference w:id="0"/></w:r>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="EndnoteReference"/></w:rPr><w:endnoteReference w:id="1"/></w:r>"#,
+        r#"</w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableNormal"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#,
+        r#"<w:sectPr><w:headerReference w:type="default" r:id="head"/><w:footerReference w:type="default" r:id="foot"/></w:sectPr>"#,
+        r#"</w:body>"#,
+    );
+    let builder = package(word("document", doc_body))
+        .word_part(
+            "s",
+            "styles",
+            "styles.xml",
+            "styles",
+            r#"<w:style w:type="paragraph" w:styleId="CustomOnly"/>"#,
+        )
+        .word_part(
+            "c",
+            "comments",
+            "comments.xml",
+            "comments",
+            r#"<w:comment w:id="0"><w:p><w:pPr><w:pStyle w:val="CommentText"/></w:pPr><w:r><w:t>note</w:t></w:r></w:p></w:comment>"#,
+        )
+        .word_part(
+            "fn",
+            "footnotes",
+            "footnotes.xml",
+            "footnotes",
+            r#"<w:footnote w:id="1"><w:p><w:pPr><w:pStyle w:val="FootnoteText"/></w:pPr><w:r><w:t>fn</w:t></w:r></w:p></w:footnote>"#,
+        )
+        .word_part(
+            "en",
+            "endnotes",
+            "endnotes.xml",
+            "endnotes",
+            r#"<w:endnote w:id="1"><w:p><w:pPr><w:pStyle w:val="EndnoteText"/></w:pPr><w:r><w:t>en</w:t></w:r></w:p></w:endnote>"#,
+        )
+        .word_part(
+            "head",
+            "header",
+            "header1.xml",
+            "hdr",
+            r#"<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr></w:p>"#,
+        )
+        .word_part(
+            "foot",
+            "footer",
+            "footer1.xml",
+            "ftr",
+            r#"<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr></w:p>"#,
+        );
+    assert_eq!(found_in(builder), []);
+
+    // A built-in character style referenced via w:pStyle still warns.
+    assert_eq!(
+        found_with(
+            r#"<w:pStyle w:val="Heading1"/>"#,
+            r#"<w:pStyle w:val="CommentReference"/>"#
+        ),
+        [in_document(&first("w:pPr/w:pStyle"), Kind::NoSuchStyle)]
+    );
+}
+
+#[test]
 fn finds_a_drawing_whose_id_an_earlier_one_has_and_not_one_in_a_fallback() {
     assert_eq!(
         found_with(r#"id="1" name="d""#, r#"id="2" name="d""#),

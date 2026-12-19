@@ -224,7 +224,7 @@ impl<'d> Walk<'d> {
             let Some(raw) = self.doc.attribute(node, Some(W), attr) else {
                 continue;
             };
-            let Ok(twips) = raw.trim().parse::<u64>() else {
+            let Some(twips) = values::unsigned_whole_twips(raw) else {
                 continue;
             };
             if twips > MAX_WORD_PAGE_TWIPS {
@@ -712,6 +712,10 @@ impl<'d> Walk<'d> {
                 .ns
                 .and_then(|ns| NAMESPACES.get(usize::from(ns.0)))
                 .map(|n| n.uri);
+            // Word defaults omitted `w:pgMar/@w:gutter` to 0 (standard Google Docs export quirk).
+            if self.doc.is(node, W, "pgMar") && uri == Some(W) && decl.local == "gutter" {
+                continue;
+            }
             if self.doc.attribute(node, uri, decl.local).is_none() {
                 let name = usual(decl.ns, decl.local);
                 let message = format!(
