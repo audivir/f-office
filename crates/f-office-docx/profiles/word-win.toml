@@ -2298,6 +2298,11 @@ value = "SingleBox"
 [quirks.TallObjectAscent]
 value = "HeldSpaces"
 
+# The held box of a line of automatic spacing holds the room below its text that the ink of an
+# equation needs, in its descent and its height.
+[quirks.HeldBoxRoom]
+value = "RoomBelow"
+
 # A missing font whose font table entry names the Hangul, GB 2312 or Big5 set and the font class
 # roman gives way to the set's serif font, Batang, SimSun or PMingLiU; Shift JIS and the other
 # classes keep the one font of the set.
