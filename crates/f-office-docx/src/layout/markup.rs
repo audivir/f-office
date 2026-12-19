@@ -1710,8 +1710,7 @@ mod tests {
         let body = format!(
             r#"<w:p><w:r>{arial}<w:t>x</w:t></w:r><w:r>{arial}<w:commentReference w:id="1"/></w:r></w:p>{section}"#
         );
-        let paragraph =
-            format!(r#"<w:p><w:pPr>{arial}</w:pPr><w:r>{arial}<w:t>y</w:t></w:r></w:p>"#);
+        let paragraph = format!("<w:p><w:pPr>{arial}</w:pPr><w:r>{arial}<w:t>y</w:t></w:r></w:p>");
         let comments = format!(
             r#"<w:comment w:id="1" w:author="Ann" w:initials="A">{}</w:comment>"#,
             paragraph.repeat(paragraphs)
