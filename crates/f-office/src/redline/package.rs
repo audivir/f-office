@@ -777,7 +777,7 @@ impl Run<'_, '_, '_> {
             }
         }
         if let Some((_, root)) = held {
-            self.edits.entry(name).or_default().last(root, &markup)
+            self.edits.entry(name).or_default().last(root, &markup);
         } else {
             let doc = new.original();
             let (open, close) = tags(new, new_root);

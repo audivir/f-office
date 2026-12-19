@@ -133,7 +133,7 @@ fn labels_a_numbered_clause_by_its_number() {
     assert_eq!(label("(a) the buyer"), Some("(a)".to_owned()));
     assert_eq!(label("Section 4 Fees"), Some("Section 4".to_owned()));
     assert_eq!(label("The buyer pays."), None);
-    let tabbed = paragraph_of(r#"<w:p><w:r><w:t>12(b)</w:t><w:tab/><w:t>Fees</w:t></w:r></w:p>"#);
+    let tabbed = paragraph_of(r"<w:p><w:r><w:t>12(b)</w:t><w:tab/><w:t>Fees</w:t></w:r></w:p>");
     assert_eq!(tabbed.label(), Some("12(b)".to_owned()));
 }
 

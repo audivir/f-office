@@ -137,7 +137,7 @@ impl RunPlan {
             let action = action_at(from);
             let joins = new.is_none() && held.as_ref().is_some_and(|(_, last)| *last == action);
             if let (Some((range, _)), true) = (&mut held, joins) {
-                range.end = to
+                range.end = to;
             } else {
                 push_text(node, held.take(), out);
                 if let Some(markup) = new {

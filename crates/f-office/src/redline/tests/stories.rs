@@ -36,6 +36,15 @@ const CHANGES: [&str; 5] = [
     "Change ",
 ];
 
+/// The text that a view shows for each element of a run that holds no text of its own.
+const RUN_MARKS: [(&str, &str); 5] = [
+    ("tab", "\t"),
+    ("br", "\n"),
+    ("cr", "\n"),
+    ("footnoteRef", "{ref}"),
+    ("endnoteRef", "{ref}"),
+];
+
 /// A part of a test document beside its main part: the ID and the type of the main part's
 /// relationship to it, its file name in `word/`, its root and its content.
 struct Part {
@@ -168,7 +177,12 @@ fn reviewed(docx: &[u8], verb: Verb) -> Vec<u8> {
     let mut parts = vec![None];
     parts.extend(
         (package.relationships(&main).unwrap().relationships.iter())
-            .filter(|rel| !rel.external && rel.target.ends_with(".xml"))
+            .filter(|rel| {
+                !rel.external
+                    && std::path::Path::new(&rel.target)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("xml"))
+            })
             .map(|rel| Some(rel.target.clone())),
     );
     let operations: Vec<Operation> = (parts.into_iter())
@@ -365,39 +379,41 @@ impl Reader {
     }
 
     fn run_text(&mut self, doc: &XmlDoc, run: NodeId, boxes: &mut Vec<String>) -> String {
-        let mut text = String::new();
-        for child in doc.child_elements(run) {
-            let is = |local: &str| doc.is(child, W_NS, local);
-            if is("t") {
-                text.push_str(&doc.text_content(child));
-            } else if is("delText") {
-                let _ = write!(text, "<deleted {}>", doc.text_content(child));
-            } else if is("tab") {
-                text.push('\t');
-            } else if is("br") || is("cr") {
-                text.push('\n');
-            } else if is("footnoteReference") || is("endnoteReference") {
-                let kind = if is("footnoteReference") {
-                    "footnote"
-                } else {
-                    "endnote"
-                };
-                let id = doc.attribute(child, Some(W_NS), "id").unwrap_or_default();
-                self.notes.push((kind.to_owned(), id.to_owned()));
-                let _ = write!(text, "{{{kind}}}");
-            } else if is("footnoteRef") || is("endnoteRef") {
-                text.push_str("{ref}");
-            } else if is("drawing") {
-                text.push_str("{drawing}");
-                let mut found = Vec::new();
-                text_boxes(doc, child, &mut found);
-                for content in found {
-                    boxes.push("box:".to_owned());
-                    boxes.extend(self.blocks(doc, content));
-                }
-            }
+        (doc.child_elements(run))
+            .map(|child| self.child_text(doc, child, boxes))
+            .collect()
+    }
+
+    /// The text that the element `child` of a run shows, with the notes that it names kept and
+    /// the lines of the text boxes of a drawing pushed to `boxes`.
+    fn child_text(&mut self, doc: &XmlDoc, child: NodeId, boxes: &mut Vec<String>) -> String {
+        let is = |local: &str| doc.is(child, W_NS, local);
+        if is("t") {
+            return doc.text_content(child);
         }
-        text
+        if is("delText") {
+            return format!("<deleted {}>", doc.text_content(child));
+        }
+        if let Some(kind) = ["footnote", "endnote"]
+            .into_iter()
+            .find(|kind| is(&format!("{kind}Reference")))
+        {
+            let id = doc.attribute(child, Some(W_NS), "id").unwrap_or_default();
+            self.notes.push((kind.to_owned(), id.to_owned()));
+            return format!("{{{kind}}}");
+        }
+        if is("drawing") {
+            let mut found = Vec::new();
+            text_boxes(doc, child, &mut found);
+            for content in found {
+                boxes.push("box:".to_owned());
+                boxes.extend(self.blocks(doc, content));
+            }
+            return "{drawing}".to_owned();
+        }
+        (RUN_MARKS.iter())
+            .find(|(local, _)| is(local))
+            .map_or_default(|(_, shown)| (*shown).to_owned())
     }
 
     fn table(&mut self, doc: &XmlDoc, table: NodeId, lines: &mut Vec<String>) {
@@ -416,8 +432,11 @@ impl Reader {
                 .child_elements(row)
                 .filter(|&cell| doc.is(cell, W_NS, "tc"))
             {
-                let tcpr = doc.child(cell, W_NS, "tcPr");
-                lines.push(format!("tc:{}", properties(doc, tcpr, &["tcPrChange"])));
+                let cell_properties = doc.child(cell, W_NS, "tcPr");
+                lines.push(format!(
+                    "tc:{}",
+                    properties(doc, cell_properties, &["tcPrChange"])
+                ));
                 self.push_blocks(doc, cell, lines);
             }
         }
@@ -716,12 +735,12 @@ fn redline_moves_a_paragraph_past_edited_clauses_and_compares_the_clauses() {
 fn redline_keeps_tabs_and_fields_out_of_the_changes_beside_them() {
     let original = format!(
         "{}{}",
-        r#"<w:p><w:r><w:t>Name:</w:t><w:tab/><w:t>Acme Ltd</w:t></w:r></w:p>"#,
+        r"<w:p><w:r><w:t>Name:</w:t><w:tab/><w:t>Acme Ltd</w:t></w:r></w:p>",
         paged("draft")
     );
     let revised = format!(
         "{}{}",
-        r#"<w:p><w:r><w:t>Name:</w:t><w:tab/><w:t>Beta Ltd</w:t></w:r></w:p>"#,
+        r"<w:p><w:r><w:t>Name:</w:t><w:tab/><w:t>Beta Ltd</w:t></w:r></w:p>",
         paged("final")
     );
     let redlined = round_trip(&document(&original, &[]), &document(&revised, &[]));
@@ -910,7 +929,7 @@ fn redline_of_documents_whose_stories_are_equal_is_the_original() {
 #[test]
 fn redline_of_a_long_document_holds_only_its_changes() {
     let clause = |index: usize, revised: bool| {
-        let new = if revised && index % 40 == 0 {
+        let new = if revised && index.is_multiple_of(40) {
             "new "
         } else {
             ""
