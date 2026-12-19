@@ -9,11 +9,11 @@
 //! four bytes for each pixel, its red, green, blue and alpha, row by row from the top left.
 
 use crate::{
-    Angle, ChartFacet, ChartStroke, ColoredLayer, Column, ColumnChart, ColumnShape, FillRule,
-    Gradient, GradientKind, GradientStop, InnerShadow, MaskFormat, MaskSource, Outline, Picture,
-    PictureMask, Pie, PixelLength, Pixels, Place, Reflection, ReflectionContent, Scene, SceneKind,
-    Segment, Shadow, Share, Slice, SliceGradient, SoftEdge, SoftEdgeBorder, Stencil,
-    SurfaceReflection, WallLine,
+    Angle, Bevel, BevelFill, BevelPreset, ChartFacet, ChartStroke, ColoredLayer, Column,
+    ColumnChart, ColumnShape, FillRule, Gradient, GradientKind, GradientStop, InnerShadow,
+    LightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, Pie, PixelLength, Pixels,
+    Place, Reflection, ReflectionContent, Scene, SceneKind, Segment, Shadow, Share, Slice,
+    SliceGradient, SoftEdge, SoftEdgeBorder, Stencil, SurfaceReflection, WallLine,
 };
 
 /// The first bytes of a picture.
@@ -48,6 +48,24 @@ const STENCIL: u8 = 8;
 const INNER_SHADOW: u8 = 9;
 /// The kind of the scene of a picture of given pixels.
 const PIXELS: u8 = 10;
+/// The kind of a 2-D beveled shape's scene.
+const BEVEL: u8 = 11;
+/// Bevel fill tags.
+const BEVEL_FILL_SOLID: u8 = 0;
+const BEVEL_FILL_LINEAR: u8 = 1;
+/// Bevel preset tags.
+const BEVEL_PRESETS: [(u8, BevelPreset); 4] = [
+    (0, BevelPreset::Circle),
+    (1, BevelPreset::RelaxedInset),
+    (2, BevelPreset::Slope),
+    (3, BevelPreset::SoftRound),
+];
+/// Bevel light-rig tags.
+const BEVEL_LIGHT_RIGS: [(u8, LightRig); 3] = [
+    (0, LightRig::ThreePt),
+    (1, LightRig::Flat),
+    (2, LightRig::Balanced),
+];
 /// Maximum serialized outlines in an inner shadow scene.
 const MAX_INNER_SHADOW_OUTLINES: u32 = 4_096;
 /// The kind of a picture content inside a surface reflection.
@@ -106,6 +124,7 @@ pub(crate) fn read_header(data: &[u8]) -> Option<(u32, u32, SceneKind)> {
         STENCIL => SceneKind::Stencil,
         INNER_SHADOW => SceneKind::InnerShadow,
         PIXELS => SceneKind::Pixels,
+        BEVEL => SceneKind::Bevel,
         _ => return None,
     };
     Some((width, height, kind))
@@ -131,6 +150,7 @@ pub(crate) fn write(picture: &Picture) -> Vec<u8> {
             out.push(PIXELS);
             out.extend(given.rgba.iter().flatten());
         }
+        Scene::Bevel(bevel) => write_bevel(bevel, &mut out),
     }
     out
 }
@@ -478,6 +498,39 @@ fn write_gradient(gradient: &Gradient, out: &mut Vec<u8>) {
     write_gradient_stops(&gradient.stops, out);
 }
 
+/// The kind and values of a 2-D [`Bevel`] scene, added to `out`.
+fn write_bevel(bevel: &Bevel, out: &mut Vec<u8>) {
+    out.push(BEVEL);
+    write_outline(&bevel.outline, out);
+    match &bevel.fill {
+        BevelFill::Solid(rgba) => {
+            out.push(BEVEL_FILL_SOLID);
+            out.extend(rgba);
+        }
+        BevelFill::Linear { start, end, stops } => {
+            out.push(BEVEL_FILL_LINEAR);
+            out.extend(start.x.0.to_le_bytes());
+            out.extend(start.y.0.to_le_bytes());
+            out.extend(end.x.0.to_le_bytes());
+            out.extend(end.y.0.to_le_bytes());
+            write_gradient_stops(stops, out);
+        }
+    }
+    out.extend(bevel.width.0.to_le_bytes());
+    out.extend(bevel.height.0.to_le_bytes());
+    let preset_code = BEVEL_PRESETS
+        .iter()
+        .find(|(_, kind)| *kind == bevel.preset)
+        .map_or(0, |(code, _)| *code);
+    let rig_code = BEVEL_LIGHT_RIGS
+        .iter()
+        .find(|(_, kind)| *kind == bevel.light_rig)
+        .map_or(0, |(code, _)| *code);
+    out.push(preset_code);
+    out.push(rig_code);
+    out.extend(bevel.light_angle_60k.to_le_bytes());
+}
+
 /// The kind and the values of `reflection`, added to `out`.
 fn write_reflection(reflection: &Reflection, out: &mut Vec<u8>) {
     out.push(REFLECTION);
@@ -584,6 +637,7 @@ fn read_scene(input: &mut Input, size: (u32, u32)) -> Option<Scene> {
         [COLUMNS] => Scene::Columns(read_columns(input)?),
         [STENCIL] => Scene::Stencil(read_stencil(input, size)?),
         [PIXELS] => Scene::Pixels(read_pixels(input, size)?),
+        [BEVEL] => Scene::Bevel(read_bevel(input)?),
         _ => return None,
     };
     Some(scene)
@@ -1107,6 +1161,41 @@ fn read_gradient(input: &mut Input) -> Option<Gradient> {
         kind,
         stops,
     })
+}
+
+/// The values of a 2-D [`Bevel`] picture from `input`.
+fn read_bevel(input: &mut Input) -> Option<Bevel> {
+    let outline = read_outline(input)?;
+    let fill = match input.take::<1>()? {
+        [BEVEL_FILL_SOLID] => BevelFill::Solid(input.take::<4>()?),
+        [BEVEL_FILL_LINEAR] => BevelFill::Linear {
+            start: read_place(input)?,
+            end: read_place(input)?,
+            stops: read_gradient_stops(input)?,
+        },
+        _ => return None,
+    };
+    let width = PixelLength(input.i64()?);
+    let height = PixelLength(input.i64()?);
+    let [preset_code] = input.take::<1>()?;
+    let preset = BEVEL_PRESETS
+        .iter()
+        .find(|(code, _)| *code == preset_code)?
+        .1;
+    let [rig_code] = input.take::<1>()?;
+    let light_rig = BEVEL_LIGHT_RIGS
+        .iter()
+        .find(|(code, _)| *code == rig_code)?
+        .1;
+    let light_angle_60k = input.i64()?;
+    Some(Bevel::new(
+        outline,
+        fill,
+        (width, height),
+        preset,
+        light_rig,
+        light_angle_60k,
+    ))
 }
 
 /// The spatial mapping kind of a gradient fill picture from `input`.

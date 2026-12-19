@@ -6,19 +6,21 @@
 #[cfg(doc)]
 use f_office_drawingml::effect::OuterShadow;
 use f_office_drawingml::effect::{
-    Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale,
+    BevelPreset as DrawingMlBevelPreset, LightRigKind as DrawingMlLightRig,
+    Reflection as DrawingMlReflection, ShadowColor, ShadowOffset, ShadowScale, ShapeBevel,
 };
 use f_office_drawingml::gradient::{ResolvedEffectGradient, ResolvedEffectGradientKind};
 use f_office_effects::{
+    Bevel as EffectBevel, BevelFill as EffectBevelFill, BevelPreset as EffectBevelPreset,
     ColoredLayer, FillRule as ShadowRule, Gradient as EffectGradient,
     GradientKind as EffectGradientKind, GradientStop as EffectGradientStop,
-    InnerShadow as EffectInnerShadow, MaskFormat, MaskSource, Outline, Picture, PictureMask,
-    PixelLength, Place, Reflection as EffectReflection, ReflectionContent, Scene, SceneKind,
-    Segment, Shadow, Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
+    InnerShadow as EffectInnerShadow, LightRig as EffectLightRig, MaskFormat, MaskSource, Outline,
+    Picture, PictureMask, PixelLength, Place, Reflection as EffectReflection, ReflectionContent,
+    Scene, SceneKind, Segment, Shadow, Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
 };
 use f_office_paint::{
-    FillRule, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, InkConversion, Item, Opacity,
-    Page, PathCommand, PathItem, Point, Rect, Rgb, Turn, stroke,
+    FillRule, GradientItem, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, InkConversion,
+    Item, Opacity, Page, PathCommand, PathItem, Point, Rect, Rgb, Turn, stroke,
 };
 use f_office_units::scale::DRAWING_WHOLE;
 use f_office_units::{Edges, Length, div_round, div_round_i128};
@@ -517,6 +519,157 @@ pub(super) fn effect_gradient_item(
             inks: InkConversion::EmbeddedProfile,
         },
     }))
+}
+
+/// Source base fill painted beneath a 2-D shape bevel in [`bevel_item`].
+pub(super) enum BevelSourceFill<'a> {
+    /// Uniform solid RGB color with straight alpha (`0..=255`).
+    Solid([u8; 4]),
+    /// Resolved vector linear gradient evaluated in page coordinates.
+    Linear(&'a GradientItem),
+}
+
+/// Renders a 2-D beveled shape (`Scene::Bevel`) at [`SHADOW_PIXELS_PER_INCH`] over the tight
+/// bounding box of `commands`.
+pub(super) fn bevel_item(
+    bevel: ShapeBevel,
+    fill: BevelSourceFill<'_>,
+    commands: &[PathCommand],
+    fill_rule: FillRule,
+) -> Option<Item> {
+    let frame = bounds(&[(commands.to_vec(), fill_rule)])?;
+    let (width, height) = gradient_picture_size(frame)?;
+    let place = frame_placer(frame, (width, height));
+    let outline = Outline {
+        segments: segments(commands, &place)?,
+        rule: match fill_rule {
+            FillRule::NonZero => ShadowRule::NonZero,
+            FillRule::EvenOdd => ShadowRule::EvenOdd,
+        },
+        stroke: PixelLength::ZERO,
+    };
+    let bevel_fill = match fill {
+        BevelSourceFill::Solid(rgba) => EffectBevelFill::Solid(rgba),
+        BevelSourceFill::Linear(grad) => EffectBevelFill::Linear {
+            start: place(grad.start)?,
+            end: place(grad.end)?,
+            stops: grad
+                .stops
+                .iter()
+                .map(|stop| EffectGradientStop {
+                    place: stop.place,
+                    rgba: [stop.color.r, stop.color.g, stop.color.b, u8::MAX],
+                })
+                .collect(),
+        },
+    };
+    let bevel_w = PixelLength::ratio(
+        bevel.width.units().checked_mul(i64::from(width))?,
+        frame.width().units(),
+    )?;
+    let bevel_h = PixelLength::ratio(
+        bevel.height.units().checked_mul(i64::from(height))?,
+        frame.height().units(),
+    )?;
+    let preset = match bevel.preset {
+        DrawingMlBevelPreset::Circle => EffectBevelPreset::Circle,
+        DrawingMlBevelPreset::RelaxedInset => EffectBevelPreset::RelaxedInset,
+        DrawingMlBevelPreset::Slope => EffectBevelPreset::Slope,
+        DrawingMlBevelPreset::SoftRound => EffectBevelPreset::SoftRound,
+        _ => EffectBevelPreset::Circle,
+    };
+    let rig = match bevel.light_rig {
+        DrawingMlLightRig::ThreePt => EffectLightRig::ThreePt,
+        DrawingMlLightRig::Flat => EffectLightRig::Flat,
+        DrawingMlLightRig::Balanced => EffectLightRig::Balanced,
+        _ => EffectLightRig::ThreePt,
+    };
+    let picture = Picture {
+        width,
+        height,
+        scene: Scene::Bevel(EffectBevel::new(
+            outline,
+            bevel_fill,
+            (bevel_w, bevel_h),
+            preset,
+            rig,
+            bevel.light_angle_60k,
+        )),
+    };
+    Some(Item::Image(ImageItem {
+        x: frame.left,
+        y: frame.top,
+        width: frame.width(),
+        height: frame.height(),
+        clip: None,
+        turn: None,
+        image: Image {
+            format: ImageFormat::EffectPicture,
+            data: picture.encode().into(),
+            opacity: Opacity::FULL,
+            color: ImageColor::Original,
+            inks: InkConversion::EmbeddedProfile,
+        },
+    }))
+}
+
+/// Replaces a vector filled shape `item` (`Path`, `Rect`, `Gradient`, or a single-item opacity
+/// `Group`) with its 2-D beveled `EffectPicture` ([`bevel_item`]).
+pub(super) fn bevel_item_for(item: &Item, bevel: ShapeBevel) -> Option<Item> {
+    match item {
+        Item::Path(path) => bevel_item(
+            bevel,
+            BevelSourceFill::Solid([path.color.r, path.color.g, path.color.b, u8::MAX]),
+            &path.commands,
+            path.fill_rule,
+        ),
+        Item::Rect(rect) => {
+            if rect.width <= Length::ZERO || rect.height <= Length::ZERO {
+                return None;
+            }
+            let commands = [
+                PathCommand::MoveTo(Point {
+                    x: rect.x,
+                    y: rect.y,
+                }),
+                PathCommand::LineTo(Point {
+                    x: rect.x + rect.width,
+                    y: rect.y,
+                }),
+                PathCommand::LineTo(Point {
+                    x: rect.x + rect.width,
+                    y: rect.y + rect.height,
+                }),
+                PathCommand::LineTo(Point {
+                    x: rect.x,
+                    y: rect.y + rect.height,
+                }),
+                PathCommand::Close,
+            ];
+            bevel_item(
+                bevel,
+                BevelSourceFill::Solid([rect.color.r, rect.color.g, rect.color.b, u8::MAX]),
+                &commands,
+                FillRule::NonZero,
+            )
+        }
+        Item::Gradient(grad) => bevel_item(
+            bevel,
+            BevelSourceFill::Linear(grad),
+            &grad.commands,
+            grad.fill_rule,
+        ),
+        Item::Group(group) if group.clip.is_none() && group.items.len() == 1 => {
+            let inner = bevel_item_for(group.items.first()?, bevel)?;
+            Some(Item::Group(f_office_paint::Group {
+                clip: None,
+                items: vec![inner],
+                places: group.places,
+                opacity: group.opacity,
+            }))
+        }
+        _ => None,
+    }
 }
 
 /// Computes bounded pixel dimensions `(width, height)` for a gradient picture covering `frame`.

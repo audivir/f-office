@@ -10,10 +10,9 @@ use f_office_units::{Edges, Length};
 use super::bars::stacked_line_values;
 use super::labels::{LabelPoint, category_name_at, centered_label_place, resolve_point_label};
 use super::legend::KeyFill;
-use super::{BarDirection, BarPaint, ValueAxis, bar_paint, pattern_item};
+use super::{BarDirection, BarPaint, ValueAxis, bar_paint_styled, pattern_item};
 use crate::chart::{BarStacking, CategoryCross, Columns, Decimal, SeriesFill, SeriesLabels};
-use crate::layout::Layout;
-use crate::layout::decisions;
+use crate::layout::{Layout, decisions, shadow};
 use crate::quirks::Quirks;
 
 /// The theme that a chart's colors resolve against and the quirks that say how the target
@@ -101,6 +100,7 @@ fn vertices_bounds(vertices: &[Point]) -> Option<Edges<Length>> {
 
 /// Paints the filled interior of one closed area polygon `vertices` / `commands`.
 fn paint_area_fill(
+    styled: (&Columns, usize),
     vertices: &[Point],
     commands: &[PathCommand],
     fill: &SeriesFill,
@@ -108,7 +108,7 @@ fn paint_area_fill(
     items: &mut Vec<Item>,
 ) {
     let (theme, _) = looks;
-    let Some(paint) = bar_paint(fill, 0, looks) else {
+    let Some(paint) = bar_paint_styled(Some(styled), fill, 0, looks) else {
         return;
     };
     match paint {
@@ -172,6 +172,7 @@ fn paint_area_outline(
 
 /// Paints a single closed area polygon `vertices` with `fill` and optional `outline`.
 fn paint_area_polygon(
+    styled: (&Columns, usize),
     vertices: &[Point],
     fill: &SeriesFill,
     outline: Option<&ShapeLook>,
@@ -182,7 +183,7 @@ fn paint_area_polygon(
     if commands.is_empty() {
         return;
     }
-    paint_area_fill(vertices, &commands, fill, looks, items);
+    paint_area_fill(styled, vertices, &commands, fill, looks, items);
     paint_area_outline(vertices, outline, looks, items);
 }
 
@@ -209,22 +210,59 @@ impl Layout<'_> {
             .collect::<Option<_>>()?;
         let area_series = chart.series.get(series_start..).unwrap_or_default();
         let mut items = Vec::new();
+        let mut series_ranges = Vec::new();
         let theme = &self.shaper.theme().shapes;
         let stacked = stacked_line_values(chart)?;
         if matches!(stacking, BarStacking::Clustered) {
             self.paint_standard_areas(
+                chart,
+                series_start,
                 area_series,
                 (axis, plot, crossing),
                 (&xs, outlines, theme),
                 &mut items,
+                &mut series_ranges,
             )?;
         } else {
             self.paint_stacked_areas(
+                chart,
+                series_start,
                 area_series,
                 (&stacked, axis, plot, crossing),
                 (&xs, outlines, theme),
                 &mut items,
+                &mut series_ranges,
             )?;
+        }
+        let mut shadows = Vec::new();
+        if decisions::chart_shadows(&self.context.quirks) {
+            let theme_shadow = chart
+                .style_effect_index
+                .and_then(|idx| theme.effect_style_shadow(idx, None));
+            let theme_bevel = chart
+                .style_effect_index
+                .and_then(|idx| theme.effect_style_bevel(idx));
+            let clip = self.lines_clip_edges(plot);
+            for (slot, range) in &series_ranges {
+                if let Some(shadow) = chart.resolved_series_shadow(*slot, theme_shadow.as_ref())
+                    && let Some(slice) = items.get(range.clone())
+                    && let Some(cast) = self.chart_shadow(shadow, clip, slice)
+                {
+                    shadows.extend(cast.into_items());
+                }
+            }
+            for (slot, range) in series_ranges {
+                let Some(bevel) = chart.resolved_series_bevel(slot, theme_bevel) else {
+                    continue;
+                };
+                if let Some(slice) = items.get_mut(range) {
+                    for item in slice {
+                        if let Some(beveled) = shadow::bevel_item_for(item, bevel) {
+                            *item = beveled;
+                        }
+                    }
+                }
+            }
         }
         if let Some(drop) = drop_lines {
             self.paint_area_drop_lines(
@@ -234,9 +272,10 @@ impl Layout<'_> {
                 &mut items,
             )?;
         }
+        shadows.extend(items);
         let clip = self.lines_clip(plot);
         Some(vec![Item::Group(Group {
-            items,
+            items: shadows,
             clip: Some(clip),
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
@@ -244,15 +283,24 @@ impl Layout<'_> {
     }
 
     /// Paints unstacked (`standard`) area polygons closed against `crossing`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper threading chart context, series offset, and shadow/bevel ranges"
+    )]
     fn paint_standard_areas(
         &self,
+        chart: &Columns,
+        series_start: usize,
         area_series: &[crate::chart::Series],
         (axis, plot, crossing): (&ValueAxis, Edges<Length>, Length),
         (xs, outlines, theme): (&[Length], &[Option<ShapeLook>], &ShapeTheme),
         items: &mut Vec<Item>,
+        series_ranges: &mut Vec<(usize, std::ops::Range<usize>)>,
     ) -> Option<()> {
         let y_span = BarDirection::Up.values(plot);
         for (series_idx, series) in area_series.iter().enumerate() {
+            let slot = series_start + series_idx;
+            let first = items.len();
             let outline = outlines.get(series_idx).and_then(Option::as_ref);
             let mut run: Vec<Point> = Vec::new();
             for (cat, &x) in xs.iter().enumerate() {
@@ -261,6 +309,7 @@ impl Layout<'_> {
                     run.push(Point { x, y });
                 } else {
                     flush_standard_run(
+                        (chart, slot),
                         &mut run,
                         crossing,
                         &series.fill,
@@ -271,6 +320,7 @@ impl Layout<'_> {
                 }
             }
             flush_standard_run(
+                (chart, slot),
                 &mut run,
                 crossing,
                 &series.fill,
@@ -278,13 +328,20 @@ impl Layout<'_> {
                 (theme, &self.context.quirks),
                 items,
             );
+            series_ranges.push((slot, first..items.len()));
         }
         Some(())
     }
 
     /// Paints `stacked` or `percentStacked` area bands between cumulative polylines.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper threading chart context, series offset, and shadow/bevel ranges"
+    )]
     fn paint_stacked_areas(
         &self,
+        chart: &Columns,
+        series_start: usize,
         area_series: &[crate::chart::Series],
         (stacked, axis, plot, crossing): (
             &[Vec<Option<Decimal>>],
@@ -294,10 +351,13 @@ impl Layout<'_> {
         ),
         (xs, outlines, theme): (&[Length], &[Option<ShapeLook>], &ShapeTheme),
         items: &mut Vec<Item>,
+        series_ranges: &mut Vec<(usize, std::ops::Range<usize>)>,
     ) -> Option<()> {
         let y_span = BarDirection::Up.values(plot);
         let mut prev_ys: Vec<Option<Length>> = vec![Some(crossing); xs.len()];
         for (series_idx, series) in area_series.iter().enumerate() {
+            let slot = series_start + series_idx;
+            let first = items.len();
             let outline = outlines.get(series_idx).and_then(Option::as_ref);
             let row = stacked.get(series_idx)?;
             let mut top_ys: Vec<Option<Length>> = Vec::with_capacity(xs.len());
@@ -317,6 +377,7 @@ impl Layout<'_> {
                     run.push((x, y_top, y_bot));
                 } else {
                     flush_stacked_run(
+                        (chart, slot),
                         &mut run,
                         &series.fill,
                         outline,
@@ -326,12 +387,14 @@ impl Layout<'_> {
                 }
             }
             flush_stacked_run(
+                (chart, slot),
                 &mut run,
                 &series.fill,
                 outline,
                 (theme, &self.context.quirks),
                 items,
             );
+            series_ranges.push((slot, first..items.len()));
             prev_ys = top_ys;
         }
         Some(())
@@ -475,6 +538,7 @@ impl Layout<'_> {
 
 /// Closes and paints a contiguous standard area run `[start..end]` against `crossing`.
 fn flush_standard_run(
+    styled: (&Columns, usize),
     run: &mut Vec<Point>,
     crossing: Length,
     fill: &SeriesFill,
@@ -495,13 +559,14 @@ fn flush_standard_run(
             x: last.x,
             y: crossing,
         });
-        paint_area_polygon(&vertices, fill, outline, looks, items);
+        paint_area_polygon(styled, &vertices, fill, outline, looks, items);
     }
     run.clear();
 }
 
 /// Closes and paints a contiguous stacked area band run `[(x, y_top, y_bot)]`.
 fn flush_stacked_run(
+    styled: (&Columns, usize),
     run: &mut Vec<(Length, Length, Length)>,
     fill: &SeriesFill,
     outline: Option<&ShapeLook>,
@@ -516,7 +581,7 @@ fn flush_stacked_run(
         for &(x, _, y_bot) in run.iter().rev() {
             vertices.push(Point { x, y: y_bot });
         }
-        paint_area_polygon(&vertices, fill, outline, looks, items);
+        paint_area_polygon(styled, &vertices, fill, outline, looks, items);
     }
     run.clear();
 }

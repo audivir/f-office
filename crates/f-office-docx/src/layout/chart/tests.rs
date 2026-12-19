@@ -11031,7 +11031,9 @@ fn casts_the_shadows_of_bar_series_before_every_bar_inside_the_plot_area_s_clip(
     chart.series_shadows = vec![
         SeriesShadows {
             series: Some(outer_shadow(WORD_2007_SHADOW)),
+            effect_written: false,
             points: Vec::new(),
+            theme_points: Vec::new(),
         },
         SeriesShadows::default(),
     ];
@@ -11084,7 +11086,9 @@ fn casts_the_shadow_of_each_slice_before_the_first_slice() {
     // The second point writes an effect list without a shadow, and the third its own shadow.
     chart.series_shadows = vec![SeriesShadows {
         series: Some(outer_shadow(WORD_2007_SHADOW)),
+        effect_written: false,
         points: vec![(1, None), (2, Some(outer_shadow(SHARP_RED_SHADOW)))],
+        theme_points: Vec::new(),
     }];
     let lay_out = |shadows: ChartShadows| {
         let mut painted = None;

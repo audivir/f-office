@@ -7,6 +7,7 @@
 //! divisions of `f64` values, each rounded on its own, so the pixels are the same on every
 //! machine.
 
+mod bevel;
 mod bytes;
 mod columns;
 mod gradient;
@@ -120,6 +121,8 @@ pub enum SceneKind {
     Stencil,
     /// Explicit RGBA pixels ([`Scene::Pixels`]).
     Pixels,
+    /// A 2-D beveled shape ([`Scene::Bevel`]).
+    Bevel,
 }
 
 /// What an effect picture shows.
@@ -148,6 +151,94 @@ pub enum Scene {
     /// A picture whose pixels the layout gives one by one, such as the cell of a pattern fill
     /// that Word draws as a small picture of two or three colors.
     Pixels(Pixels),
+    /// A 2-D shape with a top bevel (`a:sp3d/a:bevelT`) and directional lighting (`a:scene3d`).
+    Bevel(Bevel),
+}
+
+/// Bevel height profile (`ST_BevelPresetType`, ECMA-376 Part 1, 20.1.10.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BevelPreset {
+    /// Quarter-ellipse rounded bevel (`circle`, the OOXML default).
+    Circle,
+    /// Flat-step inset bevel (`relaxedInset`).
+    RelaxedInset,
+    /// Constant-slope linear chamfer (`slope`).
+    Slope,
+    /// Cosine-rounded bevel (`softRound`).
+    SoftRound,
+}
+
+/// Directional lighting rig (`ST_LightRigType`, ECMA-376 Part 1, 20.1.10.31).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LightRig {
+    /// Three-point studio rig (`threePt`).
+    ThreePt,
+    /// Uniform diffuse rig with gentle top specular (`flat`).
+    Flat,
+    /// Balanced front-angled two-light rig (`balanced`).
+    Balanced,
+}
+
+/// Base fill painted beneath a 2-D [`Bevel`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BevelFill {
+    /// Uniform straight RGBA fill.
+    Solid([u8; 4]),
+    /// Linear gradient in picture pixel coordinates.
+    Linear {
+        /// Gradient start point in picture pixel coordinates.
+        start: Place,
+        /// Gradient end point in picture pixel coordinates.
+        end: Place,
+        /// Sorted gradient stops in `0..=1_000_000`.
+        stops: Vec<GradientStop>,
+    },
+}
+
+/// A 2-D shape rendered with an edge bevel (`a:sp3d/a:bevelT`) and directional lighting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Bevel {
+    /// The closed outline of the shape in picture pixel coordinates.
+    pub outline: Outline,
+    /// The solid or linear gradient fill evaluated beneath the bevel lighting.
+    pub fill: BevelFill,
+    /// Horizontal inward width of the bevel in picture pixels.
+    pub width: PixelLength,
+    /// Vertical height of the bevel in picture pixels.
+    pub height: PixelLength,
+    /// Bevel cross-section profile.
+    pub preset: BevelPreset,
+    /// Directional lighting rig.
+    pub light_rig: LightRig,
+    /// Rotation angle of the light rig around the viewer axis, in 60,000ths of a degree.
+    pub light_angle_60k: i64,
+}
+
+impl Bevel {
+    /// Constructs a 2-D [`Bevel`] scene.
+    #[must_use]
+    pub const fn new(
+        outline: Outline,
+        fill: BevelFill,
+        (width, height): (PixelLength, PixelLength),
+        preset: BevelPreset,
+        light_rig: LightRig,
+        light_angle_60k: i64,
+    ) -> Self {
+        Self {
+            outline,
+            fill,
+            width,
+            height,
+            preset,
+            light_rig,
+            light_angle_60k,
+        }
+    }
 }
 
 /// A picture whose pixels the layout gives one by one.
@@ -968,7 +1059,8 @@ impl Picture {
             | Scene::SurfaceReflection(_)
             | Scene::Columns(_)
             | Scene::Stencil(_)
-            | Scene::Pixels(_) => None,
+            | Scene::Pixels(_)
+            | Scene::Bevel(_) => None,
         }
     }
 
@@ -986,7 +1078,8 @@ impl Picture {
             | Scene::SurfaceReflection(_)
             | Scene::Columns(_)
             | Scene::Stencil(_)
-            | Scene::Pixels(_) => None,
+            | Scene::Pixels(_)
+            | Scene::Bevel(_) => None,
         }
     }
 
@@ -1020,7 +1113,8 @@ impl Picture {
             | Scene::Reflection(_)
             | Scene::SurfaceReflection(_)
             | Scene::Stencil(_)
-            | Scene::Pixels(_) => None,
+            | Scene::Pixels(_)
+            | Scene::Bevel(_) => None,
         }
     }
 }
@@ -1105,6 +1199,7 @@ where
         }
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
+        Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
     };
     Ok(Rgba {
         width,
@@ -1160,6 +1255,7 @@ where
         }
         Scene::Stencil(stencil) => stencil.pixels((width, height))?,
         Scene::Pixels(given) => given.bytes((width, height))?,
+        Scene::Bevel(bevel) => bevel::draw((width, height), bevel)?,
     };
     Ok(Rgba {
         width,

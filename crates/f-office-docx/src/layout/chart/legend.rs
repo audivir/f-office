@@ -770,7 +770,9 @@ impl Layout<'_> {
                     items.push(item);
                 }
             } else {
-                items.push(filled_key_item(
+                items.push(styled_key_item(
+                    chart,
+                    index,
                     fill,
                     (left, top),
                     (side, side),
@@ -828,7 +830,9 @@ impl Layout<'_> {
                 );
                 let x = center - width.div_toward_zero(2);
                 if !matches!(fill, KeyFill::None) {
-                    items.push(filled_key_item(
+                    items.push(styled_key_item(
+                        chart,
+                        index,
                         fill,
                         (x, top),
                         (width, side),
@@ -1242,6 +1246,81 @@ fn circle_key_item(
         KeyFill::Pattern(pattern) => pattern_item(cmds, pattern, theme),
         KeyFill::Outline(_) | KeyFill::None => None,
     }
+}
+
+/// Maps legend display entry `index` back to `(series_index, point_index)` for style-fill and
+/// 2-D bevel resolution.
+fn legend_entry_slot(chart: &Columns, index: usize) -> Option<(usize, Option<usize>)> {
+    if category_legend_fills(chart).is_some() {
+        return Some((0, Some(index)));
+    }
+    let reversed = reverses_line_legend(chart)
+        || matches!(
+            chart.group,
+            ChartGroup::Bars {
+                stacking: BarStacking::Clustered,
+                ..
+            } | ChartGroup::Columns3D {
+                horizontal: true,
+                stacking: BarStacking::Clustered,
+                ..
+            }
+        );
+    let slot = if reversed {
+        chart.series.len().checked_sub(1 + index)?
+    } else {
+        index
+    };
+    Some((slot, None))
+}
+
+/// Paints a filled legend swatch with chart-style theme gradient (`fillStyleLst`) and 2-D bevel
+/// (`effectStyleLst` or explicit `<a:sp3d>`) applied when active on a 2-D chart.
+fn styled_key_item(
+    chart: &Columns,
+    index: usize,
+    fill: KeyFill<'_>,
+    pos: (Length, Length),
+    size: (Length, Length),
+    (theme, quirks): (&ShapeTheme, &Quirks),
+) -> Option<Item> {
+    let slot = (!chart.group.is_3d())
+        .then(|| legend_entry_slot(chart, index))
+        .flatten();
+    let owned_grad = slot.and_then(|(series_idx, point_idx)| {
+        let KeyFill::Color(color) = fill else {
+            return None;
+        };
+        let fill_idx = chart.style_fill_index?;
+        let auto = match point_idx {
+            Some(pt) => chart.is_point_auto_fill(series_idx, pt),
+            None => chart.is_series_auto_fill(series_idx),
+        };
+        auto.then(|| theme.fill_style_linear_gradient(fill_idx, color))
+            .flatten()
+    });
+    let effective = match &owned_grad {
+        Some(grad) => KeyFill::Gradient(grad),
+        None => fill,
+    };
+    let mut item = filled_key_item(effective, pos, size, (theme, quirks))?;
+    if decisions::chart_shadows(quirks)
+        && let Some((series_idx, point_idx)) = slot
+    {
+        let theme_bevel = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_bevel(idx));
+        let bevel = match point_idx {
+            Some(pt) => chart.resolved_point_bevel(series_idx, pt, theme_bevel),
+            None => chart.resolved_series_bevel(series_idx, theme_bevel),
+        };
+        if let Some(bevel) = bevel
+            && let Some(beveled) = crate::layout::shadow::bevel_item_for(&item, bevel)
+        {
+            item = beveled;
+        }
+    }
+    Some(item)
 }
 
 /// A filled rectangle, gradient, or pattern legend key of `(width, height)` at `(x, y)`.

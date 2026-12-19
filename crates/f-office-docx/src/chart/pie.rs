@@ -5,7 +5,7 @@
 //! of it.
 
 use f_office_drawingml::color::DrawColor;
-use f_office_drawingml::effect::OuterShadow;
+use f_office_drawingml::effect::{OuterShadow, ShapeBevel};
 use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::shape::{Geometry, ShapeLook};
 use f_office_units::scale::{DEGREE, FULL_TURN, PERCENT, QUARTER_TURN};
@@ -15,10 +15,11 @@ use f_office_xml::{Document, NodeId};
 use super::{
     AxisTitles, BarPointFill, ChartGroup, ChartModel, ChartReason, ChartSeries, Columns,
     DataLabelPosition, DrawingMlWarning, DrawnLines, ElementLook, FILLS, Flag, Group, LabelMarkup,
-    LeaderLines, LineJoin, Look, Part, PatternFill, PieLabelPlace, PlotRules, Series, SeriesDash,
-    SeriesFill, SetScale, SliceFill, SliceOutline, StyleLineMode, StylePalette, StyleRow,
-    apply_dark_text_defaults, categories_of, category_names, chart_style_modes, drawn_legend,
-    drawn_title, plot_place, read_value, style_color_for, style_outline_color,
+    LeaderLines, LineJoin, Look, Part, PatternFill, PieLabelPlace, PlotRules, PointBevel, Series,
+    SeriesAutoFills, SeriesBevels, SeriesDash, SeriesFill, SetScale, SliceFill, SliceOutline,
+    StyleLineMode, StylePalette, StyleRow, apply_dark_text_defaults, categories_of, category_names,
+    chart_style_modes, drawn_legend, drawn_title, plot_place, read_value, style_color_for,
+    style_outline_color,
 };
 use crate::ns::{A, C};
 use crate::params::{
@@ -213,7 +214,7 @@ impl PieView {
 /// The fill that a point of a series sets for itself (`c:dPt`).
 pub(super) struct PointFill {
     /// The point's index (`c:idx`).
-    index: usize,
+    pub(super) index: usize,
     /// Its solid fill (`a:solidFill` of its `c:spPr`).
     fill: Look<Option<DrawColor>>,
     /// Its linear gradient fill (`a:gradFill` with `a:lin` of its `c:spPr`), when it has no solid
@@ -223,18 +224,23 @@ pub(super) struct PointFill {
     pattern: Option<PatternFill>,
     /// Whether its properties name a fill of any kind, such as `a:solidFill`, `a:gradFill` or
     /// `a:noFill`; a slice whose point and series name none takes its chart style's color.
-    written: bool,
+    pub(super) written: bool,
     /// Whether its properties explicitly set `a:noFill`.
     no_fill: bool,
     /// The outer shadow that its properties give it.
     shadow: PointShadow,
+    /// The 2-D shape bevel override that its properties give it.
+    bevel: PointBevel,
 }
 
 /// The outer shadow that a point's properties (`c:dPt/c:spPr`) give it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PointShadow {
-    /// The properties write no effect list (`a:effectLst`): the point casts its series' shadow.
+    /// The point writes no `<c:spPr>`: the point casts its series' shadow.
     Series,
+    /// The point writes `<c:spPr>` without `<a:effectLst>`: it falls back to the chart style's
+    /// theme shadow instead of inheriting `<c:ser><c:spPr>`'s explicit shadow.
+    Theme,
     /// The properties write an effect list: its outer shadow that is not skewed, or `None` for a
     /// list without one.
     Own(Option<OuterShadow>),
@@ -244,8 +250,21 @@ impl PointFill {
     /// The point's index and its own shadow, when its properties write an effect list.
     pub(super) fn own_shadow(&self) -> Option<(usize, Option<OuterShadow>)> {
         match &self.shadow {
-            PointShadow::Series => None,
+            PointShadow::Series | PointShadow::Theme => None,
             PointShadow::Own(own) => Some((self.index, own.clone())),
+        }
+    }
+
+    /// The point's index when `<c:dPt><c:spPr>` was written without `<a:effectLst>`.
+    pub(super) fn theme_shadow_index(&self) -> Option<usize> {
+        matches!(self.shadow, PointShadow::Theme).then_some(self.index)
+    }
+
+    /// The point's index and its own bevel override, when its properties write `<c:spPr>`.
+    pub(super) fn own_bevel(&self) -> Option<(usize, PointBevel)> {
+        match self.bevel {
+            PointBevel::Series => None,
+            other => Some((self.index, other)),
         }
     }
 }
@@ -392,8 +411,15 @@ impl PieGroup {
         let slice_count = values.len();
         let shadows = super::series_shadows(vec![super::SeriesShadows::of(
             first.shadow.clone(),
+            first.effect_written,
             &self.point_fills,
         )]);
+        let bevels = super::series_bevels(vec![SeriesBevels::of(first.bevel, &self.point_fills)]);
+        let auto_fills = vec![SeriesAutoFills::of(
+            first.fill_written,
+            first.no_fill,
+            &self.point_fills,
+        )];
         let fills = pie_slice_fills(
             (first.fill, first.gradient),
             self.point_fills,
@@ -429,6 +455,8 @@ impl PieGroup {
             series,
             categories: first.categories,
             shadows,
+            bevels,
+            auto_fills,
             fills,
             outlines,
             label_place,
@@ -467,6 +495,8 @@ pub(super) struct ResolvedPieSeries {
     pub(super) series: Vec<Series>,
     pub(super) categories: super::CategoryCache,
     pub(super) shadows: Vec<super::SeriesShadows>,
+    pub(super) bevels: Vec<SeriesBevels>,
+    pub(super) auto_fills: Vec<SeriesAutoFills>,
     pub(super) fills: Vec<SliceFill>,
     pub(super) outlines: Vec<Option<SliceOutline>>,
     pub(super) label_place: PieLabelPlace,
@@ -657,15 +687,20 @@ fn point_fill(doc: &f_office_xml::Document, point: NodeId, index: usize) -> Poin
         .and_then(|props| doc.child(props, A, "pattFill"))
         .and_then(|patt| PatternFill::read(doc, patt, &mut warnings));
     let no_fill = props.is_some_and(|props| doc.child(props, A, "noFill").is_some());
-    let shadow = props
-        .filter(|&props| doc.child(props, A, "effectLst").is_some())
-        .map_or(PointShadow::Series, |props| {
-            PointShadow::Own(f_office_drawingml::effect::effects(
-                doc,
-                props,
-                &mut Warnings::new(),
-            ))
-        });
+    let shadow = match props {
+        None => PointShadow::Series,
+        Some(props) if doc.child(props, A, "effectLst").is_some() => PointShadow::Own(
+            f_office_drawingml::effect::effects(doc, props, &mut Warnings::new()),
+        ),
+        Some(_) => PointShadow::Theme,
+    };
+    let bevel = match props {
+        None => PointBevel::Series,
+        Some(props) if doc.child(props, A, "sp3d").is_some() => {
+            PointBevel::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
+        }
+        Some(_) => PointBevel::Theme,
+    };
     PointFill {
         index,
         fill: Warned::new(fill, warnings),
@@ -674,6 +709,7 @@ fn point_fill(doc: &f_office_xml::Document, point: NodeId, index: usize) -> Poin
         written,
         no_fill,
         shadow,
+        bevel,
     }
 }
 
@@ -766,10 +802,12 @@ pub(super) fn part(
             resolved.series,
             Vec::new(),
             resolved.shadows,
+            resolved.bevels,
+            resolved.auto_fills,
             Some(resolved.categories),
             group,
         ),
-        (style_look, line_mode, rules),
+        (style_look, style_row, line_mode, rules),
         warnings,
     )
 }
@@ -826,10 +864,12 @@ pub(super) fn doughnut_part(
             rings.series,
             rings.outlines,
             rings.shadows,
+            rings.bevels,
+            rings.auto_fills,
             rings.first_categories,
             group,
         ),
-        (style_look, line_mode, rules),
+        (style_look, style_row, line_mode, rules),
         warnings,
     )
 }
@@ -842,6 +882,8 @@ struct DoughnutRings {
     series: Vec<Series>,
     outlines: Vec<Option<ShapeLook>>,
     shadows: Vec<super::SeriesShadows>,
+    bevels: Vec<SeriesBevels>,
+    auto_fills: Vec<SeriesAutoFills>,
     first_categories: CategoryTexts,
 }
 
@@ -865,6 +907,8 @@ fn doughnut_series(
     let mut first_outlines = Vec::new();
     let mut drawn = Vec::with_capacity(count);
     let mut shadows = Vec::with_capacity(count);
+    let mut bevels = Vec::with_capacity(count);
+    let mut auto_fills = Vec::with_capacity(count);
     for (index, ring) in doughnut.series.into_iter().enumerate() {
         if ring.points.series_explosion > 0
             || ring.points.point_explosions.iter().any(|&(_, e)| e > 0)
@@ -881,6 +925,13 @@ fn doughnut_series(
         let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
         shadows.push(super::SeriesShadows::of(
             ring.series.shadow.clone(),
+            ring.series.effect_written,
+            &ring.points.fills,
+        ));
+        bevels.push(SeriesBevels::of(ring.series.bevel, &ring.points.fills));
+        auto_fills.push(SeriesAutoFills::of(
+            ring.series.fill_written,
+            ring.series.no_fill,
             &ring.points.fills,
         ));
         let fills = slice_fills(
@@ -923,6 +974,8 @@ fn doughnut_series(
         series: drawn,
         outlines: first_outlines,
         shadows: super::series_shadows(shadows),
+        bevels: super::series_bevels(bevels),
+        auto_fills,
         first_categories,
     })
 }
@@ -959,17 +1012,31 @@ pub(super) struct RadialFrame {
 
 /// Builds the drawn [`Part`] for a radial chart (pie or doughnut) once its `series` and `group`
 /// have been resolved.
+#[expect(
+    clippy::type_complexity,
+    reason = "internal radial part assembler shared by pie, doughnut, and of-pie"
+)]
 pub(super) fn radial_part(
     doc: &Document,
     frame: RadialFrame,
-    (series, series_outlines, series_shadows, first_categories, group): (
+    (
+        series,
+        series_outlines,
+        series_shadows,
+        series_bevels,
+        series_auto_fills,
+        first_categories,
+        group,
+    ): (
         Vec<Series>,
         Vec<Option<ShapeLook>>,
         Vec<super::SeriesShadows>,
+        Vec<SeriesBevels>,
+        Vec<SeriesAutoFills>,
         CategoryTexts,
         ChartGroup,
     ),
-    (style_look, line_mode, rules): (bool, StyleLineMode, PlotRules),
+    (style_look, style_row, line_mode, rules): (bool, StyleRow, StyleLineMode, PlotRules),
     mut warnings: Warnings<DrawingMlWarning>,
 ) -> Result<Look<Part>, ChartReason> {
     let categories = categories_of(&series, false, frame.data_table)?;
@@ -1041,6 +1108,10 @@ pub(super) fn radial_part(
                 .map(Box::new),
             series_outlines,
             series_shadows,
+            series_bevels,
+            series_auto_fills,
+            style_fill_index: style_row.fill_style_index(),
+            style_effect_index: style_row.effect_style_index(),
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),

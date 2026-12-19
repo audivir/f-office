@@ -5,7 +5,7 @@
 //! frame.
 
 use f_office_drawingml::color::{DrawColor, SchemeSlot};
-use f_office_drawingml::effect::OuterShadow;
+use f_office_drawingml::effect::{OuterShadow, ShapeBevel};
 use f_office_drawingml::gradient::LinearGradient;
 use f_office_drawingml::pattern::PatternFill;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -317,6 +317,18 @@ pub struct Columns {
     /// The outer shadows that each series and its points write ([`SeriesShadows`]), in series
     /// order; empty for a chart whose series write none.
     pub series_shadows: Vec<SeriesShadows>,
+    /// 2-D shape bevel overrides (`<a:sp3d><a:bevelT>`) per series and per point; empty when all
+    /// series inherit the chart style's theme bevel.
+    pub(crate) series_bevels: Vec<SeriesBevels>,
+    /// Whether each series (and its points) received an automatic chart-style fill eligible for
+    /// theme `a:fillStyleLst` gradients under style rows 2, 3, and 5.
+    pub(crate) series_auto_fills: Vec<SeriesAutoFills>,
+    /// 1-based `a:fillStyleLst` index (`1..=3`) for style-colored filled chart geometry (`Some(3)`
+    /// for Office 2007 style rows 2, 3, and 5), or `None` for flat rows.
+    pub(crate) style_fill_index: Option<usize>,
+    /// 1-based `a:effectStyleLst` index (`1..=3`) for chart style shadows and bevels (`Some(1)`
+    /// for row 1, `Some(2)` for row 2, `Some(3)` for rows 3 and 5), or `None` for rows 0 and 4.
+    pub(crate) style_effect_index: Option<usize>,
     /// Per-series resolved error bars (`<c:ser><c:errBars>`), in series order, drawn under
     /// `ChartStyleLook::StyleTwo`.
     pub series_error_bars: Vec<Option<ErrorBars>>,
@@ -3500,31 +3512,236 @@ pub(crate) struct TitleRun {
 pub struct SeriesShadows {
     /// The series' own shadow.
     pub series: Option<OuterShadow>,
+    /// Whether `<c:ser><c:spPr>` explicitly wrote `<a:effectLst>` (suppressing any theme
+    /// `effectStyleLst` shadow even when `series` is `None`).
+    pub(crate) effect_written: bool,
     /// The shadow of each point whose properties write an effect list, by the point's index:
     /// its own, or `None` for a list without one.
     pub points: Vec<(usize, Option<OuterShadow>)>,
+    /// Point indices whose `<c:dPt><c:spPr>` omitted `<a:effectLst>` (falling back to the chart
+    /// style's theme shadow rather than inheriting `<c:ser><c:spPr>`'s explicit shadow).
+    pub(crate) theme_points: Vec<usize>,
 }
 
 impl SeriesShadows {
-    /// The shadows of a series whose own shadow is `series` and whose points set `points`, or
-    /// `None` when they cast none.
-    fn of(series: Option<OuterShadow>, points: &[pie::PointFill]) -> Option<Self> {
-        let points: Vec<(usize, Option<OuterShadow>)> = points
+    /// The shadows of a series whose own shadow is `series`, whose `<c:spPr>` wrote
+    /// `effect_written`, and whose points set `points`, or `None` when none are set.
+    fn of(
+        series: Option<OuterShadow>,
+        effect_written: bool,
+        points: &[pie::PointFill],
+    ) -> Option<Self> {
+        let own_points: Vec<(usize, Option<OuterShadow>)> = points
             .iter()
             .filter_map(pie::PointFill::own_shadow)
             .collect();
-        (series.is_some() || points.iter().any(|(_, own)| own.is_some()))
-            .then_some(Self { series, points })
+        let theme_points: Vec<usize> = points
+            .iter()
+            .filter_map(pie::PointFill::theme_shadow_index)
+            .collect();
+        (series.is_some()
+            || effect_written
+            || !own_points.is_empty()
+            || !theme_points.is_empty())
+        .then_some(Self {
+            series,
+            effect_written,
+            points: own_points,
+            theme_points,
+        })
     }
 
     /// The shadow of the point `index`: its own where its properties write an effect list, else
     /// the series'.
+    #[cfg(test)]
     #[must_use]
     pub fn of_point(&self, index: usize) -> Option<&OuterShadow> {
         match self.points.iter().find(|(at, _)| *at == index) {
             Some((_, own)) => own.as_ref(),
             None => self.series.as_ref(),
         }
+    }
+
+    /// Effective series-level shadow falling back to `theme` unless `<a:effectLst>` was explicitly
+    /// written on `<c:ser><c:spPr>`.
+    pub(crate) fn resolved_series<'a>(
+        &'a self,
+        theme: Option<&'a OuterShadow>,
+    ) -> Option<&'a OuterShadow> {
+        if self.series.is_some() {
+            self.series.as_ref()
+        } else if self.effect_written {
+            None
+        } else {
+            theme
+        }
+    }
+
+    /// Effective shadow of point `index`, falling back to [`Self::resolved_series`] when the point
+    /// wrote no `<a:effectLst>`.
+    pub(crate) fn resolved_point<'a>(
+        &'a self,
+        index: usize,
+        theme: Option<&'a OuterShadow>,
+    ) -> Option<&'a OuterShadow> {
+        match self.points.iter().find(|(at, _)| *at == index) {
+            Some((_, own)) => own.as_ref(),
+            None if self.theme_points.contains(&index) => theme,
+            None => self.resolved_series(theme),
+        }
+    }
+}
+
+/// 2-D shape bevel source (`<a:sp3d><a:bevelT>`) on a series or point.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PointBevel {
+    /// Point has no `<c:spPr>`: inherit the series' bevel.
+    Series,
+    /// Inherit the chart style's theme bevel from `a:effectStyleLst`.
+    #[default]
+    Theme,
+    /// Explicit `<a:sp3d>` on `<c:ser>` or `<c:dPt>`: its bevel, or `None` for flat.
+    Own(Option<ShapeBevel>),
+}
+
+/// Explicit `<a:sp3d>` bevel overrides for one series and its points.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SeriesBevels {
+    pub(crate) series: PointBevel,
+    pub(crate) points: Vec<(usize, PointBevel)>,
+}
+
+impl SeriesBevels {
+    fn of(series: PointBevel, points: &[pie::PointFill]) -> Option<Self> {
+        let points: Vec<(usize, PointBevel)> = points
+            .iter()
+            .filter_map(pie::PointFill::own_bevel)
+            .collect();
+        (series != PointBevel::Theme || !points.is_empty()).then_some(Self { series, points })
+    }
+
+    pub(crate) fn resolved_series(&self, theme: Option<ShapeBevel>) -> Option<ShapeBevel> {
+        match self.series {
+            PointBevel::Own(own) => own,
+            PointBevel::Theme | PointBevel::Series => theme,
+        }
+    }
+
+    pub(crate) fn resolved_point(
+        &self,
+        index: usize,
+        theme: Option<ShapeBevel>,
+    ) -> Option<ShapeBevel> {
+        match self.points.iter().find(|(at, _)| *at == index) {
+            Some((_, PointBevel::Own(own))) => *own,
+            Some((_, PointBevel::Theme)) => theme,
+            Some((_, PointBevel::Series)) | None => self.resolved_series(theme),
+        }
+    }
+}
+
+/// Collects per-series bevel overrides, keeping the list empty when every series inherits theme.
+fn series_bevels(bevels: Vec<Option<SeriesBevels>>) -> Vec<SeriesBevels> {
+    if bevels.iter().all(Option::is_none) {
+        return Vec::new();
+    }
+    bevels.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// Tracks whether a series and its points received automatic style fills (no explicit XML fill).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SeriesAutoFills {
+    pub(crate) series: bool,
+    pub(crate) overridden: Vec<usize>,
+}
+
+impl SeriesAutoFills {
+    fn of(fill_written: bool, no_fill: bool, points: &[pie::PointFill]) -> Self {
+        let series = !fill_written && !no_fill;
+        let overridden = if series {
+            points
+                .iter()
+                .filter(|p| p.written)
+                .map(|p| p.index)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self { series, overridden }
+    }
+
+    pub(crate) fn is_series_auto(&self) -> bool {
+        self.series
+    }
+
+    pub(crate) fn is_point_auto(&self, index: usize) -> bool {
+        self.series && !self.overridden.contains(&index)
+    }
+}
+
+impl Columns {
+    /// Effective series-level shadow combining explicit `series_shadows` with `theme`.
+    pub(crate) fn resolved_series_shadow<'a>(
+        &'a self,
+        series: usize,
+        theme: Option<&'a OuterShadow>,
+    ) -> Option<&'a OuterShadow> {
+        match self.series_shadows.get(series) {
+            Some(s) => s.resolved_series(theme),
+            None => theme,
+        }
+    }
+
+    /// Effective point-level shadow combining explicit `series_shadows` with `theme`.
+    pub(crate) fn resolved_point_shadow<'a>(
+        &'a self,
+        series: usize,
+        point: usize,
+        theme: Option<&'a OuterShadow>,
+    ) -> Option<&'a OuterShadow> {
+        match self.series_shadows.get(series) {
+            Some(s) => s.resolved_point(point, theme),
+            None => theme,
+        }
+    }
+
+    /// Effective series-level 2-D shape bevel combining explicit `series_bevels` with `theme`.
+    pub(crate) fn resolved_series_bevel(
+        &self,
+        series: usize,
+        theme: Option<ShapeBevel>,
+    ) -> Option<ShapeBevel> {
+        match self.series_bevels.get(series) {
+            Some(b) => b.resolved_series(theme),
+            None => theme,
+        }
+    }
+
+    /// Effective point-level 2-D shape bevel combining explicit `series_bevels` with `theme`.
+    pub(crate) fn resolved_point_bevel(
+        &self,
+        series: usize,
+        point: usize,
+        theme: Option<ShapeBevel>,
+    ) -> Option<ShapeBevel> {
+        match self.series_bevels.get(series) {
+            Some(b) => b.resolved_point(point, theme),
+            None => theme,
+        }
+    }
+
+    /// Whether `series` received an automatic chart-style fill.
+    pub(crate) fn is_series_auto_fill(&self, series: usize) -> bool {
+        self.series_auto_fills
+            .get(series)
+            .is_some_and(SeriesAutoFills::is_series_auto)
+    }
+
+    /// Whether point `point` of `series` received an automatic chart-style fill.
+    pub(crate) fn is_point_auto_fill(&self, series: usize, point: usize) -> bool {
+        self.series_auto_fills
+            .get(series)
+            .is_some_and(|fills| fills.is_point_auto(point))
     }
 }
 
@@ -5412,6 +5629,10 @@ struct ChartSeries {
     /// The outer shadow of its properties (`a:outerShdw` of the effect list of its `c:spPr`),
     /// when it is not skewed.
     shadow: Option<OuterShadow>,
+    /// Whether `<c:ser><c:spPr>` explicitly wrote `<a:effectLst>`.
+    effect_written: bool,
+    /// 2-D shape bevel override from `<c:ser><c:spPr><a:sp3d>`.
+    bevel: PointBevel,
     /// Unresolved `<c:errBars>` children on this series.
     error_bars: Vec<error_bars::ErrorBarsMarkup>,
     /// Unresolved `<c:trendline>` children on this series.
@@ -5822,16 +6043,22 @@ impl StyleLineMode {
 /// Visual row of an Office chart style (`1..=48`) in the 6×8 gallery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StyleRow {
-    /// Rows 0, 2, and 3 (`1..=8`, `17..=24`, `25..=32`): flat solid fills on a light background.
+    /// Row 0 (`1..=8`): flat solid fills on a light background, no theme effects.
     Flat,
-    /// Row 1 (`9..=16`): flat fills with `Light1` (`lnStyleLst[0]`) outlines on bars, areas,
-    /// pies, doughnuts, and their legend swatches.
+    /// Row 1 (`9..=16`): flat fills with `Light1` (`lnStyleLst[0]`) outlines and
+    /// `effectStyleLst[0]` shadows on bars, areas, pies, and doughnuts.
     LightOutline,
+    /// Row 2 (`17..=24`): `fillStyleLst[2]` gradient fills and `effectStyleLst[1]` shadows.
+    GradientShadow,
+    /// Row 3 (`25..=32`): `fillStyleLst[2]` gradient fills and `effectStyleLst[2]` shadows and
+    /// 2-D bevels.
+    Bevel,
     /// Row 4 (`33..=40`): flat fills with darkened (`lnStyleLst[0]`) outlines and a 20%-tinted
     /// Cartesian plot-area fill.
     DarkOutline,
     /// Row 5 (`41..=48`): `Dark1` chart area (no border), 95%-tinted `Dark1` Cartesian plot area,
-    /// `Light1` default text and data-table borders, and flat fills with no series outlines.
+    /// `Light1` default text and data-table borders, `fillStyleLst[2]` fills, and
+    /// `effectStyleLst[2]` shadows and 2-D bevels.
     DarkBackground,
 }
 
@@ -5849,16 +6076,40 @@ impl StyleRow {
         };
         let rows = CHART_STYLE_MAX / CHART_STYLE_COLUMNS;
         let row = zero_based / CHART_STYLE_COLUMNS;
-        if CHART_STYLE_FLAT_ROWS.contains(&row) {
+        if row == CHART_STYLE_FLAT_ROWS[0] {
             Self::Flat
         } else if row == 1 {
             Self::LightOutline
+        } else if row == CHART_STYLE_FLAT_ROWS[1] {
+            Self::GradientShadow
+        } else if row == CHART_STYLE_FLAT_ROWS[2] {
+            Self::Bevel
         } else if row + 2 == rows {
             Self::DarkOutline
         } else if row + 1 == rows {
             Self::DarkBackground
         } else {
             Self::Flat
+        }
+    }
+
+    /// 1-based `a:fillStyleLst` index (`1..=3`) for style-colored filled chart geometry (`Some(3)`
+    /// for rows 2, 3, and 5; `None` for flat rows 0, 1, and 4).
+    pub(super) const fn fill_style_index(self) -> Option<usize> {
+        match self {
+            Self::GradientShadow | Self::Bevel | Self::DarkBackground => Some(3),
+            Self::Flat | Self::LightOutline | Self::DarkOutline => None,
+        }
+    }
+
+    /// 1-based `a:effectStyleLst` index (`1..=3`) for chart style shadows and bevels (`Some(1)`
+    /// for row 1, `Some(2)` for row 2, `Some(3)` for rows 3 and 5; `None` for rows 0 and 4).
+    pub(super) const fn effect_style_index(self) -> Option<usize> {
+        match self {
+            Self::LightOutline => Some(1),
+            Self::GradientShadow => Some(2),
+            Self::Bevel | Self::DarkBackground => Some(3),
+            Self::Flat | Self::DarkOutline => None,
         }
     }
 }
@@ -6743,6 +6994,12 @@ impl ChartSeries {
         let shadow = sppr.and_then(|props| {
             f_office_drawingml::effect::effects(doc, props, &mut Warnings::new())
         });
+        let effect_written = sppr.is_some_and(|props| doc.child(props, A, "effectLst").is_some());
+        let bevel = sppr
+            .filter(|&props| doc.child(props, A, "sp3d").is_some())
+            .map_or(PointBevel::Theme, |props| {
+                PointBevel::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
+            });
         Self {
             index,
             fill: Warned::new(fill, warnings),
@@ -6754,6 +7011,8 @@ impl ChartSeries {
             sppr,
             outline,
             shadow,
+            effect_written,
+            bevel,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
             trendlines: trendlines::TrendlineMarkup::read_all(reader, ser),
             name: series_name(doc, ser),
@@ -7299,7 +7558,9 @@ pub(super) fn style_outline_color(
                 Some(DrawColor::scheme(slot).shaded(CHART_STYLE_ROW4_OUTLINE_SHADE))
             }
         },
-        StyleRow::Flat | StyleRow::DarkBackground => None,
+        StyleRow::Flat | StyleRow::GradientShadow | StyleRow::Bevel | StyleRow::DarkBackground => {
+            None
+        }
     }
 }
 
@@ -7318,7 +7579,9 @@ fn style_plot_fill(row: StyleRow, palette: Option<StylePalette>) -> Option<DrawC
         StyleRow::DarkBackground => {
             Some(DrawColor::scheme(SchemeSlot::Dark1).tinted(CHART_STYLE_ROW5_PLOT_TINT))
         }
-        StyleRow::Flat | StyleRow::LightOutline => None,
+        StyleRow::Flat | StyleRow::LightOutline | StyleRow::GradientShadow | StyleRow::Bevel => {
+            None
+        }
     }
 }
 
@@ -7779,6 +8042,10 @@ impl Part {
                 legend_box_look: box_look_when(axis_lines, legend.box_look),
                 series_outlines: resolved.series_outlines,
                 series_shadows: resolved.series_shadows,
+                series_bevels: resolved.series_bevels,
+                series_auto_fills: resolved.series_auto_fills,
+                style_fill_index: resolved.style_fill_index,
+                style_effect_index: resolved.style_effect_index,
                 series_error_bars: resolved.series_error_bars,
                 series_trendlines: resolved.series_trendlines,
                 empty_date_slots: resolved.empty_date_slots,
@@ -7857,6 +8124,10 @@ struct ResolvedSeries {
     other_labels: bool,
     series_outlines: Vec<Option<ShapeLook>>,
     series_shadows: Vec<SeriesShadows>,
+    series_bevels: Vec<SeriesBevels>,
+    series_auto_fills: Vec<SeriesAutoFills>,
+    style_fill_index: Option<usize>,
+    style_effect_index: Option<usize>,
     series_error_bars: Vec<Option<ErrorBars>>,
     series_trendlines: Vec<Vec<Trendline>>,
     categories: usize,
@@ -7910,9 +8181,19 @@ fn resolve_series_table(
     let series_shadows = series_shadows(
         drawn_series
             .iter()
-            .map(|s| SeriesShadows::of(s.shadow.clone(), &s.point_fills))
+            .map(|s| SeriesShadows::of(s.shadow.clone(), s.effect_written, &s.point_fills))
             .collect(),
     );
+    let series_bevels = series_bevels(
+        drawn_series
+            .iter()
+            .map(|s| SeriesBevels::of(s.bevel, &s.point_fills))
+            .collect(),
+    );
+    let series_auto_fills: Vec<SeriesAutoFills> = drawn_series
+        .iter()
+        .map(|s| SeriesAutoFills::of(s.fill_written, s.no_fill, &s.point_fills))
+        .collect();
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
     let dark_text = style
@@ -7976,6 +8257,10 @@ fn resolve_series_table(
         other_labels,
         series_outlines,
         series_shadows,
+        series_bevels,
+        series_auto_fills,
+        style_fill_index: style_row.fill_style_index(),
+        style_effect_index: style_row.effect_style_index(),
         series_error_bars,
         series_trendlines,
         categories,
@@ -10836,6 +11121,10 @@ impl Columns {
             legend_box_look: None,
             series_outlines: Vec::new(),
             series_shadows: Vec::new(),
+            series_bevels: Vec::new(),
+            series_auto_fills: Vec::new(),
+            style_fill_index: None,
+            style_effect_index: None,
             series_error_bars: Vec::new(),
             series_trendlines: Vec::new(),
             empty_date_slots: Vec::new(),

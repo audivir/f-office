@@ -262,10 +262,12 @@ pub(super) fn part(
             resolved.series,
             Vec::new(),
             resolved.shadows,
+            resolved.bevels,
+            resolved.auto_fills,
             Some(resolved.categories),
             group,
         ),
-        (style_look, line_mode, rules),
+        (style_look, style_row, line_mode, rules),
         warnings,
     )
 }

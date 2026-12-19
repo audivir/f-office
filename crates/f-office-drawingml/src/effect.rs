@@ -647,6 +647,150 @@ fn inner_shadow(
     })
 }
 
+/// Default bevel width and height per ECMA-376 Part 1, 20.1.5.1 (`a:bevelT`): `76,200` EMU (6 pt).
+const DEFAULT_BEVEL_EMUS: i64 = 76_200;
+
+/// Bevel cross-section preset (`ST_BevelPresetType`, ECMA-376 Part 1, 20.1.10.9).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BevelPreset {
+    /// Quarter-ellipse rounded bevel (`circle`, default).
+    Circle,
+    /// Flat-step inset bevel (`relaxedInset`).
+    RelaxedInset,
+    /// Linear chamfer (`slope`).
+    Slope,
+    /// Cosine-rounded bevel (`softRound`).
+    SoftRound,
+}
+
+impl BevelPreset {
+    /// Maps an `ST_BevelPresetType` attribute value to a [`BevelPreset`].
+    #[must_use]
+    pub fn of(value: &str) -> Self {
+        match value {
+            "relaxedInset" => Self::RelaxedInset,
+            "slope" => Self::Slope,
+            "softRound" => Self::SoftRound,
+            _ => Self::Circle,
+        }
+    }
+}
+
+/// Directional lighting rig preset (`ST_LightRigType`, ECMA-376 Part 1, 20.1.10.31).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum LightRigKind {
+    /// Three-point studio rig (`threePt`).
+    ThreePt,
+    /// Uniform diffuse rig (`flat`).
+    Flat,
+    /// Balanced two-light rig (`balanced`).
+    Balanced,
+}
+
+impl LightRigKind {
+    /// Maps an `ST_LightRigType` attribute value to a [`LightRigKind`].
+    #[must_use]
+    pub fn of(value: &str) -> Self {
+        match value {
+            "flat" => Self::Flat,
+            "balanced" => Self::Balanced,
+            _ => Self::ThreePt,
+        }
+    }
+}
+
+/// Top bevel and lighting rig read from `<a:sp3d>/<a:bevelT>` and `<a:scene3d>/<a:lightRig>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ShapeBevel {
+    /// Inward bevel width (`w`).
+    pub width: Length,
+    /// Bevel height (`h`).
+    pub height: Length,
+    /// Bevel cross-section profile (`prst`).
+    pub preset: BevelPreset,
+    /// Directional lighting rig (`rig`).
+    pub light_rig: LightRigKind,
+    /// Rotation of the light rig around the viewer axis, in 60,000ths of a degree.
+    pub light_angle_60k: i64,
+}
+
+impl ShapeBevel {
+    /// Reads a drawable top bevel (`a:sp3d/a:bevelT`) and optional light rig (`a:scene3d/a:lightRig`)
+    /// from shape or effect-style properties `props`. Returns `None` when no non-zero top bevel is
+    /// present.
+    #[must_use]
+    pub fn read(doc: &Document, props: NodeId, warnings: &mut Warnings<Warning>) -> Option<Self> {
+        let sp3d = doc.child(props, A, "sp3d")?;
+        let bevel = doc.child(sp3d, A, "bevelT")?;
+        let default_len = Length::from_emus(DEFAULT_BEVEL_EMUS).unwrap_or(Length::ZERO);
+        let width = if doc.attribute(bevel, None, "w").is_some() {
+            emus_of(doc, bevel, "w", warnings).unwrap_or(Length::ZERO)
+        } else {
+            default_len
+        };
+        let height = if doc.attribute(bevel, None, "h").is_some() {
+            emus_of(doc, bevel, "h", warnings).unwrap_or(Length::ZERO)
+        } else {
+            default_len
+        };
+        if width <= Length::ZERO || height <= Length::ZERO {
+            return None;
+        }
+        let preset = doc
+            .attribute(bevel, None, "prst")
+            .map_or(BevelPreset::Circle, BevelPreset::of);
+        let (light_rig, light_angle_60k) = read_light_rig(doc, props, warnings);
+        Some(Self {
+            width,
+            height,
+            preset,
+            light_rig,
+            light_angle_60k,
+        })
+    }
+}
+
+/// Reads the lighting rig preset and net Z-axis rotation angle from `<a:scene3d>/<a:lightRig>`.
+fn read_light_rig(
+    doc: &Document,
+    props: NodeId,
+    warnings: &mut Warnings<Warning>,
+) -> (LightRigKind, i64) {
+    let Some(rig_node) = doc
+        .child(props, A, "scene3d")
+        .and_then(|scene| doc.child(scene, A, "lightRig"))
+    else {
+        return (LightRigKind::ThreePt, 0);
+    };
+    let kind = doc
+        .attribute(rig_node, None, "rig")
+        .map_or(LightRigKind::ThreePt, LightRigKind::of);
+    let dir_angle = match doc.attribute(rig_node, None, "dir") {
+        Some("tr") => -2_700_000,
+        Some("r") => -5_400_000,
+        Some("br") => -8_100_000,
+        Some("b") => 10_800_000,
+        Some("bl") => 8_100_000,
+        Some("l") => 5_400_000,
+        Some("tl") => 2_700_000,
+        _ => 0,
+    };
+    let rev = doc
+        .child(rig_node, A, "rot")
+        .and_then(|rot| integer_of(doc, rot, "rev", warnings))
+        .unwrap_or(0);
+    // Standard Office threePt dir="t" carries rev="1200000" (20°); calibrate that as 0 offset.
+    let base_rev = if matches!(kind, LightRigKind::ThreePt) && dir_angle == 0 && rev == 1_200_000 {
+        1_200_000
+    } else {
+        0
+    };
+    (kind, dir_angle + rev - base_rev)
+}
+
 /// The outer shadow of `node` (`a:outerShdw`), or `None` when it is skewed or gives no color. A
 /// length or an angle that does not read counts as missing, with a warning in `warnings`, and a
 /// missing one as the schema's default: no blur, no distance, the direction 0 and no scale or
@@ -668,13 +812,14 @@ fn outer_shadow(
 }
 
 /// Reads an effect style (`a:effectStyle`) of a theme: its drawable outer shadow (supporting
-/// both concrete colors and `phClr` with placeholder modifiers), and whether the style holds
-/// any other effect or 3-D look that F-Office does not draw.
+/// both concrete colors and `phClr` with placeholder modifiers), its optional 2-D top bevel
+/// (`a:sp3d/a:bevelT` + `a:scene3d`), and whether the style holds any other effect or 3-D look
+/// that F-Office does not draw.
 pub(crate) fn effect_style(
     doc: &Document,
     style: NodeId,
     warnings: &mut Warnings<Warning>,
-) -> (Option<ThemeShadow>, bool) {
+) -> (Option<ThemeShadow>, Option<ShapeBevel>, bool) {
     let drawn = doc
         .child(style, A, "effectLst")
         .and_then(|list| doc.child(list, A, "outerShdw"))
@@ -703,11 +848,12 @@ pub(crate) fn effect_style(
                 },
             ))
         });
+    let bevel = ShapeBevel::read(doc, style, warnings);
     let drawn_slice = drawn
         .as_ref()
         .map_or(&[][..], |(node, _)| std::slice::from_ref(node));
     let left_out = !features(doc, style, drawn_slice, warnings).is_empty();
-    (drawn.map(|(_, shadow)| shadow), left_out)
+    (drawn.map(|(_, shadow)| shadow), bevel, left_out)
 }
 
 /// The features of the effects and the 3-D look of the properties `props`, each once, as

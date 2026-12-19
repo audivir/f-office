@@ -494,7 +494,7 @@ impl Layout<'_> {
         let mut paints: Vec<SlicePaint<'_>> = split
             .primary
             .iter()
-            .filter_map(|&i| all_paints.get(i).copied())
+            .filter_map(|&i| all_paints.get(i).cloned())
             .collect();
         let mut strokes: Vec<SliceStroke> = split
             .primary
@@ -503,7 +503,7 @@ impl Layout<'_> {
             .collect();
         if has_other {
             weights.push(other_sum);
-            paints.push(*other_paints.first()?);
+            paints.push(other_paints.first()?.clone());
             strokes.push(*other_strokes.first()?);
         }
         let angles = angles_from_weights(&weights, half_other)?;
@@ -531,7 +531,7 @@ impl Layout<'_> {
             .collect();
         let paints: Vec<SlicePaint<'_>> = secondary
             .iter()
-            .filter_map(|&i| all_paints.get(i).copied())
+            .filter_map(|&i| all_paints.get(i).cloned())
             .collect();
         let strokes: Vec<SliceStroke> = secondary
             .iter()
@@ -577,7 +577,7 @@ impl Layout<'_> {
         let mut rects = Vec::with_capacity(weights.len());
         let mut sum = 0_i128;
         let mut prev_y = bar.top;
-        for ((&w, &paint), &stroke_look) in weights.iter().zip(paints).zip(strokes) {
+        for ((&w, paint), &stroke_look) in weights.iter().zip(paints).zip(strokes) {
             sum = sum.checked_add(w)?;
             let next_y = bar.top + rounded_len(bar_h * sum, other_sum)?;
             let rect = Edges {
@@ -889,7 +889,7 @@ fn rect_commands(rect: Edges<Length>) -> Vec<PathCommand> {
 }
 
 fn slice_rect_item(
-    paint: SlicePaint<'_>,
+    paint: &SlicePaint<'_>,
     cmds: Vec<PathCommand>,
     rect: Edges<Length>,
     scheme: &SchemeColors,

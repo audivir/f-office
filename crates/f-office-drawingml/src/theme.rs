@@ -8,8 +8,8 @@ use f_office_xml::{Document, NodeId};
 
 use crate::color::{DrawColor, PlaceholderModifiers, SchemeColors};
 use crate::dash::{LineDash, ReadDash, read_cap, read_dash};
-use crate::effect::{OuterShadow, ThemeShadow};
-use crate::gradient::{ShapeFillGradient, ThemeGradient};
+use crate::effect::{OuterShadow, ShapeBevel, ThemeShadow};
+use crate::gradient::{LinearGradient, ShapeFillGradient, ThemeGradient};
 use crate::line_end::{LineEnds, ReadEnds, read_ends};
 use crate::{A, Feature, Warning, effect, emus_of};
 
@@ -44,6 +44,8 @@ pub struct ShapeTheme {
     line_ends: [Option<LineEnds>; 3],
     /// The drawable outer shadows of the first three effect styles (`a:effectStyleLst`).
     effect_shadows: [Option<ThemeShadow>; 3],
+    /// The drawable top bevels of the first three effect styles (`a:effectStyleLst`).
+    effect_bevels: [Option<ShapeBevel>; 3],
     /// Which of the first three styles of each list of the format scheme hold what F-Office
     /// does not draw.
     left_out: LeftOut,
@@ -168,11 +170,12 @@ impl ShapeTheme {
             lines.get(index).is_some() && line_colors.get(index).copied().flatten().is_none()
         });
         let parsed_effects = [0, 1, 2].map(|index| {
-            effect_styles.get(index).map_or((None, false), |&node| {
+            effect_styles.get(index).map_or((None, None, false), |&node| {
                 effect::effect_style(doc, node, warnings)
             })
         });
-        let [(shadow0, left0), (shadow1, left1), (shadow2, left2)] = parsed_effects;
+        let [(shadow0, bevel0, left0), (shadow1, bevel1, left1), (shadow2, bevel2, left2)] =
+            parsed_effects;
         let line_dashes = [0, 1, 2].map(|index| {
             let line = *lines.get(index)?;
             match read_dash(doc, line) {
@@ -198,6 +201,7 @@ impl ShapeTheme {
         self.line_caps = line_caps;
         self.line_ends = line_ends;
         self.effect_shadows = [shadow0, shadow1, shadow2];
+        self.effect_bevels = [bevel0, bevel1, bevel2];
         self.left_out = LeftOut {
             fills: fills_left_out,
             background_fills: bg_fills_left_out,
@@ -275,6 +279,39 @@ impl ShapeTheme {
         color: Option<&DrawColor>,
     ) -> Option<ShapeFillGradient> {
         self.fill_gradient_slot(index)?.resolve(color)
+    }
+
+    /// Resolves the linear gradient of `a:fillStyleLst` entry `index` (1-based `1..=3`) with
+    /// `color` substituted for `phClr`, or `None` when that fill style is solid or absent.
+    #[must_use]
+    pub fn fill_style_linear_gradient(
+        &self,
+        index: usize,
+        color: &DrawColor,
+    ) -> Option<LinearGradient> {
+        match self.fill_gradient(index, Some(color))? {
+            ShapeFillGradient::Linear(linear) => Some(linear),
+            ShapeFillGradient::Effect(_) => None,
+        }
+    }
+
+    /// Resolves the outer shadow of `a:effectStyleLst` entry `index` (1-based `1..=3`),
+    /// substituting `color` for `phClr` when the shadow uses the placeholder color.
+    #[must_use]
+    pub fn effect_style_shadow(
+        &self,
+        index: usize,
+        color: Option<&DrawColor>,
+    ) -> Option<OuterShadow> {
+        self.effect_shadow(index, color)
+    }
+
+    /// Returns the top bevel (`a:sp3d/a:bevelT` + `a:scene3d`) of `a:effectStyleLst` entry
+    /// `index` (1-based `1..=3`), when present.
+    #[must_use]
+    pub fn effect_style_bevel(&self, index: usize) -> Option<ShapeBevel> {
+        let slot = index.checked_sub(1)?;
+        self.effect_bevels.get(slot).copied().flatten()
     }
 
     /// The drawable dash of the line style at `index` (counting from 1).

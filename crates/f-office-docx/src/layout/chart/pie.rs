@@ -5,6 +5,8 @@
 //! legend stand as a column chart's; the legend names the points. A 3-D pie is one picture of
 //! its plot area ([`PiePicture`]).
 
+use std::borrow::Cow;
+
 use f_office_drawingml::color::{DrawColor, SchemeColors};
 use f_office_drawingml::custom::circle_arc;
 use f_office_drawingml::gradient::LinearGradient;
@@ -12,7 +14,6 @@ use f_office_drawingml::shape::ShapeLook;
 use f_office_effects::{
     Angle, GradientStop, Picture, Pie, PixelLength, Scene, Share, Slice, SliceGradient,
 };
-use f_office_paint::Rgb;
 use f_office_paint::{
     FillRule, Group, GroupClip, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem,
     InkConversion, Item, Opacity, PathCommand, Point, stroke,
@@ -32,12 +33,12 @@ use super::{DrawnParts, LabelLines, UnitParts, decimal_top_power, path, scale_de
 use crate::chart::{
     Columns, DataLabelPosition, DataLabelText, DataLabelTurn, Decimal, LabelFormat, LeaderLines,
     LegendPlace, PercentMode, PieExplosion, PieLabelPlace, PieView, PlotPlace, PointLabelLayout,
-    Series, SeriesFill, SeriesLabels, SeriesShadows, SliceFill, SliceOutline, Title,
+    Series, SeriesFill, SeriesLabels, SliceFill, SliceOutline, Title,
 };
 use crate::configuration::NumberSeparators;
 use crate::layout::Layout;
 use crate::layout::decisions::{self, SliceStroke, SolidPaint};
-use crate::layout::shadow::ChartShadow;
+use crate::layout::shadow::{self, ChartShadow};
 use crate::params::{
     CHART_BAR_LEADER_WIDTH, CHART_LEADER_BEND, CHART_LEADER_LEAST_GAPS, CHART_LEADER_SIDE_GAP,
     CHART_LEADER_WIDTH, CHART_LINES_UNTITLED_TOP, CHART_PIE_3D_MARGIN,
@@ -50,10 +51,10 @@ use crate::params::{
 type SliceLooks<'a> = (&'a [SliceFill], &'a [Option<SliceOutline>]);
 
 /// Resolved paint for one pie slice before emitting vector paths or a 3-D effect scene.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum SlicePaint<'a> {
     Solid(SolidPaint),
-    Gradient(&'a LinearGradient),
+    Gradient(Cow<'a, LinearGradient>),
 }
 
 impl Layout<'_> {
@@ -81,7 +82,11 @@ impl Layout<'_> {
         let (plot, legend_plot) = self.pie_plot(chart, frame)?;
         let series = chart.series.first()?;
         let angles = slice_angles(&series.values, first_angle)?;
-        let paints = self.slice_paints(fills)?;
+        let paints = if view.is_some() {
+            self.slice_paints(fills)?
+        } else {
+            self.styled_slice_paints(chart, 0, fills)?
+        };
         let strokes = self.slice_strokes(outlines);
         let slice_outlines = !strokes.contains(&SliceStroke::LeftOut);
         let mut items = Vec::with_capacity(angles.len() * 2 + strokes.len() + 2);
@@ -118,14 +123,15 @@ impl Layout<'_> {
         } else {
             let (center, base_radius) = circle_of(plot, shrinks)?;
             let radius = exploded_radius(base_radius, explosion.series)?;
-            let slices = pie_slices(
+            let mut slices = pie_slices(
                 (center, radius),
                 &angles,
                 (&paints, &strokes),
                 &explosion.slices,
                 scheme,
             )?;
-            items.extend(self.slice_shadows(chart.series_shadows.first(), &slices, frame));
+            items.extend(self.slice_shadows(chart, 0, &slices, frame));
+            self.apply_slice_bevels(chart, 0, &mut slices);
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
             self.pie_labels(
                 chart,
@@ -173,14 +179,21 @@ impl Layout<'_> {
     /// not clipped. Empty on another target or for a series without shadows.
     fn slice_shadows(
         &self,
-        shadows: Option<&SeriesShadows>,
+        chart: &Columns,
+        series_idx: usize,
         slices: &[(usize, Vec<Item>)],
         frame: Edges<Length>,
     ) -> Vec<Item> {
-        let Some(shadows) = shadows.filter(|_| decisions::chart_shadows(&self.context.quirks))
-        else {
+        if !decisions::chart_shadows(&self.context.quirks) {
             return Vec::new();
-        };
+        }
+        let theme = &self.shaper.theme().shapes;
+        let theme_shadow = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_shadow(idx, None));
+        if theme_shadow.is_none() && chart.series_shadows.get(series_idx).is_none() {
+            return Vec::new();
+        }
         let clip = self.frame_shadow_clip(frame);
         let mut drawn = Vec::new();
         let mut pictures = Vec::new();
@@ -200,7 +213,8 @@ impl Layout<'_> {
             }
         };
         for (index, items) in slices {
-            let Some(shadow) = shadows.of_point(*index) else {
+            let Some(shadow) = chart.resolved_point_shadow(series_idx, *index, theme_shadow.as_ref())
+            else {
                 continue;
             };
             match self.chart_shadow(shadow, clip, items) {
@@ -214,6 +228,36 @@ impl Layout<'_> {
         }
         close(&mut pictures, &mut drawn);
         drawn
+    }
+
+    /// Replaces the filled vector item (`drawn[0]`) of each beveled slice with its 2-D
+    /// `Scene::Bevel` picture, preserving any outline item that follows it.
+    fn apply_slice_bevels(
+        &self,
+        chart: &Columns,
+        series_idx: usize,
+        slices: &mut [(usize, Vec<Item>)],
+    ) {
+        if !decisions::chart_shadows(&self.context.quirks) {
+            return;
+        }
+        let theme = &self.shaper.theme().shapes;
+        let theme_bevel = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_bevel(idx));
+        if theme_bevel.is_none() && chart.series_bevels.get(series_idx).is_none() {
+            return;
+        }
+        for (index, drawn) in slices {
+            let Some(bevel) = chart.resolved_point_bevel(series_idx, *index, theme_bevel) else {
+                continue;
+            };
+            if let Some(fill_item) = drawn.first_mut()
+                && let Some(beveled) = shadow::bevel_item_for(fill_item, bevel)
+            {
+                *fill_item = beveled;
+            }
+        }
     }
 
     /// How the target strokes the outline of each slice whose outline is in `outlines`
@@ -280,9 +324,12 @@ impl Layout<'_> {
             let SeriesFill::Points(fills) = &series.fill else {
                 return None;
             };
-            let colors = self.slice_colors(fills)?;
-            let slices = doughnut_slices((center, r_in, r_out), &angles, (&colors, &strokes))?;
-            shadows.extend(self.slice_shadows(chart.series_shadows.get(index), &slices, frame));
+            let paints = self.doughnut_slice_paints(chart, index, fills)?;
+            let scheme = &self.shaper.theme().shapes.colors;
+            let mut slices =
+                doughnut_slices((center, r_in, r_out), &angles, (&paints, &strokes), scheme)?;
+            shadows.extend(self.slice_shadows(chart, index, &slices, frame));
+            self.apply_slice_bevels(chart, index, &mut slices);
             items.extend(slices.into_iter().flat_map(|(_, drawn)| drawn));
             let zeros = vec![0_u32; angles.len()];
             let r_mid = Length::from_units(r_in.units().midpoint(r_out.units()));
@@ -349,20 +396,65 @@ impl Layout<'_> {
                         color,
                     )))
                 }
-                SliceFill::Gradient(gradient) => Some(SlicePaint::Gradient(gradient)),
+                SliceFill::Gradient(gradient) => Some(SlicePaint::Gradient(Cow::Borrowed(gradient))),
             })
             .collect()
     }
 
-    /// The paints of the fills `fills` ([`decisions::translucent_paint`]), or `None` when one
-    /// does not resolve.
-    fn slice_colors(&self, fills: &[DrawColor]) -> Option<Vec<SolidPaint>> {
+    /// Resolves 2-D pie `fills`, upgrading automatic style colors through the theme's
+    /// `a:fillStyleLst` gradient when `chart.style_fill_index` is set.
+    fn styled_slice_paints<'a>(
+        &self,
+        chart: &Columns,
+        series_idx: usize,
+        fills: &'a [SliceFill],
+    ) -> Option<Vec<SlicePaint<'a>>> {
         let theme = &self.shaper.theme().shapes;
         fills
             .iter()
-            .map(|fill| {
+            .enumerate()
+            .map(|(index, fill)| match fill {
+                SliceFill::Color(color) => {
+                    if let Some(fill_idx) = chart.style_fill_index
+                        && chart.is_point_auto_fill(series_idx, index)
+                        && let Some(grad) = theme.fill_style_linear_gradient(fill_idx, color)
+                    {
+                        return Some(SlicePaint::Gradient(Cow::Owned(grad)));
+                    }
+                    let color = color.resolve(&theme.colors)?;
+                    Some(SlicePaint::Solid(decisions::translucent_paint(
+                        &self.context.quirks,
+                        color,
+                    )))
+                }
+                SliceFill::Gradient(gradient) => Some(SlicePaint::Gradient(Cow::Borrowed(gradient))),
+            })
+            .collect()
+    }
+
+    /// Resolves doughnut ring `fills`, upgrading automatic style colors through `a:fillStyleLst`.
+    fn doughnut_slice_paints(
+        &self,
+        chart: &Columns,
+        series_idx: usize,
+        fills: &[DrawColor],
+    ) -> Option<Vec<SlicePaint<'static>>> {
+        let theme = &self.shaper.theme().shapes;
+        fills
+            .iter()
+            .enumerate()
+            .map(|(index, fill)| {
+                if let Some(fill_idx) = chart.style_fill_index
+                    && chart.is_point_auto_fill(series_idx, index)
+                    && let Some(grad) = theme.fill_style_linear_gradient(fill_idx, fill)
+                {
+                    return Some(SlicePaint::Gradient(Cow::Owned(grad)));
+                }
                 let color = fill.resolve(&theme.colors)?;
-                Some(decisions::translucent_paint(&self.context.quirks, color))
+                Some(SlicePaint::Solid(decisions::translucent_paint(
+                    &self.context.quirks,
+                    color,
+                )))
             })
             .collect()
     }
@@ -1349,7 +1441,7 @@ pub(super) fn pie_slices(
     scheme: &SchemeColors,
 ) -> Option<Vec<(usize, Vec<Item>)>> {
     let mut slices = Vec::with_capacity(angles.len());
-    for (index, ((&(start, swing), &paint), &explosion)) in
+    for (index, ((&(start, swing), paint), &explosion)) in
         angles.iter().zip(paints).zip(explosions).enumerate()
     {
         if swing == 0 {
@@ -1424,15 +1516,23 @@ fn round_slice_outline(
 fn doughnut_slices(
     (center, inner, outer): (Point, Length, Length),
     angles: &[(i64, i64)],
-    (paints, strokes): (&[SolidPaint], &[SliceStroke]),
+    (paints, strokes): (&[SlicePaint<'_>], &[SliceStroke]),
+    scheme: &SchemeColors,
 ) -> Option<Vec<(usize, Vec<Item>)>> {
     let mut slices = Vec::with_capacity(angles.len());
-    for (index, (&(start, swing), &paint)) in angles.iter().zip(paints).enumerate() {
+    for (index, (&(start, swing), paint)) in angles.iter().zip(paints).enumerate() {
         if swing == 0 {
             continue;
         }
-        let wedge = annular_wedge((center, inner, outer), (start, swing), paint.color)?;
-        let mut items = vec![paint.layered_item(wedge)];
+        let commands = annular_wedge_commands((center, inner, outer), (start, swing))?;
+        let fill_item = match paint {
+            SlicePaint::Solid(paint) => paint.layered_item(path(commands, paint.color)),
+            SlicePaint::Gradient(gradient) => {
+                let bounds = slice_bounds(center, outer, (start, swing))?;
+                Item::Gradient(gradient.fill_path(commands, FillRule::NonZero, bounds, scheme)?)
+            }
+        };
+        let mut items = vec![fill_item];
         if let Some(&SliceStroke::Round { paint, width }) = strokes.get(index) {
             let half = width.div_toward_zero(2);
             items.push(paint.layered_item(path(
@@ -1496,19 +1596,18 @@ fn round_annular_outline(
     Some(commands)
 }
 
-/// One annular sector (or solid pie wedge when `inner == Length::ZERO`, or full-turn ring with
-/// opposite-wound cutout when `swing == FULL_TURN`) around `center` in `color`.
-fn annular_wedge(
+/// Path commands of one annular sector (or solid pie wedge when `inner == Length::ZERO`, or
+/// full-turn ring with opposite-wound cutout when `swing == FULL_TURN`) around `center`.
+fn annular_wedge_commands(
     (center, inner, outer): (Point, Length, Length),
     (start, swing): (i64, i64),
-    color: Rgb,
-) -> Option<Item> {
+) -> Option<Vec<PathCommand>> {
     let (outer_from, outer_curves) = circle_arc(center, outer, [start, swing])?;
     if inner <= Length::ZERO {
         let mut commands = vec![PathCommand::MoveTo(center), PathCommand::LineTo(outer_from)];
         commands.extend(outer_curves);
         commands.push(PathCommand::Close);
-        return Some(path(commands, color));
+        return Some(commands);
     }
     let (inner_end, inner_curves) = circle_arc(center, inner, [start + swing, -swing])?;
     let mut commands = vec![PathCommand::MoveTo(outer_from)];
@@ -1523,7 +1622,7 @@ fn annular_wedge(
         commands.extend(inner_curves);
         commands.push(PathCommand::Close);
     }
-    Some(path(commands, color))
+    Some(commands)
 }
 
 /// The picture of a 3-D pie over its plot area: an image of its scene ([`Scene`]) of
@@ -1605,7 +1704,7 @@ impl PiePicture {
             .zip(strokes)
             .zip(explosions)
             .filter(|((((_, swing), _), _), _)| *swing != 0)
-            .map(|(((&(start, swing), &paint), &stroke), &explosion)| {
+            .map(|(((&(start, swing), paint), &stroke), &explosion)| {
                 // The picture of a 3-D pie mixes a translucent paint with white itself.
                 let outline = match stroke {
                     SliceStroke::Round { paint, width } => {
@@ -1623,7 +1722,7 @@ impl PiePicture {
                         ([c.r, c.g, c.b], None)
                     }
                     SlicePaint::Gradient(g) => {
-                        let (fallback, grad) = pie_3d_gradient(g, (start, swing), scheme)?;
+                        let (fallback, grad) = pie_3d_gradient(g.as_ref(), (start, swing), scheme)?;
                         (fallback, Some(grad))
                     }
                 };

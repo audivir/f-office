@@ -1027,12 +1027,12 @@ impl BarDirection {
 
 /// What paints the bars of a series: a color, a gradient over each bar's box, or an 8x8 preset
 /// pattern tiled on the global 6.0 pt page grid.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum BarPaint<'a> {
     /// The paint of a series in a color ([`decisions::translucent_paint`]).
     Color(SolidPaint),
     /// The gradient of a series of a gradient fill.
-    Gradient(&'a LinearGradient),
+    Gradient(Cow<'a, LinearGradient>),
     /// A preset 8x8 pattern fill (`<a:pattFill>`).
     Pattern(&'a PatternFill),
 }
@@ -1044,9 +1044,20 @@ fn bar_paint<'a>(
     category: i64,
     (theme, quirks): (&ShapeTheme, &Quirks),
 ) -> Option<BarPaint<'a>> {
+    bar_paint_styled(None, fill, category, (theme, quirks))
+}
+
+/// Resolves `fill` for `category` into a [`BarPaint`], upgrading automatic chart-style colors
+/// through `theme.fill_style_linear_gradient` when `styled` is `Some((chart, series_idx))`.
+fn bar_paint_styled<'a>(
+    styled: Option<(&Columns, usize)>,
+    fill: &'a SeriesFill,
+    category: i64,
+    (theme, quirks): (&ShapeTheme, &Quirks),
+) -> Option<BarPaint<'a>> {
     let color = match fill {
         SeriesFill::Color(color) => color,
-        SeriesFill::Gradient(gradient) => return Some(BarPaint::Gradient(gradient)),
+        SeriesFill::Gradient(gradient) => return Some(BarPaint::Gradient(Cow::Borrowed(gradient))),
         SeriesFill::Pattern(pattern) => return Some(BarPaint::Pattern(pattern)),
         SeriesFill::None => return None,
         SeriesFill::Points(colors) => colors.get(usize::try_from(category).ok()?)?,
@@ -1058,6 +1069,19 @@ fn bar_paint<'a>(
             }
         }
     };
+    if let Some((chart, series_idx)) = styled
+        && let Some(fill_idx) = chart.style_fill_index
+    {
+        let auto = match fill {
+            SeriesFill::Points(_) | SeriesFill::BarPoints { .. } => usize::try_from(category)
+                .ok()
+                .is_some_and(|cat| chart.is_point_auto_fill(series_idx, cat)),
+            _ => chart.is_series_auto_fill(series_idx),
+        };
+        if auto && let Some(grad) = theme.fill_style_linear_gradient(fill_idx, color) {
+            return Some(BarPaint::Gradient(Cow::Owned(grad)));
+        }
+    }
     let color = color.resolve(&theme.colors)?;
     Some(BarPaint::Color(decisions::translucent_paint(quirks, color)))
 }
@@ -3950,9 +3974,16 @@ impl Layout<'_> {
         ) else {
             return Vec::new();
         };
+        let theme_shadow = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_shadow(idx, None));
+        let theme_bevel = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_bevel(idx));
         let mut items = Vec::new();
         let mut any_outlined = false;
         let mut casts = Vec::new();
+        let mut bevels = Vec::new();
         for (index, one) in (0_i64..).zip(chart.bar_series()) {
             let slot = usize::try_from(index).ok();
             let outline = slot
@@ -3960,18 +3991,27 @@ impl Layout<'_> {
                 .and_then(|look| look.as_ref())
                 .and_then(|look| look.line(theme));
             let first = items.len();
+            let first_bevel = bevels.len();
             any_outlined |= self.push_series_bars(
+                chart,
                 (&clusters, &spans),
                 (axis, direction, plot, crossing),
                 (index, one, outline, chart.axis_forms.is_reversed()),
                 theme,
                 &mut items,
+                &mut bevels,
             );
-            if let Some(shadow) = slot
-                .and_then(|slot| chart.series_shadows.get(slot))
-                .and_then(|shadows| shadows.series.as_ref())
-            {
-                casts.push((shadow, first..items.len()));
+            if let Some(slot) = slot {
+                let explicit = chart.series_shadows.get(slot);
+                if let Some(shadow) = explicit.and_then(|s| s.series.as_ref()) {
+                    casts.push((shadow, first..items.len()));
+                } else if !explicit.is_some_and(|s| s.effect_written)
+                    && let Some(shadow) = theme_shadow.as_ref()
+                {
+                    for &(item_idx, _, _) in &bevels[first_bevel..] {
+                        casts.push((shadow, item_idx..item_idx + 1));
+                    }
+                }
             }
         }
         let mut drawn = Vec::new();
@@ -3989,6 +4029,14 @@ impl Layout<'_> {
                     places: f_office_paint::GroupPlaces::Own,
                     opacity: f_office_paint::Opacity::FULL,
                 }));
+            }
+            for (item_idx, slot, cat_idx) in bevels {
+                if let Some(bevel) = chart.resolved_point_bevel(slot, cat_idx, theme_bevel)
+                    && let Some(item) = items.get_mut(item_idx)
+                    && let Some(beveled) = shadow::bevel_item_for(item, bevel)
+                {
+                    *item = beveled;
+                }
             }
         }
         if any_outlined || clusters.mid_cat {
@@ -4098,6 +4146,7 @@ impl Layout<'_> {
     /// whether any outline was emitted.
     fn push_series_bars(
         &self,
+        chart: &Columns,
         (clusters, spans): (&Clusters, &bars::BarSpans),
         (axis, direction, plot, crossing): (&ValueAxis, BarDirection, Edges<Length>, Length),
         (index, one, outline, reversed): (
@@ -4108,13 +4157,20 @@ impl Layout<'_> {
         ),
         theme: &ShapeTheme,
         items: &mut Vec<Item>,
+        bevels: &mut Vec<(usize, usize, usize)>,
     ) -> bool {
         let mut series_outlines = Vec::new();
+        let slot = usize::try_from(index).ok();
         for (category, value) in (0_i64..).zip(&one.values) {
             let Some(value) = *value else {
                 continue;
             };
-            let paint = bar_paint(&one.fill, category, (theme, &self.context.quirks));
+            let paint = bar_paint_styled(
+                slot.map(|s| (chart, s)),
+                &one.fill,
+                category,
+                (theme, &self.context.quirks),
+            );
             if paint.is_none() && outline.is_none() {
                 continue;
             }
@@ -4130,6 +4186,9 @@ impl Layout<'_> {
             if let Some(paint) = paint
                 && let Some(item) = bar_paint_item(direction, run, values, (paint, theme))
             {
+                if let (Some(slot), Ok(cat_idx)) = (slot, usize::try_from(category)) {
+                    bevels.push((items.len(), slot, cat_idx));
+                }
                 items.push(item);
             }
             if let Some((rgb, opacity, width)) = outline {
