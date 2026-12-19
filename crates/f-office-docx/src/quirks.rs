@@ -3663,7 +3663,7 @@ pub enum RootSignRoom {
     /// the run that holds the radical.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Exact,
 }
 quirk!(RootSignRoom: Drawn, Exact);
