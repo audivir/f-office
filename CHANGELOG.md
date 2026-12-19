@@ -6,6 +6,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-19
+
+### Added
+
+- **Full 18-locale localization coverage (`locales/`, `@f-office/locales`, `editor/`)**: Added native translation catalogs (578 keys each, ICU MessageFormat with CLDR plural rules including 4-category Slavic plurals) and lazy `@f-office/locales/<lang>` subpath exports for all 14 remaining site languages (`de`, `es`, `fr`, `id`, `it`, `ko`, `nl`, `pl`, `pt`, `ru`, `th`, `tr`, `vi`, `zh-Hant`), bringing total localization coverage to 18/18 locales.
+- **Document-level OMML n-ary limit defaults and hidden limit text (`f-office-docx`)**: Applied document defaults `m:intLim` and `m:naryLim` from `m:mathPr` when `m:limLoc` is omitted, and moved non-empty text inside hidden n-ary limits (`m:subHide`/`m:supHide`) into the next shown part as Word for Windows does.
+
+### Fixed
+
+- **Arabic RTL editor chrome and leading digits (`editor/`)**: Mirrored the GPUI editor header, menu bar (`ملف` rightmost through `مساعدة` leftmost with right-anchored popups and RTL arrow stepping), toolbar flow, find bar, and bottom status pills for RTL locales, and guarded leading digits before strong RTL text with `U+200F` so labels such as `0 كلمة` and `5 كلمات` never drop leading numbers.
+- **Cross-run Hebrew and Indic cluster shaping (`f-office-docx`)**: Shaped Hebrew, Devanagari, Bengali, and Tamil clusters across neighboring runs that differ only in drawing properties (color, highlight, underline, strikethrough, shading, position, or kerning), splitting per-run fill and line edges across cluster width to match Word for Windows.
+- **Radical bar-structure extent and mode 14 Thai justification (`f-office-docx`)**: Measured bar structures (`m:bar`) inside radicals by their full box (`OverbarExtraAscender`/`UnderbarExtraDescender`), and spread justified Thai (`thaiDistribute`) lines before compatibility mode 15 proportionally across cluster gaps in whole device dots.
+
 ## [0.12.0] - 2026-12-19
 
 ### Added
@@ -447,7 +460,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/f-hq/f-office/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/f-hq/f-office/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/f-hq/f-office/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/f-hq/f-office/compare/v0.9.1...v0.10.0
