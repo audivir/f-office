@@ -3549,7 +3549,9 @@ quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 /// or an accent, which keeps no shift rest: from the part's first glyph of its lowest script
 /// level, every glyph at its exact place from the row; or from the first of those glyphs that
 /// stands where the shifts of the parts that hold it put it, with a glyph at a place of its own
-/// in the layout measured where the device draws it.
+/// in the layout measured where the device draws it; and with that, a glyph raised onto the math
+/// axis gives no row, and one that a gap rule carried after it took its own place is measured on
+/// the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GapRow {
     /// The first glyph of the part's lowest script level, also one at a place of its own.
@@ -3568,8 +3570,18 @@ pub enum GapRow {
     /// - class: undocumented
     /// - status: measured
     DrawnOwnPlaces,
+    /// As `DrawnOwnPlaces`, but a glyph raised by a shift of its own that puts the middle of its
+    /// ink on the math axis, as a delimiter of base glyphs or an n-ary operator inside a line,
+    /// gives no row and is measured at its exact place from the row; and a glyph at a place of
+    /// its own that a gap rule's move of the part that holds it carried, as a delimiter that
+    /// grows in a part of a fraction inside the measured part, is measured at its exact place
+    /// from the row, not where the device draws it.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    DrawnUncarriedPlaces,
 }
-quirk!(GapRow: FirstFace, DrawnOwnPlaces);
+quirk!(GapRow: FirstFace, DrawnOwnPlaces, DrawnUncarriedPlaces);
 
 /// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
 /// the sign's ink the bar's thickness above the middle of the element's height, whose top is at

@@ -381,13 +381,33 @@ pub enum MathPlace {
     /// Where the shifts of the parts that hold it put it, with their shift rest.
     #[default]
     Shifted,
-    /// At a place of its own in whole dots, which keeps no shift rest: a delimiter, also one that
-    /// keeps its base glyph, the slash of a linear or skewed fraction, an accent over its base and
-    /// the parts of a vertical assembly.
+    /// Where the shifts of the parts that hold it put it, raised by a shift of its own that puts
+    /// the middle of its glyph's ink on the math axis, with the shift rest of both: a delimiter
+    /// of base glyphs and an n-ary operator inside a line.
+    OnAxis,
+    /// At a place of its own in whole dots, which keeps no shift rest: a delimiter that grows,
+    /// also one that keeps its base glyph, the slash of a linear or skewed fraction, an accent
+    /// over its base and the parts of a vertical assembly.
     Own,
+    /// At a place of its own, as [`Self::Own`], and then carried by a gap rule's move of the part
+    /// that holds it, with the shift rest of that move.
+    Carried,
     /// At the place that the layout gives it from its row, drawn at a place of its own in whole
     /// dots, which keeps no shift rest: a radical's root sign and its bar.
     DrawnOwn,
+}
+
+impl MathPlace {
+    /// Where a run that stands at this place stands once a gap rule's move of the part that
+    /// holds it carries it: a run at a place of its own in the layout is then carried, and every
+    /// other run keeps its place.
+    #[must_use]
+    pub const fn carried(self) -> Self {
+        match self {
+            Self::Own => Self::Carried,
+            other => other,
+        }
+    }
 }
 
 /// What a glyph of a part of a stacked fraction does in the gap rule that moves the part away

@@ -9502,18 +9502,56 @@ fn counts_an_east_asian_default_by_its_font_table_entry_and_by_the_runs_that_tak
 fn gap_row_takes_shifted_glyphs_and_measures_own_glyphs_where_drawn() {
     use super::face::{GapRowRole, MathPlace};
     use crate::quirks::GapRow;
-    let places = [MathPlace::Shifted, MathPlace::Own, MathPlace::DrawnOwn];
+    let places = [
+        MathPlace::Shifted,
+        MathPlace::OnAxis,
+        MathPlace::Own,
+        MathPlace::Carried,
+        MathPlace::DrawnOwn,
+    ];
     let roles = |variant: GapRow| {
         let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
         places.map(|place| settings.gap_row_role(place))
     };
     // Every glyph gives the row and is measured on it.
-    assert_eq!(roles(GapRow::FirstFace), [GapRowRole::Row; 3]);
-    // Only a glyph that stands where the shifts put it gives the row; a glyph at a place of its
-    // own in the layout is measured where it is drawn, and a root sign and its bar stay on the
-    // row.
+    assert_eq!(roles(GapRow::FirstFace), [GapRowRole::Row; 5]);
+    // Only a glyph that stands where the shifts put it, also on the axis, gives the row; a glyph
+    // at a place of its own in the layout is measured where it is drawn, also once carried, and
+    // a root sign and its bar stay on the row.
     assert_eq!(
         roles(GapRow::DrawnOwnPlaces),
-        [GapRowRole::Row, GapRowRole::Drawn, GapRowRole::OnRow]
+        [
+            GapRowRole::Row,
+            GapRowRole::Row,
+            GapRowRole::Drawn,
+            GapRowRole::Drawn,
+            GapRowRole::OnRow
+        ]
     );
+    // A glyph on the axis gives no row, and one that a gap rule carried is measured on the row.
+    assert_eq!(
+        roles(GapRow::DrawnUncarriedPlaces),
+        [
+            GapRowRole::Row,
+            GapRowRole::OnRow,
+            GapRowRole::Drawn,
+            GapRowRole::OnRow,
+            GapRowRole::OnRow
+        ]
+    );
+}
+
+/// A gap rule's move carries a glyph at a place of its own and leaves every other place as it is.
+#[test]
+fn gap_move_carries_a_glyph_at_a_place_of_its_own() {
+    use super::face::MathPlace;
+    assert_eq!(MathPlace::Own.carried(), MathPlace::Carried);
+    for place in [
+        MathPlace::Shifted,
+        MathPlace::OnAxis,
+        MathPlace::Carried,
+        MathPlace::DrawnOwn,
+    ] {
+        assert_eq!(place.carried(), place);
+    }
 }

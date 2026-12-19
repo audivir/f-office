@@ -2626,14 +2626,20 @@ impl<'a> Shaper<'a> {
     }
 
     /// The face `face` moved as [`Self::moved_exactly`] moves it, by a gap rule, with its drawn
-    /// lift changed by `change` ([`Self::gap_lift_change`]).
+    /// lift changed by `change` ([`Self::gap_lift_change`]); a run at a place of its own is then
+    /// carried ([`face::MathPlace::carried`]).
     pub fn moved_by_gap(
         &mut self,
         face: FaceIndex,
         (by, rest): (Length, Length),
         change: Length,
     ) -> FaceIndex {
-        self.moved_with_lift(face, (by, rest), |lift| lift + change)
+        let Some(moved) = self.faces().get(face).copied() else {
+            return face;
+        };
+        let mut moved = Self::moved_face(moved, (by, rest), |lift| lift + change);
+        moved.math.place = moved.math.place.carried();
+        self.intern(&moved)
     }
 
     /// The face `face` moved by `by` with its shift rest grown by `rest` and its drawn lift as
@@ -2644,16 +2650,27 @@ impl<'a> Shaper<'a> {
         (by, rest): (Length, Length),
         lift: impl Fn(Length) -> Length,
     ) -> FaceIndex {
-        let Some(mut moved) = self.faces().get(face).copied() else {
+        let Some(moved) = self.faces().get(face).copied() else {
             return face;
         };
-        moved.rise += by;
-        moved.math.shift_rest += rest;
-        moved.math.drawn_lift = lift(moved.math.drawn_lift);
-        if moved.math.in_fraction || matches!(moved.math.room, MathRoom::Ink { .. }) {
-            moved.raised += by;
-        }
+        let moved = Self::moved_face(moved, (by, rest), lift);
         self.intern(&moved)
+    }
+
+    /// `face` moved by `by` with its shift rest grown by `rest` and its drawn lift as `lift`
+    /// gives it from the face's own.
+    fn moved_face(
+        mut face: Face,
+        (by, rest): (Length, Length),
+        lift: impl Fn(Length) -> Length,
+    ) -> Face {
+        face.rise += by;
+        face.math.shift_rest += rest;
+        face.math.drawn_lift = lift(face.math.drawn_lift);
+        if face.math.in_fraction || matches!(face.math.room, MathRoom::Ink { .. }) {
+            face.raised += by;
+        }
+        face
     }
 
     /// The face `face` raised by `by`, or lowered when it is negative, as [`Self::moved`] moves
@@ -5567,7 +5584,15 @@ impl<'a> Shaper<'a> {
                 crate::props::MathScript::delimiter_role,
             ),
             shift_rest: Length::ZERO,
-            place: face::MathPlace::Shifted,
+            place: if props
+                .math_script
+                .and_then(crate::props::MathScript::axis_character)
+                .is_some()
+            {
+                face::MathPlace::OnAxis
+            } else {
+                face::MathPlace::Shifted
+            },
             drawn_lift: Length::ZERO,
             room_limit: RoomLimit::default(),
         }
