@@ -1345,7 +1345,7 @@ value = "WholeDotsUp"
 # a glyph at a place of its own in the layout, such as a delimiter that grows, is measured where
 # it is drawn.
 [quirks.GapRow]
-value = "DrawnOwnPlaces"
+value = "DrawnUncarriedPlaces"
 
 # The device places a radical's root sign in whole dots: the element's box from its ink on the
 # nearest dots, its least top and the display gap at the size rounded up to whole dots, the

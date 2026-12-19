@@ -3545,15 +3545,12 @@ quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 
 /// Which glyph gives a part of a stacked fraction (`m:f`) its own row, from which the gap rule of
 /// `FractionGapMinimum::WholeDotsUp` measures the ink of the part, and where the rule measures a
-/// glyph that stands at a place of its own in whole dots, as a delimiter that grows, a root sign
-/// or an accent, which keeps no shift rest: from the part's first glyph of its lowest script
+/// glyph that stands at a place of its own: from the part's first glyph of its lowest script
 /// level, every glyph at its exact place from the row; or from the first of those glyphs that
 /// stands where the shifts of the parts that hold it put it, with a glyph at a place of its own
-/// in the layout measured where the device draws it; and with that, a glyph raised onto the math
-/// axis gives no row, and one that a gap rule carried after it took its own place is measured on
-/// the row; or a glyph at a place of its own is measured where the device draws it until a gap
-/// rule carries it, and every other glyph is at its exact place from the row, which a root sign
-/// gives or not.
+/// in whole dots in the layout measured where the device draws it until a gap rule carries it,
+/// and every other glyph, also a root sign and a glyph raised onto the math axis, at its exact
+/// place from the row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GapRow {
     /// The first glyph of the part's lowest script level, also one at a place of its own.
@@ -3563,43 +3560,20 @@ pub enum GapRow {
     FirstFace,
     /// The first glyph of the part's lowest script level that stands where the shifts of the
     /// parts that hold it put it, the first glyph of that level where none does, gives the row.
-    /// A glyph at a place of its own in whole dots in the layout, as a delimiter, the slash of a
-    /// linear fraction or an accent, is measured where the device draws it, at its whole-dot
-    /// place with its drawn lift, not at its exact place from the row. A root sign and its bar,
-    /// which only the drawing puts at a place of their own, stay at their exact place from the
-    /// row.
+    /// A glyph at a place of its own in whole dots in the layout, as a delimiter that grows, the
+    /// slash of a linear fraction or an accent, is measured where the device draws it, at its
+    /// whole-dot place with its drawn lift; once a gap rule's move of the part that holds it
+    /// carried it, as a delimiter that grows in a part of a fraction inside the measured part,
+    /// it is measured at its exact place from the row. A glyph raised by a shift of its own that
+    /// puts the middle of its ink on the math axis, as a delimiter of base glyphs or an n-ary
+    /// operator inside a line, and a root sign and its bar, which only the drawing puts at a
+    /// place of their own, give no row and are measured at their exact place from it.
     ///
     /// - class: undocumented
     /// - status: measured
-    DrawnOwnPlaces,
-    /// As `DrawnOwnPlaces`, but a glyph raised by a shift of its own that puts the middle of its
-    /// ink on the math axis, as a delimiter of base glyphs or an n-ary operator inside a line,
-    /// gives no row and is measured at its exact place from the row; and a glyph at a place of
-    /// its own that a gap rule's move of the part that holds it carried, as a delimiter that
-    /// grows in a part of a fraction inside the measured part, is measured at its exact place
-    /// from the row, not where the device draws it.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
     DrawnUncarriedPlaces,
-    /// As `DrawnOwnPlaces`, but a glyph at a place of its own that a gap rule's move of the
-    /// part that holds it carried, as a delimiter that grows in a part of a fraction inside the
-    /// measured part, can give the row and is measured at its exact place from it, not where
-    /// the device draws it.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    OwnDrawnSignOnRow,
-    /// Only a glyph at a place of its own in whole dots in the layout that no gap rule carried,
-    /// as a delimiter that grows, gives no row and is measured where the device draws it; every
-    /// other glyph, also a root sign, a glyph on the math axis and a carried glyph, can give the
-    /// row in its order and is measured at its exact place from it.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    OwnDrawn,
 }
-quirk!(GapRow: FirstFace, DrawnOwnPlaces, DrawnUncarriedPlaces, OwnDrawnSignOnRow, OwnDrawn);
+quirk!(GapRow: FirstFace, DrawnUncarriedPlaces);
 
 /// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
 /// the sign's ink the bar's thickness above the middle of the element's height, whose top is at

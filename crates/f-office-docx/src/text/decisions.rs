@@ -348,43 +348,20 @@ impl ShaperSettings {
     /// stacked fraction: every glyph can give the part its own row and is measured at its exact
     /// place from it; or only a glyph that stands where the shifts of the parts that hold it put
     /// it gives the row, a glyph at a place of its own in whole dots in the layout is measured
-    /// where the device draws it, and a root sign and its bar, which only their drawing puts at
-    /// a place of their own, are measured on the row; and with that, also a glyph raised onto
-    /// the math axis gives no row, and a glyph at a place of its own that a gap rule carried is
-    /// measured on the row; or a glyph at a place of its own in the layout is measured where the
-    /// device draws it until a gap rule carries it, and every other glyph is at its exact place
-    /// from the row, which a root sign gives or not.
+    /// where the device draws it until a gap rule carries it, and every other glyph, also a
+    /// glyph raised onto the math axis and a root sign and its bar, which only their drawing puts
+    /// at a place of their own, is measured at its exact place from the row.
     #[must_use]
     pub(crate) fn gap_row_role(self, place: super::face::MathPlace) -> super::face::GapRowRole {
         use super::face::{GapRowRole, MathPlace};
         match self.quirks.gap_row {
             // quirk: GapRow::FirstFace (src/quirks.rs)
             crate::quirks::GapRow::FirstFace => GapRowRole::Row,
-            // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
-            crate::quirks::GapRow::DrawnOwnPlaces => match place {
-                MathPlace::Shifted | MathPlace::OnAxis => GapRowRole::Row,
-                MathPlace::DrawnOwn => GapRowRole::OnRow,
-                MathPlace::Own | MathPlace::Carried => GapRowRole::Drawn,
-            },
             // quirk: GapRow::DrawnUncarriedPlaces (src/quirks.rs)
             crate::quirks::GapRow::DrawnUncarriedPlaces => match place {
                 MathPlace::Shifted => GapRowRole::Row,
                 MathPlace::OnAxis | MathPlace::Carried | MathPlace::DrawnOwn => GapRowRole::OnRow,
                 MathPlace::Own => GapRowRole::Drawn,
-            },
-            // quirk: GapRow::OwnDrawnSignOnRow (src/quirks.rs)
-            crate::quirks::GapRow::OwnDrawnSignOnRow => match place {
-                MathPlace::Shifted | MathPlace::OnAxis | MathPlace::Carried => GapRowRole::Row,
-                MathPlace::DrawnOwn => GapRowRole::OnRow,
-                MathPlace::Own => GapRowRole::Drawn,
-            },
-            // quirk: GapRow::OwnDrawn (src/quirks.rs)
-            crate::quirks::GapRow::OwnDrawn => match place {
-                MathPlace::Own => GapRowRole::Drawn,
-                MathPlace::Shifted
-                | MathPlace::OnAxis
-                | MathPlace::Carried
-                | MathPlace::DrawnOwn => GapRowRole::Row,
             },
         }
     }
