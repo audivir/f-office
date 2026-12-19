@@ -300,6 +300,13 @@ fn free_glyphs(line: &Line) -> impl Iterator<Item = &crate::text::Glyph> {
         })
 }
 
+/// Whether a free space of `spread`, counted by advances in whole half-EMUs, is at least zero
+/// once what rounding to whole half-EMUs took from those advances, `lost` over `per` half-EMUs
+/// with `per` above zero, is taken off it.
+pub(super) fn room_at_least_zero(spread: Length, (lost, per): (i128, i128)) -> bool {
+    i128::from(spread.units()) * per >= lost
+}
+
 impl Layout<'_> {
     /// The free space of `line` spread by `shift` ([`super::PlacedLine::free_space`]), and what
     /// rounding to whole half-EMUs took from the advances of its glyphs from its last tab to
@@ -352,6 +359,13 @@ impl Layout<'_> {
                 )
             },
         )
+    }
+
+    /// Whether the exact advances of the glyphs of `line` from its last tab to its last visible
+    /// piece, as the edge check counts them ([`Self::free_rounding`]), leave it free space of at
+    /// least zero, where its advances in whole half-EMUs leave it `spread`.
+    fn exact_room_at_least_zero(&self, line: &Line, spread: Length) -> bool {
+        room_at_least_zero(spread, self.free_rounding(line))
     }
 
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
@@ -664,7 +678,7 @@ impl Layout<'_> {
                 ..EastAsianSteps::default()
             };
         }
-        if let Some(steps) = Self::thai_distribute_steps(line, props, shift.spread) {
+        if let Some(steps) = self.thai_distribute_steps(line, props, shift.spread) {
             return steps;
         }
         if self.justifies_east_asian() || line.hung {
@@ -705,15 +719,19 @@ impl Layout<'_> {
     }
 
     /// Computes cluster-gap distribution steps for `w:jc="thaiDistribute"` when `line` contains
-    /// Thai text and has positive free room (`spread > 0`).
+    /// Thai text and has free room as the exact advances of its glyphs leave it
+    /// ([`Self::exact_room_at_least_zero`]): a line whose glyphs fill its width exactly keeps
+    /// its gaps between clusters, which share a room of zero, also where its advances in whole
+    /// half-EMUs take a little more than its width (`spread` below zero).
     fn thai_distribute_steps(
+        &self,
         line: &Line,
         props: &ParaProps,
         spread: Length,
     ) -> Option<EastAsianSteps> {
         if props.alignment != Some(Alignment::ThaiDistribute)
-            || spread <= Length::ZERO
             || !has_thai_glyph(line)
+            || !self.exact_room_at_least_zero(line, spread)
         {
             return None;
         }

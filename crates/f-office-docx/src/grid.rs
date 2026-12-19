@@ -30,6 +30,7 @@ mod steps;
 mod tables;
 
 pub use heights::LowBaseline;
+pub(crate) use steps::Exact;
 pub use steps::{EdgeCheck, EdgeSteps, EquationRunStep, GlyphExtra, counted_spacing_excess};
 
 /// A layout device.

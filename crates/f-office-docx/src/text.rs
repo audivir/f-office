@@ -2217,6 +2217,16 @@ impl<'a> Shaper<'a> {
         Some((exact - per * kept, per))
     }
 
+    /// What rounding to whole half-EMUs took from a glyph's own advance at its face's size, as a
+    /// numerator over a denominator in half-EMUs: the font's advance in font units at the size,
+    /// without any rounding, less the advance rounded to whole half-EMUs that the glyph keeps.
+    /// Nothing for a later part of a ligature, which has no advance, or for a glyph whose font
+    /// gives none.
+    pub(crate) fn exact_rounding(&self, glyph: &Glyph) -> Option<(i64, i64)> {
+        let ((scaled, em), kept) = self.exact_own_advance(glyph)?;
+        Some((scaled - em * kept, em))
+    }
+
     /// What line breaking counts beside the advance of `glyph` for its own advance
     /// ([`Glyph::fit_rounding`]), as the target's line fit counts it
     /// ([`ShaperSettings::fit_rounding`]).

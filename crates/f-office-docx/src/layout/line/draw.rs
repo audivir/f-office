@@ -14,7 +14,7 @@ use super::rules;
 use super::shadow_path::{self, DevicePlace};
 use super::shift::{inner_mark_shrink_leading, inner_mark_shrink_trailing};
 use crate::character_class::CharacterClass;
-use crate::grid::{self, Device, Rounding};
+use crate::grid::{self, Device, Exact, Rounding};
 use crate::layout::floating::Size;
 use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
@@ -821,7 +821,7 @@ impl Layout<'_> {
                 &self.device,
                 total_dots,
                 (start, exact),
-                &natural.slots,
+                (&natural.slots, &natural.drifts),
                 (params::THAI_SLOT_AHEAD, bias, segment),
             ),
             _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
@@ -860,10 +860,11 @@ impl Layout<'_> {
             decisions::DeviceSlots::StretchedSpaces => order
                 .is_adjusted(&placed.piece, index, origin.space_extra < Length::ZERO)
                 .then_some(stretch),
-            decisions::DeviceSlots::ClusterGaps => origin
-                .gap_extra
-                .thai_share(line, index + 1, self.shaper.faces())
-                .filter(|&share| share != Length::ZERO),
+            decisions::DeviceSlots::ClusterGaps => {
+                origin
+                    .gap_extra
+                    .thai_share(line, index + 1, self.shaper.faces())
+            }
         }
     }
 
@@ -926,6 +927,8 @@ impl Layout<'_> {
         let mut after_label = false;
         let mut cum_stretch = Length::ZERO;
         let mut spaces = Vec::new();
+        let mut drifts = Vec::new();
+        let mut drift = Exact::ZERO;
         let mut last_exact_end = None;
         let mut start_dot = None;
         let mut start_exact = None;
@@ -973,11 +976,17 @@ impl Layout<'_> {
             if extra != crate::grid::GlyphExtra::NONE {
                 edge.after_extra(extra);
             }
+            drift = drift.plus(
+                self.shaper
+                    .exact_rounding(&glyph)
+                    .map_or(Exact::ZERO, |(lost, per)| Exact::new(lost, per)),
+            );
             if let Some(slot) = slot {
                 let mut probe = edge;
                 let exact_after = unstretched_x + placed.advance + step_stretch;
                 let after_dot = probe.place(&self.device, numbers, exact_after, Length::ZERO);
                 spaces.push((index, after_dot, exact_after));
+                drifts.push(drift);
                 cum_stretch += slot;
             }
         }
@@ -987,6 +996,7 @@ impl Layout<'_> {
         });
         NaturalSlots {
             slots: spaces,
+            drifts,
             start_dot,
             start_exact,
             end_dot: natural_end_dot,
@@ -3843,6 +3853,10 @@ struct NaturalSlots {
     /// Each slot's piece index, the natural dot of the piece after it and its unstretched exact
     /// end.
     slots: Vec<(usize, Length, Length)>,
+    /// For each slot, what rounding to whole half-EMUs took from the advances of the glyphs from
+    /// the line's first glyph to the piece after it: their exact advances at their sizes less
+    /// the advances that they keep.
+    drifts: Vec<Exact>,
     /// The natural dot of the line's first glyph, `None` on a line without one.
     start_dot: Option<Length>,
     /// The unstretched exact place of the line's first glyph, `None` on a line without one.
@@ -3890,25 +3904,29 @@ fn placed_slot_dots(
 /// moves one dot left, with every piece after it, where its natural device place, less the dots
 /// that the slots before it gave back, would lie more than `ahead` right of its unstretched exact
 /// place, both counted from the line's first glyph (`start`: its natural dot and its exact
-/// place), until the slots have given back the whole room. Where that place lies within the
-/// first `segment` of the line, the piece may lie `bias` further ahead: the bias and the segment
-/// of the device's edge check. What the line has not given back by its last slot, less one dot,
-/// goes one dot each to the last slots, from the last backward: such a line ends one dot right of
-/// its room.
+/// place), until the slots have given back the whole room. The exact place is the piece's place
+/// in half-EMUs with the slot's drift, what rounding took from the advances before it, so that a
+/// piece exactly `ahead` right of it stays. Where that place lies within the first `segment` of
+/// the line, the piece may lie `bias` further ahead: the bias and the segment of the device's
+/// edge check. What the line has not given back by its last slot, less one dot, goes one dot
+/// each to the last slots, from the last backward: such a line ends one dot right of its room.
 fn pulled_slot_dots(
     device: &Device,
     total_dots: i64,
     (start_dot, start_exact): (Length, Length),
-    slots: &[(usize, Length, Length)],
+    (slots, drifts): (&[(usize, Length, Length)], &[Exact]),
     (ahead, bias, segment): (Length, Length, Length),
 ) -> Vec<i64> {
     let mut given = 0_i64;
     let mut dots: Vec<i64> = slots
         .iter()
-        .map(|&(_, after, exact_after)| {
+        .enumerate()
+        .map(|(k, &(_, after, exact_after))| {
             let place = after - start_dot - device.dots(given);
             let limit = if place < segment { ahead + bias } else { ahead };
-            if given + total_dots < 0 && place - (exact_after - start_exact) > limit {
+            let drift = drifts.get(k).copied().unwrap_or(Exact::ZERO);
+            let lead = place - (exact_after - start_exact) - limit;
+            if given + total_dots < 0 && drift.is_below(lead) {
                 given += 1;
                 -1
             } else {
@@ -5349,7 +5367,7 @@ mod tests {
     use f_office_units::Length;
 
     use super::{EdgeGlyphs, RunBuilder, stop_nudge};
-    use crate::grid::Device;
+    use crate::grid::{Device, Exact};
     use crate::lines::{Piece, Placed};
     use crate::text::{FaceIndex, SpaceKind};
 
@@ -7287,7 +7305,7 @@ mod tests {
             device,
             total,
             (Length::ZERO, Length::ZERO),
-            &ahead_slots(device, count),
+            (&ahead_slots(device, count), &[]),
             limits_without_segment(),
         )
     }
@@ -7346,7 +7364,7 @@ mod tests {
             &device,
             -3,
             (device.dots(7), Length::from_units(20_000)),
-            &moved,
+            (&moved, &[]),
             limits_without_segment(),
         );
         assert_eq!(from, pulled_ahead(&device, -3, 20));
@@ -7379,13 +7397,39 @@ mod tests {
         };
         let origin = (Length::ZERO, Length::ZERO);
         assert_eq!(
-            super::pulled_slot_dots(&device, -1, origin, &two(57), first),
+            super::pulled_slot_dots(&device, -1, origin, (&two(57), &[]), first),
             vec![0, -1]
         );
         assert_eq!(
-            super::pulled_slot_dots(&device, -1, origin, &two(1_100), first),
+            super::pulled_slot_dots(&device, -1, origin, (&two(1_100), &[]), first),
             vec![-1, 0]
         );
+    }
+
+    #[test]
+    fn pulled_slot_dots_count_the_exact_places_with_their_drift() {
+        let device = Device::per_inch(600).unwrap();
+        let ahead = Length::from_units(10_668);
+        // One slot whose piece lies one half-EMU more than 3.5 dots ahead of its exact place in
+        // whole half-EMUs.
+        let at = device.dots(100);
+        let slots = [(1, at, at - ahead - Length::from_units(1))];
+        let limits = (ahead, Length::ZERO, Length::ZERO);
+        let pulled = |drift: Exact| {
+            super::pulled_slot_dots(
+                &device,
+                -1,
+                (Length::ZERO, Length::ZERO),
+                (&slots, &[drift]),
+                limits,
+            )
+        };
+        assert_eq!(pulled(Exact::ZERO), vec![-1]);
+        assert_eq!(pulled(Exact::new(3, 4)), vec![-1]);
+        // A drift of one half-EMU puts it exactly 3.5 dots ahead, where it stays, and so does a
+        // larger one.
+        assert_eq!(pulled(Exact::new(1, 1)), vec![0]);
+        assert_eq!(pulled(Exact::new(5, 4)), vec![0]);
     }
 
     #[test]

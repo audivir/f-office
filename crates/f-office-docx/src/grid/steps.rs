@@ -1706,9 +1706,11 @@ const fn moves(past: bool, short: bool) -> i64 {
     }
 }
 
-/// A length of the edge check in half-EMUs, kept exact: `lost / per`, with `per` positive.
+/// A length in half-EMUs, kept exact: `lost / per`, with `per` positive. The edge check counts
+/// in it what rounding to whole half-EMUs took from the glyphs' advances, and so do the pulls of
+/// a justified Thai line whose glyphs take more than its width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Exact {
+pub(crate) struct Exact {
     lost: i128,
     per: i128,
 }
@@ -1720,10 +1722,10 @@ impl Default for Exact {
 }
 
 impl Exact {
-    const ZERO: Self = Self { lost: 0, per: 1 };
+    pub(crate) const ZERO: Self = Self { lost: 0, per: 1 };
 
     /// `lost / per`, or zero for a denominator that is not positive.
-    fn new(lost: i64, per: i64) -> Self {
+    pub(crate) fn new(lost: i64, per: i64) -> Self {
         if per <= 0 {
             return Self::ZERO;
         }
@@ -1750,11 +1752,16 @@ impl Exact {
     }
 
     /// The sum of two lengths.
-    fn plus(self, other: Self) -> Self {
+    pub(crate) fn plus(self, other: Self) -> Self {
         Self::reduced(
             self.lost * other.per + other.lost * self.per,
             self.per * other.per,
         )
+    }
+
+    /// Whether this length is shorter than `length`.
+    pub(crate) fn is_below(self, length: Length) -> bool {
+        self.lost < i128::from(length.units()) * self.per
     }
 
     /// The length `length` plus this one, scaled by `numerator / denominator`, as a numerator

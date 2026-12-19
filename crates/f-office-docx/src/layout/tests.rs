@@ -3191,6 +3191,38 @@ fn thai_distribute_spreads_across_clusters_and_skips_zero_advance_marks() {
 }
 
 #[test]
+fn thai_distribute_room_counts_what_rounding_took_from_the_advances() {
+    use super::line::room_at_least_zero;
+    let u = Length::from_units;
+    // 108 advances of 109,537.5 half-EMUs, each kept as 109,538, fill their width exactly: the
+    // kept advances leave -54, and rounding took -54 from them.
+    assert!(room_at_least_zero(u(-54), (-54, 1)));
+    assert!(!room_at_least_zero(u(-55), (-54, 1)));
+    // 72 advances of 164,306.25 half-EMUs, each kept as 164,306, leave 18 and lost 18.
+    assert!(room_at_least_zero(u(18), (18, 1)));
+    assert!(!room_at_least_zero(u(17), (18, 1)));
+    // Parts of a half-EMU count: -27 is more than -27.25 and -28 is not.
+    assert!(room_at_least_zero(u(-27), (-109, 4)));
+    assert!(!room_at_least_zero(u(-28), (-109, 4)));
+}
+
+#[test]
+fn thai_distribute_gaps_share_a_room_of_zero() {
+    use super::line::shift::GapExtra;
+    let thai = line_of("กขค");
+    let extra = GapExtra {
+        mode: GapSpreadMode::ThaiDistribute,
+        ..GapExtra::default()
+    };
+    // A line whose glyphs fill its width keeps its gaps between clusters, each with nothing.
+    assert!(extra.shares_thai_gaps());
+    let shares: Vec<_> = (0..3)
+        .map(|index| extra.thai_share(&thai, index, crate::text::Faces::EMPTY))
+        .collect();
+    assert_eq!(shares, [None, Some(Length::ZERO), Some(Length::ZERO)]);
+}
+
+#[test]
 fn thai_distribute_trailing_combining_mark_counts_extra_gap_slot() {
     use super::line::shift::thai_distribute_gap_spread;
     let u = Length::from_units;
