@@ -803,7 +803,11 @@ impl Layout<'_> {
         if natural.slots.is_empty() {
             return DeviceStretchCursor::new(Vec::new());
         }
-        let target_end_dot = self.device.snap(exact_end + origin.space_rest);
+        // The room counts to the line's right edge: past the exact end of its text by the rest
+        // of its spaces' or its gaps' equal shares.
+        let target_end_dot = self
+            .device
+            .snap(exact_end + origin.space_rest + origin.gap_extra.rest);
         let total_dots = self
             .device
             .count(target_end_dot - natural.end_dot, Rounding::HalfUp);
@@ -816,7 +820,7 @@ impl Layout<'_> {
                 total_dots,
                 (start, exact),
                 &natural.slots,
-                params::THAI_SLOT_AHEAD,
+                (params::THAI_SLOT_AHEAD, numbers.0, numbers.2),
             ),
             _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
         };
@@ -3884,21 +3888,24 @@ fn placed_slot_dots(
 /// moves one dot left, with every piece after it, where its natural device place, less the dots
 /// that the slots before it gave back, would lie more than `ahead` right of its unstretched exact
 /// place, both counted from the line's first glyph (`start`: its natural dot and its exact
-/// place), until the slots have given back the whole room. What the line has not given back by
-/// its last slot goes one dot each to the last slots, from the last backward.
+/// place), until the slots have given back the whole room. Where that place lies within the
+/// first `segment` of the line, the piece may lie `bias` further ahead: the bias and the segment
+/// of the device's edge check. What the line has not given back by its last slot goes one dot
+/// each to the last slots, from the last backward.
 fn pulled_slot_dots(
     device: &Device,
     total_dots: i64,
     (start_dot, start_exact): (Length, Length),
     slots: &[(usize, Length, Length)],
-    ahead: Length,
+    (ahead, bias, segment): (Length, Length, Length),
 ) -> Vec<i64> {
     let mut given = 0_i64;
     let mut dots: Vec<i64> = slots
         .iter()
         .map(|&(_, after, exact_after)| {
             let place = after - start_dot - device.dots(given);
-            if given + total_dots < 0 && place - (exact_after - start_exact) > ahead {
+            let limit = if place < segment { ahead + bias } else { ahead };
+            if given + total_dots < 0 && place - (exact_after - start_exact) > limit {
                 given += 1;
                 -1
             } else {
@@ -7268,13 +7275,15 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let ahead = Length::from_units(10_668);
+        // No first segment: the limit is the same along the whole line.
+        let limits = (ahead, Length::ZERO, Length::ZERO);
         let pulled = |total: i64, count: i64| {
             super::pulled_slot_dots(
                 &device,
                 total,
                 (Length::ZERO, Length::ZERO),
                 &slots(count),
-                ahead,
+                limits,
             )
         };
         // The 6th glyph lies 3.6 dots ahead and moves back; the 8th and the 10th then lie 3.8 and
@@ -7309,9 +7318,36 @@ mod tests {
                     )
                 })
                 .collect::<Vec<_>>(),
-            ahead,
+            limits,
         );
         assert_eq!(from, three);
+        // Within the first segment of the line, a glyph may lie the bias further ahead: 3.52 dots
+        // is within 3.5 dots and a bias of 127 half-EMUs, and 3.6 dots is not. Past the segment,
+        // 3.52 dots is too far.
+        let first = (ahead, Length::from_units(127), device.dots(1_024));
+        let two = |from: i64| {
+            vec![
+                (
+                    1,
+                    device.dots(from),
+                    device.dots(from) - Length::from_units(10_729),
+                ),
+                (
+                    2,
+                    device.dots(from + 57),
+                    device.dots(from + 57) - Length::from_units(10_973),
+                ),
+            ]
+        };
+        let origin = (Length::ZERO, Length::ZERO);
+        assert_eq!(
+            super::pulled_slot_dots(&device, -1, origin, &two(57), first),
+            vec![0, -1]
+        );
+        assert_eq!(
+            super::pulled_slot_dots(&device, -1, origin, &two(1_100), first),
+            vec![-1, 0]
+        );
     }
 
     #[test]

@@ -33,8 +33,8 @@ use height::{FromBottom, LineBox, REST_PARTS, SpaceBefore, twips_rest};
 
 use super::TwipsRest;
 use shift::{
-    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, GapSpreadMode, MarkShrink,
-    MarkSides, Shift, centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
+    AutoSpaceSpread, CenteredEnd, CountedShares, EndMarkShare, MarkShrink, MarkSides, Shift,
+    centered_end_mode15, compressed_marks_and_auto_space, distribute_gap_spread,
     east_asian_gap_spread, end_mark_blank, end_mark_share, has_centered_end_mark, has_thai_glyph,
     inner_shrink_capacity, thai_distribute_gap_spread, widen_end_mark_room,
 };
@@ -717,13 +717,9 @@ impl Layout<'_> {
         {
             return None;
         }
-        let (width, space_spread) = thai_distribute_gap_spread(line, spread);
+        let (gap_extra, space_spread) = thai_distribute_gap_spread(line, spread);
         Some(EastAsianSteps {
-            gap_extra: shift::GapExtra {
-                width,
-                mode: GapSpreadMode::ThaiDistribute,
-                ..shift::GapExtra::default()
-            },
+            gap_extra,
             space_spread,
             ..EastAsianSteps::default()
         })

@@ -3181,10 +3181,14 @@ fn thai_distribute_spreads_across_clusters_and_skips_zero_advance_marks() {
     thai.placed[1].advance = Length::ZERO;
     assert!(has_thai_glyph(&thai));
     // Pieces: ก (0), ้ (1, mark), ' ' (2), า (3) -> gaps before ' ' and before า = 2 gaps.
+    let (extra, space_spread) = thai_distribute_gap_spread(&thai, u(20));
     assert_eq!(
-        thai_distribute_gap_spread(&thai, u(20)),
-        (u(10), Some(Length::ZERO))
+        (extra.width, extra.rest, space_spread),
+        (u(10), u(0), Some(Length::ZERO))
     );
+    // What the equal shares leave stays past the line's text.
+    let (extra, _) = thai_distribute_gap_spread(&thai, u(21));
+    assert_eq!((extra.width, extra.rest), (u(10), u(1)));
     assert!(!spread_gap_in(&thai, 1, GapSpreadMode::ThaiDistribute));
     assert!(spread_gap_in(&thai, 2, GapSpreadMode::ThaiDistribute));
     assert!(spread_gap_in(&thai, 3, GapSpreadMode::ThaiDistribute));
@@ -3202,9 +3206,11 @@ fn thai_distribute_trailing_combining_mark_counts_extra_gap_slot() {
         g.advance = Length::ZERO;
     }
     trailing_mark.placed[3].advance = Length::ZERO;
+    let (extra, space_spread) = thai_distribute_gap_spread(&trailing_mark, u(30));
+    // The share of the extra slot goes to no gap and stays past the line's text.
     assert_eq!(
-        thai_distribute_gap_spread(&trailing_mark, u(30)),
-        (u(10), Some(Length::ZERO))
+        (extra.width, extra.rest, space_spread),
+        (u(10), u(10), Some(Length::ZERO))
     );
     assert!(spread_gap_in(
         &trailing_mark,
@@ -3228,9 +3234,10 @@ fn thai_distribute_trailing_combining_mark_counts_extra_gap_slot() {
         g.advance = Length::ZERO;
     }
     single_cluster.placed[1].advance = Length::ZERO;
+    let (extra, space_spread) = thai_distribute_gap_spread(&single_cluster, u(30));
     assert_eq!(
-        thai_distribute_gap_spread(&single_cluster, u(30)),
-        (Length::ZERO, None)
+        (extra.width, extra.rest, space_spread),
+        (Length::ZERO, Length::ZERO, None)
     );
 }
 
