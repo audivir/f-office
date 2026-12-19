@@ -978,7 +978,7 @@ impl Layout<'_> {
             }
             drift = drift.plus(
                 self.shaper
-                    .exact_rounding(&glyph)
+                    .advance_rounding(&glyph)
                     .map_or(Exact::ZERO, |(lost, per)| Exact::new(lost, per)),
             );
             if let Some(slot) = slot {
@@ -3854,8 +3854,8 @@ struct NaturalSlots {
     /// end.
     slots: Vec<(usize, Length, Length)>,
     /// For each slot, what rounding to whole half-EMUs took from the advances of the glyphs from
-    /// the line's first glyph to the piece after it: their exact advances at their sizes less
-    /// the advances that they keep.
+    /// the line's first glyph to the piece after it: their exact advances at their sizes, as the
+    /// edge check counts them (`Shaper::advance_rounding`), less the advances that they keep.
     drifts: Vec<Exact>,
     /// The natural dot of the line's first glyph, `None` on a line without one.
     start_dot: Option<Length>,
