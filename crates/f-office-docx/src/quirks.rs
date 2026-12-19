@@ -635,7 +635,12 @@ pub enum ThaiDeviceSlots {
     /// widths of its glyphs rounded half up to whole dots, goes to them by the device places of
     /// the glyphs after them: the glyphs up to the one after the k-th slot, P(k) right of the
     /// line's first glyph by the device's steps, take floor(D × P(k) / P(n)) dots, where P(n) is
-    /// the place of the glyph after the last slot.
+    /// the place of the glyph after the last slot. Where D is below zero, the glyphs give it
+    /// back one dot at a time instead: in order along the line, the glyph after a slot moves one
+    /// dot left, with every glyph after it, where its place by the device's steps would lie more
+    /// than `THAI_SLOT_AHEAD` right of its exact place, both counted from the line's first glyph,
+    /// until the line has given back its whole room; what is left by the last slot goes one dot
+    /// each to the last slots that gave none, from the last backward.
     ///
     /// - class: undocumented
     /// - status: derived

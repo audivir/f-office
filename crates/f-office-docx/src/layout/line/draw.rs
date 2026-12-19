@@ -7255,6 +7255,66 @@ mod tests {
     }
 
     #[test]
+    fn pulled_slot_dots_give_back_the_room_where_a_glyph_lies_too_far_ahead() {
+        let device = Device::per_inch(600).unwrap();
+        // Glyphs 57 dots wide on the device and about 56.4 dots exact: each lies 0.6 dot further
+        // ahead of its exact place than the one before it.
+        let slots = |count: i64| {
+            (1..=count)
+                .map(|k| {
+                    let index = usize::try_from(k).unwrap();
+                    (index, device.dots(57 * k), Length::from_units(171_907 * k))
+                })
+                .collect::<Vec<_>>()
+        };
+        let ahead = Length::from_units(10_668);
+        let pulled = |total: i64, count: i64| {
+            super::pulled_slot_dots(
+                &device,
+                total,
+                (Length::ZERO, Length::ZERO),
+                &slots(count),
+                ahead,
+            )
+        };
+        // The 6th glyph lies 3.6 dots ahead and moves back; the 8th and the 10th then lie 3.8 and
+        // 4.0 dots ahead and move back too, until the line has given back its 3 dots.
+        let three = pulled(-3, 20);
+        let at: Vec<usize> = (1..)
+            .zip(&three)
+            .filter(|(_, d)| **d == -1)
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(at, vec![6, 8, 10]);
+        assert_eq!(three.iter().sum::<i64>(), -3);
+        // A smaller room stops the pulls sooner, at the same places.
+        let one = pulled(-1, 20);
+        assert_eq!(one.iter().position(|d| *d == -1), Some(5));
+        assert_eq!(one.iter().sum::<i64>(), -1);
+        // What the line has not given back by its last slot goes to the last free slots, from the
+        // last backward.
+        assert_eq!(pulled(-5, 10), vec![0, 0, 0, 0, 0, -1, -1, -1, -1, -1]);
+        // The places count from the line's first glyph, on the device and exact.
+        let from = super::pulled_slot_dots(
+            &device,
+            -3,
+            (device.dots(7), Length::from_units(20_000)),
+            &slots(20)
+                .into_iter()
+                .map(|(index, after, exact)| {
+                    (
+                        index,
+                        after + device.dots(7),
+                        exact + Length::from_units(20_000),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            ahead,
+        );
+        assert_eq!(from, three);
+    }
+
+    #[test]
     fn script_justified_space_dots_absorbs_negative_device_overflow_word_by_word() {
         let device = Device::per_inch(600).unwrap();
         // Three words with cumulative natural device overshoots +3d, +5d, +7d (+3, +2, +2 per word).
