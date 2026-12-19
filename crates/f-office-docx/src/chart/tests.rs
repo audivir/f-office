@@ -958,7 +958,8 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
         ),
         Ok(Some((28, None)))
     );
-    // Later applications stay at 10 pt (20 half-pts) without c14:style; Unknown quirk stays 10 pt.
+    // Later applications stay at 10 pt (20 half-pts) without c14:style; Unknown quirk leaves
+    // unsized titles out with UnknownTitle.
     assert_eq!(
         read_size("", &plain, "", Other, ChartTitleText::Drawn),
         Ok(Some((20, None)))
@@ -971,7 +972,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Unknown
         ),
-        Ok(Some((20, None)))
+        Err(ChartReason::UnknownTitle)
     );
 }
 
