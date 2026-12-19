@@ -14,6 +14,7 @@ use super::Layout;
 mod fills;
 mod formats;
 mod round;
+mod stack;
 mod words;
 use super::decisions::{BracketBar, MarkupFit};
 use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
@@ -778,8 +779,72 @@ impl Layout<'_> {
         balloons
     }
 
+    /// The balloons of a page from the top down, each laid out in `column` at its place in
+    /// `room` ([`stack::stack`]). Each balloon is laid out first where it starts without the
+    /// page's margins, at the top of its anchor's line or the room's gap below the balloon above
+    /// it; a balloon that the margins move or cut is laid out again at its place, with the items
+    /// of the lines that it shows.
+    fn stacked_balloons(
+        &mut self,
+        (page, by_page, labels): (usize, &PageBalloonsIndex, &[String]),
+        column: &crate::body::Section,
+        room: stack::Room,
+    ) -> Vec<Stacked> {
+        let balloons = self.page_balloons(page, by_page, labels);
+        let mut found = Vec::with_capacity(balloons.len());
+        let mut needs = Vec::with_capacity(balloons.len());
+        let mut bottom: Option<Length> = None;
+        for balloon in balloons {
+            let anchor = balloon.anchor.top;
+            let top = bottom.map_or(anchor, |bottom| anchor.max(bottom + room.gap));
+            let inside = top + room.above;
+            let (text, end, bottoms) =
+                self.story_lines_in(column, &balloon.blocks, inside, BALLOON);
+            bottom = Some(end + room.below);
+            needs.push(stack::Need {
+                anchor,
+                lines: text_lines(&bottoms, inside, end),
+            });
+            found.push(Stacked {
+                balloon,
+                top,
+                text,
+                end,
+                cut: false,
+            });
+        }
+        let places = stack::stack(&needs, room);
+        for ((stacked, need), place) in found.iter_mut().zip(&needs).zip(places) {
+            let cut = place.lines < need.lines.len();
+            if place.top == stacked.top && !cut {
+                continue;
+            }
+            let inside = place.top + room.above;
+            let (text, end, bottoms) =
+                self.story_lines_again(column, &stacked.balloon.blocks, inside, BALLOON);
+            let lines = text_lines(&bottoms, inside, end);
+            let shown = place
+                .lines
+                .checked_sub(1)
+                .and_then(|last| lines.get(last))
+                .map_or(end, |&text| inside + text);
+            stacked.top = place.top;
+            stacked.text = if cut {
+                (text.into_iter())
+                    .filter(|item| item.first_place().is_none_or(|p| p.y < shown))
+                    .collect()
+            } else {
+                text
+            };
+            stacked.end = shown;
+            stacked.cut = cut;
+        }
+        found
+    }
+
     /// The square balloons of a page whose text column ends at `right`, from the top down. A
-    /// balloon starts at the top of its anchor's line, or below the balloon above it.
+    /// balloon starts at the top of its anchor's line, or below the balloon above it, and the
+    /// page's margins move and cut the stack ([`stack::stack`]).
     fn balloons(
         &mut self,
         (page, right, section): (usize, Length, &crate::body::Section),
@@ -787,38 +852,48 @@ impl Layout<'_> {
         labels: &[String],
     ) -> Vec<Item> {
         let mut items = Vec::new();
-        let mut bottom = None;
         let left = right + dots(BALLOON_START);
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
-        for Balloon {
-            anchor,
-            blocks,
-            fill: color,
-            line,
+        let column = balloon_column(section, (left, dots(BALLOON_WIDTH)));
+        let room = stack::Room {
+            top: section.top,
+            bottom: section.height - section.bottom,
+            above: dots(BALLOON_TOP),
+            below: dots(BALLOON_BOTTOM),
+            gap: Length::ZERO,
+        };
+        for Stacked {
+            balloon,
+            top,
+            text,
+            end,
             ..
-        } in self.page_balloons(page, by_page, labels)
+        } in self.stacked_balloons((page, by_page, labels), &column, room)
         {
-            let anchor = anchor.top;
-            let top = bottom.map_or(anchor, |bottom| anchor.max(bottom));
-            let inside = top + dots(BALLOON_TOP);
-            let column = balloon_column(section, (left, dots(BALLOON_WIDTH)));
-            let (text, end) = self.story_in(&column, &blocks, inside, BALLOON);
-            let end = end + dots(BALLOON_BOTTOM);
-            let balloon = (left, top, dots(BALLOON_WIDTH), end - top);
+            let end = end + room.below;
+            let balloon_box = (left, top, dots(BALLOON_WIDTH), end - top);
             if draw_connectors {
-                items.extend(connector_line(&self.device, right, left, anchor, top, line));
+                items.extend(connector_line(
+                    &self.device,
+                    right,
+                    left,
+                    balloon.anchor.top,
+                    top,
+                    balloon.line,
+                ));
             }
-            items.push(fill(balloon, color));
-            items.extend(outline(&self.device, balloon, line));
+            items.push(fill(balloon_box, balloon.fill));
+            items.extend(outline(&self.device, balloon_box, balloon.line));
             items.extend(text);
-            bottom = Some(end);
         }
         items
     }
 
     /// The round balloons of a page whose text column ends at `right` and that the paper holds
     /// by `t`, from the top down, at the places `round`. A balloon's line starts at the top of
-    /// its anchor's line, or the places' gap below the line of the balloon above it. The anchor
+    /// its anchor's line, or the places' gap below the line of the balloon above it, and the
+    /// page's margins move and cut the stack ([`stack::stack`]); a balloon that shows only a part
+    /// of its text has a button at its bottom right corner ([`round::more_button`]). The anchor
     /// of a change or a deleted cell has a triangle at the end of its connector, and a deleted
     /// cell's balloon, connector and triangle take the color `DELETED_CELL_COLOR`.
     fn round_balloons(
@@ -830,27 +905,36 @@ impl Layout<'_> {
     ) -> Vec<Item> {
         let sizes = round::RoundSizes::of(t);
         let mut items = Vec::new();
-        let mut bottom: Option<Length> = None;
         let left = right + round.left;
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
-        for balloon in self.page_balloons(page, by_page, labels) {
+        let column = balloon_column(section, (left, round.width));
+        let room = stack::Room {
+            top: section.top,
+            bottom: section.height - section.bottom,
+            above: dots(BALLOON_TOP),
+            below: round.bottom,
+            gap: round.gap,
+        };
+        for Stacked {
+            balloon,
+            top,
+            text,
+            end,
+            cut,
+        } in self.stacked_balloons((page, by_page, labels), &column, room)
+        {
             let Balloon {
                 anchor,
                 kind,
-                blocks,
                 fill: color,
                 line,
+                ..
             } = balloon;
             let line = match kind {
                 BalloonKind::DeletedCell => rgb(crate::params::DELETED_CELL_COLOR),
                 BalloonKind::Comment | BalloonKind::Change => line,
             };
             let marked = kind != BalloonKind::Comment;
-            let top = bottom.map_or(anchor.top, |bottom| anchor.top.max(bottom + round.gap));
-            let inside = top + dots(BALLOON_TOP);
-            let column = balloon_column(section, (left, round.width));
-            let (text, end) = self.story_in(&column, &blocks, inside, BALLOON);
-            let end = end + round.bottom;
             if draw_connectors {
                 let corner = Point { x: left, y: top };
                 items.extend(round::connector(
@@ -861,10 +945,12 @@ impl Layout<'_> {
                     (line, marked),
                 ));
             }
-            let edges = (left, top, left + round.width, end);
+            let edges = (left, top, left + round.width, end + room.below);
             items.extend(round::balloon(edges, sizes, (color, line)));
             items.extend(text);
-            bottom = Some(end);
+            if cut {
+                items.extend(round::more_button((edges.2, edges.3), sizes));
+            }
         }
         items
     }
@@ -1127,14 +1213,36 @@ enum BalloonKind {
 }
 
 /// The story of a balloon's text, whose fields count no pages.
+/// A balloon of a page at its place: its top, the items of the lines of its text that it shows,
+/// the bottom of those lines, and whether it shows only a part of its text.
+struct Stacked {
+    balloon: Balloon,
+    top: Length,
+    text: Vec<Item>,
+    end: Length,
+    cut: bool,
+}
+
+/// The bottom of each line of a balloon's text below the top of its text `inside`, from the
+/// bottoms `bottoms` of its lines on the page, the last one at the end `end` of its text; one
+/// line that ends there for text without lines.
+fn text_lines(bottoms: &[Length], inside: Length, end: Length) -> Vec<Length> {
+    let mut lines: Vec<Length> = bottoms.iter().map(|&bottom| bottom - inside).collect();
+    match lines.last_mut() {
+        Some(last) => *last = end - inside,
+        None => lines.push(end - inside),
+    }
+    lines
+}
+
 const BALLOON: super::Story = super::Story {
     kind: super::StoryKind::Balloon,
     numbers: super::StoryNumbers::PAGE_ONE,
 };
 
 /// Connects a comment anchor at the text column's right edge `right` to the balloon's left edge
-/// `left`, stepping vertically at the gray markup area boundary when stacked balloons sit below
-/// their anchor line.
+/// `left`, stepping vertically at the gray markup area boundary when the balloon sits below or
+/// above its anchor line.
 fn connector_line(
     device: &Device,
     right: Length,
@@ -1150,18 +1258,16 @@ fn connector_line(
     if width <= Length::ZERO {
         return Vec::new();
     }
-    if y_balloon <= y_anchor {
+    if y_balloon == y_anchor {
         return vec![fill((right, y_anchor, width, stroke), color)];
     }
     let elbow = right + dots(GRAY_START);
     let left_run = (elbow - right).max(Length::ZERO);
     let right_run = (left - elbow).max(Length::ZERO);
+    let (high, low) = (y_anchor.min(y_balloon), y_anchor.max(y_balloon));
     vec![
         fill((right, y_anchor, left_run, stroke), color),
-        fill(
-            (elbow, y_anchor, stroke, y_balloon - y_anchor + stroke),
-            color,
-        ),
+        fill((elbow, high, stroke, low - high + stroke), color),
         fill((elbow, y_balloon, right_run, stroke), color),
     ]
 }
@@ -1533,13 +1639,27 @@ mod tests {
         overrides: crate::profile::Overrides,
         fonts: &dyn crate::Fonts,
     ) -> Vec<Item> {
+        comment_page_of(target, overrides, fonts, 1)
+    }
+
+    /// The items of the first page of [`comment_page`] with a comment of `paragraphs`
+    /// paragraphs.
+    fn comment_page_of(
+        target: crate::Target,
+        overrides: crate::profile::Overrides,
+        fonts: &dyn crate::Fonts,
+        paragraphs: usize,
+    ) -> Vec<Item> {
         let arial = r#"<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial"/></w:rPr>"#;
         let section = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
         let body = format!(
             r#"<w:p><w:r>{arial}<w:t>x</w:t></w:r><w:r>{arial}<w:commentReference w:id="1"/></w:r></w:p>{section}"#
         );
+        let paragraph =
+            format!(r#"<w:p><w:pPr>{arial}</w:pPr><w:r>{arial}<w:t>y</w:t></w:r></w:p>"#);
         let comments = format!(
-            r#"<w:comment w:id="1" w:author="Ann" w:initials="A"><w:p><w:pPr>{arial}</w:pPr><w:r>{arial}<w:t>y</w:t></w:r></w:p></w:comment>"#
+            r#"<w:comment w:id="1" w:author="Ann" w:initials="A">{}</w:comment>"#,
+            paragraph.repeat(paragraphs)
         );
         let bytes = crate::testing::docx(&body)
             .word_part(
@@ -1619,6 +1739,52 @@ mod tests {
                 let deep = balloon_bottom(target, variant, (family, 800, 400));
                 assert!(tall > plain, "{target:?} {variant}: {tall:?} {plain:?}");
                 assert_eq!(deep > plain, descent_counts, "{target:?} {variant}");
+            }
+        }
+    }
+
+    /// The lowest baseline of the glyphs of `items`.
+    fn lowest_baseline(items: &[Item]) -> Length {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Glyphs(run) => run.glyphs.iter().map(|glyph| glyph.y).max(),
+                _ => None,
+            })
+            .max()
+            .unwrap()
+    }
+
+    /// The number of black paths of `items`: the box's line and the three dots of the button of
+    /// a round balloon that shows only a part of its text.
+    fn black_paths(items: &[Item]) -> usize {
+        items
+            .iter()
+            .filter(|item| matches!(item, Item::Path(path) if path.color == Rgb::BLACK))
+            .count()
+    }
+
+    #[test]
+    fn keeps_the_lines_of_a_balloon_taller_than_the_page_that_fit_above_its_bottom_margin() {
+        // The paper is as high as the page, which the markup shrinks on it: a balloon whose
+        // text ends at the page's bottom margin ends above the paper's bottom.
+        let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
+        for target in crate::Target::all() {
+            for (shape, button) in [("Round", 4), ("Square", 0)] {
+                let overrides = crate::profile::Overrides::default()
+                    .with_quirk("BalloonShape", shape)
+                    .with_quirk("CommentLabel", "SegoeLabel");
+                let fonts = &crate::layout::testing::Fake;
+                let short = comment_page_of(target, overrides.clone(), fonts, 1);
+                let long = comment_page_of(target, overrides, fonts, 200);
+                assert!(
+                    lowest_baseline(&long) < paper,
+                    "{target:?} {shape}: {:?}",
+                    lowest_baseline(&long)
+                );
+                assert!(lowest_baseline(&long) > lowest_baseline(&short));
+                assert_eq!(black_paths(&short), 0, "{target:?} {shape}");
+                assert_eq!(black_paths(&long), button, "{target:?} {shape}");
             }
         }
     }

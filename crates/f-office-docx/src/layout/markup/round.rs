@@ -9,13 +9,16 @@ use f_office_units::{Length, div_round};
 use super::{AnchorLine, Transform};
 use crate::params::{
     CHANGE_MARK_BASE, CHANGE_MARK_DROP, CHANGE_MARK_HEIGHT, CHANGE_MARK_LINE, CONNECTOR_DOT,
-    CONNECTOR_DROP, CONNECTOR_ELBOW, CONNECTOR_STEP, PARAGRAPH_CHANGE_MARK_TIP, ROUND_BALLOON_LINE,
+    CONNECTOR_DROP, CONNECTOR_ELBOW, CONNECTOR_STEP, MORE_BUTTON_DOT, MORE_BUTTON_DOT_RISE,
+    MORE_BUTTON_DOT_STEP, MORE_BUTTON_FIRST_DOT, MORE_BUTTON_HEIGHT, MORE_BUTTON_LINE,
+    MORE_BUTTON_RADIUS, MORE_BUTTON_WIDTH, PARAGRAPH_CHANGE_MARK_TIP, ROUND_BALLOON_LINE,
     ROUND_BALLOON_LINE_STEPS_PER_INCH, ROUND_BALLOON_RADIUS,
 };
 
 /// The lengths of a page's round balloons that the paper holds, on the page: the width of a
 /// balloon's line, the side of each square of a connector and the step from one to the next,
-/// and the drop and the line of a change mark.
+/// the drop and the line of a change mark, and the sizes of the button of a balloon that shows
+/// only a part of its text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RoundSizes {
     /// The width of a balloon's line.
@@ -28,13 +31,36 @@ pub(super) struct RoundSizes {
     mark_drop: Length,
     /// The width of the line about a change mark.
     mark_line: Length,
+    /// The button of a balloon that shows only a part of its text.
+    button: ButtonSizes,
+}
+
+/// The sizes of the button of a round balloon that shows only a part of its text, on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ButtonSizes {
+    /// The width of the button's box.
+    width: Length,
+    /// The height of the button's box.
+    height: Length,
+    /// The radius of the box's corners.
+    radius: Length,
+    /// The width of the line about the box.
+    line: Length,
+    /// The width of each dot.
+    dot: Length,
+    /// The distance from the middle of one dot to the middle of the next.
+    step: Length,
+    /// How far the middle of the first dot lies right of the box's left edge.
+    first: Length,
+    /// How far the middles of the dots lie above the box's bottom edge.
+    rise: Length,
 }
 
 impl RoundSizes {
     /// The sizes on a page that the paper holds by `t`. The line is a whole number of steps of
     /// `ROUND_BALLOON_LINE_STEPS_PER_INCH` wide on the paper, the nearest to its width on the
-    /// page at the page's scale; the squares and the change mark's drop and line keep their
-    /// sizes on the paper.
+    /// page at the page's scale; the squares, the change mark's drop and line and the button
+    /// keep their sizes on the paper.
     pub(super) fn of(t: Transform) -> Self {
         let (numerator, denominator) = t.scale;
         let steps = div_round(ROUND_BALLOON_LINE * numerator, denominator.max(1));
@@ -48,6 +74,16 @@ impl RoundSizes {
             step: t.page_len(CONNECTOR_STEP),
             mark_drop: t.page_len(CHANGE_MARK_DROP),
             mark_line: t.page_len(CHANGE_MARK_LINE),
+            button: ButtonSizes {
+                width: t.page_len(MORE_BUTTON_WIDTH),
+                height: t.page_len(MORE_BUTTON_HEIGHT),
+                radius: t.page_len(MORE_BUTTON_RADIUS),
+                line: t.page_len(MORE_BUTTON_LINE),
+                dot: t.page_len(MORE_BUTTON_DOT),
+                step: t.page_len(MORE_BUTTON_DOT_STEP),
+                first: t.page_len(MORE_BUTTON_FIRST_DOT),
+                rise: t.page_len(MORE_BUTTON_DOT_RISE),
+            },
         }
     }
 }
@@ -83,6 +119,48 @@ pub(super) fn balloon(
             fill_rule: FillRule::EvenOdd,
         }),
     ]
+}
+
+/// The button of a round balloon that shows only a part of its text, whose line's middle has
+/// its bottom right corner at `corner`: a white box with round corners whose right and bottom
+/// edges lie on that corner, a black line about it whose middle runs along its edge, and three
+/// black dots in a row near its bottom.
+pub(super) fn more_button((right, bottom): (Length, Length), sizes: RoundSizes) -> Vec<Item> {
+    let button = sizes.button;
+    let (left, top) = (right - button.width, bottom - button.height);
+    let half = button.line.div_round(2);
+    let mut ring = rounded(
+        (left - half, top - half, right + half, bottom + half),
+        button.radius + half,
+    )
+    .to_vec();
+    ring.extend(rounded(
+        (left + half, top + half, right - half, bottom - half),
+        button.radius - half,
+    ));
+    let mut items = vec![
+        Item::Path(PathItem {
+            commands: rounded((left, top, right, bottom), button.radius).to_vec(),
+            color: Rgb::WHITE,
+            fill_rule: FillRule::NonZero,
+        }),
+        Item::Path(PathItem {
+            commands: ring,
+            color: Rgb::BLACK,
+            fill_rule: FillRule::EvenOdd,
+        }),
+    ];
+    let radius = button.dot.div_round(2);
+    let y = bottom - button.rise;
+    items.extend((0..3).map(|index| {
+        let x = left + button.first + button.step * index;
+        Item::Path(PathItem {
+            commands: rounded((x - radius, y - radius, x + radius, y + radius), radius).to_vec(),
+            color: Rgb::BLACK,
+            fill_rule: FillRule::NonZero,
+        })
+    }));
+    items
 }
 
 /// The dotted connector of a round balloon whose line's middle has its top left corner at

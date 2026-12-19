@@ -664,6 +664,44 @@ impl<'a> Layout<'a> {
         (layout.page_items(), y)
     }
 
+    /// Lays out blocks as [`Self::story_in`] does, and gives the bottom of each line of the
+    /// story's text too, from the top down.
+    pub(super) fn story_lines_in(
+        &mut self,
+        section: &Section,
+        blocks: &[Block],
+        top: Length,
+        story: Story,
+    ) -> (Vec<Item>, Length, Vec<Length>) {
+        let mut layout = self.story_layout(section, blocks, top, story);
+        layout.story_lines()
+    }
+
+    /// Lays out blocks as [`Self::story_lines_in`] does, for blocks that an earlier layout of
+    /// this layout laid out at another top: their warnings came with that layout, and this one
+    /// adds none.
+    pub(super) fn story_lines_again(
+        &self,
+        section: &Section,
+        blocks: &[Block],
+        top: Length,
+        story: Story,
+    ) -> (Vec<Item>, Length, Vec<Length>) {
+        let inputs = self.story_inputs(section);
+        let mut layout = self.story_from(&inputs, blocks, (top, 0), story);
+        layout.story_lines()
+    }
+
+    /// The items of the story that this layout laid out, where it ends, as
+    /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down.
+    fn story_lines(&mut self) -> (Vec<Item>, Length, Vec<Length>) {
+        let y = self.end_of_story();
+        let bottoms = (self.output.placed.iter())
+            .map(|line| line.top + line.height)
+            .collect();
+        (self.page_items(), y, bottoms)
+    }
+
     /// Where the story laid out by this layout ends: below its last line, and for a kind that
     /// ends below the space after of its last paragraph, as [`Self::end_below_space_after`].
     fn end_of_story(&self) -> Length {
