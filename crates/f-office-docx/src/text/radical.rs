@@ -85,9 +85,7 @@ impl Shaper<'_> {
     /// ink with `room_above` over it. At the outermost level of a display the sign rises
     /// further where that place leaves less than the gap between the top of the element's
     /// height and the bar: the top of its ink lies at least the gap and the bar's thickness
-    /// above that top. The element starts at the end of the variant's advance. The sign's exact
-    /// place takes the shift rest that the target gives a root sign
-    /// ([`super::ShaperSettings::root_sign_rest`]).
+    /// above that top. The element starts at the end of the variant's advance.
     /// Returns the sign's ink and its bar's top; none when the glyph's font has no vertical
     /// variants of it.
     pub fn root_sign(
@@ -126,7 +124,7 @@ impl Shaper<'_> {
         drawn.math.room = MathRoom::Ink {
             leading: lengths.room_above,
         };
-        drawn.math.shift_rest = self.settings.root_sign_rest(f.math.shift_rest);
+        drawn.math.shift_rest = Length::ZERO;
         self.draw_variant(glyph, (f, drawn), variant);
         Some(RootSign {
             low: rise + at(i64::from(bottom)),
