@@ -184,6 +184,11 @@ struct Origin {
     /// On a justified line, the part of the free space that those equal shares leave: how far
     /// the line's right edge lies past the exact right edge of its text.
     space_rest: Length,
+    /// The line's width as F-Office keeps it, and what rounding the column, the left indent and
+    /// the right indent each to whole parts of 1/4,096 pt takes from it
+    /// ([`width_parts_rounding`]), as a numerator over a positive denominator in half-EMUs: the
+    /// line's width as Word counts it.
+    parts_width: (Length, (i128, i128)),
     /// On a justified line of a target that counts other shares in the edge check of right-edge
     /// steps (`EdgeShares::ExactFree`), the shares that the check counts.
     counted_shares: Option<CountedShares>,
@@ -368,6 +373,12 @@ impl Layout<'_> {
         room_at_least_zero(spread, self.free_rounding(line))
     }
 
+    /// The width of a line at `place` as Word counts it ([`Origin::parts_width`]).
+    fn parts_width(&self, place: &LinePlace) -> (Length, (i128, i128)) {
+        let rounding = width_parts_rounding(self.column.width, place.start, place.width);
+        (place.width, rounding)
+    }
+
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
     /// target whose edge check counts Word's shares, where the line's `shift` spreads its free
     /// space with `shares` (and `mark_shrink`): nothing on another target.
@@ -381,8 +392,7 @@ impl Layout<'_> {
         decisions::counted_edge_shares(&self.context.quirks, || {
             let mut lost = self.free_rounding(line);
             if line.fit_width() + shift.spread == place.width {
-                let (w_lost, w_per) =
-                    width_parts_rounding(self.column.width, place.start, place.width);
+                let (_, (w_lost, w_per)) = self.parts_width(&place);
                 lost =
                     f_office_units::lowest_terms(lost.0 * w_per + w_lost * lost.1, lost.1 * w_per);
             }
@@ -1384,6 +1394,7 @@ impl Layout<'_> {
             grid_shift: self.column.left + place.start - from - left,
             space_extra: shares.per_space,
             space_rest: shares.rest,
+            parts_width: self.parts_width(&place),
             counted_shares,
             mark_shrink: ea.mark_shrink,
             mark_sides: self.mark_sides(),

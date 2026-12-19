@@ -98,6 +98,7 @@ impl Layout<'_> {
             grid_shift: Length::ZERO,
             space_extra: Length::ZERO,
             space_rest: Length::ZERO,
+            parts_width: (Length::ZERO, (0, 1)),
             counted_shares: None,
             mark_shrink: super::shift::MarkShrink::None,
             mark_sides: super::shift::MarkSides::BlankHalf,
