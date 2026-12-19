@@ -69,19 +69,7 @@ impl Layout<'_> {
                 }
             })
             .collect();
-        let line = Line {
-            placed,
-            end: LineEnd::Wrap,
-            kept: None,
-            wrapped: None,
-            hung: false,
-            anchors: Vec::new(),
-            hyphen: None,
-            written_end_spaces: 0,
-            wraps_into_rtl_letter: false,
-            wrap_indent: crate::lines::WrapIndent::Kept,
-            display_align: None,
-        };
+        let line = number_line(placed);
         let left = self.device.snap(self.column.left);
         let (x, steps_alone) =
             self.device
@@ -193,5 +181,22 @@ impl Layout<'_> {
         if let Some(Item::Rect(bar)) = self.items.item_mut(index) {
             bar.height += extra;
         }
+    }
+}
+
+/// The line that a line number draws: the glyphs `placed` of its digits and nothing else.
+fn number_line(placed: Vec<Placed>) -> Line {
+    Line {
+        placed,
+        end: LineEnd::Wrap,
+        kept: None,
+        wrapped: None,
+        hung: false,
+        anchors: Vec::new(),
+        hyphen: None,
+        written_end_spaces: 0,
+        wraps_into_rtl_letter: false,
+        wrap_indent: crate::lines::WrapIndent::Kept,
+        display_align: None,
     }
 }

@@ -2710,8 +2710,7 @@ impl Layout<'_> {
         if !self.compresses_punctuation() {
             return None;
         }
-        let justified =
-            !props.internal.display_equation() && props.alignment.is_some_and(Alignment::justified);
+        let justified = props.justifies_lines();
         let script = self.east_asian_punctuation_script();
         let trailing_trim = if self
             .settings

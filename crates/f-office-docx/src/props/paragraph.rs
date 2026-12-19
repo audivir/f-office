@@ -767,6 +767,13 @@ pub enum MarkChange {
 }
 
 impl ParaProps {
+    /// Whether the paragraph's lines are justified: its alignment justifies
+    /// ([`Alignment::justified`]) and the paragraph is no display equation.
+    #[must_use]
+    pub(crate) fn justifies_lines(&self) -> bool {
+        !self.internal.display_equation() && self.alignment.is_some_and(Alignment::justified)
+    }
+
     /// The paragraph's borders, when it has any.
     #[must_use]
     pub fn borders(&self) -> Option<Borders> {

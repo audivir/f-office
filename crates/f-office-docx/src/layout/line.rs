@@ -373,6 +373,14 @@ impl Layout<'_> {
         room_at_least_zero(spread, self.free_rounding(line))
     }
 
+    /// The right edge of a line at `place` past its column's edge, and what rounding the column
+    /// and the right indent each to whole parts of 1/4,096 pt takes from it
+    /// ([`Origin::right_edge_parts`]).
+    fn right_edge_parts(&self, place: &LinePlace) -> (Length, (i128, i128)) {
+        let rounding = right_edge_parts_rounding(self.column.width, place.start, place.width);
+        (place.start + place.width, rounding)
+    }
+
     /// The shares of `line`'s free space that the edge check of right-edge steps counts on a
     /// target whose edge check counts Word's shares, where the line's `shift` spreads its free
     /// space with `shares` (and `mark_shrink`): nothing on another target.
@@ -639,8 +647,7 @@ impl Layout<'_> {
         } else {
             CenteredEnd::Shares
         };
-        let justified =
-            !props.internal.display_equation() && props.alignment.is_some_and(Alignment::justified);
+        let justified = props.justifies_lines();
         let space_cap = self.overfull_space_cap(line, every_line || spaces_every_line, justified);
         if !line.hung && !justified {
             if every_line {
@@ -1389,10 +1396,7 @@ impl Layout<'_> {
             grid_shift: self.column.left + place.start - from - left,
             space_extra: shares.per_space,
             space_rest: shares.rest,
-            right_edge_parts: (
-                place.start + place.width,
-                right_edge_parts_rounding(self.column.width, place.start, place.width),
-            ),
+            right_edge_parts: self.right_edge_parts(&place),
             counted_shares,
             mark_shrink: ea.mark_shrink,
             mark_sides: self.mark_sides(),
@@ -1445,8 +1449,7 @@ impl Layout<'_> {
             before,
             kept: line.kept.map(Box::new),
             wrapped: line.wrapped.map(Box::new),
-            justified: !props.internal.display_equation()
-                && props.alignment.is_some_and(Alignment::justified),
+            justified: props.justifies_lines(),
             alignment,
             steps: drawn.steps,
             drawn: drawn.glyphs,
