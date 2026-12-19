@@ -8,7 +8,7 @@ use f_office_docx::testing::{self, WordParts as _};
 use f_office_opc::{Error as PackageError, Limits, Package};
 use f_office_paint::{Item, Rgb};
 
-use super::{redline, trim_common_edges};
+use super::redline;
 use crate::edit::{At, EditFault, EditLimits, EditOptions, Operation, TrackChanges, Verb, apply};
 use crate::test_fonts::carlito;
 use crate::{Document, MarkupMode, Options, RevisionKind, Target, TextBlockKind};
@@ -690,9 +690,9 @@ fn redline_writes_each_hyperlink_that_a_change_touches_as_a_hyperlink_field() {
     );
     let instruction =
         r#"HYPERLINK "https://example.org/guide" \l "part" \t "_blank" \o "Open the guide" \h"#;
-    assert_eq!(field_instructions(&edited), [instruction, instruction]);
+    assert_eq!(field_instructions(&edited), [instruction]);
     assert_eq!(main_elements(&edited, &["hyperlink"]).len(), 1);
-    assert_eq!(main_elements(&edited, &["delInstrText"]).len(), 1);
+    assert_eq!(main_elements(&edited, &["delInstrText"]).len(), 0);
 }
 
 #[test]
@@ -910,38 +910,6 @@ fn redline_splits_a_change_at_the_edge_of_a_content_control_that_both_documents_
         "{across}"
     );
     assert!(after.contains("Ltd") && after.contains("Inc"), "{across}");
-}
-
-/// The places of the original text map onto the revised text: a place before a hunk stays, a
-/// place after it moves by the hunk's change of length, and a place inside it comes to its
-/// start, or to its end when it ends a range.
-#[test]
-fn maps_a_place_of_the_original_text_onto_the_revised_text() {
-    let hunks = super::word_diff_hunks("one two three", "one 2 three");
-    assert_eq!(super::mapped(&hunks, 2, false), 2);
-    assert_eq!(super::mapped(&hunks, 5, false), 4);
-    assert_eq!(super::mapped(&hunks, 5, true), 5);
-    assert_eq!(super::mapped(&hunks, 7, false), 5);
-    assert_eq!(super::mapped(&hunks, 10, true), 8);
-}
-
-/// Word compares by whole words: a changed word is deleted and inserted whole, also when the
-/// old and new words share their first or last letters.
-#[test]
-fn trim_common_edges_keeps_whole_words() {
-    let monday = "We meet on Monday.";
-    assert_eq!(
-        trim_common_edges(monday, monday, "We meet on Tuesday."),
-        ("Monday", "Tuesday")
-    );
-    assert_eq!(
-        trim_common_edges("Read the plan.", "the plan.", "the planet."),
-        ("plan", "planet")
-    );
-    assert_eq!(
-        trim_common_edges("A red car.", "A red car.", "A red cart."),
-        ("car", "cart")
-    );
 }
 
 /// When redlining falls back to paragraph-level deletion + insertion on a paragraph carrying a

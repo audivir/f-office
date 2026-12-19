@@ -155,12 +155,16 @@ impl Merge {
             .transpose()?;
         let target_name = match &self.target {
             Some(target) => target.rel.target.clone(),
-            None => import.add_part(
-                packages.original_main,
-                &source.rel.rel_type,
-                &source.rel.target,
-                Vec::new(),
-            )?,
+            None => {
+                import
+                    .add_part(
+                        packages.original_main,
+                        &source.rel.rel_type,
+                        &source.rel.target,
+                        Vec::new(),
+                    )?
+                    .0
+            }
         };
         let in_scope = (target_part.as_ref())
             .and_then(|part| Some(part.original().namespaces_in_scope(root(part.original())?)))

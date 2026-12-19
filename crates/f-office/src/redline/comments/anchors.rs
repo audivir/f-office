@@ -18,6 +18,7 @@ use std::ops::Range;
 use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart, escaped};
 
 use super::super::markup::{Names, place, replace_node, slice, start_tag};
+use super::super::write::needs_preserve;
 use super::super::{M_NS, W_NS};
 
 /// The namespace of markup compatibility, whose `mc:AlternateContent` holds a choice and a
@@ -703,8 +704,13 @@ fn split_run(part: &XmlPart, run: NodeId, cuts: &[(usize, usize, &str)]) -> Opti
 }
 
 fn text_element(prefix: &str, local: &str, text: &str) -> String {
+    let space = if needs_preserve(text) {
+        " xml:space=\"preserve\""
+    } else {
+        ""
+    };
     format!(
-        "<{prefix}{local} xml:space=\"preserve\">{}</{prefix}{local}>",
+        "<{prefix}{local}{space}>{}</{prefix}{local}>",
         escaped(text)
     )
 }

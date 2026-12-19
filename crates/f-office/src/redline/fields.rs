@@ -17,31 +17,58 @@ use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, XmlPart, escap
 
 use super::import::RELATIONSHIP_ATTRIBUTES;
 use super::markup::{Names, place, replace_node, start_tag};
+use super::package::STORIES;
 use super::stage::Stage;
 use super::{W_NS, editable, package_error, part_error};
-use crate::Warned;
-use crate::edit::{EditError, EditLimits, Edited};
+use crate::edit::{EditError, EditLimits};
 
-/// The redline `edited` with each hyperlink of its main part that a change touches written as
-/// a HYPERLINK field. Its expected text blocks are none when a hyperlink changed, as for any
-/// change of the main part's XML whose effect on the blocks F-Office does not know.
+/// The redline `docx` with each hyperlink of its stories (the main part, the headers and
+/// footers, and the notes) that a change touches written as a HYPERLINK field.
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when the redline's package or main part does not read, or when the
-/// package cannot be written with the new main part.
+/// Returns [`EditError`] when the redline's package or a story part does not read, or when the
+/// package cannot be written with the new parts.
 pub(super) fn with_touched_hyperlinks_as_fields(
-    edited: Warned<Edited>,
+    docx: Vec<u8>,
     limits: &EditLimits,
-) -> Result<Warned<Edited>, EditError> {
-    let docx = &edited.value.docx;
-    let package = Package::open(docx, &limits.package).map_err(package_error)?;
+) -> Result<Vec<u8>, EditError> {
+    let package = Package::open(&docx, &limits.package).map_err(package_error)?;
     let main = package.main_document().map_err(package_error)?;
-    let Some(mut part) = editable(package.part(&main), &limits.package.xml)? else {
-        return Ok(edited);
+    let mut names = vec![main.clone()];
+    names.extend(
+        (package
+            .relationships(&main)
+            .map_err(package_error)?
+            .relationships
+            .iter())
+        .filter(|rel| !rel.external && STORIES.iter().any(|end| rel.rel_type.ends_with(end)))
+        .map(|rel| rel.target.clone()),
+    );
+    let mut stage = Stage::new(&docx, &package);
+    let mut changed = false;
+    for name in names {
+        if let Some(part) = as_fields(&package, &name, limits)? {
+            stage.edited(&name, part);
+            changed = true;
+        }
+    }
+    let written = if changed { stage.written()? } else { None };
+    Ok(written.unwrap_or(docx))
+}
+
+/// The story part `name` of `package` with each hyperlink that a change touches written as a
+/// HYPERLINK field; none when no change touches one.
+fn as_fields(
+    package: &Package,
+    name: &str,
+    limits: &EditLimits,
+) -> Result<Option<XmlPart>, EditError> {
+    let Some(mut part) = editable(package.part(name), &limits.package.xml)? else {
+        return Ok(None);
     };
     let relationships = &package
-        .relationships(&main)
+        .relationships(name)
         .map_err(package_error)?
         .relationships;
     let target = |id: &str| {
@@ -50,21 +77,8 @@ pub(super) fn with_touched_hyperlinks_as_fields(
             .find(|relationship| relationship.id == id && relationship.external)
             .map(|relationship| relationship.target.clone())
     };
-    if !touched_hyperlinks_as_fields(&mut part, &target).map_err(part_error)? {
-        return Ok(edited);
-    }
-    let mut stage = Stage::new(docx, &package);
-    stage.edited(&main, part);
-    let Some(docx) = stage.written()? else {
-        return Ok(edited);
-    };
-    Ok(Warned::new(
-        Edited {
-            docx,
-            expected: None,
-        },
-        edited.warnings,
-    ))
+    let touched = touched_hyperlinks_as_fields(&mut part, &target).map_err(part_error)?;
+    Ok(touched.then_some(part))
 }
 
 #[cfg(test)]

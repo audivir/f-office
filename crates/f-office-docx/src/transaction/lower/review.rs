@@ -26,24 +26,22 @@ pub(crate) const RANGE_MARKERS: [&str; 8] = [
 ];
 
 /// Property-change record elements paired with their parent element local name.
-const PR_CHANGES: [(&str, &str); 7] = [
+const PR_CHANGES: [(&str, &str); 8] = [
     ("pPrChange", "pPr"),
     ("rPrChange", "rPr"),
     ("sectPrChange", "sectPr"),
     ("tblPrChange", "tblPr"),
+    ("tblGridChange", "tblGrid"),
     ("tblPrExChange", "tblPrEx"),
     ("trPrChange", "trPr"),
     ("tcPrChange", "tcPr"),
 ];
 
+/// The references of a section's headers and footers, which a section's change does not record.
+const SECTION_REFERENCES: [&str; 2] = ["headerReference", "footerReference"];
+
 /// Standalone revision record elements removed on accept or reject.
-const RECORD_ONLY: [&str; 5] = [
-    "tblGridChange",
-    "numberingChange",
-    "cellIns",
-    "cellDel",
-    "cellMerge",
-];
+const RECORD_ONLY: [&str; 4] = ["numberingChange", "cellIns", "cellDel", "cellMerge"];
 
 /// Every local name in WordprocessingML that represents a tracked revision element.
 pub(crate) const REVISION_LOCALS: [&str; 24] = [
@@ -707,17 +705,31 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
             .map(|child| markup(part, child))
             .collect::<String>()
     });
-    if local == "pPr" {
-        // CT_PPrChange/w:pPr holds CT_PPrBase only; preserve current rPr (rejected) and sectPr.
-        let mut tail = String::new();
-        for child in part.element_children(pr_node) {
-            if part.is(child, W, "rPr") || part.is(child, W, "sectPr") {
-                tail.push_str(&rewrite_element(part, child, ctx));
-            }
-        }
-        return format!("{open_tag}{saved_inner}{tail}{close_tag}");
+    let (head, tail) = kept_by_reject(part, pr_node, local, ctx);
+    format!("{open_tag}{head}{saved_inner}{tail}{close_tag}")
+}
+
+/// The children of the properties `pr_node` of the local name `local` that a rejection of
+/// their change keeps around the saved ones, which the change does not record: before them the
+/// references of a section's headers and footers (CT_SectPrBase), and after them the
+/// properties of a paragraph's mark, rejected too, and its section (CT_PPrBase).
+fn kept_by_reject(
+    part: &XmlPart,
+    pr_node: NodeKey,
+    local: &str,
+    ctx: ReviewCtx<'_>,
+) -> (String, String) {
+    let kept = |locals: &[&str]| -> String {
+        (part.element_children(pr_node))
+            .filter(|&child| locals.iter().any(|kept| part.is(child, W, kept)))
+            .map(|child| rewrite_element(part, child, ctx))
+            .collect()
+    };
+    match local {
+        "pPr" => (String::new(), kept(&["rPr", "sectPr"])),
+        "sectPr" => (kept(&SECTION_REFERENCES), String::new()),
+        _ => (String::new(), String::new()),
     }
-    format!("{open_tag}{saved_inner}{close_tag}")
 }
 
 /// Rewrites a single matching tracked-change element under `ctx.accept` or reject.
