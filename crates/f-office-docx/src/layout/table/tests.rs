@@ -3172,6 +3172,26 @@ fn widens_an_autofit_column_to_where_its_tabs_place_the_text() {
 }
 
 #[test]
+fn counts_the_tabs_before_a_tab_as_a_width_of_their_own() {
+    // A line can break between two tabs. With left stops at 1,100 and 3,000, the second tab goes
+    // on from the stop at 1,100 to 3,000 and counts alone with the amount, as one tab to a left
+    // stop at 1,900 does. Two tabs at a sole decimal stop both stay there, so the implicit tab
+    // and the first tab count alone, as text that ends at the stop does.
+    let two_left = r#"<w:tab w:val="left" w:pos="1100"/><w:tab w:val="left" w:pos="3000"/>"#;
+    let at_1900 = r#"<w:tab w:val="left" w:pos="1900"/>"#;
+    assert_eq!(
+        second_cell_x(two_left, "<w:tab/><w:tab/><w:t>12.34</w:t>"),
+        second_cell_x(at_1900, "<w:tab/><w:t>12.34</w:t>")
+    );
+    let decimal = r#"<w:tab w:val="decimal" w:pos="1100"/>"#;
+    let right = r#"<w:tab w:val="right" w:pos="1100"/>"#;
+    assert_eq!(
+        second_cell_x(decimal, "<w:tab/><w:tab/><w:t>12.34</w:t>"),
+        second_cell_x(right, "<w:tab/><w:t>A</w:t>")
+    );
+}
+
+#[test]
 fn autofit_respects_explicit_tbl_w_and_indented_room() {
     // Explicit tblW=5000 scales two equal 3000-twip cells down to 2500 twips each;
     // a 4000-twip indent reduces the room so the 6000-twip cells shrink to fit the room.

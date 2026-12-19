@@ -4538,10 +4538,12 @@ pub(crate) fn is_empty_list_pieces(pieces: &[Piece]) -> bool {
 
 /// The widest word of `pieces` with its line's start indent (`first_start` for the first word,
 /// `start` for later words) and non-negative `right` indent. A tab (`Piece::Tab`) attaches its
-/// unbroken-line advance to the following word: it goes to the first stop at or after its place
-/// on the unbroken line, and at a right, center or decimal stop it places the text after it as
-/// the line does ([`before_stop`]). A cell paragraph's implicit decimal tab is such a tab at the
-/// start of each unbroken line. Returns `None` for paragraphs with no non-space words.
+/// unbroken-line advance to the following word: it goes to the first stop after its place on the
+/// unbroken line, and at a right, center or decimal stop it places the text after it as the line
+/// does ([`before_stop`]). A cell paragraph's implicit decimal tab is such a tab at the start of
+/// each unbroken line, and a tab at its stop, before any text after it, stays there. A line can
+/// break between two tabs, so the tabs before a tab count as a width of their own. Returns `None`
+/// for paragraphs with no non-space words.
 #[must_use]
 pub(crate) fn widest_word_with_indents(
     pieces: &[Piece],
@@ -4552,55 +4554,140 @@ pub(crate) fn widest_word_with_indents(
     if is_empty_list_pieces(pieces) {
         return None;
     }
-    let mut widest: Option<Length> = None;
+    let mut least = LeastWidth::new(frame, right, pieces);
     let mut start = 0;
-    let mut first = true;
-    let mut pending_tab = least_width_implicit_advance(frame, frame.first_start, Some(pieces));
-    let mut line_x = frame.first_start + pending_tab;
     while start < pieces.len() {
-        match pieces.get(start) {
+        start = match pieces.get(start) {
             Some(Piece::Tab(_)) => {
-                let stop = frame.tabs.next_stop_from(line_x, true).0;
-                let advance = least_width_tab_advance(frame, stop, line_x, pieces.get(start + 1..));
-                pending_tab += advance;
-                line_x += advance;
-                start += 1;
-                continue;
+                least.tab(pieces.get(start + 1..));
+                start + 1
             }
             Some(Piece::LabelTab(_)) => {
-                let stop = frame.tabs.next_stop_from(line_x, true).0;
-                line_x = stop.position.max(line_x);
-                if pre_m15_list_tab > Length::ZERO {
-                    pending_tab += pre_m15_list_tab;
-                }
-                start += 1;
-                continue;
+                least.label_tab(pre_m15_list_tab);
+                start + 1
             }
             Some(Piece::LineBreak(_) | Piece::PageBreak | Piece::ColumnBreak) => {
-                start += 1;
-                pending_tab = least_width_implicit_advance(frame, frame.start, pieces.get(start..));
-                line_x = frame.start + pending_tab;
-                continue;
+                least.start_line(frame.start, pieces.get(start + 1..));
+                start + 1
             }
-            _ => {}
-        }
-        let end = word_end_with(pieces, start, frame, true);
-        let (full_w, word) = widths(pieces.get(start..end).unwrap_or_default());
-        line_x += full_w;
-        if word > Length::ZERO {
-            let lead = if first {
-                frame.first_start
-            } else {
-                frame.start
-            };
-            let w = word + pending_tab + lead + right;
-            widest = Some(widest.map_or(w, |cur| cur.max(w)));
-            first = false;
-            pending_tab = Length::ZERO;
-        }
-        start = end;
+            _ => {
+                let end = word_end_with(pieces, start, frame, true);
+                let (full, word) = widths(pieces.get(start..end).unwrap_or_default());
+                least.word(full, word);
+                end
+            }
+        };
     }
-    widest
+    least.widest()
+}
+
+/// The state of [`widest_word_with_indents`] along the unbroken lines of a paragraph.
+struct LeastWidth<'a> {
+    frame: &'a Frame,
+    /// The paragraph's right indent, not negative.
+    right: Length,
+    /// The widest word so far, with its tabs and indents.
+    widest: Option<Length>,
+    /// The widest run of tabs before a tab, which counts only when the paragraph has a word.
+    tabs_alone: Option<Length>,
+    /// Whether no word has counted yet, so that the next one takes the first line's indent.
+    first: bool,
+    /// The advances of the tabs since the last word or line break, which the next word counts.
+    pending_tab: Length,
+    /// The place on the unbroken line.
+    line_x: Length,
+    /// The place of the implicit decimal tab's stop, until a tab goes on from it.
+    implicit: Option<Length>,
+    /// Whether the last piece was a tab.
+    after_tab: bool,
+}
+
+impl<'a> LeastWidth<'a> {
+    fn new(frame: &'a Frame, right: Length, pieces: &[Piece]) -> Self {
+        let mut least = Self {
+            frame,
+            right,
+            widest: None,
+            tabs_alone: None,
+            first: true,
+            pending_tab: Length::ZERO,
+            line_x: Length::ZERO,
+            implicit: None,
+            after_tab: false,
+        };
+        least.start_line(frame.first_start, Some(pieces));
+        least
+    }
+
+    /// Starts an unbroken line at `start` whose text is `after`, with the implicit decimal tab.
+    fn start_line(&mut self, start: Length, after: Option<&[Piece]>) {
+        self.pending_tab = least_width_implicit_advance(self.frame, start, after);
+        self.line_x = start + self.pending_tab;
+        self.implicit = self
+            .frame
+            .tabs
+            .implicit_decimal_stop()
+            .filter(|_| self.pending_tab > Length::ZERO)
+            .map(|stop| stop.position);
+        self.after_tab = false;
+    }
+
+    /// `width` with the pending tabs and the indents, which then start again from nothing.
+    fn take(&mut self, width: Length) -> Length {
+        let lead = if self.first {
+            self.frame.first_start
+        } else {
+            self.frame.start
+        };
+        self.first = false;
+        let taken = width + self.pending_tab + lead + self.right;
+        self.pending_tab = Length::ZERO;
+        taken
+    }
+
+    /// A tab whose text is `after`: a tab after a tab ends a width of its own, and the tab stays
+    /// at the implicit tab's stop or goes on to the first stop after its place.
+    fn tab(&mut self, after: Option<&[Piece]>) {
+        if self.after_tab {
+            let alone = self.take(Length::ZERO);
+            self.tabs_alone = Some(self.tabs_alone.map_or(alone, |cur| cur.max(alone)));
+        }
+        self.after_tab = true;
+        if self.implicit == Some(self.line_x) {
+            return;
+        }
+        self.implicit = None;
+        let stop = self.frame.tabs.next_stop_from(self.line_x, false).0;
+        let advance = least_width_tab_advance(self.frame, stop, self.line_x, after);
+        self.pending_tab += advance;
+        self.line_x += advance;
+    }
+
+    /// A list label's tab, which adds `pre_m15_list_tab` before mode 15.
+    fn label_tab(&mut self, pre_m15_list_tab: Length) {
+        let stop = self.frame.tabs.next_stop_from(self.line_x, true).0;
+        self.line_x = stop.position.max(self.line_x);
+        if pre_m15_list_tab > Length::ZERO {
+            self.pending_tab += pre_m15_list_tab;
+        }
+        self.after_tab = false;
+    }
+
+    /// A word of `full` width with its trailing spaces, `word` without them.
+    fn word(&mut self, full: Length, word: Length) {
+        self.after_tab = false;
+        self.line_x += full;
+        if word > Length::ZERO {
+            let taken = self.take(word);
+            self.widest = Some(self.widest.map_or(taken, |cur| cur.max(taken)));
+        }
+    }
+
+    /// The widest word, and the widest run of tabs where the paragraph has a word.
+    fn widest(&self) -> Option<Length> {
+        self.widest
+            .map(|widest| self.tabs_alone.map_or(widest, |alone| widest.max(alone)))
+    }
 }
 
 /// The advance of a cell paragraph's implicit decimal tab at `line_x`, the start of an unbroken
