@@ -140,40 +140,29 @@ fn mix(front: u8, back: u8, share: i64) -> u8 {
     u8::try_from(mixed).unwrap_or(u8::MAX)
 }
 
-/// The shading that a table cell gives itself (`w:tcPr/w:shd`). The fill of its table style
-/// stays under a cell without one and under one whose pattern is `nil`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CellShading {
-    /// The fill that [`read_shading`] reads: the background, or a pattern's share of the
-    /// foreground over it.
-    Fill(Color),
-    /// No fill: the background is automatic, the pattern gives no share of the foreground, and
-    /// the foreground is automatic too.
-    NoFill,
-    /// The background is automatic, which is white, and the pattern gives no share of the
-    /// foreground, which is the shading's own color.
-    AutomaticFill,
-}
-
-/// Reads a table cell's own shading element (`w:shd`): the fill of [`read_shading`], else,
-/// unless its pattern is `nil`, a shading without a fill, whose foreground is automatic
-/// ([`CellShading::NoFill`]) or its own ([`CellShading::AutomaticFill`]).
-pub(crate) fn read_cell_shading(reader: &mut PartReader, node: NodeId) -> Option<CellShading> {
+/// Reads a shading element (`w:shd`) that can replace the fill that its element would inherit:
+/// a paragraph's, a run's or a table cell's own, a style's over the style that it is based on, or
+/// a table style region's over the style's fill of the whole table. It gives the fill of
+/// [`read_shading`]; else nothing for a `nil` pattern, which leaves the inherited fill; else what
+/// the part's target reads a shading without a fill of its own as, by whether its foreground
+/// `w:color` is a color of its own ([`crate::reader::settings::OwnShadings::without_fill`]). An
+/// automatic fill there replaces the inherited fill and draws none.
+pub(crate) fn read_own_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
     let pattern = reader.enumeration(node, "val", SHADING);
     if let Some(fill) = shading_fill(reader.doc, node, pattern) {
-        return Some(CellShading::Fill(fill));
+        return Some(fill);
     }
     if pattern == Some(Pattern::Nil) {
         return None;
     }
-    let color = reader
-        .doc
-        .attribute(node, Some(W), "color")
-        .map(parse_color);
-    Some(match color {
-        Some(Color::Rgb(_)) => CellShading::AutomaticFill,
-        _ => CellShading::NoFill,
-    })
+    let own_color = matches!(
+        reader
+            .doc
+            .attribute(node, Some(W), "color")
+            .map(parse_color),
+        Some(Color::Rgb(_))
+    );
+    reader.own_shadings().without_fill(own_color)
 }
 
 /// The 16 colors that a highlight names (`ST_HighlightColor`), in one fixed order: a table of

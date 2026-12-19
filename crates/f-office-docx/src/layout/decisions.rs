@@ -22,11 +22,9 @@ use crate::lines::{
 use crate::mode::ModeRules;
 use crate::params;
 use crate::props::{
-    Anchor, Border, CellShading, Color, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing,
-    ParaProps, RunProps, WHITE,
+    Anchor, Border, Color, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
 };
 use crate::quirks::BarStructureDots;
-use crate::quirks::CellShadingOverride;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EndnoteSeparatorKeep;
 use crate::quirks::EquationEndItalic;
@@ -1825,27 +1823,6 @@ impl TableRules {
             MergedCellFill::EachRow => None,
             // quirk: MergedCellFill::FirstCell (src/quirks.rs)
             MergedCellFill::FirstCell => Some(first()),
-        }
-    }
-
-    /// The fill of a cell whose own shading is `own` and to which its table style gives the
-    /// fill `style`: the cell's own fill; else the style's, where only a fill of the cell's own
-    /// replaces it (`CellShadingOverride::FillOnly`); else none, or white under a foreground of
-    /// the shading's own, as the cell's shading without a fill gives
-    /// (`CellShadingOverride::AnyShading`).
-    pub(in crate::layout) fn cell_fill(
-        self,
-        own: Option<CellShading>,
-        style: Option<Color>,
-    ) -> Option<Color> {
-        match (own, self.0.cell_shading_override) {
-            (Some(CellShading::Fill(fill)), _) => Some(fill),
-            (None, _) | (Some(_), CellShadingOverride::FillOnly) => style,
-            // quirk: CellShadingOverride::AnyShading (src/quirks.rs)
-            (Some(CellShading::NoFill), CellShadingOverride::AnyShading) => None,
-            (Some(CellShading::AutomaticFill), CellShadingOverride::AnyShading) => {
-                Some(Color::Rgb(WHITE))
-            }
         }
     }
 

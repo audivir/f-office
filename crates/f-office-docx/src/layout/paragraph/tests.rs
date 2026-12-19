@@ -15,6 +15,7 @@ mod frame_tops;
 mod frame_twips;
 mod header_twips;
 mod lines;
+mod own_shading;
 mod paragraphs;
 mod part_frames;
 mod run_on;

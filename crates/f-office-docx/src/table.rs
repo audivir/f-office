@@ -13,8 +13,8 @@ use crate::numbers;
 use crate::on_off;
 use crate::params::{MAX_GRID_COLUMNS, TABLE_LOOK_BITS};
 use crate::props::{
-    ANCHOR, Align, Anchor, Border, CellShading, Color, X_ALIGN, XAlign, Y_ALIGN, YAlign, overlay,
-    read_cell_shading, read_shading, read_table_border,
+    ANCHOR, Align, Anchor, Border, Color, X_ALIGN, XAlign, Y_ALIGN, YAlign, overlay,
+    read_own_shading, read_shading, read_table_border,
 };
 use crate::reader::{PartReader, val};
 use crate::source_span::SourceSpan;
@@ -856,8 +856,9 @@ pub struct Cell {
     /// The direction of the text.
     pub direction: TextDirection,
     /// The cell's own shading (`w:shd`), which replaces the table style's fill: a fill of its
-    /// own always, and a shading without a fill where the target lets it.
-    pub shading: Option<CellShading>,
+    /// own always, and a shading without a fill as the target reads it, an automatic fill
+    /// drawing none.
+    pub shading: Option<Color>,
     /// The tracked deletion of the cell (`w:cellDel`), which shows a balloon.
     pub deletion: Option<CellDeletion>,
     /// Whether the cell's end-of-cell mark takes no room in the row (`w:hideMark`).
@@ -967,7 +968,7 @@ impl Cell {
                         .enumeration(child, "val", TEXT_DIRECTION)
                         .unwrap_or_default();
                 }
-                "shd" => self.shading = read_cell_shading(reader, child),
+                "shd" => self.shading = read_own_shading(reader, child),
                 "hideMark" => {
                     self.hide_mark = on_off::element(doc, child, W);
                 }

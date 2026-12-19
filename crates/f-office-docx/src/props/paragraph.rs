@@ -9,7 +9,7 @@ use f_office_xml::enumeration::{Values, another, own};
 
 use super::border::read_borders;
 use super::{
-    Borders, Color, FrameMark, FramePr, NamedSides, RunProps, SetIn, overlay, read_shading,
+    Borders, Color, FrameMark, FramePr, NamedSides, RunProps, SetIn, overlay, read_own_shading,
     value_of,
 };
 use crate::ns::W;
@@ -1238,7 +1238,7 @@ impl ParaProps {
                 self.borders = Some(Box::new(borders));
                 self.named_sides = Some(Box::new(sides));
             }
-            "shd" => self.shading = read_shading(reader, child),
+            "shd" => self.shading = read_own_shading(reader, child),
             "numPr" => {
                 let (list, level) = read_numbering(reader, child);
                 self.numbering = list.or(self.numbering.take());

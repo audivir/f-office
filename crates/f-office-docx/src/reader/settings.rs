@@ -33,7 +33,8 @@ use crate::params::{
 use crate::picture::Shape;
 use crate::properties::SavingApplication;
 use crate::props::{
-    Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, Strike, Underline,
+    Color, Gap, LimitDefaults, LimitPlace, LineSpacing, LineStyle, ListLevel, ParaProps, Strike,
+    Underline, WHITE,
 };
 use crate::quirks::{
     ArtPageBorders, AuthorColors, AutomaticHyphenation, BodyFieldResults, BuiltInList,
@@ -48,8 +49,8 @@ use crate::quirks::{
     MoveMarks, NaryLimitDefaults, NumberForms, OwnSeparatorSpacing, PageWithoutSection,
     ParagraphStyleReference, ParagraphsInText, PictureAspect, PicturePageBorders, PictureTurns,
     Quirks, RepeatedNoteId, RunStyleReference, SavedDateWithoutPicture, SectionEndFoot,
-    SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms, VerticalSection,
-    VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
+    ShadingOverride, SmallPageSides, SnapToCharsGrid, TemplateTheme, TocLinkStyle, UnderlineForms,
+    VerticalSection, VmlPictureRoom, VmlPreviewRoom, VmlTextPath, ZeroFontSize,
 };
 use crate::reader::PartReader;
 use crate::styles::{Styles, TemplateStyles, Theme};
@@ -73,6 +74,7 @@ pub(crate) struct ReaderSettings {
     font_sizes: FontSizes,
     text_children: TextChildren,
     border_styles: BorderStyles,
+    own_shadings: OwnShadings,
     line_kinds: LineKinds,
     page_without_section: PageWithoutSection,
     small_page_sides: SmallPageSides,
@@ -128,6 +130,7 @@ impl ReaderSettings {
             font_sizes: FontSizes::of(quirks),
             text_children: TextChildren::of(quirks),
             border_styles: BorderStyles::of(quirks),
+            own_shadings: OwnShadings::of(quirks),
             line_kinds: LineKinds::of(quirks),
             page_without_section: quirks.page_without_section,
             small_page_sides: quirks.small_page_sides,
@@ -339,6 +342,11 @@ impl ReaderSettings {
     /// How the reader reads the line style of a border side.
     pub(crate) const fn border_styles(self) -> BorderStyles {
         self.border_styles
+    }
+
+    /// How the reader reads a shading that can replace an inherited fill.
+    pub(crate) const fn own_shadings(self) -> OwnShadings {
+        self.own_shadings
     }
 
     /// How the target draws the kinds of underline and the double line through the text.
@@ -1895,6 +1903,46 @@ impl FontSizes {
                     half_points
                 }
             }
+        }
+    }
+}
+
+/// How the reader reads a shading (`w:shd`) that can replace the fill that its element would
+/// inherit, on a target, made from its resolved quirks: the shading of a paragraph's, a run's or
+/// a table cell's own, of a style and of a table style's region.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnShadings {
+    without_fill: ShadingOverride,
+}
+
+impl OwnShadings {
+    /// The shadings of a target under the resolved quirks `quirks`.
+    pub(crate) const fn of(quirks: &Quirks) -> Self {
+        Self {
+            without_fill: quirks.shading_override,
+        }
+    }
+
+    /// The shadings of a target whose quirk `ShadingOverride` is `without_fill`, as the tests
+    /// choose it.
+    #[cfg(test)]
+    pub(crate) const fn with(without_fill: ShadingOverride) -> Self {
+        Self { without_fill }
+    }
+
+    /// What a shading whose pattern is not `nil` and that gives no fill of its own reads as,
+    /// where its foreground is a color of its own when `own_color` holds: nothing, so that the
+    /// inherited fill stays (`ShadingOverride::FillOnly`); else an automatic fill, which draws
+    /// none, or white under a color of its own (`ShadingOverride::AnyShading`).
+    pub(crate) const fn without_fill(self, own_color: bool) -> Option<Color> {
+        match self.without_fill {
+            ShadingOverride::FillOnly => None,
+            // quirk: ShadingOverride::AnyShading (src/quirks.rs)
+            ShadingOverride::AnyShading => Some(if own_color {
+                Color::Rgb(WHITE)
+            } else {
+                Color::Auto
+            }),
         }
     }
 }

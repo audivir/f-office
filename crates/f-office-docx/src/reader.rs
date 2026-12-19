@@ -29,8 +29,8 @@ use crate::chart::MissingFlags;
 use crate::ns::{V, W};
 use crate::props::{ListRef, ParaProps};
 use crate::reader::settings::{
-    BorderStyles, FontSizes, LineKinds, ListLevels, NaryLimits, NumberFormats, TextChildren,
-    TurnedPictures, VmlSizes,
+    BorderStyles, FontSizes, LineKinds, ListLevels, NaryLimits, NumberFormats, OwnShadings,
+    TextChildren, TurnedPictures, VmlSizes,
 };
 use crate::styles::Styles;
 use crate::warnings::{
@@ -149,6 +149,10 @@ pub(crate) struct PartReader<'d> {
     /// for a part of a document ([`crate::parts::read_with`]), and with a large gap style as
     /// one line for other readers.
     border_styles: BorderStyles,
+    /// How the part reads a shading that can replace an inherited fill: as the document's
+    /// target reads it, for a part of a document ([`crate::parts::read_with`]), and with only a
+    /// fill replacing an inherited one for other readers.
+    own_shadings: OwnShadings,
     /// How the part's target draws the kinds of underline and the double line through the text,
     /// which the reader warns of where the target draws another form: as the document's target
     /// draws them, for a part of a document ([`crate::parts::read_with`]), and every one as a
@@ -257,6 +261,7 @@ impl<'d> PartReader<'d> {
             font_sizes: FontSizes::default(),
             text_children: TextChildren::default(),
             border_styles: BorderStyles::default(),
+            own_shadings: OwnShadings::default(),
             line_kinds: LineKinds::default(),
             turned_pictures: TurnedPictures::default(),
             nary_limits: NaryLimits::default(),
@@ -457,6 +462,7 @@ impl<'d> PartReader<'d> {
             .with_font_sizes(self.font_sizes)
             .with_text_children(self.text_children)
             .with_border_styles(self.border_styles)
+            .with_own_shadings(self.own_shadings)
             .with_line_kinds(self.line_kinds)
             .with_turned_pictures(self.turned_pictures)
             .with_nary_limits(self.nary_limits)
@@ -635,6 +641,18 @@ impl<'d> PartReader<'d> {
     /// How the part reads the line style of a border side.
     pub(crate) const fn border_styles(&self) -> BorderStyles {
         self.border_styles
+    }
+
+    /// The reader, which reads a shading that can replace an inherited fill as `shadings` says.
+    #[must_use]
+    pub(crate) const fn with_own_shadings(mut self, shadings: OwnShadings) -> Self {
+        self.own_shadings = shadings;
+        self
+    }
+
+    /// How the part reads a shading that can replace an inherited fill.
+    pub(crate) const fn own_shadings(&self) -> OwnShadings {
+        self.own_shadings
     }
 
     /// The reader, whose target draws the kinds of underline and the double line through the

@@ -5,8 +5,9 @@ use super::{
 };
 use crate::enumerations::assert_names;
 use crate::ns::{W, W14};
-use crate::quirks::ListLevelReading;
+use crate::quirks::{ListLevelReading, ShadingOverride};
 use crate::reader::PartReader;
+use crate::reader::settings::OwnShadings;
 use f_office_units::Length;
 use f_office_xml::{Document, Limits};
 
@@ -467,6 +468,43 @@ fn reads_highlights_and_paragraph_shading() {
     let doc = parse(r#"<w:shd w:val="clear" w:fill="00FF00"/>"#);
     let para = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
     assert_eq!(para.shading, Some(Color::Rgb([0, 255, 0])));
+}
+
+/// The shading that a paragraph's and a run's properties read from `shd` under the variant
+/// `variant`.
+fn own_shadings(shd: &str, variant: ShadingOverride) -> [Option<Color>; 2] {
+    let doc = parse(shd);
+    let shadings = OwnShadings::with(variant);
+    let mut reader = PartReader::new(&doc).with_own_shadings(shadings);
+    let para = ParaProps::read(&mut reader, doc.root().unwrap()).shading;
+    let run = RunProps::read(&mut reader, doc.root().unwrap()).shading;
+    [para, run]
+}
+
+#[test]
+fn reads_a_shading_without_a_fill_as_the_target_does() {
+    let forms = [
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#,
+        r#"<w:shd w:val="clear" w:color="auto"/>"#,
+        r#"<w:shd w:val="clear" w:color="FF0000" w:fill="auto"/>"#,
+        r#"<w:shd w:val="nil"/>"#,
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>"#,
+    ];
+    let read = |variant| forms.map(|shd| own_shadings(shd, variant));
+    let white = Some(Color::Rgb([255; 3]));
+    let gray = Some(Color::Rgb([0xD9; 3]));
+    // Only a fill replaces an inherited fill: the forms without one read as nothing.
+    assert_eq!(
+        read(ShadingOverride::FillOnly),
+        [[None; 2], [None; 2], [None; 2], [None; 2], [gray; 2]]
+    );
+    // Any shading that is not `nil` replaces it: an automatic fill draws none, and a color of
+    // its own over an automatic fill reads as white.
+    let auto = Some(Color::Auto);
+    assert_eq!(
+        read(ShadingOverride::AnyShading),
+        [[auto; 2], [auto; 2], [white; 2], [None; 2], [gray; 2]]
+    );
 }
 
 /// Reads the outline of a `w14:textOutline` with these attributes and children, with the theme

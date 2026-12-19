@@ -1209,8 +1209,8 @@ value = "EachRow"
 [quirks.CellLineFills]
 value = "CellOnly"
 
-# Only a fill of a cell's own replaces its table style's fill.
-[quirks.CellShadingOverride]
+# Only a shading that gives a fill replaces the fill that it would inherit.
+[quirks.ShadingOverride]
 value = "FillOnly"
 
 # A row's cells take the table's outer left and right borders only at the grid's first and last

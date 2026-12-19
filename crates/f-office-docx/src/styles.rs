@@ -18,7 +18,7 @@ use crate::on_off;
 use crate::params;
 use crate::props::{
     Alignment, BidiFallback, Color, EastAsianScript, FontRef, HtmlAutoSpacing, LineSpacing,
-    ListRef, ParaProps, RunProps, ThemeBidiScript, UNDERLINE, Underline, read_shading,
+    ListRef, ParaProps, RunProps, ThemeBidiScript, UNDERLINE, Underline, read_own_shading,
     theme_latin_script,
 };
 use crate::reader::PartReader;
@@ -110,12 +110,13 @@ fn cell_margins(reader: &mut PartReader, node: NodeId) -> Margins {
         .map_or_default(|m| Margins::read(reader, m))
 }
 
-/// The fill of the cells of a `w:tcPr` element.
+/// The fill of the cells of a `w:tcPr` element, which replaces the fill of the style that the
+/// style is based on, or, in a region, the style's fill of the whole table.
 fn cell_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
     let doc = reader.doc;
     doc.child(node, W, "tcPr")
         .and_then(|t| doc.child(t, W, "shd"))
-        .and_then(|s| read_shading(reader, s))
+        .and_then(|s| read_own_shading(reader, s))
 }
 
 /// The vertical alignment of the cells of a `w:tcPr` element, which a cell without its own

@@ -1142,9 +1142,9 @@ impl<'t> TableGrid<'t> {
         margins
     }
 
-    /// The cell of a row that covers a grid column.
     /// The shading that a cell's fill draws: its own, else the one that its table style gives
-    /// it, as the target's [`TableRules::cell_fill`] chooses between them. A cell that goes on
+    /// it. The reader has already read a cell's own shading without a fill as the target does,
+    /// so that such a shading replaces the style's on a target where it does. A cell that goes on
     /// with a merged cell draws its first cell's instead, on a target whose merged cells take
     /// their first cell's fill over all their rows.
     fn fill_shading(
@@ -1156,13 +1156,15 @@ impl<'t> TableGrid<'t> {
     ) -> Option<Color> {
         let first_fill = || {
             let (start, first) = self.region_start(row, span);
-            let style = self.region_style(start, first).shading;
-            self.table_rules.cell_fill(first.cell.shading, style)
+            first
+                .cell
+                .shading
+                .or(self.region_style(start, first).shading)
         };
         merged_above
             .then(|| self.table_rules.first_cell_fill(first_fill))
             .flatten()
-            .unwrap_or_else(|| self.table_rules.cell_fill(span.cell.shading, style.shading))
+            .unwrap_or_else(|| span.cell.shading.or(style.shading))
     }
 
     /// The row and the cell that start the merged cell that the cell `span` of `row` goes on

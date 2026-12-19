@@ -807,14 +807,17 @@ fn in_passes(
     (fonts, shaper): (&dyn Fonts, ShaperSettings),
     run: impl FnOnce(&dyn Fn(&EarlierPass) -> crate::layout::Pass) -> crate::layout::Pass,
 ) -> crate::layout::Pass {
+    // The readers read a shading as the target does, as a part of a document is read.
+    let shadings = crate::reader::settings::OwnShadings::of(&quirks);
     let header = header.map(|xml| {
         let doc = parse(&format!(r#"<w:hdr xmlns:w="{W}">{xml}</w:hdr>"#));
-        crate::body::read_story(&mut PartReader::new(&doc), doc.root().unwrap())
+        let mut reader = PartReader::new(&doc).with_own_shadings(shadings);
+        crate::body::read_story(&mut reader, doc.root().unwrap())
     });
     let body_doc = parse(&format!(r#"<w:body xmlns:w="{W}">{body}</w:body>"#));
     let mode_rules = ModeRules::of(CompatibilityMode::read(mode.map(i64::from)));
     let body = Body::read(
-        &mut PartReader::new(&body_doc),
+        &mut PartReader::new(&body_doc).with_own_shadings(shadings),
         body_doc.root().unwrap(),
         (
             crate::reader::settings::ReaderSettings::of(&quirks)
@@ -833,7 +836,7 @@ fn in_passes(
         r#"<w:styles xmlns:w="{W}">{defaults}{styles}</w:styles>"#
     ));
     let styles = Styles::read(
-        &mut PartReader::new(&styles_doc),
+        &mut PartReader::new(&styles_doc).with_own_shadings(shadings),
         styles_doc.root().unwrap(),
     );
     let settings = Settings {

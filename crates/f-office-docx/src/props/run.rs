@@ -9,7 +9,7 @@ use f_office_xml::enumeration::{Case, Values, another, own};
 
 use super::border::{BORDER_LINE, Border, LineStyle};
 use super::color::{HIGHLIGHT, Highlight, parse_color, read_text_color, read_underline_color};
-use super::{Color, SetIn, overlay, read_shading};
+use super::{Color, SetIn, overlay, read_own_shading};
 use crate::ns::{W, W14};
 use crate::on_off::{self, off_also_for_none};
 use crate::reader::{PartReader, attribute};
@@ -1834,7 +1834,7 @@ impl RunProps {
             // A tracked change of the formatting, and in a paragraph mark's properties an
             // inserted mark, mark the line in the margin.
             "rPrChange" | "ins" | "moveTo" => self.changed = Some(true),
-            "shd" => self.shading = read_shading(reader, child),
+            "shd" => self.shading = read_own_shading(reader, child),
             "highlight" => self.highlight = reader.enumeration(child, "val", HIGHLIGHT),
             "vertAlign" => self.vertical = reader.enumeration(child, "val", RUN_V_ALIGN),
             "position" => {

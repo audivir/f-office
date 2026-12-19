@@ -344,8 +344,7 @@ impl Slot<'_> {
             // The style's shading becomes the cell's own fill, which the text of the cell
             // stands on.
             cell: Some(Rc::new(TableStyle {
-                shading: decisions::TableRules::of(quirks)
-                    .cell_fill(self.cell.shading, self.style.shading),
+                shading: self.cell.shading.or(self.style.shading),
                 ..self.style.clone()
             })),
             cell_box,

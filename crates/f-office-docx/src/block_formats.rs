@@ -711,12 +711,7 @@ pub(crate) fn font_look(theme: &Theme, shaper: &ShaperSettings, props: &RunProps
 
 /// The format of the cell `cell` at `address`, whose table style gives it `style`.
 fn cell_format(cell: &crate::table::Cell, address: Address, style: &TableStyle) -> CellFormat {
-    use crate::props::CellShading;
-    let shading = match cell.shading {
-        Some(CellShading::Fill(color)) => rgb(color),
-        Some(CellShading::NoFill | CellShading::AutomaticFill) => None,
-        None => style.shading.and_then(rgb),
-    };
+    let shading = cell.shading.or(style.shading).and_then(rgb);
     CellFormat {
         address,
         columns: cell.span,

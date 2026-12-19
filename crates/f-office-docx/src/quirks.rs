@@ -2834,11 +2834,13 @@ pub enum CellLineFills {
 }
 quirk!(CellLineFills: CellOnly, EachLine);
 
-/// Which shading of a table cell's own replaces the fill that its table style gives it
-/// (`layout/table/shape.rs`, the fill of a cell).
+/// Which shading (`w:shd`) replaces the fill that it would inherit: the shading of a
+/// paragraph's, a run's or a table cell's own over its styles', the shading of a style over the
+/// style that it is based on, and the shading of a table style's region over the style's fill of
+/// the whole table (`reader/settings.rs`, the reading of a shading).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum CellShadingOverride {
-    /// Only a shading that gives a fill replaces the style's fill; one with an automatic
+pub enum ShadingOverride {
+    /// Only a shading that gives a fill replaces the inherited fill; one with an automatic
     /// background and no share of its foreground leaves it. This keeps F-Office's existing fills
     /// rather than asserting a behavior of the targets that choose it.
     ///
@@ -2846,16 +2848,15 @@ pub enum CellShadingOverride {
     /// - status: derived
     #[default]
     FillOnly,
-    /// Each shading of the cell's own whose pattern is not `nil` replaces the style's fill. One
-    /// with an automatic background and no share of its foreground leaves the cell without a
-    /// fill when its foreground is automatic too, and fills it white when its foreground is a
-    /// color of its own.
+    /// Each shading whose pattern is not `nil` replaces the inherited fill. One with an automatic
+    /// background and no share of its foreground leaves no fill when its foreground is automatic
+    /// too, and a white fill when its foreground is a color of its own.
     ///
     /// - class: undocumented
     /// - status: derived
     AnyShading,
 }
-quirk!(CellShadingOverride: FillOnly, AnyShading);
+quirk!(ShadingOverride: FillOnly, AnyShading);
 
 /// Which border of the table a row's first and last cell take on their outer sides, the left
 /// side of the first and the right side of the last, where the cell and the regions of the
@@ -10500,8 +10501,8 @@ pub struct Quirks {
     pub(crate) merged_cell_fill: MergedCellFill,
     /// See [`CellLineFills`].
     pub(crate) cell_line_fills: CellLineFills,
-    /// See [`CellShadingOverride`].
-    pub(crate) cell_shading_override: CellShadingOverride,
+    /// See [`ShadingOverride`].
+    pub(crate) shading_override: ShadingOverride,
     /// See [`RowEndBorders`].
     pub(crate) row_end_borders: RowEndBorders,
     /// See [`SplitMergeAlign`].
@@ -11322,7 +11323,7 @@ pub const NAMES: &[&str] = &[
     MergedTopRoom::NAME,
     MergedCellFill::NAME,
     CellLineFills::NAME,
-    CellShadingOverride::NAME,
+    ShadingOverride::NAME,
     RowEndBorders::NAME,
     SplitMergeAlign::NAME,
     CarriedMergeMove::NAME,
@@ -11803,7 +11804,7 @@ impl Quirks {
             merged_top_room: one(variant)?,
             merged_cell_fill: one(variant)?,
             cell_line_fills: one(variant)?,
-            cell_shading_override: one(variant)?,
+            shading_override: one(variant)?,
             row_end_borders: one(variant)?,
             split_merge_align: one(variant)?,
             carried_merge_move: one(variant)?,
@@ -12252,7 +12253,7 @@ impl Quirks {
             |quirks| chosen(quirks.merged_top_room),
             |quirks| chosen(quirks.merged_cell_fill),
             |quirks| chosen(quirks.cell_line_fills),
-            |quirks| chosen(quirks.cell_shading_override),
+            |quirks| chosen(quirks.shading_override),
             |quirks| chosen(quirks.row_end_borders),
             |quirks| chosen(quirks.split_merge_align),
             |quirks| chosen(quirks.carried_merge_move),

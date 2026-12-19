@@ -1164,9 +1164,10 @@ value = "FirstCell"
 [quirks.CellLineFills]
 value = "EachLine"
 
-# Each shading of a cell's own whose pattern is not `nil` replaces its table style's fill; one
-# without a fill of its own leaves the cell unfilled, or white under a color of its own.
-[quirks.CellShadingOverride]
+# Each shading whose pattern is not `nil` replaces the fill that it would inherit, in a
+# paragraph, a run, a cell, a style and a table style's region; one without a fill of its own
+# leaves no fill, or white under a color of its own.
+[quirks.ShadingOverride]
 value = "AnyShading"
 
 # A row's first cell takes the table's outer left border and its last cell the outer right
