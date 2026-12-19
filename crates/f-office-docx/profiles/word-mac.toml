@@ -428,6 +428,11 @@ value = "Exact"
 [quirks.RadicalBarStructures]
 value = "Ink"
 
+# A part of a stacked fraction moves by the shortfall of the gap from the bar to the ink of its
+# glyphs at their whole-dot baselines, with the exact gap minimum at the fraction's size.
+[quirks.FractionGapMinimum]
+value = "Exact"
+
 # A delimiter that grows around a tall content draws its base glyph on the content's baseline.
 [quirks.GrownDelimiters]
 value = "BaseGlyph"

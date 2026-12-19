@@ -7,7 +7,7 @@ use std::ops::Range;
 use f_office_units::Length;
 
 use crate::body::GapMinimum;
-use crate::grid::Device;
+use crate::grid::{Device, GapInk};
 use crate::layout::decisions::BarExtent;
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
@@ -49,10 +49,10 @@ pub(in crate::layout) struct Stacked {
 /// fraction's gap minimum away from the bar, until it keeps the gap, at the fraction's size.
 /// The numerator keeps the gap with the bottom of its ink, and the denominator with the top of
 /// its box: its ink with the white space that a radical or a bar over its base holds above its
-/// own bar. The ink is that of the glyphs that the part draws, each at its drawn baseline. The
-/// glyphs and the bars of the fractions inside the part move with it, to the nearest dot. The
-/// part's shift rest takes the move that its exact place needs: from the exact edge of the bar
-/// to the ink or the box of its glyphs at their exact shifts.
+/// own bar. The glyphs and the bars of the fractions inside the part move with it, by whole dots
+/// as the device's gap minimum and ink give them ([`GapRule::part_move`]). The part's shift rest
+/// takes the move that its exact place needs: from the exact edge of the bar to the ink or the
+/// box of its glyphs at their exact shifts, with the gap minimum at the fraction's size.
 pub(in crate::layout) fn keep(
     (shaper, device): (&mut Shaper, Device),
     pieces: &mut [Piece],
@@ -64,39 +64,158 @@ pub(in crate::layout) fn keep(
     let Some(bar) = shaper.faces().get(face) else {
         return;
     };
-    let base = device.shift_dots(bar.rise);
-    let exact_base = bar.rise + bar.math.shift_rest;
-    let reference = bar.math.drawn_lift;
-    let (top, bottom) = bar_edges(&device, bar.size);
-    let (exact_top, exact_bottom) = exact_bar_edges(bar.size);
     let (units, em) = match stacked.minimum {
         GapMinimum::Display => params::MATH_FRACTION_DISPLAY_GAP_MIN,
         GapMinimum::Line => params::MATH_FRACTION_GAP_MIN,
     };
-    let minimum = (bar.size * units).div_round(em);
-    let numerator = stacked.numerator.clone();
-    let part = pieces.get(numerator.clone()).unwrap_or(&[]);
-    if let (Some((low, _)), Some((exact_low, _))) = (
-        ink(shaper, &device, part),
-        extent(shaper, Place::Exact, part, Clear::Never),
-    ) {
-        let short = (minimum - (low - base - top)).max(Length::ZERO);
-        let exact = (minimum - (exact_low - exact_base - exact_top)).max(Length::ZERO);
-        if let Some(part) = pieces.get_mut(numerator) {
-            move_part_exactly((shaper, device), part, (short, exact), reference);
+    let (minimum, ink) = device.fraction_gap_minimum(bar.size, (units, em));
+    let rule = GapRule {
+        ink,
+        minimum,
+        exact_minimum: (bar.size * units).div_round(em),
+        lift: bar.math.drawn_lift,
+    };
+    let (top, bottom) = bar_edges(&device, bar.size);
+    let (exact_top, exact_bottom) = exact_bar_edges(bar.size);
+    let base = device.shift_dots(bar.rise);
+    let exact_base = bar.rise + bar.math.shift_rest;
+    for (range, side, edges) in [
+        (
+            stacked.numerator.clone(),
+            Side::Numerator,
+            (base + top, exact_base + exact_top),
+        ),
+        (
+            stacked.denominator.clone(),
+            Side::Denominator,
+            (base + bottom, exact_base + exact_bottom),
+        ),
+    ] {
+        let part = pieces.get(range.clone()).unwrap_or(&[]);
+        let Some(moves) = rule.part_move((shaper, &device), part, side, edges) else {
+            continue;
+        };
+        if let Some(part) = pieces.get_mut(range) {
+            move_part_exactly(shaper, part, moves);
         }
     }
-    let denominator = stacked.denominator.clone();
-    let part = pieces.get(denominator.clone()).unwrap_or(&[]);
-    if let (Some((_, high)), Some((_, exact_high))) = (
-        boxed(shaper, &device, part),
-        extent(shaper, Place::Exact, part, Clear::Every),
-    ) {
-        let short = (minimum - (base + bottom - high)).max(Length::ZERO);
-        let exact = (minimum - (exact_base + exact_bottom - exact_high)).max(Length::ZERO);
-        if let Some(part) = pieces.get_mut(denominator) {
-            move_part_exactly((shaper, device), part, (-short, -exact), reference);
+}
+
+/// The gap rule of the parts of one fraction: the ink from which it measures the gap, the gap
+/// minimum by which the device places the part's glyphs and that by which their exact places
+/// move, and the bar's drawn lift.
+struct GapRule {
+    ink: GapInk,
+    minimum: Length,
+    exact_minimum: Length,
+    lift: Length,
+}
+
+impl GapRule {
+    /// The move of the part `part` on the `side` of the bar whose `edges` on that side are the
+    /// drawn edge, from the fraction's whole-dot baseline without the bar's drawn lift, and the
+    /// exact edge, each above the line's baseline: the whole dots by which its glyphs move, the
+    /// move of their exact places, and the change of their drawn lifts; none when the part has no
+    /// ink. The whole dots measure the gap from the ink of its glyphs at their whole-dot
+    /// baselines, and the part's drawn lift changes as the target gives a gap rule's move
+    /// ([`GapInk::DrawnBaselines`]), or from the ink at the exact places of its glyphs from the
+    /// part's own drawn row to the bar's drawn edge, and the part's drawn lifts stay
+    /// ([`GapInk::OnDrawnRow`]); each is the shortfall to the nearest dot.
+    fn part_move(
+        &self,
+        (shaper, device): (&Shaper, &Device),
+        part: &[Piece],
+        side: Side,
+        (edge, exact_edge): (Length, Length),
+    ) -> Option<(Length, Length, Length)> {
+        let exact_extent = extent(shaper, Place::Exact, part, side.clear())?;
+        let exact = (self.exact_minimum - side.gap(exact_edge, exact_extent)).max(Length::ZERO);
+        let (gap, reference) = match self.ink {
+            GapInk::DrawnBaselines => {
+                let drawn = extent(shaper, Place::Drawn(device), part, side.clear())?;
+                (side.gap(edge, drawn), Some(self.lift))
+            }
+            GapInk::OnDrawnRow => {
+                let row = row_of(shaper, device, part)?;
+                let on_row = |at: Length| row.drawn + (at - row.exact);
+                let (low, high) = exact_extent;
+                (
+                    side.gap(edge + self.lift, (on_row(low), on_row(high))),
+                    None,
+                )
+            }
+        };
+        let by = device.snap(side.away((self.minimum - gap).max(Length::ZERO)));
+        let change = reference.map_or(Length::ZERO, |reference| {
+            lift_change(shaper, part, by, reference)
+        });
+        Some((by, side.away(exact), change))
+    }
+}
+
+/// A part of a fraction: the numerator over the bar or the denominator under it.
+#[derive(Clone, Copy)]
+enum Side {
+    Numerator,
+    Denominator,
+}
+
+impl Side {
+    /// The white space of bars that the part's extent holds: none for the numerator, which keeps
+    /// the gap with its ink, and the white space above every bar for the denominator, which keeps
+    /// it with its box.
+    const fn clear(self) -> Clear {
+        match self {
+            Self::Numerator => Clear::Never,
+            Self::Denominator => Clear::Every,
         }
+    }
+
+    /// The gap from the bar's edge `edge` to the part whose lowest and highest point are
+    /// `(low, high)`, each above the line's baseline.
+    fn gap(self, edge: Length, (low, high): (Length, Length)) -> Length {
+        match self {
+            Self::Numerator => low - edge,
+            Self::Denominator => edge - high,
+        }
+    }
+
+    /// The move `by` away from the bar: up for the numerator, down for the denominator.
+    fn away(self, by: Length) -> Length {
+        match self {
+            Self::Numerator => by,
+            Self::Denominator => -by,
+        }
+    }
+}
+
+/// The own row of a part of a fraction: where the device draws it above the line's baseline,
+/// with its drawn lift, and its exact place.
+#[derive(Clone, Copy)]
+struct Row {
+    drawn: Length,
+    exact: Length,
+}
+
+/// The own row of the part `pieces` ([`row_face`]).
+fn row_of(shaper: &Shaper, device: &Device, pieces: &[Piece]) -> Option<Row> {
+    let face = shaper.faces().get(row_face(shaper, pieces)?)?;
+    Some(Row {
+        drawn: device.shift_dots(face.rise) + face.math.drawn_lift,
+        exact: face.rise + face.math.shift_rest,
+    })
+}
+
+/// The face of a piece that draws something, to change: a glyph, a bar of a fraction or a
+/// radical, or a strut.
+fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
+    match piece {
+        Piece::Glyph(glyph) => Some(&mut glyph.face),
+        Piece::Bar { face, .. }
+        | Piece::Vinculum { face, .. }
+        | Piece::Diagonal { face, .. }
+        | Piece::Strut(face) => Some(face),
+        _ => None,
     }
 }
 
@@ -312,47 +431,28 @@ pub(super) fn lift_part_with_leading(
         return;
     }
     let mut faces = HashMap::new();
-    for piece in pieces {
-        let face = match piece {
-            Piece::Glyph(glyph) => &mut glyph.face,
-            Piece::Bar { face, .. }
-            | Piece::Vinculum { face, .. }
-            | Piece::Diagonal { face, .. }
-            | Piece::Strut(face) => face,
-            _ => continue,
-        };
+    for face in pieces.iter_mut().filter_map(face_mut) {
         *face = *faces
             .entry(*face)
             .or_insert_with(|| shaper.lifted_with_leading(*face, by, leading));
     }
 }
 
-/// Raises `pieces` by `by`, or lowers them when it is negative, to the nearest dot, where their
-/// exact places move by `exact`, away from a bar whose drawn lift is `reference`: each glyph, bar
-/// of a fraction or a radical and strut among them takes its face moved by the dots, and its
-/// shift rest grows by `exact` less them ([`Shaper::moved_by_gap`]).
+/// Raises `pieces` by `by` whole dots, or lowers them when it is negative, where their exact
+/// places move by `exact`: each glyph, bar of a fraction or a radical and strut among them takes
+/// its face moved by the dots, its shift rest grown by `exact` less them and its drawn lift
+/// changed by `change` ([`Shaper::moved_by_gap`]).
 fn move_part_exactly(
-    (shaper, device): (&mut Shaper, Device),
+    shaper: &mut Shaper,
     pieces: &mut [Piece],
-    (by, exact): (Length, Length),
-    reference: Length,
+    (by, exact, change): (Length, Length, Length),
 ) {
-    let by = device.snap(by);
     let rest = exact - by;
     if by == Length::ZERO && rest == Length::ZERO {
         return;
     }
-    let change = lift_change(shaper, pieces, by, reference);
     let mut faces = HashMap::new();
-    for piece in pieces {
-        let face = match piece {
-            Piece::Glyph(glyph) => &mut glyph.face,
-            Piece::Bar { face, .. }
-            | Piece::Vinculum { face, .. }
-            | Piece::Diagonal { face, .. }
-            | Piece::Strut(face) => face,
-            _ => continue,
-        };
+    for face in pieces.iter_mut().filter_map(face_mut) {
         *face = *faces
             .entry(*face)
             .or_insert_with(|| shaper.moved_by_gap(*face, (by, rest), change));
@@ -374,9 +474,16 @@ fn face_of(piece: &Piece) -> Option<FaceIndex> {
 
 /// How much the drawn lift of each run of the part `pieces` changes when a gap rule moves it by
 /// `by` (whole dots) away from its base or its bar, whose drawn lift is `reference`, taken at
-/// the part's own row: its first face of the lowest script level, below the scripts and the
-/// parts of fractions that the part holds.
+/// the part's own row ([`row_face`]).
 fn lift_change(shaper: &Shaper, pieces: &[Piece], by: Length, reference: Length) -> Length {
+    row_face(shaper, pieces).map_or(Length::ZERO, |main| {
+        shaper.gap_lift_change(main, by, reference)
+    })
+}
+
+/// The face of the own row of the part `pieces`: its first face of the lowest script level,
+/// below the scripts and the parts of fractions that the part holds.
+fn row_face(shaper: &Shaper, pieces: &[Piece]) -> Option<FaceIndex> {
     let level = |face: FaceIndex| {
         shaper
             .faces()
@@ -391,9 +498,6 @@ fn lift_change(shaper: &Shaper, pieces: &[Piece], by: Length, reference: Length)
         .iter()
         .filter_map(face_of)
         .min_by_key(|face| level(*face))
-        .map_or(Length::ZERO, |main| {
-            shaper.gap_lift_change(main, by, reference)
-        })
 }
 
 /// Raises the script `pieces` by `by`, or lowers it when it is negative, to the nearest dot, as
@@ -414,15 +518,7 @@ pub(super) fn move_script(
     }
     let change = lift_change(shaper, pieces, by, reference);
     let mut faces = HashMap::new();
-    for piece in pieces {
-        let face = match piece {
-            Piece::Glyph(glyph) => &mut glyph.face,
-            Piece::Bar { face, .. }
-            | Piece::Vinculum { face, .. }
-            | Piece::Diagonal { face, .. }
-            | Piece::Strut(face) => face,
-            _ => continue,
-        };
+    for face in pieces.iter_mut().filter_map(face_mut) {
         *face = *faces.entry(*face).or_insert_with(|| {
             let rest = shaper
                 .faces()
@@ -447,15 +543,7 @@ fn move_faces<'a>(
         return;
     }
     let mut faces = HashMap::new();
-    for piece in pieces {
-        let face = match piece {
-            Piece::Glyph(glyph) => &mut glyph.face,
-            Piece::Bar { face, .. }
-            | Piece::Vinculum { face, .. }
-            | Piece::Diagonal { face, .. }
-            | Piece::Strut(face) => face,
-            _ => continue,
-        };
+    for face in pieces.iter_mut().filter_map(face_mut) {
         *face = *faces
             .entry(*face)
             .or_insert_with(|| mover(shaper, *face, by));

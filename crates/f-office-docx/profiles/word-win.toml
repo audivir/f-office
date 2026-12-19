@@ -1334,6 +1334,12 @@ value = "GlyphBoxes"
 [quirks.RadicalBarStructures]
 value = "Boxes"
 
+# A part of a stacked fraction keeps the gap minimum, at the fraction's size rounded up to whole
+# dots and on the nearest dot, from the drawn bar to its exact ink on its own row, which goes to
+# the nearest dot.
+[quirks.FractionGapMinimum]
+value = "WholeDotsUp"
+
 # A delimiter that grows around a tall content draws the first MATH variant that reaches the
 # content less a shortfall, centered on the axis, and its line takes the room of its ink.
 [quirks.GrownDelimiters]

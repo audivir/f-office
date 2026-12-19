@@ -3518,6 +3518,31 @@ pub enum RadicalBarStructures {
 }
 quirk!(RadicalBarStructures: Ink, Boxes);
 
+/// The gap minimum that a part of a stacked fraction (`m:f`) keeps from the fraction's bar, and
+/// the ink from which a gap rule measures it: at the fraction's size, exact, from the ink of the
+/// part's glyphs at their whole-dot baselines, the shortfall to the nearest dot; or at that size
+/// rounded up to whole dots of the layout device, on the nearest dot, from the drawn bar to the
+/// exact ink of the part on its own drawn row, which goes to the nearest dot that keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FractionGapMinimum {
+    /// The gap minimum at the fraction's size, exact; the part moves by the shortfall of the gap
+    /// from the bar's edge to the ink of its glyphs, each at its whole-dot baseline, to the
+    /// nearest dot, and its drawn lift changes as the target gives a gap rule's move.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// The gap minimum at the fraction's size rounded up to whole dots, the device's size in
+    /// pixels per em, on the nearest dot; the part's own row goes to the nearest dot at which the
+    /// part's ink, at the exact places of its glyphs from that row, keeps the gap minimum from the
+    /// bar's drawn edge, and the part's glyphs move with it, each keeping its drawn lift.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WholeDotsUp,
+}
+quirk!(FractionGapMinimum: Exact, WholeDotsUp);
+
 /// The glyph that a delimiter of an equation (`m:d`) that grows around content that is not line
 /// high draws, and the room that its line gives it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10333,6 +10358,8 @@ pub struct Quirks {
     pub(crate) bar_structure_dots: BarStructureDots,
     /// See [`RadicalBarStructures`].
     pub(crate) radical_bar_structures: RadicalBarStructures,
+    /// See [`FractionGapMinimum`].
+    pub(crate) fraction_gap_minimum: FractionGapMinimum,
     /// See [`GrownDelimiters`].
     pub(crate) grown_delimiters: GrownDelimiters,
     /// See [`PreScriptBox`].
@@ -11112,6 +11139,7 @@ pub const NAMES: &[&str] = &[
     FractionBarEdges::NAME,
     BarStructureDots::NAME,
     RadicalBarStructures::NAME,
+    FractionGapMinimum::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
     NaryGrowth::NAME,
@@ -11584,6 +11612,7 @@ impl Quirks {
             fraction_bar_edges: one(variant)?,
             bar_structure_dots: one(variant)?,
             radical_bar_structures: one(variant)?,
+            fraction_gap_minimum: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
             nary_growth: one(variant)?,
@@ -12024,6 +12053,7 @@ impl Quirks {
             |quirks| chosen(quirks.fraction_bar_edges),
             |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.radical_bar_structures),
+            |quirks| chosen(quirks.fraction_gap_minimum),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),
             |quirks| chosen(quirks.nary_growth),

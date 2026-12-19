@@ -189,6 +189,18 @@ pub enum LineRounding {
     SixtyFourths,
 }
 
+/// The ink from which a gap rule of a stacked fraction measures the gap of a part from the bar
+/// ([`Device::fraction_gap_minimum`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapInk {
+    /// The ink of the part's glyphs, each at its whole-dot baseline, from the bar's edge at the
+    /// fraction's own baseline: the part moves by the shortfall to the nearest dot.
+    DrawnBaselines,
+    /// The ink of the part's glyphs at their exact places from the part's own drawn row, from the
+    /// bar's drawn edge: the row goes to the nearest dot that keeps the gap minimum.
+    OnDrawnRow,
+}
+
 /// The width and the height of a page, and the orientation that its section sets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PageSize {
@@ -373,6 +385,26 @@ impl Device {
                 );
                 let bottom = axis - (thickness + 1).div_euclid(2);
                 (self.dots(bottom + thickness), self.dots(bottom))
+            }
+        }
+    }
+
+    /// The gap minimum that a part of a stacked fraction of the size `size` keeps from the bar,
+    /// `minimum` in font units over units per em, and the ink from which the gap rule measures
+    /// it, by the device's `FractionGapMinimum`: at the size, exact, from the ink at the glyphs'
+    /// whole-dot baselines; or at the size rounded up to whole dots, the size in pixels per em of
+    /// the device, on the nearest dot, from the ink on the part's own drawn row.
+    #[must_use]
+    pub fn fraction_gap_minimum(self, size: Length, (units, em): (i64, i64)) -> (Length, GapInk) {
+        match self.quirks.fraction_gap_minimum {
+            // quirk: FractionGapMinimum::Exact (src/quirks.rs)
+            crate::quirks::FractionGapMinimum::Exact => {
+                ((size * units).div_round(em), GapInk::DrawnBaselines)
+            }
+            // quirk: FractionGapMinimum::WholeDotsUp (src/quirks.rs)
+            crate::quirks::FractionGapMinimum::WholeDotsUp => {
+                let up = self.dots(self.count(size, Rounding::Up));
+                (self.snap((up * units).div_round(em)), GapInk::OnDrawnRow)
             }
         }
     }
@@ -2615,6 +2647,41 @@ mod tests {
             assert_eq!(
                 found,
                 (dots(top), dots(bottom)),
+                "{variant:?} at {half_points} half-points"
+            );
+        }
+    }
+
+    #[test]
+    fn takes_a_fraction_gap_minimum_in_whole_dots_of_its_size_rounded_up() {
+        use super::GapInk;
+        use crate::quirks::FractionGapMinimum::{Exact, WholeDotsUp};
+        let minimum = |variant, half_points: i64, units: i64| {
+            let size = Length::from_half_points(half_points).unwrap();
+            Device::per_inch_with(600, |p| p.with_variant(variant))
+                .fraction_gap_minimum(size, (units, 2_048))
+        };
+        let exact = |half_points: i64, units: i64| {
+            (Length::from_half_points(half_points).unwrap() * units).div_round(2_048)
+        };
+        let dots = |count: i64| Device::per_inch(600).unwrap().dots(count);
+        // The form, the size in half-points, the gap minimum in font units, and the minimum
+        // with the ink that the rule measures.
+        let cases = [
+            // At 15.5 pt, 129.17 dots, 260/2048 em is 16.40 dots, on 16; at 15.6 pt, the size
+            // in whole dots, it is 16.50 dots, on 17.
+            (Exact, 31, 260, (exact(31, 260), GapInk::DrawnBaselines)),
+            (WholeDotsUp, 31, 260, (dots(17), GapInk::OnDrawnRow)),
+            // At 40.5 pt, 337.5 dots, 133/2048 em is 21.92 dots; at 40.56 pt it is 21.95, on 22.
+            (Exact, 81, 133, (exact(81, 133), GapInk::DrawnBaselines)),
+            (WholeDotsUp, 81, 133, (dots(22), GapInk::OnDrawnRow)),
+            // At 12 pt, 100 whole dots, 133/2048 em is 6.49 dots, on 6.
+            (WholeDotsUp, 24, 133, (dots(6), GapInk::OnDrawnRow)),
+        ];
+        for (variant, half_points, units, expected) in cases {
+            assert_eq!(
+                minimum(variant, half_points, units),
+                expected,
                 "{variant:?} at {half_points} half-points"
             );
         }
