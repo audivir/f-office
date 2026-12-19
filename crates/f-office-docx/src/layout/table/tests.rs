@@ -3136,6 +3136,39 @@ fn takes_the_cells_widths_of_an_autofit_table_regardless_of_saved_grid() {
     assert_eq!(autofit, autofit_column_step("", &[500, 4000]));
 }
 
+/// The step from the first glyph "1" of the first of two cells of an autofit table, which ask
+/// for 100 and 12,000 twips, to the text "b" of the second, where the first cell's paragraph
+/// has the tab stops `tabs` and the run content `content`.
+fn decimal_cell_step(tabs: &str, content: &str) -> i64 {
+    let first = format!(
+        r#"<w:tcPr><w:tcW w:w="100" w:type="dxa"/></w:tcPr><w:p><w:pPr><w:tabs>{tabs}</w:tabs></w:pPr><w:r>{content}</w:r></w:p>"#
+    );
+    let second = format!(
+        r#"<w:tcPr><w:tcW w:w="12000" w:type="dxa"/></w:tcPr>{}"#,
+        p("b")
+    );
+    let body = autofit_table("", &[100, 12000], &[("", &[&first, &second])]);
+    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), on_base()).list;
+    find(&list, 'b').1 - find(&list, '1').1
+}
+
+#[test]
+fn widens_an_autofit_column_to_where_a_sole_decimal_stop_places_its_amount() {
+    // The implicit decimal tab of a cell whose paragraph has a sole decimal stop places the
+    // amount's part before the decimal point up to the stop, and a tab before the amount goes on
+    // from the stop to the next default stop. The column's least width counts that place: the
+    // amount stays on its line and the column ends where it does, as for a cell of the amount
+    // alone.
+    let amount = "<w:t>12.34</w:t>";
+    let alone = decimal_cell_step("", amount);
+    let decimal = r#"<w:tab w:val="decimal" w:pos="1100"/>"#;
+    assert_eq!(decimal_cell_step(decimal, amount), alone);
+    assert_eq!(
+        decimal_cell_step(decimal, &format!("<w:tab/>{amount}")),
+        alone
+    );
+}
+
 #[test]
 fn autofit_respects_explicit_tbl_w_and_indented_room() {
     // Explicit tblW=5000 scales two equal 3000-twip cells down to 2500 twips each;
