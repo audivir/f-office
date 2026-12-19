@@ -433,6 +433,10 @@ value = "Ink"
 [quirks.FractionGapMinimum]
 value = "Exact"
 
+# The first glyph of a part of a stacked fraction's lowest script level gives the part its own row.
+[quirks.GapRow]
+value = "FirstFace"
+
 # A radical's root sign stands at its place at the size, to the nearest dot.
 [quirks.RootSignPlace]
 value = "Nearest"

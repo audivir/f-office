@@ -344,6 +344,20 @@ impl ShaperSettings {
         }
     }
 
+    /// Whether a glyph of an equation that stands at `place` can give a part of a stacked
+    /// fraction its own row, from which a gap rule measures the part's ink: every glyph, or only
+    /// one that stands where the shifts of the parts that hold it put it, since a glyph at a place
+    /// of its own in whole dots keeps no shift rest.
+    #[must_use]
+    pub(crate) fn gives_gap_row(self, place: super::face::MathPlace) -> bool {
+        match self.quirks.gap_row {
+            // quirk: GapRow::FirstFace (src/quirks.rs)
+            crate::quirks::GapRow::FirstFace => true,
+            // quirk: GapRow::ShiftedFace (src/quirks.rs)
+            crate::quirks::GapRow::ShiftedFace => place == super::face::MathPlace::Shifted,
+        }
+    }
+
     /// The drawn lift of a part of an equation with the drawn lift `lift` that a gap rule moves
     /// by `by` away from its base or its bar, whose drawn lift is `reference`: with whole dots,
     /// the part stands at the farther, in the move's direction, of its place with its own lift

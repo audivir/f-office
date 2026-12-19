@@ -5567,6 +5567,7 @@ impl<'a> Shaper<'a> {
                 crate::props::MathScript::delimiter_role,
             ),
             shift_rest: Length::ZERO,
+            place: face::MathPlace::Shifted,
             drawn_lift: Length::ZERO,
             room_limit: RoomLimit::default(),
         }
@@ -5731,7 +5732,7 @@ impl<'a> Shaper<'a> {
         drawn.rise = self.settings.dot.snap(f.rise + by);
         drawn.raised = drawn.rise;
         drawn.math.room = MathRoom::Ink { leading };
-        drawn.math.shift_rest = Length::ZERO;
+        drawn.math.stand_at_own_place();
         self.draw_variant(glyph, (f, drawn), id);
         grown
     }
@@ -5954,7 +5955,7 @@ impl<'a> Shaper<'a> {
         };
         let mut grown = f;
         grown.rise = self.settings.dot.snap(target_mid - middle);
-        grown.math.shift_rest = Length::ZERO;
+        grown.math.stand_at_own_place();
         if skewed || id != glyph.id {
             grown.raised = grown.rise;
             grown.math.room = MathRoom::Ink { leading };

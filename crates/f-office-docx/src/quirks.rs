@@ -3543,6 +3543,27 @@ pub enum FractionGapMinimum {
 }
 quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 
+/// Which glyph gives a part of a stacked fraction (`m:f`) its own row, from which the gap rule of
+/// `FractionGapMinimum::WholeDotsUp` measures the ink of the part at the exact places of its
+/// glyphs: the first glyph of the part's lowest script level, or the first of those that stands
+/// where the shifts of the parts that hold it put it. A glyph at a place of its own in whole dots,
+/// as a delimiter that grows, a root sign or an accent, keeps no shift rest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GapRow {
+    /// The first glyph of the part's lowest script level, also one at a place of its own.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FirstFace,
+    /// The first glyph of the part's lowest script level that stands where the shifts of the
+    /// parts that hold it put it; the first glyph of that level where none does.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    ShiftedFace,
+}
+quirk!(GapRow: FirstFace, ShiftedFace);
+
 /// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
 /// the sign's ink the bar's thickness above the middle of the element's height, whose top is at
 /// least the font's `FlattenedAccentBaseHeight`, and in a display the bar's top at least the
@@ -10391,6 +10412,8 @@ pub struct Quirks {
     pub(crate) radical_bar_structures: RadicalBarStructures,
     /// See [`FractionGapMinimum`].
     pub(crate) fraction_gap_minimum: FractionGapMinimum,
+    /// See [`GapRow`].
+    pub(crate) gap_row: GapRow,
     /// See [`RootSignPlace`].
     pub(crate) root_sign_place: RootSignPlace,
     /// See [`GrownDelimiters`].
@@ -11173,6 +11196,7 @@ pub const NAMES: &[&str] = &[
     BarStructureDots::NAME,
     RadicalBarStructures::NAME,
     FractionGapMinimum::NAME,
+    GapRow::NAME,
     RootSignPlace::NAME,
     GrownDelimiters::NAME,
     PreScriptBox::NAME,
@@ -11647,6 +11671,7 @@ impl Quirks {
             bar_structure_dots: one(variant)?,
             radical_bar_structures: one(variant)?,
             fraction_gap_minimum: one(variant)?,
+            gap_row: one(variant)?,
             root_sign_place: one(variant)?,
             grown_delimiters: one(variant)?,
             pre_script_box: one(variant)?,
@@ -12089,6 +12114,7 @@ impl Quirks {
             |quirks| chosen(quirks.bar_structure_dots),
             |quirks| chosen(quirks.radical_bar_structures),
             |quirks| chosen(quirks.fraction_gap_minimum),
+            |quirks| chosen(quirks.gap_row),
             |quirks| chosen(quirks.root_sign_place),
             |quirks| chosen(quirks.grown_delimiters),
             |quirks| chosen(quirks.pre_script_box),

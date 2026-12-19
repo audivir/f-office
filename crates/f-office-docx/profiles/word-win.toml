@@ -1340,6 +1340,11 @@ value = "Boxes"
 [quirks.FractionGapMinimum]
 value = "WholeDotsUp"
 
+# The first glyph of a part of a stacked fraction's lowest script level that stands where the
+# shifts of its parts put it, not at a place of its own in whole dots, gives the part its own row.
+[quirks.GapRow]
+value = "ShiftedFace"
+
 # The device places a radical's root sign in whole dots: the element's box from its ink on the
 # nearest dots, its least top and the display gap at the size rounded up to whole dots, the
 # sign's ink and the bar's thickness at whole pixels per em, and the bar's top on the sign's box.

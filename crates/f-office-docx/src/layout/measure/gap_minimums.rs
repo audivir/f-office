@@ -504,22 +504,24 @@ fn lift_change(shaper: &Shaper, pieces: &[Piece], by: Length, reference: Length)
 }
 
 /// The face of the own row of the part `pieces`: its first face of the lowest script level,
-/// below the scripts and the parts of fractions that the part holds.
+/// below the scripts and the parts of fractions that the part holds, of those that can give the
+/// row where one can ([`crate::text::ShaperSettings::gives_gap_row`]).
 fn row_face(shaper: &Shaper, pieces: &[Piece]) -> Option<FaceIndex> {
-    let level = |face: FaceIndex| {
-        shaper
-            .faces()
-            .get(face)
-            .map_or(0, |found| match found.math.script_level {
+    let settings = shaper.settings();
+    let rank = |face: FaceIndex| {
+        shaper.faces().get(face).map_or((0, false), |found| {
+            let level = match found.math.script_level {
                 None => 0,
                 Some(f_office_fonts::ScriptLevel::Script) => 1,
                 Some(f_office_fonts::ScriptLevel::ScriptOfScript) => 2,
-            })
+            };
+            (level, !settings.gives_gap_row(found.math.place))
+        })
     };
     pieces
         .iter()
         .filter_map(face_of)
-        .min_by_key(|face| level(*face))
+        .min_by_key(|face| rank(*face))
 }
 
 /// Raises the script `pieces` by `by`, or lowers it when it is negative, to the nearest dot, as

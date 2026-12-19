@@ -298,6 +298,9 @@ pub struct MathFace {
     /// sets it to the part's exact place less its drawn place, and a glyph that stands at a
     /// place of its own in whole dots has none.
     pub shift_rest: Length,
+    /// Whether the run stands where the shifts of the parts that hold it put it, or at a place of
+    /// its own in whole dots ([`Self::stand_at_own_place`]).
+    pub place: MathPlace,
     /// The whole dots by which the device draws the run's glyphs, and the bars and lines that
     /// stand on them, above the place that the layout gives them: where the parts of an equation
     /// take their shift at their base's size rounded up to whole dots (`MathShiftSize`), the sum
@@ -349,6 +352,12 @@ impl RoomLimit {
 }
 
 impl MathFace {
+    /// Makes the run stand at a place of its own in whole dots, which keeps no shift rest.
+    pub fn stand_at_own_place(&mut self) {
+        self.shift_rest = Length::ZERO;
+        self.place = MathPlace::Own;
+    }
+
     /// Whether the run is math text inside an equation (`m:oMath`, excluding `m:nor`).
     pub fn is_equation(self) -> bool {
         self.role == MathRole::Equation
@@ -363,6 +372,18 @@ impl MathFace {
             || self.room != MathRoom::Lines
             || self.phantom
     }
+}
+
+/// Where a run of an equation stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum MathPlace {
+    /// Where the shifts of the parts that hold it put it, with their shift rest.
+    #[default]
+    Shifted,
+    /// At a place of its own in whole dots, which keeps no shift rest: a delimiter or an n-ary
+    /// operator that grows, a root sign, an accent over its base and the parts of a vertical
+    /// assembly.
+    Own,
 }
 
 /// How a line gives a run of an equation its room.
