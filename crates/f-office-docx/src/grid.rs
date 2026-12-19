@@ -103,22 +103,6 @@ impl Dot {
         f_office_units::div_round(Length::UNITS_PER_INCH * self.per, self.units)
     }
 
-    /// The math axis `axis`, in font units over units per em, in whole dots above the baseline
-    /// at the size of `pixels` dots per em, as the device places it: on the nearest dot, plus
-    /// the delta of the axis's device table `axis_device` at that size. The device table is its
-    /// first size in pixels per em and the delta in pixels at each size from it on.
-    #[must_use]
-    pub fn device_axis(self, pixels: i64, (axis, axis_device): ((i64, i64), (i64, &[i64]))) -> i64 {
-        let (units, em) = axis;
-        let (first, deltas) = axis_device;
-        let delta = usize::try_from(pixels - first)
-            .ok()
-            .and_then(|index| deltas.get(index))
-            .copied()
-            .unwrap_or(0);
-        self.count((self.dots(pixels) * units).div_round(em), Rounding::HalfUp) + delta
-    }
-
     /// `count` dots as a length, to the nearest half-EMU, a half up: exact at a resolution
     /// whose dot is a whole number of half-EMUs.
     #[must_use]
@@ -372,22 +356,6 @@ impl Device {
         }
     }
 
-    /// The shift rest of a limit of a grown n-ary operator that the layout moves to its place
-    /// around the grown variant, from its rest `rest` before the move, by the device's
-    /// `GrownLimitRest`: the move takes its glyphs by `by`, whole dots, and its exact place by
-    /// `exact`.
-    #[must_use]
-    pub fn grown_limit_rest(self, rest: Length, (by, exact): (Length, Length)) -> Length {
-        match self.quirks.grown_limit_rest {
-            // quirk: GrownLimitRest::Kept (src/quirks.rs)
-            crate::quirks::GrownLimitRest::Kept => rest,
-            // quirk: GrownLimitRest::Whole (src/quirks.rs)
-            crate::quirks::GrownLimitRest::Whole => Length::ZERO,
-            // quirk: GrownLimitRest::Exact (src/quirks.rs)
-            crate::quirks::GrownLimitRest::Exact => rest + exact - by,
-        }
-    }
-
     /// The top and the bottom edge of the bar of a stacked fraction of the size `size` above the
     /// fraction's baseline, whose middle lies at the math axis `axis` and which is the rule
     /// thickness `thickness` thick, each in font units over units per em, by the device's
@@ -413,15 +381,19 @@ impl Device {
             // quirk: FractionBarEdges::WholeDotsUp (src/quirks.rs)
             crate::quirks::FractionBarEdges::WholeDotsUp => {
                 let pixels = self.count(size, Rounding::Up);
-                let (units, em) = thickness;
+                let up = self.dots(pixels);
+                let at = |(units, em): (i64, i64)| (up * units).div_round(em);
+                let (first, deltas) = axis_device;
+                let delta = usize::try_from(pixels - first)
+                    .ok()
+                    .and_then(|index| deltas.get(index))
+                    .copied()
+                    .unwrap_or(0);
+                let axis = self.count(at(axis), Rounding::HalfUp) + delta;
                 let thickness = self.count(
-                    self.line_thickness(
-                        (self.dots(pixels) * units).div_round(em),
-                        LineRounding::SixtyFourths,
-                    ),
+                    self.line_thickness(at(thickness), LineRounding::SixtyFourths),
                     Rounding::HalfUp,
                 );
-                let axis = self.dot.device_axis(pixels, (axis, axis_device));
                 let bottom = axis - (thickness + 1).div_euclid(2);
                 (self.dots(bottom + thickness), self.dots(bottom))
             }

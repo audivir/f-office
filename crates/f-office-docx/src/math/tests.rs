@@ -848,7 +848,6 @@ fn tells_the_style_of_each_part() {
     let limit = MathStep::LowerLimit(Limit {
         operator: '∑',
         beside: false,
-        grows: false,
     });
     assert_eq!(display.inside(limit, None).style(), MathStyle::Script);
     assert_eq!(
@@ -1889,15 +1888,12 @@ fn stacks_the_limits_of_a_display_sum_over_and_under_it() {
         let limit = Limit {
             operator: '\u{2211}',
             beside: false,
-            grows: false,
         };
         let upper = display.inside(MathStep::UpperLimit(limit), Some(24));
         let lower = display.inside(MathStep::LowerLimit(limit), Some(24));
-        // The operator does not grow, so it stands on the math axis where the target puts it.
-        let large = display.large().on_axis('\u{2211}');
         assert_eq!(
             [scripts[2], scripts[4], scripts[7]],
-            [Some(upper), Some(large), Some(lower)]
+            [Some(upper), Some(display.large()), Some(lower)]
         );
         assert_eq!(read[4].props.size, Some(24));
     }
@@ -1927,18 +1923,13 @@ fn puts_the_limits_of_a_display_integral_beside_its_larger_glyph() {
         let limit = Limit {
             operator,
             beside: true,
-            grows: false,
         };
         let scripts: Vec<_> = read.iter().map(|r| r.props.math_script).collect();
         let lower = display.inside(MathStep::LowerLimit(limit), Some(24));
         let upper = display.inside(MathStep::UpperLimit(limit), Some(24));
         assert_eq!(
             [scripts[0], scripts[2], scripts[4]],
-            [
-                Some(display.large().on_axis(operator)),
-                Some(lower),
-                Some(upper)
-            ]
+            [Some(display.large()), Some(lower), Some(upper)]
         );
         assert_eq!(read[0].props.size, Some(24));
     }
@@ -2092,7 +2083,7 @@ fn draws_a_display_sum_without_limits_large() {
     assert_eq!(text(&read), "\u{2211}\u{2009}\u{1D458}");
     assert_eq!(
         read[0].props.math_script,
-        Some(MathScript::display().large().on_axis('\u{2211}'))
+        Some(MathScript::display().large())
     );
     assert_eq!(read[0].props.size, Some(24));
 }

@@ -6498,7 +6498,6 @@ fn parts_and_a_limit() -> [MathScript; 4] {
     let limit = MathStep::UpperLimit(Limit {
         operator: '\u{2211}',
         beside: false,
-        grows: false,
     });
     [
         numerator,
@@ -6613,7 +6612,6 @@ fn places_a_limit_of_normal_text_by_the_equation_math_font_under_its_limit_font(
     let sum = Limit {
         operator: '\u{2211}',
         beside: false,
-        grows: false,
     };
     let (upper, lower) = (MathStep::UpperLimit(sum), MathStep::LowerLimit(sum));
     // Under `LimitFont::EquationMathFont`, a limit of normal text in a font without a `MATH`
@@ -6666,7 +6664,6 @@ fn moves_a_limit_of_normal_text_as_a_script_under_its_own_font() {
     let sum = Limit {
         operator: '\u{2211}',
         beside: false,
-        grows: false,
     };
     // Under `LimitFont::OwnFont`, a limit of normal text in a font without a `MATH` table gets
     // no limit shift: it rises as a superscript and drops as a subscript.
@@ -6707,7 +6704,6 @@ fn places_the_limits_of_a_display_operator_by_its_ink() {
     let stacked = Limit {
         operator: '\u{2211}',
         beside: false,
-        grows: false,
     };
     assert_eq!(
         limit(MathStep::UpperLimit(stacked)),
@@ -6733,100 +6729,6 @@ fn places_the_limits_of_a_display_operator_by_its_ink() {
     );
     // A script of a display keeps the room of its lines.
     assert_eq!(limit(MathStep::Superscript).2, MathRoom::Lines);
-}
-
-/// The rise, the drawn rise and the raised part of a run of `half_points` half-points of a
-/// display in the parts `script`, with the variant `variant` of the quirk `DisplayNaryPlace`, in
-/// the fonts [`Operators`].
-fn display_operator_rise(
-    variant: crate::quirks::DisplayNaryPlace,
-    (script, half_points): (MathScript, i64),
-) -> (Length, Length, Length) {
-    let (theme, table) = (
-        crate::styles::Theme::default(),
-        crate::styles::FontTable::default(),
-    );
-    let settings = super::ShaperSettings::base_with(|p| p.with_variant(variant));
-    let mut shaper = super::Shaper::new(&Operators, &theme, &table, &settings);
-    let run = RunProps {
-        size: Some(half_points),
-        math_script: Some(script),
-        ..RunProps::default()
-    };
-    let face = shaper.face(&run, true).unwrap();
-    let face = &shaper.faces[face.0];
-    (face.rise, face.drawn_rise(), face.raised)
-}
-
-/// A limit of the display's sum that does not grow, under and over it.
-const STACKED: Limit = Limit {
-    operator: '\u{2211}',
-    beside: false,
-    grows: false,
-};
-
-#[test]
-fn stands_a_display_operator_on_the_axis_and_draws_it_where_the_device_puts_its_variant() {
-    use crate::quirks::DisplayNaryPlace::{Baseline, DeviceBox};
-    let large = MathScript::display().large().on_axis('\u{2211}');
-    let zero = Length::ZERO;
-    // On its baseline, the operator stays there.
-    assert_eq!(
-        display_operator_rise(Baseline, (large, 24)),
-        (zero, zero, zero)
-    );
-    // At 12 pt, the middle of the variant's ink, 275 of its 1000 units, lies 3.3 pt above the
-    // baseline, and the axis 585/2048 of 12 pt, 3.43 pt: the operator's exact place rises
-    // 0.13 pt, one dot of 0.24 pt, and its line takes the room of its ink there. The device, at
-    // 50 dots per em, puts the ink from -35 dots to 62.5, 63, and the axis at 14.28 dots, 14, and
-    // one more by its device table at 50 pixels: the variant's bottom stands half of its 98 dots
-    // below the axis, at -34, one dot higher too.
-    let dot = hundredths(24);
-    assert_eq!(
-        display_operator_rise(DeviceBox, (large, 24)),
-        (dot, dot, dot)
-    );
-    // At 13 pt the exact place rises 0.14 pt, one dot, but the device, at 54.17 dots rounded up
-    // to 55, puts the ink from -38.5 dots, -38, to 68.75, 69, and the axis at 15.71 dots, 16:
-    // the variant's bottom stands the larger half of its 107 dots, 54, below the axis, at -38,
-    // and the device draws it on the baseline.
-    assert_eq!(
-        display_operator_rise(DeviceBox, (large, 26)),
-        (dot, zero, dot)
-    );
-    // The limits of an operator that grows keep their places by its first variant.
-    let grown = Limit {
-        grows: true,
-        ..STACKED
-    };
-    let grown = MathScript::display().inside(MathStep::UpperLimit(grown), None);
-    assert_eq!(
-        display_operator_rise(DeviceBox, (grown, 24)).0,
-        hundredths(1800)
-    );
-}
-
-#[test]
-fn moves_the_limits_of_a_display_operator_with_its_exact_place() {
-    let rise = |step| {
-        let script = MathScript::display().inside(step, None);
-        display_operator_rise(crate::quirks::DisplayNaryPlace::DeviceBox, (script, 24))
-    };
-    // At 12 pt the variant's exact place rises 0.13 pt, and its limits rise with it, drawn and
-    // with their lines' room on their nearest dots: the upper one from 18 pt to 18.13 pt,
-    // 18.24 pt, and the lower one from -14.4 pt to -14.27 pt, -14.16 pt.
-    let upper = hundredths(1824);
-    assert_eq!(rise(MathStep::UpperLimit(STACKED)), (upper, upper, upper));
-    let lower = hundredths(-1416);
-    assert_eq!(rise(MathStep::LowerLimit(STACKED)), (lower, lower, lower));
-    // Beside the operator, from 11.52 pt to 11.65 pt, 11.76 pt, and from -10.8 pt to -10.67 pt,
-    // -10.56 pt.
-    let beside = Limit {
-        beside: true,
-        ..STACKED
-    };
-    assert_eq!(rise(MathStep::UpperLimit(beside)).0, hundredths(1176));
-    assert_eq!(rise(MathStep::LowerLimit(beside)).0, hundredths(-1056));
 }
 
 #[test]
