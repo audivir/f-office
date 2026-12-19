@@ -40,6 +40,11 @@ impl<'t> Marks<'t> {
         }
     }
 
+    /// Whether the changes have a date.
+    pub(super) const fn dated(&self) -> bool {
+        self.date.is_some()
+    }
+
     /// The IDs that the marks gave.
     pub(super) const fn given(&self) -> Range<u64> {
         self.first..self.next
@@ -136,7 +141,7 @@ pub(super) enum Piece {
 /// What an edit puts in place of its node.
 #[derive(Clone, Debug)]
 enum Content {
-    Markup(String),
+    Xml(String),
     /// The run, written again as the runs of its pieces.
     Run(Vec<Piece>),
 }
@@ -173,7 +178,7 @@ impl Edits {
 
     /// Puts `markup` in place of the node `node`.
     pub(super) fn replace(&mut self, node: NodeId, markup: String) {
-        self.replaced.insert(node, Content::Markup(markup));
+        self.replaced.insert(node, Content::Xml(markup));
     }
 
     /// Writes the run `run` again as the runs of `pieces`.
@@ -278,7 +283,7 @@ impl Edits {
         match edit {
             Edit::Replace(node) => {
                 let markup = match self.replaced.remove(&node) {
-                    Some(Content::Markup(markup)) => markup,
+                    Some(Content::Xml(markup)) => markup,
                     Some(Content::Run(pieces)) => rewritten_run(part, doc, node, &pieces, marks),
                     None => return Ok(()),
                 };

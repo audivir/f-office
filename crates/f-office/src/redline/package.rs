@@ -114,10 +114,7 @@ impl<'a> Docx<'a> {
     }
 
     fn rels(&self, part: &str) -> &[Relationship] {
-        self.relationships
-            .get(part)
-            .map(Vec::as_slice)
-            .unwrap_or_default()
+        self.relationships.get(part).map_or_default(Vec::as_slice)
     }
 
     /// The target of the main part's first relationship whose type ends with `end`, when it is
@@ -345,7 +342,7 @@ struct Story<'s> {
     roots: (NodeId, NodeId),
 }
 
-impl<'d, 'a, 't> Run<'d, 'a, 't> {
+impl Run<'_, '_, '_> {
     /// Compares every story of the two packages and plans their edits.
     fn stories(&mut self) -> Result<(), EditError> {
         let (main, revised_main) = (self.original.main, self.revised.main);
@@ -538,18 +535,17 @@ impl<'d, 'a, 't> Run<'d, 'a, 't> {
         else {
             return Ok(String::new());
         };
-        let id = match self.created.get(b) {
-            Some((_, id)) => id.clone(),
-            None => {
-                let rel_type = relationship_type(revised, b);
-                let (name, id) =
-                    (self.shared.carry.import).add_part(original.main, &rel_type, b, Vec::new())?;
-                let content = self.inserted_part(new, &name, revised.rels(b))?;
-                self.shared.carry.import.fill_part(&name, content);
-                self.new_parts.push(name.clone());
-                self.created.insert(b.to_owned(), (name, id.clone()));
-                id
-            }
+        let id = if let Some((_, id)) = self.created.get(b) {
+            id.clone()
+        } else {
+            let rel_type = relationship_type(revised, b);
+            let (name, id) =
+                (self.shared.carry.import).add_part(original.main, &rel_type, b, Vec::new())?;
+            let content = self.inserted_part(new, &name, revised.rels(b))?;
+            self.shared.carry.import.fill_part(&name, content);
+            self.new_parts.push(name.clone());
+            self.created.insert(b.to_owned(), (name, id.clone()));
+            id
         };
         let doc = old_main.original();
         let names = Names::of(doc, sect);
@@ -749,24 +745,22 @@ impl<'d, 'a, 't> Run<'d, 'a, 't> {
         let new_root = new.original().root().map_err(part_error)?;
         let held = (original.related(end))
             .and_then(|name| Some((name, original.parts.get(name)?.original().root().ok()?)));
-        let (name, scope) = match held {
-            Some((name, root)) => (
+        let (name, scope) = if let Some((name, root)) = held {
+            (
                 name.to_owned(),
                 original
                     .parts
                     .get(name)
-                    .map(|part| part.original().namespaces_in_scope(root))
-                    .unwrap_or_default(),
-            ),
-            None => {
-                let rel_type = relationship_type(revised, b);
-                let (name, _) =
-                    self.shared
-                        .carry
-                        .import
-                        .add_part(original.main, &rel_type, b, Vec::new())?;
-                (name, new.original().namespaces_in_scope(new_root))
-            }
+                    .map_or_default(|part| part.original().namespaces_in_scope(root)),
+            )
+        } else {
+            let rel_type = relationship_type(revised, b);
+            let (name, _) =
+                self.shared
+                    .carry
+                    .import
+                    .add_part(original.main, &rel_type, b, Vec::new())?;
+            (name, new.original().namespaces_in_scope(new_root))
         };
         let mut markup = String::new();
         for note in &new_ones {
@@ -782,21 +776,20 @@ impl<'d, 'a, 't> Run<'d, 'a, 't> {
                 markup.push_str(&carried);
             }
         }
-        match held {
-            Some((_, root)) => self.edits.entry(name).or_default().last(root, &markup),
-            None => {
-                let doc = new.original();
-                let (open, close) = tags(new, new_root);
-                let special: String = (doc.child_elements(new_root))
-                    .filter(|&child| doc.attribute(child, Some(W_NS), "type").is_some())
-                    .filter_map(|child| slice(new, child))
-                    .collect();
-                let xml = format!(
-                    r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>{open}{special}{markup}{close}"#
-                );
-                self.shared.carry.import.fill_part(&name, xml.into_bytes());
-                self.new_parts.push(name);
-            }
+        if let Some((_, root)) = held {
+            self.edits.entry(name).or_default().last(root, &markup)
+        } else {
+            let doc = new.original();
+            let (open, close) = tags(new, new_root);
+            let special: String = (doc.child_elements(new_root))
+                .filter(|&child| doc.attribute(child, Some(W_NS), "type").is_some())
+                .filter_map(|child| slice(new, child))
+                .collect();
+            let xml = format!(
+                r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>{open}{special}{markup}{close}"#
+            );
+            self.shared.carry.import.fill_part(&name, xml.into_bytes());
+            self.new_parts.push(name);
         }
         Ok(())
     }
@@ -899,8 +892,7 @@ fn without_controls(
 fn relationship_type(revised: &Docx<'_>, part: &str) -> String {
     (revised.rels(revised.main).iter())
         .find(|rel| rel.target == part)
-        .map(|rel| rel.rel_type.clone())
-        .unwrap_or_default()
+        .map_or_default(|rel| rel.rel_type.clone())
 }
 
 /// The start tag `open` with the value of its attribute `{prefix}id` set to `id`.
@@ -928,11 +920,10 @@ fn relationship_prefix(doc: &XmlDoc, node: NodeId) -> (String, String) {
     let held = (doc.namespaces_in_scope(node).into_iter()).find(|(prefix, uri)| {
         !prefix.is_empty() && RELATIONSHIP_ATTRIBUTES.contains(&uri.as_str())
     });
-    match held {
-        Some((prefix, _)) => (prefix, String::new()),
-        None => {
-            let [uri, _] = RELATIONSHIP_ATTRIBUTES;
-            ("r".to_owned(), format!(r#" xmlns:r="{uri}""#))
-        }
+    if let Some((prefix, _)) = held {
+        (prefix, String::new())
+    } else {
+        let [uri, _] = RELATIONSHIP_ATTRIBUTES;
+        ("r".to_owned(), format!(r#" xmlns:r="{uri}""#))
     }
 }

@@ -55,6 +55,10 @@ const MARKERS: [&str; 16] = [
 /// leaves out: the language of the text for proofing and the switch that turns proofing off.
 const UNSEEN_RUN_PROPERTIES: [&str; 2] = ["lang", "noProof"];
 
+/// The most characters of a clause's label that is a piece of text that ends with a bracket,
+/// such as `(viii)`.
+const MAX_LABEL: usize = 6;
+
 /// The paragraph properties that the paragraph's own comparison leaves out: the properties of
 /// its mark, its section, and an earlier change.
 pub(super) const OTHER_PARAGRAPH_PROPERTIES: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
@@ -198,18 +202,39 @@ impl Paragraph {
             .map(|token| token.text.as_str())
     }
 
-    /// The label of its clause: its first two tokens other than white space when a digit is
-    /// among them, such as `4.2` or `Section 4`, or when a mark of punctuation comes before a
-    /// short word, such as `(a`; else none.
+    /// The label of its clause: its first piece of text when it holds a digit, such as `4.2`
+    /// or `12(b)`, or when it is a short piece that ends with a bracket, such as `(a)` or
+    /// `iv)`; or its first two pieces when the second holds a digit, such as `Section 4`;
+    /// else none. A piece is a run of words and marks between white space, and the pieces end
+    /// at the first element, such as a tab.
     pub(super) fn label(&self) -> Option<String> {
-        let mut words = self.tokens.iter().filter(|token| token.kind != Kind::Space);
-        let first = words.next()?;
-        let second = words.next()?;
-        let numbered = |token: &Token| token.text.chars().any(|ch| ch.is_ascii_digit());
-        let marked =
-            first.kind == Kind::Mark && second.kind == Kind::Word && second.text.len() <= 3;
-        let counted = first.kind.is_text() && (numbered(first) || numbered(second));
-        (marked || counted).then(|| format!("{}{}", first.text, second.text))
+        let mut pieces = self.pieces();
+        let first = pieces.next()?;
+        let numbered = |piece: &str| piece.chars().any(|ch| ch.is_ascii_digit());
+        let bracketed = first.ends_with(')') && first.chars().count() <= MAX_LABEL;
+        if numbered(&first) || bracketed {
+            return Some(first);
+        }
+        let second = pieces.next()?;
+        numbered(&second).then(|| format!("{first} {second}"))
+    }
+
+    /// The pieces of its text before its first element: the runs of its words and marks
+    /// between white space, after the edges of the containers that it starts with.
+    fn pieces(&self) -> impl Iterator<Item = String> + '_ {
+        let mut tokens = (self.tokens.iter())
+            .skip_while(|token| matches!(token.kind, Kind::Space | Kind::Start | Kind::End))
+            .peekable();
+        std::iter::from_fn(move || {
+            let mut piece = String::new();
+            while let Some(token) =
+                tokens.next_if(|token| matches!(token.kind, Kind::Word | Kind::Mark))
+            {
+                piece.push_str(&token.text);
+            }
+            while tokens.next_if(|token| token.kind == Kind::Space).is_some() {}
+            (!piece.is_empty()).then_some(piece)
+        })
     }
 }
 
@@ -368,8 +393,7 @@ impl Source<'_> {
         Paragraph {
             node,
             properties: properties
-                .map(|ppr| canonical(self.doc, ppr, &OTHER_PARAGRAPH_PROPERTIES))
-                .unwrap_or_default(),
+                .map_or_default(|ppr| canonical(self.doc, ppr, &OTHER_PARAGRAPH_PROPERTIES)),
             style: properties.and_then(|ppr| self.value(ppr, &["pStyle"])),
             list: properties.and_then(|ppr| {
                 Some((
@@ -522,7 +546,7 @@ impl Reader<'_, '_> {
         } else {
             canonical_element(doc, node, self.source.targets)
         };
-        let formats = run.map(|run| vec![self.format(run, 0)]).unwrap_or_default();
+        let formats = run.map_or_default(|run| vec![self.format(run, 0)]);
         self.push(Token {
             kind: Kind::Anchor,
             key: format!("\u{1}{}{key}", self.keys),
@@ -605,9 +629,7 @@ impl Reader<'_, '_> {
 
 /// The properties of the run `run` of `doc` as they compare.
 pub(super) fn run_properties(doc: &XmlDoc, run: NodeId) -> String {
-    (doc.child(run, W_NS, "rPr"))
-        .map(|rpr| canonical(doc, rpr, &UNSEEN_RUN_PROPERTIES))
-        .unwrap_or_default()
+    (doc.child(run, W_NS, "rPr")).map_or_default(|rpr| canonical(doc, rpr, &UNSEEN_RUN_PROPERTIES))
 }
 
 /// Whether the character `next` starts a new piece after the text `before` of one class.
@@ -717,7 +739,7 @@ pub(super) fn canonical_element(
 /// namespace declaration, mark of an editing session, or ID of a drawing or a paragraph.
 fn compares(prefix: Option<&str>, local: &str) -> bool {
     prefix != Some("xmlns")
-        && !(prefix.is_none() && local == "xmlns")
+        && (prefix.is_some() || local != "xmlns")
         && !local.starts_with("rsid")
         && !matches!(local, "id" | "anchorId" | "editId" | "paraId" | "textId")
 }

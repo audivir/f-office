@@ -711,8 +711,8 @@ fn rewrite_pr_element(part: &XmlPart, pr_node: NodeKey, ctx: ReviewCtx<'_>) -> S
 
 /// The children of the properties `pr_node` of the local name `local` that a rejection of
 /// their change keeps around the saved ones, which the change does not record: before them the
-/// references of a section's headers and footers (CT_SectPrBase), and after them the
-/// properties of a paragraph's mark, rejected too, and its section (CT_PPrBase).
+/// references of a section's headers and footers (`CT_SectPrBase`), and after them the
+/// properties of a paragraph's mark, rejected too, and its section (`CT_PPrBase`).
 fn kept_by_reject(
     part: &XmlPart,
     pr_node: NodeKey,

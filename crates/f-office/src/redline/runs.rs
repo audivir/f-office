@@ -105,7 +105,7 @@ impl RunPlan {
     /// between two places of new content, and the new content at each place.
     fn text_pieces(&self, doc: &XmlDoc, node: NodeId, out: &mut Vec<Piece>) {
         let len = doc.text_content(node).len();
-        let ranges = self.texts.get(&node).map(Vec::as_slice).unwrap_or_default();
+        let ranges = self.texts.get(&node).map_or_default(Vec::as_slice);
         let action_at = |at: usize| {
             (ranges.iter())
                 .find(|(range, _)| range.start <= at && at < range.end)
@@ -136,15 +136,14 @@ impl RunPlan {
             let new = self.new.get(&(node, Spot::Text(from)));
             let action = action_at(from);
             let joins = new.is_none() && held.as_ref().is_some_and(|(_, last)| *last == action);
-            match (&mut held, joins) {
-                (Some((range, _)), true) => range.end = to,
-                _ => {
-                    push_text(node, held.take(), out);
-                    if let Some(markup) = new {
-                        out.push(Piece::New(markup.clone()));
-                    }
-                    held = Some((from..to, action));
+            if let (Some((range, _)), true) = (&mut held, joins) {
+                range.end = to
+            } else {
+                push_text(node, held.take(), out);
+                if let Some(markup) = new {
+                    out.push(Piece::New(markup.clone()));
                 }
+                held = Some((from..to, action));
             }
         }
         push_text(node, held, out);

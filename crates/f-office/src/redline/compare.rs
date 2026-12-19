@@ -277,7 +277,9 @@ impl<'t> Compare<'_, '_, 't> {
             }
             (i, j) = (a + 1, b + 1);
         }
-        if moves {
+        // The ranges of a move need the date of the change (`CT_MoveBookmark`), so that a
+        // redline without a date marks a moved paragraph deleted and inserted.
+        if moves && self.shared.marks.dated() {
             self.moved(old, new, &mut plan);
         }
         keep_last_mark(old, new, &mut plan);
@@ -426,8 +428,7 @@ impl<'t> Compare<'_, '_, 't> {
         let one = old_doc.child(old, W_NS, local);
         let two = new_doc.child(new, W_NS, local);
         let compared = |doc: &XmlDoc, node: Option<NodeId>| {
-            node.map(|node| canonical(doc, node, &[record]))
-                .unwrap_or_default()
+            node.map_or_default(|node| canonical(doc, node, &[record]))
         };
         if compared(old_doc, one) == compared(new_doc, two) {
             return;
@@ -435,11 +436,11 @@ impl<'t> Compare<'_, '_, 't> {
         let w = self.names.prefix.clone();
         let old_inner = children_markup(self.old.part, one, record);
         let new_inner = children_markup(self.new.part, two, record);
-        let declarations: String = (two.map(|two| needed(new_doc, two, &self.scope, false)))
-            .unwrap_or_default()
-            .iter()
-            .map(declaration)
-            .collect();
+        let declarations: String = (two
+            .map_or_default(|two| needed(new_doc, two, &self.scope, false)))
+        .iter()
+        .map(declaration)
+        .collect();
         let open = format!("<{w}{local}{declarations}>");
         let saved = format!("<{w}{local}>{old_inner}</{w}{local}>");
         let change = self.shared.marks.wrap(&self.names, record, &saved);

@@ -1,6 +1,7 @@
 //! Tier 1 & 2 tests for `MarkupMode::{NoMarkup, SimpleMarkup, AllMarkup, Original}` rendering
 //! and deterministic `f_office::redline(v1, v2)` algebraic duality & OOXML invariants.
 
+mod stories;
 mod writes;
 
 use f_office_docx::package_check::{PackageCheck, Severity};

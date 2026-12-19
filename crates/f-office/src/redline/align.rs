@@ -153,18 +153,16 @@ pub(super) fn heaviest(
     }
     let weights: Vec<Option<u32>> = (0..n * m).map(|at| weight(at / m, at % m)).collect();
     let weight = |i: usize, j: usize| weights.get(i * m + j).copied().flatten();
-    let table = totals(n, m, &weight);
-    let cols = m + 1;
-    let cell = |i: usize, j: usize| table.get(i * cols + j).copied().unwrap_or(0);
+    let table = Totals::of(n, m, &weight);
     let mut out = Vec::new();
     let (mut i, mut j) = (0, 0);
     while i < n && j < m {
-        let here = cell(i, j);
-        let takes = weight(i, j).is_some_and(|w| u64::from(w) + cell(i + 1, j + 1) == here);
+        let here = table.get(i, j);
+        let takes = weight(i, j).is_some_and(|w| u64::from(w) + table.get(i + 1, j + 1) == here);
         if takes {
             out.push((i, j));
             (i, j) = (i + 1, j + 1);
-        } else if cell(i + 1, j) == here {
+        } else if table.get(i + 1, j) == here {
             i += 1;
         } else {
             j += 1;
@@ -175,20 +173,34 @@ pub(super) fn heaviest(
 
 /// The table of the most total weight of the pairs of the items from `i` and from `j` on, by
 /// rows of `m + 1` cells.
-fn totals(n: usize, m: usize, weight: &dyn Fn(usize, usize) -> Option<u32>) -> Vec<u64> {
-    let cols = m + 1;
-    let mut table = vec![0u64; (n + 1) * cols];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            let cell = |i: usize, j: usize| table.get(i * cols + j).copied().unwrap_or(0);
-            let take = weight(i, j).map_or(0, |w| u64::from(w) + cell(i + 1, j + 1));
-            let best = take.max(cell(i + 1, j)).max(cell(i, j + 1));
-            if let Some(slot) = table.get_mut(i * cols + j) {
-                *slot = best;
+struct Totals {
+    cells: Vec<u64>,
+    cols: usize,
+}
+
+impl Totals {
+    fn of(n: usize, m: usize, weight: &dyn Fn(usize, usize) -> Option<u32>) -> Self {
+        let cols = m + 1;
+        let mut table = Self {
+            cells: vec![0u64; (n + 1) * cols],
+            cols,
+        };
+        for i in (0..n).rev() {
+            for j in (0..m).rev() {
+                let take = weight(i, j).map_or(0, |w| u64::from(w) + table.get(i + 1, j + 1));
+                let best = take.max(table.get(i + 1, j)).max(table.get(i, j + 1));
+                if let Some(slot) = table.cells.get_mut(i * cols + j) {
+                    *slot = best;
+                }
             }
         }
+        table
     }
-    table
+
+    /// The most total weight of the pairs of the items from `i` and from `j` on.
+    fn get(&self, i: usize, j: usize) -> u64 {
+        self.cells.get(i * self.cols + j).copied().unwrap_or(0)
+    }
 }
 
 /// Pairs each of `n` items in order with the heaviest of the `m` items after the last pair.

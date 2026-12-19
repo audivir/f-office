@@ -232,7 +232,7 @@ impl<'a> Marker<'a, '_, '_> {
         let mut out = self.open(node);
         let own = match (properties, keep_mark) {
             (Some(given), _) => given,
-            (None, true) => ppr.map(|ppr| self.copy(ppr)).unwrap_or_default(),
+            (None, true) => ppr.map_or_default(|ppr| self.copy(ppr)),
             (None, false) => {
                 let change = self.marks.empty(self.names, mark.local());
                 self.with_mark(ppr, &change)
@@ -304,9 +304,9 @@ impl<'a> Marker<'a, '_, '_> {
             if doc.element(child).is_none() || PLACES.iter().any(|local| self.is(child, local)) {
                 let markup = self.copy(child);
                 if held.is_empty() {
-                    out.push_str(&markup)
+                    out.push_str(&markup);
                 } else {
-                    held.push_str(&markup)
+                    held.push_str(&markup);
                 }
             } else if OUTSIDE.iter().any(|local| self.is(child, local)) {
                 self.flush(&mut held, &mut out, mark);
@@ -633,9 +633,7 @@ impl RunsCopy {
     /// Ends the copy of the run: its start tag and properties around its pieces.
     fn close_run(&mut self, marker: &mut Marker<'_, '_, '_>) {
         if let Some((run, pieces)) = self.run.take() {
-            let rpr = (marker.doc().child(run, W_NS, "rPr"))
-                .map(|rpr| marker.copy(rpr))
-                .unwrap_or_default();
+            let rpr = (marker.doc().child(run, W_NS, "rPr")).map_or_default(|rpr| marker.copy(rpr));
             let _ = write!(
                 self.held,
                 "{}{rpr}{pieces}{}",
@@ -672,7 +670,7 @@ impl RunsCopy {
     /// Closes the copy of the container `container`, when it is the last one open.
     fn end(&mut self, marker: &mut Marker<'_, '_, '_>, container: NodeId, mark: Mark) {
         self.end_run(marker);
-        if !self.open.last().is_some_and(|(open, _)| *open == container) {
+        if self.open.last().is_none_or(|(open, _)| *open != container) {
             return;
         }
         let Some((node, outside)) = self.open.pop() else {

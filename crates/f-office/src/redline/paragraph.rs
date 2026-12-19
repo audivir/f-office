@@ -79,11 +79,11 @@ impl Compare<'_, '_, '_> {
             "pPrChange",
             &format!("<{w}pPr>{saved}</{w}pPr>"),
         );
-        let declarations: String = (new_ppr.map(|node| needed(new_doc, node, &self.scope, false)))
-            .unwrap_or_default()
-            .iter()
-            .map(declaration)
-            .collect();
+        let declarations: String = (new_ppr
+            .map_or_default(|node| needed(new_doc, node, &self.scope, false)))
+        .iter()
+        .map(declaration)
+        .collect();
         let (open, close) = ppr.map_or_else(
             || (format!("<{w}pPr>"), format!("</{w}pPr>")),
             |ppr| tags(self.old.part, ppr),
@@ -238,8 +238,7 @@ impl Compare<'_, '_, '_> {
         let saved = children_markup(self.old.part, old_rpr, "rPrChange");
         let own = children_markup(self.new.part, new_rpr, "rPrChange");
         let declarations: String = (new_rpr
-            .map(|node| needed(self.new.doc(), node, &self.scope, false)))
-        .unwrap_or_default()
+            .map_or_default(|node| needed(self.new.doc(), node, &self.scope, false)))
         .iter()
         .map(declaration)
         .collect();
@@ -285,14 +284,14 @@ impl Compare<'_, '_, '_> {
     fn place(&mut self, atom: &Atom, after: bool, markup: &str, plan: &mut RunPlan) {
         match (atom, after) {
             (Atom::Text { node, range, .. }, true) => {
-                plan.insert(*node, Spot::Text(range.end), markup)
+                plan.insert(*node, Spot::Text(range.end), markup);
             }
             (Atom::Text { node, range, .. }, false) => {
-                plan.insert(*node, Spot::Text(range.start), markup)
+                plan.insert(*node, Spot::Text(range.start), markup);
             }
             (Atom::Element { run: Some(_), node }, true) => plan.insert(*node, Spot::After, markup),
             (Atom::Element { run: Some(_), node }, false) => {
-                plan.insert(*node, Spot::Before, markup)
+                plan.insert(*node, Spot::Before, markup);
             }
             (Atom::Element { run: None, node }, true) => self.edits.after(*node, markup),
             (Atom::Element { run: None, node }, false) => self.edits.before(*node, markup),

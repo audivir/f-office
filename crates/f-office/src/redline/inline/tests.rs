@@ -108,8 +108,8 @@ fn marks_a_word_with_other_run_properties_as_a_change_of_format() {
 
 #[test]
 fn keeps_a_change_on_one_side_of_a_tab() {
-    let old = tokens(r#"<w:p><w:r><w:t>one</w:t><w:tab/><w:t>two</w:t></w:r></w:p>"#);
-    let new = tokens(r#"<w:p><w:r><w:t>uno</w:t><w:tab/><w:t>two</w:t></w:r></w:p>"#);
+    let old = tokens(r"<w:p><w:r><w:t>one</w:t><w:tab/><w:t>two</w:t></w:r></w:p>");
+    let new = tokens(r"<w:p><w:r><w:t>uno</w:t><w:tab/><w:t>two</w:t></w:r></w:p>");
     assert_eq!(shown(&old, &new), "[-one-][+uno+]|two");
 }
 
