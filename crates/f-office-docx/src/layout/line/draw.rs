@@ -807,11 +807,11 @@ impl Layout<'_> {
         let total_dots = self
             .device
             .count(target_end_dot - natural.end_dot, Rounding::HalfUp);
-        // The bias and the segment of the device's own edge check: the line's numbers hold a
-        // limit and a segment that never stop its steps, because such a line steps without it.
-        let (bias, segment) = match self.device.advances() {
-            crate::grid::Advances::RightEdge { bias, segment, .. } => (bias, segment),
-            crate::grid::Advances::PdfSteps => (Length::ZERO, Length::ZERO),
+        // The segment of the device's own edge check: the line's numbers hold a limit and a
+        // segment that never stop its steps, because such a line steps without it.
+        let segment = match self.device.advances() {
+            crate::grid::Advances::RightEdge { segment, .. } => segment,
+            crate::grid::Advances::PdfSteps => Length::ZERO,
         };
         let dots = match (slots, natural.start_dot, natural.start_exact) {
             (decisions::DeviceSlots::ClusterGaps, Some(start), _) if total_dots >= 0 => {
@@ -822,7 +822,7 @@ impl Layout<'_> {
                 total_dots,
                 (start, exact),
                 (&natural.slots, &natural.drifts),
-                (params::THAI_SLOT_AHEAD, bias, segment),
+                (params::THAI_SLOT_AHEAD, segment),
             ),
             _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
         };
@@ -3906,16 +3906,18 @@ fn placed_slot_dots(
 /// place, both counted from the line's first glyph (`start`: its natural dot and its exact
 /// place), until the slots have given back the whole room. The exact place is the piece's place
 /// in half-EMUs with the slot's drift, what rounding took from the advances before it, so that a
-/// piece exactly `ahead` right of it stays. Where that place lies within the first `segment` of
-/// the line, the piece may lie `bias` further ahead: the bias and the segment of the device's
-/// edge check. What the line has not given back by its last slot, less one dot, goes one dot
-/// each to the last slots, from the last backward: such a line ends one dot right of its room.
+/// piece exactly `ahead` right of it stays. Where the piece's place lies within the first
+/// `segment` of the line, the segment of the device's edge check, its exact place counts as that
+/// check counts it there, scaled by the device's exact scale ([`Device::exact_scale`]), so that
+/// the piece may lie further ahead the further it lies along the segment. What the line has not
+/// given back by its last slot, less one dot, goes one dot each to the last slots, from the last
+/// backward: such a line ends one dot right of its room.
 fn pulled_slot_dots(
     device: &Device,
     total_dots: i64,
     (start_dot, start_exact): (Length, Length),
     (slots, drifts): (&[(usize, Length, Length)], &[Exact]),
-    (ahead, bias, segment): (Length, Length, Length),
+    (ahead, segment): (Length, Length),
 ) -> Vec<i64> {
     let mut given = 0_i64;
     let mut dots: Vec<i64> = slots
@@ -3923,10 +3925,14 @@ fn pulled_slot_dots(
         .enumerate()
         .map(|(k, &(_, after, exact_after))| {
             let place = after - start_dot - device.dots(given);
-            let limit = if place < segment { ahead + bias } else { ahead };
+            let scale = if place < segment {
+                device.exact_scale()
+            } else {
+                (1, 1)
+            };
             let drift = drifts.get(k).copied().unwrap_or(Exact::ZERO);
-            let lead = place - (exact_after - start_exact) - limit;
-            if given + total_dots < 0 && drift.is_below(lead) {
+            let exact = (exact_after - start_exact, scale);
+            if given + total_dots < 0 && drift.counted_is_below(exact, place - ahead) {
                 given += 1;
                 -1
             } else {
@@ -7294,8 +7300,8 @@ mod tests {
     }
 
     /// The limit of 3.5 dots with no first segment, the same along the whole line.
-    fn limits_without_segment() -> (Length, Length, Length) {
-        (Length::from_units(10_668), Length::ZERO, Length::ZERO)
+    fn limits_without_segment() -> (Length, Length) {
+        (Length::from_units(10_668), Length::ZERO)
     }
 
     /// The pulls of a line of `count` slots of [`ahead_slots`] that starts at zero with the room
@@ -7371,39 +7377,33 @@ mod tests {
     }
 
     #[test]
-    fn pulled_slot_dots_allow_the_bias_within_the_first_segment() {
-        let device = Device::per_inch(600).unwrap();
-        // Within the first segment of the line, a glyph may lie the bias further ahead: 3.52 dots
-        // is within 3.5 dots and a bias of 127 half-EMUs, and 3.6 dots is not. Past the segment,
-        // 3.52 dots is too far.
-        let first = (
-            Length::from_units(10_668),
-            Length::from_units(127),
-            device.dots(1_024),
-        );
-        let two = |from: i64| {
-            vec![
-                (
-                    1,
-                    device.dots(from),
-                    device.dots(from) - Length::from_units(10_729),
-                ),
-                (
-                    2,
-                    device.dots(from + 57),
-                    device.dots(from + 57) - Length::from_units(10_973),
-                ),
-            ]
+    fn pulled_slot_dots_scale_the_exact_places_within_the_first_segment() {
+        let device =
+            Device::per_inch(600)
+                .unwrap()
+                .with_advances(crate::grid::Advances::RightEdge {
+                    bias: Length::ZERO,
+                    limit: Length::ZERO,
+                    segment: Length::ZERO,
+                    point_steps: std::num::NonZeroU32::new(1_024),
+                    start: f_office_paint::WriterOffset::NONE,
+                });
+        // Within the first segment of 1,024 dots, the exact place counts scaled by 12,801/12,800:
+        // a glyph 3.52 dots ahead of it at 57 dots still lies more than 3.5 dots ahead, and at
+        // 900 dots, where the scale adds 0.07 dots, it does not. Past the segment it does again.
+        let limits = (Length::from_units(10_668), device.dots(1_024));
+        let pulled = |at: i64| {
+            let slots = [(
+                1,
+                device.dots(at),
+                device.dots(at) - Length::from_units(10_729),
+            )];
+            let origin = (Length::ZERO, Length::ZERO);
+            super::pulled_slot_dots(&device, -1, origin, (&slots, &[]), limits)
         };
-        let origin = (Length::ZERO, Length::ZERO);
-        assert_eq!(
-            super::pulled_slot_dots(&device, -1, origin, (&two(57), &[]), first),
-            vec![0, -1]
-        );
-        assert_eq!(
-            super::pulled_slot_dots(&device, -1, origin, (&two(1_100), &[]), first),
-            vec![-1, 0]
-        );
+        assert_eq!(pulled(57), vec![-1]);
+        assert_eq!(pulled(900), vec![0]);
+        assert_eq!(pulled(1_100), vec![-1]);
     }
 
     #[test]
@@ -7414,7 +7414,7 @@ mod tests {
         // whole half-EMUs.
         let at = device.dots(100);
         let slots = [(1, at, at - ahead - Length::from_units(1))];
-        let limits = (ahead, Length::ZERO, Length::ZERO);
+        let limits = (ahead, Length::ZERO);
         let pulled = |drift: Exact| {
             super::pulled_slot_dots(
                 &device,

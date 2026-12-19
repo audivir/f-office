@@ -639,11 +639,12 @@ pub enum ThaiDeviceSlots {
     /// it back one dot at a time instead: in order along the line, the glyph after a slot moves
     /// one dot left, with every glyph after it, where its place by the device's steps would lie
     /// more than `THAI_SLOT_AHEAD` right of its exact place, both counted from the line's first
-    /// glyph, until the line has given back its whole room. Within the first segment of the
-    /// device's edge check from the line's first glyph, the glyph may lie the edge check's bias
-    /// further ahead. What is left by the last slot, less one dot, goes one dot each to the last
-    /// slots that gave none, from the last backward, so that such a line ends one dot right of its
-    /// room.
+    /// glyph, until the line has given back its whole room. The exact place adds the glyphs'
+    /// exact advances as the edge check counts them, and within the first segment of the
+    /// device's edge check from the line's first glyph it counts scaled as that check counts it,
+    /// by the device's exact scale. What is left by the last slot, less one dot, goes one dot
+    /// each to the last slots that gave none, from the last backward, so that such a line ends
+    /// one dot right of its room.
     ///
     /// - class: undocumented
     /// - status: derived

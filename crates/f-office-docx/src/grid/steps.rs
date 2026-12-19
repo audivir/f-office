@@ -1759,9 +1759,15 @@ impl Exact {
         )
     }
 
-    /// Whether this length is shorter than `length`.
-    pub(crate) fn is_below(self, length: Length) -> bool {
-        self.lost < i128::from(length.units()) * self.per
+    /// Whether the length `length` plus this one, scaled by `numerator / denominator`, is shorter
+    /// than `other`.
+    pub(crate) fn counted_is_below(
+        self,
+        (length, scale): (Length, (i64, i64)),
+        other: Length,
+    ) -> bool {
+        let (numerator, denominator) = self.counted(length, scale);
+        numerator < i128::from(other.units()) * denominator
     }
 
     /// The length `length` plus this one, scaled by `numerator / denominator`, as a numerator
