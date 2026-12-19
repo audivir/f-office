@@ -134,7 +134,7 @@ fn end(
             width,
             top: drawn.bar_top,
             thickness: lengths.rule,
-            drawn: (drawn.bar_top, lengths.rule),
+            drawn: (drawn.drawn_bar_top, lengths.rule),
             beyond: (Length::ZERO, Length::ZERO),
             clear: lengths.extra_ascender,
             of: VinculumOf::Radical,

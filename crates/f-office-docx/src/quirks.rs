@@ -3564,7 +3564,9 @@ pub enum RootSignPlace {
     /// to the nearest 1/64 of a dot and then to the nearest dot. The sign's ink middle lies that
     /// thickness above the middle of the element's box, a half dot down. In a display, the bar's
     /// top lies at least that thickness and `RadicalDisplayStyleVerticalGap` at the size rounded
-    /// up to whole dots above the box's top, on the nearest dot, a half up.
+    /// up to whole dots above the box's top, on the nearest dot, a half up. The device draws
+    /// the sign and its bar there; the room that they give their line and the place of a degree
+    /// stay at the place of `Nearest`.
     ///
     /// - class: undocumented
     /// - status: measured

@@ -65,16 +65,20 @@ pub struct RadicalElement {
     pub box_dots: Option<(Length, Length)>,
 }
 
-/// A root sign as drawn: the bottom and the top of its ink above the line's baseline, and the
-/// height of its bar's top above the sign's own baseline, on a dot.
+/// A root sign once placed: the bottom and the top of its ink above the line's baseline at its
+/// place in the layout, and the height of its bar's top above the baseline of the sign as
+/// drawn, in the layout and as the device draws it, on a dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RootSign {
-    /// The bottom of the sign's ink above the line's baseline.
+    /// The bottom of the sign's ink above the line's baseline, in the layout.
     pub low: Length,
-    /// The top of the sign's ink above the line's baseline.
+    /// The top of the sign's ink above the line's baseline, in the layout.
     pub high: Length,
-    /// The top of the bar above the sign's baseline, on a dot.
+    /// The top of the bar above the drawn sign's baseline in the layout, which gives the
+    /// bar's room in its line, on a dot.
     pub bar_top: Length,
+    /// The top of the bar above the drawn sign's baseline as the device draws it, on a dot.
+    pub drawn_bar_top: Length,
 }
 
 impl Shaper<'_> {
@@ -125,8 +129,10 @@ impl Shaper<'_> {
     /// further where that place leaves less than the gap between the top of the element's
     /// height and the bar: the top of its ink lies at least the gap and the bar's thickness
     /// above that top. The element starts at the end of the variant's advance. Where the target
-    /// places the sign in whole dots ([`super::ShaperSettings::root_sign_dots`]), the sign takes
-    /// that place and its bar the top of the sign's box there.
+    /// draws the sign in whole dots ([`super::ShaperSettings::root_sign_dots`]), the device
+    /// draws the sign at that place and its bar at the top of the sign's box there, while the
+    /// sign's ink and its bar keep their room in the line, and the degree its place, at the
+    /// place in the layout.
     /// Returns the sign's ink and its bar's top; none when the glyph's font has no vertical
     /// variants of it.
     pub fn root_sign(
@@ -168,16 +174,11 @@ impl Shaper<'_> {
             (i64::from(bottom), i64::from(summit)),
             &lengths.units,
         );
-        let (rise, (own_low, own_high), bar_top) = match whole {
-            Some((above, own)) => (baseline + above, own, own.1),
-            None => (
-                rise,
-                (at(i64::from(bottom)), at(i64::from(summit))),
-                dot.snap(at(i64::from(summit))),
-            ),
-        };
+        let bar_top = dot.snap(at(i64::from(summit)));
+        let (drawn_rise, drawn_bar_top) =
+            whole.map_or((rise, bar_top), |(above, own)| (baseline + above, own.1));
         let mut drawn = f;
-        drawn.rise = rise;
+        drawn.rise = drawn_rise;
         drawn.raised = rise;
         drawn.math.room = MathRoom::Ink {
             leading: lengths.room_above,
@@ -185,9 +186,10 @@ impl Shaper<'_> {
         drawn.math.shift_rest = Length::ZERO;
         self.draw_variant(glyph, (f, drawn), variant);
         Some(RootSign {
-            low: rise + own_low,
-            high: rise + own_high,
-            bar_top,
+            low: rise + at(i64::from(bottom)),
+            high: rise + at(i64::from(summit)),
+            bar_top: rise + bar_top - drawn_rise,
+            drawn_bar_top,
         })
     }
 }

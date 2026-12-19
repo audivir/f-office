@@ -5296,6 +5296,21 @@ fn measures_a_radical_in_a_radical_to_the_white_space_over_its_bar() {
 }
 
 #[test]
+fn draws_a_root_sign_in_whole_dots_and_keeps_the_room_of_its_line() {
+    use crate::quirks::RootSignPlace;
+    // The root of x inside a 10 pt line of text: its sign and bar reach above the text, so
+    // they give the line its room above the baseline. A target that draws the sign in whole
+    // dots draws it at another place than the layout's, but the line keeps the room of the
+    // layout's place: the text before the equation stands on the same baseline.
+    let root = format!("<m:rad><m:e>{}</m:e></m:rad>", math_run("x"));
+    let on =
+        |variant: RootSignPlace| equation_list_on(&root, &FakeMath, |p| p.with_variant(variant));
+    let (nearest, whole) = (on(RootSignPlace::Nearest), on(RootSignPlace::WholeDots));
+    assert_eq!(find(&nearest, 'A').2, find(&whole, 'A').2);
+    assert_ne!(find(&nearest, '\u{221A}').2, find(&whole, '\u{221A}').2);
+}
+
+#[test]
 fn measures_a_bar_structure_in_a_radical_by_the_box_of_the_structure_or_the_bar_ink() {
     use crate::quirks::RadicalBarStructures;
     use testing::FakeScripts;
