@@ -4,10 +4,11 @@ use super::{
     ChartUnits, GridTies, SingleUnderline, SliceStroke, SolidPaint, TableRules,
     aligned_check_box_end, area_share, chart_unit_label, chart_units, check_box_cross,
     check_box_square_top, check_box_strokes, check_box_top, end_space_fit, grid_single_parts,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, lowered_picture_ascent,
-    opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
-    share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
+    lowered_picture_ascent, opening_without_half, own_size_share, play_emf, play_wmf,
+    property_date, screen_form_share, share_size, shrinks_marks_of_every_line, single_underline,
+    slice_stroke, top_band_rows, translucent_paint, upright_across, upright_form,
+    vinculum_rounding, vml_metafile_shift,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -24,7 +25,8 @@ use crate::quirks::{
     EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom, WmfForm, WrapEdgeMove,
+    UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom, WmfForm,
+    WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};

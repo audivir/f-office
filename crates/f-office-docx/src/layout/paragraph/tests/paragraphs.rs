@@ -5990,22 +5990,37 @@ fn a_line_beside_a_drawing_on_its_left_keeps_only_a_first_line_indent_past_the_w
     // of the first starts at the wrap edge plus its first-line indent, dot 1,350; every other
     // line beside a box starts at the wrap edge. With the indents counted past the wrap edge,
     // they would start at dots 1,650, 1,500, 1,350 and 1,500.
-    let shape = AnchoredShape {
-        across: ("margin", 0),
-        down: ("paragraph", 0),
-        size: (914_400, 457_200),
-        wrap: testing::SQUARE_WRAP,
-        outline: None,
-        text: None,
-    };
-    let drawing = shape.drawing();
-    let body = format!(
-        r#"<w:p><w:pPr><w:ind w:left="720" w:firstLine="360"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>W</w:t><w:br/><w:t>K</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/><w:ind w:left="720" w:hanging="360"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>V</w:t><w:br/><w:t>Z</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#
+    let body = two_paragraphs_beside_a_box(
+        914_400,
+        (
+            r#"<w:ind w:left="720" w:firstLine="360"/>"#,
+            r#"<w:ind w:left="720" w:hanging="360"/>"#,
+        ),
     );
     assert_eq!(
         dots_at_600(&body, &['W', 'K', 'V', 'Z']),
         [(0, 1_350), (0, 1_200), (1, 1_200), (1, 1_200)]
     );
+}
+
+/// Two paragraphs on a Letter page with margins of 1 inch, each anchoring at its top a box 0.5
+/// inch high and `width` EMU wide with square wrap at the margin: the first with the indent
+/// `first` and the letters "W" and "K" on two lines, the second on the next page with the
+/// indent `second` and the letters "V" and "Z" on two lines.
+fn two_paragraphs_beside_a_box(width: i64, (first, second): (&str, &str)) -> String {
+    let drawing = AnchoredShape {
+        across: ("margin", 0),
+        down: ("paragraph", 0),
+        size: (width, 457_200),
+        wrap: testing::SQUARE_WRAP,
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    format!(
+        "<w:p><w:pPr>{first}</w:pPr><w:r>{drawing}</w:r><w:r><w:t>W</w:t><w:br/><w:t>K</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/>{second}</w:pPr><w:r>{drawing}</w:r><w:r><w:t>V</w:t><w:br/><w:t>Z</w:t></w:r></w:p>{}",
+        testing::LETTER
+    )
 }
 
 #[test]
@@ -6023,26 +6038,20 @@ fn a_first_line_moves_to_the_wrap_edge_plus_its_kept_start_where_that_passes_its
     // past the edge only below mode 15, at dot 1,250 in mode 14. Where only an edge right of the
     // line's start moves it, both first lines keep their starts. The later lines start at the
     // edge, dot 800, and at the left indent, dot 1,200, under both.
-    let shape = AnchoredShape {
-        across: ("margin", 0),
-        down: ("paragraph", 0),
-        size: (304_800, 457_200),
-        wrap: testing::SQUARE_WRAP,
-        outline: None,
-        text: None,
-    };
-    let drawing = shape.drawing();
-    let body = format!(
-        r#"<w:p><w:pPr><w:ind w:left="0" w:firstLine="720"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>W</w:t><w:br/><w:t>K</w:t></w:r></w:p><w:p><w:pPr><w:pageBreakBefore/><w:ind w:left="1440" w:hanging="360"/></w:pPr><w:r>{drawing}</w:r><w:r><w:t>V</w:t><w:br/><w:t>Z</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#
+    let body = two_paragraphs_beside_a_box(
+        304_800,
+        (
+            r#"<w:ind w:left="0" w:firstLine="720"/>"#,
+            r#"<w:ind w:left="1440" w:hanging="360"/>"#,
+        ),
     );
     let dots = |variant: WrapEdgeMove, mode: u32| {
-        let target = testing::target_at(600, |p| p.with_variant(variant));
-        let dot = target.0.dots(1).units();
-        let pass = testing::pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
-        ['W', 'K', 'V', 'Z'].map(|ch| {
-            let (page, x, _) = find(&pass.list, ch);
-            (page, x / dot)
-        })
+        dots_at_600_with(
+            &body,
+            Some(mode),
+            |p| p.with_variant(variant),
+            &['W', 'K', 'V', 'Z'],
+        )
     };
     assert_eq!(
         dots(KeptPastStart, 14),
@@ -6058,6 +6067,26 @@ fn a_first_line_moves_to_the_wrap_edge_plus_its_kept_start_where_that_passes_its
             [(0, 900), (0, 800), (1, 1_050), (1, 1_200)]
         );
     }
+}
+
+#[test]
+fn a_first_line_beside_a_frame_from_mode_15_moves_to_the_wrap_edge_plus_its_first_line_indent_on_a_target_that_tests_it()
+ {
+    // quirk: WrapEdgeMove::KeptPastStart (src/quirks.rs)
+    use crate::quirks::WrapEdgeMove::{self, EdgePastStart, KeptPastStart};
+    // A frame of 480 twips at the margin (1,440 twips, dot 600) with text around it, so that its
+    // wrap edge lies at 1,920 twips, dot 800, and beside it a paragraph with a left indent of 240
+    // twips, a first-line indent of 720 twips and a line break: its first line starts at dot
+    // 1,000, right of the edge. In mode 15, where a frame keeps only the first-line indent past
+    // its edge, the first line starts at the edge plus that indent, dot 1,100, where the edge plus
+    // the kept start moves a line, and keeps its start otherwise; the second line starts at the
+    // edge under both.
+    let body = r#"<w:p><w:pPr><w:framePr w:w="480" w:h="1440" w:hRule="exact" w:wrap="around" w:vAnchor="text" w:hAnchor="margin" w:x="0" w:y="0"/></w:pPr><w:r><w:t>F</w:t></w:r></w:p><w:p><w:pPr><w:ind w:left="240" w:firstLine="720"/></w:pPr><w:r><w:t>W</w:t><w:br/><w:t>K</w:t></w:r></w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>"#;
+    let dots = |variant: WrapEdgeMove| {
+        dots_at_600_with(body, Some(15), |p| p.with_variant(variant), &['W', 'K'])
+    };
+    assert_eq!(dots(KeptPastStart), [(0, 1_100), (0, 800)]);
+    assert_eq!(dots(EdgePastStart), [(0, 1_000), (0, 800)]);
 }
 
 #[test]
@@ -6083,7 +6112,19 @@ fn dots_at_600(body: &str, chars: &[char]) -> Vec<(usize, i64)> {
 }
 
 fn dots_at_600_mode(body: &str, mode: Option<u32>, chars: &[char]) -> Vec<(usize, i64)> {
-    let target = testing::target_at(600, crate::profile::Profile::clone);
+    dots_at_600_with(body, mode, crate::profile::Profile::clone, chars)
+}
+
+/// The page and the dot from the page's left edge of the first glyph of each of `chars` in
+/// `body`, laid out at 600 dots an inch in compatibility mode `mode` for the profile that
+/// `change` makes of the base profile.
+fn dots_at_600_with(
+    body: &str,
+    mode: Option<u32>,
+    change: impl FnOnce(&crate::profile::Profile) -> crate::profile::Profile,
+    chars: &[char],
+) -> Vec<(usize, i64)> {
+    let target = testing::target_at(600, change);
     let dot = target.0.dots(1).units();
     let pass = testing::pass_with(body, ("", mode), None, Numbering::default(), target);
     chars
