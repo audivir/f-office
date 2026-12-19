@@ -4,8 +4,8 @@
 //! compatibility mode 15, each row that it meets across into a gap beside it or below it, and a
 //! tight wrap nothing; from mode 15 any wrap moves the whole table, and on each page where the
 //! table goes on, the table's part there, but where the table's first row does not fit below
-//! the wrap, the table stays and the rows that the wrap meets move. Elsewhere
-//! (`InlineTableWraps::AtTop`) the table lies over it.
+//! the wrap, the table stays and its rows end their room on the page at the wrap's top.
+//! Elsewhere (`InlineTableWraps::AtTop`) the table lies over it.
 
 use f_office_paint::DisplayList;
 use f_office_units::Length;
@@ -308,4 +308,65 @@ fn moves_a_first_row_that_cannot_split_below_a_floating_table_from_mode_15() {
     let inside = cant_split_pages(InlineTableWraps::InsideHeight);
     assert_eq!(inside, (1, 1));
     assert_eq!(inside, cant_split_pages(InlineTableWraps::AtTop));
+}
+
+/// The glyphs of the first row of a table at the margin of three cells of 100 pt, in mode 15
+/// where the wraps inside an inline table's height move it: "a" and 39 lines "k" in its first
+/// cell, and "d" in its second row, under a floating table of 100 by 100 pt, 150 pt right of the
+/// margin, from 300 pt down the page, and the header's rectangle of 100 by 50 pt with top and
+/// bottom wrap from 690 pt down the page, across the body's bottom at 720 pt. The table opens
+/// the body after the floating table where `top`, and follows the body line "p" otherwise.
+fn band_rows(top: bool) -> [Vec<(usize, i64, i64)>; 3] {
+    let band = AnchoredShape {
+        across: ("column", 150 * PT),
+        down: ("page", 690 * PT),
+        size: (100 * PT, 50 * PT),
+        wrap: "<wp:wrapTopAndBottom/>",
+        outline: None,
+        text: None,
+    }
+    .drawing();
+    let header = format!("<w:p><w:r>{band}</w:r></w:p>");
+    let floating = table(
+        r#"<w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpX="3000" w:tblpY="6000"/><w:tblW w:w="2000" w:type="dxa"/>"#,
+        &[2000],
+        &[(r#"<w:trHeight w:val="2000" w:hRule="exact"/>"#, &[&p("f")])],
+    );
+    let first = p("a") + &p("k").repeat(39);
+    let rows: [(&str, &[&str]); 2] = [
+        ("", &[&first, &p("b"), &p("c")]),
+        ("", &[&p("d"), &p("e"), &p("g")]),
+    ];
+    let page = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#;
+    let before = if top { String::new() } else { p("p") };
+    let body = before + &floating + &table("", &[2000; 3], &rows) + page;
+    let list = laid_with_header(&body, Some(&header), 15, InlineTableWraps::InsideHeight);
+    [
+        find_all(&list, 'a'),
+        find_all(&list, 'k'),
+        find_all(&list, 'd'),
+    ]
+}
+
+#[test]
+fn ends_the_rows_above_a_wrap_across_the_body_bottom_below_a_floating_table_from_mode_15() {
+    // The floating table moves the table below it, and the rectangle, below which no row fits,
+    // ends the first row's part on the first page at its top: the row splits there and goes on
+    // on the second page, with the second row after it. At the top of the page the rectangle,
+    // which lies lower, leaves the table where the floating table moved it.
+    let dots = |points: i64| Length::from_points(points).unwrap().units() / crate::grid::DOT;
+    for top in [true, false] {
+        let [a, k, d] = band_rows(top);
+        let (page, _, baseline) = a[0];
+        assert_eq!(page, 0, "{top}");
+        assert!(baseline > dots(400), "{top} {baseline}");
+        let here: Vec<_> = k.iter().filter(|&&(page, _, _)| page == 0).collect();
+        assert!(!here.is_empty(), "{top}");
+        assert!(
+            here.iter().all(|&&(_, _, y)| y < dots(690)),
+            "{top} {here:?}"
+        );
+        assert!(k.iter().any(|&(page, _, _)| page == 1), "{top}");
+        assert_eq!(d[0].0, 1, "{top}");
+    }
 }

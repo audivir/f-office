@@ -6262,8 +6262,11 @@ pub enum InlineTableWraps {
     /// there; but where the table's first row cannot start between a wrap that starts below the
     /// table's top and the end of the page's body (room for its minimum height, also for a row
     /// that cannot split or is kept with the next row, which below the wrap then goes on to the
-    /// next page where its whole height does not fit), the table stays where it lies and the
-    /// rows that the wrap meets move one by one, as before mode 15.
+    /// next page where its whole height does not fit), the table stays where it lies, or where
+    /// the wraps above that wrap moved it, and its rows' room on the page ends at that wrap's
+    /// top: a row splits there where its minimum height fits, and otherwise goes on to the next
+    /// page. The wraps count from the top down: a top and bottom wrap that starts below the
+    /// table's top waits for the boxes above it that leave the table no gap.
     ///
     /// - class: undocumented
     /// - status: derived

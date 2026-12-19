@@ -248,9 +248,17 @@ impl<'a> Layout<'a> {
             .unwrap_or(self.section.height - self.section.bottom)
     }
 
-    /// Where the body of the page being filled ends above the footnotes placed on it so far.
+    /// Where the body of the page being filled ends above the footnotes placed on it so far,
+    /// and, for the rows of a table that stays above wraps that start inside its height, above
+    /// those wraps.
     pub(super) fn body_end(&self) -> Length {
         let end = self.page_bottom() - self.notes_height() - self.endnote_notice.room;
+        let page = self.output.pages.len();
+        let end = self
+            .row_flow
+            .as_ref()
+            .and_then(|flow| flow.end_on(page))
+            .map_or(end, |held| end.min(held));
         // Below a line whose footnote goes on to the next page, the body has ended.
         if self.body_has_ended() {
             end.min(self.y)

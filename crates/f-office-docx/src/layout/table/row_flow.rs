@@ -2,11 +2,11 @@
 //! before compatibility mode 15, the wraps of the drawings that the cells anchor but lay out
 //! outside them, on a target that lays such a drawing out in the flow that holds the table, and
 //! the body's own square and top and bottom wraps that start inside the table's height, on a
-//! target where those move the rows; from mode 15, on such a target, the body's wraps that the
-//! whole table stays above because its first row does not fit below them. It says where a
-//! drawing outside its cell counts its place down from, how a wrap moves the rows that it
-//! meets, and how the wraps of the drawings outside their cells keep the flow after the table
-//! out.
+//! target where those move the rows. From mode 15, on such a target, the rows of a table that
+//! stays above the body's wraps because its first row does not fit below them end their room on
+//! the page at the top of those wraps. It says where a drawing outside its cell counts its place
+//! down from, how a wrap moves the rows that it meets, and how the wraps of the drawings outside
+//! their cells keep the flow after the table out.
 
 use f_office_units::Length;
 
@@ -25,6 +25,9 @@ pub(in crate::layout) struct RowFlow {
     /// Whether the body's own square and top and bottom wraps on the page, but those of
     /// floating tables, move the rows that they meet.
     body: bool,
+    /// The page, and the top of the wraps there that the whole table stays above, where the
+    /// rows' room on that page ends.
+    end: Option<(usize, Length)>,
     /// The top where the row being laid out first lies on its page, before a wrap moves it,
     /// from which a drawing anchored in it outside its cell counts its place down.
     top: Option<Length>,
@@ -47,6 +50,11 @@ pub(super) struct RowMove {
 }
 
 impl RowFlow {
+    /// Where the rows' room on `page` ends above the wraps that the whole table stays above.
+    pub(in crate::layout) fn end_on(&self, page: usize) -> Option<Length> {
+        self.end.filter(|&(on, _)| on == page).map(|(_, end)| end)
+    }
+
     /// The number of wraps, for a mark of the layout.
     pub(in crate::layout) const fn wraps(&self) -> usize {
         self.wraps.len()
@@ -76,31 +84,33 @@ impl Layout<'_> {
     /// The row flow of `shape`'s table: of an inline table of the body before compatibility mode
     /// 15 where the target lays a drawing anchored in a cell but outside it out in the flow
     /// that holds the table, and of an inline table of the body where the body's wraps inside
-    /// its height move it: before mode 15 its rows, and from mode 15 the rows that meet a wrap
-    /// that the whole table stays above (`held`, on the table's first page). `None` for any
-    /// other table, whose drawings outside their cells stay in the cells' flow.
-    pub(super) fn row_flow_of(&self, shape: &Shape, held: bool) -> Option<RowFlow> {
+    /// its height move it: before mode 15 its rows, and from mode 15 the rows of a table that a
+    /// wrap starting below its top held, whose room on the table's first page ends at that
+    /// wrap's top (`held`). `None` for any other table, whose drawings outside their cells stay
+    /// in the cells' flow.
+    pub(super) fn row_flow_of(&self, shape: &Shape, held: Option<Length>) -> Option<RowFlow> {
         let body = self.page.is_none() && self.story.is_none() && self.column.cell.is_none();
         let legacy = body && shape.follows_column() && !self.uses_modern_floating_layout();
         let wraps = self.wraps_inside(shape);
+        let page = self.output.pages.len();
         let flow = RowFlow {
             outside_cells: legacy && decisions::row_wrap(&self.context.quirks, ()).is_some(),
-            body: match wraps {
-                WrapsInsideTable::Rows => true,
-                WrapsInsideTable::Table => held,
-                WrapsInsideTable::Nothing => false,
-            },
+            body: wraps == WrapsInsideTable::Rows,
+            end: held
+                .filter(|_| wraps == WrapsInsideTable::Table)
+                .map(|end| (page, end)),
             ..RowFlow::default()
         };
         (flow.outside_cells || wraps != WrapsInsideTable::Nothing).then_some(flow)
     }
 
-    /// Notes whether the body's wraps move the rows that they meet on the page where the table
-    /// goes on, from compatibility mode 15, where the whole table moves for such wraps: only
-    /// where a wrap that starts below the table's top held it there (`held`).
-    pub(super) fn hold_rows(&mut self, held: bool) {
+    /// Notes where the rows' room ends on the page where the table goes on, from compatibility
+    /// mode 15, where the whole table moves for the wraps inside its height: at the top of a
+    /// wrap that starts below the table's top and held it there (`held`).
+    pub(super) fn hold_rows(&mut self, held: Option<Length>) {
+        let page = self.output.pages.len();
         if let Some(flow) = self.row_flow.as_mut() {
-            flow.body = held;
+            flow.end = held.map(|end| (page, end));
         }
     }
 
