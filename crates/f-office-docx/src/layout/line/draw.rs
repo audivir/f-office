@@ -3892,8 +3892,9 @@ fn placed_slot_dots(
 /// place, both counted from the line's first glyph (`start`: its natural dot and its exact
 /// place), until the slots have given back the whole room. Where that place lies within the
 /// first `segment` of the line, the piece may lie `bias` further ahead: the bias and the segment
-/// of the device's edge check. What the line has not given back by its last slot goes one dot
-/// each to the last slots, from the last backward.
+/// of the device's edge check. What the line has not given back by its last slot, less one dot,
+/// goes one dot each to the last slots, from the last backward: such a line ends one dot right of
+/// its room.
 fn pulled_slot_dots(
     device: &Device,
     total_dots: i64,
@@ -3915,7 +3916,7 @@ fn pulled_slot_dots(
             }
         })
         .collect();
-    let mut rest = -(given + total_dots);
+    let mut rest = -(given + total_dots) - 1;
     for slot in dots.iter_mut().rev() {
         if rest <= 0 {
             break;
@@ -7302,9 +7303,12 @@ mod tests {
         let one = pulled(-1, 20);
         assert_eq!(one.iter().position(|d| *d == -1), Some(5));
         assert_eq!(one.iter().sum::<i64>(), -1);
-        // What the line has not given back by its last slot goes to the last free slots, from the
-        // last backward.
-        assert_eq!(pulled(-5, 10), vec![0, 0, 0, 0, 0, -1, -1, -1, -1, -1]);
+        // What the line has not given back by its last slot, less one dot, goes to the last free
+        // slots, from the last backward: the 6th, 8th and 10th glyphs give back 3 of 5 dots, and
+        // the 9th one more.
+        assert_eq!(pulled(-5, 10), vec![0, 0, 0, 0, 0, -1, 0, -1, -1, -1]);
+        // A line one dot short of its room by its last slot keeps it.
+        assert_eq!(pulled(-4, 10), vec![0, 0, 0, 0, 0, -1, 0, -1, 0, -1]);
         // The places count from the line's first glyph, on the device and exact.
         let from = super::pulled_slot_dots(
             &device,

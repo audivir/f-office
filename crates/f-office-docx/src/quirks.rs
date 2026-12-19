@@ -641,8 +641,9 @@ pub enum ThaiDeviceSlots {
     /// more than `THAI_SLOT_AHEAD` right of its exact place, both counted from the line's first
     /// glyph, until the line has given back its whole room. Within the first segment of the
     /// device's edge check from the line's first glyph, the glyph may lie the edge check's bias
-    /// further ahead. What is left by the last slot goes one dot each to the last slots that
-    /// gave none, from the last backward.
+    /// further ahead. What is left by the last slot, less one dot, goes one dot each to the last
+    /// slots that gave none, from the last backward, so that such a line ends one dot right of its
+    /// room.
     ///
     /// - class: undocumented
     /// - status: derived
