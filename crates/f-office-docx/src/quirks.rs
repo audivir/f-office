@@ -3551,7 +3551,9 @@ quirk!(FractionGapMinimum: Exact, WholeDotsUp);
 /// stands where the shifts of the parts that hold it put it, with a glyph at a place of its own
 /// in the layout measured where the device draws it; and with that, a glyph raised onto the math
 /// axis gives no row, and one that a gap rule carried after it took its own place is measured on
-/// the row.
+/// the row; or a glyph at a place of its own is measured where the device draws it until a gap
+/// rule carries it, and every other glyph is at its exact place from the row, which a root sign
+/// gives or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GapRow {
     /// The first glyph of the part's lowest script level, also one at a place of its own.
@@ -3580,8 +3582,24 @@ pub enum GapRow {
     /// - class: undocumented
     /// - status: unknown
     DrawnUncarriedPlaces,
+    /// As `DrawnOwnPlaces`, but a glyph at a place of its own that a gap rule's move of the
+    /// part that holds it carried, as a delimiter that grows in a part of a fraction inside the
+    /// measured part, can give the row and is measured at its exact place from it, not where
+    /// the device draws it.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    OwnDrawnSignOnRow,
+    /// Only a glyph at a place of its own in whole dots in the layout that no gap rule carried,
+    /// as a delimiter that grows, gives no row and is measured where the device draws it; every
+    /// other glyph, also a root sign, a glyph on the math axis and a carried glyph, can give the
+    /// row in its order and is measured at its exact place from it.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    OwnDrawn,
 }
-quirk!(GapRow: FirstFace, DrawnOwnPlaces, DrawnUncarriedPlaces);
+quirk!(GapRow: FirstFace, DrawnOwnPlaces, DrawnUncarriedPlaces, OwnDrawnSignOnRow, OwnDrawn);
 
 /// Where the device places a radical's root sign (`m:rad`) and the top of its bar: the middle of
 /// the sign's ink the bar's thickness above the middle of the element's height, whose top is at

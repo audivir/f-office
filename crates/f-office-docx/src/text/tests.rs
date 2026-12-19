@@ -9539,6 +9539,28 @@ fn gap_row_takes_shifted_glyphs_and_measures_own_glyphs_where_drawn() {
             GapRowRole::OnRow
         ]
     );
+    // A carried glyph gives the row and is measured from it; a root sign stays on the row.
+    assert_eq!(
+        roles(GapRow::OwnDrawnSignOnRow),
+        [
+            GapRowRole::Row,
+            GapRowRole::Row,
+            GapRowRole::Drawn,
+            GapRowRole::Row,
+            GapRowRole::OnRow
+        ]
+    );
+    // Only a glyph at a place of its own that no move carried is drawn and gives no row.
+    assert_eq!(
+        roles(GapRow::OwnDrawn),
+        [
+            GapRowRole::Row,
+            GapRowRole::Row,
+            GapRowRole::Drawn,
+            GapRowRole::Row,
+            GapRowRole::Row
+        ]
+    );
 }
 
 /// A gap rule's move carries a glyph at a place of its own and leaves every other place as it is.

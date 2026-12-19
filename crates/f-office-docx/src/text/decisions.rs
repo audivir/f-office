@@ -351,7 +351,9 @@ impl ShaperSettings {
     /// where the device draws it, and a root sign and its bar, which only their drawing puts at
     /// a place of their own, are measured on the row; and with that, also a glyph raised onto
     /// the math axis gives no row, and a glyph at a place of its own that a gap rule carried is
-    /// measured on the row.
+    /// measured on the row; or a glyph at a place of its own in the layout is measured where the
+    /// device draws it until a gap rule carries it, and every other glyph is at its exact place
+    /// from the row, which a root sign gives or not.
     #[must_use]
     pub(crate) fn gap_row_role(self, place: super::face::MathPlace) -> super::face::GapRowRole {
         use super::face::{GapRowRole, MathPlace};
@@ -369,6 +371,20 @@ impl ShaperSettings {
                 MathPlace::Shifted => GapRowRole::Row,
                 MathPlace::OnAxis | MathPlace::Carried | MathPlace::DrawnOwn => GapRowRole::OnRow,
                 MathPlace::Own => GapRowRole::Drawn,
+            },
+            // quirk: GapRow::OwnDrawnSignOnRow (src/quirks.rs)
+            crate::quirks::GapRow::OwnDrawnSignOnRow => match place {
+                MathPlace::Shifted | MathPlace::OnAxis | MathPlace::Carried => GapRowRole::Row,
+                MathPlace::DrawnOwn => GapRowRole::OnRow,
+                MathPlace::Own => GapRowRole::Drawn,
+            },
+            // quirk: GapRow::OwnDrawn (src/quirks.rs)
+            crate::quirks::GapRow::OwnDrawn => match place {
+                MathPlace::Own => GapRowRole::Drawn,
+                MathPlace::Shifted
+                | MathPlace::OnAxis
+                | MathPlace::Carried
+                | MathPlace::DrawnOwn => GapRowRole::Row,
             },
         }
     }
