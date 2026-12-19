@@ -7264,34 +7264,40 @@ mod tests {
         );
     }
 
+    /// The slots of `count` glyphs 57 dots wide on the device and about 56.4 dots exact: each
+    /// lies 0.6 dot further ahead of its exact place than the one before it.
+    fn ahead_slots(device: &Device, count: i64) -> Vec<(usize, Length, Length)> {
+        (1..=count)
+            .map(|k| {
+                let index = usize::try_from(k).unwrap();
+                (index, device.dots(57 * k), Length::from_units(171_907 * k))
+            })
+            .collect()
+    }
+
+    /// The limit of 3.5 dots with no first segment, the same along the whole line.
+    fn limits_without_segment() -> (Length, Length, Length) {
+        (Length::from_units(10_668), Length::ZERO, Length::ZERO)
+    }
+
+    /// The pulls of a line of `count` slots of [`ahead_slots`] that starts at zero with the room
+    /// `total` in dots.
+    fn pulled_ahead(device: &Device, total: i64, count: i64) -> Vec<i64> {
+        super::pulled_slot_dots(
+            device,
+            total,
+            (Length::ZERO, Length::ZERO),
+            &ahead_slots(device, count),
+            limits_without_segment(),
+        )
+    }
+
     #[test]
     fn pulled_slot_dots_give_back_the_room_where_a_glyph_lies_too_far_ahead() {
         let device = Device::per_inch(600).unwrap();
-        // Glyphs 57 dots wide on the device and about 56.4 dots exact: each lies 0.6 dot further
-        // ahead of its exact place than the one before it.
-        let slots = |count: i64| {
-            (1..=count)
-                .map(|k| {
-                    let index = usize::try_from(k).unwrap();
-                    (index, device.dots(57 * k), Length::from_units(171_907 * k))
-                })
-                .collect::<Vec<_>>()
-        };
-        let ahead = Length::from_units(10_668);
-        // No first segment: the limit is the same along the whole line.
-        let limits = (ahead, Length::ZERO, Length::ZERO);
-        let pulled = |total: i64, count: i64| {
-            super::pulled_slot_dots(
-                &device,
-                total,
-                (Length::ZERO, Length::ZERO),
-                &slots(count),
-                limits,
-            )
-        };
         // The 6th glyph lies 3.6 dots ahead and moves back; the 8th and the 10th then lie 3.8 and
         // 4.0 dots ahead and move back too, until the line has given back its 3 dots.
-        let three = pulled(-3, 20);
+        let three = pulled_ahead(&device, -3, 20);
         let at: Vec<usize> = (1..)
             .zip(&three)
             .filter(|(_, d)| **d == -1)
@@ -7300,37 +7306,63 @@ mod tests {
         assert_eq!(at, vec![6, 8, 10]);
         assert_eq!(three.iter().sum::<i64>(), -3);
         // A smaller room stops the pulls sooner, at the same places.
-        let one = pulled(-1, 20);
+        let one = pulled_ahead(&device, -1, 20);
         assert_eq!(one.iter().position(|d| *d == -1), Some(5));
         assert_eq!(one.iter().sum::<i64>(), -1);
+    }
+
+    #[test]
+    fn pulled_slot_dots_give_the_rest_less_one_dot_to_the_last_slots() {
+        let device = Device::per_inch(600).unwrap();
         // What the line has not given back by its last slot, less one dot, goes to the last free
         // slots, from the last backward: the 6th, 8th and 10th glyphs give back 3 of 5 dots, and
         // the 9th one more.
-        assert_eq!(pulled(-5, 10), vec![0, 0, 0, 0, 0, -1, 0, -1, -1, -1]);
+        assert_eq!(
+            pulled_ahead(&device, -5, 10),
+            vec![0, 0, 0, 0, 0, -1, 0, -1, -1, -1]
+        );
         // A line one dot short of its room by its last slot keeps it.
-        assert_eq!(pulled(-4, 10), vec![0, 0, 0, 0, 0, -1, 0, -1, 0, -1]);
+        assert_eq!(
+            pulled_ahead(&device, -4, 10),
+            vec![0, 0, 0, 0, 0, -1, 0, -1, 0, -1]
+        );
+    }
+
+    #[test]
+    fn pulled_slot_dots_count_the_places_from_the_first_glyph() {
+        let device = Device::per_inch(600).unwrap();
         // The places count from the line's first glyph, on the device and exact.
+        let moved: Vec<_> = ahead_slots(&device, 20)
+            .into_iter()
+            .map(|(index, after, exact)| {
+                (
+                    index,
+                    after + device.dots(7),
+                    exact + Length::from_units(20_000),
+                )
+            })
+            .collect();
         let from = super::pulled_slot_dots(
             &device,
             -3,
             (device.dots(7), Length::from_units(20_000)),
-            &slots(20)
-                .into_iter()
-                .map(|(index, after, exact)| {
-                    (
-                        index,
-                        after + device.dots(7),
-                        exact + Length::from_units(20_000),
-                    )
-                })
-                .collect::<Vec<_>>(),
-            limits,
+            &moved,
+            limits_without_segment(),
         );
-        assert_eq!(from, three);
+        assert_eq!(from, pulled_ahead(&device, -3, 20));
+    }
+
+    #[test]
+    fn pulled_slot_dots_allow_the_bias_within_the_first_segment() {
+        let device = Device::per_inch(600).unwrap();
         // Within the first segment of the line, a glyph may lie the bias further ahead: 3.52 dots
         // is within 3.5 dots and a bias of 127 half-EMUs, and 3.6 dots is not. Past the segment,
         // 3.52 dots is too far.
-        let first = (ahead, Length::from_units(127), device.dots(1_024));
+        let first = (
+            Length::from_units(10_668),
+            Length::from_units(127),
+            device.dots(1_024),
+        );
         let two = |from: i64| {
             vec![
                 (
