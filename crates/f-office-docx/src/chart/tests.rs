@@ -905,7 +905,7 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
 
     let plain = rich_title("", "", "", &["A"]);
     let explicit_14 = rich_title("", r#" sz="1400""#, "", &["A"]);
-    let empty_cs = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:endParaRPr/></a:p></c:txPr>"#;
+    let empty_cs = "<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr><a:endParaRPr/></a:p></c:txPr>";
     let sz12_cs = r#"<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="1200"/></a:pPr><a:endParaRPr/></a:p></c:txPr>"#;
 
     // EarlyWord (Word 2007 / <= 12) defaults unsized chart titles to 18 pt (36 half-pts) even
@@ -943,7 +943,10 @@ fn reads_early_word_unsized_title_as_18pt_and_preserves_explicit_or_scaled_sizes
             EarlyWord,
             ChartTitleText::Drawn
         ),
-        Ok(Some((29, Some(Length::from_units(365_760)))))
+        Ok(Some((
+            29,
+            Some(f_office_units::Length::from_units(365_760))
+        )))
     );
     assert_eq!(
         read_size(
