@@ -390,10 +390,8 @@ fn warns_on_invalid_inner_shadow() {
 }
 
 #[test]
-fn reads_shape_bevel_defaults_presets_and_theme_effect_styles() {
-    use crate::color::{DrawColor, SchemeSlot};
+fn reads_shape_bevel_defaults_and_presets() {
     use crate::effect::{BevelPreset, LightRigKind, ShapeBevel};
-    use crate::theme::ShapeTheme;
 
     let xml = format!(
         r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:camera prst="orthographicFront"/><a:lightRig rig="flat" dir="tl"/></a:scene3d><a:sp3d><a:bevelT prst="relaxedInset"/></a:sp3d></a:spPr>"#
@@ -401,12 +399,30 @@ fn reads_shape_bevel_defaults_presets_and_theme_effect_styles() {
     let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
     let mut warnings = Warnings::new();
     let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
-    assert_eq!(bevel.width, Length::from_emus(76_200).unwrap());
-    assert_eq!(bevel.height, Length::from_emus(76_200).unwrap());
-    assert_eq!(bevel.preset, BevelPreset::RelaxedInset);
-    assert_eq!(bevel.light_rig, LightRigKind::Flat);
-    assert_eq!(bevel.light_angle_60k, 2_700_000);
+    assert_eq!(
+        (
+            bevel.width,
+            bevel.height,
+            bevel.preset,
+            bevel.light_rig,
+            bevel.light_angle_60k
+        ),
+        (
+            Length::from_emus(76_200).unwrap(),
+            Length::from_emus(76_200).unwrap(),
+            BevelPreset::RelaxedInset,
+            LightRigKind::Flat,
+            2_700_000,
+        )
+    );
     assert!(warnings.is_empty());
+}
+
+#[test]
+fn reads_theme_fill_gradient_shadow_and_bevel() {
+    use crate::color::{DrawColor, SchemeSlot};
+    use crate::effect::{BevelPreset, LightRigKind};
+    use crate::theme::ShapeTheme;
 
     let theme_xml = format!(
         r#"<a:theme xmlns:a="{A}" name="T"><a:themeElements><a:clrScheme name="T"><a:accent1><a:srgbClr val="112233"/></a:accent1></a:clrScheme><a:fmtScheme name="T"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="phClr"><a:shade val="60000"/></a:schemeClr></a:gs><a:gs pos="100000"><a:schemeClr val="phClr"/></a:schemeClr></a:gs></a:gsLst><a:lin ang="5400000"/></a:gradFill></a:fillStyleLst><a:lnStyleLst/><a:effectStyleLst><a:effectStyle><a:effectLst><a:outerShdw blurRad="12700" dist="12700" dir="5400000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></a:effectStyle><a:effectStyle><a:effectLst><a:outerShdw blurRad="25400" dist="25400" dir="5400000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst></a:effectStyle><a:effectStyle><a:effectLst><a:outerShdw blurRad="40000" dist="23000" dir="5400000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst><a:scene3d><a:lightRig rig="threePt" dir="t"><a:rot lat="0" lon="0" rev="1200000"/></a:lightRig></a:scene3d><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst/></a:fmtScheme></a:themeElements></a:theme>"#
@@ -414,17 +430,33 @@ fn reads_shape_bevel_defaults_presets_and_theme_effect_styles() {
     let tdoc = Document::parse(theme_xml.as_bytes(), &Limits::default()).unwrap();
     let theme = ShapeTheme::read(&tdoc, tdoc.root().unwrap(), &mut Warnings::new());
     let accent = DrawColor::scheme(SchemeSlot::Accent1);
-    assert!(theme.fill_style_linear_gradient(1, &accent).is_none());
-    assert!(theme.fill_style_linear_gradient(3, &accent).is_some());
-    assert!(theme.effect_style_shadow(1, None).is_some());
-    assert!(theme.effect_style_shadow(2, None).is_some());
-    assert!(theme.effect_style_shadow(3, None).is_some());
-    assert!(theme.effect_style_bevel(1).is_none());
-    assert!(theme.effect_style_bevel(2).is_none());
+    assert_eq!(
+        (
+            theme.fill_style_linear_gradient(1, &accent).is_some(),
+            theme.fill_style_linear_gradient(3, &accent).is_some(),
+            theme.effect_style_shadow(1, None).is_some(),
+            theme.effect_style_shadow(2, None).is_some(),
+            theme.effect_style_shadow(3, None).is_some(),
+            theme.effect_style_bevel(1).is_some(),
+            theme.effect_style_bevel(2).is_some(),
+        ),
+        (false, true, true, true, true, false, false),
+    );
     let b3 = theme.effect_style_bevel(3).unwrap();
-    assert_eq!(b3.width, Length::from_emus(63_500).unwrap());
-    assert_eq!(b3.height, Length::from_emus(25_400).unwrap());
-    assert_eq!(b3.preset, BevelPreset::Circle);
-    assert_eq!(b3.light_rig, LightRigKind::ThreePt);
-    assert_eq!(b3.light_angle_60k, 0);
+    assert_eq!(
+        (
+            b3.width,
+            b3.height,
+            b3.preset,
+            b3.light_rig,
+            b3.light_angle_60k
+        ),
+        (
+            Length::from_emus(63_500).unwrap(),
+            Length::from_emus(25_400).unwrap(),
+            BevelPreset::Circle,
+            LightRigKind::ThreePt,
+            0,
+        )
+    );
 }

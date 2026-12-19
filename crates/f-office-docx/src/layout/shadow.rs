@@ -522,11 +522,29 @@ pub(super) fn effect_gradient_item(
 }
 
 /// Source base fill painted beneath a 2-D shape bevel in [`bevel_item`].
+#[derive(Clone, Copy)]
 pub(super) enum BevelSourceFill<'a> {
     /// Uniform solid RGB color with straight alpha (`0..=255`).
     Solid([u8; 4]),
     /// Resolved vector linear gradient evaluated in page coordinates.
     Linear(&'a GradientItem),
+}
+
+fn map_bevel_preset(preset: DrawingMlBevelPreset) -> EffectBevelPreset {
+    match preset {
+        DrawingMlBevelPreset::RelaxedInset => EffectBevelPreset::RelaxedInset,
+        DrawingMlBevelPreset::Slope => EffectBevelPreset::Slope,
+        DrawingMlBevelPreset::SoftRound => EffectBevelPreset::SoftRound,
+        _ => EffectBevelPreset::Circle,
+    }
+}
+
+fn map_light_rig(rig: DrawingMlLightRig) -> EffectLightRig {
+    match rig {
+        DrawingMlLightRig::Flat => EffectLightRig::Flat,
+        DrawingMlLightRig::Balanced => EffectLightRig::Balanced,
+        _ => EffectLightRig::ThreePt,
+    }
 }
 
 /// Renders a 2-D beveled shape (`Scene::Bevel`) at [`SHADOW_PIXELS_PER_INCH`] over the tight
@@ -571,19 +589,6 @@ pub(super) fn bevel_item(
         bevel.height.units().checked_mul(i64::from(height))?,
         frame.height().units(),
     )?;
-    let preset = match bevel.preset {
-        DrawingMlBevelPreset::Circle => EffectBevelPreset::Circle,
-        DrawingMlBevelPreset::RelaxedInset => EffectBevelPreset::RelaxedInset,
-        DrawingMlBevelPreset::Slope => EffectBevelPreset::Slope,
-        DrawingMlBevelPreset::SoftRound => EffectBevelPreset::SoftRound,
-        _ => EffectBevelPreset::Circle,
-    };
-    let rig = match bevel.light_rig {
-        DrawingMlLightRig::ThreePt => EffectLightRig::ThreePt,
-        DrawingMlLightRig::Flat => EffectLightRig::Flat,
-        DrawingMlLightRig::Balanced => EffectLightRig::Balanced,
-        _ => EffectLightRig::ThreePt,
-    };
     let picture = Picture {
         width,
         height,
@@ -591,8 +596,8 @@ pub(super) fn bevel_item(
             outline,
             bevel_fill,
             (bevel_w, bevel_h),
-            preset,
-            rig,
+            map_bevel_preset(bevel.preset),
+            map_light_rig(bevel.light_rig),
             bevel.light_angle_60k,
         )),
     };

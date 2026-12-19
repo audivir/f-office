@@ -8137,6 +8137,29 @@ struct ResolvedSeries {
     vary_points: Option<VaryPoints>,
 }
 
+/// Extracts per-series shadow, bevel, and automatic style-fill metadata from `drawn_series`.
+fn series_effects_of(
+    drawn_series: &[ChartSeries],
+) -> (Vec<SeriesShadows>, Vec<SeriesBevels>, Vec<SeriesAutoFills>) {
+    let shadows = series_shadows(
+        drawn_series
+            .iter()
+            .map(|s| SeriesShadows::of(s.shadow.clone(), s.effect_written, &s.point_fills))
+            .collect(),
+    );
+    let bevels = series_bevels(
+        drawn_series
+            .iter()
+            .map(|s| SeriesBevels::of(s.bevel, &s.point_fills))
+            .collect(),
+    );
+    let auto_fills = drawn_series
+        .iter()
+        .map(|s| SeriesAutoFills::of(s.fill_written, s.no_fill, &s.point_fills))
+        .collect();
+    (shadows, bevels, auto_fills)
+}
+
 /// Resolves drawn series, bar outlines, category labels, and optional data table for a chart part.
 fn resolve_series_table(
     doc: &Document,
@@ -8175,22 +8198,7 @@ fn resolve_series_table(
         &mut drawn_series,
         (style_row, style_palette, rules),
     );
-    let series_shadows = series_shadows(
-        drawn_series
-            .iter()
-            .map(|s| SeriesShadows::of(s.shadow.clone(), s.effect_written, &s.point_fills))
-            .collect(),
-    );
-    let series_bevels = series_bevels(
-        drawn_series
-            .iter()
-            .map(|s| SeriesBevels::of(s.bevel, &s.point_fills))
-            .collect(),
-    );
-    let series_auto_fills: Vec<SeriesAutoFills> = drawn_series
-        .iter()
-        .map(|s| SeriesAutoFills::of(s.fill_written, s.no_fill, &s.point_fills))
-        .collect();
+    let (series_shadows, series_bevels, series_auto_fills) = series_effects_of(&drawn_series);
     let mut series_error_bars =
         error_bars::resolve_series_error_bars(doc, group, &mut drawn_series, rules, warnings);
     let dark_text = style

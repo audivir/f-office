@@ -121,11 +121,11 @@ impl RigLights {
         let mut diff = self.ambient;
         let mut spec = 0.0;
         for light in &self.lights {
-            let ndotl = dot(normal, light.dir).max(0.0);
-            diff += light.diffuse * ndotl;
+            let diffuse_dot = dot(normal, light.dir).max(0.0);
+            diff += light.diffuse * diffuse_dot;
             if light.specular > 0.0 {
-                let ndoth = dot(normal, light.half).max(0.0);
-                spec += light.specular * ndoth.powf(light.shininess);
+                let half_dot = dot(normal, light.half).max(0.0);
+                spec += light.specular * half_dot.powf(light.shininess);
             }
         }
         (diff, spec)

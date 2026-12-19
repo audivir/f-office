@@ -234,36 +234,7 @@ impl Layout<'_> {
                 &mut series_ranges,
             )?;
         }
-        let mut shadows = Vec::new();
-        if decisions::chart_shadows(&self.context.quirks) {
-            let theme_shadow = chart
-                .style_effect_index
-                .and_then(|idx| theme.effect_style_shadow(idx, None));
-            let theme_bevel = chart
-                .style_effect_index
-                .and_then(|idx| theme.effect_style_bevel(idx));
-            let clip = self.lines_clip_edges(plot);
-            for (slot, range) in &series_ranges {
-                if let Some(shadow) = chart.resolved_series_shadow(*slot, theme_shadow.as_ref())
-                    && let Some(slice) = items.get(range.clone())
-                    && let Some(cast) = self.chart_shadow(shadow, clip, slice)
-                {
-                    shadows.extend(cast.into_items());
-                }
-            }
-            for (slot, range) in series_ranges {
-                let Some(bevel) = chart.resolved_series_bevel(slot, theme_bevel) else {
-                    continue;
-                };
-                if let Some(slice) = items.get_mut(range) {
-                    for item in slice {
-                        if let Some(beveled) = shadow::bevel_item_for(item, bevel) {
-                            *item = beveled;
-                        }
-                    }
-                }
-            }
-        }
+        let mut shadows = self.apply_area_effects(chart, plot, theme, &series_ranges, &mut items);
         if let Some(drop) = drop_lines {
             self.paint_area_drop_lines(
                 area_series,
@@ -280,6 +251,50 @@ impl Layout<'_> {
             places: f_office_paint::GroupPlaces::Own,
             opacity: f_office_paint::Opacity::FULL,
         })])
+    }
+
+    /// Casts series shadows from vector area items and replaces beveled polygons with
+    /// `Scene::Bevel` pictures.
+    fn apply_area_effects(
+        &self,
+        chart: &Columns,
+        plot: Edges<Length>,
+        theme: &ShapeTheme,
+        series_ranges: &[(usize, std::ops::Range<usize>)],
+        items: &mut [Item],
+    ) -> Vec<Item> {
+        let mut shadows = Vec::new();
+        if !decisions::chart_shadows(&self.context.quirks) {
+            return shadows;
+        }
+        let theme_shadow = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_shadow(idx, None));
+        let theme_bevel = chart
+            .style_effect_index
+            .and_then(|idx| theme.effect_style_bevel(idx));
+        let clip = self.lines_clip_edges(plot);
+        for (slot, range) in series_ranges {
+            if let Some(shadow) = chart.resolved_series_shadow(*slot, theme_shadow.as_ref())
+                && let Some(slice) = items.get(range.clone())
+                && let Some(cast) = self.chart_shadow(shadow, clip, slice)
+            {
+                shadows.extend(cast.into_items());
+            }
+        }
+        for (slot, range) in series_ranges {
+            let Some(bevel) = chart.resolved_series_bevel(*slot, theme_bevel) else {
+                continue;
+            };
+            if let Some(slice) = items.get_mut(range.clone()) {
+                for item in slice {
+                    if let Some(beveled) = shadow::bevel_item_for(item, bevel) {
+                        *item = beveled;
+                    }
+                }
+            }
+        }
+        shadows
     }
 
     /// Paints unstacked (`standard`) area polygons closed against `crossing`.

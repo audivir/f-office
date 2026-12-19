@@ -9709,25 +9709,23 @@ fn reads_surface3d_and_surface2d_charts() {
     ));
 }
 
-#[test]
-fn resolves_style_row_indices_and_bevel_shadow_overrides() {
-    use f_office_drawingml::effect::{BevelPreset, LightRigKind, ShapeBevel};
-    use f_office_units::Length;
+fn pie_for_style_test(style: u32, extra: &str) -> super::Columns {
+    let xml = bare_pie(2, r#"<c:varyColors val="1"/>"#, extra).replace(
+        "<c:chart>",
+        &format!(r#"<c:style val="{style}"/><c:chart>"#),
+    );
+    let doc = parse(&xml);
+    let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+        .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+        .with_pies(crate::quirks::ChartPies::Inscribed);
+    let mut reader = PartReader::new(&doc);
+    super::read(&mut reader, doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+}
 
-    let pie_for_style = |style: u32, extra: &str| {
-        let xml = bare_pie(2, r#"<c:varyColors val="1"/>"#, extra).replace(
-            r#"<c:chart>"#,
-            &format!(r#"<c:style val="{style}"/><c:chart>"#),
-        );
-        let doc = parse(&xml);
-        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
-            .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
-            .with_pies(crate::quirks::ChartPies::Inscribed);
-        let mut reader = PartReader::new(&doc);
-        super::read(&mut reader, doc.root().unwrap(), rules)
-            .unwrap()
-            .columns
-    };
+#[test]
+fn resolves_style_row_fill_and_effect_indices() {
     let rows = [
         (2, None, None),
         (10, None, Some(1)),
@@ -9737,35 +9735,59 @@ fn resolves_style_row_indices_and_bevel_shadow_overrides() {
         (42, Some(3), Some(3)),
     ];
     for (style, fill_idx, eff_idx) in rows {
-        let cols = pie_for_style(style, "");
+        let cols = pie_for_style_test(style, "");
         assert_eq!(
-            (cols.style_fill_index, cols.style_effect_index),
-            (fill_idx, eff_idx),
+            (
+                cols.style_fill_index,
+                cols.style_effect_index,
+                cols.is_point_auto_fill(0, 0)
+            ),
+            (fill_idx, eff_idx, true),
             "style {style}"
         );
-        assert!(cols.is_point_auto_fill(0, 0));
     }
+}
 
-    // Explicit <c:dPt><c:spPr> without <a:sp3d> or <a:effectLst> falls back to theme rather than
-    // inheriting <c:ser>'s explicit bevel/shadow, while a point without <c:dPt> inherits <c:ser>.
+#[test]
+fn resolves_bevel_and_shadow_overrides_on_pie_points() {
+    use f_office_drawingml::effect::{BevelPreset, LightRigKind, ShapeBevel};
+    use f_office_units::Length;
+
     let extra = concat!(
         r#"<c:spPr><a:effectLst><a:outerShdw dist="23000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>"#,
         r#"<a:sp3d><a:bevelT w="127000" h="50800" prst="slope"/></a:sp3d></c:spPr>"#,
         r#"<c:dPt><c:idx val="0"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr></c:dPt>"#,
     );
-    let cols = pie_for_style(2, extra);
-    assert!(!cols.is_point_auto_fill(0, 0));
-    assert!(cols.resolved_point_shadow(0, 0, None).is_none());
-    assert!(cols.resolved_point_shadow(0, 1, None).is_some());
-    assert!(cols.resolved_point_bevel(0, 0, None).is_none());
+    let cols = pie_for_style_test(2, extra);
     let b1 = cols.resolved_point_bevel(0, 1, None).unwrap();
-    assert_eq!(b1.preset, BevelPreset::Slope);
-    assert_eq!(b1.light_rig, LightRigKind::ThreePt);
-    assert_eq!(b1.width, Length::from_emus(127_000).unwrap());
+    let theme_doc = parse(
+        r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:spPr>"#,
+    );
     let theme_bevel = ShapeBevel::read(
-        &parse(r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:spPr>"#),
-        parse(r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:spPr>"#).root().unwrap(),
+        &theme_doc,
+        theme_doc.root().unwrap(),
         &mut f_office_warnings::Warnings::new(),
     );
-    assert_eq!(cols.resolved_point_bevel(0, 0, theme_bevel), theme_bevel);
+    assert_eq!(
+        (
+            cols.is_point_auto_fill(0, 0),
+            cols.resolved_point_shadow(0, 0, None).is_some(),
+            cols.resolved_point_shadow(0, 1, None).is_some(),
+            cols.resolved_point_bevel(0, 0, None),
+            cols.resolved_point_bevel(0, 0, theme_bevel),
+            b1.preset,
+            b1.light_rig,
+            b1.width,
+        ),
+        (
+            false,
+            false,
+            true,
+            None,
+            theme_bevel,
+            BevelPreset::Slope,
+            LightRigKind::ThreePt,
+            Length::from_emus(127_000).unwrap(),
+        )
+    );
 }

@@ -1454,12 +1454,17 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
             },
         ],
     };
-    for (fill, preset, rig) in [
-        (solid.clone(), BevelPreset::Circle, LightRig::ThreePt),
-        (linear, BevelPreset::Circle, LightRig::ThreePt),
-        (solid.clone(), BevelPreset::RelaxedInset, LightRig::ThreePt),
-        (solid.clone(), BevelPreset::Slope, LightRig::Flat),
-        (solid, BevelPreset::SoftRound, LightRig::Balanced),
+    for (fill, preset, rig, check_lit) in [
+        (solid.clone(), BevelPreset::Circle, LightRig::ThreePt, true),
+        (linear, BevelPreset::Circle, LightRig::ThreePt, true),
+        (
+            solid.clone(),
+            BevelPreset::RelaxedInset,
+            LightRig::ThreePt,
+            false,
+        ),
+        (solid.clone(), BevelPreset::Slope, LightRig::Flat, false),
+        (solid, BevelPreset::SoftRound, LightRig::Balanced, false),
     ] {
         let pic = Picture {
             width: 60,
@@ -1481,15 +1486,8 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
         assert_eq!(bytes::read(&encoded), Some(pic));
         let rgba = draw(&encoded, u64::MAX).expect("2-D bevel should draw");
         assert_eq!((rgba.width, rgba.height), (60, 60));
-        let px = |x: usize, y: usize| -> [u8; 4] {
-            let at = (y * 60 + x) * 4;
-            rgba.pixels[at..at + 4].try_into().unwrap()
-        };
-        assert_eq!(px(0, 0)[3], 0);
-        assert_eq!(px(30, 30)[3], 255);
-        if preset == BevelPreset::Circle && rig == LightRig::ThreePt {
-            // Top rim catches specular highlight brighter than bottom shadow rim.
-            assert!(px(30, 5)[0] > px(30, 55)[0]);
-        }
+        let alpha = |x: usize, y: usize| rgba.pixels[(y * 60 + x) * 4 + 3];
+        assert_eq!((alpha(0, 0), alpha(30, 30)), (0, 255));
+        assert!(!check_lit || rgba.pixels[(5 * 60 + 30) * 4] > rgba.pixels[(55 * 60 + 30) * 4]);
     }
 }

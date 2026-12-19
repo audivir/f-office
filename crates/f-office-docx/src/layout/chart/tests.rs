@@ -13490,14 +13490,10 @@ fn lays_out_3d_line_area_and_surface_scene_charts() {
     }
 }
 
-#[test]
-fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns() {
-    use crate::chart::{PieLabelPlace, SeriesAutoFills, SeriesLabels, SeriesShadows};
-    use crate::layout::testing::Fake;
-    use crate::quirks::ChartShadows;
-    use f_office_effects::{Picture, SceneKind};
-
-    let clr_slots: String = [
+fn o07_bevel_test_theme() -> crate::Theme {
+    use std::fmt::Write as _;
+    let mut clr_slots = String::new();
+    for (tag, rgb) in [
         ("dk1", "000000"),
         ("lt1", "FFFFFF"),
         ("dk2", "1F497D"),
@@ -13510,10 +13506,9 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
         ("accent6", "F79646"),
         ("hlink", "0000FF"),
         ("folHlink", "800080"),
-    ]
-    .iter()
-    .map(|(tag, rgb)| format!(r#"<a:{tag}><a:srgbClr val="{rgb}"/></a:{tag}>"#))
-    .collect();
+    ] {
+        let _ = write!(clr_slots, r#"<a:{tag}><a:srgbClr val="{rgb}"/></a:{tag}>"#);
+    }
     let theme_xml = format!(
         concat!(
             r#"<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="O07"><a:themeElements>"#,
@@ -13540,32 +13535,42 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
         doc.root().unwrap(),
         &mut f_office_warnings::Warnings::new(),
     );
+    theme
+}
+
+fn count_effect_picture_kinds(items: &[Item]) -> (usize, usize) {
+    use f_office_effects::{Picture, SceneKind};
+    let mut stack: Vec<&Item> = items.iter().collect();
+    let (mut shdw, mut bev) = (0, 0);
+    while let Some(item) = stack.pop() {
+        match item {
+            Item::Image(img) if img.image.format == f_office_paint::ImageFormat::EffectPicture => {
+                if let Some(bytes) = img.image.load_bytes()
+                    && let Some((_, _, kind)) = Picture::encoded_header(&bytes)
+                {
+                    shdw += usize::from(kind == SceneKind::Shadow);
+                    bev += usize::from(kind == SceneKind::Bevel);
+                }
+            }
+            Item::Group(g) => stack.extend(&g.items),
+            _ => {}
+        }
+    }
+    (shdw, bev)
+}
+
+#[test]
+fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns() {
+    use crate::chart::{PieLabelPlace, SeriesAutoFills, SeriesLabels, SeriesShadows};
+    use crate::layout::testing::Fake;
+    use crate::quirks::ChartShadows;
+
+    let theme = o07_bevel_test_theme();
     let frame = Edges {
         left: Length::ZERO,
         top: Length::ZERO,
         right: points(432),
         bottom: points(252),
-    };
-    let count_kinds = |items: &[Item]| -> (usize, usize) {
-        let mut stack: Vec<&Item> = items.iter().collect();
-        let (mut shdw, mut bev) = (0, 0);
-        while let Some(item) = stack.pop() {
-            match item {
-                Item::Image(img)
-                    if img.image.format == f_office_paint::ImageFormat::EffectPicture =>
-                {
-                    if let Some(bytes) = img.image.load_bytes()
-                        && let Some((_, _, kind)) = Picture::encoded_header(&bytes)
-                    {
-                        shdw += usize::from(kind == SceneKind::Shadow);
-                        bev += usize::from(kind == SceneKind::Bevel);
-                    }
-                }
-                Item::Group(g) => stack.extend(&g.items),
-                _ => {}
-            }
-        }
-        (shdw, bev)
     };
 
     let mut pie = pie_columns(
@@ -13596,8 +13601,7 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
             painted = layout.columns(&pie, frame);
         },
     );
-    let (pie_items, _) = painted.unwrap();
-    assert_eq!(count_kinds(&pie_items), (3, 6));
+    assert_eq!(count_effect_picture_kinds(&painted.unwrap().0), (3, 6));
 
     let mut cols = drawn_text_columns();
     cols.style_fill_index = Some(3);
@@ -13633,6 +13637,8 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
             painted_cols = layout.columns(&cols, frame);
         },
     );
-    let (col_items, _) = painted_cols.unwrap();
-    assert_eq!(count_kinds(&col_items), (4, 10));
+    assert_eq!(
+        count_effect_picture_kinds(&painted_cols.unwrap().0),
+        (4, 10)
+    );
 }

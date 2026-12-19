@@ -1073,9 +1073,9 @@ fn bar_paint_styled<'a>(
         && let Some(fill_idx) = chart.style_fill_index
     {
         let auto = match fill {
-            SeriesFill::Points(_) | SeriesFill::BarPoints { .. } => usize::try_from(category)
-                .ok()
-                .is_some_and(|cat| chart.is_point_auto_fill(series_idx, cat)),
+            SeriesFill::Points(_) | SeriesFill::BarPoints { .. } => {
+                usize::try_from(category).is_ok_and(|cat| chart.is_point_auto_fill(series_idx, cat))
+            }
             _ => chart.is_series_auto_fill(series_idx),
         };
         if auto && let Some(grad) = theme.fill_style_linear_gradient(fill_idx, color) {
@@ -1084,6 +1084,26 @@ fn bar_paint_styled<'a>(
     }
     let color = color.resolve(&theme.colors)?;
     Some(BarPaint::Color(decisions::translucent_paint(quirks, color)))
+}
+
+/// Collects series-level explicit shadows or per-bar theme `effectStyleLst` shadows for `slot`.
+fn collect_bar_shadow_casts<'a>(
+    chart: &'a Columns,
+    (slot, series_range): (usize, std::ops::Range<usize>),
+    bar_bevels: &[(usize, usize, usize)],
+    theme_shadow: Option<&'a OuterShadow>,
+    casts: &mut Vec<(&'a OuterShadow, std::ops::Range<usize>)>,
+) {
+    let explicit = chart.series_shadows.get(slot);
+    if let Some(shadow) = explicit.and_then(|s| s.series.as_ref()) {
+        casts.push((shadow, series_range));
+    } else if !explicit.is_some_and(|s| s.effect_written)
+        && let Some(shadow) = theme_shadow
+    {
+        for &(item_idx, _, _) in bar_bevels {
+            casts.push((shadow, item_idx..item_idx + 1));
+        }
+    }
 }
 
 /// Paints one bar rectangle, gradient, or pattern group from its `run` and `values` edges.
@@ -3998,47 +4018,27 @@ impl Layout<'_> {
                 (axis, direction, plot, crossing),
                 (index, one, outline, chart.axis_forms.is_reversed()),
                 theme,
-                &mut items,
-                &mut bevels,
+                (&mut items, &mut bevels),
             );
             if let Some(slot) = slot {
-                let explicit = chart.series_shadows.get(slot);
-                if let Some(shadow) = explicit.and_then(|s| s.series.as_ref()) {
-                    casts.push((shadow, first..items.len()));
-                } else if !explicit.is_some_and(|s| s.effect_written)
-                    && let Some(shadow) = theme_shadow.as_ref()
-                {
-                    for &(item_idx, _, _) in &bevels[first_bevel..] {
-                        casts.push((shadow, item_idx..item_idx + 1));
-                    }
-                }
+                collect_bar_shadow_casts(
+                    chart,
+                    (slot, first..items.len()),
+                    bevels.get(first_bevel..).unwrap_or_default(),
+                    theme_shadow.as_ref(),
+                    &mut casts,
+                );
             }
         }
         let mut drawn = Vec::new();
-        if decisions::chart_shadows(&self.context.quirks) {
-            let clip = self.lines_clip_edges(plot);
-            let shadows: Vec<Item> = casts
-                .into_iter()
-                .filter_map(|(shadow, range)| self.chart_shadow(shadow, clip, items.get(range)?))
-                .flat_map(shadow::ChartShadow::into_items)
-                .collect();
-            if !shadows.is_empty() {
-                drawn.push(Item::Group(Group {
-                    clip: Some(self.lines_clip(plot)),
-                    items: shadows,
-                    places: f_office_paint::GroupPlaces::Own,
-                    opacity: f_office_paint::Opacity::FULL,
-                }));
-            }
-            for (item_idx, slot, cat_idx) in bevels {
-                if let Some(bevel) = chart.resolved_point_bevel(slot, cat_idx, theme_bevel)
-                    && let Some(item) = items.get_mut(item_idx)
-                    && let Some(beveled) = shadow::bevel_item_for(item, bevel)
-                {
-                    *item = beveled;
-                }
-            }
-        }
+        self.apply_bar_shadows_and_bevels(
+            chart,
+            plot,
+            &casts,
+            &bevels,
+            theme_bevel,
+            (&mut items, &mut drawn),
+        );
         if any_outlined || clusters.mid_cat {
             drawn.push(Item::Group(Group {
                 clip: Some(self.lines_clip(plot)),
@@ -4142,6 +4142,45 @@ impl Layout<'_> {
         items.extend(box_items);
     }
 
+    /// Emits clipped bar shadows and replaces beveled bar rectangles with `Scene::Bevel` pictures.
+    fn apply_bar_shadows_and_bevels(
+        &self,
+        chart: &Columns,
+        plot: Edges<Length>,
+        casts: &[(&OuterShadow, std::ops::Range<usize>)],
+        bevels: &[(usize, usize, usize)],
+        theme_bevel: Option<f_office_drawingml::effect::ShapeBevel>,
+        (items, drawn): (&mut [Item], &mut Vec<Item>),
+    ) {
+        if !decisions::chart_shadows(&self.context.quirks) {
+            return;
+        }
+        let clip = self.lines_clip_edges(plot);
+        let shadows: Vec<Item> = casts
+            .iter()
+            .filter_map(|(shadow, range)| {
+                self.chart_shadow(shadow, clip, items.get(range.clone())?)
+            })
+            .flat_map(shadow::ChartShadow::into_items)
+            .collect();
+        if !shadows.is_empty() {
+            drawn.push(Item::Group(Group {
+                clip: Some(self.lines_clip(plot)),
+                items: shadows,
+                places: f_office_paint::GroupPlaces::Own,
+                opacity: f_office_paint::Opacity::FULL,
+            }));
+        }
+        for &(item_idx, slot, cat_idx) in bevels {
+            if let Some(bevel) = chart.resolved_point_bevel(slot, cat_idx, theme_bevel)
+                && let Some(item) = items.get_mut(item_idx)
+                && let Some(beveled) = shadow::bevel_item_for(item, bevel)
+            {
+                *item = beveled;
+            }
+        }
+    }
+
     /// Appends one bar series' filled bars and optional centered outlines to `items`; returns
     /// whether any outline was emitted.
     fn push_series_bars(
@@ -4156,8 +4195,7 @@ impl Layout<'_> {
             bool,
         ),
         theme: &ShapeTheme,
-        items: &mut Vec<Item>,
-        bevels: &mut Vec<(usize, usize, usize)>,
+        (items, bevels): (&mut Vec<Item>, &mut Vec<(usize, usize, usize)>),
     ) -> bool {
         let mut series_outlines = Vec::new();
         let slot = usize::try_from(index).ok();
