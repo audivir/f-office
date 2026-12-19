@@ -25,8 +25,8 @@ use crate::params::{
     CHART_STYLE_COLUMNS, CHART_STYLE_DARK_TINTS, CHART_STYLE_FLAT_ROWS, CHART_STYLE_LINE_TINT,
     CHART_STYLE_MAX, CHART_STYLE_MINOR_GRID_TINT, CHART_STYLE_ROW4_OUTLINE_SHADE,
     CHART_STYLE_ROW4_PLOT_TINT, CHART_STYLE_ROW5_DARK_TINTS, CHART_STYLE_ROW5_PLOT_TINT,
-    CHART_STYLE_SHADE_FLOOR, CHART_STYLED_TITLE_SIZE, CHART_TEXT_SIZE, CHART_TITLE_KERN,
-    CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
+    CHART_STYLE_SHADE_FLOOR, CHART_STYLE_THEME_STYLE_INDEX, CHART_STYLED_TITLE_SIZE,
+    CHART_TEXT_SIZE, CHART_TITLE_KERN, CHART_TITLE_TEXT_SCALE, CHART_UP_BAR_FILL, MAX_CHART_POINTS,
 };
 use crate::props::{FontRef, SmallCapsForm};
 use crate::reader::settings::PlotRules;
@@ -6094,7 +6094,9 @@ impl StyleRow {
     /// for rows 2, 3, and 5; `None` for flat rows 0, 1, and 4).
     pub(super) const fn fill_style_index(self) -> Option<usize> {
         match self {
-            Self::GradientShadow | Self::Bevel | Self::DarkBackground => Some(3),
+            Self::GradientShadow | Self::Bevel | Self::DarkBackground => {
+                Some(CHART_STYLE_THEME_STYLE_INDEX)
+            }
             Self::Flat | Self::LightOutline | Self::DarkOutline => None,
         }
     }
@@ -6105,7 +6107,7 @@ impl StyleRow {
         match self {
             Self::LightOutline => Some(1),
             Self::GradientShadow => Some(2),
-            Self::Bevel | Self::DarkBackground => Some(3),
+            Self::Bevel | Self::DarkBackground => Some(CHART_STYLE_THEME_STYLE_INDEX),
             Self::Flat | Self::DarkOutline => None,
         }
     }

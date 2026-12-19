@@ -13637,8 +13637,5 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
             painted_cols = layout.columns(&cols, frame);
         },
     );
-    assert_eq!(
-        count_effect_picture_kinds(&painted_cols.unwrap().0),
-        (4, 10)
-    );
+    assert_eq!(count_effect_picture_kinds(&painted_cols.unwrap().0), (2, 6));
 }

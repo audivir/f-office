@@ -1772,6 +1772,12 @@ pub const CHART_STYLE_ROW5_PLOT_TINT: i64 = 95_000;
 /// - unit: gallery row
 /// - status: measured
 pub const CHART_STYLE_FLAT_ROWS: [u32; 3] = [0, 2, 3];
+/// The 1-based third slot (`3`) of a theme's `a:fillStyleLst` (gradient fill on style rows 2, 3,
+/// and 5) and `a:effectStyleLst` (outer shadow plus 2-D bevel on style rows 3 and 5).
+///
+/// - unit: 1-based style-list index
+/// - status: measured
+pub const CHART_STYLE_THEME_STYLE_INDEX: usize = 3;
 /// The number of columns per row in the Office chart style gallery (column 0 monochrome `dk1`,
 /// column 1 colorful accents, columns 2..7 monochrome accents 1..6).
 ///

@@ -1,8 +1,9 @@
 //! 2-D shape bevel rasterization (`a:sp3d/a:bevelT` + `a:scene3d`): evaluates a solid or linear
-//! gradient base fill inside an antialiased [`Outline`], computes exact Euclidean distance and
+//! gradient base fill inside an antialiased [`crate::Outline`], computes exact Euclidean distance and
 //! outward boundary normal to the flattened contour edges, tilts the surface normal according to
 //! the bevel profile, and applies Blinn-Phong directional lighting.
 
+use crate::columns::dot;
 use crate::gradient::sample_stops;
 use crate::shadow::{Edge, MOST_EDGES, edges, pixels, rasterize_outline};
 use crate::{Bevel, BevelFill, BevelPreset, DrawError, GradientStop, LightRig};
@@ -292,10 +293,6 @@ fn lit_pixel([r, g, b, a]: [u8; 4], (diff, spec): (f64, f64), cover: f64) -> [u8
     let lit = |ch: u8| -> u8 { (f64::from(ch) * diff + add + 0.5).floor().clamp(0.0, 255.0) as u8 };
     let alpha = (f64::from(a) * cover + 0.5).floor().clamp(0.0, 255.0) as u8;
     [lit(r), lit(g), lit(b), alpha]
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn normalize([x, y, z]: [f64; 3]) -> [f64; 3] {

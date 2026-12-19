@@ -25,7 +25,7 @@ type Vector = [f64; 3];
 const UP: Vector = [0.0, 1.0, 0.0];
 
 /// The dot product of `a` and `b`.
-fn dot(a: Vector, b: Vector) -> f64 {
+pub(crate) fn dot(a: Vector, b: Vector) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 

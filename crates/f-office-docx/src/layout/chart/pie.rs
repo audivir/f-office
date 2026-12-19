@@ -174,7 +174,7 @@ impl Layout<'_> {
     /// The outer shadows that the slices `slices` of a series of shadows `shadows` cast, in
     /// the order of the slices, on a target that draws the shadows of a chart's shapes
     /// ([`decisions::chart_shadows`]): each slice casts the shadow of its point
-    /// ([`SeriesShadows::of_point`]). The pictures lie inside the chart's frame `frame` drawn
+    /// ([`Columns::resolved_point_shadow`]). The pictures lie inside the chart's frame `frame` drawn
     /// inward to the layout device's dots, and the paths of opaque shadows without a blur are
     /// not clipped. Empty on another target or for a series without shadows.
     fn slice_shadows(
