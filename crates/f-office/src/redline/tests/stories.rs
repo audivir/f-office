@@ -699,6 +699,26 @@ fn redline_moves_a_clause_that_moves() {
 }
 
 #[test]
+fn redline_moves_a_paragraph_past_edited_clauses_and_compares_the_clauses() {
+    let signing = p("The parties sign this Agreement on the dates below.");
+    let term = |years: &str| p(&format!("1. Term. The Agreement runs for {years} years."));
+    let payment = |days: &str| {
+        p(&format!(
+            "2. Payment. The Customer pays within {days} days."
+        ))
+    };
+    let original = document(&format!("{signing}{}{}", term("two"), payment("30")), &[]);
+    let revised = document(&format!("{}{}{signing}", term("three"), payment("45")), &[]);
+    let main = part_xml(
+        &round_trip_with(&original, &revised, &dated()),
+        testing::DOCUMENT,
+    );
+    assert_eq!(count(&main, "<w:moveFromRangeStart "), 1, "{main}");
+    assert_eq!(count(&main, "Agreement runs for"), 1, "{main}");
+    assert_eq!(count(&main, "Customer pays within"), 1, "{main}");
+}
+
+#[test]
 fn redline_keeps_tabs_and_fields_out_of_the_changes_beside_them() {
     let original = format!(
         "{}{}",

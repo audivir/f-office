@@ -1,6 +1,6 @@
 //! Tests of the alignments of the redline.
 
-use super::{MAX_CELLS, align, heaviest};
+use super::{MAX_CELLS, align, align_alike, heaviest};
 
 fn keys(text: &str) -> Vec<&str> {
     text.split(' ').collect()
@@ -57,4 +57,26 @@ fn a_long_sequence_aligns_quickly() {
     let pairs = align(&a, &b);
     assert_eq!(pairs.len(), b.len() - 1);
     assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
+}
+
+#[test]
+fn a_moved_item_does_not_keep_apart_the_alike_items_around_it() {
+    let a = keys("head moved one two three");
+    let b = keys("head one2 two2 three2 moved");
+    let alike = |i: usize, j: usize| {
+        let (x, y) = (a[i].trim_end_matches('2'), b[j].trim_end_matches('2'));
+        (x == y).then_some(900)
+    };
+    assert_eq!(
+        align_alike(&a, &b, &alike),
+        [(0, 0), (2, 1), (3, 2), (4, 3)]
+    );
+}
+
+#[test]
+fn an_item_that_stays_pairs_before_one_edited_item_that_crosses_it() {
+    let a = keys("stays edited");
+    let b = keys("edited2 stays");
+    let alike = |i: usize, j: usize| (a[i] == b[j].trim_end_matches('2')).then_some(900);
+    assert_eq!(align_alike(&a, &b, &alike), [(0, 1)]);
 }

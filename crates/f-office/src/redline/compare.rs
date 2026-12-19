@@ -1,10 +1,10 @@
 //! The comparison of one story of the original with its story of the revised document, which
 //! plans the edits of the original's part ([`Edits`]).
 //!
-//! The blocks of the two containers align by their text first. The blocks between two aligned
-//! ones pair by how alike they are: two paragraphs by the words that they share, more so when
-//! they have the same label of a clause, the same list level or the same style, and two tables
-//! by the words of their cells. A block that pairs with none goes as deleted and one of the
+//! The blocks of the two containers align by the pairs of the most total likeness, in their
+//! order: two paragraphs by the words that they share, more so when they have the same label
+//! of a clause, the same list level or the same style, two tables by the words of their cells,
+//! and two blocks of the same text most. A block that pairs with none goes as deleted and one of the
 //! revised document comes as inserted, after the original's block before it; a paragraph that
 //! goes in one place and comes with the same text in another moves. Paired paragraphs compare
 //! by their tokens and their own properties (`super::paragraph`), paired tables by their
@@ -24,7 +24,7 @@ use f_office_opc::Relationship;
 use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
 use super::W_NS;
-use super::align::{align, heaviest};
+use super::align::align_alike;
 use super::carry::Carry;
 use super::marked::{Mark, Marker, declaration};
 use super::markup::{Names, slice, undeclared};
@@ -264,17 +264,21 @@ impl<'t> Compare<'_, '_, 't> {
     /// The steps of the blocks `old` and `new`.
     fn block_steps(&mut self, old: &[Block], new: &[Block], moves: bool) -> Vec<BlockStep> {
         let keys = |blocks: &[Block]| blocks.iter().map(Block::key).collect::<Vec<_>>();
-        let aligned = align(&keys(old), &keys(new));
+        let mut numbers = HashMap::new();
+        let one = profiles(old, &mut numbers);
+        let two = profiles(new, &mut numbers);
+        let likeness =
+            |i: usize, j: usize| likeness((old.get(i)?, one.get(i)?), (new.get(j)?, two.get(j)?));
+        let aligned = align_alike(&keys(old), &keys(new), &likeness);
         let mut plan = Vec::new();
         let (mut i, mut j) = (0, 0);
         let ends = std::iter::once((old.len(), new.len()));
         for (a, b) in aligned.into_iter().chain(ends) {
-            gap_steps(
-                old.get(i..a).unwrap_or_default(),
-                new.get(j..b).unwrap_or_default(),
-                (i, j),
-                &mut plan,
-            );
+            plan.extend((i..a).map(|old| BlockStep::Del {
+                old,
+                keep_mark: false,
+            }));
+            plan.extend((j..b).map(BlockStep::Ins));
             if a < old.len() {
                 plan.push(BlockStep::Pair(a, b));
             }
@@ -337,61 +341,43 @@ impl<'t> Compare<'_, '_, 't> {
         }
     }
 
-    /// Compares the paired tables `old` and `new`: their properties and grids, and their rows.
+    /// Compares the paired tables `old` and `new`: their properties and grids, and their rows,
+    /// which pair as blocks do; a row that pairs with none goes as deleted and one of the revised
+    /// table comes as inserted, after the original's row before it.
     fn table(&mut self, old: &Table, new: &Table) {
         self.properties_change((old.node, new.node), "tblPr", "tblPrChange");
         self.grid_change(old.node, new.node);
         let keys = |rows: &[Row]| rows.iter().map(Row::key).collect::<Vec<_>>();
-        let aligned = align(&keys(&old.rows), &keys(&new.rows));
+        let mut numbers = HashMap::new();
+        let one = row_profiles(&old.rows, &mut numbers);
+        let two = row_profiles(&new.rows, &mut numbers);
+        let likeness = |i: usize, j: usize| {
+            row_likeness(
+                (old.rows.get(i)?, one.get(i)?),
+                (new.rows.get(j)?, two.get(j)?),
+            )
+        };
+        let aligned = align_alike(&keys(&old.rows), &keys(&new.rows), &likeness);
+        let first = old.rows.first().map(|row| row.node);
         let mut last: Option<NodeId> = None;
         let (mut i, mut j) = (0, 0);
         let ends = std::iter::once((old.rows.len(), new.rows.len()));
         for (a, b) in aligned.into_iter().chain(ends) {
-            let gap = (
-                old.rows.get(i..a).unwrap_or_default(),
-                new.rows.get(j..b).unwrap_or_default(),
-            );
-            last = self.row_gap(gap, last, old.rows.first());
+            for row in old.rows.get(i..a).unwrap_or_default() {
+                self.deleted_notes(row.node);
+                let markup = self.marker_old().row(row.node, Mark::Deleted);
+                self.edits.replace(row.node, markup);
+                last = Some(row.node);
+            }
+            for row in new.rows.get(j..b).unwrap_or_default() {
+                self.inserted_row(row.node, last, first);
+            }
             if let (Some(one), Some(two)) = (old.rows.get(a), new.rows.get(b)) {
                 self.row(one, two);
                 last = Some(one.node);
             }
             (i, j) = (a + 1, b + 1);
         }
-    }
-
-    /// Compares the rows of a gap between two aligned rows: those that pair, and the others as
-    /// deleted or inserted after the original's row `last`, or before the table's first row.
-    fn row_gap(
-        &mut self,
-        (old, new): (&[Row], &[Row]),
-        mut last: Option<NodeId>,
-        first: Option<&Row>,
-    ) -> Option<NodeId> {
-        let pairs = heaviest(old.len(), new.len(), |x, y| {
-            row_likeness(old.get(x)?, new.get(y)?)
-        });
-        let (mut x, mut y) = (0, 0);
-        for (p, q) in pairs
-            .into_iter()
-            .chain(std::iter::once((old.len(), new.len())))
-        {
-            for row in old.get(x..p).unwrap_or_default() {
-                self.deleted_notes(row.node);
-                let markup = self.marker_old().row(row.node, Mark::Deleted);
-                self.edits.replace(row.node, markup);
-                last = Some(row.node);
-            }
-            for row in new.get(y..q).unwrap_or_default() {
-                self.inserted_row(row.node, last, first.map(|row| row.node));
-            }
-            if let (Some(one), Some(two)) = (old.get(p), new.get(q)) {
-                self.row(one, two);
-                last = Some(one.node);
-            }
-            (x, y) = (p + 1, q + 1);
-        }
-        last
     }
 
     /// Plans the revised row `row` as inserted after the original's row `last`, or before the
@@ -507,59 +493,75 @@ pub(super) fn needed(
         .collect()
 }
 
-/// Pushes the steps of the blocks of a gap between two aligned ones, which start at `at`: the
-/// pairs of the most likeness, and the others as deleted or inserted.
-fn gap_steps(old: &[Block], new: &[Block], at: (usize, usize), plan: &mut Vec<BlockStep>) {
-    let pairs = heaviest(old.len(), new.len(), |x, y| {
-        likeness(old.get(x)?, new.get(y)?)
-    });
-    let (mut x, mut y) = (0, 0);
-    for (p, q) in pairs
-        .into_iter()
-        .chain(std::iter::once((old.len(), new.len())))
-    {
-        plan.extend((at.0 + x..at.0 + p).map(|old| BlockStep::Del {
-            old,
-            keep_mark: false,
-        }));
-        plan.extend((at.1 + y..at.1 + q).map(BlockStep::Ins));
-        if p < old.len() {
-            plan.push(BlockStep::Pair(at.0 + p, at.1 + q));
-        }
-        (x, y) = (p + 1, q + 1);
-    }
+/// What the likeness of a block or a row reads, worked out once: its words, each by its number,
+/// sorted, and the label of a paragraph's clause.
+struct Profile {
+    words: Vec<u32>,
+    label: Option<String>,
 }
 
-/// How alike the blocks `a` and `b` are, of 1000 and more for shared labels, lists and styles;
-/// none for blocks that may not pair.
-fn likeness(a: &Block, b: &Block) -> Option<u32> {
+/// The numbers of the words `words` by `numbers`, which numbers each new word next, sorted.
+fn numbered(words: Vec<String>, numbers: &mut HashMap<String, u32>) -> Vec<u32> {
+    let mut out: Vec<u32> = (words.into_iter())
+        .map(|word| {
+            let next = u32::try_from(numbers.len()).unwrap_or(u32::MAX);
+            *numbers.entry(word).or_insert(next)
+        })
+        .collect();
+    out.sort_unstable();
+    out
+}
+
+/// The profile of each of the blocks `blocks`, their words numbered by `numbers`.
+fn profiles(blocks: &[Block], numbers: &mut HashMap<String, u32>) -> Vec<Profile> {
+    (blocks.iter())
+        .map(|block| {
+            let mut words = Vec::new();
+            block_words(block, &mut words);
+            Profile {
+                words: numbered(words, numbers),
+                label: match block {
+                    Block::Paragraph(paragraph) => paragraph.label(),
+                    Block::Table(_) => None,
+                },
+            }
+        })
+        .collect()
+}
+
+/// The profile of each of the rows `rows`, their words numbered by `numbers`.
+fn row_profiles(rows: &[Row], numbers: &mut HashMap<String, u32>) -> Vec<Profile> {
+    (rows.iter())
+        .map(|row| Profile {
+            words: numbered(row.words(), numbers),
+            label: None,
+        })
+        .collect()
+}
+
+/// How alike the blocks `a` and `b` with their profiles are, of 1000 and more for shared
+/// labels, lists and styles; none for blocks that may not pair.
+fn likeness((a, one): (&Block, &Profile), (b, two): (&Block, &Profile)) -> Option<u32> {
     match (a, b) {
-        (Block::Paragraph(one), Block::Paragraph(two)) => paragraph_likeness(one, two),
-        (Block::Table(_), Block::Table(_)) => {
-            let words = |block: &Block| {
-                let mut out = Vec::new();
-                block_words(block, &mut out);
-                out
-            };
-            Some(TABLES + shared(&words(a), &words(b)) / 2)
-        }
+        (Block::Paragraph(a), Block::Paragraph(b)) => paragraph_likeness((a, one), (b, two)),
+        (Block::Table(_), Block::Table(_)) => Some(TABLES + shared(&one.words, &two.words) / 2),
         _ => None,
     }
 }
 
-/// How alike the paragraphs `a` and `b` are: the share of their words that they have in
-/// common, of 1000, with more for the same label, list level and style; none below
-/// [`MIN_LIKENESS`].
-fn paragraph_likeness(a: &Paragraph, b: &Paragraph) -> Option<u32> {
-    let words = |paragraph: &Paragraph| paragraph.words().map(str::to_owned).collect::<Vec<_>>();
-    let (one, two) = (words(a), words(b));
-    let mut score = match (one.is_empty(), two.is_empty()) {
+/// How alike the paragraphs `a` and `b` with their profiles are: the share of their words that
+/// they have in common, of 1000, with more for the same label, list level and style; none
+/// below [`MIN_LIKENESS`].
+fn paragraph_likeness(
+    (a, one): (&Paragraph, &Profile),
+    (b, two): (&Paragraph, &Profile),
+) -> Option<u32> {
+    let mut score = match (one.words.is_empty(), two.words.is_empty()) {
         (true, true) => 1000,
         (true, false) | (false, true) => 0,
-        (false, false) => shared(&one, &two),
+        (false, false) => shared(&one.words, &two.words),
     };
-    let label = a.label();
-    if label.is_some() && label == b.label() {
+    if one.label.is_some() && one.label == two.label {
         score += SAME_LABEL;
     }
     if a.list.is_some() && a.list == b.list {
@@ -571,32 +573,32 @@ fn paragraph_likeness(a: &Paragraph, b: &Paragraph) -> Option<u32> {
     (score >= MIN_LIKENESS).then_some(score)
 }
 
-/// How alike the rows `a` and `b` are; none for rows of other numbers of cells, which do not
-/// pair.
-fn row_likeness(a: &Row, b: &Row) -> Option<u32> {
+/// How alike the rows `a` and `b` with their profiles are; none for rows of other numbers of
+/// cells, which do not pair.
+fn row_likeness((a, one): (&Row, &Profile), (b, two): (&Row, &Profile)) -> Option<u32> {
     if a.cells.len() != b.cells.len() {
         return None;
     }
-    let score = shared(&a.words(), &b.words()).max(1);
-    (a.words().is_empty() || b.words().is_empty() || score >= MIN_LIKENESS / 2).then_some(score)
+    let score = shared(&one.words, &two.words).max(1);
+    (one.words.is_empty() || two.words.is_empty() || score >= MIN_LIKENESS / 2).then_some(score)
 }
 
-/// The share, of 1000, of the words of `a` and `b` that both hold, each word as often as it is
-/// in both (Dice's coefficient of their multisets).
-fn shared(a: &[String], b: &[String]) -> u32 {
+/// The share, of 1000, of the sorted numbered words `a` and `b` that both hold, each word as
+/// often as it is in both (Dice's coefficient of their multisets).
+fn shared(a: &[u32], b: &[u32]) -> u32 {
     let total = a.len() + b.len();
     if total == 0 {
         return 1000;
     }
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for word in a {
-        *counts.entry(word.as_str()).or_default() += 1;
-    }
-    let mut common = 0usize;
-    for word in b {
-        if let Some(count) = counts.get_mut(word.as_str()).filter(|count| **count > 0) {
-            *count -= 1;
-            common += 1;
+    let (mut i, mut j, mut common) = (0, 0, 0usize);
+    while let (Some(x), Some(y)) = (a.get(i), b.get(j)) {
+        match x.cmp(y) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                common += 1;
+                (i, j) = (i + 1, j + 1);
+            }
         }
     }
     u32::try_from(common * 2000 / total).unwrap_or(1000)
