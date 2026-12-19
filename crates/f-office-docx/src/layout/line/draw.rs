@@ -807,10 +807,17 @@ impl Layout<'_> {
         let total_dots = self
             .device
             .count(target_end_dot - natural.end_dot, Rounding::HalfUp);
-        let dots = match (slots, natural.start_dot) {
-            (decisions::DeviceSlots::ClusterGaps, Some(start)) if total_dots >= 0 => {
+        let dots = match (slots, natural.start_dot, natural.start_exact) {
+            (decisions::DeviceSlots::ClusterGaps, Some(start), _) if total_dots >= 0 => {
                 placed_slot_dots(total_dots, start, &natural.slots)
             }
+            (decisions::DeviceSlots::ClusterGaps, Some(start), Some(exact)) => pulled_slot_dots(
+                &self.device,
+                total_dots,
+                (start, exact),
+                &natural.slots,
+                params::THAI_SLOT_AHEAD,
+            ),
             _ => script_justified_space_dots(&self.device, total_dots, &natural.slots, false),
         };
         let mut out = vec![None; line.placed.len()];
@@ -915,6 +922,7 @@ impl Layout<'_> {
         let mut spaces = Vec::new();
         let mut last_exact_end = None;
         let mut start_dot = None;
+        let mut start_exact = None;
         for (index, (placed, &(x, stretch))) in line
             .placed
             .iter()
@@ -955,6 +963,7 @@ impl Layout<'_> {
                 placed.advance + step_stretch,
             );
             start_dot.get_or_insert(at);
+            start_exact.get_or_insert(unstretched_x);
             if extra != crate::grid::GlyphExtra::NONE {
                 edge.after_extra(extra);
             }
@@ -973,6 +982,7 @@ impl Layout<'_> {
         NaturalSlots {
             slots: spaces,
             start_dot,
+            start_exact,
             end_dot: natural_end_dot,
             exact_end: last_exact_end,
         }
@@ -3829,6 +3839,8 @@ struct NaturalSlots {
     slots: Vec<(usize, Length, Length)>,
     /// The natural dot of the line's first glyph, `None` on a line without one.
     start_dot: Option<Length>,
+    /// The unstretched exact place of the line's first glyph, `None` on a line without one.
+    start_exact: Option<Length>,
     /// The natural device dot of the line's end.
     end_dot: Length,
     /// The exact end of the written line, `None` on a line without pieces.
@@ -3864,6 +3876,47 @@ fn placed_slot_dots(
             dots
         })
         .collect()
+}
+
+/// Gives back the line's room `total_dots` (below zero) across the slots of a pre-Mode-15
+/// non-last justified line whose gaps between Thai clusters share its room, where the device
+/// widths of its glyphs take more than its width: in order along the line, the piece after a slot
+/// moves one dot left, with every piece after it, where its natural device place, less the dots
+/// that the slots before it gave back, would lie more than `ahead` right of its unstretched exact
+/// place, both counted from the line's first glyph (`start`: its natural dot and its exact
+/// place), until the slots have given back the whole room. What the line has not given back by
+/// its last slot goes one dot each to the last slots, from the last backward.
+fn pulled_slot_dots(
+    device: &Device,
+    total_dots: i64,
+    (start_dot, start_exact): (Length, Length),
+    slots: &[(usize, Length, Length)],
+    ahead: Length,
+) -> Vec<i64> {
+    let mut given = 0_i64;
+    let mut dots: Vec<i64> = slots
+        .iter()
+        .map(|&(_, after, exact_after)| {
+            let place = after - start_dot - device.dots(given);
+            if given + total_dots < 0 && place - (exact_after - start_exact) > ahead {
+                given += 1;
+                -1
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut rest = -(given + total_dots);
+    for slot in dots.iter_mut().rev() {
+        if rest <= 0 {
+            break;
+        }
+        if *slot == 0 {
+            *slot = -1;
+            rest -= 1;
+        }
+    }
+    dots
 }
 
 /// Distributes `total_dots` whole device dots across `spaces.len()` stretched spaces for a

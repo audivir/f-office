@@ -296,6 +296,16 @@ pub const NEXT_WORD_JOINT_GAPS: i64 = 3;
 /// - status: fitted
 pub const NEXT_WORD_SEEN_JOINT_GAPS: i64 = 9;
 
+/// How far right of its exact place the glyph after a gap between the Thai clusters of a
+/// justified line of a paragraph aligned `thaiDistribute` before `KASHIDA_WORDS_MODE` may lie
+/// before it moves one dot left, where the device widths of the line's glyphs take more than its
+/// width and the quirk `ThaiDeviceSlots` says so: 3.5 dots of 600 to the inch, the glyph's place
+/// and its exact place each counted from the line's first glyph.
+///
+/// - unit: half-EMUs
+/// - status: fitted
+pub const THAI_SLOT_AHEAD: Length = Length::from_units(10_668);
+
 /// The lowest compatibility mode in which automatic hyphenation ignores the hyphenation zone
 /// and keeps [`HYPHEN_LEAST_AFTER`] letters after a point. Before it, a word that does not fit
 /// is hyphenated only when the room that the line leaves for it is wider than the zone, and a
