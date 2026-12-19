@@ -10,16 +10,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- **Interactive Word editor for web pages (`@f-office/docs-editor`)**: Added the npm package of the GPUI document editor (`editor/`), built reproducibly as optimized WebAssembly with a `build.json` of SHA-256 digests. `createDocsEditor(container, options)` starts the editor in a page element with automatic verified Compatifont fonts (or `fontCdnUrl`, `fontFetcher`, or `fonts: "none"`), typed actions and callbacks (`onSave`, `onAction`, `onDocumentChange`, `onFirstFrame`, `onChromeChange`, `onError`), and a handle (`getDocx`, `replaceDocument`, `setHostState`, `setTheme`, `setLocale`, `addFonts`, `destroy`). `canRunDocsEditor()` checks the browser, and the `./wasm` and `./wasm-glue` exports serve pages that host the files themselves.
-- **Story-wide semantic-tree redline (`f-office`, `foffice redline`)**: Rewrote DOCX redlining to compare every story (body, headers, footers, footnotes, endnotes, and text boxes) as trees of blocks and words, aligning paragraphs and table rows by similarity, tracking formatting and property changes, emitting move tracking when a revision date is supplied, preserving margin comments, and keeping the trailing paragraph mark clean so redlines open and round-trip cleanly in Microsoft Word.
+- Embed the interactive Word editor on any web page with the new `@f-office/docs-editor` npm package (`createDocsEditor`, automatic open fonts).
+- `foffice redline` now compares headers, footers, footnotes, endnotes, and text boxes alongside the body, aligns edited clauses and table rows cleanly, tracks formatting and moves, and preserves margin comments.
 
 ### Fixed
 
-- **Autofit columns for cells with a sole decimal tab stop (`f-office-docx`)**: Widened a column of an automatic-layout table to the least width that Word for Windows gives a cell paragraph whose only tab stop is a decimal stop, so that amounts after the cell's implicit decimal tab no longer wrap onto a second line; a tab at that stop stays there until the document has laid out an earlier tab, as Word measures it, and a tab in hidden text no longer takes room on its line (thanks @Ancienttwo).
-- **Comment balloon overflow in all-markup prints (`f-office-docx`, `foffice convert --markup-mode all-markup`)**: Clamped comment balloon stacks to the page's bottom margin, trimmed tall stacks evenly across balloons to fit within the page margins, and rendered Word's `"..."` truncation indicator instead of clipping balloons off the bottom edge.
-- **False-positive `foffice check` warnings on Google Docs exports (`f-office-schema`, `f-office-docx`)**: Recognized Word's implicit built-in comment, footnote, endnote, header, footer, and default styles when omitted from `styles.xml`, accepted decimal twip, half-point, and table-width values (such as `80.0` and `120.0`), and treated omitted `w:gutter` on `w:pgMar` as optional.
-- **Math equations, inline tables around floating wraps, and Thai layout (`f-office-docx`)**: Aligned OMML fraction part gaps, root sign placement, matrix row heights, and single-line equation baselines with Word for Windows; moved inline tables cleanly around floating wraps that begin within the table's height; refined justified Thai pull offsets in exact device units and half-dot line room.
-- **Of-pie chart fills, deterministic 3-D chart math, and editor locale JSON parsing (`f-office-docx`, `f-office-effects`, `editor`)**: Refused unsupported series fills on of-pie charts consistently with pie charts, replaced platform-dependent `hypot`/`powi`/`powf` calls in 3-D chart meshes with deterministic IEEE 754 helpers, and fixed a panic on non-ASCII bytes after `\u` in `setLocale` message catalogs.
+- Auto-fit table columns with a decimal tab stop now widen to keep aligned numbers on one line. (#6, thanks @Ancienttwo)
+- Comment balloons in `--markup-mode all-markup` no longer clip off the bottom of the page; tall stacks trim to fit with Word's `...` indicator.
+- `foffice check` no longer warns on standard Google Docs exports (built-in comment/header styles, decimal twips like `80.0`, and omitted `w:gutter`).
+- Improved Word-for-Windows layout for equations (fractions, radicals, matrices), inline tables beside floating wraps, and justified Thai text.
+- Of-pie charts handle unsupported series fills consistently with pie charts, 3-D chart math is deterministic across machines, and `setLocale` no longer panics on non-ASCII characters after `\u`.
 
 ## [0.12.2] - 2026-12-19
 
