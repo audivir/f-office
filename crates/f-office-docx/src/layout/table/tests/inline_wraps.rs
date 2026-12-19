@@ -278,3 +278,34 @@ fn moves_the_row_that_a_wrap_meets_where_the_table_stays_from_mode_15() {
         expected
     );
 }
+
+/// The pages of the first lines of the two rows of a table at the margin of three cells of
+/// 100 pt after the body lines "p" and "r", in mode 15, where the wraps inside an inline
+/// table's height move it as `wraps` says. A floating table of 100 by 100 pt, 150 pt right of
+/// the margin, lies from 300 pt down the page, inside the first row, which cannot split and
+/// holds "a" and 39 more lines, too many to fit below the floating table.
+fn cant_split_pages(wraps: InlineTableWraps) -> (usize, usize) {
+    let floating = table(
+        r#"<w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpX="3000" w:tblpY="6000"/><w:tblW w:w="2000" w:type="dxa"/>"#,
+        &[2000],
+        &[(r#"<w:trHeight w:val="2000" w:hRule="exact"/>"#, &[&p("f")])],
+    );
+    let first = p("a") + &p("k").repeat(39);
+    let rows: [(&str, &[&str]); 2] = [
+        ("<w:cantSplit/>", &[&first, &p("b"), &p("c")]),
+        ("", &[&p("d"), &p("e"), &p("g")]),
+    ];
+    let body = p("p") + &floating + &p("r") + &table("", &[2000; 3], &rows);
+    let list = laid(&body, 15, wraps);
+    (find(&list, 'a').0, find(&list, 'd').0)
+}
+
+#[test]
+fn moves_a_first_row_that_cannot_split_below_a_floating_table_from_mode_15() {
+    // The first row's minimum height fits below the floating table, so the table moves below
+    // it as where the wraps inside its height do not move it, and the row, whose whole height
+    // does not fit there, goes on to the second page.
+    let inside = cant_split_pages(InlineTableWraps::InsideHeight);
+    assert_eq!(inside, (1, 1));
+    assert_eq!(inside, cant_split_pages(InlineTableWraps::AtTop));
+}

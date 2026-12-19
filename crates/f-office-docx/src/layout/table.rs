@@ -935,21 +935,13 @@ impl Layout<'_> {
         already + self.measure_remaining_rows(shape, from_index, need)
     }
 
-    /// The lowest top at which row `index` of `shape`'s table still starts on the page, as the
-    /// rows test it: a row that splits over a page where its minimum height fits above the
-    /// body's end, and any other row where its whole height and the line below it fit.
-    fn row_limit(&mut self, shape: &mut Shape, index: usize) -> Length {
-        let cant_split = shape
-            .grid
-            .table
-            .rows
-            .get(index)
-            .is_some_and(|row| row.cant_split);
-        if !cant_split && !self.kept_row_stays_whole(shape, index).0 {
-            return self.body_end() - Self::minimum(shape, index) - shape.bottom_border(index);
-        }
-        let height = self.measure_remaining_rows(shape, index, Length::from_units(1));
-        self.body_end() - height - shape.foot_border(index)
+    /// The lowest top at which row `index` of `shape`'s table still starts on the page, for the
+    /// wraps that start inside the table's height: where its minimum height and the line below
+    /// it fit above the body's end. A row that cannot split or is kept with the next row asks
+    /// no more: below the wraps it then goes on to the next page where its whole height does
+    /// not fit, as at any page's end.
+    fn row_limit(&self, shape: &Shape, index: usize) -> Length {
+        self.body_end() - Self::minimum(shape, index) - shape.bottom_border(index)
     }
 
     /// Realigns `shape` to the new column/page and clears any floating wraps (such as header
