@@ -9517,14 +9517,9 @@ fn gap_row_takes_shifted_glyphs_and_measures_own_glyphs_where_drawn() {
     };
     // Every glyph gives the row, and every glyph is measured on it.
     assert_eq!(answers(GapRow::FirstFace), (vec![true; 3], vec![true; 3]));
-    // Only a glyph that stands where the shifts put it gives the row; every glyph is measured on
-    // it.
-    assert_eq!(
-        answers(GapRow::ShiftedFace),
-        (vec![true, false, false], vec![true; 3])
-    );
-    // The row of the shifted glyphs again; a glyph at a place of its own in the layout is
-    // measured where it is drawn, and a root sign and its bar stay on the row.
+    // Only a glyph that stands where the shifts put it gives the row; a glyph at a place of its
+    // own in the layout is measured where it is drawn, and a root sign and its bar stay on the
+    // row.
     assert_eq!(
         answers(GapRow::DrawnOwnPlaces),
         (vec![true, false, false], vec![true, false, true])

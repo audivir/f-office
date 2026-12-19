@@ -353,11 +353,8 @@ impl ShaperSettings {
         match self.quirks.gap_row {
             // quirk: GapRow::FirstFace (src/quirks.rs)
             crate::quirks::GapRow::FirstFace => true,
-            // quirk: GapRow::ShiftedFace (src/quirks.rs)
             // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
-            crate::quirks::GapRow::ShiftedFace | crate::quirks::GapRow::DrawnOwnPlaces => {
-                place == super::face::MathPlace::Shifted
-            }
+            crate::quirks::GapRow::DrawnOwnPlaces => place == super::face::MathPlace::Shifted,
         }
     }
 
@@ -370,8 +367,7 @@ impl ShaperSettings {
     pub(crate) fn measures_on_gap_row(self, place: super::face::MathPlace) -> bool {
         match self.quirks.gap_row {
             // quirk: GapRow::FirstFace (src/quirks.rs)
-            // quirk: GapRow::ShiftedFace (src/quirks.rs)
-            crate::quirks::GapRow::FirstFace | crate::quirks::GapRow::ShiftedFace => true,
+            crate::quirks::GapRow::FirstFace => true,
             // quirk: GapRow::DrawnOwnPlaces (src/quirks.rs)
             crate::quirks::GapRow::DrawnOwnPlaces => place != super::face::MathPlace::Own,
         }
