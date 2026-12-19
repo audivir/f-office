@@ -271,27 +271,32 @@ impl<'a> Marker<'a, '_, '_> {
         let mut out = self.open(ppr);
         for (index, &child) in doc.children(ppr).iter().enumerate() {
             if rpr.is_none() && Some(index) == later {
-                let _ = write!(out, "<{w}rPr>{change}</{w}rPr>");
+                out.push_str(&self.mark_properties(None, change));
             }
             if Some(child) == rpr {
-                let inner: String = (doc.children(child).iter())
-                    .map(|&each| self.copy(each))
-                    .collect();
-                let _ = write!(
-                    out,
-                    "{}{change}{inner}{}",
-                    self.open(child),
-                    self.close(child)
-                );
+                out.push_str(&self.mark_properties(rpr, change));
             } else {
                 out.push_str(&self.copy(child));
             }
         }
         if rpr.is_none() && later.is_none() {
-            let _ = write!(out, "<{w}rPr>{change}</{w}rPr>");
+            out.push_str(&self.mark_properties(None, change));
         }
         out.push_str(&self.close(ppr));
         out
+    }
+
+    /// The properties `rpr` of a paragraph mark, or new ones, with the change `change` of the
+    /// mark first.
+    pub(super) fn mark_properties(&mut self, rpr: Option<NodeId>, change: &str) -> String {
+        let Some(rpr) = rpr else {
+            let w = &self.names.prefix;
+            return format!("<{w}rPr>{change}</{w}rPr>");
+        };
+        let inner: String = (self.doc().children(rpr).iter())
+            .map(|&each| self.copy(each))
+            .collect();
+        format!("{}{change}{inner}{}", self.open(rpr), self.close(rpr))
     }
 
     /// The content `children` of a paragraph or of a hyperlink or a simple field, marked as

@@ -702,7 +702,9 @@ fn redline_moves_a_clause_that_moves() {
     );
     assert_eq!(count(&main, "<w:moveFromRangeStart "), 1, "{main}");
     assert_eq!(count(&main, "<w:moveToRangeStart "), 1, "{main}");
-    assert_eq!(changes(&main), (0, 0), "{main}");
+    // The clause that moves to the end takes the last paragraph mark, so the mark of the
+    // clause before it comes as inserted.
+    assert_eq!(changes(&main), (1, 0), "{main}");
     let undated = part_xml(&round_trip(&original, &revised), testing::DOCUMENT);
     assert_eq!(count(&undated, "<w:moveFrom"), 0, "{undated}");
     assert!(
@@ -945,4 +947,69 @@ fn redline_of_a_long_document_holds_only_its_changes() {
     };
     let redlined = round_trip(&document(&body(false), &[]), &document(&body(true), &[]));
     assert_eq!(changes(&part_xml(&redlined, testing::DOCUMENT)), (10, 0));
+}
+
+/// The paragraph after the last `<w:p>` of `main`.
+fn last_paragraph(main: &str) -> &str {
+    main.rsplit("<w:p>").next().unwrap_or_default()
+}
+
+/// Paragraphs that come after the original's last paragraph leave the last paragraph mark
+/// unmarked, as Word's comparison writes it: the mark of the original's last paragraph comes
+/// as inserted, so that rejecting the changes leaves no empty paragraph with the bookmark of
+/// the revised one.
+#[test]
+fn redline_inserts_the_mark_before_paragraphs_that_come_after_the_last() {
+    let bookmarked =
+        r#"<w:p><w:bookmarkStart w:id="1" w:name="later"/><w:bookmarkEnd w:id="1"/></w:p>"#;
+    let main = part_xml(
+        &round_trip(
+            &document("<w:p/>", &[]),
+            &document(&format!("<w:p/>{bookmarked}"), &[]),
+        ),
+        testing::DOCUMENT,
+    );
+    assert_eq!(count(&main, "<w:ins "), 1, "{main}");
+    assert!(!last_paragraph(&main).contains("<w:ins "), "{main}");
+
+    let centered = |text: &str| {
+        format!(r#"<w:p><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#)
+    };
+    let kept = r#"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>Terms apply.</w:t></w:r></w:p>"#;
+    let main = part_xml(
+        &round_trip(
+            &document(&p("Terms apply."), &[]),
+            &document(
+                &format!("{kept}{}{}", p("Signed."), centered("Witnessed.")),
+                &[],
+            ),
+        ),
+        testing::DOCUMENT,
+    );
+    assert!(last_paragraph(&main).contains("<w:pPrChange "), "{main}");
+}
+
+/// The original's last paragraph moves to the top, a paragraph moves to the end in place of the
+/// original's last paragraph, which goes, and a paragraph with a bookmark moves to the end.
+#[test]
+fn redline_moves_the_last_paragraph_and_a_paragraph_to_the_end() {
+    let moved = p("The parties sign this Agreement on the dates below.");
+    let notice = p("Notices go to the addresses above in writing.");
+    let (one, two) = (p("1. Term."), p("2. Payment."));
+    round_trip_with(
+        &document(&format!("{one}{two}{moved}"), &[]),
+        &document(&format!("{moved}{one}{two}"), &[]),
+        &dated(),
+    );
+    round_trip_with(
+        &document(&format!("{moved}{one}{two}"), &[]),
+        &document(&format!("{one}{moved}"), &[]),
+        &dated(),
+    );
+    let bookmarked = r#"<w:p><w:bookmarkStart w:id="1" w:name="notice"/><w:r><w:t>Notices go to the addresses above in writing.</w:t></w:r><w:bookmarkEnd w:id="1"/></w:p>"#;
+    round_trip_with(
+        &document(&format!("{bookmarked}{one}{two}"), &[]),
+        &document(&format!("{one}{two}{notice}"), &[]),
+        &dated(),
+    );
 }

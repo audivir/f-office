@@ -14,9 +14,12 @@
 //! would not do, since Word keeps such a cell in its grid column, with what it holds, when it
 //! prints the document without markup.
 //!
-//! The paragraph mark of the last paragraph of a container stays: when that paragraph goes,
-//! the mark of the paired paragraph before it goes instead, and the last paragraph takes that
-//! paragraph's revised properties, as Word's comparison writes it.
+//! The paragraph mark of the last paragraph of a container stays, as Word's comparison writes
+//! it. When the original's last paragraph goes, the mark of the paired paragraph before it goes
+//! instead, and the last paragraph takes that paragraph's revised properties; so the
+//! original's last paragraph does not move. When revised paragraphs come after it, its mark
+//! comes as inserted with its revised properties, and the revised paragraph that comes last
+//! takes the original's mark, with a record of the original paragraph's properties.
 
 use std::collections::{HashMap, HashSet};
 
@@ -127,10 +130,10 @@ impl<'t> Compare<'_, '_, 't> {
     /// paragraphs move between places when `moves`.
     pub(super) fn blocks(&mut self, old: &[Block], new: &[Block], container: NodeId, moves: bool) {
         let plan = self.block_steps(old, new, moves);
-        let trailing = trailing_mark(old, &plan);
+        let ends = LastMark::of(old, new, &plan);
         let mut last: Option<NodeId> = None;
         for step in plan {
-            if let Some(node) = self.block_step(step, (old, new), trailing, (last, container)) {
+            if let Some(node) = self.block_step(step, (old, new), ends, (last, container)) {
                 last = Some(node);
             }
         }
@@ -142,19 +145,24 @@ impl<'t> Compare<'_, '_, 't> {
         &mut self,
         step: BlockStep,
         (old, new): (&[Block], &[Block]),
-        trailing: Option<(usize, usize)>,
+        ends: LastMark,
         (last, container): (Option<NodeId>, NodeId),
     ) -> Option<NodeId> {
         match step {
             BlockStep::Pair(i, j) => {
                 let (a, b) = (old.get(i)?, new.get(j)?);
-                self.pair(a, b, trailing.is_some_and(|(at, _)| at == i));
+                self.pair(a, b, ends.of_pair(i));
                 Some(a.node())
             }
             BlockStep::Del { old: i, keep_mark } => {
                 let block = old.get(i)?;
-                let revised = (trailing.filter(|_| keep_mark)).and_then(|(_, j)| new.get(j));
-                self.deleted(block, keep_mark, revised);
+                if ends.leading.is_some_and(|(at, _)| at == i) {
+                    self.deleted_before_last(block);
+                } else {
+                    let revised =
+                        (ends.trailing.filter(|_| keep_mark)).and_then(|(_, j)| new.get(j));
+                    self.deleted(block, keep_mark, revised);
+                }
                 Some(block.node())
             }
             BlockStep::MoveFrom(i, number) => {
@@ -170,7 +178,10 @@ impl<'t> Compare<'_, '_, 't> {
                     BlockStep::MoveTo(_, number) => Mark::MovedIn(number),
                     _ => Mark::Inserted,
                 };
-                let markup = self.marked_new(new.get(j)?.node(), mark);
+                let markup = match ends.leading {
+                    Some((i, at)) if at == j => self.last_new(old.get(i)?, new.get(j)?, mark),
+                    _ => self.marked_new(new.get(j)?.node(), mark),
+                };
                 match last {
                     Some(node) => self.edits.after(node, &markup),
                     None => self.edits.first(container, &markup),
@@ -190,7 +201,7 @@ impl<'t> Compare<'_, '_, 't> {
                     Some(Block::Paragraph(revised))
                         if revised.properties != paragraph.properties =>
                     {
-                        Some(self.properties_markup(paragraph, revised))
+                        Some(self.properties_markup(paragraph, revised, None))
                     }
                     _ => None,
                 };
@@ -200,6 +211,23 @@ impl<'t> Compare<'_, '_, 't> {
             _ => self.marker_old().block(block.node(), Mark::Deleted),
         };
         self.edits.replace(block.node(), markup);
+    }
+
+    /// Marks the original's last paragraph `block` deleted, with its paragraph mark inserted
+    /// and deleted, since the revised paragraph that comes last takes the mark
+    /// ([`LastMark::leading`]).
+    fn deleted_before_last(&mut self, block: &Block) {
+        let Block::Paragraph(paragraph) = block else {
+            return self.deleted(block, false, None);
+        };
+        self.deleted_notes(paragraph.node);
+        let ppr = self.old.doc().child(paragraph.node, W_NS, "pPr");
+        let mut marker = self.marker_old();
+        let inserted = marker.marks.empty(marker.names, "ins");
+        let deleted = marker.marks.empty(marker.names, "del");
+        let properties = marker.with_mark(ppr, &format!("{inserted}{deleted}"));
+        let markup = marker.paragraph(paragraph.node, Mark::Deleted, true, Some(properties));
+        self.edits.replace(paragraph.node, markup);
     }
 
     /// Records the notes whose references the original's node `node` holds as deleted.
@@ -229,6 +257,30 @@ impl<'t> Compare<'_, '_, 't> {
     /// declarations of the namespaces that it uses and the original lacks, carried into the
     /// original.
     fn marked_new(&mut self, node: NodeId, mark: Mark) -> String {
+        self.copied_new(node, |marker| marker.block(node, mark))
+    }
+
+    /// The markup of the revised paragraph `new` that comes last, with its content marked as
+    /// `mark` and the paragraph mark of the original's last paragraph `old`, which records the
+    /// properties of `old` when they differ ([`LastMark::leading`]).
+    fn last_new(&mut self, old: &Block, new: &Block, mark: Mark) -> String {
+        let (Block::Paragraph(a), Block::Paragraph(b)) = (old, new) else {
+            return self.marked_new(new.node(), mark);
+        };
+        let properties = (a.properties != b.properties).then(|| self.revised_properties(a, b));
+        self.copied_new(b.node, |marker| {
+            marker.paragraph(b.node, mark, true, properties)
+        })
+    }
+
+    /// The markup that `write` gives of the revised document's element `node`, with the
+    /// declarations of the namespaces that it uses and the original lacks, carried into the
+    /// original.
+    fn copied_new(
+        &mut self,
+        node: NodeId,
+        write: impl FnOnce(&mut Marker<'_, '_, 't>) -> String,
+    ) -> String {
         let declarations = needed(self.new.doc(), node, &self.scope, false);
         let mut marker = Marker {
             part: self.new.part,
@@ -237,7 +289,7 @@ impl<'t> Compare<'_, '_, 't> {
             declarations: &declarations,
             subs: None,
         };
-        let markup = marker.block(node, mark);
+        let markup = write(&mut marker);
         self.carried(markup)
     }
 
@@ -295,6 +347,7 @@ impl<'t> Compare<'_, '_, 't> {
 
     /// Makes each deleted paragraph of at least [`MIN_MOVE_WORDS`] words whose text an inserted
     /// paragraph has a move.
+    /// The original's last paragraph keeps its mark ([`keep_last_mark`]), so it does not move.
     fn moved(&mut self, old: &[Block], new: &[Block], plan: &mut [BlockStep]) {
         let text = |block: Option<&Block>| match block {
             Some(Block::Paragraph(paragraph)) if paragraph.words().count() >= MIN_MOVE_WORDS => {
@@ -314,6 +367,9 @@ impl<'t> Compare<'_, '_, 't> {
             let Some(BlockStep::Del { old: i, .. }) = plan.get(index).copied() else {
                 continue;
             };
+            if i + 1 == old.len() {
+                continue;
+            }
             let Some(at) = text(old.get(i)).and_then(|text| inserted.get_mut(&text)?.pop()) else {
                 continue;
             };
@@ -331,11 +387,11 @@ impl<'t> Compare<'_, '_, 't> {
         }
     }
 
-    /// Compares the paired blocks `old` and `new`; the paragraph mark of `old` goes when
-    /// `mark_goes`.
-    fn pair(&mut self, old: &Block, new: &Block, mark_goes: bool) {
+    /// Compares the paired blocks `old` and `new`; the paragraph mark of `old` changes as
+    /// `mark` when given.
+    fn pair(&mut self, old: &Block, new: &Block, mark: Option<Mark>) {
         match (old, new) {
-            (Block::Paragraph(a), Block::Paragraph(b)) => self.paragraph(a, b, mark_goes),
+            (Block::Paragraph(a), Block::Paragraph(b)) => self.paragraph(a, b, mark),
             (Block::Table(a), Block::Table(b)) => self.table(a, b),
             _ => {}
         }
@@ -605,8 +661,8 @@ fn shared(a: &[u32], b: &[u32]) -> u32 {
 }
 
 /// Keeps the paragraph mark of the original container's last block when it is a paragraph that
-/// goes: a revised paragraph that the plan inserts last pairs with it instead, else it goes
-/// with its mark kept.
+/// goes: a revised paragraph that the plan inserts last pairs with it instead, one that moves
+/// in last takes its mark ([`leading_mark`]), else it goes with its mark kept.
 fn keep_last_mark(old: &[Block], new: &[Block], plan: &mut Vec<BlockStep>) {
     let Some(last) = old.len().checked_sub(1) else {
         return;
@@ -619,18 +675,68 @@ fn keep_last_mark(old: &[Block], new: &[Block], plan: &mut Vec<BlockStep>) {
     else {
         return;
     };
-    let inserted_last = match plan.last() {
-        Some(&BlockStep::Ins(j)) if matches!(new.get(j), Some(Block::Paragraph(_))) => Some(j),
-        _ => None,
-    };
-    if let Some(j) = inserted_last {
-        plan.pop();
-        plan.remove(at);
-        plan.push(BlockStep::Pair(last, j));
-        return;
+    let paragraph = |j: usize| matches!(new.get(j), Some(Block::Paragraph(_)));
+    match plan.last() {
+        Some(&BlockStep::Ins(j)) if paragraph(j) => {
+            plan.pop();
+            plan.remove(at);
+            plan.push(BlockStep::Pair(last, j));
+            return;
+        }
+        Some(&BlockStep::MoveTo(j, _)) if paragraph(j) => return,
+        _ => {}
     }
     if let Some(BlockStep::Del { keep_mark, .. }) = plan.get_mut(at) {
         *keep_mark = true;
+    }
+}
+
+/// The paired paragraphs whose paragraph marks trade places with the mark of the original's
+/// last paragraph, which stays the last ([`keep_last_mark`]).
+#[derive(Clone, Copy, Debug, Default)]
+struct LastMark {
+    /// The pair whose original's mark goes for the last paragraph's, when the original's last
+    /// paragraph goes ([`trailing_mark`]).
+    trailing: Option<(usize, usize)>,
+    /// The original's last paragraph, whose mark comes as inserted, and the revised paragraph
+    /// that comes last after it and takes that mark ([`leading_mark`]).
+    leading: Option<(usize, usize)>,
+}
+
+impl LastMark {
+    fn of(old: &[Block], new: &[Block], plan: &[BlockStep]) -> Self {
+        Self {
+            trailing: trailing_mark(old, plan),
+            leading: leading_mark(old, new, plan),
+        }
+    }
+
+    /// The change of the paragraph mark of the original's paragraph `old`, which pairs.
+    fn of_pair(self, old: usize) -> Option<Mark> {
+        let at = |pair: Option<(usize, usize)>| pair.is_some_and(|(i, _)| i == old);
+        if at(self.trailing) {
+            Some(Mark::Deleted)
+        } else if at(self.leading) {
+            Some(Mark::Inserted)
+        } else {
+            None
+        }
+    }
+}
+
+/// The original's last paragraph, when the plan's last step brings a revised paragraph after
+/// it, and that revised paragraph: the original's mark then comes as inserted, and goes too
+/// when that paragraph goes, and the revised paragraph takes it.
+fn leading_mark(old: &[Block], new: &[Block], plan: &[BlockStep]) -> Option<(usize, usize)> {
+    let last = old.len().checked_sub(1)?;
+    match plan.last() {
+        Some(&(BlockStep::Ins(j) | BlockStep::MoveTo(j, _)))
+            if matches!(old.get(last), Some(Block::Paragraph(_)))
+                && matches!(new.get(j), Some(Block::Paragraph(_))) =>
+        {
+            Some((last, j))
+        }
+        _ => None,
     }
 }
 

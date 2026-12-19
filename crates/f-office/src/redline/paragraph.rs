@@ -19,24 +19,30 @@ use super::story::{
 use super::write::Action;
 
 impl Compare<'_, '_, '_> {
-    /// Compares the paired paragraphs `old` and `new`; the paragraph mark of `old` goes when
-    /// `mark_goes`, and then it keeps its own properties.
-    pub(super) fn paragraph(&mut self, old: &Paragraph, new: &Paragraph, mark_goes: bool) {
+    /// Compares the paired paragraphs `old` and `new`; the paragraph mark of `old` changes as
+    /// `mark` when given: a mark that goes keeps the properties of `old`, and one that comes
+    /// takes those of `new`.
+    pub(super) fn paragraph(&mut self, old: &Paragraph, new: &Paragraph, mark: Option<Mark>) {
         let steps = steps(&old.tokens, &new.tokens);
         self.anchors(old, new, &steps);
         if steps.iter().any(|step| !matches!(step, Step::Same(..))) {
             self.runs(old, new, &steps);
         }
-        if mark_goes {
-            let ppr = self.old.doc().child(old.node, W_NS, "pPr");
-            let mut marker = self.marker_old();
-            let change = marker.marks.empty(marker.names, "del");
-            let markup = marker.with_mark(ppr, &change);
-            self.put_properties(old.node, markup);
-        } else if old.properties != new.properties {
-            let markup = self.properties_markup(old, new);
-            self.put_properties(old.node, markup);
-        }
+        let markup = match mark {
+            Some(Mark::Deleted) => {
+                let ppr = self.old.doc().child(old.node, W_NS, "pPr");
+                let mut marker = self.marker_old();
+                let change = marker.marks.empty(marker.names, "del");
+                marker.with_mark(ppr, &change)
+            }
+            Some(mark) => {
+                let change = (self.shared.marks).empty(&self.names, mark.local());
+                self.properties_markup(old, new, Some(&change))
+            }
+            None if old.properties != new.properties => self.properties_markup(old, new, None),
+            None => return,
+        };
+        self.put_properties(old.node, markup);
     }
 
     /// Puts the properties `markup` in place of those of the original's paragraph `paragraph`.
@@ -48,42 +54,37 @@ impl Compare<'_, '_, '_> {
     }
 
     /// The properties of the revised paragraph `new` for the original paragraph `old`, with a
-    /// record of the original's own and the properties of its mark and its section.
-    pub(super) fn properties_markup(&mut self, old: &Paragraph, new: &Paragraph) -> String {
+    /// record of the original's own when they differ, and the properties of its mark, with the
+    /// change `mark` of the mark first when given, and of its section.
+    pub(super) fn properties_markup(
+        &mut self,
+        old: &Paragraph,
+        new: &Paragraph,
+        mark: Option<&str>,
+    ) -> String {
         let (old_doc, new_doc) = (self.old.doc(), self.new.doc());
         let ppr = old_doc.child(old.node, W_NS, "pPr");
         let new_ppr = new_doc.child(new.node, W_NS, "pPr");
-        let w = self.names.prefix.clone();
-        let base = |part: &f_office_xml::XmlPart, node: Option<NodeId>| -> String {
-            let doc = part.original();
-            (node.into_iter())
-                .flat_map(|node| doc.children(node).iter().copied())
-                .filter(|&child| {
-                    !OTHER_PARAGRAPH_PROPERTIES
-                        .iter()
-                        .any(|local| doc.is(child, W_NS, local))
-                })
-                .filter_map(|child| super::markup::slice(part, child))
-                .collect()
+        let own = base_properties(self.new.part, new_ppr);
+        let child = |local: &str| ppr.and_then(|ppr| old_doc.child(ppr, W_NS, local));
+        let mut tail = match (mark, child("rPr")) {
+            (Some(change), rpr) => self.marker_old().mark_properties(rpr, change),
+            (None, rpr) => rpr.map_or_default(|rpr| self.marker_old().copy(rpr)),
         };
-        let own = base(self.new.part, new_ppr);
-        let saved = base(self.old.part, ppr);
-        let mut tail = String::new();
-        for local in ["rPr", "sectPr"] {
-            if let Some(node) = ppr.and_then(|ppr| old_doc.child(ppr, W_NS, local)) {
-                tail.push_str(&self.marker_old().copy(node));
-            }
+        if let Some(sect_pr) = child("sectPr") {
+            tail.push_str(&self.marker_old().copy(sect_pr));
         }
-        let record = (self.shared.marks).wrap(
-            &self.names,
-            "pPrChange",
-            &format!("<{w}pPr>{saved}</{w}pPr>"),
-        );
+        let record = if old.properties == new.properties {
+            String::new()
+        } else {
+            self.properties_record(old)
+        };
         let declarations: String = (new_ppr
             .map_or_default(|node| needed(new_doc, node, &self.scope, false)))
         .iter()
         .map(declaration)
         .collect();
+        let w = &self.names.prefix;
         let (open, close) = ppr.map_or_else(
             || (format!("<{w}pPr>"), format!("</{w}pPr>")),
             |ppr| tags(self.old.part, ppr),
@@ -93,6 +94,33 @@ impl Compare<'_, '_, '_> {
             None => open,
         };
         format!("{open}{own}{tail}{record}{close}")
+    }
+
+    /// The properties of the revised paragraph `new` as they are, with a record of the original
+    /// paragraph `old`'s own (`w:pPrChange`), for the paragraph that takes the mark of `old`.
+    pub(super) fn revised_properties(&mut self, old: &Paragraph, new: &Paragraph) -> String {
+        let record = self.properties_record(old);
+        let Some(ppr) = self.new.doc().child(new.node, W_NS, "pPr") else {
+            let w = &self.names.prefix;
+            return format!("<{w}pPr>{record}</{w}pPr>");
+        };
+        let (open, close) = tags(self.new.part, ppr);
+        let inner: String = (self.new.doc().children(ppr).iter())
+            .filter_map(|&child| super::markup::slice(self.new.part, child))
+            .collect();
+        format!("{open}{inner}{record}{close}")
+    }
+
+    /// The record of the own properties of the original paragraph `old` (`w:pPrChange`).
+    fn properties_record(&mut self, old: &Paragraph) -> String {
+        let ppr = self.old.doc().child(old.node, W_NS, "pPr");
+        let saved = base_properties(self.old.part, ppr);
+        let w = self.names.prefix.clone();
+        (self.shared.marks).wrap(
+            &self.names,
+            "pPrChange",
+            &format!("<{w}pPr>{saved}</{w}pPr>"),
+        )
     }
 
     /// Compares the text boxes of each aligned element of `old` and `new`, and pairs the notes
@@ -370,4 +398,19 @@ fn next_atom(paragraph: &Paragraph, steps: &[Step]) -> Option<Atom> {
         }
         Step::Ins(_) => None,
     })
+}
+
+/// The paragraph's own properties among the properties `ppr` of `part`: all but the properties
+/// of its mark, its section and a record of a change.
+fn base_properties(part: &f_office_xml::XmlPart, ppr: Option<NodeId>) -> String {
+    let doc = part.original();
+    (ppr.into_iter())
+        .flat_map(|node| doc.children(node).iter().copied())
+        .filter(|&child| {
+            !OTHER_PARAGRAPH_PROPERTIES
+                .iter()
+                .any(|local| doc.is(child, W_NS, local))
+        })
+        .filter_map(|child| super::markup::slice(part, child))
+        .collect()
 }
