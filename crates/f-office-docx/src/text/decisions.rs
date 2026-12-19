@@ -344,6 +344,20 @@ impl ShaperSettings {
         }
     }
 
+    /// The rise at which a radical's root sign takes the room of its ink in its line: `layout`,
+    /// its rise in the layout on the nearest dot, under `RootSignRoom::Drawn`, and `exact`, that
+    /// rise before the rounding with the shift rest of the run that holds the radical, under
+    /// `RootSignRoom::Exact`.
+    #[must_use]
+    pub(crate) const fn root_sign_room(self, layout: Length, exact: Length) -> Length {
+        match self.quirks.root_sign_room {
+            // quirk: RootSignRoom::Drawn (src/quirks.rs)
+            crate::quirks::RootSignRoom::Drawn => layout,
+            // quirk: RootSignRoom::Exact (src/quirks.rs)
+            crate::quirks::RootSignRoom::Exact => exact,
+        }
+    }
+
     /// What a glyph of an equation that stands at `place` does in the gap rule of a part of a
     /// stacked fraction: every glyph can give the part its own row and is measured at its exact
     /// place from it; or only a glyph that stands where the shifts of the parts that hold it put
