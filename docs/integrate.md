@@ -1,0 +1,359 @@
+---
+slug: "integrate"
+title: "Integration Guide"
+description: "Step-by-step guide to embedding F-Office Docs viewing, DOCX-to-PDF conversion, and Word-exact rendering in React, Next.js, Vite, vanilla web apps, and Node.js."
+section: "Getting Started"
+order: 2
+---
+
+Choose the package that matches your stack, copy the matching recipe below, and check the production list before shipping.
+
+## Pick your package
+
+| Package or tool | Best for | Font loading |
+| --- | --- | --- |
+| `@f-office/docs-react` | Full React 19 Docs UI (`<DocsApp />`), composable `<DocsProvider>`, or headless `<FOfficeDocs />` | Automatic from verified Compatifont CDN |
+| `@f-office/docs` | Framework-agnostic `<f-office-docs>` Web Component and `FOfficeDocs` controller (Vue, Svelte, vanilla JS, custom React) | Automatic from verified Compatifont CDN |
+| `@f-office/convert` | Headless multi-worker batch `.docx`/`.dotx`/`.docm` to PDF + streaming ZIP converter | Automatic from verified Compatifont CDN with Cache Storage |
+| `@f-office/core` | Low-level WebAssembly engine (`Renderer`, Web Worker client, PDF export, search, edits, redline) for browsers and Node.js 20+ | Opt-in: wire `createCompatifontFetcher()` from `@f-office/core/compatifont` or your own `FontFetcher` (zero hidden network calls) |
+| `foffice` CLI / `foffice mcp` / `f-office` Rust crate | Server batch jobs, CI checks, coding agents, and native Rust services | Bundled Compatifont open fonts in `foffice`; explicit `FontDatabase` files in Rust |
+
+**Interactive editing:** The GPUI browser and desktop editor source lives in [`editor/`](https://github.com/f-hq/f-office/tree/main/editor) in the public repository. A standalone `@f-office/docs-editor` npm package is planned next.
+
+---
+
+## Recipe 1: React + Vite
+
+Install the React shell and its peer packages:
+
+```sh
+npm install @f-office/docs-react @f-office/docs @f-office/core react react-dom
+```
+
+Mount `<DocsApp />` inside a sized container for the full viewer UI (toolbar, outline, search, zoom, print, export, and document fidelity check):
+
+```tsx
+import { DocsApp } from "@f-office/docs-react";
+import "@f-office/docs-react/styles.css";
+
+export function ViewerPage() {
+  return (
+    <div style={{ height: "100dvh" }}>
+      <DocsApp syncDocumentTitle />
+    </div>
+  );
+}
+```
+
+If you want only the document canvas without menus or toolbars, use `<FOfficeDocs />`:
+
+```tsx
+import { FOfficeDocs } from "@f-office/docs-react";
+
+export function EmbeddedDocument({ file }: { file: File }) {
+  return (
+    <div style={{ height: "80vh" }}>
+      <FOfficeDocs
+        source={file}
+        zoom="fit-width"
+        onPagesChange={({ pageCount, complete }) =>
+          console.log(`${pageCount}${complete ? "" : "..."} pages`)
+        }
+      />
+    </div>
+  );
+}
+```
+
+Exclude `@f-office/core` from Vite dependency pre-bundling in `vite.config.ts` so Vite keeps the `.wasm` asset URL intact:
+
+```ts
+export default {
+  optimizeDeps: { exclude: ["@f-office/core"] },
+};
+```
+
+---
+
+## Recipe 2: Next.js App Router
+
+Place the viewer in a `"use client"` component. `<DocsApp />` and `<DocsProvider>` touch no browser globals during initial server rendering, so you can import the component directly from an App Router page (or wrap it with `next/dynamic(..., { ssr: false })` if you want to keep the viewer out of the server bundle completely):
+
+```tsx
+"use client";
+
+import { DocsApp } from "@f-office/docs-react";
+import "@f-office/docs-react/styles.css";
+
+export function DocsViewer() {
+  return (
+    <div className="f-office-docs-page" style={{ height: "100dvh" }}>
+      <DocsApp syncDocumentTitle />
+    </div>
+  );
+}
+```
+
+To avoid a light-to-dark flash on first paint, set `data-theme` on `<html>` (for example `"light"`, `"dark"`, or `"system"`) and include the `f-office-docs-page` class on the full-viewport wrapper so its background token applies before hydration:
+
+```html
+<html lang="en" data-theme="light">
+  <body>
+    <div class="f-office-docs-page" style="height: 100dvh"></div>
+  </body>
+</html>
+```
+
+For custom navigation or headers around the canvas, compose `<DocsProvider>`, `<DocsCanvas>`, `<DocsHeader>`, and `<DocsDialogs>` from `@f-office/docs-react`.
+
+---
+
+## Recipe 3: Vanilla JS, Web Component, and Batch Converter
+
+### Web Component (`<f-office-docs>`) and controller
+
+Install the framework-free package:
+
+```sh
+npm install @f-office/docs @f-office/core
+```
+
+Register `<f-office-docs>` once with `defineFOfficeDocsElement()` or wrap a container with `createFOfficeDocs()`:
+
+```ts
+import {
+  createFOfficeDocs,
+  defineFOfficeDocsElement,
+  type DocsEvents,
+  type FOfficeDocsElement,
+} from "@f-office/docs";
+
+defineFOfficeDocsElement();
+
+export async function mountWebComponent(
+  container: HTMLElement,
+  file: File,
+): Promise<FOfficeDocsElement> {
+  const viewer = document.createElement("f-office-docs") as FOfficeDocsElement;
+  viewer.style.display = "block";
+  viewer.style.height = "80vh";
+  container.append(viewer);
+
+  viewer.addEventListener("pageschange", (event) => {
+    const { pageCount, complete } = (
+      event as CustomEvent<DocsEvents["pageschange"]>
+    ).detail;
+    console.log(`${pageCount}${complete ? "" : "..."} pages`);
+  });
+
+  await viewer.openSource(file);
+  return viewer;
+}
+
+export async function mountController(container: HTMLElement, file: File) {
+  const docs = createFOfficeDocs(container, {
+    zoom: "fit-width",
+    onFidelityChange: (report) => {
+      if (report) {
+        console.log(`Fidelity: ${report.level}`);
+      }
+    },
+  });
+
+  await docs.open(file);
+  return docs;
+}
+```
+
+### Multi-worker batch Word-to-PDF converter (`@f-office/convert`)
+
+Install the batch converter when you need headless `.docx`/`.dotx`/`.docm` to PDF conversion with ZIP download in the browser:
+
+```sh
+npm install @f-office/convert @f-office/core
+```
+
+```ts
+import {
+  createBatchConverter,
+  defaultZipFilename,
+  downloadBlob,
+} from "@f-office/convert";
+
+export async function convertFilesToZip(files: FileList | File[]) {
+  const converter = createBatchConverter({
+    spawnWorker: () =>
+      new Worker(new URL("@f-office/convert/worker", import.meta.url), {
+        type: "module",
+      }),
+  });
+
+  const stopLogging = converter.subscribe(() => {
+    const { summary } = converter.getSnapshot();
+    console.log(`${summary.done} of ${summary.total} finished`);
+  });
+
+  converter.addFiles(files);
+
+  await new Promise<void>((resolve) => {
+    const stopWaiting = converter.subscribe(() => {
+      const { summary } = converter.getSnapshot();
+      if (summary.queued === 0 && summary.active === 0) {
+        stopWaiting();
+        resolve();
+      }
+    });
+  });
+
+  const zip = await converter.buildZip();
+  downloadBlob(zip, defaultZipFilename());
+  stopLogging();
+  await converter.dispose();
+}
+```
+
+---
+
+## Recipe 4: Low-level Engine in Browser or Node.js 20+
+
+Install `@f-office/core` directly when you control layout, canvas painting, search, edits, redlining, or server-side WASM conversion:
+
+```sh
+npm install @f-office/core
+```
+
+### Browser with verified Compatifont CDN (or self-hosted mirror)
+
+Bare `@f-office/core` makes zero network calls on its own. Wire `createCompatifontFetcher()` from `@f-office/core/compatifont` to load only the font families each document requests:
+
+```ts
+import { init, Renderer, loadFontsFor } from "@f-office/core";
+import { createCompatifontFetcher } from "@f-office/core/compatifont";
+
+export async function renderAndExport(
+  docxBytes: Uint8Array,
+  canvasCtx: CanvasRenderingContext2D,
+): Promise<Uint8Array> {
+  await init();
+
+  const renderer = new Renderer();
+  // Default: verified https://cdn.compatifont.com/v0.3.0
+  // Self-hosted mirror: createCompatifontFetcher({ baseUrl: "/fonts" })
+  const fontFetcher = createCompatifontFetcher();
+  await loadFontsFor(renderer, docxBytes, fontFetcher);
+
+  using doc = renderer.openDocx(docxBytes, { target: "word-win" });
+  using page = doc.renderPage(0, 96 * (globalThis.devicePixelRatio ?? 1));
+  canvasCtx.putImageData(page.toImageData(), 0, 0);
+
+  return doc.writePdf();
+}
+```
+
+### Node.js 20+ with local font files
+
+In Node.js, pass local `.ttf`/`.otf` files from disk (or use `createCompatifontFetcher()` if your runtime has network access):
+
+```ts
+import { readdir, readFile } from "node:fs/promises";
+import path from "node:path";
+import { init, Renderer, loadFontsFor, type FontFetcher } from "@f-office/core";
+
+export async function convertDocxInNode(
+  docxPath: string,
+  fontsDir: string,
+): Promise<Uint8Array> {
+  await init();
+
+  const fontFiles = (await readdir(fontsDir)).filter((name) =>
+    /\.(ttf|otf|ttc)$/i.test(name),
+  );
+  let loadedLocalFonts = false;
+  const localFonts: FontFetcher = async () => {
+    if (loadedLocalFonts) return null;
+    loadedLocalFonts = true;
+    return Promise.all(
+      fontFiles.map(async (name) => new Uint8Array(await readFile(path.join(fontsDir, name)))),
+    );
+  };
+
+  const docxBytes = new Uint8Array(await readFile(docxPath));
+  const renderer = new Renderer();
+  await loadFontsFor(renderer, docxBytes, localFonts);
+
+  using doc = renderer.openDocx(docxBytes, { target: "word-win" });
+  return doc.writePdf();
+}
+```
+
+---
+
+## Production checklist
+
+### Fonts
+
+- **Default CDN:** `@f-office/docs-react`, `@f-office/docs`, `@f-office/convert`, and `createCompatifontFetcher()` default to `https://cdn.compatifont.com/v0.3.0` with SHA-256 verification.
+- **Self-hosted open fonts:** Serve `@compatifont/fonts` (its `catalog.json` and font files) from your own origin and pass `fontCdnUrl="/fonts"` to `<DocsApp />`, `fontBaseUrl: "/fonts"` to `createBatchConverter()`, or `createCompatifontFetcher({ baseUrl: "/fonts" })` to `@f-office/core`.
+- **Corporate or licensed fonts:** Combine local device fonts with `installedFonts` / `installedSource` from `@f-office/docs` or load your licensed `.ttf`/`.otf` files in a custom `FontFetcher`. See [Fonts & Open Fonts](fonts.md) for font matching details.
+
+### Content Security Policy (CSP)
+
+Allow WebAssembly compilation, module Web Workers, and your font origin:
+
+```text
+script-src 'self' 'wasm-unsafe-eval';
+worker-src 'self' blob:;
+connect-src 'self' https://cdn.compatifont.com;
+```
+
+If you self-host Compatifont files on your own origin, `connect-src 'self'` is enough.
+
+### Mobile and large files
+
+Open documents with `{ limits: "mobile" }` on phones or memory-constrained tabs, and wrap `@f-office/core/worker` with `createRecyclableWorkerRenderer` so WebAssembly linear memory returns to the OS after documents close:
+
+```ts
+import { createRecyclableWorkerRenderer } from "@f-office/core/worker";
+
+export async function convertWithWorkerRecycling(
+  docxBytes: Uint8Array,
+): Promise<Uint8Array> {
+  const client = createRecyclableWorkerRenderer(
+    () =>
+      new Worker(new URL("@f-office/core/worker", import.meta.url), {
+        type: "module",
+      }),
+    { recycleAboveBytes: 128 * 1024 * 1024 },
+  );
+
+  await client.init();
+  const doc = await client.openDocx(docxBytes, { limits: "mobile" });
+  const pdf = await client.writePdf(doc.id);
+  await client.closeDocx(doc.id);
+  await client.dispose();
+  return pdf;
+}
+```
+
+### Localization and RTL
+
+`@f-office/locales` ships 18 UI locales (`ar`, `de`, `en`, `es`, `fr`, `id`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `ru`, `th`, `tr`, `vi`, `zh-Hans`, `zh-Hant`) as lazy subpath imports, with automatic right-to-left (`dir="rtl"`) layout for Arabic:
+
+```tsx
+import { DocsApp } from "@f-office/docs-react";
+import "@f-office/docs-react/styles.css";
+import ar from "@f-office/locales/ar";
+
+export function ArabicDocsPage() {
+  return (
+    <div style={{ height: "100dvh" }}>
+      <DocsApp locale="ar" messages={ar} reportFidelity={false} />
+    </div>
+  );
+}
+```
+
+### Fidelity verification and air-gapped deployments
+
+- Read `onFidelityChange` (on `<FOfficeDocs />` or `createFOfficeDocs()`) or `docs.fidelity` to inspect the typed fidelity report (`exact`, `approximate`, or `degraded`), font substitutions, and any missing glyphs.
+- `<DocsApp />` includes a built-in **Compare with Word...** dialog (`reportFidelity`). For air-gapped or strictly private deployments, pass `reportFidelity={false}` to hide external reporting controls completely.

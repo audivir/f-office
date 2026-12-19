@@ -3,18 +3,22 @@ slug: "browser"
 title: "Browser & React"
 description: "Render Microsoft Word (.docx) documents directly in the browser with WebAssembly using @f-office/docs-react, @f-office/docs, and @f-office/core."
 section: "SDKs"
-order: 6
+order: 7
 ---
 
-F-Office compiles to WebAssembly so web apps can open, search, render, and export `.docx` files completely client-side with zero server uploads. Try it live in the [Word to PDF converter](https://f-office.org/word-to-pdf).
+F-Office compiles to WebAssembly so web apps can open, search, render, and export `.docx` files completely client-side with zero server uploads. Try it live in the [Word to PDF converter](https://f-office.org/word-to-pdf), or follow the [Integration Guide](integrate.md) for copy-paste React, Next.js, Vite, vanilla JS, batch converter, and Node.js recipes.
 
 ## Packages
 
 | Package                | Purpose                                                                                                        |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `@f-office/docs-react` | Full React 19 viewer (`<DocsApp />`), composable primitives (`<DocsProvider>`), and headless `<FOfficeDocs />` |
-| `@f-office/docs`       | Framework-agnostic `<f-office-docs>` web component                                                             |
-| `@f-office/core`       | Low-level WebAssembly renderer (`Renderer`, Web Worker client, PDF export, text search)                        |
+| `@f-office/docs`       | Framework-agnostic `<f-office-docs>` Web Component and `FOfficeDocs` controller                                |
+| `@f-office/convert`    | Headless multi-worker batch `.docx`/`.dotx`/`.docm` to PDF and streaming ZIP converter                         |
+| `@f-office/core`       | Low-level WebAssembly renderer (`Renderer`, Web Worker client, PDF export, search, edits, redline)             |
+| `@f-office/locales`    | 18 lazy-loaded UI translation catalogs with ICU plural formatting and automatic Arabic RTL                     |
+
+`@f-office/docs-react`, `@f-office/docs`, and `@f-office/convert` load open metric-compatible fonts from the verified Compatifont CDN automatically by default (or from your own self-hosted mirror via `fontCdnUrl` / `fontBaseUrl`). Bare `@f-office/core` makes zero network calls until you wire `@f-office/core/compatifont` or your own `FontFetcher`.
 
 ## React 19 full viewer (`<DocsApp />`)
 
@@ -59,23 +63,27 @@ export function EmbeddedDoc({ file }: { file: File }) {
 
 ## Low-level engine (`@f-office/core`)
 
-Use `@f-office/core` directly in browsers or Node.js 20+, or run it off the main thread with `@f-office/core/worker`:
+Use `@f-office/core` directly in browsers or Node.js 20+, or run it off the main thread with `@f-office/core/worker`. Wire the opt-in `@f-office/core/compatifont` loader to fetch verified open fonts on demand (or pass `{ baseUrl: "/fonts" }` for a self-hosted mirror):
 
 ```ts
 import { init, Renderer, loadFontsFor } from "@f-office/core";
+import { createCompatifontFetcher } from "@f-office/core/compatifont";
 
-await init();
+export async function renderFirstPage(
+  docxBytes: Uint8Array,
+  canvasCtx: CanvasRenderingContext2D,
+): Promise<Uint8Array> {
+  await init();
 
-const renderer = new Renderer();
-await loadFontsFor(renderer, docxBytes, async (family) => {
-  return fetchFontFamily(family);
-});
+  const renderer = new Renderer();
+  await loadFontsFor(renderer, docxBytes, createCompatifontFetcher());
 
-using doc = renderer.openDocx(docxBytes);
-using page = doc.renderPage(0, 96 * (globalThis.devicePixelRatio ?? 1));
-canvasCtx.putImageData(page.toImageData(), 0, 0);
+  using doc = renderer.openDocx(docxBytes);
+  using page = doc.renderPage(0, 96 * (globalThis.devicePixelRatio ?? 1));
+  canvasCtx.putImageData(page.toImageData(), 0, 0);
 
-const pdfBytes = doc.writePdf();
+  return doc.writePdf();
+}
 ```
 
 ## Vite bundler & CSP configuration

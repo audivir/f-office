@@ -329,7 +329,7 @@
   "editor.find.replacePlaceholder": "استبدال بـ",
   "editor.find.replacedCount": "تم استبدال {count, number}",
   "editor.find.wholeWords": "كلمات كاملة فقط",
-  "editor.header.agentCount": "{count, plural, =0 {توصيل وكيل} one {وكيل واحد} two {وكيلان} few {# وكلاء} many {# وكيلاً} other {# وكيل}}",
+  "editor.header.agentCount": "{count, plural, =0 {ربط وكيل} one {وكيل واحد} two {وكيلان} few {# وكلاء} many {# وكيلاً} other {# وكيل}}",
   "editor.header.agents": "وكلاؤك",
   "editor.header.connectAgentTooltip": "ربط وكيلك",
   "editor.header.documents": "المستندات",

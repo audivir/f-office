@@ -3,7 +3,7 @@ slug: "fonts"
 title: "Fonts & Open Fonts"
 description: "How F-Office resolves fonts, matches Microsoft Word line breaks with Compatifont open fonts, and reports missing faces."
 section: "Guides"
-order: 4
+order: 5
 ---
 
 Two renderers can only break lines and pages in the exact same places when they measure the exact same glyph widths. Because Microsoft Word's core fonts (Calibri, Cambria, Aptos, Arial, Times New Roman, and others) only ship with Windows and Office, F-Office pairs with [Compatifont](https://compatifont.com)—a free, SIL Open Font License family of metric-compatible open fonts.
@@ -44,4 +44,5 @@ F-Office never silently swaps a font without telling you. Whenever a document re
 ## Using fonts in Rust and Browser apps
 
 - **Rust library (`f-office`):** The core crate does not bundle font binaries. Load your own folders or Compatifont font files into `FontDatabase` in priority order.
-- **Browser (`@f-office/core` / `@f-office/docs`):** Browsers have no system font folder. Pair the viewer with `@compatifont/fonts`, self-hosted `.ttf`/`.otf`/`.woff2` files, or `https://cdn.compatifont.com`. Use full-table WOFF2 files rather than web-subsetted fonts so OpenType tables and kerning remain intact.
+- **High-level browser packages (`@f-office/docs-react`, `@f-office/docs`, `@f-office/convert`):** Browsers have no system font folder, so these packages fetch verified open fonts from `https://cdn.compatifont.com/v0.3.0` automatically on demand (with Cache Storage caching in `@f-office/convert`). Point `fontCdnUrl` or `fontBaseUrl` at your own origin to self-host `@compatifont/fonts`, or supply local/corporate fonts with `installedFonts` / `fontSource`.
+- **Low-level WASM engine (`@f-office/core`):** Makes zero network calls on its own. Wire `createCompatifontFetcher()` from `@f-office/core/compatifont` (default CDN or `{ baseUrl: "/fonts" }`), or pass a custom `FontFetcher` that returns `.ttf`/`.otf`/`.woff2` bytes. Use full-table WOFF2 files rather than web-subsetted fonts so OpenType tables and kerning remain intact. See the [Integration Guide](integrate.md) for complete examples.

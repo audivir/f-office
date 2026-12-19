@@ -3,7 +3,7 @@ slug: "agents"
 title: "Agents, Editing & MCP"
 description: "Give AI coding agents deterministic Word reading, surgical editing, and visual verification through MCP or the CLI."
 section: "Guides"
-order: 3
+order: 4
 ---
 
 F-Office is designed for coding agents that need to read, edit, and visually verify Word documents without Microsoft Word installed.

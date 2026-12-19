@@ -10,6 +10,8 @@
   ·
   <a href="docs/index.md">Docs</a>
   ·
+  <a href="docs/integrate.md">Integration Guide</a>
+  ·
   <a href="https://f-office.org/check">Fidelity Check</a>
   ·
   <a href="#quick-setup-tell-your-agent-about-f-office">Agent setup</a>
@@ -137,6 +139,8 @@ fn convert_to_pdf(docx: &[u8], font_bytes: &[u8]) -> Result<Vec<u8>, Box<dyn std
 
 ## Use from JavaScript / TypeScript (`@f-office/core` and `@f-office/docs`)
 
+For step-by-step React, Next.js, Vite, Web Component, batch conversion, and Node.js recipes, see the [Integration Guide](docs/integrate.md) ([f-office.org/dev/integrate](https://f-office.org/dev/integrate)).
+
 Headless engine (browser and Node.js):
 
 ```sh
@@ -145,12 +149,13 @@ npm install @f-office/core
 
 ```ts
 import { init, Renderer, loadFontsFor } from "@f-office/core";
+import { createCompatifontFetcher } from "@f-office/core/compatifont";
 
 await init();
 const renderer = new Renderer();
 
-// Load fonts required by the document (e.g., from @compatifont/fonts or your own CDN)
-await loadFontsFor(renderer, docxBytes, async (family) => fetchFontFamily(family));
+// Load fonts required by the document (verified Compatifont CDN, or { baseUrl: "/fonts" })
+await loadFontsFor(renderer, docxBytes, createCompatifontFetcher());
 
 using doc = renderer.openDocx(docxBytes, { target: "word-win" });
 using page = doc.renderPage(0, 96 * devicePixelRatio);
@@ -166,13 +171,19 @@ Drop-in F-Office Docs browser component (`<f-office-docs>` / `FOfficeDocs`, zero
 npm install @f-office/docs @f-office/core
 ```
 
+Headless multi-worker batch Word-to-PDF and ZIP converter:
+
+```sh
+npm install @f-office/convert @f-office/core
+```
+
 React 19 Google Docs–style UI (`<DocsApp />`, `<DocsProvider>`, `<FOfficeDocs />`):
 
 ```sh
 npm install @f-office/docs-react @f-office/docs @f-office/core react react-dom
 ```
 
-See [`packages/core/README.md`](packages/core/README.md) for the headless WASM engine and Web Worker API, [`packages/docs/README.md`](packages/docs/README.md) for the framework-free `<f-office-docs>` Web Component, and [`packages/docs-react/README.md`](packages/docs-react/README.md) for the React 19 components and composable Docs UI.
+See [`docs/integrate.md`](docs/integrate.md) for full recipes, [`packages/core/README.md`](packages/core/README.md) for the headless WASM engine and Web Worker API, [`packages/convert/README.md`](packages/convert/README.md) for batch conversion, [`packages/docs/README.md`](packages/docs/README.md) for the framework-free `<f-office-docs>` Web Component, and [`packages/docs-react/README.md`](packages/docs-react/README.md) for the React 19 components and composable Docs UI.
 
 ## Reporting Word layout mismatches
 

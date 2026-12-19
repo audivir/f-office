@@ -3,7 +3,7 @@ slug: "rust"
 title: "Rust Library"
 description: "Embed F-Office in Rust services to lay out Word documents, inspect warnings, and export PDF or raster page images."
 section: "SDKs"
-order: 5
+order: 6
 ---
 
 The `f-office` crate gives Rust applications direct access to Word layout, PDF export, and document editing with zero C dependencies and no external office suite.

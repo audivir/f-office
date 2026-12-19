@@ -53,8 +53,11 @@ foffice check report.docx
 
 ## Pick your integration
 
+For copy-paste recipes across React, Next.js, Vite, vanilla web apps, batch PDF conversion, and Node.js, read the [Integration Guide](integrate.md) ([f-office.org/dev/integrate](https://f-office.org/dev/integrate)).
+
 | Surface                 | Package / Command                        | Best for                                                                    |
 | ----------------------- | ---------------------------------------- | --------------------------------------------------------------------------- |
+| **Integration Guide**   | [Integration Guide](integrate.md)        | Choosing a package and embedding F-Office in React, Next.js, Vite, or Node  |
 | **CLI**                 | `foffice`                                | Converting `.docx` to PDF/PNG, scripted edits, visual diffs, CI validation  |
 | **Coding agents (MCP)** | `foffice mcp --allow .`                  | Giving Claude Code, Cursor, or Codex structured Word read/edit/render tools |
 | **Rust library**        | `cargo add f-office`                     | Embedding layout, PDF export, and DOCX editing directly in Rust services    |

@@ -78,14 +78,20 @@ Any MCP client can launch `foffice mcp --allow <dir>` over stdio. Global options
 
 ### JavaScript / TypeScript / React
 
-Choose the smallest layer that fits the app:
+Follow [`docs/integrate.md`](docs/integrate.md) ([f-office.org/dev/integrate](https://f-office.org/dev/integrate)) for canonical framework recipes, CSP headers, Vite config, and localization. Choose the smallest layer that fits the app:
 
 - Headless layout, rasterization, and PDF export in browser or Node.js:
-  `npm install @f-office/core`
+  `npm install @f-office/core` (zero hidden network calls; wire
+  `createCompatifontFetcher()` from `@f-office/core/compatifont` for verified
+  open fonts, or pass your own `FontFetcher`)
+- Headless multi-worker batch `.docx` to PDF and ZIP converter:
+  `npm install @f-office/convert @f-office/core` (automatic Compatifont CDN + Cache Storage)
 - Drop-in `<f-office-docs>` Web Component (framework-free):
-  `npm install @f-office/docs @f-office/core`
-- Full React 19 viewer shell (`<DocsApp />` or composable `<DocsProvider>`):
+  `npm install @f-office/docs @f-office/core` (automatic Compatifont CDN)
+- Full React 19 viewer shell (`<DocsApp />`, composable `<DocsProvider>`, or headless `<FOfficeDocs />`):
   `npm install @f-office/docs-react @f-office/docs @f-office/core react react-dom`
+- Optional 18-language UI catalogs (with automatic Arabic RTL):
+  `npm install @f-office/locales`
 
 `<DocsApp />` includes a built-in Document Fidelity popover and opt-in Word
 comparison dialog (`reportFidelity`). Air-gapped or enterprise apps can disable
@@ -94,7 +100,7 @@ callback.
 
 ### Rust library
 
-Add `f-office = "0.9"` to `Cargo.toml` and pass font files (or open fonts from
+Add `f-office = "0.12"` to `Cargo.toml` and pass font files (or open fonts from
 Compatifont) into `f_office::FontDatabase`.
 
 ## Working with DOCX files (verification loop)

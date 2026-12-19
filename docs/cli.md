@@ -3,7 +3,7 @@ slug: "cli"
 title: "CLI Reference"
 description: "Complete guide to the foffice command-line tool: commands, block addresses, output formats, configuration, and exit codes."
 section: "Reference"
-order: 2
+order: 3
 ---
 
 The `foffice` command-line binary provides deterministic document conversion, inspection, editing, visual diffing, validation, and local MCP serving.
