@@ -17,10 +17,10 @@ use super::super::page_items::FillsEntry;
 use super::super::pages::{Join, Nest, corner_join, side_nest};
 use super::{BoxLine, Layout};
 
-/// One side of a paragraph's box as drawn, a side line or the top or the bottom line: its
-/// border, the place of its left or top edge, its width, its lines as their offsets from that
-/// edge, their thicknesses and their colors, and its nest.
-struct Band {
+/// One side of a border box as drawn, a side line or the top or the bottom line: its border, the
+/// place of its left or top edge, its width, its lines as their offsets from that edge, their
+/// thicknesses and their colors, and its nest.
+pub(in crate::layout) struct Band {
     /// The side's border.
     border: Border,
     /// The place of the band's left or top edge.
@@ -54,13 +54,71 @@ struct Drawn {
 }
 
 impl Band {
+    /// Builds a band of `border` whose stacked parts on the device are `parts`, starting at
+    /// `start` (its left or top edge), with its outer edge first when `outer_first` holds.
+    pub(in crate::layout) fn from_parts(
+        border: Border,
+        parts: &[Length],
+        start: Length,
+        outer_first: bool,
+    ) -> Self {
+        let width: Length = parts.iter().copied().sum();
+        let lines: Vec<(Length, Length)> = parts
+            .iter()
+            .scan(Length::ZERO, |offset, size| {
+                let at = *offset;
+                *offset += *size;
+                Some((at, *size))
+            })
+            .step_by(2)
+            .collect();
+        let nest = side_nest(Some(border), &lines, (width, outer_first));
+        Self {
+            border,
+            start,
+            width,
+            lines,
+            colors: border.line_colors(),
+            nest,
+            outer_first,
+            drawn: None,
+        }
+    }
+
+    /// Builds a band of `border` from its stacked `parts` whose inner edge lies at `inner`.
+    pub(in crate::layout) fn from_inner_parts(
+        border: Border,
+        parts: &[Length],
+        inner: Length,
+        outer_first: bool,
+    ) -> Self {
+        let width: Length = parts.iter().copied().sum();
+        let start = if outer_first { inner - width } else { inner };
+        Self::from_parts(border, parts, start, outer_first)
+    }
+
+    /// The side's border.
+    pub(in crate::layout) const fn border(&self) -> Border {
+        self.border
+    }
+
+    /// The place of the band's left or top edge.
+    pub(in crate::layout) const fn start(&self) -> Length {
+        self.start
+    }
+
+    /// The band's width across its lines.
+    pub(in crate::layout) const fn width(&self) -> Length {
+        self.width
+    }
+
     /// The place of the band's right or bottom edge.
-    fn end(&self) -> Length {
+    pub(in crate::layout) fn end(&self) -> Length {
         self.start + self.width
     }
 
     /// The edge of the band on the text's side.
-    fn inner_edge(&self) -> Length {
+    pub(in crate::layout) fn inner_edge(&self) -> Length {
         if self.outer_first {
             self.end()
         } else {
@@ -68,8 +126,13 @@ impl Band {
         }
     }
 
+    /// The number of drawn lines in this band.
+    pub(in crate::layout) fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
     /// The line `depth` from the band's outer edge, if it has one.
-    fn line_at(&self, depth: usize) -> Option<BandLine> {
+    pub(in crate::layout) fn line_at(&self, depth: usize) -> Option<BandLine> {
         let index = if self.outer_first {
             depth
         } else {
@@ -79,7 +142,7 @@ impl Band {
     }
 
     /// The line `index` of [`Band::lines`], if it has one.
-    fn line(&self, index: usize) -> Option<BandLine> {
+    pub(in crate::layout) fn line(&self, index: usize) -> Option<BandLine> {
         let &(offset, thickness) = self.lines.get(index)?;
         let at = self.start + offset;
         let outer = if self.outer_first { at } else { at + thickness };
@@ -92,29 +155,29 @@ impl Band {
     }
 
     /// The color of the line `index` of [`Band::lines`].
-    fn color(&self, index: usize) -> Rgb {
+    pub(in crate::layout) fn color(&self, index: usize) -> Rgb {
         self.colors.get(index).copied().unwrap_or(Rgb::BLACK)
     }
 }
 
 /// One line of a [`Band`].
 #[derive(Clone, Copy, Debug)]
-struct BandLine {
+pub(in crate::layout) struct BandLine {
     /// Its index in [`Band::lines`].
-    index: usize,
+    pub(in crate::layout) index: usize,
     /// Its place across the band, its top or its left edge.
-    at: Length,
+    pub(in crate::layout) at: Length,
     /// Its thickness across the band.
-    thickness: Length,
+    pub(in crate::layout) thickness: Length,
     /// Its edge on the band's outer side.
-    outer: Length,
+    pub(in crate::layout) outer: Length,
 }
 
 /// How the band `across`, the top or the bottom line, and the band `down`, a side, join at their
 /// corner: as two sides of a page border join, crossed where one of them is not drawn, except
 /// that two single lines that differ in width, style or dashes, and two 3-D lines of different
 /// widths, meet with `across` over.
-fn join(across: Option<&Band>, down: Option<&Band>) -> Join {
+pub(in crate::layout) fn join(across: Option<&Band>, down: Option<&Band>) -> Join {
     let none = Nest::default();
     let joined = corner_join(
         (
@@ -162,7 +225,7 @@ fn draws_corner(across: &Band) -> bool {
 /// square twice, in the side's color and then in `across`'s. A line without one of the same
 /// depth on the other side covers the other side's whole band. The pieces take the colors of
 /// [`piece_colors`].
-fn depth_pieces(across: &Band, side: &Band) -> Vec<Rect> {
+pub(in crate::layout) fn depth_pieces(across: &Band, side: &Band) -> Vec<Rect> {
     let mut pieces = Vec::new();
     for depth in 0..across.lines.len().max(side.lines.len()) {
         let (across_line, side_line) = (across.line_at(depth), side.line_at(depth));
@@ -201,7 +264,7 @@ fn depth_pieces(across: &Band, side: &Band) -> Vec<Rect> {
 /// one color and draw alike, each piece takes its line's color; where they have one color but
 /// do not draw alike, such as two 3-D styles of opposite relief, the side's piece takes the color
 /// of `across`'s line of the same depth.
-fn piece_colors(
+pub(in crate::layout) fn piece_colors(
     across: &Band,
     side: &Band,
     (across_line, side_line): (Option<BandLine>, Option<BandLine>),
@@ -223,7 +286,7 @@ fn piece_colors(
 
 /// The ends of a piece that runs from `from` to `to`, the less first, or of the whole band that
 /// ends at `end` where `from` is its start and so the piece would be empty.
-fn ordered(from: Length, to: Length, end: Length) -> (Length, Length) {
+pub(in crate::layout) fn ordered(from: Length, to: Length, end: Length) -> (Length, Length) {
     match from.cmp(&to) {
         Ordering::Less => (from, to),
         Ordering::Greater => (to, from),
@@ -238,7 +301,7 @@ fn corner_of<'a>(across: &Band, side: Option<&'a Band>) -> Option<(Join, &'a Ban
 
 /// The pieces of `across`, the top or the bottom line, at its right corner, where it runs over
 /// the side `side`: each of its lines across the side's band.
-fn over_pieces(across: &Band, side: &Band) -> Vec<Rect> {
+pub(in crate::layout) fn over_pieces(across: &Band, side: &Band) -> Vec<Rect> {
     (0..across.lines.len())
         .filter_map(|index| across.line(index))
         .map(|line| Rect {
@@ -318,28 +381,7 @@ impl Layout<'_> {
     /// ([`Layout::drawn_parts`]), one after the other from that edge out.
     fn band(&self, border: Border, inner: Length, outer_first: bool) -> Band {
         let parts = self.drawn_parts(border);
-        let width: Length = parts.iter().copied().sum();
-        let lines: Vec<(Length, Length)> = parts
-            .iter()
-            .scan(Length::ZERO, |offset, size| {
-                let at = *offset;
-                *offset += *size;
-                Some((at, *size))
-            })
-            .step_by(2)
-            .collect();
-        let nest = side_nest(Some(border), &lines, (width, outer_first));
-        let start = if outer_first { inner - width } else { inner };
-        Band {
-            border,
-            start,
-            width,
-            lines,
-            colors: border.line_colors(),
-            nest,
-            outer_first,
-            drawn: None,
-        }
+        Band::from_inner_parts(border, &parts, inner, outer_first)
     }
 
     /// The band of `line`, the top line of a paragraph's box when `outer_first` and else its

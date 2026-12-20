@@ -1,14 +1,16 @@
 //! The pieces in which a table with cell spacing paints its own lines around its cells
 //! (`SpacedOutlinePieces`).
 
-use f_office_paint::{DisplayList, Item, Rgb};
+use f_office_paint::{DisplayList, GroupPlaces, Item, Rgb};
 use f_office_units::Length;
 
 use crate::grid::DOT;
 use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
+use crate::quirks::BorderDashes::DashesCellPieces;
 use crate::quirks::SpacedOutlineOrder::RowTopFirst;
 use crate::quirks::SpacedOutlinePieces::{self, CornerSquares, WholeLines};
+use crate::quirks::TableLines::RoundsCenters;
 
 /// The color of the table's top line.
 const RED: Rgb = Rgb { r: 255, g: 0, b: 0 };
@@ -138,4 +140,77 @@ fn paints_a_spaced_table_s_side_lines_over_its_corners_otherwise() {
         let sides = [Some(RED), Some(PURPLE), Some(BLUE), Some(PURPLE)];
         assert_eq!(corners(&pieces), sides, "{across}, {down}");
     }
+}
+
+#[test]
+fn nests_compound_and_dashes_multi_column_spaced_table_outlines() {
+    let nil =
+        r#"<w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/>"#;
+    let cell = format!(
+        r"<w:tcPr><w:tcBorders>{nil}</w:tcBorders></w:tcPr>{}",
+        p("a")
+    );
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(RowTopFirst)
+            .with_variant(CornerSquares)
+            .with_variant(DashesCellPieces)
+            .with_variant(RoundsCenters)
+    });
+
+    // Double outline: nested corners on top and bottom without crossed lines.
+    let double_props = concat!(
+        r#"<w:tblCellSpacing w:w="60" w:type="dxa"/><w:tblBorders>"#,
+        r#"<w:top w:val="double" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:left w:val="double" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:bottom w:val="double" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:right w:val="double" w:sz="18" w:color="FF0000"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let body = table(
+        double_props,
+        &[1800, 1800],
+        &[("", &[cell.as_str(), cell.as_str()])],
+    ) + &p("z");
+    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+    let reds: Vec<_> = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color == RED => Some(r),
+            _ => None,
+        })
+        .collect();
+    // 2 top corners (4 rects each) + 2 top middle + 2 left rest + 2 bottom corners (4 each) +
+    // 2 bottom middle + 2 right rest = 24 rects.
+    assert_eq!(reds.len(), 24);
+
+    // Dashed 2-column outline: top and bottom each split into 3 dashed pieces (col 1, 1-width
+    // column-junction piece, col 2), plus 2 left pieces (head + rest) and 2 right pieces (head +
+    // rest) = 10 dashed groups.
+    let dashed_props = concat!(
+        r#"<w:tblCellSpacing w:w="60" w:type="dxa"/><w:tblBorders>"#,
+        r#"<w:top w:val="dashed" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:left w:val="dashed" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:bottom w:val="dashed" w:sz="18" w:color="FF0000"/>"#,
+        r#"<w:right w:val="dashed" w:sz="18" w:color="FF0000"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let body = table(
+        dashed_props,
+        &[1800, 1800],
+        &[("", &[cell.as_str(), cell.as_str()])],
+    ) + &p("z");
+    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+    let groups = list.pages()[0]
+        .items()
+        .iter()
+        .filter(|item| {
+            matches!(
+                item,
+                Item::Group(group) if matches!(group.places, GroupPlaces::Dashes { .. })
+            )
+        })
+        .count();
+    assert_eq!(groups, 10);
 }

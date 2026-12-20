@@ -10,6 +10,10 @@ use crate::grid::{Device, Rounding};
 use crate::layout::dashes::{Direction, along, drawn_piece, span};
 use crate::layout::line::height::{BoxTop, SpaceBefore, row_line_dot};
 use crate::layout::page_items::{LineMark, PageItems, painted};
+use crate::layout::pages::Join as CornerJoin;
+use crate::layout::paragraph::box_corners::{
+    self, Band, depth_pieces, ordered, over_pieces, piece_colors,
+};
 use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{Layout, decisions};
 use crate::props::{Border, DashStyle, ShadingFill};
@@ -574,23 +578,24 @@ impl Layout<'_> {
     /// Where the spacing is zero and the target places such lines by their inner edges
     /// ([`decisions::cell_box_inner_edges`]), each single line goes where [`inner_edges`] puts
     /// it, and the box runs from the outer edge of one line to that of the other.
-    /// Where the target paints such a box in pieces with a square at each corner
-    /// ([`decisions::spaced_box_corner_squares`]) and each of its lines is a single solid line,
-    /// it paints them as [`Self::box_pieces`] says. The box takes its place from the room of
-    /// the cell's lines, and draws its own lines, which can differ, where [`Self::drawn_box`]
-    /// puts them.
+    /// Where the target paints such a box in pieces with a square or nested corner at each corner
+    /// ([`decisions::spaced_box_corner_squares`]), it paints them as [`Self::box_pieces`] says,
+    /// handling solid, dashed, compound, and mixed sides alike. The box takes its place from the
+    /// room of the cell's lines, and draws its own lines, which can differ, where
+    /// [`Self::drawn_box`] puts them.
     fn cell_box(&mut self, slot: &Slot, gaps: Gaps, (top, bottom): (Length, Length)) {
         let room = self.cell_box_place(slot, gaps, (top, bottom));
-        let place = if slot.box_lines == slot.borders {
-            room
-        } else {
+        let own_differs = slot.box_lines != slot.borders;
+        let place = if own_differs {
             self.drawn_box(slot, gaps, top, &room)
+        } else {
+            room
         };
         let b = &self.shaded_box(&slot.box_lines, ShadedBox::Cell);
-        if decisions::spaced_box_corner_squares(&self.context.quirks)
-            && let Some(lines) = self.single_solid(b)
-        {
-            self.box_pieces(&place, lines);
+        if decisions::spaced_box_corner_squares(&self.context.quirks) {
+            let snapped = place.snapped(&self.device);
+            let bands = self.cell_box_bands(slot, gaps, &place, &snapped, b, own_differs);
+            self.box_pieces(&snapped, &bands);
             return;
         }
         let BoxPlace {
@@ -618,6 +623,64 @@ impl Layout<'_> {
         }
     }
 
+    /// The top, left, bottom and right [`Band`]s of a spaced cell's own box at `place` (snapped to
+    /// `snapped`). Single-line sides sit at `snapped`'s positions (unchanged from whole-line
+    /// placement); compound sides stack whole-dot parts outward from their snapped inner edge so
+    /// the inner edge of a multi-line band matches Word without double-rounding against `inward`.
+    fn cell_box_bands(
+        &self,
+        slot: &Slot,
+        gaps: Gaps,
+        place: &BoxPlace,
+        snapped: &BoxPlace,
+        borders: &Sides<Option<Border>>,
+        own_differs: bool,
+    ) -> [Option<Band>; 4] {
+        let device = self.device;
+        let compound_inner = !own_differs && gaps.spacing > Length::ZERO;
+        let band = |border: Option<Border>,
+                    snapped_pos: Length,
+                    inner_target: Option<Length>,
+                    outer_first: bool| {
+            let border = border?;
+            let parts = table_drawn_parts(&device, border);
+            if compound_inner
+                && border.lines().len() > 1
+                && let Some(inner) = inner_target
+            {
+                Some(Band::from_inner_parts(
+                    border,
+                    &parts,
+                    device.snap(inner),
+                    outer_first,
+                ))
+            } else {
+                Some(Band::from_parts(border, &parts, snapped_pos, outer_first))
+            }
+        };
+        [
+            band(
+                borders.top,
+                snapped.top,
+                borders.top.map(|b| place.top + b.width),
+                true,
+            ),
+            band(
+                borders.left,
+                snapped.left,
+                borders.left.map(|b| slot.left + gaps.left + b.width),
+                true,
+            ),
+            band(borders.bottom, snapped.bottom_line, None, false),
+            band(
+                borders.right,
+                snapped.right_line,
+                borders.right.map(|b| slot.right - gaps.right - b.width),
+                false,
+            ),
+        ]
+    }
+
     /// The place on the device's dots of the own box of the cell `slot`, in a row from `top`,
     /// whose lines (`slot.box_lines`) differ from the lines whose room the box keeps
     /// (`slot.borders`), at `room`. A side whose line differs has its edge toward the cell at
@@ -632,9 +695,14 @@ impl Layout<'_> {
     fn drawn_box(&self, slot: &Slot, gaps: Gaps, top: Length, room: &BoxPlace) -> BoxPlace {
         let device = self.device;
         let (kept, lines) = (&slot.borders, &slot.box_lines);
+        let stacked = decisions::spaced_box_corner_squares(&self.context.quirks);
         let reach = |border: Option<Border>| {
             border.map_or(Length::ZERO, |border| {
-                border_drawn_end(&device, border, Length::ZERO)
+                if stacked {
+                    table_drawn_parts(&device, border).into_iter().sum()
+                } else {
+                    border_drawn_end(&device, border, Length::ZERO)
+                }
             })
         };
         let place = room.snapped(&device);
@@ -702,141 +770,213 @@ impl Layout<'_> {
                 .any(|border| border.depth.is_some())
     }
 
-    /// The top, left, bottom and right line of a cell's own box `borders`, each with its
-    /// thickness on the device, when each line that the box has is a single line drawn solid;
-    /// `None` when one is of another kind.
-    fn single_solid(&self, borders: &Sides<Option<Border>>) -> Option<[Option<BoxLine>; 4]> {
-        let mut out = [None; 4];
-        let sides = [borders.top, borders.left, borders.bottom, borders.right];
-        for (line, border) in out.iter_mut().zip(sides) {
-            let Some(border) = border else { continue };
-            let [(_, thickness)] = border.lines()[..] else {
-                return None;
-            };
-            if decisions::table_dash(&self.context.quirks, border.dash).is_some() {
-                return None;
+    /// Paints the own box of a cell in a table with cell spacing at `place`, whose bands are
+    /// `[top, left, bottom, right]`, in pieces that match Word's corner-nesting and dash rules:
+    /// top band with its corners, bottom band with its corners, then left and right bands between
+    /// the inner edges of top and bottom.
+    fn box_pieces(&mut self, place: &BoxPlace, [top, left, bottom, right]: &[Option<Band>; 4]) {
+        let (left_ref, right_ref) = (left.as_ref(), right.as_ref());
+        for across in [top.as_ref(), bottom.as_ref()].into_iter().flatten() {
+            let number = self.items.len();
+            self.band_across_left_and_middle(
+                (across, number),
+                (place.left, place.right),
+                (left_ref, right_ref),
+                &[],
+            );
+            self.band_across_right((across, number), right_ref);
+        }
+        let from = top.as_ref().map_or(place.top, Band::end);
+        let to = bottom.as_ref().map_or(place.bottom, Band::start);
+        for side in [left_ref, right_ref].into_iter().flatten() {
+            self.box_band_side(side, (from, to));
+        }
+    }
+
+    /// Paints the left corner and middle span of a horizontal `across` band (top or bottom) of a
+    /// spaced cell box or table outline. For [`Join::AcrossOver`], `across` runs from `left`'s
+    /// outer edge; otherwise `depth_pieces` draws the nested/crossed corner and `across` starts at
+    /// `left`'s inner edge.
+    fn band_across_left_and_middle(
+        &mut self,
+        (across, number): (&Band, usize),
+        (box_left, box_right): (Length, Length),
+        (left, right): (Option<&Band>, Option<&Band>),
+        column_cuts: &[Length],
+    ) {
+        let start = match left.map(|side| (box_corners::join(Some(across), Some(side)), side)) {
+            Some((CornerJoin::AcrossOver, side)) => side.start(),
+            Some((_, side)) => {
+                for rect in depth_pieces(across, side) {
+                    self.push_corner_rect(across.border(), rect, number);
+                }
+                side.end()
             }
-            *line = Some(BoxLine {
-                border,
-                thick: self.device.table_line_thickness(thickness),
+            None => box_left,
+        };
+        let end = right.map_or(box_right, Band::start);
+        self.across_middle((across, number), (start, end), column_cuts);
+    }
+
+    /// Paints the right corner of a horizontal `across` band meeting `right`, if any:
+    /// [`over_pieces`] for [`Join::AcrossOver`], and [`depth_pieces`] for crossed or nested
+    /// corners.
+    fn band_across_right(&mut self, (across, number): (&Band, usize), right: Option<&Band>) {
+        let Some(side) = right else {
+            return;
+        };
+        match box_corners::join(Some(across), Some(side)) {
+            CornerJoin::AcrossOver => {
+                for rect in over_pieces(across, side) {
+                    self.push_box_piece((across.border(), number), rect, Direction::Across, false);
+                }
+            }
+            _ => {
+                for rect in depth_pieces(across, side) {
+                    self.push_corner_rect(across.border(), rect, number);
+                }
+            }
+        }
+    }
+
+    /// Paints the middle horizontal lines of `across` from `start` to `end`, from its outer edge
+    /// in. Dashed outer outlines spanning multiple columns restart dashes across a 1-width piece
+    /// at each interior column boundary in `column_cuts`.
+    fn across_middle(
+        &mut self,
+        (across, number): (&Band, usize),
+        (start, end): (Length, Length),
+        column_cuts: &[Length],
+    ) {
+        if end <= start {
+            return;
+        }
+        let border = across.border();
+        let dashed = decisions::table_dash(&self.context.quirks, border.dash).is_some();
+        for depth in 0..across.line_count() {
+            let Some(line) = across.line_at(depth) else {
+                continue;
+            };
+            let color = across.color(line.index);
+            if dashed && !column_cuts.is_empty() {
+                let mut at = start;
+                for &cut in column_cuts {
+                    if cut <= at || cut >= end {
+                        continue;
+                    }
+                    let span = Rect {
+                        x: at,
+                        y: line.at,
+                        width: cut - at,
+                        height: line.thickness,
+                        color,
+                    };
+                    self.push_box_piece((border, number), span, Direction::Across, false);
+                    let joint_end = (cut + across.width()).min(end);
+                    let joint = Rect {
+                        x: cut,
+                        y: line.at,
+                        width: joint_end - cut,
+                        height: line.thickness,
+                        color,
+                    };
+                    self.push_box_piece((border, number), joint, Direction::Across, false);
+                    at = joint_end;
+                }
+                if at < end {
+                    let tail = Rect {
+                        x: at,
+                        y: line.at,
+                        width: end - at,
+                        height: line.thickness,
+                        color,
+                    };
+                    self.push_box_piece((border, number), tail, Direction::Across, false);
+                }
+            } else {
+                let piece = Rect {
+                    x: start,
+                    y: line.at,
+                    width: end - start,
+                    height: line.thickness,
+                    color,
+                };
+                self.push_box_piece((border, number), piece, Direction::Across, true);
+            }
+        }
+    }
+
+    /// Paints all lines of vertical band `side` from `from` down to `to`, if `to > from`.
+    fn box_band_side(&mut self, side: &Band, (from, to): (Length, Length)) {
+        if to <= from {
+            return;
+        }
+        let number = self.items.len();
+        let border = side.border();
+        for depth in 0..side.line_count() {
+            let Some(line) = side.line_at(depth) else {
+                continue;
+            };
+            let piece = Rect {
+                x: line.at,
+                y: from,
+                width: line.thickness,
+                height: to - from,
+                color: side.color(line.index),
+            };
+            self.push_box_piece((border, number), piece, Direction::Down, true);
+        }
+    }
+
+    /// Pushes one piece of a spaced box or outline band, dashing it in `direction` when the target
+    /// draws table dashes for `border.dash`. Solid pieces deduplicate when `dedup` is true.
+    fn push_box_piece(
+        &mut self,
+        (border, number): (Border, usize),
+        piece: Rect,
+        direction: Direction,
+        dedup: bool,
+    ) {
+        let dash = decisions::table_dash(&self.context.quirks, border.dash);
+        if dash.is_none() {
+            if dedup {
+                self.push_line((border, number), piece);
+            } else {
+                self.push_corner_rect(border, piece, number);
+            }
+            return;
+        }
+        let edges = Edges {
+            left: piece.x,
+            top: piece.y,
+            right: piece.x + piece.width,
+            bottom: piece.y + piece.height,
+        };
+        let (item, limited) =
+            drawn_piece(edges, (dash, piece.color), direction, self.items.count());
+        if limited {
+            self.output.warnings.push(crate::Warning::LimitReached {
+                part: (*self.body_part).clone(),
+                limit: crate::warnings::Limit::DashedItems,
             });
         }
-        Some(out)
-    }
-
-    /// Paints the own box of a cell in a table with cell spacing at `place`, whose lines are
-    /// `[top, left, bottom, right]`, in pieces that leave the top and bottom lines' color at its
-    /// corners. For the top line and then the bottom line: at each corner where a side line
-    /// meets it, a square as wide as the side line and as high as the line across, painted in
-    /// the side line's color and then in the line's own where the two lines are equally thick;
-    /// where they are not, the left square is part of the line across and the right one is
-    /// painted once, in the line's own color; the line between the corners. Then the left and
-    /// the right line between the top and the bottom line. Each piece lies on the device's dots
-    /// where the whole lines would ([`BoxPlace::snapped`]).
-    fn box_pieces(&mut self, place: &BoxPlace, [top, left, bottom, right]: [Option<BoxLine>; 4]) {
-        let place = &place.snapped(&self.device);
-        for (line, y) in [(top, place.top), (bottom, place.bottom_line)] {
-            if let Some(across) = line {
-                self.box_line_across(across, (place, y), (left, right));
-            }
-        }
-        let from = top.map_or(place.top, |line| place.top + line.thick);
-        let to = if bottom.is_some() {
-            place.bottom_line
-        } else {
-            place.bottom
-        };
-        for (line, x) in [(left, place.left), (right, place.right_line)] {
-            if let Some(down) = line {
-                let number = self.items.len();
-                let piece = line_rect(down.border, Point { x, y: from }, down.thick, to - from);
-                self.push_line((down.border, number), piece);
-            }
-        }
-    }
-
-    /// Paints the line `across` of a cell's own box at `place`, from `y` down, with its corner
-    /// squares where the side lines `left` and `right` meet it, as [`Self::box_pieces`] says.
-    fn box_line_across(
-        &mut self,
-        across: BoxLine,
-        (place, y): (&BoxPlace, Length),
-        (left, right): (Option<BoxLine>, Option<BoxLine>),
-    ) {
-        let number = self.items.len();
-        let end = self.across_to_corner((across, number), (place, y), (left, right.is_some()));
-        self.right_corner((across, number), Point { x: end, y }, right);
-    }
-
-    /// Paints the line `across`, the line `number`, of a box at `place` from `y` down, up to the
-    /// left edge of its right line where it has one (`has_right`) and else to its right edge:
-    /// where the side line `left` is as thick as it, a square of the corner first in the side
-    /// line's color and then in its own, and the rest of the line from the square on. Gives where
-    /// it ends.
-    fn across_to_corner(
-        &mut self,
-        (across, number): (BoxLine, usize),
-        (place, y): (&BoxPlace, Length),
-        (left, has_right): (Option<BoxLine>, bool),
-    ) -> Length {
-        let mut start = place.left;
-        if let Some(side) = left
-            && side.thick == across.thick
-        {
-            let square = (Point { x: start, y }, side.thick, across.thick);
-            self.push_square(side, square, number);
-            self.push_square(across, square, number);
-            start += side.thick;
-        }
-        let end = if has_right {
-            place.right_line
-        } else {
-            place.right
-        };
-        let middle = line_rect(
-            across.border,
-            Point { x: start, y },
-            end - start,
-            across.thick,
-        );
-        self.push_line((across.border, number), middle);
-        end
-    }
-
-    /// Paints the square of the corner at `at` where the side line `right`, if any, meets the
-    /// line `across`, the line `number`: in the side line's color first where the two are as
-    /// thick, then in the color of the line across.
-    fn right_corner(
-        &mut self,
-        (across, number): (BoxLine, usize),
-        at: Point,
-        right: Option<BoxLine>,
-    ) {
-        if let Some(side) = right {
-            let square = (at, side.thick, across.thick);
-            if side.thick == across.thick {
-                self.push_square(side, square, number);
-            }
-            self.push_square(across, square, number);
-        }
-    }
-
-    /// Adds a square of the line `line` at a corner of a cell's own box, `width` across and
-    /// `height` down from `at`, also where the same square stands already: the corner is painted
-    /// once for each of the two lines that meet there.
-    fn push_square(
-        &mut self,
-        line: BoxLine,
-        (at, width, height): (Point, Length, Length),
-        number: usize,
-    ) {
-        let square = Item::Rect(line_rect(line.border, at, width, height));
         let mark = LineMark {
             dash: None,
-            side: Some((number, line.border)),
+            side: Some((number, border)),
             closing: false,
         };
-        self.items.push_line(square, mark);
+        self.items.push_line(item, mark);
+    }
+
+    /// Adds a solid corner rectangle unconditionally (without line deduplication, since crossed
+    /// corners paint the same square once per meeting side).
+    fn push_corner_rect(&mut self, border: Border, rect: Rect, number: usize) {
+        let mark = LineMark {
+            dash: None,
+            side: Some((number, border)),
+            closing: false,
+        };
+        self.items.push_line(Item::Rect(rect), mark);
     }
 
     /// Draws the table's own lines beside row `index` with cell spacing, whose slots on its
@@ -869,9 +1009,10 @@ impl Layout<'_> {
         ) else {
             return;
         };
-        match self.outline_pieces(&frame, part) {
-            Some(pieces) => self.outline_in_pieces(shape, slots, &frame, (part, &pieces)),
-            None => self.whole_outline(shape, slots, &frame, part),
+        if self.uses_outline_pieces(&frame) {
+            self.outline_in_pieces(shape, slots, &frame, part);
+        } else {
+            self.whole_outline(shape, slots, &frame, part);
         }
     }
 
@@ -960,31 +1101,52 @@ impl Layout<'_> {
         )
     }
 
-    /// The lines of the outline of `frame` that meet at the corners that `part` paints, each
-    /// with its thickness on the device, where the target paints the outline in pieces that
-    /// leave the line above's or below's color at its corners
-    /// ([`decisions::spaced_outline_corner_squares`]): where the outline takes one shade and
-    /// each of those lines is a single solid line. `None` otherwise.
-    fn outline_pieces(
+    /// Whether the target paints the outline of `frame` in pieces with corners
+    /// ([`decisions::spaced_outline_corner_squares`]): where the outline takes one shade.
+    fn uses_outline_pieces(&self, frame: &OutlineFrame) -> bool {
+        frame.order == AcrossOrder::BeforeSides
+            && decisions::spaced_outline_corner_squares(&self.context.quirks)
+    }
+
+    /// The `[above, left, below, right]` [`Band`]s of the outline of `frame` at `place` for `part`.
+    /// Compound left/right bands center on the table's outer grid lines (`frame.centers`); single
+    /// left/right bands keep `place.left` and `place.right_line`.
+    fn outline_bands(
         &self,
         frame: &OutlineFrame,
+        place: &BoxPlace,
         part: OutlinePart,
-    ) -> Option<[Option<BoxLine>; 4]> {
-        if frame.order != AcrossOrder::BeforeSides
-            || !decisions::spaced_outline_corner_squares(&self.context.quirks)
-        {
-            return None;
-        }
+    ) -> [Option<Band>; 4] {
+        let device = self.device;
         let (top, bottom) = match part {
             OutlinePart::Head => (frame.lines.top, None),
             OutlinePart::Whole | OutlinePart::Rest => (None, frame.lines.bottom),
         };
-        self.single_solid(&Sides {
-            top,
-            left: frame.lines.left,
-            bottom,
-            right: frame.lines.right,
-        })
+        let side_band = |border: Option<Border>,
+                         single_start: Length,
+                         center: Length,
+                         outer_first: bool| {
+            let border = border?;
+            let parts = table_drawn_parts(&device, border);
+            let start = if border.lines().len() == 1 {
+                single_start
+            } else {
+                let total: Length = parts.iter().copied().sum();
+                centered(&device, center, total)
+            };
+            Some(Band::from_parts(border, &parts, start, outer_first))
+        };
+        let across_band = |border: Option<Border>, start: Length, outer_first: bool| {
+            let border = border?;
+            let parts = table_drawn_parts(&device, border);
+            Some(Band::from_parts(border, &parts, start, outer_first))
+        };
+        [
+            across_band(top, place.top, true),
+            side_band(frame.lines.left, place.left, frame.centers.0, true),
+            across_band(bottom, place.bottom_line, false),
+            side_band(frame.lines.right, place.right_line, frame.centers.1, false),
+        ]
     }
 
     /// Draws the table's own lines of `frame` that `part` names in whole lines: in the head, the
@@ -1022,21 +1184,27 @@ impl Layout<'_> {
         self.outline_across(&across, AcrossOrder::AfterSides);
     }
 
-    /// Draws the table's own lines of `frame` that `part` names in the pieces `pieces`: in the
-    /// head, those of [`Self::outline_head`]; else the line above whole where `part` is
-    /// [`OutlinePart::Whole`], the fills of the spacing between the cells `slots` of `shape`,
-    /// as each cell's come before the table's left line, and the pieces of
-    /// [`Self::outline_rest`].
+    /// Draws the table's own lines of `frame` that `part` names in pieces: in the head, those of
+    /// [`Self::outline_head`]; else the line above whole where `part` is [`OutlinePart::Whole`],
+    /// the fills of the spacing between the cells `slots` of `shape`, as each cell's come before
+    /// the table's left line, and the pieces of [`Self::outline_rest`].
     fn outline_in_pieces(
         &mut self,
         shape: &Shape,
         slots: &[Slot],
         frame: &OutlineFrame,
-        (part, pieces): (OutlinePart, &[Option<BoxLine>; 4]),
+        part: OutlinePart,
     ) {
+        let device = self.device;
+        let cuts: Vec<Length> = slots
+            .iter()
+            .take(slots.len().saturating_sub(1))
+            .map(|slot| device.snap(slot.right))
+            .collect();
         if part == OutlinePart::Head {
-            let place = frame.place(&self.device, frame.bottom - frame.top, frame.bottom);
-            self.outline_head(&place, *pieces, frame.cuts);
+            let place = frame.place(&device, frame.bottom - frame.top, frame.bottom);
+            let bands = self.outline_bands(frame, &place, part);
+            self.outline_head(&place, &bands, frame.cuts, &cuts);
             return;
         }
         if part == OutlinePart::Whole
@@ -1050,7 +1218,6 @@ impl Layout<'_> {
             self.border_rect(border, at, x1 - x0, Direction::Across);
         }
         self.outline_gutters(shape, slots, frame);
-        let device = self.device;
         let foot = frame.closing_top + width(frame.lines.bottom);
         let end_y = if frame.on_dots {
             device.snap(foot)
@@ -1066,11 +1233,12 @@ impl Layout<'_> {
             ))
         });
         let place = frame.place(&device, end_y - frame.top, bottom_line);
+        let bands = self.outline_bands(frame, &place, part);
         let from = match part {
             OutlinePart::Rest => frame.cuts,
             OutlinePart::Head | OutlinePart::Whole => [place.top; 2],
         };
-        self.outline_rest(&place, *pieces, from);
+        self.outline_rest(&place, &bands, from, &cuts);
     }
 
     /// Fills the spacing between the cells `slots` of `shape` beside the row of `frame`
@@ -1132,110 +1300,119 @@ impl Layout<'_> {
     }
 
     /// Paints the table's own lines beside the top of a row of a table with cell spacing at
-    /// `place`, whose lines are `[above, left, _, right]`, in pieces that leave the line above's
-    /// color at the outline's top corners: the left line's head, the line above, the right
-    /// line's head and the square of the top right corner. Each side line's head runs down to
-    /// its cut in `cuts`, from the row's top where it is as thick as the line above and from
-    /// that line's bottom where it is not. The line above starts with a square of the top left
-    /// corner, as wide as the left line, and runs on to the left edge of the right line, where
-    /// a square of its color follows the right line's head.
+    /// `place`, whose bands are `[above, left, _, right]`, in Word's draw order: left head with
+    /// top-left corner, top middle, right head with top-right corner.
     fn outline_head(
         &mut self,
         place: &BoxPlace,
-        [above, left, _, right]: [Option<BoxLine>; 4],
+        [above, left, _, right]: &[Option<Band>; 4],
         [left_cut, right_cut]: [Length; 2],
+        column_cuts: &[Length],
     ) {
-        let head_top = |side: BoxLine| match above {
-            Some(line) if line.thick != side.thick => place.top + line.thick,
-            _ => place.top,
-        };
-        if let Some(side) = left {
-            self.outline_side(side, place.left, (head_top(side), place.down_to(left_cut)));
-        }
         let number = self.items.len();
-        if let Some(line) = above {
-            let mut start = place.left;
-            if let Some(side) = left {
-                let square = (
-                    Point {
-                        x: start,
-                        y: place.top,
-                    },
-                    side.thick,
-                    line.thick,
-                );
-                self.push_square(line, square, number);
-                start += side.thick;
-            }
-            let end = if right.is_some() {
-                place.right_line
-            } else {
-                place.right
-            };
-            let at = Point {
-                x: start,
-                y: place.top,
-            };
-            let rest = line_rect(line.border, at, end - start, line.thick);
-            self.push_line((line.border, number), rest);
+        if let Some(side) = left {
+            self.outline_head_side(side, above.as_ref(), place.down_to(left_cut), place.top, number);
+        }
+        if let Some(a) = above {
+            let start = left.as_ref().map_or(place.left, Band::end);
+            let end = right.as_ref().map_or(place.right, Band::start);
+            self.across_middle((a, number), (start, end), column_cuts);
         }
         if let Some(side) = right {
-            self.outline_side(
-                side,
-                place.right_line,
-                (head_top(side), place.down_to(right_cut)),
-            );
-            if let Some(line) = above {
-                let at = Point {
-                    x: place.right_line,
-                    y: place.top,
-                };
-                self.push_square(line, (at, side.thick, line.thick), number);
+            self.outline_head_side(side, above.as_ref(), place.down_to(right_cut), place.top, number);
+        }
+    }
+
+    /// Paints one side's head (`left` or `right`) down to `cut` together with its top corner where
+    /// it meets `above`, if any.
+    fn outline_head_side(
+        &mut self,
+        side: &Band,
+        above: Option<&Band>,
+        cut: Length,
+        row_top: Length,
+        number: usize,
+    ) {
+        let Some(a) = above else {
+            self.box_band_side(side, (row_top, cut));
+            return;
+        };
+        match box_corners::join(Some(a), Some(side)) {
+            CornerJoin::AcrossOver => {
+                self.box_band_side(side, (a.end(), cut));
+                for rect in over_pieces(a, side) {
+                    self.push_box_piece((a.border(), number), rect, Direction::Across, false);
+                }
+            }
+            _ => {
+                let side_number = self.items.len();
+                let down_end = cut.max(a.end());
+                for depth in 0..a.line_count().max(side.line_count()) {
+                    let (a_line, s_line) = (a.line_at(depth), side.line_at(depth));
+                    let colors = piece_colors(a, side, (a_line, s_line));
+                    if let Some(line) = s_line {
+                        let from = a_line.map_or(a.start(), |other| other.outer);
+                        if down_end > from {
+                            let piece = Rect {
+                                x: line.at,
+                                y: from,
+                                width: line.thickness,
+                                height: down_end - from,
+                                color: colors.0,
+                            };
+                            self.push_box_piece(
+                                (side.border(), side_number),
+                                piece,
+                                Direction::Down,
+                                false,
+                            );
+                        }
+                    }
+                    if let Some(line) = a_line {
+                        let from = s_line.map_or(side.start(), |other| other.outer);
+                        let (l, r) = ordered(from, side.inner_edge(), side.end());
+                        let corner = Rect {
+                            x: l,
+                            y: line.at,
+                            width: r - l,
+                            height: line.thickness,
+                            color: colors.1,
+                        };
+                        self.push_corner_rect(a.border(), corner, number);
+                    }
+                }
             }
         }
     }
 
     /// Paints the table's own lines beside the rest of a row of a table with cell spacing at
-    /// `place`, whose lines are `[_, left, below, right]`, in pieces that leave the line below's
-    /// color at the outline's bottom corners: the left line from its start in `from` down to
-    /// the top of the line below, the line below with its left corner as a cell's box paints
-    /// it, the right line in the same way, and the square of the bottom right corner
-    /// ([`Self::box_line_across`]). Without a line below, the side lines run down to the
-    /// bottom of `place`.
+    /// `place`, whose bands are `[_, left, below, right]`: left side down to `below`'s top, bottom
+    /// line with its left corner, right side down to `below`'s top, and bottom-right corner.
     fn outline_rest(
         &mut self,
         place: &BoxPlace,
-        [_, left, below, right]: [Option<BoxLine>; 4],
+        [_, left, below, right]: &[Option<Band>; 4],
         [left_from, right_from]: [Length; 2],
+        column_cuts: &[Length],
     ) {
-        let end = if below.is_some() {
-            place.bottom_line
-        } else {
-            place.bottom
-        };
+        let end = below.as_ref().map_or(place.bottom, Band::start);
         if let Some(side) = left {
-            self.outline_side(side, place.left, (place.down_to(left_from), end));
+            self.box_band_side(side, (place.down_to(left_from), end));
         }
         let number = self.items.len();
-        let corner = below.map(|line| {
-            let y = place.bottom_line;
-            let x = self.across_to_corner((line, number), (place, y), (left, right.is_some()));
-            (line, Point { x, y })
-        });
+        if let Some(b) = below {
+            self.band_across_left_and_middle(
+                (b, number),
+                (place.left, place.right),
+                (left.as_ref(), right.as_ref()),
+                column_cuts,
+            );
+        }
         if let Some(side) = right {
-            self.outline_side(side, place.right_line, (place.down_to(right_from), end));
+            self.box_band_side(side, (place.down_to(right_from), end));
         }
-        if let Some((line, at)) = corner {
-            self.right_corner((line, number), at, right);
-        }
-    }
-
-    /// Paints a piece of the table's side line `side` at `x` from `from` down to `to`, if any.
-    fn outline_side(&mut self, side: BoxLine, x: Length, (from, to): (Length, Length)) {
-        if to > from {
-            let number = self.items.len();
-            let piece = line_rect(side.border, Point { x, y: from }, side.thick, to - from);
-            self.push_line((side.border, number), piece);
+        if let Some(b) = below {
+            self.band_across_right((b, number), right.as_ref());
         }
     }
 
@@ -2442,11 +2619,24 @@ fn border_drawn_end(device: &Device, border: Border, start: Length) -> Length {
         .unwrap_or_else(|| device.snap(start))
 }
 
-/// A single solid line of a cell's own box and its thickness on the device.
-#[derive(Clone, Copy)]
-struct BoxLine {
-    border: Border,
-    thick: Length,
+/// The lines and gaps of table border `border` as drawn when stacked in a spaced cell box or
+/// outline: each rounded to whole device dots via [`Device::table_line_thickness`], keeping
+/// zero-width touching gaps of 3-D borders at zero.
+fn table_drawn_parts(device: &Device, border: Border) -> Vec<Length> {
+    let touches = border.touches();
+    border
+        .parts
+        .sizes()
+        .iter()
+        .enumerate()
+        .map(|(index, size)| {
+            if touches && index % 2 == 1 {
+                Length::ZERO
+            } else {
+                device.table_line_thickness(*size)
+            }
+        })
+        .collect()
 }
 
 /// Where the table's own lines beside a row of a table with cell spacing lie
@@ -2590,10 +2780,11 @@ fn inner_edges(
     (top, bottom): (Length, Length),
     (opening, closing): (Length, Length),
 ) -> Sides<Option<(Length, Length)>> {
-    let single = |border: Option<Border>| {
-        border
-            .filter(|border| border.lines().len() == 1)
-            .map(|border| (border.width, device.table_line_thickness(border.width)))
+    let band = |border: Option<Border>| {
+        border.map(|border| {
+            let thick: Length = table_drawn_parts(device, border).into_iter().sum();
+            (border.width, thick)
+        })
     };
     let twips = |v: Length| v.nearest_whole(Length::UNITS_PER_TWIP);
     let (m, on_dots) = (margins, |margin: Length| device.snap(margin));
@@ -2603,25 +2794,25 @@ fn inner_edges(
         device.snap(bottom + closing) - closing,
     );
     Sides {
-        left: single(borders.left).map(|(width, thick)| {
+        left: band(borders.left).map(|(width, thick)| {
             let text = device.snap(left + width + m.left);
             (
                 (text - on_dots(m.left)).max(device.snap(left) + thick),
                 thick,
             )
         }),
-        right: single(borders.right).map(|(width, thick)| {
+        right: band(borders.right).map(|(width, thick)| {
             let text = device.snap(right - width - m.right);
             (
                 (text + on_dots(m.right)).min(device.snap(right) - thick),
                 thick,
             )
         }),
-        top: single(borders.top).map(|(width, thick)| {
+        top: band(borders.top).map(|(width, thick)| {
             let text = device.snap(top + width + m.top);
             ((text - on_dots(m.top)).max(device.snap(top) + thick), thick)
         }),
-        bottom: single(borders.bottom).map(|(width, thick)| {
+        bottom: band(borders.bottom).map(|(width, thick)| {
             let text = device.snap_half_down(foot - width - m.bottom);
             (
                 (text + on_dots(m.bottom)).min(device.snap(foot) - thick),

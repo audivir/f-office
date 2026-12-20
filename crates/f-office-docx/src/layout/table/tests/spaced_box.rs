@@ -1,13 +1,16 @@
 //! The pieces in which a table with cell spacing paints the own box of each cell
 //! (`SpacedBoxPieces`).
 
-use f_office_paint::{DisplayList, Item, Rgb};
+use f_office_paint::{DisplayList, GroupPlaces, Item, Rgb};
 use f_office_units::Length;
 
 use crate::grid::DOT;
 use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
+use crate::quirks::BorderDashes::DashesCellPieces;
+use crate::quirks::SmallGapBorders::PageDashes;
 use crate::quirks::SpacedBoxPieces::{self, CornerSquares, WholeLines};
+use crate::quirks::TableLines::RoundsCenters;
 
 /// The color of the cell's top line.
 const RED: Rgb = Rgb { r: 255, g: 0, b: 0 };
@@ -128,4 +131,122 @@ fn puts_the_pieces_of_a_spaced_cell_s_box_on_whole_dots() {
             );
         }
     }
+}
+
+/// Lays out a spaced cell box with `lines` under `CornerSquares`, `DashesCellPieces`,
+/// `PageDashes`, and `RoundsCenters`, returning the first page's display items.
+fn win_spaced_items(lines: &str) -> Vec<Item> {
+    let props = r#"<w:tblCellSpacing w:w="60" w:type="dxa"/>"#;
+    let cell = format!(
+        r"<w:tcPr><w:tcBorders>{lines}</w:tcBorders></w:tcPr>{}",
+        p("a")
+    );
+    let body = table(props, &[3000], &[("", &[cell.as_str()])]) + &p("z");
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(CornerSquares)
+            .with_variant(DashesCellPieces)
+            .with_variant(PageDashes)
+            .with_variant(RoundsCenters)
+    });
+    let list: DisplayList =
+        pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+    list.pages()[0].items().to_vec()
+}
+
+#[test]
+fn dashes_spaced_cell_box_sides_and_paints_crossed_corner_squares() {
+    for style in ["dotted", "dashed", "dotDash", "dotDotDash", "dashSmallGap"] {
+        let lines = format!(
+            r#"<w:top w:val="{style}" w:sz="18" w:color="FF0000"/><w:left w:val="{style}" w:sz="18" w:color="0000FF"/><w:bottom w:val="{style}" w:sz="18" w:color="FF0000"/><w:right w:val="{style}" w:sz="18" w:color="0000FF"/>"#
+        );
+        let items = win_spaced_items(&lines);
+        let dash_groups: Vec<_> = items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Group(group) if matches!(group.places, GroupPlaces::Dashes { .. })
+                )
+            })
+            .collect();
+        let corner_squares: Vec<_> = items
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item,
+                    Item::Rect(r) if (r.color == RED || r.color == BLUE) && r.width == r.height
+                )
+            })
+            .collect();
+        // Four dashed middle spans (top, bottom, left, right) and four crossed corners painted
+        // twice (side color then across color).
+        assert_eq!(dash_groups.len(), 4, "{style}");
+        assert_eq!(corner_squares.len(), 8, "{style}");
+    }
+}
+
+#[test]
+fn nests_compound_spaced_cell_box_corners_without_crossing() {
+    for (style, expected_lines) in [("double", 2usize), ("triple", 3), ("thinThickSmallGap", 2)] {
+        let lines = format!(
+            r#"<w:top w:val="{style}" w:sz="18" w:color="FF0000"/><w:left w:val="{style}" w:sz="18" w:color="FF0000"/><w:bottom w:val="{style}" w:sz="18" w:color="FF0000"/><w:right w:val="{style}" w:sz="18" w:color="FF0000"/>"#
+        );
+        let items = win_spaced_items(&lines);
+        let rects: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) if r.color == RED => Some(r),
+                _ => None,
+            })
+            .collect();
+        // Each corner contributes 2 * expected_lines nested rectangles (4 corners), plus
+        // expected_lines middle spans on each of the 4 sides.
+        let expected_count = 4 * (2 * expected_lines) + 4 * expected_lines;
+        assert_eq!(rects.len(), expected_count, "{style}");
+    }
+}
+
+#[test]
+fn runs_mixed_spaced_cell_box_horizontal_bands_across_over_sides() {
+    // Different styles (double H + single V) join as AcrossOver: no blue corner squares, top and
+    // bottom run over the left side and add right over-pieces, while sides stay between inner edges.
+    let lines = concat!(
+        r#"<w:top w:val="double" w:sz="12" w:color="FF0000"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:color="0000FF"/>"#,
+        r#"<w:bottom w:val="double" w:sz="12" w:color="FF0000"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:color="0000FF"/>"#,
+    );
+    let items = win_spaced_items(lines);
+    let reds: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color == RED => Some(r),
+            _ => None,
+        })
+        .collect();
+    let blues: Vec<_> = items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Rect(r) if r.color == BLUE => Some(r),
+            _ => None,
+        })
+        .collect();
+    // 2 horizontal bands * (2 middle lines + 2 right over-pieces) = 8 red rects; 2 vertical sides.
+    assert_eq!(reds.len(), 8);
+    assert_eq!(blues.len(), 2);
+    let top_inner = reds
+        .iter()
+        .filter(|r| r.y < blues[0].y)
+        .map(|r| r.y + r.height)
+        .max()
+        .unwrap();
+    let bot_inner = reds
+        .iter()
+        .filter(|r| r.y >= blues[0].y + blues[0].height)
+        .map(|r| r.y)
+        .min()
+        .unwrap();
+    assert_eq!(blues[0].y, top_inner);
+    assert_eq!(blues[0].y + blues[0].height, bot_inner);
 }
