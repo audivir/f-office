@@ -355,33 +355,43 @@ pub enum Region {
 }
 
 /// The regions of a table style that format a cell of a table of `rows` rows and `columns` grid
-/// columns whose properties after the cascade are `props`: the cell of the row `row`, from 0,
-/// that covers the grid columns from `first` to before `end`. They come in the order in which they
-/// apply: the whole table, the column bands, the row bands, the first and last column, the first
-/// and last row, and the corner cells. The table's look turns regions on and off. Bands leave out
-/// the first and last rows and columns that have their own formatting.
+/// columns whose properties after the cascade are `props`: the cell at logical index `cell_index`
+/// in row `row` (both from 0) that covers the grid columns from `first` to before `end`. They come
+/// in the order in which they apply: the whole table, the row bands, the column bands, the first
+/// and last column, the first and last row, and the corner cells. The table's look turns regions
+/// on and off. Bands require a non-zero band size (`w:tblStyleRowBandSize`,
+/// `w:tblStyleColBandSize`) and leave out the first and last rows and columns that have their own
+/// formatting. On a one-row or one-column table, `firstRow` suppresses `lastRow` and `firstCol`
+/// suppresses `lastCol`.
 pub(crate) fn style_regions(
     props: &TableProps,
     (rows, columns): (usize, usize),
     row: usize,
+    cell_index: usize,
     (first, end): (usize, usize),
 ) -> Vec<Region> {
     let look = props.look.unwrap_or_default();
     let first_row = look.has(Look::FIRST_ROW) && row == 0;
-    let last_row = look.has(Look::LAST_ROW) && row + 1 == rows;
+    let last_row = look.has(Look::LAST_ROW) && row + 1 == rows && !first_row;
     let first_col = look.has(Look::FIRST_COLUMN) && first == 0;
-    let last_col = look.has(Look::LAST_COLUMN) && end >= columns;
+    let last_col = look.has(Look::LAST_COLUMN) && end >= columns && !first_col;
     let mut out = vec![Region::WholeTable];
-    if !look.has(Look::NO_COLUMN_BANDS) && !first_col && !last_col {
-        let size = props.column_band.unwrap_or(NonZeroUsize::MIN);
-        let skip = usize::from(look.has(Look::FIRST_COLUMN));
-        let index = first.saturating_sub(skip) / size;
-        out.push(band_region(index, Region::Band1Vert, Region::Band2Vert));
-    }
-    if !look.has(Look::NO_ROW_BANDS) && !first_row && !last_row {
-        let size = props.row_band.unwrap_or(NonZeroUsize::MIN);
+    if !look.has(Look::NO_ROW_BANDS)
+        && !first_row
+        && !last_row
+        && let Some(size) = props.row_band.and_then(NonZeroUsize::new)
+    {
         let index = row.saturating_sub(usize::from(look.has(Look::FIRST_ROW))) / size;
         out.push(band_region(index, Region::Band1Horz, Region::Band2Horz));
+    }
+    if !look.has(Look::NO_COLUMN_BANDS)
+        && !first_col
+        && !last_col
+        && let Some(size) = props.column_band.and_then(NonZeroUsize::new)
+    {
+        let skip = usize::from(look.has(Look::FIRST_COLUMN));
+        let index = cell_index.saturating_sub(skip) / size;
+        out.push(band_region(index, Region::Band1Vert, Region::Band2Vert));
     }
     let flags = [
         (first_col, Region::FirstCol),
@@ -487,10 +497,10 @@ pub struct TableProps {
     pub margins: Margins,
     /// Which parts of the table style the table shows.
     pub look: Option<Look>,
-    /// The number of rows in each row band.
-    pub row_band: Option<NonZeroUsize>,
-    /// The number of columns in each column band.
-    pub column_band: Option<NonZeroUsize>,
+    /// The number of rows in each row band (0 disables row banding).
+    pub row_band: Option<usize>,
+    /// The number of columns in each column band (0 disables column banding).
+    pub column_band: Option<usize>,
     /// Where the table floats, when it does (`w:tblpPr`).
     pub placement: Option<TablePlacement>,
     /// The preferred width of the table (`w:tblW`).
@@ -1254,11 +1264,9 @@ fn cell_spacing(reader: &mut PartReader, node: NodeId) -> Option<Length> {
 }
 
 /// The rows or columns of a band of a table style (`w:tblStyleRowBandSize`,
-/// `w:tblStyleColBandSize`), 1 or more.
-fn band(reader: &mut PartReader, node: NodeId) -> Option<NonZeroUsize> {
-    reader
-        .number::<usize>(node, "val", 1..=i64::MAX)
-        .and_then(NonZeroUsize::new)
+/// `w:tblStyleColBandSize`), 0 or more.
+fn band(reader: &mut PartReader, node: NodeId) -> Option<usize> {
+    reader.number::<usize>(node, "val", 0..=i64::MAX)
 }
 
 #[cfg(test)]
@@ -1276,7 +1284,6 @@ mod tests {
     use f_office_units::Edges;
     use f_office_units::Length;
     use f_office_xml::{Document, Limits};
-    use std::num::NonZeroUsize;
 
     /// The table `xml`, with the limits that its values reached and their counts.
     fn table_and_limits(xml: &str) -> (Table, Vec<(Limit, u32)>) {
@@ -1448,10 +1455,7 @@ mod tests {
             (m.top, m.left, m.bottom, m.right),
             (twips(10), twips(70), twips(5), None)
         );
-        assert_eq!(
-            (t.props.row_band, t.props.column_band),
-            (NonZeroUsize::new(2), None)
-        );
+        assert_eq!((t.props.row_band, t.props.column_band), (Some(2), Some(0)));
         assert_eq!(t.grid, vec![twips(100).unwrap(), Length::ZERO]);
     }
 
@@ -1754,10 +1758,7 @@ mod tests {
             (twips(1), twips(2), twips(3))
         );
         assert!(props.look.unwrap().has(Look::FIRST_ROW));
-        assert_eq!(
-            (props.row_band, props.column_band),
-            (NonZeroUsize::new(3), NonZeroUsize::new(4))
-        );
+        assert_eq!((props.row_band, props.column_band), (Some(3), Some(4)));
     }
 
     #[test]
@@ -1862,5 +1863,83 @@ mod tests {
         assert_eq!(measure(max), max);
         assert_eq!(measure(max + 1), max);
         assert_eq!(measure(max + 24), max);
+    }
+
+    #[test]
+    fn style_regions_require_nonzero_band_size_and_order_vert_after_horz() {
+        let mut props =
+            table(r#"<w:tblPr><w:tblLook w:val="0000" w:noHBand="0" w:noVBand="0"/></w:tblPr>"#)
+                .props;
+        assert_eq!(
+            super::style_regions(&props, (4, 4), 1, 1, (1, 2)),
+            vec![Region::WholeTable]
+        );
+
+        props.row_band = Some(1);
+        props.column_band = Some(1);
+        assert_eq!(
+            super::style_regions(&props, (4, 4), 0, 0, (0, 1)),
+            vec![Region::WholeTable, Region::Band1Horz, Region::Band1Vert]
+        );
+
+        let override_zero = table(r#"<w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>"#).props;
+        props.apply(&override_zero);
+        assert_eq!(
+            super::style_regions(&props, (4, 4), 0, 0, (0, 1)),
+            vec![Region::WholeTable, Region::Band1Vert]
+        );
+    }
+
+    #[test]
+    fn style_regions_index_column_bands_by_cell_index_and_suppress_short_table_last() {
+        let mut props = table(
+            r#"<w:tblPr><w:tblStyleColBandSize w:val="2"/><w:tblLook w:val="0000" w:noHBand="1" w:noVBand="0"/></w:tblPr>"#,
+        )
+        .props;
+        // Cell index 1 spanning grid column 2..3 belongs to band1Vert (1 / 2 == 0).
+        assert_eq!(
+            super::style_regions(&props, (2, 5), 0, 1, (2, 3)),
+            vec![Region::WholeTable, Region::Band1Vert]
+        );
+        // Cell index 2 spanning grid columns 3..5 belongs to band2Vert (2 / 2 == 1).
+        assert_eq!(
+            super::style_regions(&props, (2, 5), 0, 2, (3, 5)),
+            vec![Region::WholeTable, Region::Band2Vert]
+        );
+
+        props.look = table(
+            r#"<w:tblPr><w:tblLook w:val="01E0" w:firstRow="1" w:lastRow="1" w:firstColumn="1" w:lastColumn="1" w:noHBand="1" w:noVBand="1"/></w:tblPr>"#,
+        )
+        .props
+        .look;
+        // 1-row table: firstRow suppresses lastRow / swCell / seCell.
+        assert_eq!(
+            super::style_regions(&props, (1, 3), 0, 0, (0, 1)),
+            vec![
+                Region::WholeTable,
+                Region::FirstCol,
+                Region::FirstRow,
+                Region::NwCell
+            ]
+        );
+        assert_eq!(
+            super::style_regions(&props, (1, 3), 0, 2, (2, 3)),
+            vec![
+                Region::WholeTable,
+                Region::LastCol,
+                Region::FirstRow,
+                Region::NeCell
+            ]
+        );
+        // 1-column table: firstCol suppresses lastCol / neCell / seCell.
+        assert_eq!(
+            super::style_regions(&props, (3, 1), 2, 0, (0, 1)),
+            vec![
+                Region::WholeTable,
+                Region::FirstCol,
+                Region::LastRow,
+                Region::SwCell
+            ]
+        );
     }
 }

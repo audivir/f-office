@@ -534,8 +534,13 @@ impl FormatContext {
         if let Some(place) = fast_cell_region_place(part, tbl, cell) {
             let mut props = style.table.clone();
             props.apply(&tbl_props);
-            let regions =
-                crate::table::style_regions(&props, place.table_size, place.row, place.cols);
+            let regions = crate::table::style_regions(
+                &props,
+                place.table_size,
+                place.row,
+                place.cell_index,
+                place.cols,
+            );
             return Some(style.for_regions(&regions));
         }
         let table: Table = self.read(part, Some(tbl), Table::read);
@@ -846,6 +851,7 @@ pub(crate) fn uniform<T, V: PartialEq>(items: &[T], value: impl Fn(&T) -> Option
 struct CellRegionPlace {
     table_size: (usize, usize),
     row: usize,
+    cell_index: usize,
     cols: (usize, usize),
 }
 
@@ -853,7 +859,7 @@ struct CellRegionPlace {
 struct RowScan {
     end: usize,
     grid_after: usize,
-    found: Option<(usize, usize)>,
+    found: Option<(usize, (usize, usize))>,
 }
 
 /// Collects `<w:tblGrid>` column count and direct/wrapped `<w:tr>` keys under `tbl`.
@@ -900,7 +906,7 @@ fn fast_cell_region_place(
         }
         widened = widened.max(scan.end.saturating_add(scan.grid_after).min(max_cols));
     }
-    let (row, cols) = target?;
+    let (row, (cell_index, cols)) = target?;
     let region_columns = if widened == 0 {
         first_row_cols
     } else {
@@ -909,6 +915,7 @@ fn fast_cell_region_place(
     Some(CellRegionPlace {
         table_size: (rows.len(), region_columns),
         row,
+        cell_index,
         cols,
     })
 }
@@ -938,7 +945,7 @@ fn scan_row_cell_columns(
     }
     let mut end = grid_before;
     let mut found = None;
-    for &cell in cells.iter() {
+    for (cell_index, &cell) in cells.iter().enumerate() {
         let span = child(part, cell, "tcPr")
             .and_then(|pr| child(part, pr, "gridSpan"))
             .and_then(|n| positive_grid_val(part, n, max_cols))
@@ -947,7 +954,7 @@ fn scan_row_cell_columns(
         let first = end;
         end = end.saturating_add(span);
         if cell == target_cell {
-            found = Some((first, end));
+            found = Some((cell_index, (first, end)));
         }
     }
     Some(RowScan {

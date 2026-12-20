@@ -168,10 +168,16 @@ pub(super) fn row_spans(row: &crate::table::Row) -> Vec<Span<'_>> {
     let mut end = row.grid_before;
     row.cells
         .iter()
-        .map(|cell| {
+        .enumerate()
+        .map(|(cell_index, cell)| {
             let first = end;
             end += cell.span.get();
-            Span { cell, first, end }
+            Span {
+                cell,
+                cell_index,
+                first,
+                end,
+            }
         })
         .collect()
 }
@@ -1266,7 +1272,13 @@ impl<'t> TableGrid<'t> {
     /// ([`crate::table::style_regions`]).
     fn regions(&self, row: usize, span: Span) -> Vec<Region> {
         let size = (self.table.rows.len(), self.columns);
-        crate::table::style_regions(&self.props, size, row, (span.first, span.end))
+        crate::table::style_regions(
+            &self.props,
+            size,
+            row,
+            span.cell_index,
+            (span.first, span.end),
+        )
     }
 
     /// The paragraph and run properties that the table style gives a cell, with the

@@ -267,7 +267,8 @@ impl TableStyle {
             for (cell_index, cell) in row.cells.iter().enumerate() {
                 let first = end;
                 end += cell.span.get();
-                let regions = crate::table::style_regions(&props, size, row_index, (first, end));
+                let regions =
+                    crate::table::style_regions(&props, size, row_index, cell_index, (first, end));
                 styles.push((row_index, cell_index, cell, self.for_regions(&regions)));
             }
         }

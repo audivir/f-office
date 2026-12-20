@@ -448,6 +448,7 @@ impl Slot<'_> {
 #[derive(Clone, Copy)]
 struct Span<'t> {
     cell: &'t Cell,
+    cell_index: usize,
     first: usize,
     end: usize,
 }
