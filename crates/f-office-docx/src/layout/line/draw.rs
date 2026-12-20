@@ -2341,9 +2341,13 @@ impl Layout<'_> {
                 .vertical_origin_y(face.font, drawn)
                 .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
             let place = places.get(index).copied().unwrap_or(glyph.x);
-            let top =
-                decisions::upright_along(quirks, device, (face.size, top), (glyph.x, place, shift));
-            (drawn, top + bold_shift)
+            let top = decisions::upright_along(
+                quirks,
+                device,
+                (face.size, top, bold_shift),
+                (glyph.x, place, shift),
+            );
+            (drawn, top)
         })
         .into_iter()
         .map(Item::Glyphs)

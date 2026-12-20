@@ -409,14 +409,18 @@ fn puts_an_upright_glyph_on_whole_dots_along_its_line_where_the_target_does() {
     let place = device.dots(1815);
     let x = place + Length::from_twips(1).unwrap();
     let shift = device.dots(1).div_toward_zero(3);
-    assert_eq!(
-        upright_along(&drawn, &device, (size, top), (x, place, shift)),
-        place + shift + device.dots(79) - x
-    );
-    assert_eq!(
-        upright_along(&exact, &device, (size, top), (x, place, shift)),
-        top
-    );
+    // A synthetic bold face moves the glyph a fifty-first of the size along only without dots.
+    let bold = size.div_round(51);
+    for moved in [Length::ZERO, bold] {
+        assert_eq!(
+            upright_along(&drawn, &device, (size, top, moved), (x, place, shift)),
+            place + shift + device.dots(79) - x
+        );
+        assert_eq!(
+            upright_along(&exact, &device, (size, top, moved), (x, place, shift)),
+            top + moved
+        );
+    }
 }
 
 /// Fonts whose one face gives glyph 7 the vertical alternate 70 and no other glyph one.
