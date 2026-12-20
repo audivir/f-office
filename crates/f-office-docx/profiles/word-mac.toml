@@ -1363,6 +1363,17 @@ value = "ByAsked"
 [quirks.LeftLineRoom]
 value = "Exact"
 
+# Where the columns that ask for a width of a table of automatic layout and the least widths of
+# the columns that ask for nothing do not fit the width that they share, every column narrows
+# in proportion to its slack.
+[quirks.TwipsOverWidth]
+value = "AllBySlack"
+
+# A column of a table of automatic layout whose cells ask for a width asks for the largest width
+# of its cells, widened by its cells that ask for nothing in any row.
+[quirks.TwipsAskRows]
+value = "AnyRow"
+
 # A table of automatic layout without a preferred width whose cells ask for a percent is as wide
 # as its columns.
 [quirks.ImpliedTableWidth]

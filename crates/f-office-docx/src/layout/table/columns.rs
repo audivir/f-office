@@ -14,7 +14,7 @@ use f_office_units::{Length, div_round, div_round_i128};
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
-use crate::layout::decisions::TableRules;
+use crate::layout::decisions::{AskedCell, ColumnAsk, TableRules};
 use crate::mode::ModeRules;
 use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
@@ -851,13 +851,23 @@ fn record_single_column_cell(
     };
     spec.min = spec.min.max(cell_min + sp_col);
     spec.max = spec.max.max(cell_max + sp_col);
-    if is_auto_width {
-        spec.auto_max = spec.auto_max.max(cell_max + sp_col);
+    let asked = match span.cell.width {
+        Some(PreferredWidth::Length(w)) if w > Length::ZERO => Some(AskedCell::Twips(w + sp_col)),
+        None => Some(AskedCell::Nothing(cell_max + sp_col)),
+        Some(_) => None,
+    };
+    if let (Some(cell), Some(slot)) = (asked, scanned.raw_dxa.get_mut(col)) {
+        let ask = ColumnAsk {
+            twips: *slot,
+            widening: spec.auto_max,
+        };
+        let ask = grid.table_rules.column_ask(ask, cell);
+        *slot = ask.twips;
+        spec.auto_max = ask.widening;
     }
     spec.pad = spec.pad.max(ceil_twip(pad) + sp_col);
     record_single_column_preferred(
         spec,
-        scanned.raw_dxa.get_mut(col),
         scanned.raw_pct.get_mut(col),
         span.cell,
         sp_col,
@@ -865,9 +875,11 @@ fn record_single_column_cell(
     );
 }
 
+/// Records the floor of a cell that asks for a width without wrapping, and the percent that a
+/// percent cell takes of its row's rest; what a cell asks of its column's width in twips is
+/// `TableRules::column_ask`'s.
 fn record_single_column_preferred(
     spec: &mut ColumnSpec,
-    raw_dxa: Option<&mut Option<Length>>,
     raw_pct: Option<&mut Option<i64>>,
     cell: &crate::table::Cell,
     sp_col: Length,
@@ -876,9 +888,6 @@ fn record_single_column_preferred(
     match cell.width {
         Some(PreferredWidth::Length(w)) if w > Length::ZERO => {
             let w = w + sp_col;
-            if let Some(slot) = raw_dxa {
-                update_max(slot, w);
-            }
             if cell.no_wrap {
                 update_max(&mut spec.nowrap_floor, w);
             }
@@ -1865,7 +1874,7 @@ fn fit_autofit_columns(
     {
         return widths;
     }
-    if let Some(widths) = fit_explicit_auto_tier(specs, target) {
+    if let Some(widths) = fit_explicit_auto_tier(specs, target, rules) {
         return widths;
     }
     let asked: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
@@ -1985,7 +1994,8 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
+    let without_percent =
+        rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem, rules));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
@@ -2055,10 +2065,21 @@ fn scale_pct_around_other_min(
     Some(out)
 }
 
-fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
+/// The widths of `specs` fitted to `target` where some columns ask for a width and some for
+/// nothing: each column that asks for a width at the larger of its width and its least width,
+/// and the columns that ask for nothing fitted to what is left. Where those do not fit and
+/// `rules` says so, the columns that ask for nothing, if any, keep their least widths and the
+/// others narrow to the rest ([`narrow_asked_columns`]); `None` where the target narrows every
+/// column in proportion to its slack, where no column asks for a width, or where every column
+/// does and they fit.
+fn fit_explicit_auto_tier(
+    specs: &[ColumnSpec],
+    target: Length,
+    rules: &TableRules,
+) -> Option<Vec<Length>> {
     let has_explicit = specs.iter().any(|c| !c.asked.is_auto());
     let has_auto = specs.iter().any(|c| c.asked.is_auto());
-    if !has_explicit || !has_auto {
+    if !has_explicit {
         return None;
     }
     let exp_sum: Length = specs
@@ -2075,6 +2096,12 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         .filter_map(|&j| specs.get(j).map(|c| c.min))
         .collect();
     if exp_sum + auto_min.iter().copied().sum::<Length>() > target {
+        return rules.narrowed_asked_columns(
+            || narrow_asked_columns(specs, target, ColumnSpec::effective_asked),
+            || narrow_asked_columns(specs, target, |c| c.asked.explicit().unwrap_or(c.min)),
+        );
+    }
+    if !has_auto {
         return None;
     }
     let auto_asked: Vec<Length> = auto_indices
@@ -2092,6 +2119,60 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         }
     }
     Some(out)
+}
+
+/// The widths of `specs` in whole twips where its columns that ask for a width, each at the
+/// larger of its width and its least width, and the least widths of its columns that ask for
+/// nothing add up to more than `target`: the columns that ask for nothing keep their least
+/// widths, and the others narrow from what `width` says that they ask for, at least their least
+/// widths, to what is left in proportion to their slack ([`narrow_by_slack`]). `None` where what
+/// is left does not hold their least widths, or holds what they ask for.
+fn narrow_asked_columns(
+    specs: &[ColumnSpec],
+    target: Length,
+    width: impl Fn(&ColumnSpec) -> Length,
+) -> Option<Vec<Length>> {
+    let least: Vec<i64> = specs.iter().map(|c| round_twip(c.min).max(0)).collect();
+    let asked: Vec<Option<i64>> = specs
+        .iter()
+        .zip(&least)
+        .map(|(c, &m)| c.asked.explicit().map(|_| round_twip(width(c)).max(m)))
+        .collect();
+    let (widths, floors): (Vec<i64>, Vec<i64>) = asked
+        .iter()
+        .zip(&least)
+        .filter_map(|(width, &m)| width.map(|w| (w, m)))
+        .unzip();
+    let others: i64 = asked
+        .iter()
+        .zip(&least)
+        .filter(|(width, _)| width.is_none())
+        .map(|(_, &m)| m)
+        .sum();
+    let left = round_twip(target).max(0) - others;
+    if left < floors.iter().sum::<i64>() || left >= widths.iter().sum::<i64>() {
+        return None;
+    }
+    let mut narrowed = narrow_by_slack(&widths, &floors, left).into_iter();
+    let out: Vec<i64> = asked
+        .iter()
+        .zip(least)
+        .map(|(width, m)| width.and_then(|_| narrowed.next()).unwrap_or(m))
+        .collect();
+    Some(twips_to_lengths(out))
+}
+
+/// `widths` narrowed to `total`: each keeps its floor and gives up the rest of their sum above
+/// `total` in proportion to its slack, its width less its floor, each share rounded to the
+/// nearest twip, a half up, and the twips left taken from the first on.
+fn narrow_by_slack(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
+    let slacks: Vec<i64> = widths
+        .iter()
+        .zip(floors)
+        .map(|(&w, &f)| (w - f).max(0))
+        .collect();
+    let takes = distribute_capped_round_lr(widths.iter().sum::<i64>() - total, &slacks);
+    widths.iter().zip(takes).map(|(w, t)| w - t).collect()
 }
 
 impl TableGrid<'_> {
@@ -2975,7 +3056,7 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::PercentRest;
+    use crate::quirks::{PercentRest, TwipsOverWidth};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3175,6 +3256,131 @@ mod tests {
             &rules(PercentRest::ByAsked),
         );
         assert_eq!(out, vec![tw(2000), tw(6000)]);
+    }
+
+    #[test]
+    fn columns_in_twips_over_the_rest_narrow_as_the_target_says() {
+        // A column of 4,000 twips whose least width is 600, a column that asks for nothing whose
+        // least width is 1,546 and largest 2,100, and a column of 60% (5,610 of 9,350 twips):
+        // the first two share 3,740 twips, less than 4,000 and 1,546.
+        let specs = [
+            ColumnSpec {
+                min: tw(600),
+                max: tw(600),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(4000),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1546),
+                max: tw(2100),
+                pad: tw(216),
+                asked: AskedWidth::Auto,
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1200),
+                max: tw(20000),
+                pad: tw(216),
+                asked: AskedWidth::Percent {
+                    fiftieths: 3000,
+                    width: tw(5610),
+                },
+                ..ColumnSpec::default()
+            },
+        ];
+        let fit = |over: TwipsOverWidth| {
+            let quirks = Profile::base()
+                .with_variant(PercentRest::AsWithoutPercent)
+                .with_variant(over)
+                .quirks();
+            fit_autofit_columns(
+                &mut specs.clone(),
+                Some(tw(9350)),
+                tw(9350),
+                false,
+                &TableRules::of(&quirks),
+            )
+        };
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsBySlack),
+            vec![tw(2194), tw(1546), tw(5610)]
+        );
+        // The 2,360 twips that 4,000 and 2,100 ask for over the rest, from the slacks 3,400 and
+        // 554: 2,029 and 331.
+        assert_eq!(
+            fit(TwipsOverWidth::AllBySlack),
+            vec![tw(1971), tw(1769), tw(5610)]
+        );
+    }
+
+    #[test]
+    fn two_columns_in_twips_narrow_by_slack() {
+        // 1,000 twips from the slacks 2,400 and 1,200: 667 and 333.
+        assert_eq!(
+            narrow_by_slack(&[3000, 2000], &[600, 800], 4000),
+            vec![2333, 1667]
+        );
+        // 1,001 twips from the slacks 1,000 and 1,000: 500.5 each, the half up, and the twip
+        // over the excess given back by the first.
+        assert_eq!(
+            narrow_by_slack(&[2000, 2000], &[1000, 1000], 2999),
+            vec![1500, 1499]
+        );
+    }
+
+    #[test]
+    fn columns_in_twips_narrow_from_the_widths_that_the_fit_takes() {
+        // Columns of 3,000 and 6,500 twips over a room of 9,350, the second with cells that ask
+        // for nothing as wide as 20,000 twips, and no column that asks for nothing.
+        let specs = [
+            ColumnSpec {
+                min: tw(1200),
+                max: tw(2000),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(3000),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1300),
+                max: tw(20000),
+                auto_max: tw(20000),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(6500),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+        ];
+        let fit = |over: TwipsOverWidth| {
+            let quirks = Profile::base().with_variant(over).quirks();
+            fit_autofit_columns(
+                &mut specs.clone(),
+                None,
+                tw(9350),
+                false,
+                &TableRules::of(&quirks),
+            )
+        };
+        // The 13,650 twips that 3,000 and 20,000 ask for over the room, from the slacks 1,800
+        // and 18,700: 1,199 and 12,451, as every column narrows by its slack.
+        assert_eq!(fit(TwipsOverWidth::TwipsBySlack), vec![tw(1801), tw(7549)]);
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsBySlack),
+            fit(TwipsOverWidth::AllBySlack)
+        );
+        // From the cells' widths alone, 150 twips from the slacks 1,800 and 5,200: 39 and 111.
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsByCellWidth),
+            vec![tw(2961), tw(6389)]
+        );
     }
 
     #[test]

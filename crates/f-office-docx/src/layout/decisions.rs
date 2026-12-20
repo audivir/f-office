@@ -74,6 +74,8 @@ use crate::quirks::SpacedBoxSides;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
+use crate::quirks::TwipsAskRows;
+use crate::quirks::TwipsOverWidth;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
@@ -1624,6 +1626,25 @@ fn darkness(Rgb { r, g, b }: Rgb) -> (u16, u16, u8) {
     (r + b + 2 * g16, b + 2 * g16, g)
 }
 
+/// What a column of a table of automatic layout asks for from its cells read so far, from the
+/// first row down (`TableRules::column_ask`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::layout) struct ColumnAsk {
+    /// The width that its cells that ask for a width ask for, if any has.
+    pub(in crate::layout) twips: Option<Length>,
+    /// The largest width of its cells that ask for nothing that widens what it asks for.
+    pub(in crate::layout) widening: Length,
+}
+
+/// A cell of one column, as what it asks of its column (`TableRules::column_ask`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum AskedCell {
+    /// A cell that asks for this width.
+    Twips(Length),
+    /// A cell that asks for nothing, whose content is this wide.
+    Nothing(Length),
+}
+
 /// Where the rows of a table take their alignment from (`TableRules::row_alignment_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum RowAlignmentSource {
@@ -1802,6 +1823,71 @@ impl TableRules {
             LeftLineRoom::Exact => exact,
             // quirk: LeftLineRoom::UpToTwip (src/quirks.rs)
             LeftLineRoom::UpToTwip => whole,
+        }
+    }
+
+    /// The widths that the columns of a table of automatic layout take where its columns that
+    /// ask for a width and the least widths of its columns that ask for nothing do not fit the
+    /// width that they share, and the target keeps the columns that ask for nothing at their
+    /// least widths and narrows the others to the rest in proportion to their slack: as
+    /// `by_fit` gives them, from each column's width as the fit takes it
+    /// (`TwipsOverWidth::TwipsBySlack`), or as `by_cells` gives them, from the widths of its
+    /// cells alone (`TwipsByCellWidth`). `None` where every column narrows in proportion to its
+    /// slack.
+    pub(in crate::layout) fn narrowed_asked_columns<T>(
+        self,
+        by_fit: impl FnOnce() -> Option<T>,
+        by_cells: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        match self.0.twips_over_width {
+            TwipsOverWidth::AllBySlack => None,
+            // quirk: TwipsOverWidth::TwipsBySlack (src/quirks.rs)
+            TwipsOverWidth::TwipsBySlack => by_fit(),
+            // quirk: TwipsOverWidth::TwipsByCellWidth (src/quirks.rs)
+            TwipsOverWidth::TwipsByCellWidth => by_cells(),
+        }
+    }
+
+    /// What a column of a table of automatic layout that asked for `ask` asks for after its
+    /// next cell down, `cell`: a cell that asks for a width keeps the larger width, or sets it
+    /// (`TwipsAskRows::LastTwips`), and where the target counts only the cells below it, sets the
+    /// widening back to none (`BelowEachTwips`, `LastTwips`); a cell that asks for nothing widens
+    /// it to its content's width, in any row (`AnyRow`) or only below a cell that asks for a
+    /// width.
+    pub(in crate::layout) fn column_ask(self, ask: ColumnAsk, cell: AskedCell) -> ColumnAsk {
+        let rows = self.0.twips_ask_rows;
+        match cell {
+            AskedCell::Twips(width) => {
+                let largest = ask.twips.map_or(width, |twips| twips.max(width));
+                match rows {
+                    // quirk: TwipsAskRows::BelowFirstTwips (src/quirks.rs)
+                    TwipsAskRows::AnyRow | TwipsAskRows::BelowFirstTwips => ColumnAsk {
+                        twips: Some(largest),
+                        ..ask
+                    },
+                    // quirk: TwipsAskRows::BelowEachTwips (src/quirks.rs)
+                    TwipsAskRows::BelowEachTwips => ColumnAsk {
+                        twips: Some(largest),
+                        widening: Length::ZERO,
+                    },
+                    // quirk: TwipsAskRows::LastTwips (src/quirks.rs)
+                    TwipsAskRows::LastTwips => ColumnAsk {
+                        twips: Some(width),
+                        widening: Length::ZERO,
+                    },
+                }
+            }
+            AskedCell::Nothing(width) => {
+                let counts = rows == TwipsAskRows::AnyRow || ask.twips.is_some();
+                ColumnAsk {
+                    widening: if counts {
+                        ask.widening.max(width)
+                    } else {
+                        ask.widening
+                    },
+                    ..ask
+                }
+            }
         }
     }
 
