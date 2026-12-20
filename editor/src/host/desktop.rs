@@ -599,6 +599,22 @@ pub fn init_desktop_app(cx: &mut App) {
     });
 }
 
+/// Builds the standard desktop [`WindowOptions`] with the unified titlebar configuration.
+fn desktop_window_options(title: &str, window_bounds: Option<gpui::WindowBounds>) -> WindowOptions {
+    WindowOptions {
+        app_id: Some("f-office".to_owned()),
+        window_bounds,
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(title.to_owned())),
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(gpui::px(12.0), gpui::px(12.0))),
+        }),
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..gpui_component::TitleBar::window_options()
+    }
+}
+
 /// Opens `path` (from already-read `bytes`) in an ephemeral desktop window for `--smoke` startup
 /// verification, returning its laid-out page count and window task. Invokes `on_first_frame` once
 /// the first page is drawn.
@@ -628,14 +644,7 @@ pub fn open_smoke_window(
         fingerprint,
     )
     .with_first_frame(on_first_frame);
-    let options = WindowOptions {
-        app_id: Some("f-office".to_owned()),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(host.title.clone())),
-            ..TitlebarOptions::default()
-        }),
-        ..WindowOptions::default()
-    };
+    let options = desktop_window_options(&host.title, None);
     Ok((
         page_count,
         open_editor_window(doc, viewport, host, font_families(fonts), options, cx),
@@ -731,18 +740,10 @@ fn open_window_with_bytes(
     if let Some(title) = title_override {
         host.title = title;
     }
-    let options = WindowOptions {
-        app_id: Some("f-office".to_owned()),
-        window_bounds: saved.window_bounds.and_then(SavedWindowBounds::to_gpui),
-        titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from(host.title.clone())),
-            appears_transparent: true,
-            traffic_light_position: Some(gpui::point(gpui::px(12.0), gpui::px(12.0))),
-        }),
-        #[cfg(target_os = "linux")]
-        window_decorations: Some(gpui::WindowDecorations::Client),
-        ..gpui_component::TitleBar::window_options()
-    };
+    let options = desktop_window_options(
+        &host.title,
+        saved.window_bounds.and_then(SavedWindowBounds::to_gpui),
+    );
     open_editor_window(doc, viewport, host, font_families(fonts), options, cx)
         .detach_and_log_err(cx);
 }
