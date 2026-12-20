@@ -3664,7 +3664,7 @@ pub enum GrownLimitRest {
     /// whole dots: its rest is that place less its drawn one.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Exact,
 }
 quirk!(GrownLimitRest: Kept, Exact);
