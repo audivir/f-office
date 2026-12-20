@@ -1458,10 +1458,11 @@ value = "SpreadFromFirst"
 [quirks.PercentRest]
 value = "AsWithoutPercent"
 
-# A table of automatic layout cuts the width to which it fits its columns down to whole twips,
-# such as a room less half an outer line of 7.5 twips.
-[quirks.ColumnFitTwips]
-value = "CutDown"
+# From mode 15, half the outer left line of a table of automatic layout takes its half rounded
+# up to whole twips from the room of the columns, as the right line's half: 8 twips of a line
+# of 15, while the first column edge lies 7.5 twips right of the indent.
+[quirks.LeftLineRoom]
+value = "UpToTwip"
 
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them

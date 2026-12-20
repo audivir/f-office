@@ -2612,26 +2612,27 @@ pub enum PercentRest {
 }
 quirk!(PercentRest: ByAsked, AsWithoutPercent);
 
-/// How a table of automatic layout takes in whole twips the width to which it fits its columns,
-/// its preferred width or its room, where that width holds a fraction of a twip, such as the room
-/// of a table from mode 15 less half an outer line that is no whole number of twips
-/// (`layout/table/columns.rs`).
+/// How much of the room of its columns half the outer left line of a left-to-right table of
+/// automatic layout takes from mode 15, where its first column edge lies exactly that half right
+/// of its indent (`layout/table/columns.rs`). Half the outer right line takes its half rounded up
+/// to whole twips.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ColumnFitTwips {
-    /// Rounded to the nearest twip, a half up. This keeps F-Office's existing pages rather than
-    /// asserting a behavior of the targets that choose it.
+pub enum LeftLineRoom {
+    /// Exactly the half, so that the room holds half a twip beside a line of an odd number of
+    /// twips. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
-    Nearest,
-    /// Cut down to whole twips.
+    Exact,
+    /// The half rounded up to whole twips, as the right line's half: a line of 15 twips takes 8.
     ///
     /// - class: undocumented
     /// - status: unknown
-    CutDown,
+    UpToTwip,
 }
-quirk!(ColumnFitTwips: Nearest, CutDown);
+quirk!(LeftLineRoom: Exact, UpToTwip);
 
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
@@ -10737,8 +10738,8 @@ pub struct Quirks {
     pub(crate) percent_cell_rounding: PercentCellRounding,
     /// See [`PercentRest`].
     pub(crate) percent_rest: PercentRest,
-    /// See [`ColumnFitTwips`].
-    pub(crate) column_fit_twips: ColumnFitTwips,
+    /// See [`LeftLineRoom`].
+    pub(crate) left_line_room: LeftLineRoom,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11623,7 +11624,7 @@ pub const NAMES: &[&str] = &[
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
     PercentRest::NAME,
-    ColumnFitTwips::NAME,
+    LeftLineRoom::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12114,7 +12115,7 @@ impl Quirks {
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
-            column_fit_twips: one(variant)?,
+            left_line_room: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12573,7 +12574,7 @@ impl Quirks {
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
-            |quirks| chosen(quirks.column_fit_twips),
+            |quirks| chosen(quirks.left_line_room),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

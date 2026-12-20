@@ -34,6 +34,7 @@ mod floating_wraps;
 mod frames;
 mod inline_wraps;
 mod keeps;
+mod left_line_room;
 mod line_fills;
 mod nested_foot;
 mod nested_top;

@@ -1358,9 +1358,10 @@ value = "EachCell"
 [quirks.PercentRest]
 value = "ByAsked"
 
-# A table of automatic layout rounds the width to which it fits its columns to the nearest twip.
-[quirks.ColumnFitTwips]
-value = "Nearest"
+# From mode 15, half the outer left line of a table of automatic layout takes exactly its half
+# from the room of the columns.
+[quirks.LeftLineRoom]
+value = "Exact"
 
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.

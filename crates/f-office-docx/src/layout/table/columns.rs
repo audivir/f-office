@@ -375,7 +375,7 @@ fn cut_widest(widths: &[Length], total: Length) -> Vec<Length> {
         .collect()
 }
 
-/// Fits `(min_w, asked)` to `target`, taken in whole twips as `rules` says:
+/// Fits `(min_w, asked)` to `target` in whole twips:
 /// - widens proportionally when `target >= sum(asked)`,
 /// - shrinks `asked - min_w` proportionally when `sum(min_w) < target < sum(asked)`,
 /// - keeps `min_w` (when `allow_exceed_for_min`) or cuts widest columns when `target <= sum(min_w)`.
@@ -384,12 +384,11 @@ fn fit_columns_to_target(
     asked: &[Length],
     target: Length,
     allow_exceed_for_min: bool,
-    rules: &TableRules,
 ) -> Vec<Length> {
     if asked.is_empty() {
         return Vec::new();
     }
-    let target_t = rules.column_fit_twips(target).max(0);
+    let target_t = round_twip(target).max(0);
     let min_t: Vec<i64> = min_w.iter().map(|&w| round_twip(w).max(0)).collect();
     let asked_t: Vec<i64> = asked
         .iter()
@@ -1845,11 +1844,11 @@ fn fit_autofit_columns(
     {
         return widths;
     }
-    if let Some(widths) = fit_explicit_auto_tier(specs, target, rules) {
+    if let Some(widths) = fit_explicit_auto_tier(specs, target) {
         return widths;
     }
     let asked: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
-    fit_columns_to_target(&min_w, &asked, target, preferred.is_some(), rules)
+    fit_columns_to_target(&min_w, &asked, target, preferred.is_some())
 }
 
 fn fit_percent_tier(
@@ -1965,12 +1964,11 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent =
-        rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem, rules));
+    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
-        fit_columns_to_target(&other_min, &other_asked, rem, true, rules)
+        fit_columns_to_target(&other_min, &other_asked, rem, true)
     });
     let mut out = vec![Length::ZERO; specs.len()];
     for &j in pct_indices {
@@ -2036,11 +2034,7 @@ fn scale_pct_around_other_min(
     Some(out)
 }
 
-fn fit_explicit_auto_tier(
-    specs: &[ColumnSpec],
-    target: Length,
-    rules: &TableRules,
-) -> Option<Vec<Length>> {
+fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
     let has_explicit = specs.iter().any(|c| !c.asked.is_auto());
     let has_auto = specs.iter().any(|c| c.asked.is_auto());
     if !has_explicit || !has_auto {
@@ -2066,7 +2060,7 @@ fn fit_explicit_auto_tier(
         .iter()
         .filter_map(|&j| specs.get(j).map(|c| c.max.max(c.min)))
         .collect();
-    let fitted_auto = fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true, rules);
+    let fitted_auto = fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true);
     let mut out: Vec<Length> = specs
         .iter()
         .map(|c| c.asked.explicit().map_or(Length::ZERO, |w| w.max(c.min)))
@@ -2536,8 +2530,9 @@ impl TableGrid<'_> {
 
     /// The room of the columns of a table that fits them to their content, from the table's
     /// start to the trailing edge of `column`: from mode 15 (`rules`) less half the outer
-    /// leading and trailing borders; before mode 15, from the table's indent + shift to the
-    /// column's trailing edge plus the trailing cell margin.
+    /// leading and trailing borders, the trailing half rounded up to whole twips and in a
+    /// left-to-right table the leading half as its target takes it; before mode 15, from the
+    /// table's indent + shift to the column's trailing edge plus the trailing cell margin.
     fn room_from_start(&self, column: &Column, rules: ModeRules) -> Option<Length> {
         let slots = self.build_slots(0, PageEdges::default());
         let (first, end) = (slots.first()?, slots.last()?);
@@ -2560,7 +2555,13 @@ impl TableGrid<'_> {
         if !rules.aligns_table_edge() && self.props.alignment == Some(TableAlignment::Center) {
             return Some(column.width + left + right - indent);
         }
-        Some(column.width + right - indent - self.indent_shift(rules))
+        let shift = if rules.aligns_table_edge() {
+            self.table_rules
+                .left_line_room(self.indent_shift(rules), -left)
+        } else {
+            self.indent_shift(rules)
+        };
+        Some(column.width + right - indent - shift)
     }
 
     /// Whether the table sets an explicit positive preferred width (`w:tblW`).
@@ -2923,20 +2924,15 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::{ColumnFitTwips, PercentRest, Quirk};
+    use crate::quirks::PercentRest;
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
     }
 
-    /// The table rules of the base profile with the quirk variant `variant`.
-    fn rules<Q: Quirk + PartialEq>(variant: Q) -> TableRules {
-        TableRules::of(&Profile::base().with_variant(variant).quirks())
-    }
-
-    /// The table rules of the base profile.
-    fn base_rules() -> TableRules {
-        TableRules::of(&Profile::base().quirks())
+    /// The table rules of the base profile with the columns beside percent columns as `rest`.
+    fn rules(rest: PercentRest) -> TableRules {
+        TableRules::of(&Profile::base().with_variant(rest).quirks())
     }
 
     #[test]
@@ -3072,43 +3068,15 @@ mod tests {
     }
 
     #[test]
-    fn column_fit_takes_a_room_with_half_a_twip_as_each_form_says() {
-        // Five columns of a least width of 929 twips that ask for 4,055 to 6,096 twips, in a
-        // room of 12,944.5 twips: half an outer line of 7.5 twips on the left and 8 on the right
-        // of a text column of 12,960.
-        let least = [tw(929); 5];
-        let asked = [tw(4055), tw(4566), tw(5076), tw(5586), tw(6096)];
-        let room = tw(12_944) + Length::from_units(Length::UNITS_PER_TWIP / 2);
-        let fit = |variant| fit_columns_to_target(&least, &asked, room, false, &rules(variant));
-        let widths = |twips: [i64; 5]| twips.map(tw).to_vec();
-        // Of 12,945 twips the columns give up 12,434; the rounded parts add up to one too many,
-        // which the first column takes back.
-        assert_eq!(
-            fit(ColumnFitTwips::Nearest),
-            widths([2181, 2385, 2589, 2793, 2997])
-        );
-        // Of 12,944 they give up 12,435, and the rounded parts add up to it.
-        assert_eq!(
-            fit(ColumnFitTwips::CutDown),
-            widths([2180, 2385, 2589, 2793, 2997])
-        );
-    }
-
-    #[test]
     fn fit_columns_widens_shrinks_and_clamps_to_min() {
-        let rules = base_rules();
-        let fit = |least: [i64; 2], asked: [i64; 2], target| {
-            fit_columns_to_target(&least.map(tw), &asked.map(tw), tw(target), true, &rules)
-        };
-        assert_eq!(fit([100, 100], [200, 600], 1600), vec![tw(400), tw(1200)]);
-        assert_eq!(
-            fit([1000, 1000], [5000, 3000], 5000),
-            vec![tw(3000), tw(2000)]
-        );
-        assert_eq!(
-            fit([3000, 3000], [4000, 4000], 4000),
-            vec![tw(3000), tw(3000)]
-        );
+        let wide = fit_columns_to_target(&[tw(100), tw(100)], &[tw(200), tw(600)], tw(1600), true);
+        assert_eq!(wide, vec![tw(400), tw(1200)]);
+        let shrunk =
+            fit_columns_to_target(&[tw(1000), tw(1000)], &[tw(5000), tw(3000)], tw(5000), true);
+        assert_eq!(shrunk, vec![tw(3000), tw(2000)]);
+        let floor =
+            fit_columns_to_target(&[tw(3000), tw(3000)], &[tw(4000), tw(4000)], tw(4000), true);
+        assert_eq!(floor, vec![tw(3000), tw(3000)]);
     }
 
     #[test]

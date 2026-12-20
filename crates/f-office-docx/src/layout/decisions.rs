@@ -51,7 +51,6 @@ use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
-use crate::quirks::ColumnFitTwips;
 use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
@@ -60,6 +59,7 @@ use crate::quirks::HorizontalRuns;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
+use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::NarrowBaseText;
 use crate::quirks::OpeningHalfAfterTab;
@@ -1792,14 +1792,15 @@ impl TableRules {
         }
     }
 
-    /// The width `width` to which a table of automatic layout fits its columns, in whole twips:
-    /// rounded to the nearest twip, a half up, or cut down where the target cuts it down
-    /// (`ColumnFitTwips::CutDown`).
-    pub(in crate::layout) fn column_fit_twips(self, width: Length) -> i64 {
-        match self.0.column_fit_twips {
-            ColumnFitTwips::Nearest => div_round(width.units(), Length::UNITS_PER_TWIP),
-            // quirk: ColumnFitTwips::CutDown (src/quirks.rs)
-            ColumnFitTwips::CutDown => width.units().div_euclid(Length::UNITS_PER_TWIP),
+    /// How much of the room of its columns the outer left line of a left-to-right table of
+    /// automatic layout takes from mode 15: `exact`, the half by which its first column edge lies
+    /// right of its indent, or `whole`, that half rounded up to whole twips as the right line's
+    /// half is, where the target rounds it so (`LeftLineRoom::UpToTwip`).
+    pub(in crate::layout) fn left_line_room(self, exact: Length, whole: Length) -> Length {
+        match self.0.left_line_room {
+            LeftLineRoom::Exact => exact,
+            // quirk: LeftLineRoom::UpToTwip (src/quirks.rs)
+            LeftLineRoom::UpToTwip => whole,
         }
     }
 
