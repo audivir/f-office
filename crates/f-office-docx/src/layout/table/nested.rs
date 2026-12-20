@@ -243,6 +243,7 @@ impl Layout<'_> {
             for slot in later_slots.iter() {
                 self.cell_borders(slot, (RowTop::without_rest(top), end), true);
             }
+            self.part_diagonals(&later_slots, (RowTop::without_rest(top), end));
             self.move_to(end + foot);
             self.end_part(holder, bounds.next().unwrap_or(records));
             top = self.y;
@@ -253,6 +254,7 @@ impl Layout<'_> {
         for slot in later_slots.iter() {
             self.cell_borders(slot, (RowTop::without_rest(top), end), last);
         }
+        self.part_diagonals(&later_slots, (RowTop::without_rest(top), end));
         self.move_to(end);
         // The regions that the row ends close with it.
         merges
@@ -285,6 +287,7 @@ impl Layout<'_> {
         for slot in slots {
             self.cell_borders(slot, (RowTop::without_rest(top), end), true);
         }
+        self.part_diagonals(slots, (RowTop::without_rest(top), end));
         end
     }
 

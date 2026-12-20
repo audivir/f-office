@@ -18,6 +18,7 @@ use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{Layout, decisions};
 use crate::props::{Border, DashStyle, ShadingFill};
 
+mod diagonals;
 mod joints;
 
 /// Where the table's own outline ends below a row of a table with cell spacing.
@@ -1764,8 +1765,10 @@ impl Layout<'_> {
         for slot in slots {
             self.cell_borders(slot, span, last);
         }
-        decisions::page_part_junctions(&self.context.quirks)
-            .then(|| self.cut_at_junctions(from, above, slots, part))
+        let lines = decisions::page_part_junctions(&self.context.quirks)
+            .then(|| self.cut_at_junctions(from, above, slots, part));
+        self.part_diagonals(slots, span);
+        lines
     }
 
     /// Takes back the bottom border line that [`Self::bottom_line`] drew below `slot`'s cell

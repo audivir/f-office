@@ -2760,6 +2760,14 @@ pub const SPACING_LINE_UNIT: Length = points(12);
 /// - status: measured
 pub const DOUBLE_BORDER_PARTS: i64 = 3;
 
+/// Stroke width and unit dash length of a dashed table cell diagonal border (`w:tl2br` or
+/// `w:tr2bl`) in EMU: 0.14 pt (Word draws all dashed cell diagonals with a fixed cosmetic pen
+/// regardless of `w:sz`).
+///
+/// - unit: EMU (1 pt = 12,700 EMU)
+/// - status: measured
+pub const DIAGONAL_DASH_WIDTH_EMU: i64 = 1_778;
+
 /// A triple border is three lines as wide as its line, with gaps of the same size between
 /// them: five parts.
 ///

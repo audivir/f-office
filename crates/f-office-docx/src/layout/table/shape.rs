@@ -9,8 +9,8 @@ use f_office_units::Length;
 use super::borders::SideLines;
 use super::columns::CellContent;
 use super::{
-    ClosingStart, Gaps, MergeAbove, Sides, Slot, Span, TopPart, drawn_line, heavier, line_room,
-    width,
+    ClosingStart, Diagonals, Gaps, MergeAbove, Sides, Slot, Span, TopPart, drawn_line, heavier,
+    line_room, width,
 };
 use crate::layout::Column;
 use crate::layout::decisions::{RowAlignmentSource, TableRules};
@@ -1157,6 +1157,7 @@ impl<'t> TableGrid<'t> {
                     },
                     bottom_room: self.bottom_room(row, *span, mine.bottom),
                     borders,
+                    diagonals: self.cell_diagonals(row, *span),
                     own_borders: mine,
                     logical_own_left: width(mine.left),
                     box_lines,
@@ -1729,6 +1730,26 @@ impl<'t> TableGrid<'t> {
         }
         own.apply(&span.cell.borders);
         own
+    }
+
+    /// The resolved diagonal borders (`w:tl2br` and `w:tr2bl`) of the cell of `span` in row
+    /// `row`, cascading from the table style's base `w:tcPr/w:tcBorders`, through any active
+    /// `w:tblStylePr` regions, down to the cell's own `w:tcBorders`.
+    fn cell_diagonals(&self, row: usize, span: Span) -> Diagonals {
+        let mut diag = TableBorders {
+            tl2br: self.style.cell_borders.tl2br,
+            tr2bl: self.style.cell_borders.tr2bl,
+            ..TableBorders::default()
+        };
+        diag.apply(&self.own_sides(row, span));
+        let resolve = |side: Option<Side>| {
+            side.and_then(Side::line)
+                .map(|border| self.table_rules.table_border(border))
+        };
+        Diagonals {
+            tl2br: resolve(diag.tl2br),
+            tr2bl: resolve(diag.tr2bl),
+        }
     }
 
     /// The spaces of the top and the bottom side of the cell of `span` in row `row` that are

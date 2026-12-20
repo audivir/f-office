@@ -1877,6 +1877,7 @@ fn next_regions(
                 clip: None,
                 turned: None,
                 start: None,
+                diagonal: None,
             }
         })
         .collect()

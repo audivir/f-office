@@ -8,11 +8,20 @@ use f_office_units::Length;
 use super::clips::RegionClip;
 use super::shape::Above;
 use super::split::Part;
-use super::{Shape, Slot, move_items_by};
+use super::{Diagonals, Shape, Slot, move_items_by};
 use crate::layout::page_items::FillsEntry;
 use crate::layout::{CellRests, FirstItem, Layout, TableTwips, decisions};
 use crate::numbering::ListCounters;
 use crate::table::VerticalAlign;
+
+/// Diagonal borders of an open vertically merged region, drawn once the region ends on its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OpenDiagonal {
+    pub(super) diagonals: Diagonals,
+    pub(super) left: Length,
+    pub(super) right: Length,
+    pub(super) top: Length,
+}
 
 /// A merged region that is still open below the current row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,6 +56,8 @@ pub(super) struct Open {
     /// that layout, from which a target that lays the lines of a merged cell out from its
     /// aligned top lays them out again when the region ends.
     pub(super) start: Option<RegionStart>,
+    /// Diagonal borders started on the region's first cell, drawn once the region ends.
+    pub(super) diagonal: Option<OpenDiagonal>,
 }
 
 /// Where the content of a merged region was laid out: the region's first row, that row's top
@@ -330,6 +341,11 @@ impl Layout<'_> {
                 if let Some(open) = merges.open.get_mut(at) {
                     open.bottom = base;
                     open.items = start..start;
+                    if let Some(diag) = open.diagonal.as_mut() {
+                        diag.left += dx;
+                        diag.right += dx;
+                        diag.top = self.device.snap(base);
+                    }
                 }
                 continue;
             };
@@ -347,6 +363,11 @@ impl Layout<'_> {
                 open.bottom = here.bottom + exact;
                 open.items = start..self.items.len();
                 open.carried = rest;
+                if let Some(diag) = open.diagonal.as_mut() {
+                    diag.left += dx;
+                    diag.right += dx;
+                    diag.top = self.device.snap(base);
+                }
             }
         }
     }

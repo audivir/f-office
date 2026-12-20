@@ -66,6 +66,21 @@ struct Sides<T> {
     right: T,
 }
 
+/// Diagonal borders of a cell (`w:tl2br` and `w:tr2bl`), kept in visual direction even in RTL
+/// (`w:bidiVisual`) tables.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Diagonals {
+    tl2br: Option<Border>,
+    tr2bl: Option<Border>,
+}
+
+impl Diagonals {
+    /// Whether neither diagonal border is set.
+    const fn is_empty(self) -> bool {
+        self.tl2br.is_none() && self.tr2bl.is_none()
+    }
+}
+
 /// How a line that closes a table or its part below a row starts its dashes on a target that
 /// starts such lines early (`ClosingDashStart::Early`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,6 +169,8 @@ struct Slot<'t> {
     /// margin that none of them sets its default.
     left_margin_set: bool,
     borders: Sides<Option<Border>>,
+    /// The cell's diagonal borders (`w:tl2br` and `w:tr2bl`) after style cascade.
+    diagonals: Diagonals,
     /// The cell's own borders, from its properties, its table style's regions or the table's
     /// borders, before they meet the lines of the cells beside it and above it.
     own_borders: Sides<Option<Border>>,

@@ -7,7 +7,9 @@ use f_office_units::{Edges, Length};
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
 use super::cell_slots::{RowCell, RowPlace};
-use super::merges::{Carried, FirstCut, Merges, Open, RegionCut, RegionStart, Regions, StartState};
+use super::merges::{
+    Carried, FirstCut, Merges, Open, OpenDiagonal, RegionCut, RegionStart, Regions, StartState,
+};
 use super::shape::{Above, HeaderRoom, PageEdges};
 use super::split::NO_LIMIT;
 use super::{
@@ -896,7 +898,7 @@ impl Layout<'_> {
             outside_rule: outside,
             rests: row_rests,
         };
-        let bottoms = self.row_lines(shape, (&place, &slots), merges, end);
+        let bottoms = self.row_lines(shape, (&place, &slots), merges, &regions.closed, end);
         // Each cell cuts what it draws at its clip, on a target that does.
         self.clip_row(
             (shape, index),
@@ -921,6 +923,7 @@ impl Layout<'_> {
         shape: &Shape,
         (place, slots): (&RowPlace, &[Slot]),
         merges: &mut Merges,
+        closed: &[Open],
         end: Option<RowRests>,
     ) -> Length {
         let (index, top, bottom) = (place.index, place.top.at, place.bottom);
@@ -944,6 +947,7 @@ impl Layout<'_> {
         merges.lines = self.cut_at_junctions(lines_from, &above, slots, &shape.grid.table.part);
         // Word paints each filled cell's top margin again after the row's borders.
         self.top_bands(slots, (place.top, place.inner), lines_from);
+        self.row_diagonals(slots, (place.top, place.inner, bottom), closed);
         self.table_outline(shape, (index, slots), outline, closing, rest);
         bottoms
     }
@@ -1119,6 +1123,15 @@ impl Layout<'_> {
                 let (records, has_notes) =
                     contents.records.get(i).cloned().unwrap_or((0..0, false));
                 let laid_from = contents.laid_from.get_mut(i).and_then(Option::take);
+                let diagonal = (!slot.diagonals.is_empty()).then(|| {
+                    let box_edges = self.cell_diagonal_box(slot, row_top, inner, bottom);
+                    OpenDiagonal {
+                        diagonals: slot.diagonals,
+                        left: box_edges.left,
+                        right: box_edges.right,
+                        top: box_edges.top,
+                    }
+                });
                 merges.open.push(Open {
                     first: slot.first,
                     bottom,
@@ -1147,6 +1160,7 @@ impl Layout<'_> {
                         },
                         later: Vec::new(),
                     }),
+                    diagonal,
                 });
             }
         }

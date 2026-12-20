@@ -84,6 +84,8 @@ struct Style {
     align: Option<VerticalAlign>,
     /// The cell margins of a table style's `w:tcPr/w:tcMar`.
     cell_margins: Margins,
+    /// The cell borders of a table style's `w:tcPr/w:tcBorders`.
+    cell_borders: TableBorders,
     regions: Vec<(Region, RegionStyle)>,
 }
 
@@ -104,6 +106,14 @@ pub struct RegionStyle {
     pub align: Option<VerticalAlign>,
     /// The cell margins of the region's `w:tcPr/w:tcMar`.
     pub(crate) margins: Margins,
+}
+
+/// The cell borders of a `w:tcPr/w:tcBorders` element.
+fn cell_borders(reader: &mut PartReader, node: NodeId) -> TableBorders {
+    let doc = reader.doc;
+    doc.child(node, W, "tcPr")
+        .and_then(|t| doc.child(t, W, "tcBorders"))
+        .map_or_default(|b| TableBorders::read(reader, b))
 }
 
 /// The cell margins of a `w:tcPr/w:tcMar` element.
@@ -189,6 +199,8 @@ pub struct TableStyle {
     pub align: Option<VerticalAlign>,
     /// The cell margins set on the table style's `w:tcPr/w:tcMar` (and its active regions).
     pub(crate) cell_margins: Margins,
+    /// The cell borders set on the table style's `w:tcPr/w:tcBorders`.
+    pub(crate) cell_borders: TableBorders,
     /// The formatting of regions, one entry for each region that the style sets.
     pub regions: Vec<(Region, RegionStyle)>,
     /// The alignment set by a conditional region (`w:tblStylePr`) for a cell.
@@ -525,6 +537,7 @@ impl Styles {
             shading_pattern,
             align: cell_align(reader, node),
             cell_margins: cell_margins(reader, node),
+            cell_borders: cell_borders(reader, node),
             regions: doc
                 .child_elements(node)
                 .filter(|n| doc.is(*n, W, "tblStylePr"))
@@ -581,6 +594,7 @@ impl Styles {
                 out.align = style.align;
             }
             out.cell_margins.apply(&style.cell_margins);
+            out.cell_borders.apply(&style.cell_borders);
             out.add_regions(&style.regions);
         }
         out

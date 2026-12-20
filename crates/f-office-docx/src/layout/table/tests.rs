@@ -26,6 +26,7 @@ mod cell_room;
 mod clips;
 mod dashes;
 mod depth_shades;
+mod diagonals;
 mod floating_lefts;
 mod floating_tables;
 mod floating_tops;

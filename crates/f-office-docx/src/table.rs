@@ -96,7 +96,7 @@ impl Side {
 }
 
 /// The border sides of a table or a cell. `None` means "not set here". The inside sides are
-/// used by tables only.
+/// used by tables only; the diagonal sides (`tl2br` and `tr2bl`) are used by cells only.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TableBorders {
     /// Top.
@@ -111,6 +111,10 @@ pub struct TableBorders {
     pub inside_h: Option<Side>,
     /// Between columns.
     pub inside_v: Option<Side>,
+    /// Top-left to bottom-right cell diagonal (`w:tl2br`).
+    pub(crate) tl2br: Option<Side>,
+    /// Top-right to bottom-left cell diagonal (`w:tr2bl`).
+    pub(crate) tr2bl: Option<Side>,
 }
 
 impl TableBorders {
@@ -124,6 +128,8 @@ impl TableBorders {
             right,
             inside_h,
             inside_v,
+            tl2br,
+            tr2bl,
         } = other;
         overlay(&mut self.top, top.as_ref());
         overlay(&mut self.left, left.as_ref());
@@ -131,6 +137,8 @@ impl TableBorders {
         overlay(&mut self.right, right.as_ref());
         overlay(&mut self.inside_h, inside_h.as_ref());
         overlay(&mut self.inside_v, inside_v.as_ref());
+        overlay(&mut self.tl2br, tl2br.as_ref());
+        overlay(&mut self.tr2bl, tr2bl.as_ref());
     }
 
     /// Reads `w:tblBorders` or `w:tcBorders`.
@@ -153,6 +161,8 @@ impl TableBorders {
             right: side(&["right", "end"]),
             inside_h: side(&["insideH"]),
             inside_v: side(&["insideV"]),
+            tl2br: side(&["tl2br"]),
+            tr2bl: side(&["tr2bl"]),
         }
     }
 }
