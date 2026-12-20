@@ -65,6 +65,7 @@ use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
+use crate::quirks::PercentRest;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
@@ -1766,6 +1767,18 @@ impl TableRules {
                     .map(|(width, j)| width + residual.signum() * (rounds + i64::from(j < rest)))
                     .collect()
             }
+        }
+    }
+
+    /// Whether the other columns of a table of automatic layout with a preferred width share the
+    /// rest of its width beside its percent columns as the columns of a table without percent
+    /// columns share the table's width (`PercentRest::AsWithoutPercent`), rather than each in
+    /// proportion to what it asks for.
+    pub(in crate::layout) fn rest_as_without_percent(self) -> bool {
+        match self.0.percent_rest {
+            PercentRest::ByAsked => false,
+            // quirk: PercentRest::AsWithoutPercent (src/quirks.rs)
+            PercentRest::AsWithoutPercent => true,
         }
     }
 

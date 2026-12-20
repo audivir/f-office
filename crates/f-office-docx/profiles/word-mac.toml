@@ -1353,6 +1353,11 @@ value = "Exact"
 [quirks.PercentCellRounding]
 value = "EachCell"
 
+# Beside the percent columns of a table of automatic layout with a preferred width, every other
+# column widens or narrows in proportion to what it asks for.
+[quirks.PercentRest]
+value = "ByAsked"
+
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.
 [quirks.FixedTableColumns]

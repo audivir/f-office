@@ -1452,6 +1452,12 @@ value = "UpToTwip"
 [quirks.PercentCellRounding]
 value = "SpreadFromFirst"
 
+# Beside the percent columns of a table of automatic layout with a preferred width, the other
+# columns share the rest as in a table without percent columns: a column in twips keeps the
+# larger of its width and its least width, and the columns that ask for nothing share the rest.
+[quirks.PercentRest]
+value = "AsWithoutPercent"
+
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them
 # to its width when they are not its saved grid.

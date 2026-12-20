@@ -2588,6 +2588,30 @@ pub enum PercentCellRounding {
 }
 quirk!(PercentCellRounding: EachCell, SpreadFromFirst);
 
+/// How the other columns of a table of automatic layout with a preferred width share the rest
+/// of the table's width beside its percent columns (`w:tcW` of type `pct`), where the rest holds
+/// their least widths (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PercentRest {
+    /// Every other column widens or narrows in proportion to what it asks for: its width in
+    /// twips, else the largest width of its content, each at least its least width. This keeps
+    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    ByAsked,
+    /// As the columns of a table without percent columns share the table's width: a column that
+    /// asks for twips keeps the larger of its width and its least width, and the columns that
+    /// ask for nothing share what is left, where the columns in twips and the least widths of
+    /// the others fit the rest; else as `ByAsked`.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AsWithoutPercent,
+}
+quirk!(PercentRest: ByAsked, AsWithoutPercent);
+
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10661,6 +10685,8 @@ pub struct Quirks {
     pub(crate) indent_line_room: IndentLineRoom,
     /// See [`PercentCellRounding`].
     pub(crate) percent_cell_rounding: PercentCellRounding,
+    /// See [`PercentRest`].
+    pub(crate) percent_rest: PercentRest,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11542,6 +11568,7 @@ pub const NAMES: &[&str] = &[
     TableIndent::NAME,
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
+    PercentRest::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12030,6 +12057,7 @@ impl Quirks {
             table_indent: one(variant)?,
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
+            percent_rest: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12486,6 +12514,7 @@ impl Quirks {
             |quirks| chosen(quirks.table_indent),
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),
+            |quirks| chosen(quirks.percent_rest),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

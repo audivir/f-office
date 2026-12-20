@@ -1807,12 +1807,14 @@ fn distribute_span_min_overflow(slice: &mut [ColumnSpec], orig_min: &[Length], d
 }
 
 /// Pass 5: fits the resolved `ColumnSpec`s to `preferred` (or `room` when `preferred` is absent),
-/// respecting `noWrap` floors, overflow scaling, percentage tiers, and explicit/auto tier locking.
+/// respecting `noWrap` floors, overflow scaling, percentage tiers, and explicit/auto tier locking;
+/// `rules` says how the columns beside percent columns share the rest.
 fn fit_autofit_columns(
     specs: &mut [ColumnSpec],
     preferred: Option<Length>,
     room: Length,
     is_nested: bool,
+    rules: TableRules,
 ) -> Vec<Length> {
     let asked_raw: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
     let target = if let Some(w) = preferred {
@@ -1838,7 +1840,7 @@ fn fit_autofit_columns(
         return scale_overflow_min(&min_w, &pad_w, room);
     }
     if preferred.is_some()
-        && let Some(widths) = fit_percent_tier(specs, &min_w, min_total, target)
+        && let Some(widths) = fit_percent_tier(specs, &min_w, min_total, target, rules)
     {
         return widths;
     }
@@ -1854,6 +1856,7 @@ fn fit_percent_tier(
     min_w: &[Length],
     min_total: Length,
     target: Length,
+    rules: TableRules,
 ) -> Option<Vec<Length>> {
     let has_pct = specs.iter().any(|c| c.asked.is_pct());
     let has_non_pct = specs.iter().any(|c| !c.asked.is_pct());
@@ -1861,7 +1864,7 @@ fn fit_percent_tier(
         return fit_all_percent_tier(specs, min_w, target);
     }
     if has_pct && has_non_pct {
-        return fit_mixed_percent_tier(specs, min_w, min_total, target);
+        return fit_mixed_percent_tier(specs, min_w, min_total, target, rules);
     }
     None
 }
@@ -1902,6 +1905,7 @@ fn fit_mixed_percent_tier(
     min_w: &[Length],
     min_total: Length,
     target: Length,
+    rules: TableRules,
 ) -> Option<Vec<Length>> {
     let pct_indices: Vec<usize> = specs
         .iter()
@@ -1926,10 +1930,10 @@ fn fit_mixed_percent_tier(
             specs,
             min_w,
             min_total,
-            &pct_indices,
-            &other_indices,
+            (&pct_indices, &other_indices),
             target,
             target - pure_pct_sum,
+            rules,
         ));
     }
     if other_min_sum < target {
@@ -1943,24 +1947,32 @@ fn fit_mixed_percent_tier(
     None
 }
 
+/// The widths of a table whose percent columns (the first of `(pct_indices, other_indices)`)
+/// take their shares of `target` and whose other columns share the rest `rem`: as the columns of
+/// a table without percent columns share it where `rules` says so and that fit applies, else each
+/// in proportion to what it asks for.
 fn fit_other_columns_around_pct(
     specs: &[ColumnSpec],
     min_w: &[Length],
     min_total: Length,
-    pct_indices: &[usize],
-    other_indices: &[usize],
+    (pct_indices, other_indices): (&[usize], &[usize]),
     target: Length,
     rem: Length,
+    rules: TableRules,
 ) -> Vec<Length> {
-    let other_min: Vec<Length> = other_indices
+    let other_specs: Vec<ColumnSpec> = other_indices
         .iter()
-        .filter_map(|&j| specs.get(j).map(|c| c.min))
+        .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let other_asked: Vec<Length> = other_indices
-        .iter()
-        .filter_map(|&j| specs.get(j).map(ColumnSpec::span_asked))
-        .collect();
-    let fitted_other = fit_columns_to_target(&other_min, &other_asked, rem, true);
+    let without_percent = rules
+        .rest_as_without_percent()
+        .then(|| fit_explicit_auto_tier(&other_specs, rem))
+        .flatten();
+    let fitted_other = without_percent.unwrap_or_else(|| {
+        let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
+        let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
+        fit_columns_to_target(&other_min, &other_asked, rem, true)
+    });
     let mut out = vec![Length::ZERO; specs.len()];
     for &j in pct_indices {
         if let (Some(slot), Some(spec)) = (out.get_mut(j), specs.get(j)) {
@@ -2488,7 +2500,13 @@ impl TableGrid<'_> {
             .filter(|w| *w > Length::ZERO);
 
         let mut specs = self.collect_autofit_columns(ncols, preferred, room, cells);
-        fit_autofit_columns(&mut specs, preferred, room, column.cell.is_some())
+        fit_autofit_columns(
+            &mut specs,
+            preferred,
+            room,
+            column.cell.is_some(),
+            self.table_rules,
+        )
     }
 
     /// Runs passes 1 through 4 to produce resolved per-column `ColumnSpec`s for an autofit table.
@@ -2901,9 +2919,16 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::Profile;
+    use crate::quirks::PercentRest;
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
+    }
+
+    /// The table rules of the base profile with the columns beside percent columns as `rest`.
+    fn rules(rest: PercentRest) -> TableRules {
+        TableRules::of(&Profile::base().with_variant(rest).quirks())
     }
 
     #[test]
@@ -3087,8 +3112,67 @@ mod tests {
                 ..ColumnSpec::default()
             },
         ];
-        let out = fit_autofit_columns(&mut specs, Some(tw(8000)), tw(9360), false);
+        let out = fit_autofit_columns(
+            &mut specs,
+            Some(tw(8000)),
+            tw(9360),
+            false,
+            rules(PercentRest::ByAsked),
+        );
         assert_eq!(out, vec![tw(2000), tw(6000)]);
+    }
+
+    #[test]
+    fn columns_beside_a_percent_column_share_the_rest_as_without_percents_where_the_target_does() {
+        // A column of 1,800 twips whose least width is 1,842, a column that asks for nothing
+        // and a column of 40% (3,738 of 9,344 twips).
+        let specs = [
+            ColumnSpec {
+                min: tw(1842),
+                max: tw(1842),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(1800),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(900),
+                max: tw(3300),
+                pad: tw(216),
+                asked: AskedWidth::Auto,
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1200),
+                max: tw(8000),
+                pad: tw(216),
+                asked: AskedWidth::Percent {
+                    fiftieths: 2000,
+                    width: tw(3738),
+                },
+                ..ColumnSpec::default()
+            },
+        ];
+        let fit = |rest| {
+            fit_autofit_columns(
+                &mut specs.clone(),
+                Some(tw(9344)),
+                tw(9360),
+                false,
+                rules(rest),
+            )
+        };
+        assert_eq!(
+            fit(PercentRest::AsWithoutPercent),
+            vec![tw(1842), tw(3764), tw(3738)]
+        );
+        // In proportion to 1,842 and 3,300: 5,606 twips as 2,008 and 3,598.
+        assert_eq!(
+            fit(PercentRest::ByAsked),
+            vec![tw(2008), tw(3598), tw(3738)]
+        );
     }
 
     #[test]
