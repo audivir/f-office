@@ -1245,12 +1245,29 @@ impl<'t> TableGrid<'t> {
     /// that repeat at the top of the page.
     fn bottom_above(&self, row: usize, column: usize, above: Above) -> Option<Border> {
         let above = match above {
-            Above::Row => row.checked_sub(1)?,
+            Above::Row => self.meeting_row_above(row)?,
             Above::Nothing => return None,
-            Above::Headers(_) => self.has_headers_above(row).then(|| self.headers - 1)?,
+            Above::Headers(_) => self
+                .has_headers_above(row)
+                .then(|| self.headers - 1)
+                .filter(|&above| self.rows_meet(above, row))?,
         };
         let span = self.span_at(above, column)?;
         self.own_borders(above, span, PageEdges::default()).bottom
+    }
+
+    /// The row before `row` whose cells' bottom lines meet the top of `row`'s cells: none for
+    /// the first row and where the two rows do not meet ([`Self::rows_meet`]).
+    fn meeting_row_above(&self, row: usize) -> Option<usize> {
+        row.checked_sub(1)
+            .filter(|&above| self.rows_meet(above, row))
+    }
+
+    /// Whether the cells of row `above` and of row `below` under it meet at one line, which the
+    /// two rows' lines share: where neither row has cell spacing. A row with cell spacing draws
+    /// its own boxes, with its spacing between them and the row next to it.
+    fn rows_meet(&self, above: usize, below: usize) -> bool {
+        self.row_spacing(above).is_none() && self.row_spacing(below).is_none()
     }
 
     /// The rooms above the content of the cell of `span` in row `row`: that of its own top side
@@ -1285,9 +1302,9 @@ impl<'t> TableGrid<'t> {
 
     /// The room that the bottom side of the cell above grid column `column`, in the row before
     /// `row`, keeps above the content of row `row`: the width and the space of its line, or the
-    /// space of its side of `none`.
+    /// space of its side of `none`; nothing where the rows do not meet ([`Self::rows_meet`]).
     fn bottom_room_above(&self, row: usize, column: usize) -> Length {
-        let Some(above) = row.checked_sub(1) else {
+        let Some(above) = self.meeting_row_above(row) else {
             return Length::ZERO;
         };
         self.span_at(above, column).map_or(Length::ZERO, |span| {
@@ -1297,9 +1314,10 @@ impl<'t> TableGrid<'t> {
     }
 
     /// The widest bottom border of the cells of the row before `row` that cover one of the
-    /// grid columns of `span`, by the rule of two lines that meet ([`heavier`]).
+    /// grid columns of `span`, by the rule of two lines that meet ([`heavier`]); none where the
+    /// rows do not meet ([`Self::rows_meet`]).
     fn widest_bottom_above(&self, row: usize, span: Span) -> Option<Border> {
-        let above = row.checked_sub(1)?;
+        let above = self.meeting_row_above(row)?;
         let cells = self.spans(above);
         let start = cells.partition_point(|cell| cell.end <= span.first);
         cells
@@ -1388,9 +1406,10 @@ impl<'t> TableGrid<'t> {
     /// each cell above, with that cell's grid lines and vertical lines, and one for each run of
     /// grid columns that no cell above covers, each the heavier of `own` and that cell's bottom
     /// line, with no part where neither is a line. None where one cell above covers the whole
-    /// cell, whose top line is drawn whole.
+    /// cell, whose top line is drawn whole, and where the rows do not meet
+    /// ([`Self::rows_meet`]).
     fn top_parts(&self, row: usize, span: Span, own: Option<Border>) -> Vec<TopPart> {
-        let Some(above) = row.checked_sub(1) else {
+        let Some(above) = self.meeting_row_above(row) else {
             return Vec::new();
         };
         let shift = self.row_shift(row);
@@ -1701,10 +1720,11 @@ impl<'t> TableGrid<'t> {
         self.headers > 0 && row >= self.headers
     }
 
-    /// The table's cell spacing, when it has one, which its columns take
-    /// ([`TableRules::cell_width_spacing`]).
-    pub(super) const fn table_spacing(&self) -> Option<Length> {
-        self.props.cell_spacing
+    /// The cell spacing whose spacing parts the table's columns take, when it has one
+    /// ([`TableRules::cell_width_spacing`]): that of its first row ([`Self::row_spacing`]),
+    /// the row's own where the target lays out each row with its own, else the table's.
+    pub(super) fn column_spacing(&self) -> Option<Length> {
+        self.row_spacing(0)
     }
 
     /// The cell spacing of row `row`, when it has one: the row's own, from `w:trPr`, else from
