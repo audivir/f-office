@@ -9926,21 +9926,10 @@ fn floor_default_line_and_serax_ticks_resolve_from_style() {
 }
 
 #[test]
-fn reads_title_baseline_shifts_inheritance_and_fractional_sizes() {
+fn reads_title_baseline_inheritance_and_fractional_sizes() {
     use crate::quirks::ChartTitleText;
     use crate::reader::settings::PlotRules;
 
-    let read_chart = |title_xml: &str| {
-        let doc = parse(&default_chart("b", title_xml));
-        let rules =
-            PlotRules::with_area(ChartPlotArea::FontLines).with_title_text(ChartTitleText::Drawn);
-        super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
-            .unwrap()
-            .columns
-    };
-
-    // Mixed superscript/subscript, percentage syntax, defRPr inheritance + explicit baseline="0"
-    // reset, and fractional sz="1093" overridden by half-point sz="1000".
     let title = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>
         <a:p><a:pPr><a:defRPr sz="1093" baseline="30000"/></a:pPr>
             <a:r><a:rPr lang="en-US"/><a:t>Inherited</a:t></a:r>
@@ -9951,36 +9940,54 @@ fn reads_title_baseline_shifts_inheritance_and_fractional_sizes() {
             <a:r><a:rPr lang="en-US" baseline="35%"/><a:t>AllSup</a:t></a:r>
         </a:p>
     </c:rich></c:tx><c:overlay val="0"/></c:title>"#;
-    let parsed = read_chart(title);
-    let title = parsed.title.unwrap();
+    let doc = parse(&default_chart("b", title));
+    let rules =
+        PlotRules::with_area(ChartPlotArea::FontLines).with_title_text(ChartTitleText::Drawn);
+    let parsed = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
+        .title
+        .unwrap();
     let exact_1093 =
         f_office_units::Length::from_units(1093 * (f_office_units::Length::UNITS_PER_POINT / 100));
-    assert_eq!(title.exact_size, Some(exact_1093));
-    let styled = title.text.unwrap().styled_lines.unwrap();
-    assert_eq!(styled.len(), 2);
-    assert_eq!(styled[0].runs[0].baseline, 30_000);
-    assert_eq!(styled[0].runs[0].exact_size, Some(exact_1093));
-    assert_eq!(styled[0].runs[1].baseline, 0);
-    assert_eq!(styled[0].runs[1].size, 20);
-    assert_eq!(styled[0].runs[1].exact_size, None);
-    assert_eq!(styled[0].runs[2].baseline, -25_000);
-    assert_eq!(styled[0].runs[2].exact_size, Some(exact_1093));
-    assert_eq!(styled[1].runs[0].baseline, 35_000);
-    assert_eq!(styled[1].runs[0].size, 28);
-    assert_eq!(styled[1].runs[0].exact_size, None);
+    assert_eq!(parsed.exact_size, Some(exact_1093));
+    let styled = parsed.text.unwrap().styled_lines.unwrap();
+    let summary: Vec<_> = styled
+        .iter()
+        .flat_map(|p| p.runs.iter().map(|r| (r.baseline, r.size, r.exact_size)))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (30_000, 21, Some(exact_1093)),
+            (0, 20, None),
+            (-25_000, 21, Some(exact_1093)),
+            (35_000, 28, None),
+        ]
+    );
+}
 
-    // Uniform all-superscript title still produces styled_lines so layout applies baseline shift.
+#[test]
+fn uniform_superscript_title_stays_styled() {
+    use crate::quirks::ChartTitleText;
+    use crate::reader::settings::PlotRules;
+
     let all_sup = r#"<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>
         <a:p><a:pPr><a:defRPr sz="1200"/></a:pPr>
             <a:r><a:rPr lang="en-US" baseline="30000"/><a:t>SupOnly</a:t></a:r>
         </a:p>
     </c:rich></c:tx><c:overlay val="0"/></c:title>"#;
-    let sup_styled = read_chart(all_sup)
+    let doc = parse(&default_chart("b", all_sup));
+    let rules =
+        PlotRules::with_area(ChartPlotArea::FontLines).with_title_text(ChartTitleText::Drawn);
+    let styled = super::read(&mut PartReader::new(&doc), doc.root().unwrap(), rules)
+        .unwrap()
+        .columns
         .title
         .unwrap()
         .text
         .unwrap()
         .styled_lines
         .unwrap();
-    assert_eq!(sup_styled[0].runs[0].baseline, 30_000);
+    assert_eq!(styled[0].runs[0].baseline, 30_000);
 }
