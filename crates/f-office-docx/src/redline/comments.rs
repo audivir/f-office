@@ -30,39 +30,50 @@ use self::anchors::{Anchor, Key, Kind, Layout, Point, View};
 use super::import::{Import, Packages};
 use super::markup::Names;
 use super::stage::Stage;
-use super::{editable, package_error, part_error};
-use crate::Warned;
-use crate::edit::{EditError, EditLimits, Edited};
+use super::{RedlineFault, editable, package_error, part_error};
+use crate::patch::EditLimits;
 
 mod anchors;
 mod parts;
 
-#[cfg(test)]
-mod tests;
-
-/// A document with the comment anchors of its main part taken out.
-pub(super) struct Taken<'a> {
+/// A document with the comment anchors of its main part taken out, which a redline compares,
+/// and the anchors, which it places again in the redline ([`with_comments`]).
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct CommentAnchors<'a> {
     /// The document without the anchors.
-    pub(super) docx: Cow<'a, [u8]>,
+    docx: Cow<'a, [u8]>,
     /// The anchors, in document order.
     anchors: Vec<Anchor>,
 }
 
-impl Taken<'_> {
-    /// Whether the main part held a comment anchor.
-    pub(super) fn has_anchors(&self) -> bool {
-        !self.anchors.is_empty()
+impl<'a> CommentAnchors<'a> {
+    /// `docx` with the comment anchors of its main part taken out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RedlineFault`] when the package or its main part does not read, or when the
+    /// package cannot be written without the anchors.
+    pub fn take(docx: &'a [u8], limits: &EditLimits) -> Result<Self, RedlineFault> {
+        take(docx, limits)
+    }
+
+    /// The document without the anchors.
+    #[must_use]
+    pub fn docx(&self) -> &[u8] {
+        &self.docx
+    }
+
+    /// Whether the main part held no comment anchor.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.anchors.is_empty()
     }
 }
 
 /// `docx` with the comment anchors of its main part taken out.
-///
-/// # Errors
-///
-/// Returns [`EditError`] when the package or its main part does not read, or when the package
-/// cannot be written without the anchors.
-pub(super) fn take<'a>(docx: &'a [u8], limits: &EditLimits) -> Result<Taken<'a>, EditError> {
-    let unchanged = || Taken {
+fn take<'a>(docx: &'a [u8], limits: &EditLimits) -> Result<CommentAnchors<'a>, RedlineFault> {
+    let unchanged = || CommentAnchors {
         docx: Cow::Borrowed(docx),
         anchors: Vec::new(),
     };
@@ -76,7 +87,7 @@ pub(super) fn take<'a>(docx: &'a [u8], limits: &EditLimits) -> Result<Taken<'a>,
     };
     let mut stage = Stage::new(docx, &package);
     stage.edited(&main, without);
-    Ok(Taken {
+    Ok(CommentAnchors {
         docx: stage.written()?.map_or(Cow::Borrowed(docx), Cow::Owned),
         anchors,
     })
@@ -115,30 +126,30 @@ struct Order {
     reference: bool,
 }
 
-/// The redline `edited` with the comments of both documents: the anchors of `original` placed
+/// The redline `docx` with the comments of both documents: the anchors of `original` placed
 /// where rejecting every change gives the original's text, and those of `revised` where
 /// accepting every change gives the revised document's text, with the revised document's
-/// comments copied into the redline's comments part. Its expected text blocks are none when
-/// a comment changed.
+/// comments copied into the redline's comments part; none when neither document held a
+/// comment anchor, when the redline's main part does not read for editing or holds no
+/// paragraph, or when nothing changes.
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when a package or part does not read, or when the redline cannot be
+/// Returns [`RedlineFault`] when a package or part does not read, or when the redline cannot be
 /// written with the comments.
-pub(super) fn with_comments(
-    edited: Warned<Edited>,
-    original: &Taken<'_>,
-    revised: &Taken<'_>,
+pub fn with_comments(
+    docx: &[u8],
+    original: &CommentAnchors<'_>,
+    revised: &CommentAnchors<'_>,
     limits: &EditLimits,
-) -> Result<Warned<Edited>, EditError> {
-    if !original.has_anchors() && !revised.has_anchors() {
-        return Ok(edited);
+) -> Result<Option<Vec<u8>>, RedlineFault> {
+    if original.is_empty() && revised.is_empty() {
+        return Ok(None);
     }
-    let docx = &edited.value.docx;
     let package = Package::open(docx, &limits.package).map_err(package_error)?;
     let main = package.main_document().map_err(package_error)?;
     let Some(part) = editable(package.part(&main), &limits.package.xml)? else {
-        return Ok(edited);
+        return Ok(None);
     };
     let revised_package = Package::open(&revised.docx, &limits.package).map_err(package_error)?;
     let revised_main = revised_package.main_document().map_err(package_error)?;
@@ -149,16 +160,7 @@ pub(super) fn with_comments(
         revised: &revised_package,
         revised_main: &revised_main,
     };
-    let Some(docx) = commented(&packages, &part, original, revised, limits)? else {
-        return Ok(edited);
-    };
-    Ok(Warned::new(
-        Edited {
-            docx,
-            expected: None,
-        },
-        edited.warnings,
-    ))
+    commented(&packages, &part, original, revised, limits)
 }
 
 /// The redline of `packages`, whose main part is `main`, with the comments of `original` and
@@ -166,10 +168,10 @@ pub(super) fn with_comments(
 fn commented(
     packages: &Packages<'_>,
     main: &XmlPart,
-    original: &Taken<'_>,
-    revised: &Taken<'_>,
+    original: &CommentAnchors<'_>,
+    revised: &CommentAnchors<'_>,
     limits: &EditLimits,
-) -> Result<Option<Vec<u8>>, EditError> {
+) -> Result<Option<Vec<u8>>, RedlineFault> {
     let doc = main.original();
     let anchored: Vec<&str> = revised.anchors.iter().map(|one| one.id.as_str()).collect();
     let merge = parts::Merge::plan(packages, &anchored, doc, limits)?;
@@ -202,8 +204,8 @@ struct Placed {
 /// document's under their new IDs of `merge`; `None` when the redline has no paragraph.
 fn placed(
     doc: &XmlDoc,
-    original: &Taken<'_>,
-    revised: &Taken<'_>,
+    original: &CommentAnchors<'_>,
+    revised: &CommentAnchors<'_>,
     merge: &parts::Merge,
 ) -> Option<Placed> {
     let rejected = Layout::of(doc, View::Rejected)?;
@@ -241,7 +243,7 @@ fn placed(
 /// under their new IDs of `merge`, and none of a comment that the redline does not hold.
 fn pending<'a>(
     source: Source,
-    taken: &'a Taken<'_>,
+    taken: &'a CommentAnchors<'_>,
     layout: &Layout<'_>,
     merge: &parts::Merge,
 ) -> Vec<Pending<'a>> {

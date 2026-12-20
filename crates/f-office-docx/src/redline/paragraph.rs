@@ -8,7 +8,6 @@ use std::ops::Range;
 
 use f_office_xml::NodeId;
 
-use super::W_NS;
 use super::compare::{Compare, Note, children_markup, needed};
 use super::inline::{Step, steps};
 use super::marked::{Mark, Marker, declaration, in_run, tags};
@@ -17,6 +16,7 @@ use super::story::{
     Atom, Format, Kind, OTHER_PARAGRAPH_PROPERTIES, Paragraph, Token, run_properties,
 };
 use super::write::Action;
+use crate::ns::W;
 
 impl Compare<'_, '_, '_> {
     /// Compares the paired paragraphs `old` and `new`; the paragraph mark of `old` changes as
@@ -30,7 +30,7 @@ impl Compare<'_, '_, '_> {
         }
         let markup = match mark {
             Some(Mark::Deleted) => {
-                let ppr = self.old.doc().child(old.node, W_NS, "pPr");
+                let ppr = self.old.doc().child(old.node, W, "pPr");
                 let mut marker = self.marker_old();
                 let change = marker.marks.empty(marker.names, "del");
                 marker.with_mark(ppr, &change)
@@ -47,7 +47,7 @@ impl Compare<'_, '_, '_> {
 
     /// Puts the properties `markup` in place of those of the original's paragraph `paragraph`.
     fn put_properties(&mut self, paragraph: NodeId, markup: String) {
-        match self.old.doc().child(paragraph, W_NS, "pPr") {
+        match self.old.doc().child(paragraph, W, "pPr") {
             Some(ppr) => self.edits.replace(ppr, markup),
             None => self.edits.first(paragraph, &markup),
         }
@@ -63,10 +63,10 @@ impl Compare<'_, '_, '_> {
         mark: Option<&str>,
     ) -> String {
         let (old_doc, new_doc) = (self.old.doc(), self.new.doc());
-        let ppr = old_doc.child(old.node, W_NS, "pPr");
-        let new_ppr = new_doc.child(new.node, W_NS, "pPr");
+        let ppr = old_doc.child(old.node, W, "pPr");
+        let new_ppr = new_doc.child(new.node, W, "pPr");
         let own = base_properties(self.new.part, new_ppr);
-        let child = |local: &str| ppr.and_then(|ppr| old_doc.child(ppr, W_NS, local));
+        let child = |local: &str| ppr.and_then(|ppr| old_doc.child(ppr, W, local));
         let mut tail = match (mark, child("rPr")) {
             (Some(change), rpr) => self.marker_old().mark_properties(rpr, change),
             (None, rpr) => rpr.map_or_default(|rpr| self.marker_old().copy(rpr)),
@@ -100,7 +100,7 @@ impl Compare<'_, '_, '_> {
     /// paragraph `old`'s own (`w:pPrChange`), for the paragraph that takes the mark of `old`.
     pub(super) fn revised_properties(&mut self, old: &Paragraph, new: &Paragraph) -> String {
         let record = self.properties_record(old);
-        let Some(ppr) = self.new.doc().child(new.node, W_NS, "pPr") else {
+        let Some(ppr) = self.new.doc().child(new.node, W, "pPr") else {
             let w = &self.names.prefix;
             return format!("<{w}pPr>{record}</{w}pPr>");
         };
@@ -113,7 +113,7 @@ impl Compare<'_, '_, '_> {
 
     /// The record of the own properties of the original paragraph `old` (`w:pPrChange`).
     fn properties_record(&mut self, old: &Paragraph) -> String {
-        let ppr = self.old.doc().child(old.node, W_NS, "pPr");
+        let ppr = self.old.doc().child(old.node, W, "pPr");
         let saved = base_properties(self.old.part, ppr);
         let w = self.names.prefix.clone();
         (self.shared.marks).wrap(
@@ -153,7 +153,7 @@ impl Compare<'_, '_, '_> {
         }
         if token.kind == Kind::Start
             && let Some(container) = token.container()
-            && doc.is(container, W_NS, "sdt")
+            && doc.is(container, W, "sdt")
         {
             self.dropped.push(container);
         }
@@ -261,8 +261,8 @@ impl Compare<'_, '_, '_> {
     /// of the run's own.
     fn new_properties(&mut self, run: NodeId, new_run: NodeId) -> String {
         let w = self.names.prefix.clone();
-        let old_rpr = self.old.doc().child(run, W_NS, "rPr");
-        let new_rpr = self.new.doc().child(new_run, W_NS, "rPr");
+        let old_rpr = self.old.doc().child(run, W, "rPr");
+        let new_rpr = self.new.doc().child(new_run, W, "rPr");
         let saved = children_markup(self.old.part, old_rpr, "rPrChange");
         let own = children_markup(self.new.part, new_rpr, "rPrChange");
         let declarations: String = (new_rpr
@@ -409,7 +409,7 @@ fn base_properties(part: &f_office_xml::XmlPart, ppr: Option<NodeId>) -> String 
         .filter(|&child| {
             !OTHER_PARAGRAPH_PROPERTIES
                 .iter()
-                .any(|local| doc.is(child, W_NS, local))
+                .any(|local| doc.is(child, W, local))
         })
         .filter_map(|child| super::markup::slice(part, child))
         .collect()

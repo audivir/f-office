@@ -17,8 +17,8 @@ use std::ops::Range;
 
 use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart, escaped};
 
-use super::W_NS;
 use super::markup::{Names, place, slice, start_tag};
+use crate::ns::W;
 
 /// The author and the date of each change of a redline, and the next `w:id` of an annotation.
 pub(super) struct Marks<'t> {
@@ -330,7 +330,7 @@ const PROPERTIES: [&str; 8] = [
 /// The place among the children of `node` where its content starts: after its properties.
 fn content_start(part: &XmlPart, node: NodeKey) -> usize {
     (part.children(node).enumerate())
-        .filter(|&(_, child)| PROPERTIES.iter().any(|local| part.is(child, W_NS, local)))
+        .filter(|&(_, child)| PROPERTIES.iter().any(|local| part.is(child, W, local)))
         .map(|(index, _)| index + 1)
         .last()
         .unwrap_or(0)
@@ -348,7 +348,7 @@ fn rewritten_run(
     let names = Names::of(doc, run);
     let tags = Tags {
         start: start_tag(part, run).unwrap_or_else(|| format!("<{}r>", names.prefix)),
-        properties: (doc.child(run, W_NS, "rPr"))
+        properties: (doc.child(run, W, "rPr"))
             .and_then(|rpr| slice(part, rpr))
             .unwrap_or_default(),
         end: format!("</{}r>", names.prefix),
@@ -436,7 +436,7 @@ fn piece_markup(
         return text_piece(part, doc, node, range, deleted);
     }
     let markup = slice(part, node).unwrap_or_default();
-    if deleted && doc.is(node, W_NS, "instrText") {
+    if deleted && doc.is(node, W, "instrText") {
         return renamed(doc, node, &markup, "delInstrText");
     }
     markup
@@ -551,10 +551,10 @@ impl Renumber {
     }
 
     fn element(&mut self, part: &mut XmlPart, key: NodeKey) -> Result<(), XmlError> {
-        if !NUMBERED.iter().any(|local| part.is(key, W_NS, local)) {
+        if !NUMBERED.iter().any(|local| part.is(key, W, local)) {
             return Ok(());
         }
-        let Some(id) = (part.attribute(key, Some(W_NS), "id"))
+        let Some(id) = (part.attribute(key, Some(W), "id"))
             .and_then(|id| id.parse::<u64>().ok())
             .filter(|id| self.given.contains(id))
         else {
@@ -568,7 +568,7 @@ impl Renumber {
         if new == id {
             return Ok(());
         }
-        part.set_attribute(key, Some(W_NS), "id", &new.to_string())
+        part.set_attribute(key, Some(W), "id", &new.to_string())
     }
 }
 

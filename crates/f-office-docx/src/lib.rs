@@ -58,6 +58,7 @@ pub mod quirks;
 mod quirks;
 mod read_again;
 mod reader;
+pub mod redline;
 mod reference_check;
 mod revisions;
 mod shown_map;

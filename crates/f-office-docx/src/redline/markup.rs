@@ -11,7 +11,7 @@ use f_office_xml::{
     Document as XmlDoc, Error as XmlError, Limits, NodeId, NodeKey, XmlPart, escaped,
 };
 
-use super::W_NS;
+use crate::ns::W;
 
 /// The markup of the node `node` of the part as read, as the current version of `part` writes
 /// it.
@@ -108,7 +108,7 @@ impl Names {
             None => Self {
                 prefix: String::new(),
                 attribute: "w:".to_owned(),
-                declaration: format!(" xmlns:w=\"{W_NS}\""),
+                declaration: format!(" xmlns:w=\"{W}\""),
             },
         }
     }

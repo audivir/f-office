@@ -19,14 +19,14 @@ use f_office_opc::{
 };
 use f_office_xml::{empty_element, qualified};
 
+use super::RedlineFault;
 use super::markup::with_last_children;
 use super::stage::Stage;
 use super::{package_error, part_error};
-use crate::edit::EditError;
 
 /// The namespaces of the attributes that name a relationship of their part, transitional and
 /// strict (ECMA-376 Part 1, 22.8).
-pub(super) const RELATIONSHIP_ATTRIBUTES: [&str; 2] = [
+pub const RELATIONSHIP_ATTRIBUTES: [&str; 2] = [
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
     "http://purl.oclc.org/ooxml/officeDocument/relationships",
 ];
@@ -45,7 +45,7 @@ pub(super) struct Packages<'a> {
 }
 
 /// The fault of an edit that found no node to write at.
-pub(super) fn unplaced() -> EditError {
+pub(super) fn unplaced() -> RedlineFault {
     part_error(f_office_xml::Error::NoSuchNode)
 }
 
@@ -85,7 +85,7 @@ struct Relations {
 }
 
 impl Relations {
-    fn of(package: &Package, part: &str) -> Result<Self, EditError> {
+    fn of(package: &Package, part: &str) -> Result<Self, RedlineFault> {
         let held = (package.relationships(part))
             .map_err(package_error)?
             .relationships
@@ -136,9 +136,9 @@ impl<'a> Import<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when the content types part of either package does not read
+    /// Returns [`RedlineFault`] when the content types part of either package does not read
     /// within the package's limits.
-    pub(super) fn new(packages: &'a Packages<'a>) -> Result<Self, EditError> {
+    pub(super) fn new(packages: &'a Packages<'a>) -> Result<Self, RedlineFault> {
         let types = |package: &Package| {
             (package.content_types())
                 .map(Option::unwrap_or_default)
@@ -171,7 +171,7 @@ impl<'a> Import<'a> {
     }
 
     /// The relationships of the original package's part `part`.
-    fn relations(&mut self, part: &str) -> Result<&mut Relations, EditError> {
+    fn relations(&mut self, part: &str) -> Result<&mut Relations, RedlineFault> {
         Ok(match self.relations.entry(part.to_owned()) {
             Entry::Occupied(held) => held.into_mut(),
             Entry::Vacant(new) => new.insert(Relations::of(self.packages.original, part)?),
@@ -185,7 +185,7 @@ impl<'a> Import<'a> {
         &mut self,
         part: &str,
         rel: &Relationship,
-    ) -> Result<String, EditError> {
+    ) -> Result<String, RedlineFault> {
         let target = if rel.external {
             rel.target.clone()
         } else {
@@ -218,7 +218,7 @@ impl<'a> Import<'a> {
         rel_type: &str,
         like: &str,
         data: Vec<u8>,
-    ) -> Result<(String, String), EditError> {
+    ) -> Result<(String, String), RedlineFault> {
         let name = self.free_name(like);
         self.give_type(like, &name);
         self.parts.push(CopiedPart {
@@ -240,7 +240,7 @@ impl<'a> Import<'a> {
     /// The name in the original package of the revised package's part `name`: the original's
     /// part of that name when it holds the same bytes, or a copy, with its content type, its
     /// own relationships and their parts.
-    fn copy(&mut self, name: &str) -> Result<String, EditError> {
+    fn copy(&mut self, name: &str) -> Result<String, RedlineFault> {
         if let Some(copied) = self.copied.get(name) {
             return Ok(copied.clone());
         }
@@ -353,9 +353,9 @@ impl<'a> Import<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when a relationships part or the content types part does not
+    /// Returns [`RedlineFault`] when a relationships part or the content types part does not
     /// read, or when its new entries cannot be put in it.
-    pub(super) fn stage(self, stage: &mut Stage<'_>) -> Result<(), EditError> {
+    pub(super) fn stage(self, stage: &mut Stage<'_>) -> Result<(), RedlineFault> {
         for (part, relations) in &self.relations {
             if relations.added.is_empty() {
                 continue;

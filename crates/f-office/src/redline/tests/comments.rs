@@ -548,7 +548,7 @@ fn redline_brings_a_comments_part_and_the_relationships_of_its_comments() {
 /// Freezes every part that the redline of each case changes, with the anchors of the comments
 /// in the main part as the redline writes them itself, so that a writer that takes its place
 /// writes the same. No rendering of Word checked these bytes. The frozen listing stands in
-/// `frozen_parts.txt` beside this file, as `frozen_listing` writes it, because the cases share
+/// `comments_frozen_parts.txt` beside this file, as `frozen_listing` writes it, because the cases share
 /// long runs of markup.
 #[test]
 fn the_redline_writes_the_frozen_parts_of_the_comments_of_both_documents() {
@@ -561,7 +561,7 @@ fn the_redline_writes_the_frozen_parts_of_the_comments_of_both_documents() {
         .collect();
     let listing = frozen_listing(&found);
     assert!(
-        listing.trim() == include_str!("frozen_parts.txt").trim(),
+        listing.trim() == include_str!("comments_frozen_parts.txt").trim(),
         "{listing}"
     );
 }

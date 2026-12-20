@@ -17,10 +17,10 @@ use std::ops::Range;
 
 use f_office_xml::{Document as XmlDoc, NodeId, XmlPart, qualified};
 
-use super::W_NS;
 use super::markup::{Names, slice, start_tag};
 use super::story::{Atom, Token};
 use super::write::{Marks, renamed, text_element};
+use crate::ns::W;
 
 /// The containers of runs that a mark does not hold: their runs are marked inside them.
 const OUTSIDE: [&str; 2] = ["hyperlink", "fldSimple"];
@@ -185,7 +185,7 @@ impl<'a> Marker<'a, '_, '_> {
     }
 
     fn is(&self, node: NodeId, local: &str) -> bool {
-        self.part.original().is(node, W_NS, local)
+        self.part.original().is(node, W, local)
     }
 
     /// The markup of the node `node`: its substitute, or a copy.
@@ -228,7 +228,7 @@ impl<'a> Marker<'a, '_, '_> {
         properties: Option<String>,
     ) -> String {
         let doc = self.doc();
-        let ppr = doc.child(node, W_NS, "pPr");
+        let ppr = doc.child(node, W, "pPr");
         let mut out = self.open(node);
         let own = match (properties, keep_mark) {
             (Some(given), _) => given,
@@ -265,7 +265,7 @@ impl<'a> Marker<'a, '_, '_> {
             return format!("<{w}pPr><{w}rPr>{change}</{w}rPr></{w}pPr>");
         };
         let doc = self.doc();
-        let rpr = doc.child(ppr, W_NS, "rPr");
+        let rpr = doc.child(ppr, W, "rPr");
         let later = (doc.children(ppr).iter())
             .position(|&child| self.is(child, "sectPr") || self.is(child, "pPrChange"));
         let mut out = self.open(ppr);
@@ -351,10 +351,10 @@ impl<'a> Marker<'a, '_, '_> {
     /// instruction as `w:delInstrText`.
     fn deleted(&mut self, node: NodeId) -> String {
         let doc = self.doc();
-        if doc.is(node, W_NS, "t") {
+        if doc.is(node, W, "t") {
             return renamed(doc, node, &self.copy(node), "delText");
         }
-        if doc.is(node, W_NS, "instrText") {
+        if doc.is(node, W, "instrText") {
             return renamed(doc, node, &self.copy(node), "delInstrText");
         }
         let holds = doc.child_elements(node).next().is_some();
@@ -375,7 +375,7 @@ impl<'a> Marker<'a, '_, '_> {
         let doc = self.doc();
         let change = self.marks.empty(self.names, mark.local());
         let w = self.names.prefix.clone();
-        let trpr = doc.child(row, W_NS, "trPr");
+        let trpr = doc.child(row, W, "trPr");
         let mut out = self.open(row);
         let mut marked = false;
         for &child in doc.children(row) {
@@ -529,7 +529,7 @@ impl<'a> Marker<'a, '_, '_> {
                     out.push_str(&self.copy(child));
                 }
             }
-            if let Some(content) = doc.child(node, W_NS, "sdtContent") {
+            if let Some(content) = doc.child(node, W, "sdtContent") {
                 out.push_str(&tags(self.part, content).0);
             }
         }
@@ -541,7 +541,7 @@ impl<'a> Marker<'a, '_, '_> {
         let doc = self.doc();
         let mut out = String::new();
         if self.is(node, "sdt")
-            && let Some(content) = doc.child(node, W_NS, "sdtContent")
+            && let Some(content) = doc.child(node, W, "sdtContent")
         {
             out.push_str(&self.close(content));
         }
@@ -555,10 +555,8 @@ impl<'a> Marker<'a, '_, '_> {
 pub(super) fn in_run(doc: &XmlDoc, node: NodeId, names: &Names, markup: &str) -> String {
     let bare = (doc.element(node))
         .and_then(|element| element.name.namespace)
-        .is_some_and(|namespace| doc.namespace_uri(namespace) == W_NS)
-        && !PARAGRAPH_CONTENT
-            .iter()
-            .any(|local| doc.is(node, W_NS, local));
+        .is_some_and(|namespace| doc.namespace_uri(namespace) == W)
+        && !PARAGRAPH_CONTENT.iter().any(|local| doc.is(node, W, local));
     if bare {
         let w = &names.prefix;
         return format!("<{w}r>{markup}</{w}r>");
@@ -569,7 +567,7 @@ pub(super) fn in_run(doc: &XmlDoc, node: NodeId, names: &Names, markup: &str) ->
 /// Whether text or a field instruction lies below `node` of `doc`.
 fn holds_text(doc: &XmlDoc, node: NodeId) -> bool {
     doc.child_elements(node).any(|child| {
-        doc.is(child, W_NS, "t") || doc.is(child, W_NS, "instrText") || holds_text(doc, child)
+        doc.is(child, W, "t") || doc.is(child, W, "instrText") || holds_text(doc, child)
     })
 }
 
@@ -638,7 +636,7 @@ impl RunsCopy {
     /// Ends the copy of the run: its start tag and properties around its pieces.
     fn close_run(&mut self, marker: &mut Marker<'_, '_, '_>) {
         if let Some((run, pieces)) = self.run.take() {
-            let rpr = (marker.doc().child(run, W_NS, "rPr")).map_or_default(|rpr| marker.copy(rpr));
+            let rpr = (marker.doc().child(run, W, "rPr")).map_or_default(|rpr| marker.copy(rpr));
             let _ = write!(
                 self.held,
                 "{}{rpr}{pieces}{}",
@@ -659,8 +657,7 @@ impl RunsCopy {
     fn start(&mut self, marker: &mut Marker<'_, '_, '_>, container: NodeId, mark: Mark) {
         self.end_run(marker);
         let doc = marker.doc();
-        let outside =
-            self.inside == 0 && OUTSIDE.iter().any(|local| doc.is(container, W_NS, local));
+        let outside = self.inside == 0 && OUTSIDE.iter().any(|local| doc.is(container, W, local));
         let shell = marker.shell_start(container);
         if outside {
             marker.flush(&mut self.held, &mut self.out, mark);

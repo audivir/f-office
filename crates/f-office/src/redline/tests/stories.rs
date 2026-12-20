@@ -12,9 +12,10 @@ use f_office_xml::{Document as XmlDoc, NodeId};
 
 use super::{BALLOON_STYLE, assert_package_valid, content_types, open_mode, p};
 use crate::edit::{At, EditLimits, EditOptions, Operation, TrackChanges, Verb, apply};
-use crate::redline::import::RELATIONSHIP_ATTRIBUTES;
-use crate::redline::story::canonical;
-use crate::redline::{W_NS, XML_ALIASES, redline};
+use f_office_docx::redline::testing::{RELATIONSHIP_ATTRIBUTES, STRICT_ALIASES, canonical};
+use f_office_docx::testing::MAIN as W_NS;
+
+use crate::redline::redline;
 use crate::{MarkupMode, Target};
 
 /// The start of the content type of a part of WordprocessingML.
@@ -221,7 +222,7 @@ fn reviewed(docx: &[u8], verb: Verb) -> Vec<u8> {
 type View = Vec<(String, Vec<String>)>;
 
 fn parse(bytes: &[u8]) -> XmlDoc {
-    XmlDoc::parse_with_aliases(bytes, &f_office_xml::Limits::default(), XML_ALIASES).unwrap()
+    XmlDoc::parse_with_aliases(bytes, &f_office_xml::Limits::default(), STRICT_ALIASES).unwrap()
 }
 
 fn view(docx: &[u8]) -> View {

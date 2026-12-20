@@ -3,17 +3,18 @@
 use f_office_xml::{Document as XmlDoc, Limits};
 
 use super::{Atom, Block, Kind, Paragraph, Source};
-use crate::redline::{W_NS, XML_ALIASES};
+use crate::ns::{STRICT_ALIASES, W};
 
 /// The blocks of the body of a document whose body is `body`, with the hyperlink target
 /// `https://example.org/{id}` for each relationship `id`.
 fn blocks_of(body: &str) -> Vec<Block> {
     let xml = format!(
-        r#"<w:document xmlns:w="{W_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
+        r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
     );
-    let doc = XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), XML_ALIASES).unwrap();
+    let doc =
+        XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), STRICT_ALIASES).unwrap();
     let root = doc.root().unwrap();
-    let body = doc.child(root, W_NS, "body").unwrap();
+    let body = doc.child(root, W, "body").unwrap();
     let targets = |id: &str| Some(format!("https://example.org/{id}"));
     Source {
         doc: &doc,

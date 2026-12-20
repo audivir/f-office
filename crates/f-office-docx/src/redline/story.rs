@@ -14,8 +14,8 @@ use std::ops::Range;
 
 use f_office_xml::{Document as XmlDoc, NodeId};
 
-use super::W_NS;
 use super::import::RELATIONSHIP_ATTRIBUTES;
+use crate::ns::W;
 
 /// The containers of a story's blocks that the story tree reads through, whose blocks belong to
 /// the story: a block-level content control, its content, and custom XML.
@@ -172,11 +172,11 @@ impl Token {
 /// The kind of the note that the element `node` refers to, true for an endnote, and the note's
 /// ID; none for an element that is no note's reference.
 pub(super) fn note_reference(doc: &XmlDoc, node: NodeId) -> Option<(bool, String)> {
-    let endnote = doc.is(node, W_NS, "endnoteReference");
-    if !endnote && !doc.is(node, W_NS, "footnoteReference") {
+    let endnote = doc.is(node, W, "endnoteReference");
+    if !endnote && !doc.is(node, W, "footnoteReference") {
         return None;
     }
-    let id = doc.attribute(node, Some(W_NS), "id")?;
+    let id = doc.attribute(node, Some(W), "id")?;
     Some((endnote, id.to_owned()))
 }
 
@@ -348,13 +348,13 @@ impl Source<'_> {
 
     fn push_blocks(&self, container: NodeId, out: &mut Vec<Block>) {
         for child in self.doc.child_elements(container) {
-            if self.doc.is(child, W_NS, "p") {
+            if self.doc.is(child, W, "p") {
                 out.push(Block::Paragraph(self.paragraph(child)));
-            } else if self.doc.is(child, W_NS, "tbl") {
+            } else if self.doc.is(child, W, "tbl") {
                 out.push(Block::Table(self.table(child)));
             } else if BLOCK_CONTAINERS
                 .iter()
-                .any(|local| self.doc.is(child, W_NS, local))
+                .any(|local| self.doc.is(child, W, local))
             {
                 self.push_blocks(child, out);
             }
@@ -363,11 +363,11 @@ impl Source<'_> {
 
     fn table(&self, node: NodeId) -> Table {
         let rows = (self.doc.child_elements(node))
-            .filter(|&row| self.doc.is(row, W_NS, "tr"))
+            .filter(|&row| self.doc.is(row, W, "tr"))
             .map(|row| Row {
                 node: row,
                 cells: (self.doc.child_elements(row))
-                    .filter(|&cell| self.doc.is(cell, W_NS, "tc"))
+                    .filter(|&cell| self.doc.is(cell, W, "tc"))
                     .map(|cell| Cell {
                         node: cell,
                         blocks: self.blocks(cell),
@@ -380,7 +380,7 @@ impl Source<'_> {
 
     /// The paragraph `node`.
     pub(super) fn paragraph(&self, node: NodeId) -> Paragraph {
-        let properties = self.doc.child(node, W_NS, "pPr");
+        let properties = self.doc.child(node, W, "pPr");
         let mut reader = Reader {
             source: self,
             tokens: Vec::new(),
@@ -410,9 +410,9 @@ impl Source<'_> {
     fn value(&self, node: NodeId, path: &[&str]) -> Option<String> {
         let mut at = node;
         for local in path {
-            at = self.doc.child(at, W_NS, local)?;
+            at = self.doc.child(at, W, local)?;
         }
-        self.doc.attribute(at, Some(W_NS), "val").map(str::to_owned)
+        self.doc.attribute(at, Some(W), "val").map(str::to_owned)
     }
 }
 
@@ -427,7 +427,7 @@ fn shown(token: &Token) -> &str {
 
 /// Whether the element `node` of `doc` holds nothing that compares ([`MARKERS`]).
 pub(super) fn is_marker(doc: &XmlDoc, node: NodeId) -> bool {
-    MARKERS.iter().any(|local| doc.is(node, W_NS, local))
+    MARKERS.iter().any(|local| doc.is(node, W, local))
 }
 
 /// The reading of one paragraph's tokens.
@@ -454,15 +454,15 @@ impl Reader<'_, '_> {
         if is_marker(doc, node) {
             return;
         }
-        if doc.is(node, W_NS, "t") {
+        if doc.is(node, W, "t") {
             if let Some(run) = run {
                 self.text(run, node);
             }
-        } else if doc.is(node, W_NS, "r") {
+        } else if doc.is(node, W, "r") {
             self.content(node, Some(node));
-        } else if let Some(local) = EDGED.iter().find(|local| doc.is(node, W_NS, local)) {
+        } else if let Some(local) = EDGED.iter().find(|local| doc.is(node, W, local)) {
             self.edged(node, local);
-        } else if THROUGH.iter().any(|local| doc.is(node, W_NS, local)) {
+        } else if THROUGH.iter().any(|local| doc.is(node, W, local)) {
             self.content(node, run);
         } else {
             self.anchor(node, run);
@@ -473,7 +473,7 @@ impl Reader<'_, '_> {
     fn edged(&mut self, node: NodeId, local: &str) {
         let doc = self.source.doc;
         let content = if local == "sdt" {
-            doc.child(node, W_NS, "sdtContent").unwrap_or(node)
+            doc.child(node, W, "sdtContent").unwrap_or(node)
         } else {
             node
         };
@@ -512,11 +512,11 @@ impl Reader<'_, '_> {
                 .find_map(|namespace| doc.attribute(node, Some(namespace), "id"))
                 .and_then(|id| (self.source.targets)(id))
                 .or_else(|| {
-                    doc.attribute(node, Some(W_NS), "anchor")
+                    doc.attribute(node, Some(W), "anchor")
                         .map(|a| format!("#{a}"))
                 })
                 .unwrap_or_default(),
-            "fldSimple" => (doc.attribute(node, Some(W_NS), "instr"))
+            "fldSimple" => (doc.attribute(node, Some(W), "instr"))
                 .unwrap_or_default()
                 .trim()
                 .to_owned(),
@@ -539,7 +539,7 @@ impl Reader<'_, '_> {
     /// or another element that the story tree does not know, which compares by its markup.
     fn anchor(&mut self, node: NodeId, run: Option<NodeId>) {
         let doc = self.source.doc;
-        let key = if doc.is(node, W_NS, "instrText") {
+        let key = if doc.is(node, W, "instrText") {
             format!("instr\u{4}{}", doc.text_content(node).trim())
         } else if let Some((endnote, _)) = note_reference(doc, node) {
             (if endnote { "endnote" } else { "footnote" }).to_owned()
@@ -629,7 +629,7 @@ impl Reader<'_, '_> {
 
 /// The properties of the run `run` of `doc` as they compare.
 pub(super) fn run_properties(doc: &XmlDoc, run: NodeId) -> String {
-    (doc.child(run, W_NS, "rPr")).map_or_default(|rpr| canonical(doc, rpr, &UNSEEN_RUN_PROPERTIES))
+    (doc.child(run, W, "rPr")).map_or_default(|rpr| canonical(doc, rpr, &UNSEEN_RUN_PROPERTIES))
 }
 
 /// Whether the character `next` starts a new piece after the text `before` of one class.
@@ -668,7 +668,7 @@ const fn is_cjk(ch: char) -> bool {
 /// without those inside one of them.
 fn collect(doc: &XmlDoc, node: NodeId, local: &str, out: &mut Vec<NodeId>) {
     for child in doc.child_elements(node) {
-        if doc.is(child, W_NS, local) {
+        if doc.is(child, W, local) {
             out.push(child);
         } else {
             collect(doc, child, local, out);
@@ -678,10 +678,11 @@ fn collect(doc: &XmlDoc, node: NodeId, local: &str, out: &mut Vec<NodeId>) {
 
 /// The children of the properties `node` as they compare: each child element but those of
 /// `skip`, each as [`canonical_element`] gives it.
-pub(super) fn canonical(doc: &XmlDoc, node: NodeId, skip: &[&str]) -> String {
+#[must_use]
+pub fn canonical(doc: &XmlDoc, node: NodeId, skip: &[&str]) -> String {
     let mut out = String::new();
     for child in doc.child_elements(node) {
-        if !skip.iter().any(|local| doc.is(child, W_NS, local)) {
+        if !skip.iter().any(|local| doc.is(child, W, local)) {
             out.push_str(&canonical_element(doc, child, &no_target));
         }
     }
@@ -726,7 +727,7 @@ pub(super) fn canonical_element(
         out.push_str(&attribute);
     }
     out.push('>');
-    if !doc.is(node, W_NS, "txbxContent") {
+    if !doc.is(node, W, "txbxContent") {
         for &child in doc.children(node) {
             out.push_str(&canonical_element(doc, child, targets));
         }

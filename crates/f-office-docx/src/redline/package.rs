@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use f_office_opc::Relationship;
 use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
+use super::RedlineFault;
 use super::carry::Carry;
 use super::compare::{Compare, Note, Shared, Side, needed};
 use super::import::{Import, Packages, RELATIONSHIP_ATTRIBUTES};
@@ -27,8 +28,9 @@ use super::markup::{Names, slice};
 use super::stage::Stage;
 use super::story::{Block, Source, canonical};
 use super::write::{Edits, Marks, Renumber};
-use super::{W_NS, controls, editable, package_error, part_error};
-use crate::edit::{EditError, EditLimits, TrackChanges};
+use super::{controls, editable, package_error, part_error};
+use crate::ns::W;
+use crate::patch::{EditLimits, TrackChanges};
 
 /// The slots of a section's headers and footers.
 const SLOTS: [&str; 3] = ["default", "first", "even"];
@@ -78,7 +80,7 @@ impl<'a> Docx<'a> {
         package: &'a f_office_opc::Package,
         main: &'a str,
         limits: &EditLimits,
-    ) -> Result<Self, EditError> {
+    ) -> Result<Self, RedlineFault> {
         let mut docx = Self {
             package,
             main,
@@ -104,7 +106,7 @@ impl<'a> Docx<'a> {
         Ok(docx)
     }
 
-    fn load_relationships(&mut self, part: &str) -> Result<Vec<Relationship>, EditError> {
+    fn load_relationships(&mut self, part: &str) -> Result<Vec<Relationship>, RedlineFault> {
         let rels = (self.package.relationships(part))
             .map_err(package_error)?
             .relationships
@@ -134,7 +136,7 @@ impl<'a> Docx<'a> {
             let mut stack: Vec<NodeId> = doc.root().into_iter().collect();
             while let Some(node) = stack.pop() {
                 if let Some(id) = doc
-                    .attribute(node, Some(W_NS), "id")
+                    .attribute(node, Some(W), "id")
                     .and_then(|id| id.parse::<u64>().ok())
                 {
                     highest = highest.max(Some(id));
@@ -180,12 +182,12 @@ struct Section {
 fn sections(doc: &XmlDoc, body: NodeId, rels: &[Relationship]) -> Vec<Section> {
     let mut nodes = Vec::new();
     for child in doc.child_elements(body) {
-        let inner = (doc.child(child, W_NS, "pPr")).and_then(|ppr| doc.child(ppr, W_NS, "sectPr"));
-        if doc.is(child, W_NS, "p")
+        let inner = (doc.child(child, W, "pPr")).and_then(|ppr| doc.child(ppr, W, "sectPr"));
+        if doc.is(child, W, "p")
             && let Some(sect) = inner
         {
             nodes.push(sect);
-        } else if doc.is(child, W_NS, "sectPr") {
+        } else if doc.is(child, W, "sectPr") {
             nodes.push(child);
         }
     }
@@ -208,13 +210,11 @@ fn own_references(
     for child in doc.child_elements(sect) {
         let Some(kind) = REFERENCES
             .iter()
-            .position(|(local, _)| doc.is(child, W_NS, local))
+            .position(|(local, _)| doc.is(child, W, local))
         else {
             continue;
         };
-        let slot = doc
-            .attribute(child, Some(W_NS), "type")
-            .unwrap_or("default");
+        let slot = doc.attribute(child, Some(W), "type").unwrap_or("default");
         let id = (RELATIONSHIP_ATTRIBUTES.iter())
             .find_map(|namespace| doc.attribute(child, Some(namespace), "id"));
         let target = id.and_then(|id| rels.iter().find(|rel| rel.id == id && !rel.external));
@@ -228,16 +228,15 @@ fn own_references(
 /// The body of the main part `part`.
 fn body(part: &XmlPart) -> Option<NodeId> {
     let doc = part.original();
-    doc.child(doc.root().ok()?, W_NS, "body")
+    doc.child(doc.root().ok()?, W, "body")
 }
 
 /// The note `local` of the notes part `part` whose `w:id` is `id`.
 fn note_node(part: &XmlPart, local: &str, id: &str) -> Option<NodeId> {
     let doc = part.original();
     let root = doc.root().ok()?;
-    doc.child_elements(root).find(|&note| {
-        doc.is(note, W_NS, local) && doc.attribute(note, Some(W_NS), "id") == Some(id)
-    })
+    doc.child_elements(root)
+        .find(|&note| doc.is(note, W, local) && doc.attribute(note, Some(W), "id") == Some(id))
 }
 
 /// The comparison of the stories of a redline's packages.
@@ -245,7 +244,7 @@ pub(super) fn compare(
     packages: &Packages<'_>,
     track: &TrackChanges,
     limits: &EditLimits,
-) -> Result<Outcome, EditError> {
+) -> Result<Outcome, RedlineFault> {
     let original = Docx::read(packages.original, packages.original_main, limits)?;
     let revised = Docx::read(packages.revised, packages.revised_main, limits)?;
     let above = original.highest_id().max(revised.highest_id());
@@ -344,7 +343,7 @@ struct Story<'s> {
 
 impl Run<'_, '_, '_> {
     /// Compares every story of the two packages and plans their edits.
-    fn stories(&mut self) -> Result<(), EditError> {
+    fn stories(&mut self) -> Result<(), RedlineFault> {
         let (main, revised_main) = (self.original.main, self.revised.main);
         let (Some(old), Some(new)) = (
             self.original.parts.get(main),
@@ -475,7 +474,7 @@ impl Run<'_, '_, '_> {
 
     /// Compares the headers and footers of the paired sections `one` and `two`; gives the
     /// references of the new headers and footers that the original's section gains.
-    fn headers(&mut self, one: &Section, two: &Section) -> Result<String, EditError> {
+    fn headers(&mut self, one: &Section, two: &Section) -> Result<String, RedlineFault> {
         let mut added = String::new();
         let keys: HashSet<(usize, usize)> = one.own.keys().chain(two.own.keys()).copied().collect();
         let mut keys: Vec<(usize, usize)> = keys.into_iter().collect();
@@ -529,7 +528,7 @@ impl Run<'_, '_, '_> {
         sect: NodeId,
         (kind, slot): (usize, usize),
         b: &str,
-    ) -> Result<String, EditError> {
+    ) -> Result<String, RedlineFault> {
         let (original, revised) = (self.original, self.revised);
         let (Some(new), Some(old_main)) = (revised.parts.get(b), original.parts.get(original.main))
         else {
@@ -569,7 +568,7 @@ impl Run<'_, '_, '_> {
         new: &XmlPart,
         name: &str,
         rels: &[Relationship],
-    ) -> Result<Vec<u8>, EditError> {
+    ) -> Result<Vec<u8>, RedlineFault> {
         let doc = new.original();
         let root = doc.root().map_err(part_error)?;
         let (open, close) = tags(new, root);
@@ -615,7 +614,7 @@ impl Run<'_, '_, '_> {
         for &child in doc.children(root) {
             let block = blocks.iter().any(|block| block.node() == child);
             markup.push_str(
-                &match (block, Some(child) == last && doc.is(child, W_NS, "p")) {
+                &match (block, Some(child) == last && doc.is(child, W, "p")) {
                     (true, true) => marker.paragraph(child, Mark::Inserted, true, None),
                     (true, false) => marker.block(child, Mark::Inserted),
                     (false, _) => marker.copy(child),
@@ -644,10 +643,8 @@ impl Run<'_, '_, '_> {
             let doc = part.original();
             (doc.children(node).iter().copied())
                 .filter(|&child| {
-                    let reference = REFERENCES
-                        .iter()
-                        .any(|(local, _)| doc.is(child, W_NS, local));
-                    reference == references && !doc.is(child, W_NS, "sectPrChange")
+                    let reference = REFERENCES.iter().any(|(local, _)| doc.is(child, W, local));
+                    reference == references && !doc.is(child, W, "sectPrChange")
                 })
                 .filter_map(|child| slice(part, child))
                 .collect()
@@ -681,7 +678,7 @@ impl Run<'_, '_, '_> {
     /// Compares the notes that the stories' references pair, deletes the content of the notes
     /// whose references go, and brings the new notes into the original with their content
     /// inserted.
-    fn compare_notes(&mut self) -> Result<(), EditError> {
+    fn compare_notes(&mut self) -> Result<(), RedlineFault> {
         let notes = std::mem::take(&mut self.notes);
         for note in &notes {
             self.note(note);
@@ -730,7 +727,7 @@ impl Run<'_, '_, '_> {
     /// Brings the new notes of the kind `endnote`, of the notes part whose relationship's type
     /// ends with `end`, into the original with their content inserted: into the original's
     /// notes part, or into a new one with the revised part's special notes.
-    fn new_notes(&mut self, endnote: bool, end: &str, local: &str) -> Result<(), EditError> {
+    fn new_notes(&mut self, endnote: bool, end: &str, local: &str) -> Result<(), RedlineFault> {
         let (original, revised) = (self.original, self.revised);
         let new_ones: Vec<_> = (self.shared.carry.notes.iter())
             .filter(|note| note.endnote == endnote)
@@ -782,7 +779,7 @@ impl Run<'_, '_, '_> {
             let doc = new.original();
             let (open, close) = tags(new, new_root);
             let special: String = (doc.child_elements(new_root))
-                .filter(|&child| doc.attribute(child, Some(W_NS), "type").is_some())
+                .filter(|&child| doc.attribute(child, Some(W), "type").is_some())
                 .filter_map(|child| slice(new, child))
                 .collect();
             let xml = format!(
@@ -820,7 +817,7 @@ impl Run<'_, '_, '_> {
     /// relationships, with the IDs of the changes numbered in the order of the document; or,
     /// when a comparison found content controls that pair with none, takes those out of the
     /// original to compare again.
-    fn finish(self, packages: &Packages<'_>) -> Result<Outcome, EditError> {
+    fn finish(self, packages: &Packages<'_>) -> Result<Outcome, RedlineFault> {
         let Self {
             original,
             edits,
@@ -870,7 +867,7 @@ fn without_controls(
     original: &Docx<'_>,
     dropped: BTreeMap<String, Vec<NodeId>>,
     mut stage: Stage<'_>,
-) -> Result<Outcome, EditError> {
+) -> Result<Outcome, RedlineFault> {
     for (name, nodes) in dropped {
         let Some(part) = original.parts.get(&name) else {
             continue;

@@ -3,17 +3,18 @@
 use f_office_xml::{Document as XmlDoc, Limits};
 
 use super::{Step, steps};
+use crate::ns::{STRICT_ALIASES, W};
 use crate::redline::story::{Source, Token};
-use crate::redline::{W_NS, XML_ALIASES};
 
 /// The tokens of the paragraph `paragraph`, whose hyperlinks name `https://example.org/{id}`.
 fn tokens(paragraph: &str) -> Vec<Token> {
     let xml = format!(
-        r#"<w:document xmlns:w="{W_NS}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{paragraph}</w:body></w:document>"#
+        r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{paragraph}</w:body></w:document>"#
     );
-    let doc = XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), XML_ALIASES).unwrap();
-    let body = doc.child(doc.root().unwrap(), W_NS, "body").unwrap();
-    let node = doc.child(body, W_NS, "p").unwrap();
+    let doc =
+        XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), STRICT_ALIASES).unwrap();
+    let body = doc.child(doc.root().unwrap(), W, "body").unwrap();
+    let node = doc.child(body, W, "p").unwrap();
     let targets = |id: &str| Some(format!("https://example.org/{id}"));
     Source {
         doc: &doc,

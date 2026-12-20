@@ -10,11 +10,12 @@ use std::collections::{HashMap, HashSet};
 use f_office_opc::Relationship;
 use f_office_xml::{Document as XmlDoc, Limits};
 
+use super::RedlineFault;
 use super::import::{Import, RELATIONSHIP_ATTRIBUTES};
 use super::markup::{ElementAttribute, PayloadXml, attributes};
+use super::part_error;
 use super::write::Marks;
-use super::{W_NS, W_STRICT_NS, part_error};
-use crate::edit::EditError;
+use crate::ns::{W, W_STRICT};
 
 /// `WordprocessingDrawing` namespaces (transitional and strict) for `wp:docPr/@id`.
 const WP_NAMESPACES: [&str; 2] = [
@@ -110,7 +111,7 @@ impl<'a> Carry<'a> {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when a relationship's part does not come into the original, or
+    /// Returns [`RedlineFault`] when a relationship's part does not come into the original, or
     /// when a new value does not go into the markup.
     pub(super) fn carried(
         &mut self,
@@ -119,7 +120,7 @@ impl<'a> Carry<'a> {
         markup: &str,
         scope: &[(String, String)],
         limits: &Limits,
-    ) -> Result<String, EditError> {
+    ) -> Result<String, RedlineFault> {
         let Some(payload) = PayloadXml::read(markup, scope, limits) else {
             return Ok(markup.to_owned());
         };
@@ -145,7 +146,7 @@ impl<'a> Carry<'a> {
         marks: &mut Marks<'_>,
         (part, rels): (&str, &[Relationship]),
         attribute: &ElementAttribute,
-    ) -> Result<Option<String>, EditError> {
+    ) -> Result<Option<String>, RedlineFault> {
         let value = &attribute.value;
         if (attribute.namespace.as_deref()).is_some_and(|ns| RELATIONSHIP_ATTRIBUTES.contains(&ns))
         {
@@ -216,7 +217,7 @@ impl<'a> Carry<'a> {
 }
 
 fn is_w_namespace(ns: Option<&str>) -> bool {
-    matches!(ns, Some(W_NS | W_STRICT_NS))
+    matches!(ns, Some(W | W_STRICT))
 }
 
 fn is_bookmark_id(attr: &ElementAttribute) -> bool {

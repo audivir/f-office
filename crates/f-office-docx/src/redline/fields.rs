@@ -15,24 +15,26 @@
 use f_office_opc::Package;
 use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, XmlPart, escaped};
 
+use super::RedlineFault;
 use super::import::RELATIONSHIP_ATTRIBUTES;
 use super::markup::{Names, place, replace_node, start_tag};
 use super::package::STORIES;
 use super::stage::Stage;
-use super::{W_NS, editable, package_error, part_error};
-use crate::edit::{EditError, EditLimits};
+use super::{editable, package_error, part_error};
+use crate::ns::W;
+use crate::patch::EditLimits;
 
 /// The redline `docx` with each hyperlink of its stories (the main part, the headers and
 /// footers, and the notes) that a change touches written as a HYPERLINK field.
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when the redline's package or a story part does not read, or when the
+/// Returns [`RedlineFault`] when the redline's package or a story part does not read, or when the
 /// package cannot be written with the new parts.
 pub(super) fn with_touched_hyperlinks_as_fields(
     docx: Vec<u8>,
     limits: &EditLimits,
-) -> Result<Vec<u8>, EditError> {
+) -> Result<Vec<u8>, RedlineFault> {
     let package = Package::open(&docx, &limits.package).map_err(package_error)?;
     let main = package.main_document().map_err(package_error)?;
     let mut names = vec![main.clone()];
@@ -63,7 +65,7 @@ fn as_fields(
     package: &Package,
     name: &str,
     limits: &EditLimits,
-) -> Result<Option<XmlPart>, EditError> {
+) -> Result<Option<XmlPart>, RedlineFault> {
     let Some(mut part) = editable(package.part(name), &limits.package.xml)? else {
         return Ok(None);
     };
@@ -106,9 +108,9 @@ enum Mark {
 
 impl Mark {
     fn of(doc: &XmlDoc, node: NodeId) -> Option<Self> {
-        if doc.is(node, W_NS, "ins") {
+        if doc.is(node, W, "ins") {
             Some(Self::Inserted)
-        } else if doc.is(node, W_NS, "del") {
+        } else if doc.is(node, W, "del") {
             Some(Self::Deleted)
         } else {
             None
@@ -199,7 +201,7 @@ fn visit(
 ) {
     let doc = part.original();
     for child in doc.child_elements(node) {
-        if doc.is(child, W_NS, "hyperlink") {
+        if doc.is(child, W, "hyperlink") {
             if let Some(field) = field_of(part, child, outer, target) {
                 fields.push(field);
             }
@@ -216,7 +218,7 @@ fn touch(doc: &XmlDoc, link: NodeId, outer: Option<Mark>) -> Option<Touch> {
     }
     let mut kinds = doc.child_elements(link).filter_map(|child| {
         Mark::of(doc, child).map(Some).or_else(|| {
-            let marker = MARKERS.iter().any(|name| doc.is(child, W_NS, name));
+            let marker = MARKERS.iter().any(|name| doc.is(child, W, name));
             (!marker).then_some(None)
         })
     });
@@ -308,7 +310,7 @@ fn instruction(
         .iter()
         .find_map(|namespace| doc.attribute(link, Some(namespace), "id"))
         .and_then(target);
-    let bookmark = doc.attribute(link, Some(W_NS), "anchor");
+    let bookmark = doc.attribute(link, Some(W), "anchor");
     if address.is_none() && bookmark.is_none() {
         return None;
     }
@@ -320,13 +322,13 @@ fn instruction(
         push_argument(&mut out, Some("\\l"), bookmark);
     }
     for (switch, attribute) in [("\\t", "tgtFrame"), ("\\o", "tooltip")] {
-        if let Some(value) = doc.attribute(link, Some(W_NS), attribute) {
+        if let Some(value) = doc.attribute(link, Some(W), attribute) {
             push_argument(&mut out, Some(switch), value);
         }
     }
     let history = doc
-        .attribute(link, Some(W_NS), "history")
-        .is_some_and(|value| f_office_docx::on_off::read(value) == Some(true));
+        .attribute(link, Some(W), "history")
+        .is_some_and(|value| crate::on_off::read(value) == Some(true));
     if !history {
         out.push_str(" \\h");
     }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use f_office_xml::{Document as XmlDoc, Limits, XmlPart};
 
 use super::touched_hyperlinks_as_fields;
-use crate::redline::XML_ALIASES;
+use crate::ns::STRICT_ALIASES;
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -16,8 +16,12 @@ fn rewritten(content: &str) -> Option<String> {
     let xml = format!(
         r#"<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body><w:p>{content}</w:p></w:body></w:document>"#
     );
-    let mut part =
-        XmlPart::parse(Arc::from(xml.into_bytes()), &Limits::default(), XML_ALIASES).unwrap();
+    let mut part = XmlPart::parse(
+        Arc::from(xml.into_bytes()),
+        &Limits::default(),
+        STRICT_ALIASES,
+    )
+    .unwrap();
     let target = |id: &str| (id == "rId1").then(|| "https://example.com/guide".to_owned());
     touched_hyperlinks_as_fields(&mut part, &target)
         .unwrap()
@@ -142,13 +146,17 @@ fn a_part_whose_main_namespace_has_no_prefix_declares_one_for_the_field_attribut
     let xml = format!(
         r#"<document xmlns="{W}" xmlns:r="{R}"><body><p><hyperlink r:id="rId1"><ins w:id="1" xmlns:w="{W}" w:author="A"><r><t>guide</t></r></ins></hyperlink></p></body></document>"#
     );
-    let mut part =
-        XmlPart::parse(Arc::from(xml.into_bytes()), &Limits::default(), XML_ALIASES).unwrap();
+    let mut part = XmlPart::parse(
+        Arc::from(xml.into_bytes()),
+        &Limits::default(),
+        STRICT_ALIASES,
+    )
+    .unwrap();
     let target = |_: &str| Some("https://example.com/guide".to_owned());
     assert!(touched_hyperlinks_as_fields(&mut part, &target).unwrap());
     let out = String::from_utf8(part.to_bytes()).unwrap();
     assert!(out.contains(&format!(
         r#"<fldChar xmlns:w="{W}" w:fldCharType="begin"/>"#
     )));
-    XmlDoc::parse_with_aliases(out.as_bytes(), &Limits::default(), XML_ALIASES).unwrap();
+    XmlDoc::parse_with_aliases(out.as_bytes(), &Limits::default(), STRICT_ALIASES).unwrap();
 }

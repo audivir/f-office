@@ -26,14 +26,14 @@ use std::collections::{HashMap, HashSet};
 use f_office_opc::Relationship;
 use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
-use super::W_NS;
+use super::RedlineFault;
 use super::align::align_alike;
 use super::carry::Carry;
 use super::marked::{Mark, Marker, declaration};
 use super::markup::{Names, slice, undeclared};
 use super::story::{Block, Paragraph, Row, Source, Table, block_words, canonical, note_reference};
 use super::write::{Edits, Marks};
-use crate::edit::EditError;
+use crate::ns::W;
 
 /// The least likeness, of 1000, of two blocks that pair.
 const MIN_LIKENESS: u32 = 400;
@@ -100,7 +100,7 @@ pub(super) struct Shared<'a, 't> {
     pub(super) marks: Marks<'t>,
     pub(super) carry: Carry<'a>,
     pub(super) next_move: u64,
-    pub(super) fault: Option<EditError>,
+    pub(super) fault: Option<RedlineFault>,
     pub(super) limits: &'a f_office_xml::Limits,
 }
 
@@ -246,7 +246,7 @@ impl<'t> Compare<'_, '_, 't> {
             return self.deleted(block, false, None);
         };
         self.deleted_notes(paragraph.node);
-        let ppr = self.old.doc().child(paragraph.node, W_NS, "pPr");
+        let ppr = self.old.doc().child(paragraph.node, W, "pPr");
         let mut marker = self.marker_old();
         let inserted = marker.marks.empty(marker.names, "ins");
         let deleted = marker.marks.empty(marker.names, "del");
@@ -495,8 +495,8 @@ impl<'t> Compare<'_, '_, 't> {
     /// `nodes.0` with a record `record` of the original's, when the two differ.
     fn properties_change(&mut self, (old, new): (NodeId, NodeId), local: &str, record: &str) {
         let (old_doc, new_doc) = (self.old.doc(), self.new.doc());
-        let one = old_doc.child(old, W_NS, local);
-        let two = new_doc.child(new, W_NS, local);
+        let one = old_doc.child(old, W, local);
+        let two = new_doc.child(new, W, local);
         let compared = |doc: &XmlDoc, node: Option<NodeId>| {
             node.map_or_default(|node| canonical(doc, node, &[record]))
         };
@@ -526,8 +526,8 @@ impl<'t> Compare<'_, '_, 't> {
     fn grid_change(&mut self, old: NodeId, new: NodeId) {
         let (old_doc, new_doc) = (self.old.doc(), self.new.doc());
         let (Some(one), Some(two)) = (
-            old_doc.child(old, W_NS, "tblGrid"),
-            new_doc.child(new, W_NS, "tblGrid"),
+            old_doc.child(old, W, "tblGrid"),
+            new_doc.child(new, W, "tblGrid"),
         ) else {
             return;
         };
@@ -550,7 +550,7 @@ pub(super) fn children_markup(part: &XmlPart, node: Option<NodeId>, record: &str
     let doc = part.original();
     (node.into_iter())
         .flat_map(|node| doc.children(node).iter().copied())
-        .filter(|&child| !doc.is(child, W_NS, record))
+        .filter(|&child| !doc.is(child, W, record))
         .filter_map(|child| slice(part, child))
         .collect()
 }

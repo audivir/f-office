@@ -19,11 +19,7 @@ use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPa
 
 use super::super::markup::{Names, place, replace_node, slice, start_tag};
 use super::super::write::needs_preserve;
-use super::super::{M_NS, W_NS};
-
-/// The namespace of markup compatibility, whose `mc:AlternateContent` holds a choice and a
-/// fallback of the same content.
-const MC_NS: &str = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+use crate::ns::{M, MC, W};
 
 /// The elements that stand in a paragraph's text as one character and hold no paragraph.
 const ONE_UNIT: [&str; 11] = [
@@ -81,7 +77,7 @@ impl Kind {
 
     fn of(doc: &XmlDoc, node: NodeId) -> Option<Self> {
         (Self::ALL.iter())
-            .find(|(local, _)| doc.is(node, W_NS, local))
+            .find(|(local, _)| doc.is(node, W, local))
             .map(|&(_, kind)| kind)
     }
 
@@ -207,15 +203,15 @@ impl<'d> Walk<'d> {
             return;
         };
         let local = element.name.local;
-        if doc.is(node, M_NS, "oMath") || doc.is(node, M_NS, "oMathPara") {
+        if doc.is(node, M, "oMath") || doc.is(node, M, "oMathPara") {
             self.unit(node, 0);
             return;
         }
-        if doc.is(node, MC_NS, "AlternateContent") && self.run.is_some() {
+        if doc.is(node, MC, "AlternateContent") && self.run.is_some() {
             self.holder(node);
             return;
         }
-        if doc.is(node, W_NS, local) {
+        if doc.is(node, W, local) {
             self.word(node, parent, local);
         } else {
             self.children(node);
@@ -301,7 +297,7 @@ impl<'d> Walk<'d> {
         self.open.push(Some(index));
         let outer = self.run.take();
         for &child in self.doc.children(node) {
-            if !self.doc.is(child, W_NS, "pPr") {
+            if !self.doc.is(child, W, "pPr") {
                 self.visit(child, node);
             }
         }
@@ -339,17 +335,17 @@ impl<'d> Walk<'d> {
 
     fn mark_removed(&self, paragraph: NodeId) -> bool {
         let doc = self.doc;
-        doc.child(paragraph, W_NS, "pPr")
-            .and_then(|properties| doc.child(properties, W_NS, "rPr"))
+        doc.child(paragraph, W, "pPr")
+            .and_then(|properties| doc.child(properties, W, "rPr"))
             .is_some_and(|mark| {
-                (self.removed().iter()).any(|local| doc.child(mark, W_NS, local).is_some())
+                (self.removed().iter()).any(|local| doc.child(mark, W, local).is_some())
             })
     }
 
     fn row_removed(&self, row: NodeId) -> bool {
         let doc = self.doc;
-        doc.child(row, W_NS, "trPr").is_some_and(|properties| {
-            (self.removed().iter()).any(|local| doc.child(properties, W_NS, local).is_some())
+        doc.child(row, W, "trPr").is_some_and(|properties| {
+            (self.removed().iter()).any(|local| doc.child(properties, W, local).is_some())
         })
     }
 
@@ -388,19 +384,18 @@ pub(super) fn take_out(part: &XmlPart) -> Result<Option<(XmlPart, Vec<Anchor>)>,
     let mut removed: Vec<(Range<usize>, NodeId)> = Vec::with_capacity(walk.found.len());
     for found in &walk.found {
         let run = found.run.filter(|&run| {
-            let mut content =
-                (doc.child_elements(run)).filter(|&child| !doc.is(child, W_NS, "rPr"));
+            let mut content = (doc.child_elements(run)).filter(|&child| !doc.is(child, W, "rPr"));
             found.kind == Kind::Reference
                 && content.next() == Some(found.node)
                 && content.next().is_none()
         });
         let node = run.unwrap_or(found.node);
         removed.push((doc.span(node)?, node));
-        let Some(id) = doc.attribute(found.node, Some(W_NS), "id") else {
+        let Some(id) = doc.attribute(found.node, Some(W), "id") else {
             continue;
         };
         let properties = (found.kind == Kind::Reference)
-            .then(|| found.run.and_then(|run| doc.child(run, W_NS, "rPr")))
+            .then(|| found.run.and_then(|run| doc.child(run, W, "rPr")))
             .flatten()
             .and_then(|properties| slice(part, properties));
         anchors.push(Anchor {
@@ -507,7 +502,7 @@ impl<'d> Layout<'d> {
     /// The content elements of `run`: its child elements without its properties.
     fn content(&self, run: NodeId) -> Vec<NodeId> {
         (self.doc.child_elements(run))
-            .filter(|&child| !self.doc.is(child, W_NS, "rPr"))
+            .filter(|&child| !self.doc.is(child, W, "rPr"))
             .collect()
     }
 
@@ -527,7 +522,7 @@ impl<'d> Layout<'d> {
             _ => {
                 let mark = ["ins", "del", "moveTo", "moveFrom"]
                     .iter()
-                    .any(|local| doc.is(holder, W_NS, local));
+                    .any(|local| doc.is(holder, W, local));
                 let first = doc.child_elements(holder).next() == Some(run);
                 Point::Before(if hoist && mark && first { holder } else { run })
             }
@@ -541,7 +536,7 @@ impl<'d> Layout<'d> {
             return Point::After(unit.node);
         };
         let content = self.content(run);
-        let chars = if doc.is(unit.node, W_NS, "t") || doc.is(unit.node, W_NS, "delText") {
+        let chars = if doc.is(unit.node, W, "t") || doc.is(unit.node, W, "delText") {
             doc.text_content(unit.node).chars().count()
         } else {
             1
@@ -565,7 +560,7 @@ impl<'d> Layout<'d> {
     /// The point at the start of the content of the paragraph `paragraph`, which has no text.
     fn inside(&self, paragraph: NodeId) -> Point {
         let doc = self.doc;
-        if let Some(properties) = doc.child(paragraph, W_NS, "pPr") {
+        if let Some(properties) = doc.child(paragraph, W, "pPr") {
             return Point::After(properties);
         }
         match doc.children(paragraph).first() {
@@ -663,11 +658,11 @@ fn split_run(part: &XmlPart, run: NodeId, cuts: &[(usize, usize, &str)]) -> Opti
     let names = Names::of(doc, run);
     let prefix = &names.prefix;
     let open = start_tag(part, run)?;
-    let properties = (doc.child(run, W_NS, "rPr"))
+    let properties = (doc.child(run, W, "rPr"))
         .and_then(|properties| slice(part, properties))
         .unwrap_or_default();
     let content: Vec<NodeId> = (doc.child_elements(run))
-        .filter(|&child| !doc.is(child, W_NS, "rPr"))
+        .filter(|&child| !doc.is(child, W, "rPr"))
         .collect();
     let mut out = format!("{open}{properties}");
     for (index, &child) in content.iter().enumerate() {
@@ -678,7 +673,7 @@ fn split_run(part: &XmlPart, run: NodeId, cuts: &[(usize, usize, &str)]) -> Opti
         here.sort_by_key(|&(char, _)| char);
         let text_local = ["t", "delText"]
             .into_iter()
-            .find(|local| doc.is(child, W_NS, local));
+            .find(|local| doc.is(child, W, local));
         let Some(local) = text_local.filter(|_| here.iter().any(|&(char, _)| char > 0)) else {
             for (_, markup) in here {
                 let _ = write!(out, "</{prefix}r>{markup}{open}{properties}");

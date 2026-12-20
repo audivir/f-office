@@ -7,9 +7,9 @@ use std::ops::Range;
 
 use f_office_xml::{Document as XmlDoc, NodeId};
 
-use super::W_NS;
 use super::story::is_marker;
 use super::write::{Action, Piece};
+use crate::ns::W;
 
 /// The place of new content at a piece of a run: a place in the text of a `w:t` element, or
 /// before or after another child of the run.
@@ -70,10 +70,10 @@ impl RunPlan {
     pub(super) fn pieces(&self, doc: &XmlDoc, run: NodeId) -> Vec<Piece> {
         let mut out = Vec::new();
         for &child in doc.children(run) {
-            if doc.is(child, W_NS, "rPr") {
+            if doc.is(child, W, "rPr") {
                 continue;
             }
-            if doc.is(child, W_NS, "t") {
+            if doc.is(child, W, "t") {
                 self.text_pieces(doc, child, &mut out);
                 continue;
             }

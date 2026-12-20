@@ -1,19 +1,16 @@
-//! The documents of a redline with their own tracked changes accepted.
+//! The operations that accept the tracked changes of a redline's documents.
 //!
 //! A comparison of two documents reads each of them as if every tracked change in it were
 //! accepted, in the main document and in its headers, footers, footnotes, endnotes and comments:
 //! the redline holds only its own changes, from the accepted text of the original to the
 //! accepted text of the revised document.
 
-use std::borrow::Cow;
-
-use f_office_docx::{Options as DocxOptions, PreparedDocx};
 use f_office_opc::Package;
 use f_office_xml::{Document as XmlDoc, NodeId};
 
-use super::{W_NS, XML_ALIASES, docx_as_edit_error, package_error};
-use crate::Target;
-use crate::edit::{At, EditError, EditLimits, EditOptions, Operation, Verb, apply};
+use super::{RedlineFault, package_error};
+use crate::ns::{STRICT_ALIASES, W};
+use crate::patch::{At, EditLimits, Operation, Verb};
 
 /// The last segment of the relationship types of the main part's stories other than its own
 /// body, which can hold tracked changes.
@@ -46,18 +43,15 @@ const CHANGES: [&str; 22] = [
     "customXmlMoveToRangeStart",
 ];
 
-/// `docx` with every tracked change of its stories accepted, or `docx` itself when none holds
-/// one.
+/// The operations of an edit list that accept every tracked change of the stories of
+/// `package`: one for each story part that holds a change, the main part first; none when no
+/// story holds one.
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when the package or a story does not read, or when accepting the
-/// changes fails.
-pub(super) fn with_changes_accepted<'a>(
-    docx: &'a [u8],
-    limits: &EditLimits,
-) -> Result<Cow<'a, [u8]>, EditError> {
-    let package = Package::open(docx, &limits.package).map_err(package_error)?;
+/// Returns [`RedlineFault`] when the package has no main part, or its relationships do not
+/// read.
+pub fn acceptances(package: &Package, limits: &EditLimits) -> Result<Vec<Operation>, RedlineFault> {
     let main = package.main_document().map_err(package_error)?;
     let stories = package
         .relationships(&main)
@@ -72,7 +66,7 @@ pub(super) fn with_changes_accepted<'a>(
         })
         .map(|relationship| Some(relationship.target.clone()))
         .collect::<Vec<_>>();
-    let operations = std::iter::once(None)
+    Ok(std::iter::once(None)
         .chain(stories)
         .filter(|part| {
             package
@@ -85,26 +79,17 @@ pub(super) fn with_changes_accepted<'a>(
             operation.at = Some(At::AllRevisions);
             operation
         })
-        .collect::<Vec<_>>();
-    if operations.is_empty() {
-        return Ok(Cow::Borrowed(docx));
-    }
-    let blocks = PreparedDocx::open(package, &DocxOptions::default())
-        .map_err(docx_as_edit_error)?
-        .text_blocks();
-    let options = EditOptions::with_limits(*limits);
-    let accepted = apply(docx, &blocks, &operations, Target::default(), &options)?;
-    Ok(Cow::Owned(accepted.value.docx))
+        .collect())
 }
 
 /// Whether the part `xml` holds an element of a tracked change. A part that does not parse
 /// holds none that F-Office could accept.
 fn holds_changes(xml: &[u8], limits: &EditLimits) -> bool {
-    XmlDoc::parse_with_aliases(xml, &limits.package.xml, XML_ALIASES)
+    XmlDoc::parse_with_aliases(xml, &limits.package.xml, STRICT_ALIASES)
         .is_ok_and(|doc| doc.root().is_ok_and(|root| has_change(&doc, root)))
 }
 
 fn has_change(doc: &XmlDoc, node: NodeId) -> bool {
     doc.child_elements(node)
-        .any(|child| CHANGES.iter().any(|name| doc.is(child, W_NS, name)) || has_change(doc, child))
+        .any(|child| CHANGES.iter().any(|name| doc.is(child, W, name)) || has_change(doc, child))
 }

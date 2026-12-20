@@ -8,8 +8,8 @@ use std::sync::Arc;
 use f_office_opc::{Package, PartChange, write_package};
 use f_office_xml::XmlPart;
 
+use super::RedlineFault;
 use super::{package_error, part_error};
-use crate::edit::{EditError, EditFault};
 
 /// A part of a stage.
 enum Staged {
@@ -43,13 +43,13 @@ impl<'p> Stage<'p> {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when the part does not read from the package, or does not read as
+    /// Returns [`RedlineFault`] when the part does not read from the package, or does not read as
     /// XML within the package's limits.
     pub(super) fn xml(
         &mut self,
         name: &str,
         aliases: &[(&str, &str)],
-    ) -> Result<Option<&mut XmlPart>, EditError> {
+    ) -> Result<Option<&mut XmlPart>, RedlineFault> {
         if !self.parts.iter().any(|(staged, _)| staged == name) {
             let Some(bytes) = self.package.read_part(name).map_err(package_error)? else {
                 return Ok(None);
@@ -89,9 +89,9 @@ impl<'p> Stage<'p> {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when the package cannot be written with the parts within its
+    /// Returns [`RedlineFault`] when the package cannot be written with the parts within its
     /// limits.
-    pub(super) fn written(&self) -> Result<Option<Vec<u8>>, EditError> {
+    pub(super) fn written(&self) -> Result<Option<Vec<u8>>, RedlineFault> {
         let parts: Vec<(&str, Cow<'_, [u8]>, bool)> = (self.parts.iter())
             .filter_map(|(name, staged)| match staged {
                 Staged::Edited(part) => {
@@ -116,9 +116,6 @@ impl<'p> Stage<'p> {
             .collect();
         write_package(self.docx, &changes, self.package.limits())
             .map(Some)
-            .map_err(|error| EditError {
-                edit: None,
-                fault: EditFault::Write(error),
-            })
+            .map_err(RedlineFault::Write)
     }
 }

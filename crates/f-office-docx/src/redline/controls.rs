@@ -13,8 +13,8 @@ use std::ops::Range;
 
 use f_office_xml::{Error as XmlError, NodeKey, XmlPart};
 
-use super::W_NS;
 use super::markup::{place, replace_node};
+use crate::ns::W;
 
 /// Takes each content control of `part` whose markup the part as read holds at a span of
 /// `dropped` out of the part, and leaves the elements of its content in its place, each with a
@@ -35,7 +35,7 @@ pub(super) fn unwrap(part: &mut XmlPart, mut dropped: Vec<Range<usize>>) -> Resu
         }
         at = span.end;
         let control = part.key_at(span.start).ok_or(XmlError::NoSuchNode)?;
-        let content = (part.children(control)).find(|&child| part.is(child, W_NS, "sdtContent"));
+        let content = (part.children(control)).find(|&child| part.is(child, W, "sdtContent"));
         let elements: Vec<NodeKey> = content.map_or_else(Vec::new, |content| {
             (part.children(content))
                 .filter(|&child| part.name(child).is_some())

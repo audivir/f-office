@@ -14,14 +14,16 @@ use std::sync::Arc;
 use f_office_opc::{Package, Relationship};
 use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
+use super::super::RedlineFault;
 use super::super::import::{Import, Packages, RELATIONSHIP_ATTRIBUTES};
 use super::super::markup::{
     attributes, element_range, slice, undeclared, with_declarations, with_last_children,
 };
 use super::super::stage::Stage;
-use super::super::{W_NS, W_STRICT_NS, XML_ALIASES, package_error, part_error};
+use super::super::{package_error, part_error};
 use super::{Comment, Source};
-use crate::edit::{EditError, EditLimits};
+use crate::ns::{STRICT_ALIASES, W, W_STRICT};
+use crate::patch::EditLimits;
 
 /// The namespace of a paragraph's ID, `w14:paraId`.
 const W14_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordml";
@@ -70,13 +72,13 @@ impl Merge {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when a comments part or its relationships do not read.
+    /// Returns [`RedlineFault`] when a comments part or its relationships do not read.
     pub(super) fn plan(
         packages: &Packages<'_>,
         anchored: &[&str],
         main: &XmlDoc,
         limits: &EditLimits,
-    ) -> Result<Self, EditError> {
+    ) -> Result<Self, RedlineFault> {
         let source = related(packages.revised, packages.revised_main, COMMENTS)?;
         let target = related(packages.original, packages.original_main, COMMENTS)?;
         let mut merge = Self {
@@ -136,7 +138,7 @@ impl Merge {
     ///
     /// # Errors
     ///
-    /// Returns [`EditError`] when a part or its relationships do not read, or when the
+    /// Returns [`RedlineFault`] when a part or its relationships do not read, or when the
     /// comments cannot be put in their part.
     pub(super) fn stage(
         &self,
@@ -145,7 +147,7 @@ impl Merge {
         stage: &mut Stage<'_>,
         references: &[Comment],
         limits: &EditLimits,
-    ) -> Result<(), EditError> {
+    ) -> Result<(), RedlineFault> {
         let Some(source) = self.source.as_ref().filter(|_| !self.ids.is_empty()) else {
             return Ok(());
         };
@@ -200,7 +202,7 @@ impl Merge {
         in_scope: &[(String, String)],
         target_name: &str,
         limits: &EditLimits,
-    ) -> Result<HashMap<String, String>, EditError> {
+    ) -> Result<HashMap<String, String>, RedlineFault> {
         let held = (packages.revised.relationships(&source.rel.target))
             .map_err(package_error)?
             .relationships
@@ -234,7 +236,7 @@ impl Merge {
         source: &XmlPart,
         copied: &HashMap<String, String>,
         references: &[Comment],
-    ) -> Result<Option<XmlPart>, EditError> {
+    ) -> Result<Option<XmlPart>, RedlineFault> {
         let held_comments: Vec<(Comment, String)> = held.map_or_else(Vec::new, |part| {
             (comments(part.original()).into_iter())
                 .filter_map(|(id, node)| {
@@ -273,15 +275,15 @@ impl Merge {
         id: &str,
         in_scope: &[(String, String)],
         limits: &EditLimits,
-        mut relationship: impl FnMut(&str) -> Result<Option<String>, EditError>,
-    ) -> Result<Option<String>, EditError> {
+        mut relationship: impl FnMut(&str) -> Result<Option<String>, RedlineFault>,
+    ) -> Result<Option<String>, RedlineFault> {
         let doc = source.original();
         let mut copy = source.clone();
         let mut own = true;
         for attribute in attributes(doc, node) {
             let namespace = attribute.namespace.as_deref().unwrap_or_default();
             let new = match attribute.local.as_str() {
-                "id" if own && (namespace == W_NS || namespace == W_STRICT_NS) => {
+                "id" if own && (namespace == W || namespace == W_STRICT) => {
                     own = false;
                     Some(id.to_owned())
                 }
@@ -318,7 +320,7 @@ impl Merge {
         stage: &mut Stage<'_>,
         source_part: &XmlPart,
         limits: &EditLimits,
-    ) -> Result<(), EditError> {
+    ) -> Result<(), RedlineFault> {
         let Some(source) = related(packages.revised, packages.revised_main, EXTENDED)? else {
             return Ok(());
         };
@@ -392,7 +394,7 @@ impl Merge {
 
 /// Brings each part beside the comments that the revised document has and the redline lacks
 /// into the redline, as it is.
-fn beside(packages: &Packages<'_>, import: &mut Import<'_>) -> Result<(), EditError> {
+fn beside(packages: &Packages<'_>, import: &mut Import<'_>) -> Result<(), RedlineFault> {
     for suffix in BESIDE {
         if related(packages.original, packages.original_main, suffix)?.is_none()
             && let Some(beside) = related(packages.revised, packages.revised_main, suffix)?
@@ -405,7 +407,7 @@ fn beside(packages: &Packages<'_>, import: &mut Import<'_>) -> Result<(), EditEr
 
 /// The part that the part `source` of `package` names by its first relationship whose type
 /// ends with `suffix`, with its XML; none when there is none or it is not UTF-8 text.
-fn related(package: &Package, source: &str, suffix: &str) -> Result<Option<Related>, EditError> {
+fn related(package: &Package, source: &str, suffix: &str) -> Result<Option<Related>, RedlineFault> {
     let relationships = package.relationships(source).map_err(package_error)?;
     let Some(rel) = (relationships.relationships.iter())
         .find(|rel| !rel.external && rel.rel_type.ends_with(suffix))
@@ -429,8 +431,8 @@ fn root(doc: &XmlDoc) -> Option<NodeId> {
 fn comments(doc: &XmlDoc) -> Vec<(&str, NodeId)> {
     root(doc).map_or_else(Vec::new, |root| {
         (doc.child_elements(root))
-            .filter(|&child| doc.is(child, W_NS, "comment"))
-            .filter_map(|child| Some((doc.attribute(child, Some(W_NS), "id")?, child)))
+            .filter(|&child| doc.is(child, W, "comment"))
+            .filter_map(|child| Some((doc.attribute(child, Some(W), "id")?, child)))
             .collect()
     })
 }
@@ -452,7 +454,7 @@ fn paragraph_ids(doc: &XmlDoc, node: Option<NodeId>) -> HashSet<String> {
 /// the part that links replies.
 fn last_paragraph_id(doc: &XmlDoc, node: NodeId) -> Option<String> {
     (doc.child_elements(node))
-        .filter(|&child| doc.is(child, W_NS, "p"))
+        .filter(|&child| doc.is(child, W, "p"))
         .last()
         .and_then(|paragraph| doc.attribute(paragraph, Some(W14_NS), "paraId"))
         .map(str::to_owned)
@@ -464,8 +466,8 @@ fn last_paragraph_id(doc: &XmlDoc, node: NodeId) -> Option<String> {
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when `body` does not read in the root.
-fn with_body(part: &XmlPart, body: &str) -> Result<Option<XmlPart>, EditError> {
+/// Returns [`RedlineFault`] when `body` does not read in the root.
+fn with_body(part: &XmlPart, body: &str) -> Result<Option<XmlPart>, RedlineFault> {
     let mut part = part.clone();
     let Ok(root) = part.root_element() else {
         return Ok(None);
@@ -481,7 +483,12 @@ fn with_body(part: &XmlPart, body: &str) -> Result<Option<XmlPart>, EditError> {
 ///
 /// # Errors
 ///
-/// Returns [`EditError`] when the part does not read as XML.
-fn comments_xml(xml: &str, limits: &EditLimits) -> Result<XmlPart, EditError> {
-    XmlPart::parse(Arc::from(xml.as_bytes()), &limits.package.xml, XML_ALIASES).map_err(part_error)
+/// Returns [`RedlineFault`] when the part does not read as XML.
+fn comments_xml(xml: &str, limits: &EditLimits) -> Result<XmlPart, RedlineFault> {
+    XmlPart::parse(
+        Arc::from(xml.as_bytes()),
+        &limits.package.xml,
+        STRICT_ALIASES,
+    )
+    .map_err(part_error)
 }

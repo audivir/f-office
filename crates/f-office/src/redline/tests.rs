@@ -1,6 +1,7 @@
 //! Tier 1 & 2 tests for `MarkupMode::{NoMarkup, SimpleMarkup, AllMarkup, Original}` rendering
 //! and deterministic `f_office::redline(v1, v2)` algebraic duality & OOXML invariants.
 
+mod comments;
 mod stories;
 mod writes;
 
@@ -398,7 +399,7 @@ fn redline_empty_paragraph_and_non_standard_prefix_boundaries() {
     assert!(acc_xml.contains(r#"<w:pStyle w:val="Heading1"/>"#));
 
     // Non-standard WordprocessingML prefix (`word:` instead of `w:`) with a field boundary.
-    let w_ns = super::W_NS;
+    let w_ns = testing::MAIN;
     let doc_v1 = format!(
         r#"<word:document xmlns:word="{w_ns}"><word:body><word:p><word:r><word:t>See </word:t></word:r><word:fldSimple word:instr=" PAGE "><word:r><word:t>1</word:t></word:r></word:fldSimple></word:p></word:body></word:document>"#
     );
