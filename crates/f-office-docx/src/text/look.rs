@@ -1,8 +1,8 @@
 //! The look of a run's glyphs from its properties: size, rise, scale, spacing and colors.
 
 use f_office_paint::{Join, Outline, Rgb};
-use f_office_units::Length;
 use f_office_units::scale::PERCENT;
+use f_office_units::{Length, div_round_i128, saturated};
 
 use super::{
     Glyph, OPERATOR_BREAK_SPACE, OPERATOR_LOW_BREAK_SPACE, OperatorRank, ShaperSettings, SpaceKind,
@@ -132,31 +132,37 @@ pub(super) struct Edges<'a> {
 impl Edges<'_> {
     /// The top of the font at the font size `size` with `gap` font units above it, rounded
     /// as [`half_points`] says. The top is the `VDMX` height at the size's pixels per em on
-    /// the layout device when the font gives one, else the font's `script_top`.
+    /// the layout device when the font gives one, else the font's `script_top` scaled to that
+    /// pixel height, plus `gap` scaled to that pixel height in whole dots.
     fn top(&self, size: Length, gap: i64) -> Length {
-        let dots = self.pixels(size).map_or_else(
-            || self.dots(i64::from(self.metrics.script_top) + gap, size),
-            |(y_max, _)| i64::from(y_max) + self.dots(gap, size),
+        let top = self.pixels(size).map_or_else(
+            || self.dots(i64::from(self.metrics.script_top), size),
+            |(y_max, _)| i64::from(y_max),
         );
-        half_points(dots, self.dot)
+        half_points(top + self.dots(gap, size), self.dot)
     }
 
     /// The bottom of the font at the font size `size`, rounded as [`half_points`] says: the
-    /// `VDMX` depth at the size's pixels per em when the font gives one, else its `descent`,
-    /// and below it the room of a font made for East Asian text, in whole dots.
+    /// `VDMX` depth at the size's pixels per em when the font gives one, else its `descent`
+    /// scaled to that pixel height, and below it the room of a font made for East Asian text,
+    /// in whole dots.
     fn bottom(&self, size: Length) -> Length {
-        let dots = self.pixels(size).map_or_else(
-            || self.dots(i64::from(self.metrics.descent) + self.room, size),
-            |(_, y_min)| -i64::from(y_min) + self.dots(self.room, size),
+        let bottom = self.pixels(size).map_or_else(
+            || self.dots(i64::from(self.metrics.descent), size),
+            |(_, y_min)| -i64::from(y_min),
         );
-        half_points(dots, self.dot)
+        half_points(bottom + self.dots(self.room, size), self.dot)
     }
 
-    /// `font_units` at the font size `size`, in whole dots, halves up.
+    /// `font_units` at the font size `size`'s whole pixels per em on the layout device, in
+    /// whole dots, halves up.
     fn dots(&self, font_units: i64, size: Length) -> i64 {
         let em = i64::from(self.metrics.units_per_em.max(1));
-        let units = i128::from(font_units) * i128::from(size.units());
-        self.dot.count_exact(units, i128::from(em)).unwrap_or(0)
+        let pels = self.dot.count(size, Rounding::HalfUp);
+        saturated(div_round_i128(
+            i128::from(font_units) * i128::from(pels),
+            i128::from(em),
+        ))
     }
 
     /// The font's `VDMX` heights at the pixels per em of the font size `size`, one pixel to a

@@ -4860,6 +4860,55 @@ fn east_asian_superscripts_include_east_asian_room_above_script_top() {
 }
 
 #[test]
+fn script_edges_scale_by_device_pixel_height_and_round_line_gap_separately() {
+    let points = |half_points: i64| Length::from_half_points(half_points).unwrap();
+    let shift = |half_points: i64, vertical: VerticalAlign, metrics: &crate::FaceMetrics| {
+        let run = RunProps {
+            size: Some(half_points),
+            vertical: Some(vertical),
+            ..RunProps::default()
+        };
+        let edges = Edges {
+            metrics,
+            dot: per_inch(600),
+            heights: &|_| None,
+            room: 0,
+        };
+        let scale = ScriptScale::of_face(metrics, Some(vertical));
+        size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
+    };
+    // At 600 DPI, 26 pt is 216.67 dots, which snaps to 217 device pixels per em. Scaling
+    // ascent 1950/2048 by 217 gives 207 dots (25.0 pt) instead of 206 dots (24.5 pt), so a
+    // 17 pt superscript (top 16.0 pt) rises 9.0 pt. At 40 pt (333 pixels), descent 550/2048
+    // gives 89 dots (10.5 pt) against 26 pt (217 pixels -> 58 dots -> 7.0 pt), dropping 3.5 pt.
+    let calibri = crate::FaceMetrics {
+        line_top: 1950,
+        script_top: 1950,
+        descent: 550,
+        subscript_offset: 286,
+        ..script_face(2048, 1331, 1331, 976)
+    };
+    assert_eq!(shift(52, VerticalAlign::Superscript, &calibri), points(18));
+    assert_eq!(shift(74, VerticalAlign::Superscript, &calibri), points(24));
+    assert_eq!(
+        shift(80, VerticalAlign::Subscript, &calibri),
+        Length::from_units(-points(7).units())
+    );
+    // Line gap (line_top - script_top) rounds to whole dots separately from script_top before
+    // summing: with script_top=1760 and gap=53 of 2048, 15.0 pt rises 6.5 pt and 16.5 pt rises
+    // 7.5 pt (adding gap before rounding would give 7.0 pt at both sizes).
+    let with_gap = crate::FaceMetrics {
+        line_top: 1813,
+        script_top: 1760,
+        descent: 290,
+        subscript_offset: 127,
+        ..script_face(2048, 1024, 1024, 1024)
+    };
+    assert_eq!(shift(30, VerticalAlign::Superscript, &with_gap), points(13));
+    assert_eq!(shift(33, VerticalAlign::Superscript, &with_gap), points(15));
+}
+
+#[test]
 fn substitute_script_glyph_inherits_primary_face_rise_and_keeps_own_size() {
     use crate::props::FontRef;
     use crate::quirks::{ScriptPlacement, ScriptSize, SubstituteFaces};
