@@ -113,6 +113,11 @@ impl Names {
         }
     }
 
+    /// The prefix of new elements without its colon, empty for the default namespace.
+    pub(super) fn w(&self) -> &str {
+        self.prefix.strip_suffix(':').unwrap_or_default()
+    }
+
     /// The empty element `local` whose `w:id` is `id`, such as a comment's range start.
     pub(super) fn with_id(&self, local: &str, id: &str) -> String {
         let Self {

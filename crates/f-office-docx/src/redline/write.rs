@@ -18,6 +18,7 @@ use std::ops::Range;
 use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart, escaped};
 
 use super::markup::{Names, place, slice, start_tag};
+use super::text;
 use crate::ns::W;
 
 /// The author and the date of each change of a redline, and the next `w:id` of an annotation.
@@ -442,8 +443,9 @@ fn piece_markup(
     markup
 }
 
-/// The markup of the range `range` of the text of the `w:t` element `node`, as `w:delText`
-/// when `deleted`: a copy of the element for its whole text.
+/// The markup of the range `range` of the text of the `w:t` element `node` as the layout reads
+/// it, as `w:delText` when `deleted`: a copy of the element for its whole text, and else the
+/// piece as the engine writes it ([`text::piece`]).
 fn text_piece(
     part: &XmlPart,
     doc: &XmlDoc,
@@ -451,11 +453,10 @@ fn text_piece(
     range: &Range<usize>,
     deleted: bool,
 ) -> String {
-    let text = doc.text_content(node);
+    let elem = text::read(part, node);
     let local = if deleted { "delText" } else { "t" };
-    if range.start > 0 || range.end < text.len() {
-        let piece = text.get(range.clone()).unwrap_or_default();
-        return text_element(&Names::of(doc, node), local, piece);
+    if range.start > 0 || range.end < elem.text.len() {
+        return text::piece(Names::of(doc, node).w(), local, &elem, range.clone());
     }
     let markup = slice(part, node).unwrap_or_default();
     if deleted {
@@ -463,34 +464,6 @@ fn text_piece(
     } else {
         markup
     }
-}
-
-/// A `w:t` or `w:delText` element of the text `text`, which keeps its spaces.
-pub(super) fn text_element(names: &Names, local: &str, text: &str) -> String {
-    let prefix = &names.prefix;
-    let space = if needs_preserve(text) {
-        r#" xml:space="preserve""#
-    } else {
-        ""
-    };
-    format!(
-        "<{prefix}{local}{space}>{}</{prefix}{local}>",
-        escaped(text)
-    )
-}
-
-/// Whether the text `text` keeps its white space only with `xml:space="preserve"`: when it
-/// starts or ends with white space, or holds two white space characters in a row.
-pub(super) fn needs_preserve(text: &str) -> bool {
-    let mut previous = false;
-    for ch in text.chars() {
-        let space = ch.is_whitespace();
-        if space && previous {
-            return true;
-        }
-        previous = space;
-    }
-    text.starts_with(char::is_whitespace) || previous
 }
 
 /// The elements whose `w:id` the marks of a redline give: the changes, the edges of the ranges

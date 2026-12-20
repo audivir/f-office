@@ -24,7 +24,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use f_office_opc::Package;
-use f_office_xml::{Document as XmlDoc, XmlPart};
+use f_office_xml::XmlPart;
 
 use self::anchors::{Anchor, Key, Kind, Layout, Point, View};
 use super::import::{Import, Packages};
@@ -175,7 +175,7 @@ fn commented(
     let doc = main.original();
     let anchored: Vec<&str> = revised.anchors.iter().map(|one| one.id.as_str()).collect();
     let merge = parts::Merge::plan(packages, &anchored, doc, limits)?;
-    let Some(placed) = placed(doc, original, revised, &merge) else {
+    let Some(placed) = placed(main, original, revised, &merge) else {
         return Ok(None);
     };
     let written = anchors::written(main, &placed.anchors).map_err(part_error)?;
@@ -200,16 +200,17 @@ struct Placed {
     references: Vec<Comment>,
 }
 
-/// The anchors of `original` and `revised` placed in the redline read as `doc`, the revised
-/// document's under their new IDs of `merge`; `None` when the redline has no paragraph.
+/// The anchors of `original` and `revised` placed in the redline's main part `main` as read,
+/// the revised document's under their new IDs of `merge`; `None` when the redline has no
+/// paragraph.
 fn placed(
-    doc: &XmlDoc,
+    main: &XmlPart,
     original: &CommentAnchors<'_>,
     revised: &CommentAnchors<'_>,
     merge: &parts::Merge,
 ) -> Option<Placed> {
-    let rejected = Layout::of(doc, View::Rejected)?;
-    let accepted = Layout::of(doc, View::Accepted)?;
+    let rejected = Layout::of(main, View::Rejected)?;
+    let accepted = Layout::of(main, View::Accepted)?;
     let mut pending = pending(Source::Original, original, &rejected, merge);
     pending.extend(self::pending(Source::Revised, revised, &accepted, merge));
     let key = |point| accepted.key(point);
@@ -218,6 +219,7 @@ fn placed(
         .map(|one| (key(one.point), order(one, key(one.point), &partners), one))
         .collect();
     ordered.sort_by_key(|&(at, order, _)| (at, order));
+    let doc = main.original();
     let names = Names::of(doc, doc.root().ok()?);
     let anchors = (ordered.iter())
         .map(|(_, _, one)| (one.point, one.anchor.markup(&names, &one.id)))

@@ -1,6 +1,8 @@
 //! Tests of the story tree of the redline.
 
-use f_office_xml::{Document as XmlDoc, Limits};
+use std::sync::Arc;
+
+use f_office_xml::{Limits, XmlPart};
 
 use super::{Atom, Block, Kind, Paragraph, Source};
 use crate::ns::{STRICT_ALIASES, W};
@@ -11,13 +13,18 @@ fn blocks_of(body: &str) -> Vec<Block> {
     let xml = format!(
         r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{body}</w:body></w:document>"#
     );
-    let doc =
-        XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), STRICT_ALIASES).unwrap();
+    let part = XmlPart::parse(
+        Arc::from(xml.into_bytes()),
+        &Limits::default(),
+        STRICT_ALIASES,
+    )
+    .unwrap();
+    let doc = part.original();
     let root = doc.root().unwrap();
     let body = doc.child(root, W, "body").unwrap();
     let targets = |id: &str| Some(format!("https://example.org/{id}"));
     Source {
-        doc: &doc,
+        part: &part,
         targets: &targets,
     }
     .blocks(body)

@@ -1,6 +1,8 @@
 //! Tests of the comparison of two paragraphs by their tokens.
 
-use f_office_xml::{Document as XmlDoc, Limits};
+use std::sync::Arc;
+
+use f_office_xml::{Limits, XmlPart};
 
 use super::{Step, steps};
 use crate::ns::{STRICT_ALIASES, W};
@@ -11,13 +13,18 @@ fn tokens(paragraph: &str) -> Vec<Token> {
     let xml = format!(
         r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:body>{paragraph}</w:body></w:document>"#
     );
-    let doc =
-        XmlDoc::parse_with_aliases(xml.as_bytes(), &Limits::default(), STRICT_ALIASES).unwrap();
+    let part = XmlPart::parse(
+        Arc::from(xml.into_bytes()),
+        &Limits::default(),
+        STRICT_ALIASES,
+    )
+    .unwrap();
+    let doc = part.original();
     let body = doc.child(doc.root().unwrap(), W, "body").unwrap();
     let node = doc.child(body, W, "p").unwrap();
     let targets = |id: &str| Some(format!("https://example.org/{id}"));
     Source {
-        doc: &doc,
+        part: &part,
         targets: &targets,
     }
     .paragraph(node)

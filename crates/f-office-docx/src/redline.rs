@@ -43,6 +43,7 @@ mod paragraph;
 mod runs;
 mod stage;
 mod story;
+mod text;
 mod write;
 
 pub use accept::acceptances;

@@ -21,7 +21,7 @@ use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
 use super::RedlineFault;
 use super::carry::Carry;
-use super::compare::{Compare, Note, Shared, Side, needed};
+use super::compare::{Compare, Note, Shared, needed};
 use super::import::{Import, Packages, RELATIONSHIP_ATTRIBUTES};
 use super::marked::{Mark, Marker, declaration, tags};
 use super::markup::{Names, slice};
@@ -387,19 +387,13 @@ impl Run<'_, '_, '_> {
         let new_find = |id: &str| new_targets.get(id).cloned();
         let (old_root, new_root) = story.roots;
         let mut compare = Compare {
-            old: Side {
+            old: Source {
                 part: old,
-                source: Source {
-                    doc: old.original(),
-                    targets: &old_find,
-                },
+                targets: &old_find,
             },
-            new: Side {
+            new: Source {
                 part: new,
-                source: Source {
-                    doc: new.original(),
-                    targets: &new_find,
-                },
+                targets: &new_find,
             },
             part: story.parts.0,
             relationships: revised.rels(story.parts.1),
@@ -411,8 +405,8 @@ impl Run<'_, '_, '_> {
             dropped: Vec::new(),
             subs,
         };
-        let old_blocks = compare.old.source.blocks(old_root);
-        let new_blocks = compare.new.source.blocks(new_root);
+        let old_blocks = compare.old.blocks(old_root);
+        let new_blocks = compare.new.blocks(new_root);
         compare.blocks(&old_blocks, &new_blocks, old_root, moves);
         let found = Found::of(compare);
         self.keep(story.parts.0, found);
@@ -442,19 +436,13 @@ impl Run<'_, '_, '_> {
         let targets = original.targets(part);
         let find = |id: &str| targets.get(id).cloned();
         let mut compare = Compare {
-            old: Side {
+            old: Source {
                 part: old,
-                source: Source {
-                    doc: old.original(),
-                    targets: &find,
-                },
+                targets: &find,
             },
-            new: Side {
+            new: Source {
                 part: old,
-                source: Source {
-                    doc: old.original(),
-                    targets: &find,
-                },
+                targets: &find,
             },
             part,
             relationships: &[],
@@ -466,7 +454,7 @@ impl Run<'_, '_, '_> {
             dropped: Vec::new(),
             subs: HashMap::new(),
         };
-        let blocks = compare.old.source.blocks(root);
+        let blocks = compare.old.blocks(root);
         compare.blocks(&blocks, &[], root, false);
         let found = Found::of(compare);
         self.keep(part, found);
@@ -598,7 +586,7 @@ impl Run<'_, '_, '_> {
         let names = Names::of(doc, root);
         let find = |_: &str| None;
         let blocks = Source {
-            doc,
+            part: new,
             targets: &find,
         }
         .blocks(root);

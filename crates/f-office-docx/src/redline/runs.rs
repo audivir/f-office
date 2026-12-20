@@ -5,14 +5,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use f_office_xml::{Document as XmlDoc, NodeId};
+use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
 use super::story::is_marker;
+use super::text;
 use super::write::{Action, Piece};
 use crate::ns::W;
 
-/// The place of new content at a piece of a run: a place in the text of a `w:t` element, or
-/// before or after another child of the run.
+/// The place of new content at a piece of a run: a place in the text of a `w:t` element as the
+/// layout reads it, or before or after another child of the run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum Spot {
     Text(usize),
@@ -23,7 +24,8 @@ pub(super) enum Spot {
 /// What the runs of one paragraph become.
 #[derive(Default)]
 pub(super) struct RunPlan {
-    /// The actions of ranges of the text of `w:t` elements, by the element.
+    /// The actions of ranges of the text of `w:t` elements as the layout reads it, by the
+    /// element.
     texts: HashMap<NodeId, Vec<(Range<usize>, Action)>>,
     /// The actions of the other children of runs.
     elements: HashMap<NodeId, Action>,
@@ -66,15 +68,16 @@ impl RunPlan {
         })
     }
 
-    /// The pieces of the run `run` as the plan writes it.
-    pub(super) fn pieces(&self, doc: &XmlDoc, run: NodeId) -> Vec<Piece> {
+    /// The pieces of the run `run` of the part as read as the plan writes it.
+    pub(super) fn pieces(&self, part: &XmlPart, run: NodeId) -> Vec<Piece> {
+        let doc = part.original();
         let mut out = Vec::new();
         for &child in doc.children(run) {
             if doc.is(child, W, "rPr") {
                 continue;
             }
             if doc.is(child, W, "t") {
-                self.text_pieces(doc, child, &mut out);
+                self.text_pieces(part, child, &mut out);
                 continue;
             }
             self.push_new(child, Spot::Before, &mut out);
@@ -102,9 +105,10 @@ impl RunPlan {
     }
 
     /// Pushes the pieces of the `w:t` element `node`: each range of its text of one action
-    /// between two places of new content, and the new content at each place.
-    fn text_pieces(&self, doc: &XmlDoc, node: NodeId, out: &mut Vec<Piece>) {
-        let len = doc.text_content(node).len();
+    /// between two places of new content, and the new content at each place. An element whose
+    /// text reads as nothing is one piece that takes the action of the piece before it.
+    fn text_pieces(&self, part: &XmlPart, node: NodeId, out: &mut Vec<Piece>) {
+        let len = text::read(part, node).text.len();
         let ranges = self.texts.get(&node).map_or_default(Vec::as_slice);
         let action_at = |at: usize| {
             (ranges.iter())
@@ -151,6 +155,11 @@ impl RunPlan {
             out.push(Piece::New(markup.clone()));
         }
         if len == 0 {
+            out.push(Piece::Child {
+                node,
+                range: Some(0..0),
+                action: Action::Follow,
+            });
             self.push_new(node, Spot::Text(0), out);
         }
     }

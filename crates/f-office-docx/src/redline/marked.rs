@@ -19,7 +19,8 @@ use f_office_xml::{Document as XmlDoc, NodeId, XmlPart, qualified};
 
 use super::markup::{Names, slice, start_tag};
 use super::story::{Atom, Token};
-use super::write::{Marks, renamed, text_element};
+use super::text;
+use super::write::{Marks, renamed};
 use crate::ns::W;
 
 /// The containers of runs that a mark does not hold: their runs are marked inside them.
@@ -506,16 +507,15 @@ impl<'a> Marker<'a, '_, '_> {
         out
     }
 
-    /// The markup of the range `range` of the text of the `w:t` element `node`: a copy of the
-    /// element for its whole text.
+    /// The markup of the range `range` of the text of the `w:t` element `node` as the layout
+    /// reads it: a copy of the element for its whole text, and else the piece as the engine
+    /// writes it ([`text::piece`]).
     fn text_piece(&mut self, node: NodeId, range: &Range<usize>) -> String {
-        let doc = self.doc();
-        let text = doc.text_content(node);
-        if range.start == 0 && range.end >= text.len() {
+        let elem = text::read(self.part, node);
+        if range.start == 0 && range.end >= elem.text.len() {
             return self.copy(node);
         }
-        let piece = text.get(range.clone()).unwrap_or_default();
-        text_element(&Names::of(doc, node), "t", piece)
+        text::piece(Names::of(self.doc(), node).w(), "t", &elem, range.clone())
     }
 
     /// The start of a copy of the container `node`: its start tag and its properties, and for a

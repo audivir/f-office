@@ -3,8 +3,8 @@
 //!
 //! A place in the text is a paragraph, by its place among the main part's paragraphs in
 //! document order, and the number of the paragraph's text units before it. A text unit is a
-//! character of a `w:t` or `w:delText`, or an element that stands in the text as one
-//! character, such as a tab, a break, a drawing or an equation. A drawing's text boxes hold
+//! character of the text of a `w:t` or `w:delText` as the layout reads it, or an element that
+//! stands in the text as one character, such as a tab, a break, a drawing or an equation. A drawing's text boxes hold
 //! paragraphs of their own, which follow the drawing's paragraph in document order. A redline
 //! is read in one of two views: with every change accepted, where a deleted paragraph mark
 //! joins its paragraph to the next one, and with every change rejected, where an inserted one
@@ -15,10 +15,10 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::ops::Range;
 
-use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart, escaped};
+use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart};
 
 use super::super::markup::{Names, place, replace_node, slice, start_tag};
-use super::super::write::needs_preserve;
+use super::super::text;
 use crate::ns::{M, MC, W};
 
 /// The elements that stand in a paragraph's text as one character and hold no paragraph.
@@ -163,6 +163,7 @@ struct Found {
 
 /// A walk over a main part in one view.
 struct Walk<'d> {
+    part: &'d XmlPart,
     doc: &'d XmlDoc,
     view: View,
     paragraphs: Vec<Paragraph>,
@@ -176,9 +177,12 @@ struct Walk<'d> {
 }
 
 impl<'d> Walk<'d> {
-    fn of(doc: &'d XmlDoc, view: View) -> Option<Self> {
+    /// The walk over the part as read of `part`.
+    fn of(part: &'d XmlPart, view: View) -> Option<Self> {
+        let doc = part.original();
         let root = doc.root().ok()?;
         let mut walk = Self {
+            part,
             doc,
             view,
             paragraphs: Vec::new(),
@@ -231,7 +235,7 @@ impl<'d> Walk<'d> {
                 self.run = outer;
             }
             "t" | "delText" => {
-                let count = self.doc.text_content(node).chars().count();
+                let count = text::read(self.part, node).text.chars().count();
                 for char in 0..count {
                     self.unit(node, char);
                 }
@@ -371,7 +375,7 @@ impl<'d> Walk<'d> {
 /// Returns [`XmlError`] when an anchor cannot be taken out of the part.
 pub(super) fn take_out(part: &XmlPart) -> Result<Option<(XmlPart, Vec<Anchor>)>, XmlError> {
     let doc = part.original();
-    let Some(walk) = Walk::of(doc, View::Accepted) else {
+    let Some(walk) = Walk::of(part, View::Accepted) else {
         return Ok(None);
     };
     if walk.found.is_empty() {
@@ -466,14 +470,20 @@ pub(super) type Key = (usize, usize, usize, usize);
 
 /// The paragraphs of a redline's main part in one view, to place anchors in.
 pub(super) struct Layout<'d> {
+    part: &'d XmlPart,
     doc: &'d XmlDoc,
     paragraphs: Vec<Paragraph>,
 }
 
 impl<'d> Layout<'d> {
-    pub(super) fn of(doc: &'d XmlDoc, view: View) -> Option<Self> {
-        let paragraphs = Walk::of(doc, view)?.kept();
-        Some(Self { doc, paragraphs })
+    /// The paragraphs of the part as read of `part` in the view `view`.
+    pub(super) fn of(part: &'d XmlPart, view: View) -> Option<Self> {
+        let paragraphs = Walk::of(part, view)?.kept();
+        Some(Self {
+            part,
+            doc: part.original(),
+            paragraphs,
+        })
     }
 
     /// The point where an anchor of the kind `kind` at the place `place` of the view's text
@@ -537,7 +547,7 @@ impl<'d> Layout<'d> {
         };
         let content = self.content(run);
         let chars = if doc.is(unit.node, W, "t") || doc.is(unit.node, W, "delText") {
-            doc.text_content(unit.node).chars().count()
+            text::read(self.part, unit.node).text.chars().count()
         } else {
             1
         };
@@ -651,8 +661,9 @@ pub(super) fn written(part: &XmlPart, placed: &[(Point, String)]) -> Result<XmlP
 }
 
 /// The run `run` of the part as read, as `part` now writes it, split at the cuts `cuts`
-/// (content element, character, markup), with the markup of each cut between the pieces. Each
-/// piece keeps the run's start tag and properties.
+/// (content element, character of its read text, markup), with the markup of each cut between
+/// the pieces. Each piece keeps the run's start tag and properties, and each piece of text is
+/// written as the engine writes it ([`text::piece`]).
 fn split_run(part: &XmlPart, run: NodeId, cuts: &[(usize, usize, &str)]) -> Option<String> {
     let doc = part.original();
     let names = Names::of(doc, run);
@@ -681,33 +692,24 @@ fn split_run(part: &XmlPart, run: NodeId, cuts: &[(usize, usize, &str)]) -> Opti
             out.push_str(&slice(part, child)?);
             continue;
         };
-        let text: Vec<char> = doc.text_content(child).chars().collect();
+        let elem = text::read(part, child);
+        let bounds: Vec<usize> = (elem.text.char_indices().map(|(at, _)| at))
+            .chain([elem.text.len()])
+            .collect();
         let mut from = 0;
         for (char, markup) in here {
-            let piece: String = text.get(from..char)?.iter().collect();
-            if !piece.is_empty() {
-                out.push_str(&text_element(prefix, local, &piece));
+            let (&start, &end) = (bounds.get(from)?, bounds.get(char)?);
+            if end > start {
+                out.push_str(&text::piece(names.w(), local, &elem, start..end));
             }
             let _ = write!(out, "</{prefix}r>{markup}{open}{properties}");
             from = char;
         }
-        let rest: String = text.get(from..)?.iter().collect();
-        out.push_str(&text_element(prefix, local, &rest));
+        let rest = *bounds.get(from)?..elem.text.len();
+        out.push_str(&text::piece(names.w(), local, &elem, rest));
     }
     let _ = write!(out, "</{prefix}r>");
     Some(out)
-}
-
-fn text_element(prefix: &str, local: &str, text: &str) -> String {
-    let space = if needs_preserve(text) {
-        " xml:space=\"preserve\""
-    } else {
-        ""
-    };
-    format!(
-        "<{prefix}{local}{space}>{}</{prefix}{local}>",
-        escaped(text)
-    )
 }
 
 #[cfg(test)]

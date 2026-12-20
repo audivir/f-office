@@ -2719,7 +2719,7 @@ impl BodyWrapper {
         [Self::CUSTOM_XML, Self::SDT, Self::ALTERNATE_CONTENT];
 
     /// Matches `node` against the shared wrapper element list.
-    fn of(doc: &Document, node: NodeId) -> Option<Self> {
+    pub(crate) fn of(doc: &Document, node: NodeId) -> Option<Self> {
         if doc.is(node, W, Self::CUSTOM_XML) {
             Some(Self::CustomXml)
         } else if doc.is(node, W, Self::SDT) {

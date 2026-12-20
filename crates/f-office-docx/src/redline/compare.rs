@@ -81,18 +81,6 @@ enum BlockStep {
     MoveTo(usize, u64),
 }
 
-/// One side of the comparison of a story: its part and its story tree.
-pub(super) struct Side<'p> {
-    pub(super) part: &'p XmlPart,
-    pub(super) source: Source<'p>,
-}
-
-impl<'p> Side<'p> {
-    pub(super) fn doc(&self) -> &'p XmlDoc {
-        self.part.original()
-    }
-}
-
 /// What the comparisons of all stories of a redline share: the marks of the changes, the carry
 /// of copied markup into the original, the number of the next move, the first fault and the
 /// limits of the XML.
@@ -106,8 +94,8 @@ pub(super) struct Shared<'a, 't> {
 
 /// The comparison of a story of the original's part with one of the revised part.
 pub(super) struct Compare<'s, 'a, 't> {
-    pub(super) old: Side<'s>,
-    pub(super) new: Side<'s>,
+    pub(super) old: Source<'s>,
+    pub(super) new: Source<'s>,
     /// The name of the original's part, where copied markup goes, and the relationships of the
     /// revised part, which copied markup names.
     pub(super) part: &'s str,

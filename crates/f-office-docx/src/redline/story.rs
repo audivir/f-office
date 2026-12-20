@@ -1,6 +1,7 @@
 //! The typed view of a story that the redline compares (**Story tree**): the blocks of a
 //! story's container, each paragraph as its tokens and each table as its rows and cells, read
-//! from the XML of the part with the node of each piece.
+//! from the XML of the part with the node of each piece, and the text of each `w:t` as the
+//! layout reads it ([`super::text::read`]).
 //!
 //! A paragraph's tokens are its words, its runs of white space, its marks of punctuation, each
 //! CJK character, the elements of its runs that stand for something other than text (a tab, a
@@ -12,23 +13,22 @@
 
 use std::ops::Range;
 
-use f_office_xml::{Document as XmlDoc, NodeId};
+use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 
 use super::import::RELATIONSHIP_ATTRIBUTES;
+use super::text;
+use crate::body::{BodyWrapper, RunWrapper, is_run_text};
 use crate::ns::W;
-
-/// The containers of a story's blocks that the story tree reads through, whose blocks belong to
-/// the story: a block-level content control, its content, and custom XML.
-const BLOCK_CONTAINERS: [&str; 3] = ["sdt", "sdtContent", "customXml"];
 
 /// The containers of runs whose edges are tokens: a content control, a hyperlink and a simple
 /// field. The text inside a hyperlink or a simple field compares with its target or its
 /// instruction, so that text that gains or loses a link changes.
 const EDGED: [&str; 3] = ["sdt", "hyperlink", "fldSimple"];
 
-/// The containers of runs that the story tree reads through without edges: their runs belong to
-/// the paragraph, and a new run goes beside them.
-const THROUGH: [&str; 5] = ["smartTag", "customXml", "dir", "bdo", "sdtContent"];
+/// The containers of runs beside the run wrappers of the body reader ([`RunWrapper`]) that the
+/// story tree reads through without edges: a bidirectional embedding and override, whose runs
+/// belong to the paragraph.
+const BIDIRECTIONAL: [&str; 2] = ["dir", "bdo"];
 
 /// The elements of a paragraph or a run that hold nothing that compares: properties, marks of
 /// places and of proofing, and the cache of a page break.
@@ -95,7 +95,8 @@ impl Kind {
 /// A piece of the part that holds a token.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Atom {
-    /// The bytes `range` of the decoded text of the `w:t` element `node` of the run `run`.
+    /// The bytes `range` of the text of the `w:t` element `node` of the run `run`, as the
+    /// layout reads it ([`text::read`]).
     Text {
         run: NodeId,
         node: NodeId,
@@ -329,17 +330,23 @@ pub(super) fn block_words(block: &Block, out: &mut Vec<String>) {
     }
 }
 
-/// The part that a story lies in, as the story tree reads it: its XML and the targets of its
-/// hyperlinks' relationships.
+/// The part that a story lies in, as the story tree reads it: the part as read and the targets
+/// of its hyperlinks' relationships.
 pub(super) struct Source<'a> {
-    pub(super) doc: &'a XmlDoc,
+    pub(super) part: &'a XmlPart,
     /// The target of each relationship of the part, by its ID.
     pub(super) targets: &'a dyn Fn(&str) -> Option<String>,
 }
 
-impl Source<'_> {
-    /// The blocks of the container `container`: its paragraphs and tables, and those of its
-    /// block-level content controls and custom XML.
+impl<'a> Source<'a> {
+    /// The tree of the part as read.
+    pub(super) fn doc(&self) -> &'a XmlDoc {
+        self.part.original()
+    }
+
+    /// The blocks of the container `container`: its paragraphs and tables, and those of the
+    /// content of its block-level content controls and of its custom XML, which the body
+    /// reader unwraps ([`BodyWrapper`]).
     pub(super) fn blocks(&self, container: NodeId) -> Vec<Block> {
         let mut out = Vec::new();
         self.push_blocks(container, &mut out);
@@ -347,27 +354,32 @@ impl Source<'_> {
     }
 
     fn push_blocks(&self, container: NodeId, out: &mut Vec<Block>) {
-        for child in self.doc.child_elements(container) {
-            if self.doc.is(child, W, "p") {
+        for child in self.doc().child_elements(container) {
+            if self.doc().is(child, W, "p") {
                 out.push(Block::Paragraph(self.paragraph(child)));
-            } else if self.doc.is(child, W, "tbl") {
+            } else if self.doc().is(child, W, "tbl") {
                 out.push(Block::Table(self.table(child)));
-            } else if BLOCK_CONTAINERS
-                .iter()
-                .any(|local| self.doc.is(child, W, local))
-            {
-                self.push_blocks(child, out);
+            } else {
+                match BodyWrapper::of(self.doc(), child) {
+                    Some(BodyWrapper::Sdt) => {
+                        if let Some(content) = self.doc().child(child, W, "sdtContent") {
+                            self.push_blocks(content, out);
+                        }
+                    }
+                    Some(BodyWrapper::CustomXml) => self.push_blocks(child, out),
+                    Some(BodyWrapper::AlternateContent) | None => {}
+                }
             }
         }
     }
 
     fn table(&self, node: NodeId) -> Table {
-        let rows = (self.doc.child_elements(node))
-            .filter(|&row| self.doc.is(row, W, "tr"))
+        let rows = (self.doc().child_elements(node))
+            .filter(|&row| self.doc().is(row, W, "tr"))
             .map(|row| Row {
                 node: row,
-                cells: (self.doc.child_elements(row))
-                    .filter(|&cell| self.doc.is(cell, W, "tc"))
+                cells: (self.doc().child_elements(row))
+                    .filter(|&cell| self.doc().is(cell, W, "tc"))
                     .map(|cell| Cell {
                         node: cell,
                         blocks: self.blocks(cell),
@@ -380,7 +392,7 @@ impl Source<'_> {
 
     /// The paragraph `node`.
     pub(super) fn paragraph(&self, node: NodeId) -> Paragraph {
-        let properties = self.doc.child(node, W, "pPr");
+        let properties = self.doc().child(node, W, "pPr");
         let mut reader = Reader {
             source: self,
             tokens: Vec::new(),
@@ -393,7 +405,7 @@ impl Source<'_> {
         Paragraph {
             node,
             properties: properties
-                .map_or_default(|ppr| canonical(self.doc, ppr, &OTHER_PARAGRAPH_PROPERTIES)),
+                .map_or_default(|ppr| canonical(self.doc(), ppr, &OTHER_PARAGRAPH_PROPERTIES)),
             style: properties.and_then(|ppr| self.value(ppr, &["pStyle"])),
             list: properties.and_then(|ppr| {
                 Some((
@@ -410,9 +422,9 @@ impl Source<'_> {
     fn value(&self, node: NodeId, path: &[&str]) -> Option<String> {
         let mut at = node;
         for local in path {
-            at = self.doc.child(at, W, local)?;
+            at = self.doc().child(at, W, local)?;
         }
-        self.doc.attribute(at, Some(W), "val").map(str::to_owned)
+        self.doc().attribute(at, Some(W), "val").map(str::to_owned)
     }
 }
 
@@ -443,26 +455,28 @@ struct Reader<'s, 'a> {
 impl Reader<'_, '_> {
     /// Reads the content of the paragraph or container `node`, inside the run `run` if any.
     fn content(&mut self, node: NodeId, run: Option<NodeId>) {
-        let doc = self.source.doc;
+        let doc = self.source.doc();
         for child in doc.child_elements(node) {
             self.element(child, run);
         }
     }
 
     fn element(&mut self, node: NodeId, run: Option<NodeId>) {
-        let doc = self.source.doc;
+        let doc = self.source.doc();
         if is_marker(doc, node) {
             return;
         }
-        if doc.is(node, W, "t") {
+        let local = doc.element(node).map_or("", |element| element.name.local);
+        let word = doc.is(node, W, local);
+        if word && is_run_text(local) {
             if let Some(run) = run {
                 self.text(run, node);
             }
-        } else if doc.is(node, W, "r") {
+        } else if word && local == "r" {
             self.content(node, Some(node));
         } else if let Some(local) = EDGED.iter().find(|local| doc.is(node, W, local)) {
             self.edged(node, local);
-        } else if THROUGH.iter().any(|local| doc.is(node, W, local)) {
+        } else if word && (RunWrapper::of(local).is_some() || BIDIRECTIONAL.contains(&local)) {
             self.content(node, run);
         } else {
             self.anchor(node, run);
@@ -471,7 +485,7 @@ impl Reader<'_, '_> {
 
     /// Reads the container `node` of runs whose edges are tokens.
     fn edged(&mut self, node: NodeId, local: &str) {
-        let doc = self.source.doc;
+        let doc = self.source.doc();
         let content = if local == "sdt" {
             doc.child(node, W, "sdtContent").unwrap_or(node)
         } else {
@@ -506,7 +520,7 @@ impl Reader<'_, '_> {
     /// What the edges of the container `node` compare by: the target of a hyperlink, or its
     /// bookmark, and the instruction of a simple field.
     fn edge_key(&self, node: NodeId, local: &str) -> String {
-        let doc = self.source.doc;
+        let doc = self.source.doc();
         match local {
             "hyperlink" => (RELATIONSHIP_ATTRIBUTES.iter())
                 .find_map(|namespace| doc.attribute(node, Some(namespace), "id"))
@@ -538,7 +552,7 @@ impl Reader<'_, '_> {
     /// Reads an element that stands for something other than text: one of a run, an equation,
     /// or another element that the story tree does not know, which compares by its markup.
     fn anchor(&mut self, node: NodeId, run: Option<NodeId>) {
-        let doc = self.source.doc;
+        let doc = self.source.doc();
         let key = if doc.is(node, W, "instrText") {
             format!("instr\u{4}{}", doc.text_content(node).trim())
         } else if let Some((endnote, _)) = note_reference(doc, node) {
@@ -556,9 +570,10 @@ impl Reader<'_, '_> {
         });
     }
 
-    /// Reads the text of the `w:t` element `node` of the run `run`.
+    /// Reads the text of the `w:t` element `node` of the run `run` as the layout reads it.
     fn text(&mut self, run: NodeId, node: NodeId) {
-        let text = self.source.doc.text_content(node);
+        let elem = text::read(self.source.part, node);
+        let text = elem.text.as_str();
         let mut start = 0;
         for (at, ch) in text.char_indices() {
             if at > start && breaks(text.get(start..at), ch) {
@@ -621,7 +636,7 @@ impl Reader<'_, '_> {
     fn format(&self, run: NodeId, len: usize) -> Format {
         Format {
             len,
-            properties: run_properties(self.source.doc, run),
+            properties: run_properties(self.source.doc(), run),
             run,
         }
     }

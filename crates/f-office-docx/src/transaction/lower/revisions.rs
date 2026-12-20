@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use f_office_xml::escaped;
+use f_office_xml::{escaped, qualified};
 
 use super::tags::{open_and_close_tags, rename_element_tags};
 use crate::ns::W;
@@ -60,11 +60,12 @@ pub(crate) fn track_attrs(w: &str, id: u64, stamp: RevisionStamp<'_>) -> String 
     attrs
 }
 
-/// A `w:t` or `w:delText` element of `text`, which keeps its white space at its ends and its
-/// tabs.
+/// A `w:t` or `w:delText` element of `text` of the prefix `w`, or of the default namespace when
+/// `w` is empty, which keeps its white space at its ends and its tabs.
 pub(crate) fn text_tag(w: &str, tag: &str, text: &str) -> String {
+    let name = qualified(Some(w).filter(|w| !w.is_empty()), tag);
     if text.is_empty() {
-        return format!("<{w}:{tag}/>");
+        return format!("<{name}/>");
     }
     let space = if text.starts_with(char::is_whitespace)
         || text.ends_with(char::is_whitespace)
@@ -74,7 +75,7 @@ pub(crate) fn text_tag(w: &str, tag: &str, text: &str) -> String {
     } else {
         ""
     };
-    format!("<{w}:{tag}{space}>{}</{w}:{tag}>", escaped(text))
+    format!("<{name}{space}>{}</{name}>", escaped(text))
 }
 
 /// The prefix of the WordprocessingML element `node`, which the new elements next to it or in

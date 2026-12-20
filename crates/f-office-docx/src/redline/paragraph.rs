@@ -175,8 +175,8 @@ impl Compare<'_, '_, '_> {
         let boxes: Vec<(NodeId, NodeId)> =
             a.boxes(old_doc).into_iter().zip(b.boxes(new_doc)).collect();
         for (one, two) in boxes {
-            let old_blocks = self.old.source.blocks(one);
-            let new_blocks = self.new.source.blocks(two);
+            let old_blocks = self.old.blocks(one);
+            let new_blocks = self.new.blocks(two);
             self.blocks(&old_blocks, &new_blocks, one, false);
         }
     }
@@ -356,7 +356,7 @@ impl Compare<'_, '_, '_> {
         }
         for run in runs {
             if plan.touches(doc, run) {
-                self.edits.run(run, plan.pieces(doc, run));
+                self.edits.run(run, plan.pieces(self.old.part, run));
             }
         }
     }

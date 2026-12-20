@@ -80,7 +80,7 @@ fn the_anchors_of_an_empty_paragraph_go_inside_it_in_their_order() {
             &[],
         )
         .unwrap();
-        let layout = Layout::of(part.original(), View::Accepted).unwrap();
+        let layout = Layout::of(&part, View::Accepted).unwrap();
         let place = Place {
             paragraph: 0,
             offset: 0,

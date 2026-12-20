@@ -192,6 +192,64 @@ fn redline_identical_documents_returns_original_bytes_unchanged() {
     assert_eq!(open_mode(&out.docx, MarkupMode::NoMarkup).revisions(), []);
 }
 
+/// A tab inside a piece of text that a change cuts out of a `w:t` stays a tab: the piece that the
+/// redline keeps before a comma that the revised document adds holds `xml:space="preserve"`,
+/// without which the reader reads the tab as a space.
+#[test]
+fn redline_keeps_a_tab_inside_a_kept_piece_of_text() {
+    let original =
+        make_docx(r#"<w:p><w:r><w:t xml:space="preserve">one	two three</w:t></w:r></w:p>"#);
+    let revised =
+        make_docx(r#"<w:p><w:r><w:t xml:space="preserve">one	two, three</w:t></w:r></w:p>"#);
+    let track = TrackChanges::new("Reviewer".to_owned());
+    let docx = assert_redline_duality(&original, &revised, &track);
+    let rejected = apply_review(&docx, Verb::Reject);
+    assert_eq!(
+        block_texts(&open_mode(&rejected, MarkupMode::NoMarkup)),
+        ["one\ttwo three"]
+    );
+    let main = Package::open(&docx, &Limits::default())
+        .unwrap()
+        .part(testing::DOCUMENT)
+        .map(|bytes| String::from_utf8(bytes.to_vec()).unwrap())
+        .unwrap();
+    let texts: Vec<&str> = (main.split("<w:t").skip(1))
+        .filter_map(|tag| tag.split_once("</w:t>").map(|(element, _)| element))
+        .collect();
+    assert!(
+        texts.contains(&r#" xml:space="preserve">one	two"#),
+        "{texts:?}"
+    );
+}
+
+/// White space that the reader does not read changes nothing: a space at the end of a `w:t`
+/// without `xml:space="preserve"`, and a line end that reads as a space.
+#[test]
+fn redline_gives_no_change_for_white_space_that_reads_as_the_same_text() {
+    let track = TrackChanges::new("Reviewer".to_owned());
+    for (original, revised) in [
+        (
+            "<w:p><w:r><w:t>Hello </w:t></w:r></w:p>",
+            "<w:p><w:r><w:t>Hello</w:t></w:r></w:p>",
+        ),
+        (
+            "<w:p><w:r><w:t xml:space=\"preserve\">a\nb</w:t></w:r></w:p>",
+            "<w:p><w:r><w:t>a b</w:t></w:r></w:p>",
+        ),
+    ] {
+        let v1 = make_docx(original);
+        let v2 = make_docx(revised);
+        let out = redline(&v1, &v2, &track, EditLimits::default())
+            .unwrap()
+            .value;
+        assert!(
+            out.docx == v1,
+            "{original} against {revised} changes the original"
+        );
+        assert_eq!(open_mode(&out.docx, MarkupMode::NoMarkup).revisions(), []);
+    }
+}
+
 fn assert_redline_duality(v1: &[u8], v2: &[u8], track: &TrackChanges) -> Vec<u8> {
     let edited = redline(v1, v2, track, EditLimits::default()).unwrap().value;
     assert_package_valid(&edited.docx);
