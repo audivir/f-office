@@ -641,6 +641,55 @@ fn takes_the_held_bottom_room_into_the_rounded_text_edge_of_a_single_line() {
 }
 
 #[test]
+fn takes_top_border_and_space_before_into_the_bottom_line_text_edge_of_a_single_line() {
+    let target = crate::layout::testing::target_at(300, |p| {
+        p.with_variant(crate::quirks::BorderTextEdge::Rounded)
+            .with_variant(crate::quirks::BorderSpace::Held)
+    });
+    let line = r#"w:val="single" w:sz="8" w:space="2""#;
+    let bottom_top = |top: bool, before: u32, spacing: &str, two_lines: bool| -> i64 {
+        let top_xml = if top {
+            format!("<w:top {line}/>")
+        } else {
+            String::new()
+        };
+        let runs = if two_lines {
+            r#"<w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>a</w:t></w:r><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:br/><w:t>b</w:t></w:r>"#
+        } else {
+            r#"<w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>h</w:t></w:r>"#
+        };
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:after="0"/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>p</w:t></w:r></w:p><w:p><w:pPr><w:pBdr>{top_xml}<w:bottom {line}/></w:pBdr><w:spacing w:before="{before}" w:after="0" {spacing}/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr>{runs}</w:p>"#
+        );
+        let list =
+            pass_with(&body, (NORMAL, None), None, Numbering::default(), target.clone()).list;
+        rects(&list, 0).iter().map(|r| r.1).max().unwrap()
+    };
+    // At 300 DPI (0.24 pt/dot), the 14 pt fake font has ascent 46.667 (-> 47), descent 11.667
+    // (-> 12), glyphs 59, height 58.333. Below a first 14 pt line (y = 300 + 58.333 = 358.333),
+    // an 8/2 bottom border has rule = 12.5 dots (space 8.333 -> floor 8).
+    // - Bottom alone (above = 0): outer = snap(429.167) = 429, room = min(13, snap(70.833)-59)
+    //   = 12, text edge = 417, top = 425.
+    assert_eq!(bottom_top(false, 0, r#"w:line="240" w:lineRule="auto""#, false), 425);
+    // - 1-line box (top 8/2 => above = 12.5): outer = snap(441.667) = 442,
+    //   room = min(13, snap(83.333)-snap(12.5)-59) = 11, text edge = 431, top = 439.
+    assert_eq!(bottom_top(true, 0, r#"w:line="240" w:lineRule="auto""#, false), 439);
+    // - Bottom alone with space before 60 twips (above = 12.5): identical shift to 439.
+    assert_eq!(bottom_top(false, 60, r#"w:line="240" w:lineRule="auto""#, false), 439);
+    // - 2-line box (last line has above = 0): outer = snap(500.0) = 500, room = 12,
+    //   text edge = 488, top = 496 (not shifted by the first line's top border).
+    assert_eq!(bottom_top(true, 0, r#"w:line="240" w:lineRule="auto""#, true), 496);
+    // - 1-line box with atLeast 340 twips (height 70.833, extra 12.5, above 12.5):
+    //   above + extra = 25.0 rounds joined to 25 (not 13 + 13 = 26), giving
+    //   room = min(13, snap(95.833)-25-59) = 12, outer = snap(454.167) = 454,
+    //   text edge = 442, top = 450.
+    assert_eq!(
+        bottom_top(true, 0, r#"w:line="340" w:lineRule="atLeast""#, false),
+        450
+    );
+}
+
+#[test]
 fn places_an_at_least_top_line_from_the_rounded_text_edge_in_a_header() {
     use crate::quirks::BorderTextEdge::{Exact, Rounded};
     // A minimum of 16.5 pt, 68.75 dots, gives the 10 pt line 27.083 dots of extra room. The

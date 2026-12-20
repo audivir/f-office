@@ -567,9 +567,11 @@ enum TextEdgeSide {
     /// paragraph's last under `BorderSpace::Held`, and 0 elsewhere.
     Top(Length),
     /// Below the last line, above a bottom border, with the part of the line below its text
-    /// that the room takes: what multiple spacing above single spacing adds to the line under
-    /// `MultipleBottomBorder::FromTextEdge`, and 0 elsewhere.
-    Bottom(Length),
+    /// (`below`: what multiple spacing above single spacing adds to the line under
+    /// `MultipleBottomBorder::FromTextEdge`, and 0 elsewhere) and the room above the line's
+    /// text (`above`: the paragraph's own space before and its top border's width and space
+    /// when the last line is also the first line below them, and 0 elsewhere).
+    Bottom { below: Length, above: Length },
 }
 
 /// The list instance of a list paragraph, none when its list reference removes its list.
@@ -693,6 +695,12 @@ struct BoxFrom {
     /// the shading starts below that line: the line's top edge as drawn, and in a table cell, a
     /// frame or a text box the end of the space after of the paragraph before.
     line_between: Option<Length>,
+    /// The width and space of a top border drawn right above the next line to be placed, cleared
+    /// once that line is placed.
+    top_room: Length,
+    /// The room above the most recently placed line's text (the paragraph's own space before
+    /// plus any top border drawn right above it), carried into a bottom border on a one-line box.
+    last_above: Length,
 }
 
 /// Whether a paragraph starts a page with `w:pageBreakBefore`, so that a chain of kept blocks
@@ -2060,7 +2068,7 @@ impl Layout<'_> {
             };
             let piece = narrow.get(index).copied().flatten();
             beside_drop_cap = self.lines_under_drop_cap(line, piece.is_some(), beside_drop_cap);
-            let (top, page, held) = self.draw_paragraph_line(
+            let ((top, page, held), line_before) = self.draw_paragraph_line(
                 (paragraph, resolved, line_props),
                 (&lines, &frame, piece, now.normal),
                 (
@@ -2073,6 +2081,8 @@ impl Layout<'_> {
                 ),
                 (&mut pages, &mut widows, &mut overflow_previous),
             );
+            from.last_above = from.top_room + line_before;
+            from.top_room = Length::ZERO;
             self.space_after_leading_breaks((index, widows.first_line), page, own_before);
             self.open_box_after_break(
                 (&mut after_break, index),
@@ -2219,7 +2229,8 @@ impl Layout<'_> {
     }
 
     /// Places one line of `paragraph`, updates anchor-page and widow tracking, and returns the
-    /// line's `(top, page, holds_page_break)`.
+    /// line's `((top, page, holds_page_break), own_space_before)` where `own_space_before` is
+    /// the paragraph space before that stood above that line.
     fn draw_paragraph_line(
         &mut self,
         (paragraph, resolved, line_props): (&Paragraph, &Resolved, &ParaProps),
@@ -2242,9 +2253,9 @@ impl Layout<'_> {
             &mut WidowBreak,
             &mut Option<Previous>,
         ),
-    ) -> (Length, usize, bool) {
+    ) -> ((Length, usize, bool), Length) {
         let Some(line) = lines.get(index) else {
-            return (self.y, self.output.pages.len(), false);
+            return ((self.y, self.output.pages.len(), false), Length::ZERO);
         };
         let before_rule = lines
             .get(index + 1)
@@ -2302,9 +2313,10 @@ impl Layout<'_> {
             pages.note(paragraph, line, placed.page);
         }
         widows.placed((self.output.pages.len(), self.column_index), index);
+        let line_before = self.own_space_before;
         self.start_space_before(Length::ZERO);
         self.held_borders.top = Length::ZERO;
-        (top, page, held)
+        ((top, page, held), line_before)
     }
 
     /// Flushes paragraph pictures, warns on paragraph features, closes the paragraph frame, and
@@ -2324,7 +2336,7 @@ impl Layout<'_> {
         });
         self.finish_paragraph_frame(
             (lines, mark_face),
-            (props, bottom),
+            (props, bottom, from.last_above),
             (sides, fill, above),
             (dropped_end, paragraph.id),
         );
@@ -2453,6 +2465,8 @@ impl Layout<'_> {
             fill,
             framed,
             line_between,
+            top_room: top.map_or(Length::ZERO, |b| b.total_width() + b.space),
+            last_above: Length::ZERO,
         }
     }
 
@@ -2518,6 +2532,8 @@ impl Layout<'_> {
             fill,
             framed,
             line_between: None,
+            top_room: top.map_or(Length::ZERO, |b| b.total_width() + b.space),
+            last_above: Length::ZERO,
         };
     }
 
@@ -2584,7 +2600,7 @@ impl Layout<'_> {
     fn finish_paragraph_frame(
         &mut self,
         (lines, mark_face): (&[Line], Option<FaceIndex>),
-        (props, bottom): (&ParaProps, Option<crate::props::Border>),
+        (props, bottom, last_above): (&ParaProps, Option<crate::props::Border>, Length),
         (sides_from, fill_from, above): (SidesFrom, FillFrom, Option<FillMeet>),
         (dropped_end, paragraph_id): (bool, crate::body::ParagraphId),
     ) {
@@ -2601,7 +2617,7 @@ impl Layout<'_> {
             .map(|line| self.line_box_of(line, (mark_face, true), props));
         let bottom_inner = bottom.map(|border| {
             let entry = self.open_box_line();
-            let inner = self.bottom_border(props, border, last);
+            let inner = self.bottom_border(props, border, last, last_above);
             let drawn = entry.map(|(entry, first)| DrawnLine {
                 entry,
                 places: (first, self.items.len()),
@@ -3666,6 +3682,7 @@ impl Layout<'_> {
         props: &ParaProps,
         border: Border,
         last: Option<super::line::height::LineBox>,
+        last_above: Length,
     ) -> Length {
         let above = self.y;
         let spacing = line_spacing(props);
@@ -3680,11 +3697,16 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
-            self.bottom_line_from_text_edge(&size, props, border, (Length::ZERO, after))
+            self.bottom_line_from_text_edge(&size, props, border, (Length::ZERO, after, last_above))
         } else if let Some(size) = multiple {
             // The space after that follows the line joins the border's width and space.
             let after = self.kept_after(props, true);
-            self.bottom_line_from_text_edge(&size, props, border, (size.multiple_extra(), after))
+            self.bottom_line_from_text_edge(
+                &size,
+                props,
+                border,
+                (size.multiple_extra(), after, last_above),
+            )
         } else {
             self.border_line(props, border, false).1
         };
@@ -3697,11 +3719,12 @@ impl Layout<'_> {
     /// `rule`. Below a top border: `rule` with the line's extra room from an at-least minimum
     /// above the text, rounded to the nearest dot, but no more than the line's height with
     /// `rule` and the bottom border's room that the side names, rounded to the nearest dot, less
-    /// the line's ascent and descent, each rounded to the nearest dot. Above a bottom border, with the part `below` of the line below its text
-    /// that the side names: `rule` with `below`, rounded to the nearest dot, less `below`
-    /// rounded to the nearest dot, but no more than the line's height with `rule`, rounded to
-    /// the nearest dot, less its extra room, `below`, its ascent and its descent, each rounded
-    /// to the nearest dot.
+    /// the line's ascent and descent, each rounded to the nearest dot. Above a bottom border,
+    /// with the part `below` of the line below its text and the room `above` above its text that
+    /// the side names: `rule` with `below`, rounded to the nearest dot, less `below` rounded to
+    /// the nearest dot, but no more than the line's height with `rule` and `above`, rounded to
+    /// the nearest dot, less `above` with its extra room rounded to the nearest dot, `below`,
+    /// its ascent and its descent, each rounded to the nearest dot.
     fn text_edge_room(
         &self,
         line_box: &super::line::height::LineBox,
@@ -3716,10 +3739,10 @@ impl Layout<'_> {
                 device.snap(rule + extra),
                 device.snap(rule + line_box.height + held) - glyphs,
             ),
-            TextEdgeSide::Bottom(below) => (
+            TextEdgeSide::Bottom { below, above } => (
                 device.snap(rule + below) - device.snap(below),
-                device.snap(rule + line_box.height)
-                    - device.snap(extra)
+                device.snap(rule + line_box.height + above)
+                    - device.snap(above + extra)
                     - device.snap(below)
                     - glyphs,
             ),
@@ -3791,10 +3814,10 @@ impl Layout<'_> {
         size: &super::line::height::LineBox,
         props: &ParaProps,
         border: Border,
-        (below, after): (Length, Length),
+        (below, after, above): (Length, Length, Length),
     ) -> Length {
         let rule = border.space + border.total_width();
-        let room = self.text_edge_room(size, rule + after, TextEdgeSide::Bottom(below));
+        let room = self.text_edge_room(size, rule + after, TextEdgeSide::Bottom { below, above });
         let edge = self.device.snap(self.y + rule + after) - room;
         let top = edge + self.device.floor(border.space);
         let edges = self.border_edges(props);
