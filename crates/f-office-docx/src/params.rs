@@ -2691,13 +2691,6 @@ pub const SMALL_CAPS_SCALE: (i64, i64) = (4, 5);
 /// - status: fitted
 pub const SYNTHETIC_BOLD_PARTS: i64 = 50;
 
-/// The parts of the regular advance in which a glyph of a synthetic bold face in a turned frame
-/// keeps its advance less a fifty-first: 256ths, so that it keeps 251 of them in every face.
-///
-/// - unit: parts of the regular advance
-/// - status: fitted
-pub const TURNED_BOLD_ADVANCE_PARTS: i64 = 256;
-
 /// The room that the line of a font made for East Asian text gets above and below its text:
 /// 15% of its own line each.
 ///

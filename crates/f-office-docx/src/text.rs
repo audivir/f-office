@@ -4636,10 +4636,16 @@ impl<'a> Shaper<'a> {
                 .is_some_and(|face| face.standing.synthetic_bold)
     }
 
-    /// Scaled advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
-    /// whose regular advance is `base`, or `None` when the target keeps regular turned advances.
-    pub(crate) fn turned_bold_advance(&self, base: Length) -> Option<Length> {
-        self.settings.turned_bold_advance(base)
+    /// Scaled advance of `glyph`, a glyph of a synthetic bold face inside a turned frame
+    /// (`tbRlV`, `tbRl`, `btLr`) whose regular advance is `base`, in whole font units of its
+    /// face, or `None` when the target keeps regular turned advances or the face is unknown.
+    pub(crate) fn turned_bold_advance(&self, glyph: &Glyph, base: Length) -> Option<Length> {
+        let face = self.faces().get(glyph.face)?;
+        self.settings.turned_bold_advance(
+            base,
+            face.size,
+            i64::from(face.metrics.layout_units_per_em().max(1)),
+        )
     }
 
     /// Downward vertical-origin shift for an upright East Asian glyph of a synthetic bold face
