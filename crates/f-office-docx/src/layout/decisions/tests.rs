@@ -1338,20 +1338,15 @@ fn wraps_the_lines_before_a_floating_table_below_its_top_distance_where_the_targ
     assert!(!wraps_upward(&top, Length::ZERO, Length::ZERO, true));
 }
 
-/// What a column asks for under `rows` after its cells from the first row down: one that asks
-/// for nothing and is 3,000 twips wide, one of 1,500 twips, one that asks for nothing of 2,400,
-/// one of 1,000 twips and one that asks for nothing of 1,200, in twips.
-fn column_ask_of(rows: TwipsAskRows) -> (Option<i64>, i64) {
-    let twips = |t: i64| Length::from_units(t * Length::UNITS_PER_TWIP);
-    let cells = [
-        AskedCell::Nothing(twips(3_000)),
-        AskedCell::Twips(twips(1_500)),
-        AskedCell::Nothing(twips(2_400)),
-        AskedCell::Twips(twips(1_000)),
-        AskedCell::Nothing(twips(1_200)),
-    ];
+/// A length of `twips` twips.
+fn twips(twips: i64) -> Length {
+    Length::from_units(twips * Length::UNITS_PER_TWIP)
+}
+
+/// What a column asks for under `rows` after `cells` from the first row down, in twips.
+fn column_ask_of(rows: TwipsAskRows, cells: &[AskedCell]) -> (Option<i64>, i64) {
     let rules = TableRules::of(&Profile::base().with_variant(rows).quirks());
-    let ask = cells.into_iter().fold(ColumnAsk::default(), |ask, cell| {
+    let ask = cells.iter().fold(ColumnAsk::default(), |ask, &cell| {
         rules.column_ask(ask, cell)
     });
     let in_twips = |length: Length| length.units() / Length::UNITS_PER_TWIP;
@@ -1360,14 +1355,26 @@ fn column_ask_of(rows: TwipsAskRows) -> (Option<i64>, i64) {
 
 #[test]
 fn widens_a_column_in_twips_by_the_cells_that_ask_for_nothing_in_the_rows_that_the_target_counts() {
-    assert_eq!(column_ask_of(TwipsAskRows::AnyRow), (Some(1_500), 3_000));
+    let cells = [
+        AskedCell::Nothing(twips(3_000)),
+        AskedCell::Twips(twips(1_500)),
+        AskedCell::Nothing(twips(2_400)),
+        AskedCell::Twips(twips(1_000)),
+        AskedCell::Nothing(twips(1_200)),
+    ];
     assert_eq!(
-        column_ask_of(TwipsAskRows::BelowFirstTwips),
+        column_ask_of(TwipsAskRows::AnyRow, &cells),
+        (Some(1_500), 3_000)
+    );
+    assert_eq!(
+        column_ask_of(TwipsAskRows::BelowFirstTwips, &cells),
         (Some(1_500), 2_400)
     );
-    assert_eq!(
-        column_ask_of(TwipsAskRows::BelowEachTwips),
-        (Some(1_500), 1_200)
-    );
-    assert_eq!(column_ask_of(TwipsAskRows::LastTwips), (Some(1_000), 1_200));
+    let without_twips = [
+        AskedCell::Nothing(twips(3_000)),
+        AskedCell::Nothing(twips(2_400)),
+    ];
+    for rows in [TwipsAskRows::AnyRow, TwipsAskRows::BelowFirstTwips] {
+        assert_eq!(column_ask_of(rows, &without_twips), (None, 3_000));
+    }
 }

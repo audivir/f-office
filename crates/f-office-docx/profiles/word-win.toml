@@ -1464,6 +1464,12 @@ value = "AsWithoutPercent"
 [quirks.LeftLineRoom]
 value = "UpToTwip"
 
+# A column of a table of automatic layout whose cells ask for a width asks for the largest width
+# of its cells, widened only by its cells that ask for nothing in the rows below its first cell
+# that asks for a width.
+[quirks.TwipsAskRows]
+value = "BelowFirstTwips"
+
 # A table of automatic layout without a preferred width whose cells ask for a percent is as wide
 # as its percent columns and the other columns imply, at most the room, and its columns fit that
 # width as a preferred width.
