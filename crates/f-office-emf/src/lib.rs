@@ -43,7 +43,8 @@ use f_office_units::Length;
 pub use emf::{FrameSpan, frame_size, play, play_with_span};
 pub use warning::{RecordType, Warned, Warning, Warnings};
 pub use wmf::{
-    PlaceableSize, WindowShare, creates_palette, placeable_size, play_wmf, play_wmf_with_span,
+    PlaceableSize, ScreenGrid, WindowShare, creates_palette, placeable_size, play_wmf,
+    play_wmf_with_span,
 };
 
 /// The place of a picture on the page.

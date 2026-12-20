@@ -109,7 +109,7 @@ use crate::quirks::{
     SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare,
     StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TranslucentPaint,
     TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
-    VmlObjectSize, VmlPictureRoom, WmfForm, WrapEdgeDot, ZeroRevision,
+    VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -2613,7 +2613,8 @@ pub(in crate::layout) fn play_emf(
 /// `WmfForm::ScreenForm`, the window of a VML picture's file fills its share of the frame
 /// on `screen` ([`screen_form_share`]), unless the file's only drawing is one bitmap over its
 /// whole window, which fills the frame; the window of a DrawingML picture's file fills its
-/// own share ([`own_size_share`]), also when its only drawing is one bitmap.
+/// own share ([`own_size_share`]), also when its only drawing is one bitmap. The file's boxes
+/// put their edges as `WmfShapeEdges` says ([`shape_edges`]).
 pub(in crate::layout) fn play_wmf(
     quirks: &Quirks,
     screen: Option<crate::configuration::ScreenPixels>,
@@ -2633,7 +2634,8 @@ pub(in crate::layout) fn play_wmf(
                 own_size_share(screen, bytes)
             }
         }),
-    };
+    }
+    .map(|share| shape_edges(quirks, share));
     let Some(share) = share else {
         return crate::metafile::play_wmf(bytes, frame, span, whole);
     };
@@ -2663,16 +2665,39 @@ pub(in crate::layout) fn play_wmf(
     Some(played)
 }
 
+/// The share of a WMF file's window, under `WmfShapeEdges::ScreenSteps` drawn on the pixels of
+/// its screen grid.
+fn shape_edges(
+    quirks: &Quirks,
+    (share, grid): (f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>),
+) -> f_office_emf::WindowShare {
+    match quirks.wmf_shape_edges {
+        WmfShapeEdges::Exact => share,
+        // quirk: WmfShapeEdges::ScreenSteps (src/quirks.rs)
+        WmfShapeEdges::ScreenSteps => grid.map_or(share, |grid| share.on_screen(grid)),
+    }
+}
+
+/// The grid of a window that spans `pixels` whole pixels of the screen, across and down, from
+/// the screen's pixel `start`, in `WMF_SCREEN_STEPS_PER_PIXEL` steps a pixel.
+fn screen_grid(pixels: (u64, u64), start: (i64, i64)) -> Option<f_office_emf::ScreenGrid> {
+    f_office_emf::ScreenGrid::new(
+        (u32::try_from(pixels.0).ok()?, u32::try_from(pixels.1).ok()?),
+        start,
+        params::WMF_SCREEN_STEPS_PER_PIXEL,
+    )
+}
+
 /// The share of a picture's box, across and down, that the window of a WMF file with a
 /// placeable header fills on `screen` under `WmfForm::ScreenForm`. On each side, the file's
 /// own size is held in whole steps of `WMF_SIZE_STEPS_PER_MILLIMETER`, rounded down; that size
 /// in pixels of the screen, rounded to the nearest whole pixel, is what the window fills, and
 /// the size itself fills the box. A file without a placeable header, or a side of less than half
-/// a pixel, has none.
+/// a pixel, has none. The window's grid starts at the screen's pixel 0.
 fn screen_form_share(
     screen: crate::configuration::ScreenPixels,
     file: &[u8],
-) -> Option<f_office_emf::WindowShare> {
+) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
     use f_office_units::scale::{TENTHS_OF_MM_PER_INCH, TENTHS_OF_MM_PER_MM};
     let size = f_office_emf::placeable_size(file)?;
     let steps_per_inch = u64::try_from(TENTHS_OF_MM_PER_INCH).ok()?
@@ -2686,10 +2711,13 @@ fn screen_form_share(
             // The held size in pixels, held * pixels / screen_steps, to the nearest whole pixel; the
             // share is that whole number over the held size in pixels.
             let whole = (2 * held * pixels + screen_steps) / (2 * screen_steps);
-            (whole * screen_steps, held * pixels)
+            (whole, (whole * screen_steps, held * pixels))
         };
     let [across, down] = screen.sides();
-    f_office_emf::WindowShare::new(share_of(size.across, across), share_of(size.down, down))
+    let (pixels_across, extent_across) = share_of(size.across, across);
+    let (pixels_down, extent_down) = share_of(size.down, down);
+    let share = f_office_emf::WindowShare::new(extent_across, extent_down)?;
+    Some((share, screen_grid((pixels_across, pixels_down), (0, 0))))
 }
 
 /// The share of a picture's box, across and down, that the window of the WMF file of a DrawingML
@@ -2701,11 +2729,12 @@ fn screen_form_share(
 /// origin's exact place on the screen rounded to the nearest whole pixel, a half up, so that the
 /// window starts the difference of the two right of or below the box's corner, unless the file
 /// creates a palette, whose window starts at the box's corner. A file without a placeable header,
-/// or a side of less than half a pixel, has none.
+/// or a side of less than half a pixel, has none. The window's grid starts at the pixel at which
+/// the window starts, or at the screen's pixel 0 for a file that creates a palette.
 fn own_size_share(
     screen: crate::configuration::ScreenPixels,
     file: &[u8],
-) -> Option<f_office_emf::WindowShare> {
+) -> Option<(f_office_emf::WindowShare, Option<f_office_emf::ScreenGrid>)> {
     use f_office_units::scale::{TENTHS_OF_MM_PER_INCH, TENTHS_OF_MM_PER_MM};
     let size = f_office_emf::placeable_size(file)?;
     let tenths_per_inch = u64::try_from(TENTHS_OF_MM_PER_INCH).ok()?;
@@ -2739,19 +2768,23 @@ fn own_size_share(
             let moved =
                 start * i64::try_from(screen_steps).ok()? - held * i64::try_from(pixels).ok()?;
             Some((
+                (whole, start),
                 (whole * span, own),
                 (moved * span_signed, screen_steps * own),
             ))
         };
     let [across, down] = screen.sides();
-    let (extent_across, start_across) = window_on(size.across, size.left, across)?;
-    let (extent_down, start_down) = window_on(size.down, size.top, down)?;
+    let ((pixels_across, at_across), extent_across, start_across) =
+        window_on(size.across, size.left, across)?;
+    let ((pixels_down, at_down), extent_down, start_down) = window_on(size.down, size.top, down)?;
     let share = f_office_emf::WindowShare::new(extent_across, extent_down)?;
+    let pixels = (pixels_across, pixels_down);
     if f_office_emf::creates_palette(file) {
         // A file that creates a palette starts its window at the box's corner.
-        return Some(share);
+        return Some((share, screen_grid(pixels, (0, 0))));
     }
-    share.starting_at(start_across, start_down)
+    let share = share.starting_at(start_across, start_down)?;
+    Some((share, screen_grid(pixels, (at_across, at_down))))
 }
 
 /// The distance from the reference point of a line of metafile text aligned at its top down to

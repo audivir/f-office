@@ -26,7 +26,7 @@ use crate::quirks::{
     GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
     OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize,
     TranslucentPaint, UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom,
-    WmfForm, WrapEdgeMove,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -939,20 +939,21 @@ fn fills_the_window_over_the_held_size_in_whole_pixels() {
     // them, which are 131.80 by 106.00 of the form's 132 by 106 whole pixels.
     let file = placeable_wmf((1_000, 800), 1_440, &[rectangle_of_window()]);
     // The share is 131 over 131.200 (1,763 * 2,560 / 34,400) across and 105 over 105.004
-    // (1,411 * 1,600 / 21,500) down.
+    // (1,411 * 1,600 / 21,500) down, on a grid of 131 by 105 pixels from the screen's pixel 0.
     assert_eq!(
         screen_form_share(screen, &file),
         f_office_emf::WindowShare::new(
             (131 * 34_400, 1_763 * 2_560),
             (105 * 21_500, 1_411 * 1_600)
         )
+        .map(|share| (share, f_office_emf::ScreenGrid::new((131, 105), (0, 0), 16)))
     );
     // 100 by 80 units at 96 an inch: 2,645 by 2,116 hundredths of a millimeter, rounded down,
     // which are 196.837 by 157.470 pixels; the window fills the nearest whole pixels, 197 across,
     // rounded up, by 157 down, rounded down.
     let bitmap = placeable_wmf((100, 80), 96, &[stretch_dib(0, 0, 100, 80)]);
     assert_eq!(
-        screen_form_share(screen, &bitmap),
+        screen_form_share(screen, &bitmap).map(|(share, _)| share),
         f_office_emf::WindowShare::new(
             (197 * 34_400, 2_645 * 2_560),
             (157 * 21_500, 2_116 * 1_600)
@@ -974,7 +975,8 @@ fn starts_a_drawingml_picture_window_at_its_origin_on_whole_pixels() {
     // (30,561,280 over 247,680) by 170.646 (26,416,000 over 154,800) pixels, whose window fills
     // 123 by 171. Its origin is 624.827 and 1,415.049 pixels, 625 and 1,415 whole, and 8,396
     // and 19,015 hundredths of a millimeter held, 624.819 and 1,415.070 pixels: the window
-    // starts 6,240 over 34,400 pixels right of the box's corner and 1,500 over 21,500 above it.
+    // starts 6,240 over 34,400 pixels right of the box's corner and 1,500 over 21,500 above it,
+    // on a grid of 123 by 171 pixels from the screen's pixels 625 and 1,415.
     let file = placeable_wmf_at((238, 539), (47, 65), 72, &[]);
     assert_eq!(
         own_size_share(screen, &file),
@@ -982,6 +984,10 @@ fn starts_a_drawingml_picture_window_at_its_origin_on_whole_pixels() {
             .and_then(|share| share.starting_at(
                 (6_240 * 247_680, 34_400 * 30_561_280),
                 (-1_500 * 154_800, 21_500 * 26_416_000)
+            ))
+            .map(|share| (
+                share,
+                f_office_emf::ScreenGrid::new((123, 171), (625, 1_415), 16)
             ))
     );
     // 333 units at 72 an inch are 11,747.5 hundredths of a millimeter, held as 11,747, a half
@@ -995,6 +1001,10 @@ fn starts_a_drawingml_picture_window_at_its_origin_on_whole_pixels() {
                 (-6_720 * 247_680, 34_400 * 93_634_560),
                 (6_400 * 154_800, 21_500 * 29_260_800)
             ))
+            .map(|share| (
+                share,
+                f_office_emf::ScreenGrid::new((378, 189), (874, -656), 16)
+            ))
     );
 }
 
@@ -1007,13 +1017,15 @@ fn starts_the_window_of_a_file_with_a_palette_at_the_box_corner() {
     })
     .unwrap();
     // The file of the test above, with a palette of one color (`META_CREATEPALETTE`: version
-    // 0x0300, one entry) before its end: the window keeps its span and starts at the corner.
+    // 0x0300, one entry) before its end: the window keeps its span and starts at the corner,
+    // and its grid at the screen's pixel 0.
     let palette = (0x00F7, vec![0x0300, 1, 0, 0]);
     let file = placeable_wmf_at((238, 539), (47, 65), 72, &[palette]);
     assert!(f_office_emf::creates_palette(&file));
     assert_eq!(
         own_size_share(screen, &file),
         f_office_emf::WindowShare::new((123 * 247_680, 30_561_280), (171 * 154_800, 26_416_000))
+            .map(|share| (share, f_office_emf::ScreenGrid::new((123, 171), (0, 0), 16)))
     );
 }
 
@@ -1095,6 +1107,59 @@ fn plays_a_drawingml_picture_window_over_its_own_share_where_the_target_draws_on
     let over = placeable_wmf((1_000, 800), 1_440, &[stretch_dib(0, 0, 1_000, 800)]);
     for (form, whole) in drawn_on_screens(false, &over) {
         assert_ne!(form, whole);
+    }
+}
+
+/// For each target whose profile has a screen, what `play_wmf` draws of `file` in a frame of 50
+/// by 40 pt under `WmfForm::ScreenForm`, with `WmfShapeEdges::ScreenSteps` and with
+/// `WmfShapeEdges::Exact`, for a VML picture when `from_vml` is set and for a DrawingML picture
+/// otherwise.
+fn edges_on_screens(
+    from_vml: bool,
+    file: &[u8],
+) -> Vec<(Vec<f_office_emf::Drawing>, Vec<f_office_emf::Drawing>)> {
+    let frame = f_office_emf::Frame {
+        x: Length::ZERO,
+        y: Length::ZERO,
+        width: Length::from_points(50).unwrap(),
+        height: Length::from_points(40).unwrap(),
+    };
+    crate::Target::all()
+        .filter_map(|target| {
+            let profile = Profile::of(target).unwrap();
+            let own = profile.screen()?;
+            let form = profile.with_variant(WmfForm::ScreenForm);
+            let drawn = |quirks| {
+                play_wmf(&quirks, Some(own), from_vml, file, frame)
+                    .unwrap()
+                    .value
+            };
+            Some((
+                drawn(form.with_variant(WmfShapeEdges::ScreenSteps).quirks()),
+                drawn(form.with_variant(WmfShapeEdges::Exact).quirks()),
+            ))
+        })
+        .collect()
+}
+
+#[test]
+fn puts_the_edges_of_a_wmf_box_on_the_screen_steps_by_its_variant() {
+    // A box from 0 to 1,000 by 800 units at 1,440 an inch: its right and bottom edges move one
+    // pixel in, in a VML and in a DrawingML picture.
+    let file = placeable_wmf((1_000, 800), 1_440, &[rectangle_of_window()]);
+    for from_vml in [true, false] {
+        let drawn = edges_on_screens(from_vml, &file);
+        assert!(!drawn.is_empty(), "no target draws on a screen");
+        for (steps, exact) in drawn {
+            assert_ne!(steps, exact);
+        }
+    }
+    // A bitmap is no box: it stays where it is.
+    let over = placeable_wmf((1_000, 800), 1_440, &[stretch_dib(0, 0, 1_000, 800)]);
+    for from_vml in [true, false] {
+        for (steps, exact) in edges_on_screens(from_vml, &over) {
+            assert_eq!(steps, exact);
+        }
     }
 }
 

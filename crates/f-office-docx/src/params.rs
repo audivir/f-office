@@ -4114,6 +4114,14 @@ pub const VML_TEXT_PATH_ALPHA_STEPS: i64 = 255;
 /// - status: measured
 pub const WMF_SIZE_STEPS_PER_MILLIMETER: u64 = 100;
 
+/// The steps of a pixel of the screen in which a target under `WmfShapeEdges::ScreenSteps` puts
+/// the edges of the rectangles, rounded rectangles and ellipses of a WMF file: sixteenths of a
+/// pixel.
+///
+/// - unit: steps per pixel
+/// - status: measured
+pub const WMF_SCREEN_STEPS_PER_PIXEL: u32 = 16;
+
 /// The coordinates of a wrap polygon across a drawing's width and height: from 0 to 21,600.
 ///
 /// - unit: polygon steps

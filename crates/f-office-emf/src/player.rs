@@ -28,7 +28,10 @@ mod clip;
 mod gradient;
 mod objects;
 mod raster;
+mod screen;
 mod shapes;
+
+pub(crate) use screen::Grid;
 
 #[cfg(test)]
 pub(crate) use objects::PLACE_STEPS;
@@ -152,6 +155,8 @@ pub(crate) struct Player {
     run_clip: Option<Rc<clip::Clip>>,
     /// The raster operations in one box since the last other command, which draw together.
     raster: Option<raster::Run>,
+    /// The pixels of the screen on which a WMF file is drawn, if any.
+    screen: Option<Grid>,
     warnings: Warnings,
 }
 
@@ -185,8 +190,21 @@ impl Player {
             run: Vec::new(),
             run_clip: None,
             raster: None,
+            screen: None,
             warnings: Warnings::new(),
         }
+    }
+
+    /// Draws the rectangles, rounded rectangles and ellipses that follow on the pixels of `grid`.
+    pub(crate) const fn draw_on(&mut self, grid: Grid) {
+        self.screen = Some(grid);
+    }
+
+    /// `corners` in logical units where the screen of the player, if any, puts them.
+    fn on_screen(&self, corners: Rectangle) -> Rectangle {
+        self.screen.map_or(corners, |grid| {
+            grid.place(corners, self.dc.mapping.device_transform(&self.header))
+        })
     }
 
     /// The warnings, for a decoder to add those of a record before the record plays.
@@ -395,8 +413,14 @@ impl Player {
             Shape::PolyDraw { points, types } => self.poly_draw(&points, &types),
             Shape::Figures { figures, closed } => self.figures(&figures, closed),
             Shape::Polygons { polygons, cut } => self.polygons(&polygons, cut),
-            Shape::RoundRect { corners, ellipse } => self.round_rect(corners, ellipse),
-            Shape::Ellipse(corners) => self.ellipse(corners),
+            Shape::RoundRect { corners, ellipse } => {
+                let corners = self.on_screen(corners);
+                self.round_rect(corners, ellipse)
+            }
+            Shape::Ellipse(corners) => {
+                let corners = self.on_screen(corners);
+                self.ellipse(corners)
+            }
             Shape::Arc {
                 corners,
                 start,

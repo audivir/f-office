@@ -2577,6 +2577,12 @@ value = "NaturalScale"
 [quirks.WmfForm]
 value = "ScreenForm"
 
+# On those pixels, each edge of a rectangle, rounded rectangle or ellipse of the file goes to the
+# nearest sixteenth of a pixel and back to the nearest whole logical unit, and its right and
+# bottom edges first move one pixel in.
+[quirks.WmfShapeEdges]
+value = "ScreenSteps"
+
 # An upright, uncropped preview of an embedded object whose object gives its original size
 # (w:dxaOrig, w:dyaOrig) is drawn at, and takes as its room, that size times a scale in whole
 # thousandths of its CSS size in the nearest twip, across and down; a preview without one keeps

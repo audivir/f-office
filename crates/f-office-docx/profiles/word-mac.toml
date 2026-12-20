@@ -1008,6 +1008,11 @@ value = "AsWritten"
 [quirks.WmfForm]
 value = "WholeBox"
 
+# The edges of the rectangles, rounded rectangles and ellipses of a WMF file lie at their exact
+# logical places.
+[quirks.WmfShapeEdges]
+value = "Exact"
+
 # The preview of an embedded object is drawn at its CSS size and takes that size as its room on
 # its line.
 [quirks.VmlPreviewRoom]

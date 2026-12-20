@@ -5029,6 +5029,37 @@ pub enum WmfForm {
 }
 quirk!(WmfForm: WholeBox, ScreenForm);
 
+/// Where the rectangles, rounded rectangles and ellipses of the WMF file of a picture put their
+/// edges, when the file is drawn on whole pixels of the screen (`WmfForm::ScreenForm`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WmfShapeEdges {
+    /// Each edge lies at its exact logical place. This keeps F-Office's reading rather than
+    /// asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Exact,
+    /// Each edge of a `META_RECTANGLE`, `META_ROUNDRECT` or `META_ELLIPSE` box goes to the
+    /// screen in `WMF_SCREEN_STEPS_PER_PIXEL` steps of a pixel and comes back in whole logical
+    /// units. On each side, s steps a unit are the window's whole pixels over its units, the
+    /// steps a pixel times. The edge x lies on the screen at x s plus the place of the logical
+    /// origin in steps from the screen's pixel 0, that place first taken to its nearest whole
+    /// step, a half up, and the sum then taken to its nearest whole step, a half up. The edge with
+    /// the larger place moves one pixel back. The place comes back as the place over s, less the
+    /// origin's place over s taken to its nearest whole unit, a half up, to the nearest whole
+    /// unit, a half up, and the shape is drawn at the exact places of those units. The screen's pixel 0
+    /// lies at the window's origin for the file of a VML picture or of the preview of an embedded
+    /// object, and of a DrawingML picture whose file creates a palette; for another DrawingML
+    /// picture, the window's origin lies on the screen's pixel at the origin's exact place
+    /// rounded to the nearest whole pixel, a half up.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    ScreenSteps,
+}
+quirk!(WmfShapeEdges: Exact, ScreenSteps);
+
 /// The size at which the preview of an embedded object, the picture of a `w:object` with an
 /// `o:OLEObject` in its line, is drawn, and the room that it takes on its line, across and down,
 /// from the width and height of its CSS style and the object's original size (`w:dxaOrig`,
@@ -10880,6 +10911,8 @@ pub struct Quirks {
     pub(crate) vml_picture_room: VmlPictureRoom,
     /// See [`WmfForm`].
     pub(crate) wmf_form: WmfForm,
+    /// See [`WmfShapeEdges`].
+    pub(crate) wmf_shape_edges: WmfShapeEdges,
     /// See [`VmlPreviewRoom`].
     pub(crate) vml_preview_room: VmlPreviewRoom,
     /// See [`VmlTextPath`].
@@ -11549,6 +11582,7 @@ pub const NAMES: &[&str] = &[
     InlineVmlSize::NAME,
     VmlPictureRoom::NAME,
     WmfForm::NAME,
+    WmfShapeEdges::NAME,
     VmlPreviewRoom::NAME,
     VmlTextPath::NAME,
     StoryMarginArea::NAME,
@@ -12032,6 +12066,7 @@ impl Quirks {
             inline_vml_size: one(variant)?,
             vml_picture_room: one(variant)?,
             wmf_form: one(variant)?,
+            wmf_shape_edges: one(variant)?,
             vml_preview_room: one(variant)?,
             vml_text_path: one(variant)?,
             story_margin_area: one(variant)?,
@@ -12483,6 +12518,7 @@ impl Quirks {
             |quirks| chosen(quirks.inline_vml_size),
             |quirks| chosen(quirks.vml_picture_room),
             |quirks| chosen(quirks.wmf_form),
+            |quirks| chosen(quirks.wmf_shape_edges),
             |quirks| chosen(quirks.vml_preview_room),
             |quirks| chosen(quirks.vml_text_path),
             |quirks| chosen(quirks.story_margin_area),

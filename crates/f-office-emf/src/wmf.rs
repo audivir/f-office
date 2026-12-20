@@ -24,7 +24,7 @@ use crate::command::{
 use crate::emf::{self, FrameSpan};
 use crate::geometry::{Part, Point, Rectangle, Size};
 use crate::map::{Header, MapMode, Mapping, units_f64};
-use crate::player::Player;
+use crate::player::{Grid, Player};
 use crate::read::{Record, color};
 use crate::{Drawing, Frame, RecordType, Warned, Warnings, dib};
 
@@ -84,11 +84,41 @@ const PIXEL: Length = Length::from_units(Length::UNITS_PER_INCH / PIXELS_PER_INC
 /// The millimeters of an inch.
 const MM_PER_INCH: f64 = 25.4;
 
+/// The pixels of a screen on which a WMF file's window is drawn: on each side, the whole pixels
+/// that the window spans, the pixel of the screen at which the window's origin lies, counted from
+/// the screen's pixel 0, and the steps of a pixel on which the screen puts the edges of the
+/// file's rectangles, rounded rectangles and ellipses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ScreenGrid {
+    /// The whole pixels that the window spans, across and down.
+    pub(crate) pixels: (u32, u32),
+    /// The pixel at which the window's origin lies, across and down.
+    pub(crate) start: (i64, i64),
+    /// The steps of a pixel.
+    pub(crate) steps: u32,
+}
+
+impl ScreenGrid {
+    /// The grid of a window that spans `pixels` whole pixels across and down from its origin at
+    /// the pixel `start`, with `steps` steps a pixel, or `None` when a count of pixels or the
+    /// steps are zero.
+    #[must_use]
+    pub fn new(pixels: (u32, u32), start: (i64, i64), steps: u32) -> Option<Self> {
+        (pixels.0 > 0 && pixels.1 > 0 && steps > 0).then_some(Self {
+            pixels,
+            start,
+            steps,
+        })
+    }
+}
+
 /// The share of a picture's box, across and down, that the viewport of a WMF file fills until a
 /// record changes it, and where the viewport starts, as a share of the box right of and below
 /// the box's top left corner; in the map mode that the player starts with, the window fills the
 /// viewport. A share above one draws past the box's right or bottom edge, and a start below
-/// zero starts left of or above the box.
+/// zero starts left of or above the box. A share on a screen grid draws on the pixels of that
+/// grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowShare {
     /// The share across, as a whole numerator and denominator in lowest terms.
@@ -101,6 +131,8 @@ pub struct WindowShare {
     /// The start below the box's top edge, as a signed whole numerator and a denominator in
     /// lowest terms.
     start_down: (i64, u64),
+    /// The pixels of the screen on which the window is drawn, if any.
+    screen: Option<ScreenGrid>,
 }
 
 impl WindowShare {
@@ -110,6 +142,7 @@ impl WindowShare {
         down: (1, 1),
         start_across: (0, 1),
         start_down: (0, 1),
+        screen: None,
     };
 
     /// The share `across.0 / across.1` across and `down.0 / down.1` down from the box's top left
@@ -141,6 +174,17 @@ impl WindowShare {
             start_down: lowest(down)?,
             ..self
         })
+    }
+
+    /// The same share, drawn on the pixels of `grid`: the file's rectangles, rounded rectangles
+    /// and ellipses put their edges on the grid's steps, and their right and bottom edges, on
+    /// the screen, one pixel in.
+    #[must_use]
+    pub const fn on_screen(self, grid: ScreenGrid) -> Self {
+        Self {
+            screen: Some(grid),
+            ..self
+        }
     }
 
     /// The start across, as a share of the box.
@@ -319,7 +363,13 @@ fn play_wmf_body(
         pixels_per_mm: (per_mm, per_mm),
         natural_size,
     };
+    let grid = window
+        .screen
+        .map(|screen| Grid::new(screen, mapping.viewport_origin, mapping.viewport_extent));
     let mut player = Player::new(header, frame, mapping);
+    if let Some(grid) = grid {
+        player.draw_on(grid);
+    }
     let mut ended = false;
     for record in records(body) {
         ended = record.kind() == codes::META_EOF;
