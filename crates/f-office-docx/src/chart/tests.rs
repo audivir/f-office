@@ -9882,3 +9882,42 @@ fn resolves_bevel_and_shadow_overrides_on_pie_points() {
         )
     );
 }
+
+#[test]
+fn floor_default_line_and_serax_ticks_resolve_from_style() {
+    use crate::chart::TickMark;
+
+    let read_3d = |floor_xml: &str| {
+        let xml = format!(
+            r#"<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:style val="2"/><c:chart><c:autoTitleDeleted val="1"/><c:view3D><c:rotX val="15"/><c:rotY val="20"/><c:rAngAx val="1"/></c:view3D>{floor_xml}<c:plotArea><c:bar3DChart><c:barDir val="col"/><c:grouping val="standard"/><c:ser><c:idx val="0"/><c:order val="0"/><c:spPr><a:solidFill><a:srgbClr val="4472C4"/></a:solidFill></c:spPr><c:val><c:numRef><c:numCache><c:ptCount val="2"/><c:pt idx="0"><c:v>10</c:v></c:pt><c:pt idx="1"><c:v>20</c:v></c:pt></c:numCache></c:numRef></c:val></c:ser><c:axId val="1"/><c:axId val="2"/><c:axId val="3"/></c:bar3DChart><c:catAx><c:axId val="1"/><c:scaling/><c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx><c:valAx><c:axId val="2"/><c:scaling/><c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx><c:serAx><c:axId val="3"/><c:scaling/><c:delete val="0"/><c:axPos val="r"/><c:majorTickMark val="out"/><c:minorTickMark val="none"/><c:crossAx val="2"/></c:serAx></c:plotArea></c:chart></c:chartSpace>"#
+        );
+        let doc = parse(&xml);
+        let rules = crate::reader::settings::PlotRules::with_area(ChartPlotArea::FontLines)
+            .with_style_look(crate::quirks::ChartStyleLook::StyleTwo)
+            .with_columns_3d(crate::quirks::ChartColumns3D::Picture);
+        let mut reader = PartReader::new(&doc);
+        super::read(&mut reader, doc.root().unwrap(), rules)
+            .unwrap()
+            .columns
+    };
+    let bare = read_3d(r#"<c:floor><c:thickness val="0"/></c:floor>"#);
+    let nofill = read_3d(
+        r#"<c:floor><c:thickness val="0"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr></c:floor>"#,
+    );
+    let ChartGroup::Columns3D { walls: bare_w, .. } = &bare.group else {
+        panic!("expected Columns3D");
+    };
+    let ChartGroup::Columns3D {
+        walls: nofill_w, ..
+    } = &nofill.group
+    else {
+        panic!("expected Columns3D");
+    };
+    assert!(bare_w[0].line.is_some());
+    assert!(bare_w[1].line.is_none());
+    assert!(bare_w[2].line.is_none());
+    assert!(nofill_w[0].line.is_none());
+    let ser = bare.series_axis.as_deref().unwrap();
+    assert_eq!(ser.ticks.major, TickMark::Outside);
+    assert_eq!(ser.ticks.minor, TickMark::None);
+}

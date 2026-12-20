@@ -21,13 +21,14 @@
 //! offsets and legend keys when present.
 
 use f_office_drawingml::color::on_white;
+use f_office_drawingml::shape::ShapeLook;
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_effects::{
     Angle, Column, ColumnChart, ColumnShape, Picture, PixelLength, Scene, Share, WallLine,
     WallSurface,
 };
 use f_office_paint::{
-    Image, ImageColor, ImageFormat, ImageItem, InkConversion, Item, Opacity, Point, Rgb,
+    Image, ImageColor, ImageFormat, ImageItem, InkConversion, Item, Opacity, Point, Rgb, stroke,
 };
 use f_office_units::fixed;
 use f_office_units::scale::{DEGREE, PERCENT};
@@ -44,12 +45,13 @@ use super::legend::KeyFill;
 use super::scatter::{x_units, x_units_in_span};
 use super::wrap::WrappedLines;
 use super::{
-    BarDirection, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint, chart_props,
-    holds_all_data_labels, room_units, share,
+    BarDirection, Clusters, DrawnParts, UnitParts, ValueAxis, ZERO, bar_paint,
+    category_tick_offsets, chart_props, holds_all_data_labels, path, room_units, share,
+    styled_props, tick_span,
 };
 use crate::chart::{
-    BarShape, BarStacking, ColumnView, Columns, LegendPlace, PlotPlace, Series, SeriesLabels,
-    WallLook,
+    AxisTicks, BarShape, BarStacking, ColumnView, Columns, LegendPlace, PlotPlace, Series,
+    SeriesLabels, WallLook,
 };
 use crate::layout::{Layout, decisions};
 use crate::params::{
@@ -105,9 +107,23 @@ impl Layout<'_> {
         }
         let plot = moved(resolved.twin);
         let front_h = front_height(chart, shape.view, plot, shape.depth_series)?;
-        let picture = self.column_picture(chart, shape, (&resolved.axis, plot))?;
+        let (picture, floor_depth) = self.column_picture(chart, shape, (&resolved.axis, plot))?;
         let front = picture.front(plot, front_h, shape.view)?;
         let mut items = vec![picture.item()];
+        self.paint_3d_axes_and_ticks(
+            chart,
+            (&resolved.axis, &picture),
+            (
+                plot.right - plot.left,
+                front_h,
+                floor_depth,
+                shape.view,
+                shape.horizontal,
+                shape.depth_series,
+                false,
+            ),
+            &mut items,
+        );
         let context = self.context;
         let data_labels = decisions::chart_data_labels(&context.quirks, || {
             self.column_3d_data_labels(chart, shape, (&resolved.axis, plot, frame), &picture)
@@ -881,6 +897,7 @@ impl Layout<'_> {
         let front_h = front_height(chart, view, plot, shape.depth_series)?;
         let front = self
             .column_picture(chart, shape, (&axis, plot))?
+            .0
             .front(plot, front_h, view)?;
         let projected_most = x_units_in_span(front.right - front.left, zero);
         if axis.steps <= projected_most {
@@ -924,6 +941,7 @@ impl Layout<'_> {
                 let front_h = front_height(chart, view, moved, shape.depth_series)?;
                 let front = self
                     .column_picture(chart, shape, (&axis, moved))?
+                    .0
                     .front(moved, front_h, view)?;
                 let most = room_units(front.bottom - front.top, line);
                 if axis.steps <= most {
@@ -994,6 +1012,7 @@ impl Layout<'_> {
             let front_h = front_height(chart, view, moved, shape.depth_series)?;
             let front = self
                 .column_picture(chart, shape, (axis, moved))?
+                .0
                 .front(moved, front_h, view)?;
             let metrics = self.data_table_metrics(chart, table, Some((front.left, front.right)))?;
             let extra = metrics.header_height - metrics.lines.band();
@@ -1016,7 +1035,7 @@ impl Layout<'_> {
         chart: &Columns,
         shape: Bars3dForm<'_>,
         (axis, plot): (&ValueAxis, Edges<Length>),
-    ) -> Option<ColumnPicture> {
+    ) -> Option<(ColumnPicture, Length)> {
         let width = plot.right - plot.left;
         let height = front_height(chart, shape.view, plot, shape.depth_series)?;
         let cluster_span = if shape.horizontal { height } else { width };
@@ -1026,10 +1045,7 @@ impl Layout<'_> {
             column_depths(clusters.thickness, shape.gap_depth, shape.view)?;
         let floor_depth = total_floor_depth(chart, row_depth, shape.depth_series)?;
         let mut scene = new_column_scene(shape.view, (width, height), floor_depth)?;
-        scene.walls = self.wall_surfaces(
-            shape.walls,
-            shape.horizontal && shape.view.perspective.is_some(),
-        )?;
+        scene.walls = self.wall_surfaces(shape.walls, shape.horizontal)?;
         let value_span = if shape.horizontal { width } else { height };
         self.set_scene_gridlines(chart, (axis, value_span, shape.horizontal), &mut scene)?;
         let fronts = ColumnFronts {
@@ -1043,13 +1059,285 @@ impl Layout<'_> {
             largest: largest_height(chart, axis, value_span)?,
         };
         scene.columns = self.solid_columns(chart, shape.stacking, shape.depth_series, &fronts)?;
-        ColumnPicture::placed(plot, scene)
+        Some((ColumnPicture::placed(plot, scene)?, floor_depth))
+    }
+
+    /// Paints 3-D value, category, and (when present) depth/series axis lines and vector tick
+    /// marks on top of `picture` at the projected 3-D edge coordinates.
+    pub(super) fn paint_3d_axes_and_ticks(
+        &mut self,
+        chart: &Columns,
+        (axis, picture): (&ValueAxis, &ColumnPicture),
+        (width, front_h, floor_depth, view, horizontal, has_depth_axis, top_down): (
+            Length,
+            Length,
+            Length,
+            ColumnView,
+            bool,
+            bool,
+            bool,
+        ),
+        items: &mut Vec<Item>,
+    ) {
+        let z_side = if view.looks_from_left() {
+            floor_depth
+        } else {
+            Length::ZERO
+        };
+        if !top_down {
+            self.paint_3d_value_axis(
+                chart,
+                (axis, picture),
+                (width, front_h, z_side, horizontal),
+                items,
+            );
+        }
+        self.paint_3d_category_axis(chart, picture, (width, front_h, z_side, horizontal), items);
+        if has_depth_axis {
+            self.paint_3d_series_axis(chart, picture, (width, floor_depth), items);
+        }
+    }
+
+    /// Paints one 3-D axis edge from `p0` to `p1` in `look`'s stroke color and width.
+    fn paint_3d_axis_segment(
+        &self,
+        look: &ShapeLook,
+        p0: (Length, Length),
+        p1: (Length, Length),
+        items: &mut Vec<Item>,
+    ) {
+        if p0.0 == p1.0 {
+            items.extend(self.chart_upright(look, (p0.1.min(p1.1), p0.1.max(p1.1)), p0.0));
+            return;
+        }
+        if p0.1 == p1.1 {
+            items.extend(self.chart_rule(look, (p0.0.min(p1.0), p0.0.max(p1.0)), p0.1));
+            return;
+        }
+        let Some((rgb, alpha, width)) = look.line(&self.shaper.theme().shapes) else {
+            return;
+        };
+        let pts = [Point { x: p0.0, y: p0.1 }, Point { x: p1.0, y: p1.1 }];
+        let paint = decisions::translucent_paint(&self.context.quirks, (rgb, alpha));
+        let cmds = stroke::flat_line(&pts, width.div_toward_zero(2));
+        items.push(paint.layered_item(path(cmds, paint.color)));
+    }
+
+    /// Paints the 3-D value axis line and its horizontal (vertical charts) or vertical
+    /// (horizontal 3-D bars) major and minor tick marks.
+    fn paint_3d_value_axis(
+        &mut self,
+        chart: &Columns,
+        (axis, picture): (&ValueAxis, &ColumnPicture),
+        (width, front_h, z_side, horizontal): (Length, Length, Length, bool),
+        items: &mut Vec<Item>,
+    ) {
+        let (p0, p1) = if horizontal {
+            (
+                picture.page_point_3d(Length::ZERO, Length::ZERO, Length::ZERO),
+                picture.page_point_3d(width, Length::ZERO, Length::ZERO),
+            )
+        } else {
+            (
+                picture.page_point_3d(Length::ZERO, Length::ZERO, z_side),
+                picture.page_point_3d(Length::ZERO, front_h, z_side),
+            )
+        };
+        if let (Some(a), Some(b)) = (p0, p1) {
+            self.paint_3d_axis_segment(&chart.value_axis, a, b, items);
+        }
+        if !chart.ticks.value.is_drawn() {
+            return;
+        }
+        let Some(lines) = self.value_lines(chart) else {
+            return;
+        };
+        let span = if horizontal { width } else { front_h };
+        let mut emit = |ticks: &[Length], mark, len| {
+            for &pos in ticks {
+                let pt = if horizontal {
+                    picture.page_point_3d(pos, Length::ZERO, Length::ZERO)
+                } else {
+                    picture.page_point_3d(Length::ZERO, pos, z_side)
+                };
+                if let Some((px, py)) = pt {
+                    self.emit_3d_tick(&chart.value_axis, (px, py), (mark, len, horizontal), items);
+                }
+            }
+        };
+        let major_pts: Vec<Length> = axis
+            .labels()
+            .filter_map(|v| share(span, v, axis.high))
+            .collect();
+        emit(&major_pts, chart.ticks.value.major, lines.top_part());
+        let minor_pts: Vec<Length> = axis
+            .minor_steps(chart.scale.minor_unit)
+            .into_iter()
+            .filter_map(|v| share(span, v, axis.high))
+            .collect();
+        emit(&minor_pts, chart.ticks.value.minor, lines.minor_tick());
+    }
+
+    /// Paints the 3-D category axis line and its vertical (vertical charts) or horizontal
+    /// (horizontal 3-D bars) major and minor tick marks.
+    fn paint_3d_category_axis(
+        &mut self,
+        chart: &Columns,
+        picture: &ColumnPicture,
+        (width, front_h, z_side, horizontal): (Length, Length, Length, bool),
+        items: &mut Vec<Item>,
+    ) {
+        let (p0, p1) = if horizontal {
+            (
+                picture.page_point_3d(Length::ZERO, Length::ZERO, z_side),
+                picture.page_point_3d(Length::ZERO, front_h, z_side),
+            )
+        } else {
+            (
+                picture.page_point_3d(Length::ZERO, Length::ZERO, Length::ZERO),
+                picture.page_point_3d(width, Length::ZERO, Length::ZERO),
+            )
+        };
+        if let (Some(a), Some(b)) = (p0, p1) {
+            self.paint_3d_axis_segment(&chart.axis, a, b, items);
+        }
+        if !chart.ticks.category.is_drawn() || chart.data_table.is_some() {
+            return;
+        }
+        let Some(lines) = self.label_lines(chart) else {
+            return;
+        };
+        let Ok(count) = i64::try_from(chart.categories) else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        let span = if horizontal { front_h } else { width };
+        let reversed = chart.axis_forms.is_reversed();
+        let offsets = category_tick_offsets(chart, span, count, chart.category_cross());
+        let vertical_tick = !horizontal;
+        self.emit_3d_category_ticks(
+            &chart.axis,
+            picture,
+            (&offsets, span, z_side, horizontal, reversed),
+            (chart.ticks.category, lines.top_part(), lines.minor_tick(), vertical_tick),
+            items,
+        );
+    }
+
+    /// Emits major and minor category tick marks at `offsets` along the 3-D category axis.
+    fn emit_3d_category_ticks(
+        &self,
+        look: &ShapeLook,
+        picture: &ColumnPicture,
+        (offsets, span, z_side, horizontal, reversed): (&[Length], Length, Length, bool, bool),
+        (ticks, major_len, minor_len, vertical_tick): (AxisTicks, Length, Length, bool),
+        items: &mut Vec<Item>,
+    ) {
+        let project = |offset: Length| {
+            let pos = if reversed { span - offset } else { offset };
+            if horizontal {
+                picture.page_point_3d(Length::ZERO, pos, z_side)
+            } else {
+                picture.page_point_3d(pos, Length::ZERO, Length::ZERO)
+            }
+        };
+        for &off in offsets {
+            if let Some(pt) = project(off) {
+                self.emit_3d_tick(look, pt, (ticks.major, major_len, vertical_tick), items);
+            }
+        }
+        for (&a, &b) in offsets.iter().zip(offsets.iter().skip(1)) {
+            if let Some(pt) = project(a + (b - a).div_toward_zero(2)) {
+                self.emit_3d_tick(look, pt, (ticks.minor, minor_len, vertical_tick), items);
+            }
+        }
+        if let Some(&last) = offsets.last()
+            && let Some(pt) = project(last)
+        {
+            self.emit_3d_tick(look, pt, (ticks.minor, minor_len, vertical_tick), items);
+        }
+    }
+
+    /// Paints the `<c:serAx>` depth-axis line and rightward horizontal major/minor ticks along
+    /// the floor's right edge `(width, 0, 0..floor_depth)`.
+    fn paint_3d_series_axis(
+        &mut self,
+        chart: &Columns,
+        picture: &ColumnPicture,
+        (width, floor_depth): (Length, Length),
+        items: &mut Vec<Item>,
+    ) {
+        let Some(ser) = chart.series_axis.as_deref() else {
+            return;
+        };
+        if let (Some(a), Some(b)) = (
+            picture.page_point_3d(width, Length::ZERO, Length::ZERO),
+            picture.page_point_3d(width, Length::ZERO, floor_depth),
+        ) {
+            self.paint_3d_axis_segment(&ser.line, a, b, items);
+        }
+        if !ser.ticks.is_drawn() {
+            return;
+        }
+        let Ok(count) = i64::try_from(chart.series.len()) else {
+            return;
+        };
+        if count == 0 {
+            return;
+        }
+        let Some(lines) = self.lines_of(&styled_props(&ser.font, ser.label_size, ser.style)) else {
+            return;
+        };
+        let bounds: Vec<Length> = (0..=count)
+            .filter_map(|i| Some(floor_depth.checked_mul(i)?.div_toward_zero(count)))
+            .collect();
+        for &z in &bounds {
+            if let Some((px, py)) = picture.page_point_3d(width, Length::ZERO, z)
+                && let Some(span) = tick_span(ser.ticks.major, px, lines.top_part(), true)
+            {
+                items.extend(self.chart_rule(&ser.line, span, py));
+            }
+        }
+        for (&a, &b) in bounds.iter().zip(bounds.iter().skip(1)) {
+            let mid = a + (b - a).div_toward_zero(2);
+            if let Some((px, py)) = picture.page_point_3d(width, Length::ZERO, mid)
+                && let Some(span) = tick_span(ser.ticks.minor, px, lines.minor_tick(), true)
+            {
+                items.extend(self.chart_rule(&ser.line, span, py));
+            }
+        }
+        if let Some(&last) = bounds.last()
+            && let Some((px, py)) = picture.page_point_3d(width, Length::ZERO, last)
+            && let Some(span) = tick_span(ser.ticks.minor, px, lines.minor_tick(), true)
+        {
+            items.extend(self.chart_rule(&ser.line, span, py));
+        }
+    }
+
+    /// Emits one strictly vertical (`vertical_tick`, outward `+y`) or strictly horizontal
+    /// (`!vertical_tick`, outward `-x`) tick stroke in `look` at `(px, py)`.
+    fn emit_3d_tick(
+        &self,
+        look: &ShapeLook,
+        (px, py): (Length, Length),
+        (mark, len, vertical_tick): (crate::chart::TickMark, Length, bool),
+        items: &mut Vec<Item>,
+    ) {
+        if vertical_tick {
+            if let Some(span) = tick_span(mark, py, len, true) {
+                items.extend(self.chart_upright(look, span, px));
+            }
+        } else if let Some(span) = tick_span(mark, px, len, false) {
+            items.extend(self.chart_rule(look, span, py));
+        }
     }
 
     /// The floor, left side wall, and back wall surfaces of a 3-D column chart: each fill over
     /// white, which the figure lights, and each outline in its tone. When `swap_floor_side` is
-    /// true (perspective horizontal 3-D bars), `c:sideWall` maps to the bottom wall (`walls[0]`)
-    /// and `c:floor` maps to the left vertical wall (`walls[1]`).
+    /// true (horizontal 3-D bars, right-angle and perspective alike), `c:sideWall` maps to the
+    /// bottom wall (`walls[0]`) and `c:floor` maps to the left vertical wall (`walls[1]`).
     pub(super) fn wall_surfaces(
         &self,
         walls: &[WallLook; 3],

@@ -12,9 +12,9 @@ use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use super::{
-    AxisTextStyle, BarDirection, BarGrouping, BarStacking, ChartGroup, ChartReason, ChartSeries,
-    DrawnGroup, Flag, PlotRules, StylePalette, line_or_area_grouping, read_value, style_color_for,
-    style_slot_count, val_case,
+    AxisTextStyle, AxisTicks, BarDirection, BarGrouping, BarStacking, ChartGroup, ChartReason,
+    ChartSeries, DrawnGroup, Flag, PlotRules, StylePalette, line_or_area_grouping, read_value,
+    style_color_for, style_slot_count, val_case,
 };
 use crate::ns::{A, C};
 use crate::params::{
@@ -77,6 +77,9 @@ pub(crate) struct WallLook {
     /// Solid outline of the wall, read as a line shape (`a:ln`), or `None` when omitted or
     /// `a:noFill`.
     pub(crate) line: Option<ShapeLook>,
+    /// Whether an omitted `<c:spPr>` or `<a:ln>` on `<c:floor>` should adopt the chart style's
+    /// default line look when resolved against the chart style.
+    pub(crate) default_line: bool,
 }
 
 /// The kind of a non-bar 3-D (or top-down 2-D surface) chart group (`c:line3DChart`,
@@ -117,7 +120,7 @@ pub(crate) struct Scene3DGroup {
     pub(crate) walls: Box<[WallLook; 3]>,
 }
 
-/// Resolved depth-axis (`<c:serAx>`) label settings for a 3-D chart.
+/// Resolved depth-axis (`<c:serAx>`) label, line, and tick settings for a 3-D chart.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SeriesAxis {
     /// Whether `<c:serAx>` is deleted or sets `<c:tickLblPos val="none"/>`.
@@ -130,6 +133,10 @@ pub(crate) struct SeriesAxis {
     pub(crate) style: AxisTextStyle,
     /// Explicit fill color of depth-axis labels, if any.
     pub(crate) label_fill: Option<DrawColor>,
+    /// Depth-axis line look (`c:spPr` or chart style default when drawn).
+    pub(crate) line: ShapeLook,
+    /// Major and minor tick marks drawn along the depth axis.
+    pub(crate) ticks: AxisTicks,
 }
 
 /// Parsed markup of a `<c:line3DChart>`, `<c:area3DChart>`, `<c:surface3DChart>`, or
@@ -594,11 +601,15 @@ pub(super) fn read_walls(doc: &Document, chart: NodeId) -> Option<[WallLook; 3]>
 
 /// Reads one 3-D wall child (`name`) of `chart`, or `None` if it uses an unsupported fill or line.
 fn read_wall(doc: &Document, chart: NodeId, name: &str) -> Option<WallLook> {
+    let is_floor = name == "floor";
     let Some(props) = doc
         .child(chart, C, name)
         .and_then(|wall| doc.child(wall, C, "spPr"))
     else {
-        return Some(WallLook::default());
+        return Some(WallLook {
+            default_line: is_floor,
+            ..WallLook::default()
+        });
     };
     let unsupported_fill = doc.child_elements(props).any(|n| {
         ["gradFill", "pattFill", "blipFill", "grpFill"]
@@ -612,9 +623,9 @@ fn read_wall(doc: &Document, chart: NodeId, name: &str) -> Option<WallLook> {
         Some(solid) => Some(DrawColor::read(doc, solid, &mut Warnings::new())?),
         None => None,
     };
-    let line = match doc.child(props, A, "ln") {
-        None => None,
-        Some(ln) if doc.child(ln, A, "noFill").is_some() => None,
+    let (line, default_line) = match doc.child(props, A, "ln") {
+        None => (None, is_floor),
+        Some(ln) if doc.child(ln, A, "noFill").is_some() => (None, false),
         Some(ln) => {
             let unsupported_line = doc.child(ln, A, "solidFill").is_none()
                 || doc.child(ln, A, "gradFill").is_some()
@@ -628,8 +639,15 @@ fn read_wall(doc: &Document, chart: NodeId, name: &str) -> Option<WallLook> {
             if unsupported_line {
                 return None;
             }
-            Some(ShapeLook::read_line(doc, Some(props), &mut Warnings::new()))
+            (
+                Some(ShapeLook::read_line(doc, Some(props), &mut Warnings::new())),
+                false,
+            )
         }
     };
-    Some(WallLook { fill, line })
+    Some(WallLook {
+        fill,
+        line,
+        default_line,
+    })
 }

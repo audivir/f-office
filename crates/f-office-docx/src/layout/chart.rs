@@ -1792,7 +1792,7 @@ pub(super) fn share(length: Length, value: Decimal, whole: Decimal) -> Option<Le
 }
 
 /// A path item filled under the nonzero rule.
-fn path(commands: Vec<PathCommand>, color: Rgb) -> Item {
+pub(super) fn path(commands: Vec<PathCommand>, color: Rgb) -> Item {
     Item::Path(PathItem {
         commands,
         color,
@@ -5919,7 +5919,7 @@ fn styled_props(
 /// (left or up). `TickMark::Cross` spans `length` on both sides (`2 * length` total).
 /// Boundary offsets along `run` where category major ticks stand (every band edge, or the
 /// stepped boundary indices of `chart.date_major_ticks` for a stepped `<c:dateAx>`).
-fn category_tick_offsets(
+pub(super) fn category_tick_offsets(
     chart: &Columns,
     run: Length,
     count: i64,
@@ -5953,7 +5953,7 @@ fn category_tick_offsets(
         .collect()
 }
 
-fn tick_span(
+pub(super) fn tick_span(
     form: TickMark,
     axis: Length,
     length: Length,

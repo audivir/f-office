@@ -245,6 +245,20 @@ impl Layout<'_> {
         let front_h = scene_front_height(chart, scene, plot)?;
         let front = picture.front(plot, front_h, scene.view)?;
         let mut items = vec![picture.item()];
+        self.paint_3d_axes_and_ticks(
+            chart,
+            (&resolved.axis, &picture),
+            (
+                plot.right - plot.left,
+                front_h,
+                floor_depth,
+                scene.view,
+                false,
+                has_depth_axis,
+                is_top_down(scene),
+            ),
+            &mut items,
+        );
         let axes_and_legend = self.scene_3d_texts(
             chart,
             scene,

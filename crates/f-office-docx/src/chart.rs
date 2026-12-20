@@ -6236,6 +6236,18 @@ impl ElementLook {
         }
     }
 
+    /// The look of an element without `<c:spPr>`, which adopts the chart style's default line.
+    fn bare() -> Self {
+        Self {
+            look: Warned::new(
+                ShapeLook::plain(Geometry::Line, None, None),
+                Warnings::new(),
+            ),
+            source: ElementSource::Props(None),
+            extra_warnings: Warnings::new(),
+        }
+    }
+
     /// Whether the element wrote `<c:spPr>`.
     const fn is_written(&self) -> bool {
         matches!(self.source, ElementSource::Props(Some(_)))
@@ -7855,10 +7867,12 @@ impl Part {
             &mut warnings,
         )?;
         omit_uncached_series(&mut resolved.group, &mut resolved.series, rules)?;
+        resolve_3d_floor_default_line(doc, &mut resolved.group, (axis_lines, style), &mut warnings);
         let (category_axis, value_axis, sec_pair, axis_text) = drawn_axes(
+            doc,
             chart.axes,
             (&mut resolved.group, &resolved.line_ax_ids, &resolved.series),
-            (&chart.text, rules),
+            (&chart.text, rules, axis_lines, style),
         )?;
         let legend = drawn_legend(chart.legend, &chart.text);
         group_limits(resolved.x_format.as_ref(), &category_axis)?;
@@ -9756,9 +9770,10 @@ fn has_text_categories(series: &[ChartSeries]) -> bool {
 
 #[allow(clippy::type_complexity)]
 fn drawn_axes(
+    doc: &Document,
     axes: Vec<Axis>,
     (group, line_ax_ids, series): (&mut ChartGroup, &[String], &[ChartSeries]),
-    (text, rules): (&ChartText, PlotRules),
+    (text, rules, axis_lines, style): (&ChartText, PlotRules, bool, StyleLineMode),
 ) -> Result<(Axis, Axis, Option<(Axis, Axis)>, AxisText), ChartReason> {
     let text_categories = has_text_categories(series);
     let numeric_categories = date_axis::has_numeric_categories(series);
@@ -9840,8 +9855,14 @@ fn drawn_axes(
         text,
         &mut warnings,
     );
-    let series_axis =
-        raw_series_axis.map(|ser| Box::new(resolve_series_axis(ser, text, &mut warnings)));
+    let series_axis = raw_series_axis.map(|ser| {
+        Box::new(resolve_series_axis(
+            doc,
+            ser,
+            (text, axis_lines, style),
+            &mut warnings,
+        ))
+    });
     let axis_text = AxisText {
         size,
         value_size,
@@ -9863,14 +9884,49 @@ fn drawn_axes(
     Ok((category_axis, value_axis, secondary_axes, axis_text))
 }
 
+/// Adopts the chart style's default line on `<c:floor>` when a 3-D chart omits `<c:floor/c:spPr>`
+/// or `<a:ln>` under an active style look.
+fn resolve_3d_floor_default_line(
+    doc: &Document,
+    group: &mut ChartGroup,
+    (axis_lines, style): (bool, StyleLineMode),
+    warnings: &mut Warnings<DrawingMlWarning>,
+) {
+    let floor = match group {
+        ChartGroup::Columns3D { walls, .. } => &mut walls[0],
+        ChartGroup::Scene3D(scene) => &mut scene.walls[0],
+        _ => return,
+    };
+    let adopt = std::mem::take(&mut floor.default_line);
+    if adopt && floor.line.is_none() && axis_lines && style != StyleLineMode::None {
+        let look = ElementLook::bare().drawn_tinted(
+            doc,
+            style,
+            (Geometry::Line, None),
+            CHART_STYLE_LINE_TINT,
+        );
+        warnings.extend(look.warnings, std::convert::identity);
+        floor.line = Some(look.value);
+    }
+}
+
 /// Resolves a parsed `<c:serAx>` axis into a drawn [`SeriesAxis`].
 fn resolve_series_axis(
+    doc: &Document,
     ser: Axis,
-    text: &ChartText,
+    (text, axis_lines, style): (&ChartText, bool, StyleLineMode),
     warnings: &mut Warnings<f_office_drawingml::Warning>,
 ) -> SeriesAxis {
     let (bold, italic) = ser.label_emphasis.drawn(text.bold);
     warnings.extend(ser.label_fill.warnings, std::convert::identity);
+    let (ser_line, ser_ticks) = shown_axis_line(ser.deleted, ser.line, ser.tick_marks);
+    let line = if axis_lines {
+        let look = ser_line.drawn_tinted(doc, style, (Geometry::Line, None), CHART_STYLE_LINE_TINT);
+        warnings.extend(look.warnings, std::convert::identity);
+        look.value
+    } else {
+        ShapeLook::plain(Geometry::Line, None, None)
+    };
     SeriesAxis {
         hidden: ser.deleted || ser.labels == LabelPosition::None,
         label_size: text.size(ser.label_size),
@@ -9881,6 +9937,12 @@ fn resolve_series_axis(
             caps: ser.label_emphasis.capitals(text.caps),
         },
         label_fill: ser.label_fill.value,
+        line,
+        ticks: if axis_lines {
+            ser_ticks
+        } else {
+            AxisTicks::NONE
+        },
     }
 }
 

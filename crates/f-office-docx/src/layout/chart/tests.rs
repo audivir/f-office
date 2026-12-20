@@ -8384,14 +8384,17 @@ fn lays_out_stacked_3d_columns_with_reversed_side_legend_centered_labels_walls_a
         WallLook {
             fill: Some(gray.clone()),
             line: Some(line.clone()),
+            default_line: false,
         },
         WallLook {
             fill: Some(gray.clone()),
             line: Some(line.clone()),
+            default_line: false,
         },
         WallLook {
             fill: Some(gray),
             line: Some(line),
+            default_line: false,
         },
     ]);
     let mut chart = three_reds(ChartGroup::Columns3D {
@@ -12413,14 +12416,17 @@ fn render_perspective_3d_test(horizontal: bool, turn: i64, perspective: Option<i
         WallLook {
             fill: Some(DrawColor::rgb(Rgb::from_hex("C8D8E8").unwrap())),
             line: None,
+            default_line: false,
         },
         WallLook {
             fill: Some(DrawColor::rgb(Rgb::from_hex("E8D8C8").unwrap())),
             line: None,
+            default_line: false,
         },
         WallLook {
             fill: Some(DrawColor::rgb(Rgb::from_hex("D8E8C8").unwrap())),
             line: None,
+            default_line: false,
         },
     ]);
     let frame = Edges {
@@ -13483,6 +13489,8 @@ fn lays_out_3d_line_area_and_surface_scene_charts() {
             label_size: chart.label_size,
             style: AxisTextStyle::default(),
             label_fill: None,
+            line: ShapeLook::plain(Geometry::Line, None, None),
+            ticks: crate::chart::AxisTicks::NONE,
         }));
         chart.legend = Some(LegendPlace::Bottom);
         let (items, _) = font_line_items(&chart);
@@ -13638,4 +13646,143 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
         },
     );
     assert_eq!(count_effect_picture_kinds(&painted_cols.unwrap().0), (2, 6));
+}
+
+#[test]
+fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
+    use crate::chart::{
+        AxisTextStyle, AxisTicks, BarShape, ChartTicks, ColumnView, SeriesAxis, TickMark, WallLook,
+    };
+
+    let red = Rgb::from_hex("CC0000").unwrap();
+    let blue = Rgb::from_hex("0044CC").unwrap();
+    let green = Rgb::from_hex("008800").unwrap();
+    let line_of = |rgb: Rgb| ShapeLook::plain(Geometry::Line, None, Some((rgb, points(1))));
+    let mut col = three_reds(ChartGroup::Columns3D {
+        horizontal: false,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: false,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective: None,
+        },
+        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        shapes: vec![BarShape::Box],
+    });
+    col.value_axis = line_of(blue);
+    col.axis = line_of(red);
+    col.ticks = ChartTicks {
+        category: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::Inside,
+        },
+        value: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::Cross,
+        },
+    };
+    let (items, _) = font_line_items(&col);
+    let blue_rects = items
+        .iter()
+        .filter(|i| matches!(i, Item::Rect(r) if r.color == blue))
+        .count();
+    let red_rects = items
+        .iter()
+        .filter(|i| matches!(i, Item::Rect(r) if r.color == red))
+        .count();
+    assert!(blue_rects > 2, "expected value axis line + ticks, got {blue_rects}");
+    assert!(red_rects > 4, "expected category axis line + major/minor ticks, got {red_rects}");
+
+    // Perspective 3-D standard columns with serAx emit sloped Path segments for axes and ticks.
+    let mut persp = three_reds(ChartGroup::Columns3D {
+        horizontal: false,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: true,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective: Some(30),
+        },
+        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        shapes: vec![BarShape::Box],
+    });
+    persp.value_axis = line_of(blue);
+    persp.axis = line_of(red);
+    persp.ticks = col.ticks;
+    persp.series_axis = Some(Box::new(SeriesAxis {
+        hidden: false,
+        font: persp.font.clone(),
+        label_size: persp.label_size,
+        style: AxisTextStyle::default(),
+        label_fill: None,
+        line: line_of(green),
+        ticks: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        },
+    }));
+    let (p_items, _) = font_line_items(&persp);
+    let has_path = |rgb: Rgb| {
+        p_items
+            .iter()
+            .any(|i| matches!(i, Item::Path(p) if p.color == rgb))
+    };
+    assert!(has_path(blue), "expected sloped perspective value axis path");
+    assert!(has_path(red), "expected sloped perspective category axis path");
+    assert!(has_path(green), "expected sloped serAx depth axis path");
+    let green_ticks = p_items
+        .iter()
+        .filter(|i| matches!(i, Item::Rect(r) if r.color == green))
+        .count();
+    assert_eq!(green_ticks, 4, "expected 4 major ticks for 3 series bands");
+
+    // Horizontal right-angle 3-D bar swaps floor onto walls[1] and emits horizontal cat ticks + vertical val ticks.
+    let mut hbar = three_reds(ChartGroup::Columns3D {
+        horizontal: true,
+        gap: 150,
+        gap_depth: 150,
+        stacking: BarStacking::Clustered,
+        depth_series: false,
+        view: ColumnView {
+            tilt: 15,
+            turn: 20,
+            depth: 100,
+            height_percent: None,
+            perspective: None,
+        },
+        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        shapes: vec![BarShape::Box],
+    });
+    hbar.value_axis = line_of(blue);
+    hbar.axis = line_of(red);
+    hbar.ticks = ChartTicks {
+        category: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        },
+        value: AxisTicks {
+            major: TickMark::Outside,
+            minor: TickMark::None,
+        },
+    };
+    let (h_items, _) = font_line_items(&hbar);
+    let h_blue = h_items
+        .iter()
+        .filter(|i| matches!(i, Item::Rect(r) if r.color == blue))
+        .count();
+    let h_red = h_items
+        .iter()
+        .filter(|i| matches!(i, Item::Rect(r) if r.color == red))
+        .count();
+    assert!(h_blue >= 3, "expected horizontal bar value axis + ticks");
+    assert!(h_red >= 4, "expected horizontal bar category axis + ticks");
 }
