@@ -8184,85 +8184,20 @@ mod tests {
         }
     }
 
-    fn iec_srgb_round_trip(u: u8) -> u8 {
-        if u == 0 || u == 255 {
-            return u;
-        }
-        let c = f32::from(u) / 255.0_f32;
-        let linear = if c <= 0.04045_f32 {
-            c / 12.92_f32
-        } else {
-            ((c + 0.055_f32) / 1.055_f32).powf(2.4_f32)
-        };
-        let srgb = if linear <= 0.003_130_8_f32 {
-            linear * 12.92_f32
-        } else {
-            1.055_f32 * linear.powf(1.0_f32 / 2.4_f32) - 0.055_f32
-        };
-        let floored = (srgb * 255.0_f32).floor();
-        if floored < f32::from(u) { u - 1 } else { u }
-    }
-
     #[test]
     fn outlined_text_srgb_matches_float32_srgb_round_trip() {
         use f_office_paint::Rgb;
 
-        for (input, expected) in [
-            (0_u8, 0_u8),
-            (10, 10),
-            (11, 10),
-            (12, 11),
-            (13, 12),
-            (14, 14),
-            (18, 17),
-            (23, 23),
-            (24, 23),
-            (25, 25),
-            (30, 30),
-            (31, 30),
-            (37, 36),
-            (38, 38),
-            (39, 38),
-            (47, 46),
-            (49, 48),
-            (51, 50),
-            (63, 62),
-            (64, 64),
-            (96, 96),
-            (97, 96),
-            (113, 113),
-            (114, 113),
-            (125, 124),
-            (127, 126),
-            (128, 128),
-            (131, 131),
-            (132, 131),
-            (186, 186),
-            (187, 186),
-            (188, 188),
-            (202, 202),
-            (214, 214),
-            (215, 214),
-            (216, 216),
-            (237, 237),
-            (240, 240),
-            (241, 240),
-            (242, 242),
-            (247, 246),
-            (252, 252),
-            (253, 252),
-            (255, 255),
-        ] {
-            let out = super::outlined_text_srgb(Rgb {
-                r: input,
-                g: input,
-                b: input,
-            });
-            assert_eq!((out.r, out.g, out.b), (expected, expected, expected));
-        }
+        const DROPS: [u8; 62] = [
+            11, 12, 13, 18, 24, 31, 32, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+            49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 97, 114, 115, 116, 117,
+            118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 132, 187, 215, 241, 243, 245, 247,
+            249, 251, 253,
+        ];
         for u in 0_u8..=255 {
-            let got = super::outlined_text_srgb(Rgb { r: u, g: u, b: u }).r;
-            assert_eq!(got, iec_srgb_round_trip(u), "channel {u}");
+            let expected = if DROPS.contains(&u) { u - 1 } else { u };
+            let out = super::outlined_text_srgb(Rgb { r: u, g: u, b: u });
+            assert_eq!((out.r, out.g, out.b), (expected, expected, expected), "{u}");
         }
     }
 
