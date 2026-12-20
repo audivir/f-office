@@ -2086,10 +2086,9 @@ pub(in crate::layout) fn top_band_fill<T>(
     own: impl FnOnce() -> Option<T>,
 ) -> Option<T> {
     match quirks.part_top_band {
-        PartTopBand::RegionFill => drawn,
         // quirk: PartTopBand::OwnFill (src/quirks.rs)
         PartTopBand::OwnFill if merged_above => own(),
-        PartTopBand::OwnFill => drawn,
+        PartTopBand::RegionFill | PartTopBand::OwnFill => drawn,
     }
 }
 

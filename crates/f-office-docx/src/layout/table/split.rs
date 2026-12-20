@@ -412,29 +412,10 @@ impl Layout<'_> {
             let here = shape.part_slots(index, above);
             let slots = &*here;
             let min_end = (top + Self::minimum(shape, index)).min(row_limits.limit);
-            let end = cells
-                .iter()
-                .map(|cell| cell.end)
-                .max()
+            let end = (cells.iter().map(|cell| cell.end).max())
                 .unwrap_or(top)
                 .max(min_end);
-            // Each cell that is not merged below takes its vertical alignment in the part of the row
-            // on this page, whether it finishes on this page or continues onto the next. On a
-            // target that aligns a merged cell in its part on the page, so does a merged cell that
-            // starts in the row, and a merged cell open over the row aligns its content in its
-            // part here, from its first row's top down to the row's part.
-            let page_part = decisions::page_part_merges(&self.context.quirks, ()).is_some();
-            for (slot, cell) in slots.iter().zip(&cells) {
-                if let Some((range, bottom)) = cell.page_part.clone()
-                    && (page_part || !slot.merged_below)
-                {
-                    let shift = align(slot.align(), end - bottom);
-                    self.shift(range, self.device.snap(shift));
-                }
-            }
-            if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
-                self.align_open_parts(slots, open, end);
-            }
+            self.align_first_part(slots, &cells, &merges.open, end);
             // The row above's vertical lines run on into the part on this page.
             let part = &shape.grid.table.part;
             let foot = (above, PartEnd::PageFoot);
@@ -845,6 +826,33 @@ impl Layout<'_> {
                     self.items.put_fills(entry, vec![fill]);
                 }
             }
+        }
+    }
+
+    /// Aligns the cells of a row that splits in its part on this page, which ends at `end`. Each
+    /// cell that is not merged below takes its vertical alignment there, whether it finishes on
+    /// this page or continues onto the next. On a target that aligns a merged cell in its part on
+    /// the page, so does a merged cell that starts in the row, and a merged cell open over the row
+    /// (`open`) aligns its content in its part here, from its first row's top down to the row's
+    /// part.
+    fn align_first_part(
+        &mut self,
+        slots: &[Slot],
+        cells: &[SplitCell],
+        open: &[Open],
+        end: Length,
+    ) {
+        let page_part = decisions::page_part_merges(&self.context.quirks, ()).is_some();
+        for (slot, cell) in slots.iter().zip(cells) {
+            if let Some((range, bottom)) = cell.page_part.clone()
+                && (page_part || !slot.merged_below)
+            {
+                let shift = align(slot.align(), end - bottom);
+                self.shift(range, self.device.snap(shift));
+            }
+        }
+        if let Some(open) = decisions::page_part_merges(&self.context.quirks, open) {
+            self.align_open_parts(slots, open, end);
         }
     }
 
