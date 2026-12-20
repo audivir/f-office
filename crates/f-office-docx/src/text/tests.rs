@@ -8999,11 +8999,13 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
 }
 
 #[test]
-fn shrinks_a_turned_synthetic_bold_glyph_by_a_fifty_first_of_its_advance() {
+fn shrinks_a_turned_synthetic_bold_glyph_by_a_fifty_first_of_its_advance_in_font_units() {
     use crate::quirks::SyntheticBoldWidth;
-    // A glyph of 12 pt, 304,800 half-EMUs, keeps 50/51 of its advance in a turned frame,
-    // 298,824 half-EMUs (about 11.76 pt), and takes no font unit of its face into it: the edge
-    // check counts that unit beside the advance, as on a horizontal line.
+    // A glyph of a full em at 12 pt, 304,800 half-EMUs, keeps 50/51 of its advance in a turned
+    // frame in whole font units of its face: 251 of 256 units (250.98 to the nearest), 298,847
+    // half-EMUs, and 980 of 1,000 units (980.39), 298,704 half-EMUs. It takes no font unit of
+    // its face into it: the edge check counts that unit beside the advance, as on a horizontal
+    // line.
     let settings = |width: SyntheticBoldWidth| {
         super::ShaperSettings::of(
             &crate::Settings::default(),
@@ -9013,11 +9015,15 @@ fn shrinks_a_turned_synthetic_bold_glyph_by_a_fifty_first_of_its_advance() {
     };
     let base = Length::from_half_points(24).unwrap();
     assert_eq!(
-        settings(SyntheticBoldWidth::CountsAFontUnit).turned_bold_advance(base),
-        Some(Length::from_units(298_824))
+        settings(SyntheticBoldWidth::CountsAFontUnit).turned_bold_advance(base, base, 256),
+        Some(Length::from_units(298_847))
     );
     assert_eq!(
-        settings(SyntheticBoldWidth::KeepsWidths).turned_bold_advance(base),
+        settings(SyntheticBoldWidth::CountsAFontUnit).turned_bold_advance(base, base, 1000),
+        Some(Length::from_units(298_704))
+    );
+    assert_eq!(
+        settings(SyntheticBoldWidth::KeepsWidths).turned_bold_advance(base, base, 256),
         None
     );
 }
