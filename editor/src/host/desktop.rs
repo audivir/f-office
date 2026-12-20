@@ -37,7 +37,7 @@ use std::time::Duration;
 use f_office_fonts::FontDb;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, Global, PromptLevel, SharedString, Subscription, Task,
-    TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowOptions,
+    TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowHandle, WindowOptions,
 };
 
 pub use crate::chrome::command_table::Quit;
@@ -84,7 +84,7 @@ use self::watcher::{
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
-use crate::chrome::ChromeConfig;
+use crate::chrome::{ChromeConfig, EditorShell};
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
     ZoomLevel,
@@ -414,6 +414,8 @@ pub struct DesktopHost {
     /// Desktop chrome configuration (unified title bar + desktop-only items such as
     /// `Tools -> Compare documents…`).
     chrome_config: ChromeConfig,
+    /// Optional one-shot notification invoked when the first page is drawn (used by `--smoke`).
+    on_first_frame: Option<Box<dyn FnOnce()>>,
 }
 
 /// Builds the desktop app's [`ChromeConfig`] with the unified title bar and desktop-only menu
@@ -483,7 +485,15 @@ impl DesktopHost {
             window_subscriptions: Vec::new(),
             poll_task: None,
             chrome_config: desktop_chrome_config(),
+            on_first_frame: None,
         }
+    }
+
+    /// Registers a one-shot callback invoked as soon as the first page of this window is drawn.
+    #[must_use]
+    pub fn with_first_frame(mut self, callback: impl FnOnce() + 'static) -> Self {
+        self.on_first_frame = Some(Box::new(callback));
+        self
     }
 
     /// Starts storing `file` atomically at `path` on the file lane, after the saves before it,
@@ -577,6 +587,59 @@ impl DesktopHost {
             .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
             .unwrap_or_default()
     }
+}
+
+/// Initializes the shared desktop application state: GPUI component kit, embedded Mac keycap
+/// symbol fallback font, and the `Quit` action handler bound through the command table.
+pub fn init_desktop_app(cx: &mut App) {
+    gpui_component::init(cx);
+    let _ = crate::theme::register_kbd_symbol_font(cx);
+    cx.on_action(|_: &Quit, cx| {
+        request_quit(cx);
+    });
+}
+
+/// Opens `path` (from already-read `bytes`) in an ephemeral desktop window for `--smoke` startup
+/// verification, returning its laid-out page count and window task. Invokes `on_first_frame` once
+/// the first page is drawn.
+///
+/// # Errors
+///
+/// Returns an error if the document fails to open or lay out.
+pub fn open_smoke_window(
+    fonts: &FontDb,
+    face_count: usize,
+    path: PathBuf,
+    bytes: Vec<u8>,
+    on_first_frame: impl FnOnce() + 'static,
+    cx: &mut App,
+) -> anyhow::Result<(usize, Task<anyhow::Result<WindowHandle<EditorShell>>>)> {
+    let fingerprint = Some(FileFingerprint::from_bytes(&path, &bytes));
+    let (doc, viewport) = open_document(&bytes, fonts.clone(), face_count)?;
+    let page_count = viewport.page_count();
+    anyhow::ensure!(page_count > 0, "opened document has zero pages");
+    let revision = DocumentRevision::of(doc.session());
+    let host = DesktopHost::with_state(
+        fonts.clone(),
+        face_count,
+        Some(path),
+        revision,
+        DesktopConfigStore::ephemeral(),
+        fingerprint,
+    )
+    .with_first_frame(on_first_frame);
+    let options = WindowOptions {
+        app_id: Some("f-office".to_owned()),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from(host.title.clone())),
+            ..TitlebarOptions::default()
+        }),
+        ..WindowOptions::default()
+    };
+    Ok((
+        page_count,
+        open_editor_window(doc, viewport, host, font_families(fonts), options, cx),
+    ))
 }
 
 /// Opens the DOCX file `path`, or a new document when it is none, in a new window of `cx`;
@@ -1585,6 +1648,12 @@ impl AppHost for DesktopHost {
 
     fn hears_fonts_needed(&self) -> bool {
         false
+    }
+
+    fn first_frame(&mut self) {
+        if let Some(callback) = self.on_first_frame.take() {
+            callback();
+        }
     }
 
     fn document_changed(&mut self, revision: DocumentRevision) {

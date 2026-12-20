@@ -71,7 +71,7 @@ pub fn capture_headless_screenshot(
 
     use crate::chrome::EditorShell;
     use crate::chrome::icons::IconAssets;
-    use crate::doc::load_native_system_fonts;
+    use crate::doc::{bundled_ui_font_faces, load_native_system_fonts};
     use crate::export::DocumentRevision;
     use crate::host::desktop::DesktopHost;
     use crate::host::{font_families, hosted_view};
@@ -91,13 +91,12 @@ pub fn capture_headless_screenshot(
         gpui_platform::current_headless_renderer,
     );
 
-    // The chrome's text takes an open font of the system; the editor holds no font.
-    if let Ok(bytes) =
-        std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-    {
-        let _ = cx
-            .text_system()
-            .add_fonts(vec![std::borrow::Cow::Owned(bytes)]);
+    let ui_fonts: Vec<std::borrow::Cow<'static, [u8]>> = bundled_ui_font_faces()
+        .into_iter()
+        .map(std::borrow::Cow::Borrowed)
+        .collect();
+    if !ui_fonts.is_empty() {
+        let _ = cx.text_system().add_fonts(ui_fonts);
     }
 
     cx.update(gpui_component::init);
@@ -119,6 +118,113 @@ pub fn capture_headless_screenshot(
     cx.update_window(window_handle, |_, window, _| window.remove_window())?;
     cx.run_until_parked();
     Ok(img)
+}
+
+/// Runs the desktop startup smoke check headlessly on `path` using GPUI's software/headless
+/// renderer: initializes the app, opens `path` in an [`crate::chrome::EditorShell`] window,
+/// loads all command-table keybindings (and menus on macOS), waits until the first page is drawn
+/// and captured, and closes cleanly. Returns the opened document's page count.
+///
+/// # Errors
+///
+/// Returns an error if `path` cannot be read or opened, no headless renderer is available, the
+/// first page does not draw before the deadline, or the captured frame is blank.
+#[cfg(all(not(target_family = "wasm"), any(test, feature = "screenshot")))]
+pub fn run_headless_smoke(path: &std::path::Path) -> anyhow::Result<usize> {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    use anyhow::Context as _;
+    use gpui::{AnyWindowHandle, AppContext as _, HeadlessAppContext, px, size};
+
+    use crate::chrome::EditorShell;
+    use crate::chrome::icons::IconAssets;
+    use crate::doc::{bundled_ui_font_faces, load_native_system_fonts};
+    use crate::export::DocumentRevision;
+    use crate::host::desktop::config::DesktopConfigStore;
+    use crate::host::desktop::watcher::FileFingerprint;
+    use crate::host::desktop::{DesktopHost, init_desktop_app};
+    use crate::host::{font_families, hosted_view, open_document};
+
+    let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
+    gpui_platform::current_headless_renderer()?
+        .context("no headless GPU renderer available on this platform")?;
+
+    let (fonts, face_count) = load_native_system_fonts();
+    let families = font_families(&fonts);
+    let (doc, viewport) = open_document(&bytes, fonts.clone(), face_count)
+        .with_context(|| format!("cannot open {}", path.display()))?;
+    let page_count = viewport.page_count();
+    anyhow::ensure!(page_count > 0, "opened document has zero pages");
+
+    let drawn = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&drawn);
+    let revision = DocumentRevision::of(doc.session());
+    let fingerprint = Some(FileFingerprint::from_bytes(path, &bytes));
+    let host = DesktopHost::with_state(
+        fonts,
+        face_count,
+        Some(path.to_path_buf()),
+        revision,
+        DesktopConfigStore::ephemeral(),
+        fingerprint,
+    )
+    .with_first_frame(move || signal.store(true, Ordering::Release));
+
+    let mut cx = HeadlessAppContext::with_platform(
+        gpui_platform::current_text_system(),
+        Arc::new(IconAssets),
+        gpui_platform::current_headless_renderer,
+    );
+    let ui_fonts: Vec<std::borrow::Cow<'static, [u8]>> = bundled_ui_font_faces()
+        .into_iter()
+        .map(std::borrow::Cow::Borrowed)
+        .collect();
+    if !ui_fonts.is_empty() {
+        let _ = cx.text_system().add_fonts(ui_fonts);
+    }
+
+    cx.update(init_desktop_app);
+
+    let window = cx.open_window(size(px(1280.0), px(800.0)), move |window, cx| {
+        let hosted = hosted_view(doc, viewport, host, families, window, cx);
+        cx.new(|cx| EditorShell::new(hosted, window, cx))
+    })?;
+    let window_handle: AnyWindowHandle = window.into();
+
+    // First frame measures the viewport; subsequent paint schedules and receives page 0's raster.
+    cx.run_until_parked();
+    cx.update(|cx| window.update(cx, |_, _, cx| cx.notify()))?;
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !drawn.load(Ordering::Acquire) {
+        cx.run_until_parked();
+        if drawn.load(Ordering::Acquire) {
+            break;
+        }
+        anyhow::ensure!(
+            Instant::now() < deadline,
+            "timed out waiting for first page of {} to draw",
+            path.display()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let img = cx.capture_screenshot(window_handle)?;
+    anyhow::ensure!(
+        img.width() > 0 && img.height() > 0,
+        "headless smoke frame was empty"
+    );
+    let first = img.pixels().next().copied();
+    anyhow::ensure!(
+        first.is_some_and(|pixel| img.pixels().any(|other| *other != pixel)),
+        "headless smoke frame rendered a flat single color"
+    );
+
+    cx.update_window(window_handle, |_, window, _| window.remove_window())?;
+    cx.run_until_parked();
+    Ok(page_count)
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
@@ -278,5 +384,37 @@ mod tests {
             blue_overlay_px > 50,
             "expected GPUI blue selection/caret overlay pixels, got {blue_overlay_px}"
         );
+    }
+
+    /// Headless `--smoke` startup verification: opens a valid `.docx`, runs desktop init +
+    /// command-table keybindings, draws the first page, and rejects missing/corrupt files.
+    #[test]
+    fn headless_smoke_opens_valid_docx_and_rejects_invalid_inputs() {
+        let dir = std::env::temp_dir().join(format!("f-office-smoke-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let missing = dir.join("does-not-exist.docx");
+        assert!(
+            crate::run_headless_smoke(&missing).is_err(),
+            "missing file must fail smoke check"
+        );
+
+        let corrupt = dir.join("corrupt.docx");
+        std::fs::write(&corrupt, b"not a valid docx zip").expect("write corrupt");
+        assert!(
+            crate::run_headless_smoke(&corrupt).is_err(),
+            "corrupt file must fail smoke check"
+        );
+
+        let valid = dir.join("sample.docx");
+        let bytes =
+            f_office::blank_document(&f_office::BlankDocument::default()).expect("blank docx");
+        std::fs::write(&valid, &bytes).expect("write valid docx");
+        let pages = crate::run_headless_smoke(&valid).expect("valid docx passes headless smoke");
+        assert!(pages >= 1, "expected at least one page, got {pages}");
+
+        let _ = std::fs::remove_file(&corrupt);
+        let _ = std::fs::remove_file(&valid);
+        let _ = std::fs::remove_dir(&dir);
     }
 }

@@ -1284,6 +1284,36 @@ pub fn build_sample_docx(paragraphs: &[String]) -> Result<Vec<u8>> {
         .map_err(|err| anyhow!("write_new_package failed: {err}"))
 }
 
+/// The bundled open-source sans-serif family (`Arimo CF`) compiled into native builds through
+/// `f-office-fonts`, used for headless UI rendering and cross-platform tests without relying on
+/// OS-specific font paths such as `/usr/share/fonts`.
+#[cfg(not(target_family = "wasm"))]
+pub const BUNDLED_UI_FONT_FAMILY: &str = "Arimo CF";
+
+/// Returns the bundled Regular and Bold TrueType bytes of [`BUNDLED_UI_FONT_FAMILY`] compiled
+/// into native builds through `f-office-fonts`.
+#[cfg(not(target_family = "wasm"))]
+#[must_use]
+pub fn bundled_ui_font_faces() -> Vec<&'static [u8]> {
+    let Some(arimo) = f_office_fonts::open_fonts::OpenFont::all()
+        .into_iter()
+        .find(|font| font.description.contains("family_name = \"Arimo CF\""))
+    else {
+        return Vec::new();
+    };
+    let mut regular = None;
+    let mut bold = None;
+    for file in arimo.files {
+        let lower = file.name.to_ascii_lowercase();
+        if lower.contains("regular") {
+            regular = Some(file.bytes);
+        } else if lower.contains("bold") && !lower.contains("italic") {
+            bold = Some(file.bytes);
+        }
+    }
+    regular.into_iter().chain(bold).collect()
+}
+
 /// Loads native system open-source fonts from disk and supplements any missing families with
 /// bundled Compatifont metric-compatible fallback faces so Windows Word documents (Arial, Times
 /// New Roman, Calibri, Cambria, Aptos, Georgia, Courier New, etc.) lay out faithfully on Linux
