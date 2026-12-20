@@ -361,7 +361,7 @@ pub(crate) struct DefinedRegions(u16);
 impl DefinedRegions {
     /// Every conditional region defined (used when testing `style_regions` without a style).
     #[cfg(test)]
-    pub(crate) const ALL: Self = Self((1 << 13) - 1);
+    pub(crate) const ALL: Self = Self(u16::MAX);
 
     pub(crate) fn from_regions(regions: impl IntoIterator<Item = Region>) -> Self {
         let mut bits = 0u16;
@@ -2013,41 +2013,36 @@ mod tests {
 
     #[test]
     fn tbl_look_named_attributes_ignore_val_and_default_omitted_to_one() {
-        let look = |attrs: &str| {
-            table(&format!(r#"<w:tblPr><w:tblLook {attrs}/></w:tblPr>"#))
+        let flags = |attrs: &str| {
+            let look = table(&format!("<w:tblPr><w:tblLook {attrs}/></w:tblPr>"))
                 .props
                 .look
-                .unwrap()
+                .unwrap();
+            [
+                look.has(Look::FIRST_ROW),
+                look.has(Look::LAST_ROW),
+                look.has(Look::FIRST_COLUMN),
+                look.has(Look::LAST_COLUMN),
+                look.has(Look::NO_ROW_BANDS),
+                look.has(Look::NO_COLUMN_BANDS),
+            ]
         };
-        // Any named attribute ignores w:val and defaults omitted named flags to 1.
-        let l1 = look(r#"w:val="0000" w:noHBand="1" w:noVBand="1""#);
-        assert!(l1.has(Look::FIRST_ROW));
-        assert!(l1.has(Look::LAST_ROW));
-        assert!(l1.has(Look::FIRST_COLUMN));
-        assert!(l1.has(Look::LAST_COLUMN));
-        assert!(l1.has(Look::NO_ROW_BANDS));
-        assert!(l1.has(Look::NO_COLUMN_BANDS));
-
-        let l2 = look(r#"w:val="0000" w:firstRow="0""#);
-        assert!(!l2.has(Look::FIRST_ROW));
-        assert!(l2.has(Look::LAST_ROW));
-        assert!(l2.has(Look::FIRST_COLUMN));
-        assert!(l2.has(Look::LAST_COLUMN));
-        assert!(l2.has(Look::NO_ROW_BANDS));
-        assert!(l2.has(Look::NO_COLUMN_BANDS));
-
-        // w:val alone uses its hex bitmask verbatim.
-        let l3 = look(r#"w:val="0000""#);
-        assert!(!l3.has(Look::FIRST_ROW));
-        assert!(!l3.has(Look::NO_ROW_BANDS));
-        assert!(!l3.has(Look::NO_COLUMN_BANDS));
-        let l4 = look(r#"w:val="01E0""#);
-        assert!(l4.has(Look::FIRST_ROW));
-        assert!(l4.has(Look::LAST_ROW));
-        assert!(l4.has(Look::FIRST_COLUMN));
-        assert!(l4.has(Look::LAST_COLUMN));
-        assert!(!l4.has(Look::NO_ROW_BANDS));
-        assert!(!l4.has(Look::NO_COLUMN_BANDS));
+        assert_eq!(
+            flags(r#"w:val="0000" w:noHBand="1" w:noVBand="1""#),
+            [true, true, true, true, true, true]
+        );
+        assert_eq!(
+            flags(r#"w:val="0000" w:firstRow="0""#),
+            [false, true, true, true, true, true]
+        );
+        assert_eq!(
+            flags(r#"w:val="0000""#),
+            [false, false, false, false, false, false]
+        );
+        assert_eq!(
+            flags(r#"w:val="01E0""#),
+            [true, true, true, true, false, false]
+        );
     }
 
     #[test]

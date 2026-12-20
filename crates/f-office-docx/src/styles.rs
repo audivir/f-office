@@ -4111,20 +4111,45 @@ mod tests {
         let doc = parse(&xml);
         let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
 
-        let child_bdr = styles.table(Some("ChildBdr"));
-        assert!(child_bdr.table.borders.top.is_none());
-        assert!(child_bdr.table.borders.inside_h.is_none());
-        assert!(child_bdr.table.borders.bottom.is_some());
-        assert_eq!(child_bdr.table.margins.top, Length::from_twips(120));
-        assert_eq!(child_bdr.table.margins.left, Length::from_twips(180));
-
-        let child_empty = styles.table(Some("ChildEmptyBdr"));
-        assert!(child_empty.table.borders.top.is_some());
-        assert!(child_empty.table.borders.inside_h.is_some());
-
-        let child_mar = styles.table(Some("ChildMar"));
-        assert!(child_mar.table.borders.top.is_some());
-        assert_eq!(child_mar.table.margins.top, Length::from_twips(240));
-        assert_eq!(child_mar.table.margins.left, Length::from_twips(180));
+        let summary = |id: &str| {
+            let s = styles.table(Some(id));
+            (
+                s.table.borders.top.is_some(),
+                s.table.borders.inside_h.is_some(),
+                s.table.borders.bottom.is_some(),
+                s.table.margins.top,
+                s.table.margins.left,
+            )
+        };
+        assert_eq!(
+            summary("ChildBdr"),
+            (
+                false,
+                false,
+                true,
+                Length::from_twips(120),
+                Length::from_twips(180)
+            )
+        );
+        assert_eq!(
+            summary("ChildEmptyBdr"),
+            (
+                true,
+                true,
+                false,
+                Length::from_twips(120),
+                Length::from_twips(180)
+            )
+        );
+        assert_eq!(
+            summary("ChildMar"),
+            (
+                true,
+                true,
+                false,
+                Length::from_twips(240),
+                Length::from_twips(180)
+            )
+        );
     }
 }
