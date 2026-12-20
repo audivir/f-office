@@ -204,31 +204,33 @@ pub(crate) fn read_shading(reader: &mut PartReader, node: NodeId) -> Option<Colo
 
 /// Reads the full fill of a shading element (`w:shd`): a solid color (from `clear`, `solid`, or a
 /// `pct*` mix), or `(Some(Color::Auto), Some(pattern))` for any of the 12 stripe/cross patterns,
-/// or `(None, None)` for no fill or `w:val="nil"`.
+/// or `(None, None)` for no fill or `w:val="nil"`. Resolves `w:themeColor`/`w:themeTint`/
+/// `w:themeShade` for the foreground and `w:themeFill`/`w:themeFillTint`/`w:themeFillShade` for
+/// the background against the document theme.
 pub(crate) fn read_shading_full(
     reader: &mut PartReader,
     node: NodeId,
 ) -> (Option<Color>, Option<ShadingPattern>) {
     let pattern = reader.enumeration(node, "val", SHADING);
-    shading_fill_full(reader.doc, node, pattern)
+    shading_fill_full(reader, node, pattern)
 }
 
 /// The fill of a shading element with the pattern `pattern` (`None` for a missing pattern or a
 /// value outside the type, read as `clear`), as [`read_shading_full`] says.
 fn shading_fill_full(
-    doc: &Document,
+    reader: &mut PartReader,
     node: NodeId,
     pattern: Option<Pattern>,
 ) -> (Option<Color>, Option<ShadingPattern>) {
-    let color = |name| match doc.attribute(node, Some(W), name).map(parse_color) {
-        Some(Color::Rgb(rgb)) => Some(rgb),
-        _ => None,
-    };
-    let fill = color("fill");
+    if pattern == Some(Pattern::Nil) {
+        return (None, None);
+    }
+    let fill = read_shading_rgb(reader, node, SHADING_FILL_ATTRS);
     let share = match pattern {
         Some(Pattern::Nil) => return (None, None),
         Some(Pattern::Stripe(kind)) => {
-            let [fr, fg, fb] = color("color").unwrap_or([0; 3]);
+            let [fr, fg, fb] =
+                read_shading_rgb(reader, node, FOREGROUND_COLOR_ATTRS).unwrap_or([0; 3]);
             let [br, bg, bb] = fill.unwrap_or(WHITE);
             return (
                 Some(Color::Auto),
@@ -255,7 +257,7 @@ fn shading_fill_full(
     }
     // An automatic foreground is black, also over a dark background, and an automatic
     // background white.
-    let front = color("color").unwrap_or([0; 3]);
+    let front = read_shading_rgb(reader, node, FOREGROUND_COLOR_ATTRS).unwrap_or([0; 3]);
     let back = fill.unwrap_or(WHITE);
     (
         Some(Color::Rgb([
@@ -290,20 +292,14 @@ pub(crate) fn read_own_shading_full(
     node: NodeId,
 ) -> (Option<Color>, Option<ShadingPattern>) {
     let pattern = reader.enumeration(node, "val", SHADING);
-    let (fill, stripe) = shading_fill_full(reader.doc, node, pattern);
+    let (fill, stripe) = shading_fill_full(reader, node, pattern);
     if fill.is_some() || stripe.is_some() {
         return (fill, stripe);
     }
     if pattern == Some(Pattern::Nil) {
         return (None, None);
     }
-    let own_color = matches!(
-        reader
-            .doc
-            .attribute(node, Some(W), "color")
-            .map(parse_color),
-        Some(Color::Rgb(_))
-    );
+    let own_color = read_shading_rgb(reader, node, FOREGROUND_COLOR_ATTRS).is_some();
     (reader.own_shadings().without_fill(own_color), None)
 }
 
@@ -539,6 +535,37 @@ pub(super) const THEME_COLOR: &Values<Option<SchemeSlot>> = &Values::new(&[
     own("text2", Some(SchemeSlot::Dark2)),
 ]);
 
+/// Attribute names for one WordprocessingML themed color group: the literal hex/auto attribute,
+/// the `ST_ThemeColor` slot attribute, and its optional tint and shade modifiers.
+#[derive(Clone, Copy)]
+struct ThemedColorAttrs {
+    value: &'static str,
+    theme: &'static str,
+    tint: &'static str,
+    shade: &'static str,
+}
+
+const TEXT_COLOR_ATTRS: ThemedColorAttrs = ThemedColorAttrs {
+    value: "val",
+    theme: "themeColor",
+    tint: "themeTint",
+    shade: "themeShade",
+};
+
+const FOREGROUND_COLOR_ATTRS: ThemedColorAttrs = ThemedColorAttrs {
+    value: "color",
+    theme: "themeColor",
+    tint: "themeTint",
+    shade: "themeShade",
+};
+
+const SHADING_FILL_ATTRS: ThemedColorAttrs = ThemedColorAttrs {
+    value: "fill",
+    theme: "themeFill",
+    tint: "themeFillTint",
+    shade: "themeFillShade",
+};
+
 /// The text color of a `w:color` element: the theme's color that `w:themeColor` names, moved
 /// toward white by `w:themeTint` or toward black by `w:themeShade`, in place of the value
 /// `w:val`, when the theme has that color; else the value ([`parse_color`]), or `None` when
@@ -547,33 +574,52 @@ pub(super) const THEME_COLOR: &Values<Option<SchemeSlot>> = &Values::new(&[
 /// color that Word saved for it, which the lightness form misses by one step on some colors,
 /// and it is drawn as it is.
 pub(super) fn read_text_color(reader: &mut PartReader, node: NodeId) -> Option<Color> {
-    read_themed_color(reader, node, "val")
+    read_themed_color(reader, node, TEXT_COLOR_ATTRS, false)
 }
 
 /// The color of a run border (`w:bdr`) or underline (`w:u`) element (`w:color`, `w:themeColor`,
 /// `w:themeTint`, `w:themeShade`), resolved against the document theme in the same way as
 /// [`read_text_color`].
 pub(super) fn read_underline_color(reader: &mut PartReader, node: NodeId) -> Option<Color> {
-    read_themed_color(reader, node, "color")
+    read_themed_color(reader, node, FOREGROUND_COLOR_ATTRS, false)
 }
 
-fn read_themed_color(reader: &mut PartReader, node: NodeId, attr: &str) -> Option<Color> {
+/// Resolves one color channel (foreground or background) of a `w:shd` element against the theme,
+/// returning `None` for missing, `auto`, or an explicit `none` theme slot.
+fn read_shading_rgb(
+    reader: &mut PartReader,
+    node: NodeId,
+    attrs: ThemedColorAttrs,
+) -> Option<[u8; 3]> {
+    match read_themed_color(reader, node, attrs, true) {
+        Some(Color::Rgb(rgb)) => Some(rgb),
+        _ => None,
+    }
+}
+
+fn read_themed_color(
+    reader: &mut PartReader,
+    node: NodeId,
+    attrs: ThemedColorAttrs,
+    none_is_auto: bool,
+) -> Option<Color> {
     let doc = reader.doc;
-    let value = doc.attribute(node, Some(W), attr).map(parse_color);
-    let Some(rgb) = reader
-        .enumeration(node, "themeColor", THEME_COLOR)
-        .flatten()
-        .and_then(|slot| reader.scheme().get(slot))
-    else {
+    let value = doc.attribute(node, Some(W), attrs.value).map(parse_color);
+    let slot = match reader.enumeration(node, attrs.theme, THEME_COLOR) {
+        Some(Some(slot)) => slot,
+        Some(None) if none_is_auto => return Some(Color::Auto),
+        _ => return value,
+    };
+    let Some(rgb) = reader.scheme().get(slot) else {
         return value;
     };
     let steps = crate::numbers::UCHAR_HEX;
     let step = reader
-        .hex(node, "themeTint", steps.clone())
+        .hex(node, attrs.tint, steps.clone())
         .map(LightnessStep::Tint)
         .or_else(|| {
             reader
-                .hex(node, "themeShade", steps)
+                .hex(node, attrs.shade, steps)
                 .map(LightnessStep::Shade)
         });
     let Rgb { r, g, b } = step.map_or(rgb, |step| step.apply(rgb));
