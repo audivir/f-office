@@ -137,50 +137,75 @@ fn table_body(rows: Rows, after: usize, edits: &Edits) -> String {
     body
 }
 
-/// The kinds of tables that the tests lay out.
-fn table_kinds() -> Vec<(&'static str, Rows)> {
-    let plain = Rows {
-        count: 160,
-        ..Rows::default()
-    };
-    vec![
-        ("plain", plain),
-        (
-            "headers",
-            Rows {
+/// The six kinds of tables that the row-checkpoint tests lay out.
+#[derive(Clone, Copy)]
+enum TableKind {
+    Plain,
+    Headers,
+    Merged,
+    Kept,
+    WholeRows,
+    FirstBlock,
+}
+
+impl TableKind {
+    const ALL: [Self; 6] = [
+        Self::Plain,
+        Self::Headers,
+        Self::Merged,
+        Self::Kept,
+        Self::WholeRows,
+        Self::FirstBlock,
+    ];
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Plain => "plain",
+            Self::Headers => "headers",
+            Self::Merged => "merged",
+            Self::Kept => "kept",
+            Self::WholeRows => "whole rows",
+            Self::FirstBlock => "first block",
+        }
+    }
+
+    fn rows(self) -> Rows {
+        let plain = Rows {
+            count: 160,
+            ..Rows::default()
+        };
+        match self {
+            Self::Plain => plain,
+            Self::Headers => Rows {
                 headers: 2,
                 ..plain
             },
-        ),
-        (
-            "merged",
-            Rows {
+            Self::Merged => Rows {
                 merged_every: Some(7),
                 ..plain
             },
-        ),
-        (
-            "kept",
-            Rows {
+            Self::Kept => Rows {
                 kept_every: Some(5),
                 ..plain
             },
-        ),
-        (
-            "whole rows",
-            Rows {
+            Self::WholeRows => Rows {
                 cant_split: true,
                 ..plain
             },
-        ),
-        (
-            "first block",
-            Rows {
+            Self::FirstBlock => Rows {
                 first_block: true,
                 ..plain
             },
-        ),
-    ]
+        }
+    }
+}
+
+/// The kinds of tables that the tests lay out.
+fn table_kinds() -> Vec<(&'static str, Rows)> {
+    TableKind::ALL
+        .into_iter()
+        .map(|kind| (kind.label(), kind.rows()))
+        .collect()
 }
 
 /// The pages of a reflow of `engine` from the checkpoint of page `page` that converges nowhere,
@@ -418,33 +443,60 @@ fn more_lines(row: usize) -> String {
     )
 }
 
-/// An edit of a cell at the top, in the middle and at the bottom of a long table of each kind
+/// An edit of a cell at the top, in the middle and at the bottom of a long table of `kind`
 /// lays out the pages of a layout from scratch, when it keeps the cell's lines, when it adds
 /// lines, when it adds a paragraph to the cell, and when it takes them away again; in the
 /// table of merged regions also in the first cell of a region and in a cell that continues one.
-#[test]
-fn an_edit_of_a_cell_lays_out_the_pages_of_a_layout_from_scratch() {
-    for (kind, rows) in table_kinds() {
-        let mut session = TableSession::open(rows, 30, None);
-        for (row, cell) in [(3, 1), (72, 0), (80, 0), (155, 1)] {
-            for text in [
-                same_lines(row, cell),
-                more_lines(row),
-                format!("{}\nA second paragraph", same_lines(row, cell)),
-                same_lines(row, cell),
-            ] {
-                let update = session.edit((row, cell), &text);
-                assert!(
-                    update
-                        .dirty_pages
-                        .iter()
-                        .all(|d| d.page < update.total_pages)
-                );
-                session.assert_shown();
-            }
+fn assert_cell_edits_lay_out_as_from_scratch(kind: TableKind) {
+    let mut session = TableSession::open(kind.rows(), 30, None);
+    for (row, cell) in [(3, 1), (72, 0), (80, 0), (155, 1)] {
+        for text in [
+            same_lines(row, cell),
+            more_lines(row),
+            format!("{}\nA second paragraph", same_lines(row, cell)),
+            same_lines(row, cell),
+        ] {
+            let update = session.edit((row, cell), &text);
+            assert!(
+                update
+                    .dirty_pages
+                    .iter()
+                    .all(|d| d.page < update.total_pages)
+            );
+            session.assert_shown();
         }
-        assert!(!session.edits.is_empty(), "{kind}");
     }
+    assert!(!session.edits.is_empty(), "{}", kind.label());
+}
+
+#[test]
+fn cell_edit_plain_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::Plain);
+}
+
+#[test]
+fn cell_edit_headers_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::Headers);
+}
+
+#[test]
+fn cell_edit_merged_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::Merged);
+}
+
+#[test]
+fn cell_edit_kept_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::Kept);
+}
+
+#[test]
+fn cell_edit_whole_rows_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::WholeRows);
+}
+
+#[test]
+fn cell_edit_first_block_table_lays_out_as_from_scratch() {
+    assert_cell_edits_lay_out_as_from_scratch(TableKind::FirstBlock);
 }
 
 /// An edit of a header row, which repeats on every page, lays out the table from its start, as
