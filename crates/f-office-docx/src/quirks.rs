@@ -2704,6 +2704,29 @@ pub enum ImpliedTableWidth {
 }
 quirk!(ImpliedTableWidth: Columns, Implied);
 
+/// How wide a table in a cell, of automatic layout and without a preferred width in twips,
+/// whose cells ask for a percent (`w:tcW` of type `pct`) is, as the largest width that it gives
+/// the cell that holds it (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NestedPercentWidth {
+    /// The sum of the widths that its columns ask for, each percent column with no table width
+    /// to take its percent of. This keeps F-Office's existing pages rather than asserting a
+    /// behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AskedWidths,
+    /// Its implied width with no room to cap it: the largest of each percent column's largest
+    /// width over its percent and the other columns' widths over the percent that the percent
+    /// columns leave, as a table without a width takes it ([`ImpliedTableWidth::Implied`]).
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Implied,
+}
+quirk!(NestedPercentWidth: AskedWidths, Implied);
+
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10857,6 +10880,8 @@ pub struct Quirks {
     pub(crate) twips_ask_rows: TwipsAskRows,
     /// See [`ImpliedTableWidth`].
     pub(crate) implied_table_width: ImpliedTableWidth,
+    /// See [`NestedPercentWidth`].
+    pub(crate) nested_percent_width: NestedPercentWidth,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11751,6 +11776,7 @@ pub const NAMES: &[&str] = &[
     LeftLineRoom::NAME,
     TwipsAskRows::NAME,
     ImpliedTableWidth::NAME,
+    NestedPercentWidth::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12247,6 +12273,7 @@ impl Quirks {
             left_line_room: one(variant)?,
             twips_ask_rows: one(variant)?,
             implied_table_width: one(variant)?,
+            nested_percent_width: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12711,6 +12738,7 @@ impl Quirks {
             |quirks| chosen(quirks.left_line_room),
             |quirks| chosen(quirks.twips_ask_rows),
             |quirks| chosen(quirks.implied_table_width),
+            |quirks| chosen(quirks.nested_percent_width),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

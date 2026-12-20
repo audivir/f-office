@@ -1493,6 +1493,11 @@ value = "BelowFirstTwips"
 [quirks.ImpliedTableWidth]
 value = "Implied"
 
+# A table in a cell, of automatic layout without a width in twips, whose cells ask for a percent
+# gives the cell that holds it its implied width, with no room to cap it, as its largest width.
+[quirks.NestedPercentWidth]
+value = "Implied"
+
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them
 # to its width when they are not its saved grid.

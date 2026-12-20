@@ -589,7 +589,13 @@ pub(super) fn intrinsic_table_bounds(
         .and_then(PreferredWidth::length)
         .filter(|w| *w > Length::ZERO);
     let min_total = explicit_tblw.map_or(min_sum, |w| w.max(min_sum));
-    let max_total = explicit_tblw.unwrap_or(asked_sum).max(min_total);
+    let largest = explicit_tblw.unwrap_or_else(|| {
+        context.table_rules.nested_percent_width(asked_sum, || {
+            let scanned = scan_rows(&grid, ncols, cells);
+            implied_pct_width(&scanned, all_percent(&scanned))
+        })
+    });
+    let max_total = largest.max(min_total);
     CellContent {
         min: Some(min_total + outer_extra),
         max: max_total + outer_extra,
@@ -1014,7 +1020,19 @@ fn all_percent(scanned: &ScannedTable) -> bool {
 /// Under `tblW = auto` with `tcW pct`, computes the implied table width
 /// `max_j(asked_j * denom / pct_j)` capped at `room`.
 fn implied_auto_pct_target(scanned: &ScannedTable, all_pct: bool, room: Length) -> Option<Length> {
-    if !scanned.raw_pct.iter().any(Option::is_some) || room <= Length::ZERO {
+    if room <= Length::ZERO {
+        return None;
+    }
+    implied_pct_width(scanned, all_pct).map(|implied| implied.min(room))
+}
+
+/// The implied width of a table whose cells ask for a percent, with no room to cap it: the
+/// largest of each percent column's largest width times the whole over its percent (where every
+/// column asks for a percent and they sum to less than 100%, their sum is the whole) and the
+/// other columns' widths times 100% over the percent that the percent columns leave. `None` for
+/// a table without percent cells.
+fn implied_pct_width(scanned: &ScannedTable, all_pct: bool) -> Option<Length> {
+    if !scanned.raw_pct.iter().any(Option::is_some) {
         return None;
     }
     let sum_pct: i64 = scanned.raw_pct.iter().flatten().copied().sum();
@@ -1047,8 +1065,7 @@ fn implied_auto_pct_target(scanned: &ScannedTable, all_pct: bool, room: Length) 
     {
         implied = implied.max(len);
     }
-    let clamped = implied.min(room);
-    (clamped > Length::ZERO).then_some(clamped)
+    (implied > Length::ZERO).then_some(implied)
 }
 
 fn ceil_ratio_twips(len: Length, num: i64, den: i64) -> Option<Length> {

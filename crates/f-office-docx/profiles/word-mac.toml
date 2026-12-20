@@ -1387,6 +1387,11 @@ value = "AnyRow"
 [quirks.ImpliedTableWidth]
 value = "Columns"
 
+# A table in a cell, of automatic layout without a width in twips, whose cells ask for a percent
+# gives the cell that holds it the sum of the widths that its columns ask for.
+[quirks.NestedPercentWidth]
+value = "AskedWidths"
+
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.
 [quirks.FixedTableColumns]

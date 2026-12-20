@@ -63,6 +63,7 @@ use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::NarrowBaseText;
+use crate::quirks::NestedPercentWidth;
 use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
@@ -1872,6 +1873,22 @@ impl TableRules {
             ImpliedTableWidth::Columns => None,
             // quirk: ImpliedTableWidth::Implied (src/quirks.rs)
             ImpliedTableWidth::Implied => implied,
+        }
+    }
+
+    /// The largest width that a table in a cell, of automatic layout without a width in twips,
+    /// gives the cell that holds it: `asked`, the sum of the widths that its columns ask for
+    /// (`NestedPercentWidth::AskedWidths`), or, where its cells ask for a percent, its implied
+    /// width with no room to cap it, which `implied` gives (`Implied`).
+    pub(in crate::layout) fn nested_percent_width(
+        self,
+        asked: Length,
+        implied: impl FnOnce() -> Option<Length>,
+    ) -> Length {
+        match self.0.nested_percent_width {
+            NestedPercentWidth::AskedWidths => asked,
+            // quirk: NestedPercentWidth::Implied (src/quirks.rs)
+            NestedPercentWidth::Implied => implied().unwrap_or(asked),
         }
     }
 
