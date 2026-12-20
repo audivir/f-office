@@ -6,7 +6,7 @@ use f_office_drawingml::color::on_white;
 use f_office_drawingml::shape::CompoundLine;
 use f_office_drawingml::theme::ShapeTheme;
 use f_office_fonts::FontId;
-use f_office_paint::{Group, GroupPlaces, Item, Opacity, Point, Rgb};
+use f_office_paint::{Group, GroupPlaces, Item, Opacity, Outline, Point, Rgb};
 use f_office_units::{Edges, Length, div_round};
 
 use std::borrow::Cow;
@@ -39,6 +39,7 @@ use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::StoryMarginArea;
+use crate::quirks::TextOutlineColor;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
@@ -4648,6 +4649,49 @@ pub(in crate::layout) fn comment_bracket(
                 top: base - above + params::BRACKET_TOP_INSET,
                 bottom: base + below - params::BRACKET_BOTTOM_INSET,
             }
+        }
+    }
+}
+
+/// Applies the single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> `floor(s * 255)`
+/// round-trip to an 8-bit RGB color, using the 256-bit drop mask in
+/// [`params::OUTLINED_TEXT_SRGB_DROPS`].
+pub(in crate::layout) fn outlined_text_srgb(rgb: Rgb) -> Rgb {
+    fn channel(u: u8) -> u8 {
+        let [w0, w1, w2, w3] = params::OUTLINED_TEXT_SRGB_DROPS;
+        let bits = u64::BITS;
+        let bit = u32::from(u) % bits;
+        let word = match u32::from(u) / bits {
+            0 => w0,
+            1 => w1,
+            2 => w2,
+            _ => w3,
+        };
+        if (word >> bit) & 1 != 0 { u - 1 } else { u }
+    }
+    Rgb {
+        r: channel(rgb.r),
+        g: channel(rgb.g),
+        b: channel(rgb.b),
+    }
+}
+
+/// The sRGB-rounded fill and outline of a `w14:textOutline` run that the target draws as vector
+/// paths (`TextOutlineColor::Theme`), so the run keeps exact device coordinates
+/// (`GroupPlaces::Own`) without the text writer's page offsets or adjustments; `None` when the
+/// target does not use that path or the run has no drawn outline (`width == 0`).
+pub(in crate::layout) fn outlined_text_path_colors(
+    quirks: &Quirks,
+    fill: Rgb,
+    outline: Option<Outline>,
+) -> Option<(Rgb, Outline)> {
+    let mut outline = outline.filter(|line| line.width > Length::ZERO)?;
+    match quirks.text_outline_color {
+        TextOutlineColor::Yellow => None,
+        // quirk: TextOutlineColor::Theme (src/quirks.rs)
+        TextOutlineColor::Theme => {
+            outline.color = outlined_text_srgb(outline.color);
+            Some((outlined_text_srgb(fill), outline))
         }
     }
 }

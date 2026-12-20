@@ -2245,9 +2245,9 @@ impl Layout<'_> {
         }
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
-        let outlined_paths = face.outline.is_some_and(|line| line.width > Length::ZERO)
-            && self.context.quirks.text_outline_color == crate::quirks::TextOutlineColor::Theme;
-        if outlined_paths {
+        let outlined_colors =
+            decisions::outlined_text_path_colors(&self.context.quirks, face.color, face.outline);
+        if outlined_colors.is_some() {
             run.use_device_xs();
         }
         let pieces = std::mem::take(&mut run.pieces);
@@ -2259,26 +2259,23 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            self.emit_glyph_run(&face, glyphs, &horizontal, pushed, outlined_paths);
+            self.emit_glyph_run(&face, glyphs, &horizontal, pushed, outlined_colors);
         }
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
-    /// and vector-path outlined text placement/sRGB round-trip on targets that draw `w14:textOutline`
-    /// as paths (`TextOutlineColor::Theme`).
+    /// and vector-path outlined text placement/sRGB round-trip when `outlined_colors` is `Some`.
     fn emit_glyph_run(
         &mut self,
         face: &Face,
         mut glyphs: GlyphRun,
         horizontal: &[HorizontalPlace],
         pushed: Length,
-        outlined_paths: bool,
+        outlined_colors: Option<(f_office_paint::Rgb, Outline)>,
     ) {
-        if outlined_paths {
-            glyphs.color = outlined_text_srgb(glyphs.color);
-            if let Some(outline) = &mut glyphs.outline {
-                outline.color = outlined_text_srgb(outline.color);
-            }
+        if let Some((fill, outline)) = outlined_colors {
+            glyphs.color = fill;
+            glyphs.outline = Some(outline);
         }
         let mut items = Vec::new();
         match (self.east_asian_axis, self.column.within) {
@@ -2326,7 +2323,7 @@ impl Layout<'_> {
                 glyphs,
             )),
         }
-        if outlined_paths && !items.is_empty() {
+        if outlined_colors.is_some() && !items.is_empty() {
             self.items.push(Item::Group(Group {
                 items,
                 clip: None,
@@ -2585,29 +2582,6 @@ impl Layout<'_> {
 }
 
 /// Shifts a run's main glyphs by `(-d, -d)` for `w:emboss` or `(+d, +d)` for `w:imprint`.
-/// Applies the single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> floor(* 255) round-trip
-/// that the target's vector-path pipeline performs on 8-bit `w14:textOutline` fill and stroke
-/// channels, using a deterministic 256-bit table of the 62 channels that truncate down by 1.
-fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rgb {
-    fn channel(u: u8) -> u8 {
-        let [w0, w1, w2, w3] = crate::params::OUTLINED_TEXT_SRGB_DROPS;
-        let bits = u64::BITS;
-        let bit = u32::from(u) % bits;
-        let word = match u32::from(u) / bits {
-            0 => w0,
-            1 => w1,
-            2 => w2,
-            _ => w3,
-        };
-        if (word >> bit) & 1 != 0 { u - 1 } else { u }
-    }
-    f_office_paint::Rgb {
-        r: channel(rgb.r),
-        g: channel(rgb.g),
-        b: channel(rgb.b),
-    }
-}
-
 fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
     let Some(relief) = face.relief else {
         return;
@@ -8195,7 +8169,7 @@ mod tests {
         ];
         for u in 0_u8..=255 {
             let expected = if DROPS.contains(&u) { u - 1 } else { u };
-            let out = super::outlined_text_srgb(Rgb { r: u, g: u, b: u });
+            let out = crate::layout::decisions::outlined_text_srgb(Rgb { r: u, g: u, b: u });
             assert_eq!((out.r, out.g, out.b), (expected, expected, expected), "{u}");
         }
     }
