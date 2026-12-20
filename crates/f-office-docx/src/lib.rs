@@ -2488,14 +2488,19 @@ fn read_main_parts(
         reading,
         |reader, root| FontTable::read(reader.doc, root),
     )?;
+    // The list levels take the tracked changes that the reading's markup accepts, as the text
+    // does, so that a record of a level's earlier properties marks no number as changed.
     let numbering = match related(ns::REL_NUMBERING) {
         Some(name) => {
-            let mut numbering = parts::read(
-                package,
-                (Role::Numbering, Some(name.clone())),
-                reading,
-                |reader, root| Numbering::read(reader, root, settings_of_reader),
-            )?;
+            let parsed = parts::parse_accepted(package, (Role::Numbering, &name), reading)?;
+            let mut numbering = match parsed {
+                Some((doc, root)) => {
+                    parts::read_with(&doc, (&name, root), reading, |reader, root| {
+                        Numbering::read(reader, root, settings_of_reader)
+                    })
+                }
+                None => Numbering::default(),
+            };
             attach_bullet_images(package, (image_loader, &name), &mut numbering, reading)?;
             numbering
         }
@@ -2558,9 +2563,11 @@ pub(crate) fn read_styles_and_theme(
         _ => reading.settings.template_theme(),
     };
     reading.colors = theme.shapes.colors;
+    // The styles take the tracked changes that the reading's markup accepts, as the text does,
+    // so that a record of a style's or the defaults' earlier properties marks no run as changed.
     let styles_part = related(ns::REL_STYLES);
     let parsed = match &styles_part {
-        Some(name) => parts::parse(package, Role::Styles, name, reading)?,
+        Some(name) => parts::parse_accepted(package, (Role::Styles, name), reading)?,
         None => None,
     };
     let mut styles = match (parsed, styles_part) {

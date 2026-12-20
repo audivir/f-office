@@ -243,10 +243,11 @@ pub(crate) fn parse(
     judged(parsed, (role, name), reading.warnings)
 }
 
-/// Parses a part that holds text, as [`parse`] does: the main document, a header, a footer or
-/// the notes, with the tracked changes that the reading's settings accept
-/// (`ReaderSettings::accept_revisions`).
-pub(crate) fn parse_text(
+/// Parses a part as [`parse`] does, with the tracked changes that the reading's settings accept
+/// (`ReaderSettings::accept_revisions`): a part that holds text, such as a header, a footer or
+/// the notes, or a part of definitions whose styles, document defaults or list levels can hold
+/// records of earlier properties, such as the styles or the numbering definitions.
+pub(crate) fn parse_accepted(
     package: &Package,
     (role, name): (Role, &str),
     reading: &mut Reading<'_>,
@@ -378,8 +379,8 @@ pub(crate) fn read_with<T>(
     value
 }
 
-/// Reads a part that holds text as [`read`] does, parsed by [`parse_text`], with the links of
-/// its table of contents prepared.
+/// Reads a part that holds text as [`read`] does, parsed by [`parse_accepted`], with the links
+/// of its table of contents prepared.
 ///
 /// # Errors
 ///
@@ -394,7 +395,7 @@ pub(crate) fn read_text<T: Default>(
     let Some(name) = name else {
         return Ok(T::default());
     };
-    let Some((mut doc, root)) = parse_text(package, (role, &name), reading)? else {
+    let Some((mut doc, root)) = parse_accepted(package, (role, &name), reading)? else {
         return Ok(T::default());
     };
     reading

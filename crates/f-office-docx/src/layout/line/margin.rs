@@ -200,3 +200,6 @@ fn number_line(placed: Vec<Placed>) -> Line {
         display_align: None,
     }
 }
+
+#[cfg(test)]
+mod tests;
