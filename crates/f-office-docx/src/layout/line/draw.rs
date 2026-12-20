@@ -2588,19 +2588,18 @@ impl Layout<'_> {
 /// Applies the single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> floor(* 255) round-trip
 /// that the target's vector-path pipeline performs on 8-bit `w14:textOutline` fill and stroke
 /// channels, using a deterministic 256-bit table of the 62 channels that truncate down by 1.
-const fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rgb {
-    const fn channel(u: u8) -> u8 {
-        let word: u64 = match u >> 6 {
-            0 => 0xFFFF_FFBF_8104_3800,
-            1 => 0xFFFC_0002_0000_0000,
-            2 => 0x0800_0000_0000_0010,
-            _ => 0x2AAA_0000_0080_0000,
+fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rgb {
+    fn channel(u: u8) -> u8 {
+        let [w0, w1, w2, w3] = crate::params::OUTLINED_TEXT_SRGB_DROPS;
+        let bits = u64::BITS;
+        let bit = u32::from(u) % bits;
+        let word = match u32::from(u) / bits {
+            0 => w0,
+            1 => w1,
+            2 => w2,
+            _ => w3,
         };
-        if (word >> (u & 63)) & 1 != 0 {
-            u - 1
-        } else {
-            u
-        }
+        if (word >> bit) & 1 != 0 { u - 1 } else { u }
     }
     f_office_paint::Rgb {
         r: channel(rgb.r),
@@ -8203,12 +8202,25 @@ mod tests {
 
     #[test]
     fn outlined_run_keeps_device_places_and_srgb_colors_under_theme_outline() {
-        use crate::layout::testing::{NORMAL, pass_with};
+        use crate::grid::Advances;
+        use crate::layout::testing::{NORMAL, on_base_with, pass_with};
         use crate::numbering::Numbering;
-        use crate::profile::{Profile, Target};
-        use f_office_paint::{GroupPlaces, Item, Rgb};
+        use crate::quirks::TextOutlineColor;
+        use f_office_paint::{GroupPlaces, Item, Offset, Rgb, Writer, WriterOffset};
 
-        let profile = Profile::of("word-win".parse::<Target>().unwrap()).unwrap();
+        let shift = WriterOffset::EveryPage(Offset::Share {
+            share: 100,
+            bias: 2_540,
+            step: 1,
+        });
+        let (mut device, quirks) = on_base_with(|p| p.with_variant(TextOutlineColor::Theme));
+        device = device.with_advances(Advances::RightEdge {
+            bias: Length::ZERO,
+            limit: Length::from_units(10_000),
+            segment: Length::from_units(10_000_000),
+            point_steps: None,
+            start: shift,
+        });
         let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
         let body = format!(
             concat!(
@@ -8224,13 +8236,30 @@ mod tests {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            (profile.device(), profile.quirks()),
+            (device, quirks),
         )
         .list;
-        profile.writer().finish(&mut list);
+        let baseline_before = |items: &[Item]| {
+            items
+                .iter()
+                .find_map(|item| match item {
+                    Item::Group(group) if group.places == GroupPlaces::Own => {
+                        group.items.iter().find_map(|inner| match inner {
+                            Item::Glyphs(run) if run.outline.is_some() => Some(run.glyphs[0].y),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+                .expect("outlined run")
+        };
+        let own_y_before = baseline_before(list.pages()[0].items());
+        Writer::new(Length::from_units(1))
+            .unwrap()
+            .with_horizontal_offset(shift)
+            .with_vertical_offset(shift)
+            .finish(&mut list);
         let items = list.pages()[0].items();
-        // First paragraph's outlined run sits inside GroupPlaces::Own with sRGB round-trip colors
-        // and exact 600-DPI dot coordinates (left margin 72.00 pt, zero horizontal writer offset).
         let own_run = items.iter().find_map(|item| match item {
             Item::Group(group) if group.places == GroupPlaces::Own => {
                 group.items.iter().find_map(|inner| match inner {
@@ -8242,6 +8271,7 @@ mod tests {
         });
         let own_run = own_run.expect("outlined run wrapped in GroupPlaces::Own");
         assert_eq!(own_run.glyphs[0].x, Length::from_points(72).unwrap());
+        assert_eq!(own_run.glyphs[0].y, own_y_before);
         assert_eq!(
             own_run.color,
             Rgb {
@@ -8258,8 +8288,6 @@ mod tests {
                 b: 48,
             }
         );
-        // Second paragraph's plain run stays a top-level GlyphRun with WriterOffset (> 72.00 pt)
-        // and unmodified fill color.
         let plain_run = items.iter().find_map(|item| match item {
             Item::Glyphs(run) if run.outline.is_none() => Some(run),
             _ => None,

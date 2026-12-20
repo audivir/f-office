@@ -5119,6 +5119,20 @@ pub const SUBSCRIPT_DROP_PARTS: i64 = 4;
 /// - status: unknown
 pub const OUTLINE_THEME_COLOR: [u8; 3] = [255, 255, 0];
 
+/// The 256-bit mask of 8-bit sRGB channel values (`0..=255`, four 64-bit words) that drop by 1
+/// under a single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> `floor(s * 255)` round-trip,
+/// applied to `w14:textOutline` vector-path fills and strokes on targets with
+/// `TextOutlineColor::Theme`.
+///
+/// - unit: 256-bit mask of 8-bit sRGB channels
+/// - status: derived
+pub const OUTLINED_TEXT_SRGB_DROPS: [u64; 4] = [
+    0xFFFF_FFBF_8104_3800,
+    0xFFFC_0002_0000_0000,
+    0x0800_0000_0000_0010,
+    0x2AAA_0000_0080_0000,
+];
+
 // Tables.
 
 /// The bits of `w:tblLook w:val` for the first row, the last row, the first column, the last
