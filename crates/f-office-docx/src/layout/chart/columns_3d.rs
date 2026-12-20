@@ -1221,7 +1221,12 @@ impl Layout<'_> {
             &chart.axis,
             picture,
             (&offsets, span, z_side, horizontal, reversed),
-            (chart.ticks.category, lines.top_part(), lines.minor_tick(), vertical_tick),
+            (
+                chart.ticks.category,
+                lines.top_part(),
+                lines.minor_tick(),
+                vertical_tick,
+            ),
             items,
         );
     }

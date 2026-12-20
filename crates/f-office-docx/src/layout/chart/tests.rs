@@ -13671,7 +13671,11 @@ fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
             height_percent: None,
             perspective: None,
         },
-        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
         shapes: vec![BarShape::Box],
     });
     col.value_axis = line_of(blue);
@@ -13695,8 +13699,14 @@ fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
         .iter()
         .filter(|i| matches!(i, Item::Rect(r) if r.color == red))
         .count();
-    assert!(blue_rects > 2, "expected value axis line + ticks, got {blue_rects}");
-    assert!(red_rects > 4, "expected category axis line + major/minor ticks, got {red_rects}");
+    assert!(
+        blue_rects > 2,
+        "expected value axis line + ticks, got {blue_rects}"
+    );
+    assert!(
+        red_rects > 4,
+        "expected category axis line + major/minor ticks, got {red_rects}"
+    );
 
     // Perspective 3-D standard columns with serAx emit sloped Path segments for axes and ticks.
     let mut persp = three_reds(ChartGroup::Columns3D {
@@ -13712,7 +13722,11 @@ fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
             height_percent: None,
             perspective: Some(30),
         },
-        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
         shapes: vec![BarShape::Box],
     });
     persp.value_axis = line_of(blue);
@@ -13736,8 +13750,14 @@ fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
             .iter()
             .any(|i| matches!(i, Item::Path(p) if p.color == rgb))
     };
-    assert!(has_path(blue), "expected sloped perspective value axis path");
-    assert!(has_path(red), "expected sloped perspective category axis path");
+    assert!(
+        has_path(blue),
+        "expected sloped perspective value axis path"
+    );
+    assert!(
+        has_path(red),
+        "expected sloped perspective category axis path"
+    );
     assert!(has_path(green), "expected sloped serAx depth axis path");
     let green_ticks = p_items
         .iter()
@@ -13759,7 +13779,11 @@ fn draws_3d_axis_lines_and_ticks_for_columns_bars_perspective_and_serax() {
             height_percent: None,
             perspective: None,
         },
-        walls: Box::new([WallLook::default(), WallLook::default(), WallLook::default()]),
+        walls: Box::new([
+            WallLook::default(),
+            WallLook::default(),
+            WallLook::default(),
+        ]),
         shapes: vec![BarShape::Box],
     });
     hbar.value_axis = line_of(blue);
