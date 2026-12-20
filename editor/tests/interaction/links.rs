@@ -6,7 +6,7 @@ use std::rc::Rc;
 use f_office_editor::contract::HostAction;
 use gpui::{Modifiers, TestAppContext};
 
-use crate::support::{caret_point, linked, open, place_caret, selection};
+use crate::support::{caret_point, linked, open, place_caret, secondary_modifiers, selection};
 
 /// A caret inside a link, or at either of its ends, has the link's box on its line, and a caret
 /// away from it has none.
@@ -71,7 +71,8 @@ fn ctrl_click_on_a_link_opens_its_address(cx: &mut TestAppContext) {
     let away = caret_point(&view, cx, 13);
     place_caret(&view, cx, 0);
 
-    cx.simulate_click(on_link, Modifiers::control());
+    let secondary = secondary_modifiers(cx);
+    cx.simulate_click(on_link, secondary);
     assert_eq!(
         *opened.borrow(),
         [HostAction::OpenUrl {
@@ -80,7 +81,7 @@ fn ctrl_click_on_a_link_opens_its_address(cx: &mut TestAppContext) {
     );
     assert_eq!(selection(&view, cx), 0..0, "the selection stays");
 
-    cx.simulate_click(away, Modifiers::control());
+    cx.simulate_click(away, secondary);
     assert_eq!(opened.borrow().len(), 1, "no link there");
     assert_eq!(
         selection(&view, cx),

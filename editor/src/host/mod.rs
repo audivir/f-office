@@ -1763,12 +1763,10 @@ mod tests {
     #[gpui::test]
     fn typed_text_asks_for_the_faces_of_its_new_characters(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
-        let base_ttf =
-            std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-                .expect("system Liberation Sans TTF");
+        let base_ttf = crate::doc::bundled_ui_font_faces()[0];
         let mut db = FontDb::new();
         let faces = db
-            .add_font(synthetic_ttf(&base_ttf, "Arimo CF"))
+            .add_font(synthetic_ttf(base_ttf, "Arimo CF"))
             .expect("Arimo CF loads")
             .len();
         let families = font_families(&db);
@@ -1839,12 +1837,10 @@ mod tests {
         assert_ne!(east_asian[0].1, some("MS Mincho"));
     }
 
-    /// The face of Liberation Sans under the family name `family`.
+    /// A bundled sans-serif face rewritten under the family name `family`.
     fn named_face(family: &str) -> Vec<u8> {
-        let base_ttf =
-            std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-                .expect("system Liberation Sans TTF");
-        synthetic_ttf(&base_ttf, family)
+        let base_ttf = crate::doc::bundled_ui_font_faces()[0];
+        synthetic_ttf(base_ttf, family)
     }
 
     /// A stand-in for MS Mincho that names the Japanese code page, as its own stand-in does.
@@ -2062,12 +2058,10 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         cx.update(gpui_component::init);
-        let base_ttf =
-            std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-                .expect("system Liberation Sans TTF");
-        let arimo_cf = synthetic_ttf(&base_ttf, "Arimo CF");
-        let tinos_cf = synthetic_ttf(&base_ttf, "Tinos CF");
-        let gelasio_cf = synthetic_ttf(&base_ttf, "Gelasio CF");
+        let base_ttf = crate::doc::bundled_ui_font_faces()[0];
+        let arimo_cf = synthetic_ttf(base_ttf, "Arimo CF");
+        let tinos_cf = synthetic_ttf(base_ttf, "Tinos CF");
+        let gelasio_cf = synthetic_ttf(base_ttf, "Gelasio CF");
 
         // (a) & (b): Even with only Arimo CF preloaded, zero `* CF` names appear in the picker
         // and all standard Windows/Word Compatifont-backed families appear.

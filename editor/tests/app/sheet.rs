@@ -19,8 +19,8 @@ const WORDS_HEIGHT: f32 = 44.0;
 /// How much smaller than its window a picture is on the sheet.
 const SHRINK: f32 = 2.0;
 
-/// The face of the sheet's words, one of the open fonts that the editor's tests need.
-pub const WORDS_FONT: &str = "Liberation Sans";
+/// The face of the sheet's words, bundled with the native editor build.
+pub const WORDS_FONT: &str = f_office_editor::doc::BUNDLED_UI_FONT_FAMILY;
 
 /// One picture on the sheet.
 pub struct Tile {

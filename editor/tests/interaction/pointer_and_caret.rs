@@ -2,7 +2,10 @@
 
 use gpui::{Modifiers, MouseButton, TestAppContext};
 
-use crate::support::{caret_point, character_point, open, place_caret, plain, selection, text};
+use crate::support::{
+    caret_point, character_point, open, place_caret, plain, secondary_modifiers, selection, text,
+    word_key,
+};
 
 /// E27.
 #[gpui::test]
@@ -69,7 +72,7 @@ fn ctrl_right_moves_by_word(cx: &mut TestAppContext) {
     place_caret(&view, cx, 3);
     let mut stops = Vec::new();
     for _ in 0..3 {
-        cx.simulate_keystrokes("ctrl-right");
+        cx.simulate_keystrokes(&word_key("word-right"));
         stops.push(selection(&view, cx).start);
     }
     assert_eq!(stops, [4, 7, 9], "`two`, then `,`, then `three`");
@@ -80,9 +83,9 @@ fn ctrl_right_moves_by_word(cx: &mut TestAppContext) {
 fn ctrl_left_moves_by_word(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["one two three"]));
     place_caret(&view, cx, 8);
-    cx.simulate_keystrokes("ctrl-left");
+    cx.simulate_keystrokes(&word_key("word-left"));
     assert_eq!(selection(&view, cx), 4..4);
-    cx.simulate_keystrokes("ctrl-left");
+    cx.simulate_keystrokes(&word_key("word-left"));
     assert_eq!(selection(&view, cx), 0..0);
 }
 
@@ -91,20 +94,20 @@ fn ctrl_left_moves_by_word(cx: &mut TestAppContext) {
 fn ctrl_up_down_move_by_paragraph(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["one", "two two", "three"]));
     place_caret(&view, cx, 6);
-    cx.simulate_keystrokes("ctrl-down");
+    cx.simulate_keystrokes(&word_key("word-down"));
     assert_eq!(
         selection(&view, cx),
         12..12,
         "the start of the next paragraph"
     );
     place_caret(&view, cx, 6);
-    cx.simulate_keystrokes("ctrl-up");
+    cx.simulate_keystrokes(&word_key("word-up"));
     assert_eq!(
         selection(&view, cx),
         4..4,
         "the start of the current paragraph"
     );
-    cx.simulate_keystrokes("ctrl-up");
+    cx.simulate_keystrokes(&word_key("word-up"));
     assert_eq!(
         selection(&view, cx),
         0..0,
@@ -165,7 +168,8 @@ fn ctrl_click_selects_sentence(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["First one. Second one. Third."]));
     let on_second = character_point(&view, cx, 13);
     place_caret(&view, cx, 0);
-    cx.simulate_click(on_second, Modifiers::control());
+    let secondary = secondary_modifiers(cx);
+    cx.simulate_click(on_second, secondary);
     assert_eq!(
         selection(&view, cx),
         11..23,

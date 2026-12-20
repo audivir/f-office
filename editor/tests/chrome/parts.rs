@@ -1089,7 +1089,7 @@ fn columns_breaks_horizontal_line_and_paint_format_chrome_state_and_shortcuts(
     );
 
     // Insert > Break > Column break (secondary-shift-enter) and Insert > Horizontal line.
-    cx.simulate_keystrokes("ctrl-shift-enter");
+    cx.simulate_keystrokes(&key("secondary-shift-enter"));
     shell.update_in(cx, |shell, window, cx| {
         shell.run(
             Command::Editor(EditorCommand::InsertHorizontalLine),

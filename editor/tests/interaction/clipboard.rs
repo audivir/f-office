@@ -8,7 +8,9 @@ use f_office_editor::contract::{CommandOutcome, EditorCommand, Fragment};
 use f_office_editor::view::EditorView;
 use gpui::{ClipboardItem, Entity, TestAppContext, VisualTestContext};
 
-use crate::support::{bold_runs, can_undo, dispatch, open, paste_payload, plain, select, text};
+use crate::support::{
+    bold_runs, can_undo, dispatch, open, paste_payload, plain, secondary_key, select, text,
+};
 
 /// A document of `one two` and `end` whose `two` is bold, with the caret at the end of `end`.
 fn bold_two(cx: &mut TestAppContext) -> (Entity<EditorView>, &mut VisualTestContext) {
@@ -42,7 +44,7 @@ fn paste_prefers_internal_fragment(cx: &mut TestAppContext) {
         "plain".to_owned(),
         fragment.clone(),
     ));
-    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-v"));
     assert_eq!(text(&view, cx), "one two\nendtwo");
     assert_eq!(bold_runs(&view, cx), ["two", "two"]);
 
@@ -76,7 +78,7 @@ fn paste_plain_text_splits_paragraphs(cx: &mut TestAppContext) {
     cx.write_to_clipboard(ClipboardItem::new_string(
         "a\tb\r\nsecond\r\nthird".to_owned(),
     ));
-    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-v"));
     assert_eq!(text(&view, cx), "one twoa\tb\nsecond\nthird\nend");
     assert_eq!(bold_runs(&view, cx), ["twoa\tb", "second", "third"]);
 }
@@ -91,7 +93,7 @@ fn paste_text_only_ignores_formats(cx: &mut TestAppContext) {
         "plain".to_owned(),
         fragment,
     ));
-    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-shift-v"));
     assert_eq!(text(&view, cx), "one two\nendplain");
     assert_eq!(bold_runs(&view, cx), ["two"]);
 }

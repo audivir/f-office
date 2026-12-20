@@ -4,8 +4,8 @@ use f_office_editor::contract::{Alignment, BuiltInStyle, EditorCommand};
 use gpui::TestAppContext;
 
 use crate::support::{
-    alignments, built, dispatch, document, open, paragraphs, place_caret, plain, selection, text,
-    typed,
+    alignments, built, dispatch, document, open, paragraphs, place_caret, plain, secondary_key,
+    selection, text, typed, word_key,
 };
 
 /// E13.
@@ -72,7 +72,7 @@ fn shift_enter_inserts_line_break(cx: &mut TestAppContext) {
 fn ctrl_enter_inserts_page_break(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["abcd"]));
     place_caret(&view, cx, 2);
-    cx.simulate_keystrokes("ctrl-enter");
+    cx.simulate_keystrokes(&secondary_key("secondary-enter"));
     let pages = view.read_with(cx, |view, _| view.viewport().page_count());
     assert_eq!(pages, 2, "the text after the break starts the next page");
 }
@@ -265,9 +265,9 @@ fn column_break_horizontal_line_columns_and_paint_format_interaction(cx: &mut Te
 
     let (view, cx) = open(cx, &plain(&["First para", "Second para"]));
 
-    // 1. Ctrl+Shift+Enter inserts a column break and lays out cleanly.
+    // 1. Ctrl+Shift+Enter (Cmd+Shift+Enter on macOS) inserts a column break and lays out cleanly.
     place_caret(&view, cx, 5);
-    cx.simulate_keystrokes("ctrl-shift-enter");
+    cx.simulate_keystrokes(&secondary_key("secondary-shift-enter"));
     let bytes = view.read_with(cx, |view, _| view.doc().session().to_docx_bytes().unwrap());
     let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let doc_xml = String::from_utf8(pkg.part("word/document.xml").unwrap().to_vec()).unwrap();
@@ -401,7 +401,7 @@ fn tab_moves_through_table_cells_and_adds_a_row_after_the_last(cx: &mut TestAppC
         "a third row, with the caret in its first cell"
     );
     cx.simulate_input("C1");
-    cx.simulate_keystrokes("ctrl-tab");
+    cx.simulate_keystrokes(&word_key("word-tab"));
     assert_eq!(
         text(&view, cx),
         "A1\nB1\n\n\nC1\t\n\nAfter",

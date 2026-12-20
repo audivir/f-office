@@ -14,7 +14,7 @@ use gpui::{
 };
 use smallvec::smallvec;
 
-use crate::support::{caret_point, dispatch, open, place_caret, plain, text};
+use crate::support::{caret_point, dispatch, open, place_caret, plain, secondary_key, text};
 
 /// The character that stands for a picture in the body text.
 const PICTURE: char = '\u{FFFC}';
@@ -101,15 +101,15 @@ fn a_paste_inserts_the_clipboard_s_picture_unless_the_clipboard_holds_text(
     let png = Image::from_bytes(ImageFormat::Png, picture(image::ImageFormat::Png, 32, 32));
     cx.write_to_clipboard(ClipboardItem::new_image(&png));
     // A paste without formatting pastes text only, and the clipboard holds none.
-    cx.simulate_keystrokes("ctrl-shift-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-shift-v"));
     assert_eq!(text(&view, cx), "one\ntwo");
-    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-v"));
     assert_eq!(text(&view, cx), format!("one{PICTURE}\ntwo"));
     assert_eq!(pictures_shown(&view, cx), 1);
 
     // A clipboard with text of its own pastes the text, as Word does.
     cx.write_to_clipboard(ClipboardItem::new_string("text".to_owned()));
-    cx.simulate_keystrokes("ctrl-v");
+    cx.simulate_keystrokes(&secondary_key("secondary-v"));
     assert_eq!(text(&view, cx), format!("one{PICTURE}text\ntwo"));
     assert_eq!(pictures_shown(&view, cx), 1);
 }

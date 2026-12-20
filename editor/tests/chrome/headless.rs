@@ -5,18 +5,14 @@
 use std::sync::Arc;
 
 use f_office_editor::chrome::icons::IconAssets;
+use f_office_editor::doc::bundled_ui_font_faces;
 use gpui::{
     AnyWindowHandle, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent,
     PlatformInput, point, px,
 };
 
-/// The open fonts of the chrome's words, which the editor does not hold.
-const UI_FONTS: [&str; 2] = [
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
-];
-
-/// An app that draws offscreen on the headless renderer, with the chrome's icons and fonts.
+/// An app that draws offscreen on the headless renderer, with the chrome's icons and bundled UI
+/// fonts.
 pub(crate) fn app() -> HeadlessAppContext {
     let renderer = gpui_platform::current_headless_renderer();
     assert!(
@@ -28,12 +24,17 @@ pub(crate) fn app() -> HeadlessAppContext {
         Arc::new(IconAssets),
         gpui_platform::current_headless_renderer,
     );
-    for path in UI_FONTS {
-        let bytes = std::fs::read(path).unwrap_or_else(|error| panic!("{path}: {error}"));
-        cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Owned(bytes)])
-            .expect("the UI font loads");
-    }
+    let fonts: Vec<std::borrow::Cow<'static, [u8]>> = bundled_ui_font_faces()
+        .into_iter()
+        .map(std::borrow::Cow::Borrowed)
+        .collect();
+    assert!(
+        !fonts.is_empty(),
+        "bundled Arimo CF UI fonts must be compiled into native builds"
+    );
+    cx.text_system()
+        .add_fonts(fonts)
+        .expect("the UI fonts load");
     cx.update(gpui_component::init);
     cx
 }

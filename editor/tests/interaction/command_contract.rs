@@ -413,19 +413,26 @@ fn every_page_menu_item_and_shift_f10_work_in_real_shell(cx: &mut TestAppContext
         "PageMenuItem::Delete notifies EditorShell"
     );
 
-    // Shift+F10 opens the keyboard context menu on Windows/Linux.
+    // Shift+F10 opens the keyboard context menu on Windows/Linux (unbound on macOS).
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
-    assert!(
-        rig.view.read_with(cx, |view, _| view.page_menu_open()),
-        "Shift+F10 opens the page context menu"
-    );
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(
-        !rig.view.read_with(cx, |view, _| view.page_menu_open()),
-        "Escape closes keyboard page context menu"
-    );
+    if cfg!(target_os = "macos") {
+        assert!(
+            !rig.view.read_with(cx, |view, _| view.page_menu_open()),
+            "Shift+F10 does not open the page context menu on macOS"
+        );
+    } else {
+        assert!(
+            rig.view.read_with(cx, |view, _| view.page_menu_open()),
+            "Shift+F10 opens the page context menu"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(
+            !rig.view.read_with(cx, |view, _| view.page_menu_open()),
+            "Escape closes keyboard page context menu"
+        );
+    }
 
     // 2. Link menu items (OpenLink, CopyLink, EditLink, RemoveLink).
     let (fonts, face_count) = load_native_system_fonts();
@@ -610,6 +617,43 @@ fn google_docs_win_and_mac_shortcut_contract(cx: &mut TestAppContext) {
             extend: false
         })
     );
+
+    // Every platform-resolved helper key maps to the exact same KeyAction on macOS and Win/Linux.
+    for spec in [
+        "secondary-v",
+        "secondary-shift-v",
+        "secondary-enter",
+        "secondary-shift-enter",
+        "secondary-home",
+        "secondary-end",
+    ] {
+        let win_str = crate::support::secondary_key_for(spec, false);
+        let mac_str = crate::support::secondary_key_for(spec, true);
+        let win = Keystroke::parse_with_os(&win_str, gpui::OperatingSystem::Linux).unwrap();
+        let mac = Keystroke::parse_with_os(&mac_str, gpui::OperatingSystem::Mac).unwrap();
+        let win_action = editing_key(&win, false);
+        assert!(win_action.is_some(), "win {spec}");
+        assert_eq!(win_action, editing_key(&mac, true), "parity for {spec}");
+    }
+    for spec in [
+        "word-left",
+        "word-right",
+        "word-up",
+        "word-down",
+        "word-shift-left",
+        "word-shift-right",
+        "word-backspace",
+        "word-delete",
+        "word-tab",
+    ] {
+        let win_str = crate::support::word_key_for(spec, false);
+        let mac_str = crate::support::word_key_for(spec, true);
+        let win = Keystroke::parse_with_os(&win_str, gpui::OperatingSystem::Linux).unwrap();
+        let mac = Keystroke::parse_with_os(&mac_str, gpui::OperatingSystem::Mac).unwrap();
+        let win_action = editing_key(&win, false);
+        assert!(win_action.is_some(), "win {spec}");
+        assert_eq!(win_action, editing_key(&mac, true), "parity for {spec}");
+    }
 }
 
 /// Verifies the Phase 1 Google Docs UX quick wins end-to-end in the real `EditorShell`:

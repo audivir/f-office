@@ -42,7 +42,7 @@ use gpui::{
     ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
 };
 
-use crate::support::{built, linked, plain, selection, text, typed};
+use crate::support::{built, linked, plain, secondary_key, selection, text, typed, word_key};
 
 /// Tiny deterministic SplitMix64 PRNG (zero external dependencies, 100% reproducible by seed).
 #[derive(Clone, Debug)]
@@ -586,43 +586,43 @@ fn generate_step(rng: &mut Rng, rig: &FuzzRig, cx: &mut VisualTestContext) -> St
                 "shift-enter",
                 "backspace",
                 "delete",
-                "ctrl-backspace",
-                "ctrl-delete",
+                "word-backspace",
+                "word-delete",
                 "tab",
                 "shift-tab",
                 "left",
                 "right",
                 "up",
                 "down",
-                "ctrl-left",
-                "ctrl-right",
-                "ctrl-up",
-                "ctrl-down",
+                "word-left",
+                "word-right",
+                "word-up",
+                "word-down",
                 "home",
                 "end",
-                "ctrl-home",
-                "ctrl-end",
+                "secondary-home",
+                "secondary-end",
                 "pageup",
                 "pagedown",
                 "shift-left",
                 "shift-right",
                 "shift-up",
                 "shift-down",
-                "ctrl-shift-left",
-                "ctrl-shift-right",
+                "word-shift-left",
+                "word-shift-right",
                 "shift-home",
                 "shift-end",
                 "shift-pageup",
                 "shift-pagedown",
-                "ctrl-b",
-                "ctrl-i",
-                "ctrl-u",
-                "ctrl-]",
-                "ctrl-[",
-                "ctrl-shift-.",
-                "ctrl-shift-,",
-                "ctrl-z",
-                "ctrl-y",
+                "secondary-b",
+                "secondary-i",
+                "secondary-u",
+                "secondary-]",
+                "secondary-[",
+                "secondary-shift-.",
+                "secondary-shift-,",
+                "secondary-z",
+                "secondary-y",
             ];
             Step::Key(rng.pick(KEYS))
         }
@@ -811,7 +811,8 @@ fn execute_step(rig: &FuzzRig, cx: &mut VisualTestContext, step: &Step, stats: &
             cx.run_until_parked();
         }
         Step::Key(k) => {
-            cx.simulate_keystrokes(k);
+            let resolved = word_key(&secondary_key(k));
+            cx.simulate_keystrokes(&resolved);
             cx.run_until_parked();
         }
         Step::ClickOffset { offset, clicks } => {

@@ -5,7 +5,7 @@ use gpui::TestAppContext;
 
 use crate::support::{
     alignments, built, can_undo, document, open, paragraphs, place_caret, plain, select, selection,
-    text, typed,
+    text, typed, word_key,
 };
 
 /// E01.
@@ -93,7 +93,7 @@ fn delete_selection_across_paragraphs_keeps_first_properties(cx: &mut TestAppCon
 fn ctrl_backspace_deletes_previous_word(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["ab cd"]));
     place_caret(&view, cx, 3);
-    cx.simulate_keystrokes("ctrl-backspace");
+    cx.simulate_keystrokes(&word_key("word-backspace"));
     assert_eq!(text(&view, cx), "cd");
     assert_eq!(selection(&view, cx), 0..0);
 }
@@ -103,7 +103,7 @@ fn ctrl_backspace_deletes_previous_word(cx: &mut TestAppContext) {
 fn ctrl_delete_deletes_to_next_word(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &plain(&["ab cd"]));
     place_caret(&view, cx, 2);
-    cx.simulate_keystrokes("ctrl-delete");
+    cx.simulate_keystrokes(&word_key("word-delete"));
     assert_eq!(text(&view, cx), "abcd");
     assert_eq!(selection(&view, cx), 2..2);
 }

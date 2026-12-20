@@ -5,7 +5,9 @@
 use std::sync::Arc;
 
 use f_office_editor::contract::ThemeMode;
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::{
+    BUNDLED_UI_FONT_FAMILY, DocSession, bundled_ui_font_faces, load_native_system_fonts,
+};
 use f_office_editor::theme;
 use f_office_editor::view::EditorView;
 use f_office_editor::viewport::Viewport;
@@ -30,12 +32,8 @@ pub const SCENE_WINDOW: Size<Pixels> = Size {
 /// images small.
 const SCENE_SCALE: f32 = 1.0;
 
-/// The face that the contact sheet's labels take, one of the open fonts that the editor's tests
-/// need.
-pub const LABEL_FONT: &str = "Liberation Sans";
-
-/// The file of [`LABEL_FONT`].
-const LABEL_FONT_FILE: &str = "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf";
+/// The face that the contact sheet's labels take, bundled with the native editor build.
+pub const LABEL_FONT: &str = BUNDLED_UI_FONT_FAMILY;
 
 /// An app that draws windows offscreen, with the system's open fonts for the pages.
 pub struct Painter {
@@ -55,9 +53,16 @@ impl Painter {
             Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        let label_font = std::fs::read(LABEL_FONT_FILE).expect("the label font is installed");
+        let label_fonts: Vec<std::borrow::Cow<'static, [u8]>> = bundled_ui_font_faces()
+            .into_iter()
+            .map(std::borrow::Cow::Borrowed)
+            .collect();
+        assert!(
+            !label_fonts.is_empty(),
+            "bundled label font must be compiled into native builds"
+        );
         cx.text_system()
-            .add_fonts(vec![std::borrow::Cow::Owned(label_font)])
+            .add_fonts(label_fonts)
             .expect("the text system takes the label font");
         cx.update(gpui_component::init);
         let (fonts, face_count) = load_native_system_fonts();

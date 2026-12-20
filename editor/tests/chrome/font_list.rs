@@ -13,6 +13,7 @@ use f_office_editor::chrome::{ChromeState, EditorShell, FontChoices};
 use f_office_editor::contract::{
     Affinity, EditPosition, EditorCommand, EditorSession, NullHost, Selection, TriState,
 };
+use f_office_editor::doc::bundled_ui_font_faces;
 use f_office_editor::host::{HostedView, font_families, hosted_view, open_document};
 use f_office_fonts::FontDb;
 use gpui::{
@@ -225,14 +226,15 @@ fn a_face_added_while_the_editor_runs_reaches_the_window() {
         &text,
         "a_face_added_while_the_editor_runs_reaches_the_window",
     );
-    let face = |style: &str| {
-        std::fs::read(format!(
-            "/usr/share/fonts/truetype/liberation/LiberationSans-{style}.ttf"
-        ))
-        .expect("the system's Liberation Sans")
-    };
+    let bundled = bundled_ui_font_faces();
+    assert!(
+        bundled.len() >= 2,
+        "bundled Regular and Bold UI faces must be available"
+    );
+    let regular = bundled[0].to_vec();
+    let bold = bundled[1].to_vec();
     let mut fonts = FontDb::new();
-    let face_count = fonts.add_font(face("Regular")).expect("a face").len();
+    let face_count = fonts.add_font(regular).expect("a face").len();
     let families = font_families(&fonts);
     let blank = EditorSession::blank()
         .expect("a blank document")
@@ -250,7 +252,7 @@ fn a_face_added_while_the_editor_runs_reaches_the_window() {
     let hosted = slot.borrow().clone().expect("the window made the view");
     assert_eq!(text.given(), 0);
     let added = hosted
-        .update(&mut cx, |hosted, cx| hosted.add_fonts(&[face("Bold")], cx))
+        .update(&mut cx, |hosted, cx| hosted.add_fonts(&[bold], cx))
         .expect("the document lays out with the added face");
     assert_eq!(added, 1);
     assert_eq!(
@@ -298,8 +300,7 @@ fn a_font_chosen_from_the_list_for_a_selection_over_paragraph_ends_shows_in_the_
         &text,
         "a_font_chosen_from_the_list_for_a_selection_over_paragraph_ends_shows_in_the_font_box",
     );
-    let face = std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-        .expect("the system's Liberation Sans");
+    let face: Vec<u8> = include_bytes!("../../../tests/fonts/Carlito-Regular.ttf").to_vec();
     let docx = three_paragraphs();
     for ((a, from), (b, to)) in [((0, 4), (1, 0)), ((0, 4), (2, 5))] {
         let mut fonts = FontDb::new();
@@ -360,7 +361,7 @@ fn a_font_chosen_from_the_list_for_a_selection_over_paragraph_ends_shows_in_the_
                 .map(AsRef::as_ref),
             Some("Tinos CF")
         );
-        assert_eq!(state.fonts.stand_ins.get("Liberation Sans"), None);
+        assert_eq!(state.fonts.stand_ins.get("Carlito"), None);
         assert_eq!(state.format.font_family.as_deref(), Some(chosen.as_str()));
         assert_eq!(state.format.bold, TriState::On);
         let size = |state: &ChromeState| {

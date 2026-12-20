@@ -13,6 +13,7 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use f_office_editor::chrome::icons::IconAssets;
+use f_office_editor::doc::{BUNDLED_UI_FONT_FAMILY, bundled_ui_font_faces};
 use f_office_editor::host::font_families;
 use f_office_editor::theme::{
     KBD_SYMBOL_CHARS, KBD_SYMBOLS_FONT_BYTES, KBD_SYMBOLS_FONT_FAMILY, register_kbd_symbol_font,
@@ -101,11 +102,12 @@ fn gpui_text_system_resolves_mac_shortcuts_via_embedded_fallback() {
         Arc::new(IconAssets),
         gpui_platform::current_headless_renderer,
     );
-    let primary_bytes =
-        std::fs::read("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf")
-            .expect("Liberation Sans TTF present");
+    let primary_bytes = bundled_ui_font_faces()
+        .into_iter()
+        .next()
+        .expect("bundled Arimo CF Regular TTF present");
     cx.text_system()
-        .add_fonts(vec![Cow::Owned(primary_bytes)])
+        .add_fonts(vec![Cow::Borrowed(primary_bytes)])
         .expect("primary UI font registers");
     cx.update(|cx| {
         register_kbd_symbol_font(cx).expect("embedded kbd symbol font registers");
@@ -114,7 +116,7 @@ fn gpui_text_system_resolves_mac_shortcuts_via_embedded_fallback() {
     });
 
     let primary_font = Font {
-        family: SharedString::from("Liberation Sans"),
+        family: SharedString::from(BUNDLED_UI_FONT_FAMILY),
         fallbacks: Some(ui_font_fallbacks()),
         ..Font::default()
     };
@@ -127,8 +129,8 @@ fn gpui_text_system_resolves_mac_shortcuts_via_embedded_fallback() {
     let symbol_id = cx.text_system().resolve_font(&symbol_font);
     assert_ne!(primary_id, symbol_id);
 
-    // Primary Liberation Sans lacks ⌘; GPUI must resolve it via our embedded fallback font while
-    // keeping ASCII letters on Liberation Sans.
+    // Primary bundled UI font lacks ⌘; GPUI must resolve it via our embedded fallback font while
+    // keeping ASCII letters on the primary UI font.
     assert!(
         platform_ts.glyph_for_char(primary_id, '⌘').is_none(),
         "test premise: primary UI font lacks ⌘"

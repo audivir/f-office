@@ -20,8 +20,38 @@ use f_office_editor::host::{font_families, hosted_view, open_document};
 use f_office_editor::view::EditorView;
 use f_office_opc::{Limits, write_new_package};
 use gpui::{
-    Entity, Focusable as _, Pixels, Point, TestAppContext, VisualTestContext, point, px, size,
+    Entity, Focusable as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
+    size,
 };
+
+/// Resolves `secondary-` in a keystroke string to `cmd-` when `is_mac` is true and `ctrl-`
+/// otherwise, matching `command_table` and `editing_key`.
+pub fn secondary_key_for(keys: &str, is_mac: bool) -> String {
+    let secondary = if is_mac { "cmd" } else { "ctrl" };
+    keys.replace("secondary", secondary)
+}
+
+/// Resolves `secondary-` in a keystroke string for the current platform.
+pub fn secondary_key(keys: &str) -> String {
+    secondary_key_for(keys, cfg!(target_os = "macos"))
+}
+
+/// Resolves `word-` in a keystroke string to `alt-` when `is_mac` is true and `ctrl-` otherwise,
+/// matching `editing_key`'s word/paragraph navigation, word deletion, and literal cell-tab keys.
+pub fn word_key_for(keys: &str, is_mac: bool) -> String {
+    let modifier = if is_mac { "alt" } else { "ctrl" };
+    keys.replace("word", modifier)
+}
+
+/// Resolves `word-` in a keystroke string for the current platform.
+pub fn word_key(keys: &str) -> String {
+    word_key_for(keys, cfg!(target_os = "macos"))
+}
+
+/// The platform's secondary click modifier (`Cmd` on macOS, `Ctrl` on Windows/Linux).
+pub fn secondary_modifiers(cx: &mut VisualTestContext) -> Modifiers {
+    cx.update(|_, cx| Modifiers::secondary_key(cx))
+}
 
 pub use crate::documents::{built, typed};
 
