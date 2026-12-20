@@ -794,7 +794,7 @@ impl Layout<'_> {
     }
 
     /// Paints the left corner and middle span of a horizontal `across` band (top or bottom) of a
-    /// spaced cell box or table outline. For [`Join::AcrossOver`], `across` runs from `left`'s
+    /// spaced cell box or table outline. For [`CornerJoin::AcrossOver`], `across` runs from `left`'s
     /// outer edge; otherwise `depth_pieces` draws the nested/crossed corner and `across` starts at
     /// `left`'s inner edge.
     fn band_across_left_and_middle(
@@ -819,22 +819,19 @@ impl Layout<'_> {
     }
 
     /// Paints the right corner of a horizontal `across` band meeting `right`, if any:
-    /// [`over_pieces`] for [`Join::AcrossOver`], and [`depth_pieces`] for crossed or nested
+    /// [`over_pieces`] for [`CornerJoin::AcrossOver`], and [`depth_pieces`] for crossed or nested
     /// corners.
     fn band_across_right(&mut self, (across, number): (&Band, usize), right: Option<&Band>) {
         let Some(side) = right else {
             return;
         };
-        match box_corners::join(Some(across), Some(side)) {
-            CornerJoin::AcrossOver => {
-                for rect in over_pieces(across, side) {
-                    self.push_box_piece((across.border(), number), rect, Direction::Across, false);
-                }
+        if box_corners::join(Some(across), Some(side)) == CornerJoin::AcrossOver {
+            for rect in over_pieces(across, side) {
+                self.push_box_piece((across.border(), number), rect, Direction::Across, false);
             }
-            _ => {
-                for rect in depth_pieces(across, side) {
-                    self.push_corner_rect(across.border(), rect, number);
-                }
+        } else {
+            for rect in depth_pieces(across, side) {
+                self.push_corner_rect(across.border(), rect, number);
             }
         }
     }
@@ -988,7 +985,7 @@ impl Layout<'_> {
     /// Each line takes its shade ([`Self::shaded_box`]), and where the outline takes two shades
     /// its lines across come after its side lines, so that they cover the corners. Where it
     /// takes one, the target may paint it in pieces that leave the line above's or below's color
-    /// at its corners ([`Self::outline_pieces`]).
+    /// at its corners ([`Self::uses_outline_pieces`]).
     pub(super) fn table_outline(
         &mut self,
         shape: &Shape,
@@ -1122,20 +1119,18 @@ impl Layout<'_> {
             OutlinePart::Head => (frame.lines.top, None),
             OutlinePart::Whole | OutlinePart::Rest => (None, frame.lines.bottom),
         };
-        let side_band = |border: Option<Border>,
-                         single_start: Length,
-                         center: Length,
-                         outer_first: bool| {
-            let border = border?;
-            let parts = table_drawn_parts(&device, border);
-            let start = if border.lines().len() == 1 {
-                single_start
-            } else {
-                let total: Length = parts.iter().copied().sum();
-                centered(&device, center, total)
+        let side_band =
+            |border: Option<Border>, single_start: Length, center: Length, outer_first: bool| {
+                let border = border?;
+                let parts = table_drawn_parts(&device, border);
+                let start = if border.lines().len() == 1 {
+                    single_start
+                } else {
+                    let total: Length = parts.iter().copied().sum();
+                    centered(&device, center, total)
+                };
+                Some(Band::from_parts(border, &parts, start, outer_first))
             };
-            Some(Band::from_parts(border, &parts, start, outer_first))
-        };
         let across_band = |border: Option<Border>, start: Length, outer_first: bool| {
             let border = border?;
             let parts = table_drawn_parts(&device, border);
@@ -1311,7 +1306,13 @@ impl Layout<'_> {
     ) {
         let number = self.items.len();
         if let Some(side) = left {
-            self.outline_head_side(side, above.as_ref(), place.down_to(left_cut), place.top, number);
+            self.outline_head_side(
+                side,
+                above.as_ref(),
+                place.down_to(left_cut),
+                place.top,
+                number,
+            );
         }
         if let Some(a) = above {
             let start = left.as_ref().map_or(place.left, Band::end);
@@ -1319,7 +1320,13 @@ impl Layout<'_> {
             self.across_middle((a, number), (start, end), column_cuts);
         }
         if let Some(side) = right {
-            self.outline_head_side(side, above.as_ref(), place.down_to(right_cut), place.top, number);
+            self.outline_head_side(
+                side,
+                above.as_ref(),
+                place.down_to(right_cut),
+                place.top,
+                number,
+            );
         }
     }
 
@@ -1337,49 +1344,46 @@ impl Layout<'_> {
             self.box_band_side(side, (row_top, cut));
             return;
         };
-        match box_corners::join(Some(a), Some(side)) {
-            CornerJoin::AcrossOver => {
-                self.box_band_side(side, (a.end(), cut));
-                for rect in over_pieces(a, side) {
-                    self.push_box_piece((a.border(), number), rect, Direction::Across, false);
-                }
+        if box_corners::join(Some(a), Some(side)) == CornerJoin::AcrossOver {
+            self.box_band_side(side, (a.end(), cut));
+            for rect in over_pieces(a, side) {
+                self.push_box_piece((a.border(), number), rect, Direction::Across, false);
             }
-            _ => {
-                let side_number = self.items.len();
-                let down_end = cut.max(a.end());
-                for depth in 0..a.line_count().max(side.line_count()) {
-                    let (a_line, s_line) = (a.line_at(depth), side.line_at(depth));
-                    let colors = piece_colors(a, side, (a_line, s_line));
-                    if let Some(line) = s_line {
-                        let from = a_line.map_or(a.start(), |other| other.outer);
-                        if down_end > from {
-                            let piece = Rect {
-                                x: line.at,
-                                y: from,
-                                width: line.thickness,
-                                height: down_end - from,
-                                color: colors.0,
-                            };
-                            self.push_box_piece(
-                                (side.border(), side_number),
-                                piece,
-                                Direction::Down,
-                                false,
-                            );
-                        }
-                    }
-                    if let Some(line) = a_line {
-                        let from = s_line.map_or(side.start(), |other| other.outer);
-                        let (l, r) = ordered(from, side.inner_edge(), side.end());
-                        let corner = Rect {
-                            x: l,
-                            y: line.at,
-                            width: r - l,
-                            height: line.thickness,
-                            color: colors.1,
+        } else {
+            let side_number = self.items.len();
+            let down_end = cut.max(a.end());
+            for depth in 0..a.line_count().max(side.line_count()) {
+                let (a_line, s_line) = (a.line_at(depth), side.line_at(depth));
+                let colors = piece_colors(a, side, (a_line, s_line));
+                if let Some(line) = s_line {
+                    let from = a_line.map_or(a.start(), |other| other.outer);
+                    if down_end > from {
+                        let piece = Rect {
+                            x: line.at,
+                            y: from,
+                            width: line.thickness,
+                            height: down_end - from,
+                            color: colors.0,
                         };
-                        self.push_corner_rect(a.border(), corner, number);
+                        self.push_box_piece(
+                            (side.border(), side_number),
+                            piece,
+                            Direction::Down,
+                            false,
+                        );
                     }
+                }
+                if let Some(line) = a_line {
+                    let from = s_line.map_or(side.start(), |other| other.outer);
+                    let (l, r) = ordered(from, side.inner_edge(), side.end());
+                    let corner = Rect {
+                        x: l,
+                        y: line.at,
+                        width: r - l,
+                        height: line.thickness,
+                        color: colors.1,
+                    };
+                    self.push_corner_rect(a.border(), corner, number);
                 }
             }
         }
