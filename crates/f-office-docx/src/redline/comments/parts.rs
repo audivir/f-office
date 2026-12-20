@@ -23,6 +23,7 @@ use super::super::stage::Stage;
 use super::super::{package_error, part_error};
 use super::{Comment, Source};
 use crate::ns::{STRICT_ALIASES, W, W_STRICT};
+use crate::params::MAX_PARA_ID;
 use crate::patch::EditLimits;
 
 /// The namespace of a paragraph's ID, `w14:paraId`.
@@ -41,10 +42,6 @@ const EXTENDED: &str = "/commentsExtended";
 /// The last segments of the relationship types of the parts beside the comments: their
 /// durable IDs, their extensions and the people who wrote them.
 const BESIDE: [&str; 3] = ["/commentsIds", "/commentsExtensible", "/people"];
-
-/// The largest paragraph ID (ECMA-376 Part 1 does not define it; Word's paragraph IDs are
-/// below 0x80000000).
-const PARAGRAPH_ID_LIMIT: u32 = 0x8000_0000;
 
 /// A part that a main part names by a relationship, with its XML.
 struct Related {
@@ -114,7 +111,7 @@ impl Merge {
                 if taken.insert(paragraph_id.clone()) {
                     continue;
                 }
-                while fresh < PARAGRAPH_ID_LIMIT && taken.contains(&format!("{fresh:08X}")) {
+                while fresh <= MAX_PARA_ID && taken.contains(&format!("{fresh:08X}")) {
                     fresh += 1;
                 }
                 let new = format!("{fresh:08X}");

@@ -5,22 +5,14 @@
 //! likeness, in which a pair of equal keys weighs more than any other.
 //!
 //! Both bound their work. The keys that each sequence holds once split a gap again at most
-//! [`MAX_DEPTH`] times; they split a gap of items that are alike only when its table of the
-//! likeness would exceed [`MAX_CELLS`] cells, and a gap whose table would still exceed it takes
-//! a greedy pass instead.
+//! [`REDLINE_MAX_ALIGN_DEPTH`] times; they split a gap of items that are alike only when its
+//! table of the likeness would exceed [`REDLINE_MAX_ALIGN_CELLS`] cells, and a gap whose table
+//! would still exceed it takes a greedy pass instead.
 
 use std::collections::HashMap;
 use std::hash::Hash;
 
-/// The most cells of the table of one gap.
-pub(super) const MAX_CELLS: usize = 250_000;
-
-/// The most times that the keys held once split a gap.
-const MAX_DEPTH: usize = 8;
-
-/// The weight that a pair of items of equal keys has beyond their likeness, so that an item
-/// that stays as it was pairs before edited items unless it would keep apart more of them.
-const EQUAL_KEYS: u32 = 1000;
+use crate::params::{REDLINE_EQUAL_KEYS, REDLINE_MAX_ALIGN_CELLS, REDLINE_MAX_ALIGN_DEPTH};
 
 /// How the middle of a gap aligns: by equal keys only, or by the likeness of two items, which
 /// takes the places of the items in the whole sequences.
@@ -41,7 +33,7 @@ pub(super) fn align<K: Eq + Hash>(a: &[K], b: &[K]) -> Vec<(usize, usize)> {
 /// The pairs `(i, j)` of an alignment of the items of the keys `a` with those of the keys `b`,
 /// both indices rising: the items of equal keys at the head and the tail, and between them the
 /// pairs of the most total weight, where `likeness(i, j)` is how alike two items are and none
-/// for two that may not pair, and a pair of equal keys weighs [`EQUAL_KEYS`] more.
+/// for two that may not pair, and a pair of equal keys weighs [`REDLINE_EQUAL_KEYS`] more.
 pub(super) fn align_alike<K: Eq + Hash>(
     a: &[K],
     b: &[K],
@@ -80,8 +72,8 @@ fn align_gap<K: Eq + Hash>(
 
 /// Aligns `a` with `b`, which share neither head nor tail, by the keys that each holds once,
 /// and each gap between those as a gap of its own; by the leaf's own alignment when they share
-/// no such key, the gap lies [`MAX_DEPTH`] splits deep, or its items are alike and its table
-/// fits [`MAX_CELLS`].
+/// no such key, the gap lies [`REDLINE_MAX_ALIGN_DEPTH`] splits deep, or its items are alike
+/// and its table fits [`REDLINE_MAX_ALIGN_CELLS`].
 fn middle<K: Eq + Hash>(
     a: &[K],
     b: &[K],
@@ -93,10 +85,10 @@ fn middle<K: Eq + Hash>(
     if a.is_empty() || b.is_empty() {
         return;
     }
-    let splits = depth < MAX_DEPTH
+    let splits = depth < REDLINE_MAX_ALIGN_DEPTH
         && match leaf {
             Leaf::Equal => true,
-            Leaf::Alike(_) => a.len().saturating_mul(b.len()) > MAX_CELLS,
+            Leaf::Alike(_) => a.len().saturating_mul(b.len()) > REDLINE_MAX_ALIGN_CELLS,
         };
     let anchors = if splits {
         unique_common(a, b)
@@ -109,7 +101,7 @@ fn middle<K: Eq + Hash>(
             Leaf::Alike(likeness) => heaviest(a.len(), b.len(), |i, j| {
                 let weight = likeness(at.0 + i, at.1 + j);
                 if a.get(i) == b.get(j) {
-                    Some(weight.unwrap_or(0) + EQUAL_KEYS)
+                    Some(weight.unwrap_or(0) + REDLINE_EQUAL_KEYS)
                 } else {
                     weight
                 }
@@ -179,14 +171,15 @@ fn rising_chain(pairs: &[(usize, usize)]) -> Vec<(usize, usize)> {
     chain
 }
 
-/// The longest common subsequence of `a` and `b`, or a greedy match beyond [`MAX_CELLS`].
+/// The longest common subsequence of `a` and `b`, or a greedy match beyond
+/// [`REDLINE_MAX_ALIGN_CELLS`].
 fn subsequence<K: Eq>(a: &[K], b: &[K]) -> Vec<(usize, usize)> {
     heaviest(a.len(), b.len(), |i, j| (a.get(i) == b.get(j)).then_some(1))
 }
 
 /// The pairs `(i, j)` of `n` items with `m` items, both indices rising, whose total weight is
 /// the most, where `weight(i, j)` is the weight of a pair and none for a pair that may not be:
-/// by a table when it holds no more than [`MAX_CELLS`] cells, else by a greedy pass.
+/// by a table when it holds no more than [`REDLINE_MAX_ALIGN_CELLS`] cells, else by a greedy pass.
 fn heaviest(
     n: usize,
     m: usize,
@@ -195,7 +188,7 @@ fn heaviest(
     if n == 0 || m == 0 {
         return Vec::new();
     }
-    if n.saturating_mul(m) > MAX_CELLS {
+    if n.saturating_mul(m) > REDLINE_MAX_ALIGN_CELLS {
         return greedy(n, m, weight);
     }
     let weights: Vec<Option<u32>> = (0..n * m).map(|at| weight(at / m, at % m)).collect();

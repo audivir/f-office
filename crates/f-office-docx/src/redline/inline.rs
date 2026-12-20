@@ -5,18 +5,17 @@
 //! a tab, a field, a note's reference or the edge of a content control. A container stays only
 //! when both of its edges align with the edges of one container of the revised paragraph;
 //! nothing inside a container that does not stay aligns, so that it goes and comes whole. The
-//! steps of the text keep whole words, and a change split by no more than [`MAX_BRIDGE`] short
-//! words, spaces and marks becomes one deletion and one insertion, as a reader reads an edited
-//! phrase. A token of the same text with other run properties is a change of its format.
+//! steps of the text keep whole words, and a change split by no more than
+//! [`REDLINE_MAX_BRIDGE`] short words, spaces and marks becomes one deletion and one insertion,
+//! as a reader reads an edited phrase. A token of the same text with other run properties is a
+//! change of its format.
 
 use std::collections::HashMap;
 use std::ops::Range;
 
 use super::align::align;
 use super::story::{Kind, Token};
-
-/// The most tokens between two changes that join them into one change.
-const MAX_BRIDGE: usize = 3;
+use crate::params::REDLINE_MAX_BRIDGE;
 
 /// The short words that join two changes around them, in lower case.
 const BRIDGE_WORDS: [&str; 16] = [
@@ -295,7 +294,7 @@ fn joined(old: &[Token], steps: Vec<Step>) -> Vec<Step> {
 /// Whether the steps `group`, which all stay, are few and hold only spaces, marks and short
 /// words.
 fn bridging(old: &[Token], group: &[Step]) -> bool {
-    group.len() <= MAX_BRIDGE
+    group.len() <= REDLINE_MAX_BRIDGE
         && group.iter().all(|step| {
             let (Step::Same(i, _) | Step::Format(i, _)) = *step else {
                 return false;

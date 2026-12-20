@@ -196,6 +196,9 @@ pub(crate) enum CharacterClass {
     /// A character of Letterlike Symbols, such as the script l, whose letters keep the text
     /// object of a math run and its kind as a digit does.
     Letterlike,
+    /// A Chinese or Japanese letter, a kana or an ideograph, whose words have no spaces between
+    /// them, so that the comparison of a redline takes each as a token of its own.
+    UnspacedLetter,
 }
 
 impl CharacterClass {
@@ -287,6 +290,13 @@ impl CharacterClass {
                 UnicodeBlock::LatinExtendedE,
             ],
             Self::GreekScript => &[UnicodeBlock::GreekAndCoptic, UnicodeBlock::GreekExtended],
+            Self::UnspacedLetter => &[
+                UnicodeBlock::HiraganaAndKatakana,
+                UnicodeBlock::CjkUnifiedIdeographsExtensionA,
+                UnicodeBlock::CjkUnifiedIdeographs,
+                UnicodeBlock::CjkCompatibilityIdeographs,
+                UnicodeBlock::SupplementaryIdeographicPlane,
+            ],
         }
     }
 
@@ -616,7 +626,7 @@ mod tests {
         is_emoji_above_latin_1, is_unmapped_symbol,
     };
 
-    const CLASSES: [CharacterClass; 10] = [
+    const CLASSES: [CharacterClass; 11] = [
         CharacterClass::FullWidthCell,
         CharacterClass::EastAsianFont,
         CharacterClass::EastAsianSpacing,
@@ -627,6 +637,7 @@ mod tests {
         CharacterClass::LatinScript,
         CharacterClass::GreekScript,
         CharacterClass::Letterlike,
+        CharacterClass::UnspacedLetter,
     ];
 
     #[test]
@@ -715,6 +726,19 @@ mod tests {
             for pair in ends.windows(2) {
                 assert!(pair[0].1 < pair[1].0, "{class:?} {pair:?}");
             }
+        }
+    }
+
+    #[test]
+    fn tells_the_letters_of_text_without_spaces_between_words() {
+        let unspaced = |ch| CharacterClass::UnspacedLetter.contains(ch);
+        // Kana and ideographs, from the compatibility ideographs and the planes above too.
+        for ch in ['の', 'カ', '原', '\u{3400}', '\u{F900}', '\u{20000}'] {
+            assert!(unspaced(ch), "{ch}");
+        }
+        // Hangul, whose words have spaces between them, punctuation and Latin letters.
+        for ch in ['한', '、', '（', 'a', '\u{303F}'] {
+            assert!(!unspaced(ch), "{ch}");
         }
     }
 

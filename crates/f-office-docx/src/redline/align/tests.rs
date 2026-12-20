@@ -1,6 +1,7 @@
 //! Tests of the alignments of the redline.
 
-use super::{MAX_CELLS, align, align_alike, heaviest};
+use super::{align, align_alike, heaviest};
+use crate::params::REDLINE_MAX_ALIGN_CELLS;
 
 fn keys(text: &str) -> Vec<&str> {
     text.split(' ').collect()
@@ -41,7 +42,7 @@ fn pairs_the_items_of_the_most_total_weight_in_order() {
 
 #[test]
 fn a_gap_beyond_the_cells_of_a_table_pairs_greedily_in_order() {
-    let n = MAX_CELLS / 100 + 1;
+    let n = REDLINE_MAX_ALIGN_CELLS / 100 + 1;
     let pairs = heaviest(n, 101, |i, j| (i == j).then_some(1));
     assert_eq!(pairs.len(), 101);
     assert!(pairs.iter().all(|&(i, j)| i == j));

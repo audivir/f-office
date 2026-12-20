@@ -18,7 +18,9 @@ use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
 use super::import::RELATIONSHIP_ATTRIBUTES;
 use super::text;
 use crate::body::{BodyWrapper, RunWrapper, is_run_text};
+use crate::character_class::CharacterClass;
 use crate::ns::W;
+use crate::params::REDLINE_MAX_LABEL;
 use crate::transaction::lower::revisions::NOT_IN_PPR_BASE;
 
 /// The containers of runs whose edges are tokens: a content control, a hyperlink and a simple
@@ -55,10 +57,6 @@ const MARKERS: [&str; 16] = [
 /// The run properties that change nothing that the reader sees, which a comparison of formats
 /// leaves out: the language of the text for proofing and the switch that turns proofing off.
 const UNSEEN_RUN_PROPERTIES: [&str; 2] = ["lang", "noProof"];
-
-/// The most characters of a clause's label that is a piece of text that ends with a bracket,
-/// such as `(viii)`.
-const MAX_LABEL: usize = 6;
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,7 +207,7 @@ impl Paragraph {
         let mut pieces = self.pieces();
         let first = pieces.next()?;
         let numbered = |piece: &str| piece.chars().any(|ch| ch.is_ascii_digit());
-        let bracketed = first.ends_with(')') && first.chars().count() <= MAX_LABEL;
+        let bracketed = first.ends_with(')') && first.chars().count() <= REDLINE_MAX_LABEL;
         if numbered(&first) || bracketed {
             return Some(first);
         }
@@ -656,7 +654,7 @@ fn breaks(before: Option<&str>, next: char) -> bool {
 /// The class of the character `ch`: a word character, white space, or a mark, which is a
 /// token of its own. A CJK character is a mark, since its text has no spaces between words.
 fn class(ch: char) -> Kind {
-    if is_cjk(ch) {
+    if CharacterClass::UnspacedLetter.contains(ch) {
         Kind::Mark
     } else if ch.is_alphanumeric() || ch == '_' || ch == '\'' {
         Kind::Word
@@ -665,15 +663,6 @@ fn class(ch: char) -> Kind {
     } else {
         Kind::Mark
     }
-}
-
-/// Whether `ch` is a character of Chinese or Japanese script, whose words have no spaces
-/// between them.
-const fn is_cjk(ch: char) -> bool {
-    matches!(
-        ch as u32,
-        0x3040..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x2fa1f
-    )
 }
 
 /// Pushes the elements `local` (of WordprocessingML) below `node` to `out`, in document order,

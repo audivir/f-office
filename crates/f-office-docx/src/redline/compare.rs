@@ -34,23 +34,11 @@ use super::markup::{Names, undeclared};
 use super::story::{Block, Paragraph, Row, Source, Table, block_words, canonical, note_reference};
 use super::write::{Changes, Edits};
 use crate::ns::W;
+use crate::params::{
+    REDLINE_LIKENESS_SCALE, REDLINE_MIN_LIKENESS, REDLINE_MIN_MOVE_WORDS, REDLINE_SAME_LABEL,
+    REDLINE_SAME_LIST, REDLINE_SAME_STYLE, REDLINE_TABLE_LIKENESS,
+};
 use crate::transaction::lower::revisions::kept_children;
-
-/// The least likeness, of 1000, of two blocks that pair.
-const MIN_LIKENESS: u32 = 400;
-
-/// The likeness of two paragraphs that share a clause's label, a list level or a style, added
-/// to the likeness of their words.
-const SAME_LABEL: u32 = 200;
-const SAME_LIST: u32 = 100;
-const SAME_STYLE: u32 = 50;
-
-/// The likeness of two tables before the likeness of their words, so that two tables pair
-/// unless the paragraphs around them pair better.
-const TABLES: u32 = 500;
-
-/// The least number of words of a paragraph that moves.
-const MIN_MOVE_WORDS: usize = 4;
 
 /// A note whose reference a comparison found: a pair of an original and a revised note, or a
 /// note of the original whose reference goes.
@@ -359,12 +347,14 @@ impl<'t> Compare<'_, '_, 't> {
         plan
     }
 
-    /// Makes each deleted paragraph of at least [`MIN_MOVE_WORDS`] words whose text an inserted
-    /// paragraph has a move.
+    /// Makes each deleted paragraph of at least [`REDLINE_MIN_MOVE_WORDS`] words whose text an
+    /// inserted paragraph has a move.
     /// The original's last paragraph keeps its mark ([`keep_last_mark`]), so it does not move.
     fn moved(&mut self, old: &[Block], new: &[Block], plan: &mut [BlockStep]) {
         let text = |block: Option<&Block>| match block {
-            Some(Block::Paragraph(paragraph)) if paragraph.words().count() >= MIN_MOVE_WORDS => {
+            Some(Block::Paragraph(paragraph))
+                if paragraph.words().count() >= REDLINE_MIN_MOVE_WORDS =>
+            {
                 Some(paragraph.text.clone())
             }
             _ => None,
@@ -605,38 +595,40 @@ fn row_traits(rows: &[Row], numbers: &mut HashMap<String, u32>) -> Vec<Traits> {
         .collect()
 }
 
-/// How alike the blocks `a` and `b` with their traits are, of 1000 and more for shared
-/// labels, lists and styles; none for blocks that may not pair.
+/// How alike the blocks `a` and `b` with their traits are, of [`REDLINE_LIKENESS_SCALE`] and
+/// more for shared labels, lists and styles; none for blocks that may not pair.
 fn likeness((a, one): (&Block, &Traits), (b, two): (&Block, &Traits)) -> Option<u32> {
     match (a, b) {
         (Block::Paragraph(a), Block::Paragraph(b)) => paragraph_likeness((a, one), (b, two)),
-        (Block::Table(_), Block::Table(_)) => Some(TABLES + shared(&one.words, &two.words) / 2),
+        (Block::Table(_), Block::Table(_)) => {
+            Some(REDLINE_TABLE_LIKENESS + shared(&one.words, &two.words) / 2)
+        }
         _ => None,
     }
 }
 
 /// How alike the paragraphs `a` and `b` with their traits are: the share of their words that
-/// they have in common, of 1000, with more for the same label, list level and style; none
-/// below [`MIN_LIKENESS`].
+/// they have in common, of [`REDLINE_LIKENESS_SCALE`], with more for the same label, list level
+/// and style; none below [`REDLINE_MIN_LIKENESS`].
 fn paragraph_likeness(
     (a, one): (&Paragraph, &Traits),
     (b, two): (&Paragraph, &Traits),
 ) -> Option<u32> {
     let mut score = match (one.words.is_empty(), two.words.is_empty()) {
-        (true, true) => 1000,
+        (true, true) => REDLINE_LIKENESS_SCALE,
         (true, false) | (false, true) => 0,
         (false, false) => shared(&one.words, &two.words),
     };
     if one.label.is_some() && one.label == two.label {
-        score += SAME_LABEL;
+        score += REDLINE_SAME_LABEL;
     }
     if a.list.is_some() && a.list == b.list {
-        score += SAME_LIST;
+        score += REDLINE_SAME_LIST;
     }
     if a.style.is_some() && a.style == b.style {
-        score += SAME_STYLE;
+        score += REDLINE_SAME_STYLE;
     }
-    (score >= MIN_LIKENESS).then_some(score)
+    (score >= REDLINE_MIN_LIKENESS).then_some(score)
 }
 
 /// How alike the rows `a` and `b` with their traits are; none for rows of other numbers of
@@ -646,15 +638,16 @@ fn row_likeness((a, one): (&Row, &Traits), (b, two): (&Row, &Traits)) -> Option<
         return None;
     }
     let score = shared(&one.words, &two.words).max(1);
-    (one.words.is_empty() || two.words.is_empty() || score >= MIN_LIKENESS / 2).then_some(score)
+    (one.words.is_empty() || two.words.is_empty() || score >= REDLINE_MIN_LIKENESS / 2)
+        .then_some(score)
 }
 
-/// The share, of 1000, of the sorted numbered words `a` and `b` that both hold, each word as
-/// often as it is in both (Dice's coefficient of their multisets).
+/// The share, of [`REDLINE_LIKENESS_SCALE`], of the sorted numbered words `a` and `b` that both
+/// hold, each word as often as it is in both (Dice's coefficient of their multisets).
 fn shared(a: &[u32], b: &[u32]) -> u32 {
     let total = a.len() + b.len();
     if total == 0 {
-        return 1000;
+        return REDLINE_LIKENESS_SCALE;
     }
     let (mut i, mut j, mut common) = (0, 0, 0usize);
     while let (Some(x), Some(y)) = (a.get(i), b.get(j)) {
@@ -667,7 +660,8 @@ fn shared(a: &[u32], b: &[u32]) -> u32 {
             }
         }
     }
-    u32::try_from(common * 2000 / total).unwrap_or(1000)
+    let scale = REDLINE_LIKENESS_SCALE as usize;
+    u32::try_from(common * 2 * scale / total).unwrap_or(REDLINE_LIKENESS_SCALE)
 }
 
 /// Keeps the paragraph mark of the original container's last block when it is a paragraph that

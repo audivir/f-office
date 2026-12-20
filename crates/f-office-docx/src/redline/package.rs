@@ -30,6 +30,7 @@ use super::story::{Block, Source, canonical};
 use super::write::{Changes, Edits, Renumber};
 use super::{controls, editable, package_error, part_error};
 use crate::ns::W;
+use crate::params::FNV_64;
 use crate::patch::{EditLimits, PatchFault, TrackChanges};
 use crate::transaction::lower::numbers::NextNumbers;
 use crate::transaction::lower::revisions::RevisionStamp;
@@ -149,8 +150,9 @@ impl<'a> Docx<'a> {
 
 /// A fingerprint of `bytes` that stays the same from run to run (FNV-1a).
 fn fingerprint(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    let (basis, prime) = FNV_64;
+    bytes.iter().fold(basis, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(prime)
     })
 }
 

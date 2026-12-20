@@ -5196,6 +5196,98 @@ pub const MIN_EDIT_TABLE_COLUMN_WIDTH: i64 = 144;
 /// - status: limit
 pub const MAX_EDIT_TABLE_LENGTH: i64 = 31_680;
 
+// The comparison of a redline. Each value is a choice of F-Office's comparison, not a measure
+// of Word.
+
+/// The likeness of two blocks whose words are the same, the scale of every likeness of the
+/// comparison: a likeness is in thousandths of it.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_LIKENESS_SCALE: u32 = 1_000;
+
+/// The least likeness of two blocks that pair.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_MIN_LIKENESS: u32 = 400;
+
+/// The likeness that two paragraphs that share a clause's label add to the likeness of their
+/// words.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_SAME_LABEL: u32 = 200;
+
+/// The likeness that two paragraphs of the same list level add to the likeness of their words.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_SAME_LIST: u32 = 100;
+
+/// The likeness that two paragraphs of the same style add to the likeness of their words.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_SAME_STYLE: u32 = 50;
+
+/// The likeness of two tables before half the likeness of their words, so that two tables pair
+/// unless the paragraphs around them pair better.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_TABLE_LIKENESS: u32 = 500;
+
+/// The weight beyond their likeness that a pair of items of equal keys has in an alignment, a
+/// whole likeness, so that an item that stays as it was pairs before edited items unless it
+/// would keep apart more of them.
+///
+/// - unit: likeness
+/// - status: limit
+pub const REDLINE_EQUAL_KEYS: u32 = REDLINE_LIKENESS_SCALE;
+
+/// The least number of words of a deleted paragraph that the comparison marks as moved when an
+/// inserted paragraph holds its text.
+///
+/// - unit: words
+/// - status: limit
+pub const REDLINE_MIN_MOVE_WORDS: usize = 4;
+
+/// The most cells of the table of likeness that an alignment fills for one gap: a gap whose
+/// table would hold more is split by the keys that each side holds once, and a gap that still
+/// exceeds it aligns by a greedy pass.
+///
+/// - unit: cells
+/// - status: limit
+pub const REDLINE_MAX_ALIGN_CELLS: usize = 250_000;
+
+/// The most times that the keys that each side of an alignment holds once split a gap.
+///
+/// - unit: splits
+/// - status: limit
+pub const REDLINE_MAX_ALIGN_DEPTH: usize = 8;
+
+/// The most tokens that stay between two changes of a paragraph and join them into one change
+/// when they hold only spaces, marks and short words.
+///
+/// - unit: tokens
+/// - status: limit
+pub const REDLINE_MAX_BRIDGE: usize = 3;
+
+/// The most characters of a clause's label that is a piece of text that ends with a bracket,
+/// such as `(viii)`.
+///
+/// - unit: characters
+/// - status: limit
+pub const REDLINE_MAX_LABEL: usize = 6;
+
+/// The offset basis and the prime of the 64-bit FNV-1a hash, which gives the fingerprint of a
+/// part that a relationship of the comparison names.
+///
+/// - unit: hash constants
+/// - status: specified
+pub const FNV_64: (u64, u64) = (0xcbf2_9ce4_8422_2325, 0x0100_0000_01b3);
+
 // The indexes of an editing session.
 
 /// The distance between the numbers of two element children of a body next to each other after
