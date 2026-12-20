@@ -1770,15 +1770,19 @@ impl TableRules {
         }
     }
 
-    /// Whether the other columns of a table of automatic layout with a preferred width share the
-    /// rest of its width beside its percent columns as the columns of a table without percent
-    /// columns share the table's width (`PercentRest::AsWithoutPercent`), rather than each in
+    /// The widths that `fit` gives the other columns of a table of automatic layout with a
+    /// preferred width beside its percent columns, as the columns of a table without percent
+    /// columns share the table's width, where the target shares the rest so
+    /// (`PercentRest::AsWithoutPercent`). `None` where each column takes its part of the rest in
     /// proportion to what it asks for.
-    pub(in crate::layout) fn rest_as_without_percent(self) -> bool {
+    pub(in crate::layout) fn rest_without_percent<T>(
+        self,
+        fit: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
         match self.0.percent_rest {
-            PercentRest::ByAsked => false,
+            PercentRest::ByAsked => None,
             // quirk: PercentRest::AsWithoutPercent (src/quirks.rs)
-            PercentRest::AsWithoutPercent => true,
+            PercentRest::AsWithoutPercent => fit(),
         }
     }
 

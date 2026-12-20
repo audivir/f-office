@@ -1964,10 +1964,7 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent = rules
-        .rest_as_without_percent()
-        .then(|| fit_explicit_auto_tier(&other_specs, rem))
-        .flatten();
+    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
