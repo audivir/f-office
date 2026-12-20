@@ -1429,7 +1429,9 @@ impl AxisNeeds {
             })
             .map_while(std::convert::identity)
             .find_map(|unit| {
-                let fits = need_span <= unit.checked_mul(most)?;
+                let limit = unit.checked_mul(most)?;
+                let fits = need_span <= limit
+                    || within_tolerance_at(need_span.checked_sub(limit)?, self.exponent);
                 fits.then(|| Some((unit, self.ends(unit)?)))?
             })
     }
@@ -1438,16 +1440,17 @@ impl AxisNeeds {
     /// `None` when the highest does not lie above the lowest. When one bound is explicit and the
     /// other is automatic, ticks anchor at the explicit bound and step outward by whole `unit`
     /// multiples to cover the automatic bound (`low = set_high - ceil((set_high - low) / unit) *
-    /// unit`, mirroring `high = set_low + ceil((high - set_low) / unit) * unit`).
+    /// unit`, mirroring `high = set_low + ceil((high - set_low) / unit) * unit`), ignoring
+    /// IEEE-754 double serialization noise within [`CHART_AXIS_STEP_TOLERANCE`].
     fn ends(&self, unit: i128) -> Option<(i128, i128, i128)> {
         let [set_low, set_high, _] = self.set;
         let (low, high) = match (set_low, set_high) {
             (Some(low), Some(high)) => (low, high),
-            (Some(low), None) => (low, snap_up_from(low, self.high, unit)?),
-            (None, Some(high)) => (snap_down_from(high, self.low, unit)?, high),
+            (Some(low), None) => (low, snap_up_from(low, self.high, unit, self.exponent)?),
+            (None, Some(high)) => (snap_down_from(high, self.low, unit, self.exponent)?, high),
             (None, None) => {
                 let low = self.low.div_euclid(unit).checked_mul(unit)?;
-                (low, snap_up_from(low, self.high, unit)?)
+                (low, snap_up_from(low, self.high, unit, self.exponent)?)
             }
         };
         let units = units_up(high.checked_sub(low)?, unit)?;
@@ -1502,16 +1505,44 @@ fn units_up(span: i128, unit: i128) -> Option<i128> {
     Some(span.checked_add(unit.checked_sub(1)?)?.div_euclid(unit))
 }
 
-/// The smallest `anchor + k * unit` (`k >= 0`) at or above `target`.
-fn snap_up_from(anchor: i128, target: i128, unit: i128) -> Option<i128> {
-    let steps = units_up(target.checked_sub(anchor)?, unit)?;
-    anchor.checked_add(steps.checked_mul(unit)?)
+/// Whole `unit` steps covering `span`, ignoring a positive overshoot within
+/// [`CHART_AXIS_STEP_TOLERANCE`] (`2e-14`) such as IEEE-754 double serialization noise
+/// (`0.70000000000000007` over `0.1`).
+fn units_up_tolerant(span: i128, unit: i128, exponent: i32) -> Option<i128> {
+    let base = span.div_euclid(unit);
+    let rem = span.rem_euclid(unit);
+    if rem == 0 || within_tolerance_at(rem, exponent) {
+        Some(base)
+    } else {
+        base.checked_add(1)
+    }
 }
 
-/// The largest `anchor - k * unit` (`k >= 0`) at or below `target`.
-fn snap_down_from(anchor: i128, target: i128, unit: i128) -> Option<i128> {
-    let steps = units_up(anchor.checked_sub(target)?, unit)?;
-    anchor.checked_sub(steps.checked_mul(unit)?)
+/// Snaps `value` to exact `0` when `|value| < unit` and `|value|` lies within
+/// [`CHART_AXIS_STEP_TOLERANCE`] at `exponent`.
+fn snap_zero_residue(value: i128, unit: i128, exponent: i32) -> i128 {
+    let abs = value.saturating_abs();
+    if abs < unit && within_tolerance_at(abs, exponent) {
+        0
+    } else {
+        value
+    }
+}
+
+/// The smallest `anchor + k * unit` (`k >= 0`) at or above `target`, ignoring IEEE-754 noise
+/// within [`CHART_AXIS_STEP_TOLERANCE`].
+fn snap_up_from(anchor: i128, target: i128, unit: i128, exponent: i32) -> Option<i128> {
+    let steps = units_up_tolerant(target.checked_sub(anchor)?, unit, exponent)?;
+    let snapped = anchor.checked_add(steps.checked_mul(unit)?)?;
+    Some(snap_zero_residue(snapped, unit, exponent))
+}
+
+/// The largest `anchor - k * unit` (`k >= 0`) at or below `target`, ignoring IEEE-754 noise
+/// within [`CHART_AXIS_STEP_TOLERANCE`].
+fn snap_down_from(anchor: i128, target: i128, unit: i128, exponent: i32) -> Option<i128> {
+    let steps = units_up_tolerant(anchor.checked_sub(target)?, unit, exponent)?;
+    let snapped = anchor.checked_sub(steps.checked_mul(unit)?)?;
+    Some(snap_zero_residue(snapped, unit, exponent))
 }
 
 /// The headroom of [`CHART_AXIS_HEADROOM`] over a distance between values.
@@ -1543,6 +1574,20 @@ fn within_step_tolerance(value: Decimal, unit: Decimal) -> bool {
     }
 }
 
+/// Whether a non-negative `delta * 10^exponent` lies within [`CHART_AXIS_STEP_TOLERANCE`].
+fn within_tolerance_at(delta: i128, exponent: i32) -> bool {
+    let (tol_digits, tol_exp) = CHART_AXIS_STEP_TOLERANCE;
+    if exponent <= tol_exp {
+        ten_power(tol_exp, exponent)
+            .and_then(|scale| i128::from(tol_digits).checked_mul(scale))
+            .is_some_and(|tol| delta <= tol)
+    } else {
+        ten_power(exponent, tol_exp)
+            .and_then(|scale| delta.checked_mul(scale))
+            .is_some_and(|scaled| scaled <= i128::from(tol_digits))
+    }
+}
+
 /// Whole major-unit steps across `span` at `unit` (both counted in `10^exponent`), including a
 /// final tick whose overshoot beyond `span` lies within [`CHART_AXIS_STEP_TOLERANCE`] (`2e-14`),
 /// matching Word when explicit `c:max` and `c:majorUnit` carry IEEE-754 double rounding noise.
@@ -1553,17 +1598,7 @@ fn axis_step_count(span: i128, unit: i128, exponent: i32) -> Option<i64> {
         return i64::try_from(base).ok();
     }
     let deficit = unit.checked_sub(rem)?;
-    let (tol_digits, tol_exp) = CHART_AXIS_STEP_TOLERANCE;
-    let within_tolerance = if exponent <= tol_exp {
-        ten_power(tol_exp, exponent)
-            .and_then(|scale| i128::from(tol_digits).checked_mul(scale))
-            .is_some_and(|tol| deficit <= tol)
-    } else {
-        ten_power(exponent, tol_exp)
-            .and_then(|scale| deficit.checked_mul(scale))
-            .is_some_and(|scaled| scaled <= i128::from(tol_digits))
-    };
-    let steps = if within_tolerance {
+    let steps = if within_tolerance_at(deficit, exponent) {
         base.checked_add(1)?
     } else {
         base

@@ -4958,6 +4958,17 @@ fn fits_automatic_unit_by_needed_span_and_anchors_explicit_max_downward() {
             8,
             ("383", "453", "10", 7),
         ),
+        // IEEE-754 serialization noise on explicit c:max (0.70000000000000007) stays anchored
+        // at 0 with 7 steps of 0.1 instead of stepping down to -0.1 or jumping to 0.2.
+        (
+            &["0.15", "0.45"][..],
+            SetScale {
+                max: Some(decimal("0.70000000000000007")),
+                ..auto
+            },
+            7,
+            ("0", "0.70000000000000007", "0.1", 7),
+        ),
     ];
     for (vals, scale, most, (lo, hi, unit, steps)) in cases {
         let axis = ValueAxis::over(vals.iter().map(|s| decimal(s)), scale, most).unwrap();
