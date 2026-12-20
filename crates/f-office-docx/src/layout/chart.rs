@@ -1443,21 +1443,11 @@ impl AxisNeeds {
         let [set_low, set_high, _] = self.set;
         let (low, high) = match (set_low, set_high) {
             (Some(low), Some(high)) => (low, high),
-            (Some(low), None) => {
-                let span = self.high.checked_sub(low)?;
-                let high = low.checked_add(units_up(span, unit)?.checked_mul(unit)?)?;
-                (low, high)
-            }
-            (None, Some(high)) => {
-                let span = high.checked_sub(self.low)?;
-                let low = high.checked_sub(units_up(span, unit)?.checked_mul(unit)?)?;
-                (low, high)
-            }
+            (Some(low), None) => (low, snap_up_from(low, self.high, unit)?),
+            (None, Some(high)) => (snap_down_from(high, self.low, unit)?, high),
             (None, None) => {
                 let low = self.low.div_euclid(unit).checked_mul(unit)?;
-                let span = self.high.checked_sub(low)?;
-                let high = low.checked_add(units_up(span, unit)?.checked_mul(unit)?)?;
-                (low, high)
+                (low, snap_up_from(low, self.high, unit)?)
             }
         };
         let units = units_up(high.checked_sub(low)?, unit)?;
@@ -1510,6 +1500,18 @@ fn deleted_room_units(height: Length, line: Length) -> i64 {
 /// The units of `unit` in `span`, rounded up.
 fn units_up(span: i128, unit: i128) -> Option<i128> {
     Some(span.checked_add(unit.checked_sub(1)?)?.div_euclid(unit))
+}
+
+/// The smallest `anchor + k * unit` (`k >= 0`) at or above `target`.
+fn snap_up_from(anchor: i128, target: i128, unit: i128) -> Option<i128> {
+    let steps = units_up(target.checked_sub(anchor)?, unit)?;
+    anchor.checked_add(steps.checked_mul(unit)?)
+}
+
+/// The largest `anchor - k * unit` (`k >= 0`) at or below `target`.
+fn snap_down_from(anchor: i128, target: i128, unit: i128) -> Option<i128> {
+    let steps = units_up(anchor.checked_sub(target)?, unit)?;
+    anchor.checked_sub(steps.checked_mul(unit)?)
 }
 
 /// The headroom of [`CHART_AXIS_HEADROOM`] over a distance between values.
