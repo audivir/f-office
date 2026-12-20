@@ -56,6 +56,7 @@ use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
 use crate::quirks::GapTableWidths;
 use crate::quirks::HorizontalRuns;
+use crate::quirks::ImpliedTableWidth;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
@@ -73,6 +74,7 @@ use crate::quirks::SpacedBoxSides;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
+use crate::quirks::TwipsOverWidth;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
@@ -1588,6 +1590,21 @@ pub(crate) fn run_format<'r>(
     )
 }
 
+/// How the columns that ask for a width of a table of automatic layout share what the columns
+/// that ask for nothing, each at its least width, leave of the width that they share, where they
+/// ask for more than that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum TwipsNarrowing {
+    /// Each keeps its least width and gives up the rest in proportion to its slack, its width
+    /// less its least width.
+    BySlack,
+    /// Each narrows in proportion to its width, at least to its least width.
+    ByWidth,
+    /// Each keeps its width from the first while what is left holds the least widths of those
+    /// after it, and the last takes the rest.
+    FromFirst,
+}
+
 /// What the shape of a table takes from the target: how its first cell sets its grid, how wide
 /// the columns of a table with cell spacing are, which room the line between two rows takes,
 /// what a merged cell takes over its rows, and which borders its outer cells and its style
@@ -1801,6 +1818,41 @@ impl TableRules {
             LeftLineRoom::Exact => exact,
             // quirk: LeftLineRoom::UpToTwip (src/quirks.rs)
             LeftLineRoom::UpToTwip => whole,
+        }
+    }
+
+    /// How the columns that ask for a width of a table of automatic layout narrow where they and
+    /// the least widths of the columns that ask for nothing do not fit the width that they
+    /// share, while the columns that ask for nothing keep their least widths
+    /// ([`TwipsNarrowing`]); `None` where every column narrows in proportion to its slack
+    /// (`TwipsOverWidth::AllBySlack`).
+    pub(in crate::layout) const fn twips_narrowing(self) -> Option<TwipsNarrowing> {
+        match self.0.twips_over_width {
+            TwipsOverWidth::AllBySlack => None,
+            // quirk: TwipsOverWidth::TwipsBySlack (src/quirks.rs)
+            TwipsOverWidth::TwipsBySlack => Some(TwipsNarrowing::BySlack),
+            // quirk: TwipsOverWidth::TwipsByWidth (src/quirks.rs)
+            TwipsOverWidth::TwipsByWidth => Some(TwipsNarrowing::ByWidth),
+            // quirk: TwipsOverWidth::TwipsFromFirst (src/quirks.rs)
+            TwipsOverWidth::TwipsFromFirst => Some(TwipsNarrowing::FromFirst),
+        }
+    }
+
+    /// The preferred width that a table of automatic layout without one takes, from its implied
+    /// width `implied` (`None` for a table without percent cells) and its `room`: none, so that
+    /// it is as wide as its columns (`ImpliedTableWidth::Columns`), its implied width
+    /// (`Implied`) or its room (`Room`).
+    pub(in crate::layout) fn implied_table_width(
+        self,
+        implied: Option<Length>,
+        room: Length,
+    ) -> Option<Length> {
+        match self.0.implied_table_width {
+            ImpliedTableWidth::Columns => None,
+            // quirk: ImpliedTableWidth::Implied (src/quirks.rs)
+            ImpliedTableWidth::Implied => implied,
+            // quirk: ImpliedTableWidth::Room (src/quirks.rs)
+            ImpliedTableWidth::Room => implied.map(|_| room),
         }
     }
 

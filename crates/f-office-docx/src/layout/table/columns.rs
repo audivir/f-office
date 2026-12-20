@@ -14,7 +14,7 @@ use f_office_units::{Length, div_round, div_round_i128};
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
-use crate::layout::decisions::TableRules;
+use crate::layout::decisions::{TableRules, TwipsNarrowing};
 use crate::mode::ModeRules;
 use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
@@ -572,7 +572,7 @@ pub(super) fn intrinsic_table_bounds(
             max: total + outer_extra,
         };
     }
-    let specs = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
+    let (specs, _) = grid.collect_autofit_columns(ncols, None, Length::ZERO, cells);
     let min_sum: Length = specs.iter().map(|c| c.min).sum();
     let asked_sum: Length = specs
         .iter()
@@ -908,9 +908,7 @@ fn resolve_percent_widths(
     if preferred.is_some() {
         propagate_exact_percent_spans(scanned);
     }
-    let all_pct = scanned.raw_pct.iter().all(Option::is_some)
-        && scanned.raw_dxa.iter().all(Option::is_none)
-        && scanned.phantom_dxa.iter().all(Option::is_none);
+    let all_pct = all_percent(scanned);
     let pct_target = preferred.or_else(|| implied_auto_pct_target(scanned, all_pct, room));
     match pct_target {
         Some(target) => assign_percent_widths(scanned, target, all_pct, rules),
@@ -995,6 +993,13 @@ fn deduce_single_unknown_pct(
         return true;
     }
     false
+}
+
+/// Whether every column of `scanned` asks for a percent, and none for twips.
+fn all_percent(scanned: &ScannedTable) -> bool {
+    scanned.raw_pct.iter().all(Option::is_some)
+        && scanned.raw_dxa.iter().all(Option::is_none)
+        && scanned.phantom_dxa.iter().all(Option::is_none)
 }
 
 /// Under `tblW = auto` with `tcW pct`, computes the implied table width
@@ -1860,7 +1865,7 @@ fn fit_autofit_columns(
     {
         return widths;
     }
-    if let Some(widths) = fit_explicit_auto_tier(specs, target) {
+    if let Some(widths) = fit_explicit_auto_tier(specs, target, rules) {
         return widths;
     }
     let asked: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
@@ -1980,7 +1985,8 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
+    let without_percent =
+        rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem, rules));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
@@ -2050,10 +2056,20 @@ fn scale_pct_around_other_min(
     Some(out)
 }
 
-fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
+/// The widths of `specs` fitted to `target` where some columns ask for a width and some for
+/// nothing: each column that asks for a width at the larger of its width and its least width,
+/// and the columns that ask for nothing fitted to what is left. Where those do not fit, the
+/// columns that ask for nothing, if any, keep their least widths and the others narrow as `rules`
+/// says ([`narrow_asked_columns`]); `None` where the target narrows every column in proportion to
+/// its slack, where no column asks for a width, or where every column does and they fit.
+fn fit_explicit_auto_tier(
+    specs: &[ColumnSpec],
+    target: Length,
+    rules: &TableRules,
+) -> Option<Vec<Length>> {
     let has_explicit = specs.iter().any(|c| !c.asked.is_auto());
     let has_auto = specs.iter().any(|c| c.asked.is_auto());
-    if !has_explicit || !has_auto {
+    if !has_explicit {
         return None;
     }
     let exp_sum: Length = specs
@@ -2070,6 +2086,11 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         .filter_map(|&j| specs.get(j).map(|c| c.min))
         .collect();
     if exp_sum + auto_min.iter().copied().sum::<Length>() > target {
+        return rules
+            .twips_narrowing()
+            .and_then(|narrowing| narrow_asked_columns(specs, target, narrowing));
+    }
+    if !has_auto {
         return None;
     }
     let auto_asked: Vec<Length> = auto_indices
@@ -2087,6 +2108,124 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         }
     }
     Some(out)
+}
+
+/// The widths of `specs` in whole twips where its columns that ask for a width, each at the
+/// larger of its width and its least width, and the least widths of its columns that ask for
+/// nothing add up to more than `target`: the columns that ask for nothing keep their least
+/// widths, and the others narrow to what is left as `narrowing` says. `None` where what is left
+/// does not hold their least widths, or holds their widths.
+fn narrow_asked_columns(
+    specs: &[ColumnSpec],
+    target: Length,
+    narrowing: TwipsNarrowing,
+) -> Option<Vec<Length>> {
+    let least: Vec<i64> = specs.iter().map(|c| round_twip(c.min).max(0)).collect();
+    let asked: Vec<Option<i64>> = specs
+        .iter()
+        .zip(&least)
+        .map(|(c, &m)| c.asked.explicit().map(|w| round_twip(w).max(m)))
+        .collect();
+    let (widths, floors): (Vec<i64>, Vec<i64>) = asked
+        .iter()
+        .zip(&least)
+        .filter_map(|(width, &m)| width.map(|w| (w, m)))
+        .unzip();
+    let others: i64 = asked
+        .iter()
+        .zip(&least)
+        .filter(|(width, _)| width.is_none())
+        .map(|(_, &m)| m)
+        .sum();
+    let left = round_twip(target).max(0) - others;
+    if left < floors.iter().sum::<i64>() || left >= widths.iter().sum::<i64>() {
+        return None;
+    }
+    let mut narrowed = match narrowing {
+        TwipsNarrowing::BySlack => narrow_by_slack(&widths, &floors, left),
+        TwipsNarrowing::ByWidth => narrow_by_width(&widths, &floors, left),
+        TwipsNarrowing::FromFirst => narrow_from_first(&widths, &floors, left),
+    }
+    .into_iter();
+    let out: Vec<i64> = asked
+        .iter()
+        .zip(least)
+        .map(|(width, m)| width.and_then(|_| narrowed.next()).unwrap_or(m))
+        .collect();
+    Some(twips_to_lengths(out))
+}
+
+/// `widths` narrowed to `total`: each keeps its floor and gives up the rest of their sum above
+/// `total` in proportion to its slack, its width less its floor, each share rounded to the
+/// nearest twip, a half up, and the twips left taken from the first on.
+fn narrow_by_slack(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
+    let slacks: Vec<i64> = widths
+        .iter()
+        .zip(floors)
+        .map(|(&w, &f)| (w - f).max(0))
+        .collect();
+    let takes = distribute_capped_round_lr(widths.iter().sum::<i64>() - total, &slacks);
+    widths.iter().zip(takes).map(|(w, t)| w - t).collect()
+}
+
+/// `widths` narrowed to `total` in proportion to themselves, each at least its floor: a width
+/// whose share falls below its floor keeps the floor, and the others share the rest. Each share
+/// is rounded to the nearest twip, a half up, and the twips left go from the first on.
+fn narrow_by_width(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
+    let mut held = vec![false; widths.len()];
+    loop {
+        let kept: i64 = floors
+            .iter()
+            .zip(&held)
+            .filter(|(_, held)| **held)
+            .map(|(&f, _)| f)
+            .sum();
+        let weights: Vec<i64> = widths
+            .iter()
+            .zip(&held)
+            .map(|(&w, &held)| if held { 0 } else { w })
+            .collect();
+        let shares = distribute_capped_round_lr(total - kept, &weights);
+        let mut capped = false;
+        for ((held, &share), &floor) in held.iter_mut().zip(&shares).zip(floors) {
+            if !*held && share < floor {
+                *held = true;
+                capped = true;
+            }
+        }
+        if !capped {
+            return shares
+                .iter()
+                .zip(floors)
+                .zip(&held)
+                .map(|((&share, &floor), &held)| if held { floor } else { share })
+                .collect();
+        }
+    }
+}
+
+/// `widths` narrowed to `total` from the first: each keeps its width while what is left holds
+/// the floors of those after it, else takes what is left above them, and the last takes the
+/// rest.
+fn narrow_from_first(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
+    let mut left = total;
+    let mut after: i64 = floors.iter().sum();
+    let count = widths.len();
+    widths
+        .iter()
+        .zip(floors)
+        .enumerate()
+        .map(|(index, (&width, &floor))| {
+            after -= floor;
+            let take = if index + 1 == count {
+                left
+            } else {
+                width.min(left - after)
+            };
+            left -= take;
+            take
+        })
+        .collect()
 }
 
 impl TableGrid<'_> {
@@ -2513,7 +2652,7 @@ impl TableGrid<'_> {
             .filter(|w| *w > Length::ZERO);
 
         let spacing = self.table_rules.cell_width_spacing(self.column_spacing());
-        let mut specs = self.collect_autofit_columns(ncols, preferred, room, cells);
+        let (mut specs, preferred) = self.collect_autofit_columns(ncols, preferred, room, cells);
         let parts: Vec<Length> = (0..ncols)
             .map(|col| spacing_for_column(col, ncols, spacing))
             .collect();
@@ -2547,15 +2686,22 @@ impl TableGrid<'_> {
         )
     }
 
-    /// Runs passes 1 through 4 to produce resolved per-column `ColumnSpec`s for an autofit table.
+    /// Runs passes 1 through 4 to produce resolved per-column `ColumnSpec`s for an autofit table,
+    /// with the preferred width that the table fits them to: `preferred`, or for a table without
+    /// one whose cells ask for a percent, the width that its implied width gives as the target
+    /// says (`TableRules::implied_table_width`).
     fn collect_autofit_columns(
         &self,
         ncols: usize,
         preferred: Option<Length>,
         room: Length,
         cells: &[Vec<CellContent>],
-    ) -> Vec<ColumnSpec> {
+    ) -> (Vec<ColumnSpec>, Option<Length>) {
         let mut scanned = scan_rows(self, ncols, cells);
+        let preferred = preferred.or_else(|| {
+            let implied = implied_auto_pct_target(&scanned, all_percent(&scanned), room);
+            self.table_rules.implied_table_width(implied, room)
+        });
         let all_pct_resolved =
             resolve_percent_widths(&mut scanned, preferred, room, &self.table_rules);
         let pre_pct = propagate_span_widths(&mut scanned, preferred, all_pct_resolved);
@@ -2566,7 +2712,7 @@ impl TableGrid<'_> {
             preferred,
             room,
         );
-        scanned.specs
+        (scanned.specs, preferred)
     }
 
     /// The room of the columns of a table that fits them to their content, from the table's
@@ -2963,7 +3109,7 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::PercentRest;
+    use crate::quirks::{PercentRest, TwipsOverWidth};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3163,6 +3309,79 @@ mod tests {
             &rules(PercentRest::ByAsked),
         );
         assert_eq!(out, vec![tw(2000), tw(6000)]);
+    }
+
+    #[test]
+    fn columns_in_twips_over_the_rest_narrow_as_the_target_says() {
+        // A column of 4,000 twips whose least width is 600, a column that asks for nothing whose
+        // least width is 1,546 and largest 2,100, and a column of 60% (5,610 of 9,350 twips):
+        // the first two share 3,740 twips, less than 4,000 and 1,546.
+        let specs = [
+            ColumnSpec {
+                min: tw(600),
+                max: tw(600),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(4000),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1546),
+                max: tw(2100),
+                pad: tw(216),
+                asked: AskedWidth::Auto,
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1200),
+                max: tw(20000),
+                pad: tw(216),
+                asked: AskedWidth::Percent {
+                    fiftieths: 3000,
+                    width: tw(5610),
+                },
+                ..ColumnSpec::default()
+            },
+        ];
+        let fit = |over: TwipsOverWidth| {
+            let quirks = Profile::base()
+                .with_variant(PercentRest::AsWithoutPercent)
+                .with_variant(over)
+                .quirks();
+            fit_autofit_columns(
+                &mut specs.clone(),
+                Some(tw(9350)),
+                tw(9350),
+                false,
+                &TableRules::of(&quirks),
+            )
+        };
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsBySlack),
+            vec![tw(2194), tw(1546), tw(5610)]
+        );
+        // The 2,360 twips that 4,000 and 2,100 ask for over the rest, from the slacks 3,400 and
+        // 554: 2,029 and 331.
+        assert_eq!(
+            fit(TwipsOverWidth::AllBySlack),
+            vec![tw(1971), tw(1769), tw(5610)]
+        );
+    }
+
+    #[test]
+    fn two_columns_in_twips_narrow_by_slack_by_width_or_from_the_first() {
+        let (widths, floors) = ([3000, 2000], [600, 800]);
+        // 1,000 twips from the slacks 2,400 and 1,200: 667 and 333.
+        assert_eq!(narrow_by_slack(&widths, &floors, 4000), vec![2333, 1667]);
+        assert_eq!(narrow_by_width(&widths, &floors, 4000), vec![2400, 1600]);
+        assert_eq!(narrow_from_first(&widths, &floors, 4000), vec![3000, 1000]);
+        // Of 3,000 twips by width the second would take 1,200, under its floor of 1,600.
+        assert_eq!(
+            narrow_by_width(&widths, &[600, 1600], 3000),
+            vec![1400, 1600]
+        );
     }
 
     #[test]

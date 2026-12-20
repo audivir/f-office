@@ -2634,6 +2634,74 @@ pub enum LeftLineRoom {
 }
 quirk!(LeftLineRoom: Exact, UpToTwip);
 
+/// How the columns that ask for a width (`w:tcW` of type `dxa`) of a table of automatic layout
+/// narrow where they, each at the larger of its width and its least width, and the least widths
+/// of the columns that ask for nothing do not fit the width that they share, while every
+/// column's least width fits: the rest beside its percent columns, the table's preferred width,
+/// or its room (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TwipsOverWidth {
+    /// Every column keeps its least width, and the columns give up what they ask for above the
+    /// width in proportion to their slack, the columns that ask for a width with the columns
+    /// that ask for nothing. This keeps F-Office's existing pages rather than asserting a
+    /// behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AllBySlack,
+    /// The columns that ask for nothing keep their least widths, and the columns that ask for a
+    /// width give up the rest in proportion to their slack, their width less their least width.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipsBySlack,
+    /// As `TwipsBySlack`, but the columns that ask for a width narrow in proportion to their
+    /// widths, each at least its least width.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipsByWidth,
+    /// As `TwipsBySlack`, but the columns that ask for a width keep their widths from the first
+    /// while what is left holds the least widths of those after them, and the last takes the
+    /// rest.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipsFromFirst,
+}
+quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack, TwipsByWidth, TwipsFromFirst);
+
+/// How wide a table of automatic layout without a preferred width (`w:tblW` absent or `auto`)
+/// whose cells ask for a percent (`w:tcW` of type `pct`) is. Its implied width is the largest of
+/// each percent column's largest width over its percent and the other columns' widths over the
+/// percent that the percent columns leave, at most its room; the percent cells resolve against
+/// it (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImpliedTableWidth {
+    /// As wide as its columns: the other columns take what they ask for where the columns fit
+    /// the room. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Columns,
+    /// As wide as its implied width, its columns fitted to it as the columns of a table with
+    /// that preferred width.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Implied,
+    /// As wide as its room, its columns fitted to it as the columns of a table with that
+    /// preferred width.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    Room,
+}
+quirk!(ImpliedTableWidth: Columns, Implied, Room);
+
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10740,6 +10808,10 @@ pub struct Quirks {
     pub(crate) percent_rest: PercentRest,
     /// See [`LeftLineRoom`].
     pub(crate) left_line_room: LeftLineRoom,
+    /// See [`TwipsOverWidth`].
+    pub(crate) twips_over_width: TwipsOverWidth,
+    /// See [`ImpliedTableWidth`].
+    pub(crate) implied_table_width: ImpliedTableWidth,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11625,6 +11697,8 @@ pub const NAMES: &[&str] = &[
     PercentCellRounding::NAME,
     PercentRest::NAME,
     LeftLineRoom::NAME,
+    TwipsOverWidth::NAME,
+    ImpliedTableWidth::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12116,6 +12190,8 @@ impl Quirks {
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
             left_line_room: one(variant)?,
+            twips_over_width: one(variant)?,
+            implied_table_width: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12575,6 +12651,8 @@ impl Quirks {
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
             |quirks| chosen(quirks.left_line_room),
+            |quirks| chosen(quirks.twips_over_width),
+            |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),
