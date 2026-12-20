@@ -117,6 +117,11 @@ impl Band {
         self.start + self.width
     }
 
+    /// Whether the band's outer edge is its left or top edge: the left side and the top line.
+    pub(in crate::layout) const fn outer_first(&self) -> bool {
+        self.outer_first
+    }
+
     /// The edge of the band on the text's side.
     pub(in crate::layout) fn inner_edge(&self) -> Length {
         if self.outer_first {
@@ -316,7 +321,7 @@ pub(in crate::layout) fn over_pieces(across: &Band, side: &Band) -> Vec<Rect> {
 
 /// The black shadow rectangles below a shadowed bottom border `across` (and at its bottom-right
 /// corner when it meets a right side `right`).
-fn bottom_shadow_items(
+pub(in crate::layout) fn bottom_shadow_items(
     across: &Band,
     right: Option<&Band>,
     over_left: Option<Length>,

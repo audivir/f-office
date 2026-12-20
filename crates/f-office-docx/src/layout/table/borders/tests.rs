@@ -773,3 +773,94 @@ fn draws_a_row_top_line_with_its_squares_in_place_then_each_line_down_and_its_fo
         ]
     );
 }
+
+fn count_black_rects(list: &f_office_paint::DisplayList) -> usize {
+    list.pages()[0]
+        .items()
+        .iter()
+        .filter(|item| matches!(item, Item::Rect(r) if r.color == f_office_paint::Rgb::BLACK))
+        .count()
+}
+
+#[test]
+fn shadowed_and_spaced_table_borders_add_layout_room_and_paint_black_shadows() {
+    use crate::layout::testing::{NORMAL, find, p, pass_with, table};
+    use crate::numbering::Numbering;
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (profile.device(), profile.quirks());
+    let run = |space: u32, sh: &str| {
+        let bdr = format!(
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="single" w:sz="12" w:space="{space}" w:color="2F5496"{sh}/>"#,
+                r#"<w:left w:val="single" w:sz="12" w:space="{space}" w:color="2F5496"{sh}/>"#,
+                r#"<w:bottom w:val="single" w:sz="12" w:space="{space}" w:color="2F5496"{sh}/>"#,
+                r#"<w:right w:val="single" w:sz="12" w:space="{space}" w:color="2F5496"{sh}/>"#,
+                r#"</w:tblBorders>"#
+            ),
+            space = space,
+            sh = sh,
+        );
+        let body = table(&bdr, &[4000], &[("", &[&p("A")])]) + &p("Z");
+        pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list
+    };
+    let sh = r#" w:shadow="1""#;
+    let lists = [run(0, ""), run(0, sh), run(6, ""), run(6, sh)];
+    let xs: Vec<i64> = lists.iter().map(|l| find(l, 'A').1).collect();
+    let ys: Vec<i64> = lists.iter().map(|l| find(l, 'Z').2).collect();
+    assert!(xs.windows(2).all(|w| w[0] < w[1]), "xs={xs:?}");
+    assert!(ys.windows(2).all(|w| w[0] < w[1]), "ys={ys:?}");
+    let blacks: Vec<bool> = lists.iter().map(|l| count_black_rects(l) >= 3).collect();
+    assert_eq!(blacks, [false, true, false, true]);
+}
+
+#[test]
+fn spaced_table_with_shadowed_outline_and_cell_draws_black_shadows() {
+    use crate::layout::testing::{NORMAL, p, pass_with, table};
+    use crate::numbering::Numbering;
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (profile.device(), profile.quirks());
+    let tbl_pr = concat!(
+        r#"<w:tblCellSpacing w:w="100" w:type="dxa"/>"#,
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="7030A0" w:shadow="1"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="7030A0" w:shadow="1"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="7030A0" w:shadow="1"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="7030A0" w:shadow="1"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let cell = format!(
+        concat!(
+            r#"<w:tcPr><w:tcBorders>"#,
+            r#"<w:top w:val="single" w:sz="12" w:space="0" w:color="ED7D31" w:shadow="1"/>"#,
+            r#"<w:left w:val="single" w:sz="12" w:space="0" w:color="ED7D31" w:shadow="1"/>"#,
+            r#"<w:bottom w:val="single" w:sz="12" w:space="0" w:color="ED7D31" w:shadow="1"/>"#,
+            r#"<w:right w:val="single" w:sz="12" w:space="0" w:color="ED7D31" w:shadow="1"/>"#,
+            r#"</w:tcBorders></w:tcPr>{}"#
+        ),
+        p("S")
+    );
+    let body = table(tbl_pr, &[4000], &[("", &[&cell])]);
+    let list = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    )
+    .list;
+    let black_rects = count_black_rects(&list);
+    assert!(
+        black_rects >= 6,
+        "expected >= 6 black shadow rects, got {black_rects}"
+    );
+}

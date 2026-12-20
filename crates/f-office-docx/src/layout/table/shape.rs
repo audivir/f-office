@@ -777,7 +777,7 @@ impl<'t> TableGrid<'t> {
                     (own.left, table.left, span.cell.borders.left)
                 };
                 let reach = match drawn {
-                    Some(border) => border.width.div_toward_zero(2),
+                    Some(border) => width(Some(border)).div_toward_zero(2),
                     None if unbordered && (table != Some(Side::Nil) || cell.is_some()) => {
                         crate::params::FLOATING_UNBORDERED_HALF
                     }

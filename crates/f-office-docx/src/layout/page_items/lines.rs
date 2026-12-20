@@ -20,6 +20,7 @@ pub(in crate::layout) struct LineMark {
     pub(in crate::layout) dash: Option<DashStyle>,
     pub(in crate::layout) side: Option<(usize, Border)>,
     pub(in crate::layout) closing: bool,
+    pub(in crate::layout) shadow: bool,
 }
 
 /// The border line list: the places in the items being filled of the table border lines that

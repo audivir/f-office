@@ -1193,10 +1193,15 @@ pub(crate) fn read_line_style(
     Some(drawn)
 }
 
-/// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes
-/// and the depth of its style.
+/// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes,
+/// shadow flag, and depth of its style.
 pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option<Border> {
     let dash = dash_of(reader.doc, side);
+    let shadow = reader
+        .doc
+        .attribute(side, Some(W), "shadow")
+        .and_then(crate::on_off::read)
+        == Some(true);
     let depth = reader
         .doc
         .attribute(side, Some(W), "val")
@@ -1204,6 +1209,7 @@ pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option
         .map(|(depth, _, _)| *depth);
     read_border(reader, side).map(|border| Border {
         dash,
+        shadow,
         depth,
         ..border
     })

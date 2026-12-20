@@ -453,15 +453,16 @@ struct Span<'t> {
     end: usize,
 }
 
-/// The width of a border, which is zero when there is no line.
+/// The layout width of a border (including its shadow room and border space), or zero when there
+/// is no line.
 fn width(border: Option<Border>) -> Length {
-    border.map_or(Length::ZERO, |b| b.width)
+    border.map_or(Length::ZERO, |b| b.total_width() + b.space)
 }
 
-/// The room that a border keeps between its edge and the content: its width and its space, or
-/// zero when there is no line.
+/// The room that a border keeps between its edge and the content: its width, shadow room, and
+/// space, or zero when there is no line.
 fn line_room(border: Option<Border>) -> Length {
-    border.map_or(Length::ZERO, |b| b.width + b.space)
+    width(border)
 }
 
 /// Where two cells meet, the wider of their two lines is drawn. A line wins over no line.
