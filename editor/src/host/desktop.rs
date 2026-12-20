@@ -22,6 +22,7 @@
 
 pub mod atomic;
 pub mod config;
+pub mod dialog;
 pub mod ipc;
 pub mod print;
 pub mod redline;
@@ -35,8 +36,8 @@ use std::time::Duration;
 
 use f_office_fonts::FontDb;
 use gpui::{
-    AnyWindowHandle, App, Context, Entity, Global, PathPromptOptions, PromptLevel, SharedString,
-    Subscription, Task, TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowOptions,
+    AnyWindowHandle, App, Context, Entity, Global, PromptLevel, SharedString, Subscription, Task,
+    TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowOptions,
 };
 
 pub use crate::chrome::command_table::Quit;
@@ -1086,17 +1087,9 @@ impl DesktopHost {
                 return;
             }
         };
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(SharedString::new_static("Compare with revised DOCX")),
-        });
+        let dir = dialog::starting_directory(self.path.as_deref());
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let Some(revised_path) = paths.into_iter().next() else {
+            let Some(revised_path) = dialog::pick_compare_docx_file(dir.as_deref()).await else {
                 return;
             };
             let author = default_compare_author();
@@ -1688,18 +1681,10 @@ impl AppHost for DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(SharedString::new_static("Insert image")),
-        });
+        let dir = dialog::starting_directory(self.path.as_deref());
         let view = view.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
-            };
-            let Some(path) = paths.into_iter().next() else {
+            let Some(path) = dialog::pick_image_file(dir.as_deref()).await else {
                 return;
             };
             let _ = view.update_in(cx, |view, window, cx| {
@@ -1747,16 +1732,12 @@ impl AppHost for DesktopHost {
                 );
             }
             HostAction::OpenFile | HostAction::OpenDocumentList => {
-                let picked = cx.prompt_for_paths(PathPromptOptions {
-                    files: true,
-                    directories: false,
-                    multiple: true,
-                    prompt: Some(SharedString::new_static("Open")),
-                });
+                let dir = dialog::starting_directory(self.path.as_deref());
                 cx.spawn(async move |this, cx| {
-                    let Ok(Ok(Some(paths))) = picked.await else {
+                    let paths = dialog::pick_open_docx_files(dir.as_deref()).await;
+                    if paths.is_empty() {
                         return;
-                    };
+                    }
                     this.update(cx, |hosted, cx| {
                         let host = hosted.host();
                         let config = host.config.clone();
