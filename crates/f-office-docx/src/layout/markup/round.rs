@@ -63,36 +63,13 @@ impl RoundSizes {
 }
 
 /// The fill and the line of a round balloon whose line's middle runs around `edges` (left, top,
-/// right and bottom), in the colors `fill` and `color`: the fill inside the middle of the line,
-/// and the line as the ring between the box grown and shrunk by half its width, with corners
-/// about the same centers.
+/// right and bottom), in the colors `fill` and `color` ([`rounded_box`]).
 pub(super) fn balloon(
-    (left, top, right, bottom): (Length, Length, Length, Length),
+    edges: (Length, Length, Length, Length),
     sizes: RoundSizes,
-    (fill, color): (Rgb, Rgb),
+    colors: (Rgb, Rgb),
 ) -> [Item; 2] {
-    let half = sizes.line.div_round(2);
-    let mut ring = rounded(
-        (left - half, top - half, right + half, bottom + half),
-        ROUND_BALLOON_RADIUS + half,
-    )
-    .to_vec();
-    ring.extend(rounded(
-        (left + half, top + half, right - half, bottom - half),
-        ROUND_BALLOON_RADIUS - half,
-    ));
-    [
-        Item::Path(PathItem {
-            commands: rounded((left, top, right, bottom), ROUND_BALLOON_RADIUS).to_vec(),
-            color: fill,
-            fill_rule: FillRule::NonZero,
-        }),
-        Item::Path(PathItem {
-            commands: ring,
-            color,
-            fill_rule: FillRule::EvenOdd,
-        }),
-    ]
+    rounded_box(edges, (ROUND_BALLOON_RADIUS, sizes.line), colors)
 }
 
 /// The box of the button of a round balloon that shows only a part of its text, whose line's
@@ -116,30 +93,44 @@ pub(super) fn button_text((left, bottom): (Length, Length), sizes: RoundSizes) -
 
 /// The box of the button of a round balloon that shows only a part of its text, at `edges`
 /// ([`button_edges`]): white, with round corners, and a black line about it whose middle runs
-/// along its edge. The text "..." in it is the balloon's own text.
-pub(super) fn more_button(
+/// along its edge ([`rounded_box`]). The text "..." in it is the balloon's own text.
+pub(super) fn more_button(edges: (Length, Length, Length, Length), sizes: RoundSizes) -> [Item; 2] {
+    rounded_box(
+        edges,
+        (MORE_BUTTON_RADIUS, sizes.button_line),
+        (Rgb::WHITE, Rgb::BLACK),
+    )
+}
+
+/// The fill and the line of a box with round corners whose line's middle runs around `edges`
+/// (left, top, right and bottom), with corners of radius `radius` and a line `line` wide, in
+/// the colors `fill` and `color`: the fill inside the middle of the line, and the line as the
+/// ring between the box grown and shrunk by half its width, with corners about the same
+/// centers.
+fn rounded_box(
     (left, top, right, bottom): (Length, Length, Length, Length),
-    sizes: RoundSizes,
+    (radius, line): (Length, Length),
+    (fill, color): (Rgb, Rgb),
 ) -> [Item; 2] {
-    let half = sizes.button_line.div_round(2);
+    let half = line.div_round(2);
     let mut ring = rounded(
         (left - half, top - half, right + half, bottom + half),
-        MORE_BUTTON_RADIUS + half,
+        radius + half,
     )
     .to_vec();
     ring.extend(rounded(
         (left + half, top + half, right - half, bottom - half),
-        MORE_BUTTON_RADIUS - half,
+        radius - half,
     ));
     [
         Item::Path(PathItem {
-            commands: rounded((left, top, right, bottom), MORE_BUTTON_RADIUS).to_vec(),
-            color: Rgb::WHITE,
+            commands: rounded((left, top, right, bottom), radius).to_vec(),
+            color: fill,
             fill_rule: FillRule::NonZero,
         }),
         Item::Path(PathItem {
             commands: ring,
-            color: Rgb::BLACK,
+            color,
             fill_rule: FillRule::EvenOdd,
         }),
     ]
