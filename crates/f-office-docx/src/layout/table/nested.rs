@@ -278,8 +278,9 @@ impl Layout<'_> {
             .max()
             .unwrap_or(top)
             .max(min_end);
+        // A merged cell that starts in the row takes its alignment in the whole merged cell.
         for (slot, cell) in slots.iter().zip(cells) {
-            if let Some((range, bottom)) = cell.page_part.clone() {
+            if let Some((range, bottom)) = cell.page_part.clone().filter(|_| !slot.merged_below) {
                 let shift = align(slot.align(), end - bottom);
                 self.shift(range, self.device.snap(shift));
             }

@@ -11,6 +11,7 @@
 //! of a part. `Fragment::stop_here` sets the items aside, and `Layout::fragment_content` gives
 //! them back.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use f_office_paint::Item;
@@ -314,8 +315,8 @@ pub(super) struct SplitCell {
     pub(super) keeps: bool,
     /// Whether lines of the cell go on on the next page, also lines that draw nothing.
     pub(super) continues: bool,
-    /// For a cell that is not merged with the cell below: its item range and bottom on this page,
-    /// used to apply vertical alignment (`w:vAlign`) within the row's part on this page.
+    /// For a cell with content of its own: its item range and bottom on this page, used to
+    /// apply vertical alignment (`w:vAlign`) within the row's part on this page.
     pub(super) page_part: Option<(Range<usize>, Length)>,
     /// Footnotes referenced by the cell's part on the next page.
     pub(super) next_notes: PageNotes,
@@ -418,12 +419,21 @@ impl Layout<'_> {
                 .unwrap_or(top)
                 .max(min_end);
             // Each cell that is not merged below takes its vertical alignment in the part of the row
-            // on this page, whether it finishes on this page or continues onto the next.
+            // on this page, whether it finishes on this page or continues onto the next. On a
+            // target that aligns a merged cell in its part on the page, so does a merged cell that
+            // starts in the row, and a merged cell open over the row aligns its content in its
+            // part here, from its first row's top down to the row's part.
+            let page_part = decisions::page_part_merges(&self.context.quirks, ()).is_some();
             for (slot, cell) in slots.iter().zip(&cells) {
-                if let Some((range, bottom)) = cell.page_part.clone() {
+                if let Some((range, bottom)) = cell.page_part.clone()
+                    && (page_part || !slot.merged_below)
+                {
                     let shift = align(slot.align(), end - bottom);
                     self.shift(range, self.device.snap(shift));
                 }
+            }
+            if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open) {
+                self.align_open_parts(slots, open, end);
             }
             // The row above's vertical lines run on into the part on this page.
             let part = &shape.grid.table.part;
@@ -432,9 +442,15 @@ impl Layout<'_> {
             if let Some(head) = head {
                 self.part_outline(shape, (index, slots), (top, end), foot, head);
             }
-            self.part_borders(slots, ((row_top, end), true), &merges.lines, part);
+            let foot_slots = shape.foot_part_slots(index, Above::Row, Cow::Borrowed(slots));
+            self.part_borders(&foot_slots, ((row_top, end), true), &merges.lines, part);
             // The lines that go on lie on this page until their part is placed.
-            self.fill_part(slots, &fills, (top, end), (mark.lines, stays_here));
+            self.fill_part(
+                slots,
+                (&fills, &merges.open),
+                (top, end, false),
+                (mark.lines, stays_here),
+            );
             self.part_outline(shape, (index, slots), (top, end), foot, rest);
             end
         };
@@ -472,7 +488,7 @@ impl Layout<'_> {
             shape,
             (index, later_above, next_above),
             (start_left, mark.lines),
-            &mut cells,
+            (&mut cells, merges),
             (top, end, fills),
         );
         self.finish_split_row(
@@ -668,8 +684,8 @@ impl Layout<'_> {
         }
         self.fill_part(
             &next_slots,
-            &fills,
-            (top, end),
+            (&fills, &[]),
+            (top, end, true),
             (from, |_, _: &PlacedLine| true),
         );
         let end = self.part_outline(shape, (index, &next_slots), (top, end), part, rest);
@@ -788,13 +804,16 @@ impl Layout<'_> {
     /// part's fills entries `fills`, one before each cell's part, below the part's top line, as
     /// a whole row fills them ([`Layout::put_cell_fills`]), each with its second fills over its
     /// lines of this page from the record `from` on that `keep` keeps ([`Layout::line_fills`]).
-    /// A cell that continues a merged region gets no fill there, and a target that leaves the
+    /// A cell that continues a merged region fills the part with the region's fill under the
+    /// region's content: from the part's top where the region goes on from the row above on
+    /// this page, into the region's fills entry among `regions`, and below the part's top line
+    /// where the part starts the page (`page_top`), into its own entry. A target that leaves the
     /// parts unfilled has no entries.
     fn fill_part(
         &mut self,
         slots: &[Slot],
-        fills: &[Option<FillsEntry>],
-        (top, end): (Length, Length),
+        (fills, regions): (&[Option<FillsEntry>], &[Open]),
+        (top, end, page_top): (Length, Length, bool),
         (from, keep): (usize, impl Fn(usize, &PlacedLine) -> bool),
     ) {
         let entries: Vec<FillsEntry> = fills.iter().flatten().copied().collect();
@@ -806,12 +825,47 @@ impl Layout<'_> {
             .map(|slot| self.line_fills(slot, from, &keep))
             .collect();
         let device = self.device;
-        let (fills, _) = cell_fills(
+        let inner = top + Shape::top_part(slots);
+        let (fills, under) = cell_fills(
             (slots, &self.context.quirks, |place| device.snap(place)),
-            (top, top + Shape::top_part(slots), end),
+            (if page_top { inner } else { top }, inner, end),
             &lines,
         );
         self.put_cell_fills(&entries, fills);
+        for (first, fill) in under {
+            if let Some(entry) = regions
+                .iter()
+                .find(|open| open.first == first)
+                .and_then(|open| open.fills)
+            {
+                self.items.put_region_fill(entry, fill);
+            } else if let Some(cell) = slots.iter().position(|slot| slot.first == first) {
+                let at = decisions::cell_fills_entry(&self.context.quirks, cell);
+                if let Some(&entry) = entries.get(at) {
+                    self.items.put_fills(entry, vec![fill]);
+                }
+            }
+        }
+    }
+
+    /// Moves the content of each merged region of `open` that a cell of `slots`, a row that
+    /// splits, goes on with, and whose content lies whole on this page, for its vertical
+    /// alignment in the region's part on this page, which ends at the row's part's end `end`
+    /// with the bottom margin of that cell.
+    fn align_open_parts(&mut self, slots: &[Slot], open: &[Open], end: Length) {
+        for open in open
+            .iter()
+            .filter(|open| open.carried.is_none() && !open.items.is_empty())
+        {
+            let Some(slot) = slots
+                .iter()
+                .find(|slot| slot.merged_above() && slot.first == open.first)
+            else {
+                continue;
+            };
+            let shift = align(open.align, end - slot.margins.bottom - open.align_bottom);
+            self.shift(open.items.clone(), self.device.snap(shift));
+        }
     }
 
     /// What lies above the parts of row `index` on later pages. They meet the last of the
@@ -1002,17 +1056,14 @@ impl Layout<'_> {
     /// The lowest bottom of a line of a row's part on the column/page after the one where the row
     /// splits. A row without merged cells goes on over as many pages as its content needs; a
     /// row with merged cells has no such limit, and its rest stays on the next page, but on a
-    /// target whose content of a merged cell goes on page by page only a row that a merged
-    /// cell goes on below.
+    /// target whose content of a merged cell goes on page by page every row splits so.
     fn later_limit(&self, shape: &Shape, index: usize, merges: &Merges) -> Length {
         let slots = shape.slots(index);
-        // On a target whose content of a merged cell goes on page by page, a row that ends
-        // the merged cells that it goes on with splits over the pages that it needs too.
-        let joined = if decisions::merged_content_pages(&self.context.quirks) {
-            slots.iter().any(|s| s.merged_below)
-        } else {
-            !merges.open.is_empty() || slots.iter().any(|s| s.merged_above() || s.merged_below)
-        };
+        // On a target whose content of a merged cell goes on page by page, a row that a merged
+        // cell goes on through, starts in or ends in splits over the pages that it needs too.
+        let joined = !decisions::merged_content_pages(&self.context.quirks)
+            && (!merges.open.is_empty()
+                || slots.iter().any(|s| s.merged_above() || s.merged_below));
         if joined {
             NO_LIMIT
         } else {
@@ -1033,7 +1084,7 @@ impl Layout<'_> {
         shape: &mut Shape,
         (index, later_above, above): (usize, Option<Above>, Above),
         (start_left, from): (Length, usize),
-        cells: &mut [SplitCell],
+        (cells, merges): (&mut [SplitCell], &mut Merges),
         (mut top, mut end, mut fills): (Length, Length, Vec<Option<FillsEntry>>),
     ) -> (Length, Length, Vec<Option<FillsEntry>>) {
         let parts = cells.iter().map(|c| c.later.len()).max().unwrap_or(0);
@@ -1046,14 +1097,16 @@ impl Layout<'_> {
                 if let Some(head) = head {
                     self.part_outline(shape, (index, &slots), (top, end), foot, head);
                 }
-                self.part_borders(&slots, span, &[], &shape.grid.table.part);
+                let foot_slots =
+                    shape.foot_part_slots(index, later_above.unwrap_or_default(), slots.clone());
+                self.part_borders(&foot_slots, span, &[], &shape.grid.table.part);
                 // The records of the parts not yet placed keep the page of the part before.
                 let placed = |record: usize, _: &PlacedLine| {
                     !cells.iter().any(|cell| {
                         (cell.later.iter().skip(part)).any(|later| later.records.contains(&record))
                     })
                 };
-                self.fill_part(&slots, &fills, (top, end), (from, placed));
+                self.fill_part(&slots, (&fills, &[]), (top, end, true), (from, placed));
                 self.part_outline(shape, (index, &slots), (top, end), foot, rest);
             }
             self.move_to(end);
@@ -1064,9 +1117,25 @@ impl Layout<'_> {
             top = self.y;
             end = top;
             fills.clear();
-            for cell in cells.iter_mut() {
+            let slots = Self::next_page_slots(shape, index, later_above);
+            let next = top + Shape::top_part(&slots);
+            for (slot, cell) in slots.iter().zip(cells.iter_mut()) {
                 fills.push(self.part_fills());
-                end = end.max(self.later_part(cell, part, top, dx));
+                // A region that goes on below the row takes its part on this page: a fills
+                // entry for its later cells before the content that the cell holds here.
+                let region = merges.open.iter().position(|open| open.first == slot.first);
+                let entry = region.map(|_| self.items.open_fills());
+                let start = self.items.len();
+                let holds = cell.later.get(part).is_some();
+                let bottom = self.later_part(cell, part, top, dx);
+                end = end.max(bottom);
+                if let Some(open) = region.and_then(|at| merges.open.get_mut(at)) {
+                    let bottom = if holds { bottom } else { next };
+                    open.items = start..self.items.len();
+                    open.fills = entry;
+                    open.bottom = bottom;
+                    open.align_bottom = bottom;
+                }
             }
         }
         (top, end, fills)
@@ -1224,7 +1293,7 @@ impl Layout<'_> {
                     next_end: next_part.bottom,
                     keeps: fragment.kept > 0 || stop.items.saturating_sub(fragment.drawn) > drawn,
                     continues: true,
-                    page_part: (!slot.merged_below).then_some((first..self.items.len(), end)),
+                    page_part: Some((first..self.items.len(), end)),
                     next_notes: next_part.notes,
                     later: parts.collect(),
                     carried_from: next_part.records.start,
@@ -1237,7 +1306,7 @@ impl Layout<'_> {
                 next_end: row_limits.next_top + slot.margins.top + slot.margins.bottom,
                 keeps: true,
                 continues: false,
-                page_part: (!slot.merged_below).then_some((first..self.items.len(), bottom)),
+                page_part: Some((first..self.items.len(), bottom)),
                 next_notes: PageNotes::default(),
                 later: Vec::new(),
                 carried_from: 0,

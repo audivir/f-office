@@ -3200,6 +3200,25 @@ pub enum SplitRowFills {
 }
 quirk!(SplitRowFills: Unfilled, EachPart);
 
+/// Which line a part of a row that splits between pages draws below it where the page's foot
+/// ends it, and keeps room for (`layout/table/split.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitPartFoot {
+    /// The row's own bottom line, as between two rows on one page: the cells' own bottom
+    /// border, else the table's inside border.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RowBottom,
+    /// The line of a row that ends a page, as below the table's last row: the cells' own bottom
+    /// border, else the table's bottom border, and no line where that border is `nil`.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    PageFoot,
+}
+quirk!(SplitPartFoot: RowBottom, PageFoot);
+
 /// In which order the cells of a table row paint their fills (`w:shd`) and their content
 /// (`layout/table/rows.rs`, `layout/table/split.rs`), which decides whether a later cell's fill
 /// lies over what an earlier cell draws past its side, such as a VML picture in line, which no
@@ -10860,6 +10879,8 @@ pub struct Quirks {
     pub(crate) merged_content_pages: MergedContentPages,
     /// See [`SplitRowFills`].
     pub(crate) split_row_fills: SplitRowFills,
+    /// See [`SplitPartFoot`].
+    pub(crate) split_part_foot: SplitPartFoot,
     /// See [`CellPaintOrder`].
     pub(crate) cell_paint_order: CellPaintOrder,
     /// See [`PagePartJunctions`].
@@ -11688,6 +11709,7 @@ pub const NAMES: &[&str] = &[
     LaterPartWidows::NAME,
     MergedContentPages::NAME,
     SplitRowFills::NAME,
+    SplitPartFoot::NAME,
     CellPaintOrder::NAME,
     PagePartJunctions::NAME,
     CellBoxLines::NAME,
@@ -12182,6 +12204,7 @@ impl Quirks {
             later_part_widows: one(variant)?,
             merged_content_pages: one(variant)?,
             split_row_fills: one(variant)?,
+            split_part_foot: one(variant)?,
             cell_paint_order: one(variant)?,
             page_part_junctions: one(variant)?,
             cell_box_lines: one(variant)?,
@@ -12644,6 +12667,7 @@ impl Quirks {
             |quirks| chosen(quirks.later_part_widows),
             |quirks| chosen(quirks.merged_content_pages),
             |quirks| chosen(quirks.split_row_fills),
+            |quirks| chosen(quirks.split_part_foot),
             |quirks| chosen(quirks.cell_paint_order),
             |quirks| chosen(quirks.page_part_junctions),
             |quirks| chosen(quirks.cell_box_lines),

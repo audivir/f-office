@@ -1262,6 +1262,11 @@ value = "EachPage"
 [quirks.SplitRowFills]
 value = "EachPart"
 
+# A part of a row that splits draws the line of a row that ends a page where the page's foot ends
+# it, as below the table's last row: the cells' own bottom border, else the table's.
+[quirks.SplitPartFoot]
+value = "PageFoot"
+
 # Each cell of a row paints its fill and then its content before the next cell does, so that a
 # later cell's fill lies over a VML picture that an earlier cell draws past its side.
 [quirks.CellPaintOrder]

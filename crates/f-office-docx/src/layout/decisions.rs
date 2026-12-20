@@ -111,9 +111,9 @@ use crate::quirks::{
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing,
     RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine,
-    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills,
-    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
-    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
+    ThaiDeviceSlots, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
     UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot,
     ZeroRevision,
 };
@@ -1731,6 +1731,17 @@ impl TableRules {
             SpacedTableBreaks::AroundTable => None,
             // quirk: SpacedTableBreaks::AroundPagePart (src/quirks.rs)
             SpacedTableBreaks::AroundPagePart => Some(lines),
+        }
+    }
+
+    /// Whether a part of a row that splits that a page's foot ends draws below it the line of a
+    /// row that ends a page, as below the table's last row, and keeps that line's room
+    /// (`SplitPartFoot::PageFoot`), rather than the row's own bottom line.
+    pub(in crate::layout) fn split_parts_page_foot(self) -> bool {
+        match self.0.split_part_foot {
+            SplitPartFoot::RowBottom => false,
+            // quirk: SplitPartFoot::PageFoot (src/quirks.rs)
+            SplitPartFoot::PageFoot => true,
         }
     }
 

@@ -1303,6 +1303,10 @@ value = "NextPage"
 [quirks.SplitRowFills]
 value = "Unfilled"
 
+# A part of a row that splits draws the row's own bottom line where the page's foot ends it.
+[quirks.SplitPartFoot]
+value = "RowBottom"
+
 # The fills of all the cells of a row come before the content of any of them.
 [quirks.CellPaintOrder]
 value = "RowFillsFirst"

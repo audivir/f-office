@@ -432,14 +432,42 @@ impl<'t> Shape<'t> {
     }
 
     /// The room below the content of a row that splits at a page's foot: the border below the
-    /// row, and in a table with cell spacing whose page parts the target closes as tables of
-    /// their own, the cells' bottom lines with the spacing below them and the line that closes
-    /// the part there (`TableGrid::page_part_lines`).
+    /// row, or where the target draws the line of a row that ends a page below such a part
+    /// ([`Self::foot_part_slots`]), that line's room ([`Self::foot_border`]); and in a table
+    /// with cell spacing whose page parts the target closes as tables of their own, the cells'
+    /// bottom lines with the spacing below them and the line that closes the part there
+    /// (`TableGrid::page_part_lines`).
     pub(super) fn split_foot_room(&self, row: usize) -> Length {
         match self.grid.page_part_lines(row) {
             Some((_, foot)) => Self::bottoms(self.slots(row)) + width(foot),
+            None if self.page_foot_parts(row) => self.foot_border(row),
             None => self.bottom_border(row),
         }
+    }
+
+    /// The cells of row `row` for a part of it that splits and that a page's foot ends, `slots`
+    /// as the part stands below `above` on its page: in a table without cell spacing, where the
+    /// target draws the line of a row that ends a page below such a part
+    /// (`TableRules::split_parts_page_foot`), the cells with that line below them, as below the
+    /// table's last row; else `slots`.
+    pub(super) fn foot_part_slots<'a>(
+        &'a self,
+        row: usize,
+        above: Above,
+        slots: Cow<'a, [Slot<'t>]>,
+    ) -> Cow<'a, [Slot<'t>]> {
+        if self.page_foot_parts(row) {
+            self.slots_at(row, PageEdges { above, foot: true })
+        } else {
+            slots
+        }
+    }
+
+    /// Whether a part of row `row` that splits and that a page's foot ends takes the line of a
+    /// row that ends a page below it: in a table without cell spacing, on a target that draws it
+    /// there (`TableRules::split_parts_page_foot`).
+    fn page_foot_parts(&self, row: usize) -> bool {
+        self.grid.row_spacing(row).is_none() && self.grid.table_rules.split_parts_page_foot()
     }
 
     /// What a row of a table with cell spacing holds below its cells' content: the largest of
