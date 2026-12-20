@@ -3286,12 +3286,103 @@ fn a_shaded_body_paragraph_fills_out_to_the_reach_of_its_border_lines() {
     // 1.5 pt, rounded down to whole device dots of 0.24 pt, is 6 units.
     let (fill, text) = ends(shaded);
     assert_eq!(fill, text - 6);
-    // In a table cell, the fill keeps to the indent.
+    // In a table cell with room inside its margins/indents, the fill also reaches 6 dots past
+    // the indent.
     let cell = format!(
         r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/></w:tcPr>{shaded}</w:tc></w:tr></w:tbl><w:p/>"#
     );
     let (fill, text) = ends(&cell);
-    assert!((fill - text).abs() <= 1, "{fill} {text}");
+    assert_eq!(fill, text - 6);
+}
+
+#[test]
+fn a_shaded_cell_paragraph_clamps_to_cell_inner_edges_and_spaced_boxes() {
+    let shaded_zero = r#"<w:p><w:pPr><w:shd w:val="clear" w:color="auto" w:fill="306785"/></w:pPr><w:r><w:t>X</w:t></w:r></w:p>"#;
+    let shaded_neg = r#"<w:p><w:pPr><w:ind w:left="-200" w:right="-200"/><w:shd w:val="clear" w:color="auto" w:fill="306785"/></w:pPr><w:r><w:t>X</w:t></w:r></w:p>"#;
+    let fill_color = f_office_paint::Rgb {
+        r: 48,
+        g: 103,
+        b: 133,
+    };
+    let find_fill = |body: &str| {
+        let list = lay_out(body, "", None);
+        let mut found = None;
+        for item in list.pages()[0].items() {
+            match item {
+                f_office_paint::Item::Rect(r) if r.color == fill_color => {
+                    found = Some((r.x.units(), (r.x + r.width).units()));
+                }
+                f_office_paint::Item::Group(g) => {
+                    for inner in &g.items {
+                        if let f_office_paint::Item::Rect(r) = inner
+                            && r.color == fill_color
+                        {
+                            found = Some((r.x.units(), (r.x + r.width).units()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        found.expect("shaded paragraph rect")
+    };
+    // Borderless cell with 0 margins: fill stops at cell grid edges (left=72 pt, right=252 pt).
+    let zero_mar = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+           <w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+           <w:tr><w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/>
+           <w:tcMar><w:left w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tcMar>
+           </w:tcPr>{shaded_zero}</w:tc></w:tr></w:tbl><w:p/>"#
+    );
+    let (l0, r0) = find_fill(&zero_mar);
+    let col_left = Length::from_points(72).unwrap().units();
+    let col_right = Length::from_points(252).unwrap().units();
+    assert!(
+        (l0 - col_left).abs() <= DOT,
+        "left clamped: {l0} vs {col_left}"
+    );
+    assert!(
+        (r0 - col_right).abs() <= DOT,
+        "right clamped: {r0} vs {col_right}"
+    );
+
+    // Negative indent (-200 twips) in a cell with 108-twip margins still clamps to the cell's
+    // 180 pt grid width rather than extending past the cell edges (the table shifts left by its
+    // 108-twip cell margin so the cell text aligns with the page margin).
+    let neg_ind = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>
+           <w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+           <w:tr><w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/>
+           <w:tcMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tcMar>
+           </w:tcPr>{shaded_neg}</w:tc></w:tr></w:tbl><w:p/>"#
+    );
+    let (ln, rn) = find_fill(&neg_ind);
+    assert_eq!(rn - ln, r0 - l0);
+
+    // Spaced table (tblCellSpacing=80, single sz=12 borders): negative indent clamps inside spaced box.
+    let spaced = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="3600" w:type="dxa"/><w:tblLayout w:type="fixed"/>
+           <w:tblCellSpacing w:w="80" w:type="dxa"/>
+           <w:tblBorders>
+             <w:top w:val="single" w:sz="12" w:color="404040"/>
+             <w:left w:val="single" w:sz="12" w:color="404040"/>
+             <w:bottom w:val="single" w:sz="12" w:color="404040"/>
+             <w:right w:val="single" w:sz="12" w:color="404040"/>
+           </w:tblBorders></w:tblPr>
+           <w:tblGrid><w:gridCol w:w="3600"/></w:tblGrid>
+           <w:tr><w:tc><w:tcPr><w:tcW w:w="3600" w:type="dxa"/>
+           <w:tcMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tcMar>
+           </w:tcPr>{shaded_neg}</w:tc></w:tr></w:tbl><w:p/>"#
+    );
+    let (ls, rs) = find_fill(&spaced);
+    // Clamped inside the spaced cell box: 2 * (2 * 4 pt spacing + 1.5 pt border) ≈ 19 pt narrower
+    // than the unspaced 180 pt cell despite -200 twip negative indents on both sides.
+    assert!(
+        rs - ls < (r0 - l0) - Length::from_points(15).unwrap().units(),
+        "spaced fill width {} should be clamped inside spaced box (< {} - 15 pt)",
+        rs - ls,
+        r0 - l0
+    );
 }
 
 #[test]

@@ -4344,29 +4344,13 @@ impl Layout<'_> {
             Some(part_top) => (None, part_top),
             None => (entry, top),
         };
-        // In the body, the fill reaches as far as the top and bottom lines, whether the
-        // paragraph has them or not. In a table cell, it fills between the indents, and out to
-        // a side's border.
-        let (left, right) = match (self.column.cell.is_some(), props.borders()) {
-            (false, _) => self.border_edges(props),
-            (true, None) => self.indented_ends(props),
-            (true, Some(borders)) => {
-                let (left, right) = self.indented_ends(props);
-                let (border_left, border_right) = self.border_edges(props);
-                (
-                    if borders.left.is_some() {
-                        border_left
-                    } else {
-                        left
-                    },
-                    if borders.right.is_some() {
-                        border_right
-                    } else {
-                        right
-                    },
-                )
-            }
-        };
+        // The fill reaches as far as the top and bottom border lines, whether the paragraph has
+        // them or not; inside a table cell, it stops at the cell's inner horizontal edges.
+        let (mut left, mut right) = self.border_edges(props);
+        if let Some((cell_left, cell_right)) = self.column.cell_fill_edges {
+            left = left.max(cell_left);
+            right = right.min(cell_right).max(left);
+        }
         // The fill's top and bottom lie on the nearest dots, as the border lines do, so that a
         // fill right below a line starts at the line's lower edge.
         let (y, bottom) = (

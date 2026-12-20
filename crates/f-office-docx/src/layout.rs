@@ -1966,6 +1966,9 @@ struct Column {
     /// Inside an upright table cell, the horizontal inner box `(left, width)` inside its borders
     /// without cell margins, used as the `w:horzAnchor="page"` anchor for nested floating tables.
     cell_box: Option<(Length, Length)>,
+    /// Inside an upright table cell, the device-snapped `(left, right)` inner horizontal edges
+    /// of the cell's border box, clamping paragraph shading inside the cell.
+    cell_fill_edges: Option<(Length, Length)>,
     /// Whether this column lies inside a cell of a `w:tblLayout="fixed"` table (inherited by
     /// nested tables whose own `w:tblLayout` is omitted).
     in_fixed_table: bool,
@@ -1981,6 +1984,7 @@ impl Column {
             origin: left,
             cell: None,
             cell_box: None,
+            cell_fill_edges: None,
             in_fixed_table: false,
         }
     }

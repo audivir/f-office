@@ -25,49 +25,29 @@ use crate::params;
 use crate::props::{Border, BorderStyle, DashStyle, LineStyle};
 
 impl Layout<'_> {
-    /// The inner corner box of `slot`'s cell in a row with top `top`, inner top `inner` (below
-    /// the row's top border band), and bottom `bottom`: the rectangle whose opposite corners
-    /// `w:tl2br` and `w:tr2bl` connect.
-    pub(in crate::layout::table) fn cell_diagonal_box(
-        &self,
-        slot: &Slot,
-        top: RowTop,
-        inner: Length,
-        bottom: Length,
-    ) -> Edges<Length> {
+    /// The device-snapped `(left, right)` inner horizontal edges of `slot`'s cell border box,
+    /// handling spaced tables, borderless cells, and right-to-left (`w:bidiVisual`) tables.
+    pub(in crate::layout::table) fn cell_horizontal_inner(&self, slot: &Slot) -> (Length, Length) {
         if let Some(gaps) = slot.gaps {
-            let room = self.cell_box_place(slot, gaps, (top.at, bottom));
+            let room = self.cell_box_place(slot, gaps, (Length::ZERO, Length::ZERO));
             let own_differs = slot.box_lines != slot.borders;
             let place = if own_differs {
-                self.drawn_box(slot, gaps, top.at, &room)
+                self.drawn_box(slot, gaps, Length::ZERO, &room)
             } else {
                 room
             };
             let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
-            let (left, right, top_y, bottom_y) =
-                if decisions::spaced_box_corner_squares(&self.context.quirks) {
-                    let snapped = place.snapped(&self.device);
-                    let bands = self.cell_box_bands(slot, gaps, &place, &snapped, &b, own_differs);
-                    (
-                        bands[1].as_ref().map_or(snapped.left, Band::inner_edge),
-                        bands[3].as_ref().map_or(snapped.right, Band::inner_edge),
-                        bands[0].as_ref().map_or(snapped.top, Band::inner_edge),
-                        bands[2].as_ref().map_or(snapped.bottom, Band::inner_edge),
-                    )
-                } else {
-                    (
-                        place.left + width(b.left),
-                        place.right - width(b.right),
-                        place.top + width(b.top),
-                        place.bottom - width(b.bottom),
-                    )
-                };
-            return Edges {
-                left: left.min(right),
-                right: left.max(right),
-                top: top_y.min(bottom_y),
-                bottom: top_y.max(bottom_y),
+            let (left, right) = if decisions::spaced_box_corner_squares(&self.context.quirks) {
+                let snapped = place.snapped(&self.device);
+                let bands = self.cell_box_bands(slot, gaps, &place, &snapped, &b, own_differs);
+                (
+                    bands[1].as_ref().map_or(snapped.left, Band::inner_edge),
+                    bands[3].as_ref().map_or(snapped.right, Band::inner_edge),
+                )
+            } else {
+                (place.left + width(b.left), place.right - width(b.right))
             };
+            return (left.min(right), left.max(right));
         }
         let (left_side, left_center, right_side, right_center) = if slot.left <= slot.right {
             (
@@ -99,11 +79,48 @@ impl Layout<'_> {
             .map(|part| part.start)
             .min()
             .unwrap_or(right_center);
-        let top_y = self.top_line_dot(top, inner - top.at);
-        let bottom_y = self.device.snap(bottom);
+        (left.min(right), left.max(right))
+    }
+
+    /// The inner corner box of `slot`'s cell in a row with top `top`, inner top `inner` (below
+    /// the row's top border band), and bottom `bottom`: the rectangle whose opposite corners
+    /// `w:tl2br` and `w:tr2bl` connect.
+    pub(in crate::layout::table) fn cell_diagonal_box(
+        &self,
+        slot: &Slot,
+        top: RowTop,
+        inner: Length,
+        bottom: Length,
+    ) -> Edges<Length> {
+        let (left, right) = self.cell_horizontal_inner(slot);
+        let (top_y, bottom_y) = if let Some(gaps) = slot.gaps {
+            let room = self.cell_box_place(slot, gaps, (top.at, bottom));
+            let own_differs = slot.box_lines != slot.borders;
+            let place = if own_differs {
+                self.drawn_box(slot, gaps, top.at, &room)
+            } else {
+                room
+            };
+            let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
+            if decisions::spaced_box_corner_squares(&self.context.quirks) {
+                let snapped = place.snapped(&self.device);
+                let bands = self.cell_box_bands(slot, gaps, &place, &snapped, &b, own_differs);
+                (
+                    bands[0].as_ref().map_or(snapped.top, Band::inner_edge),
+                    bands[2].as_ref().map_or(snapped.bottom, Band::inner_edge),
+                )
+            } else {
+                (place.top + width(b.top), place.bottom - width(b.bottom))
+            }
+        } else {
+            (
+                self.top_line_dot(top, inner - top.at),
+                self.device.snap(bottom),
+            )
+        };
         Edges {
-            left: left.min(right),
-            right: left.max(right),
+            left,
+            right,
             top: top_y.min(bottom_y),
             bottom: top_y.max(bottom_y),
         }

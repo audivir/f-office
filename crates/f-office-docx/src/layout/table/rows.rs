@@ -1435,8 +1435,10 @@ impl Layout<'_> {
             };
         }
         let origin = self.column.origin;
-        let outer_column = std::mem::replace(&mut self.column, slot.column(&self.context.quirks));
-        self.column.origin = origin;
+        let mut cell_column = slot.column(&self.context.quirks);
+        cell_column.origin = origin;
+        cell_column.cell_fill_edges = Some(self.cell_horizontal_inner(slot));
+        let outer_column = std::mem::replace(&mut self.column, cell_column);
         let carried = self
             .table_twips
             .row

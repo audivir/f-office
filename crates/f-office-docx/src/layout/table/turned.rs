@@ -107,6 +107,7 @@ impl Layout<'_> {
                 within: Within::TurnedFrame(dots, turn, glyphs),
                 origin,
                 cell_box: None,
+                cell_fill_edges: None,
                 ..upright.clone()
             },
         );

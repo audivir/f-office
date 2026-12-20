@@ -370,6 +370,7 @@ impl Slot<'_> {
                 ..self.style.clone()
             })),
             cell_box,
+            cell_fill_edges: None,
             in_fixed_table: self.table_layout == Some(crate::table::TableLayout::Fixed),
         }
     }
@@ -1371,6 +1372,7 @@ impl Layout<'_> {
             width,
             cell: None,
             cell_box: None,
+            cell_fill_edges: None,
             ..self.column.clone()
         };
         let context = self.shape_context();
