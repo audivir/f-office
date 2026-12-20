@@ -1703,7 +1703,7 @@ impl<'t> TableGrid<'t> {
                 .filter(|side| *side != Side::None)
                 .or(table_bottom)
                 .and_then(Side::line)
-                .map(|border| self.table_rules.table_border(border));
+                .map(|border| self.device.drawn_border(border));
             let top_b = border_room(borders.top, side_space(own.top));
             let bot_b = border_room(bottom, side_space(own.bottom));
             let m = self.own_margins(row, *span);
@@ -1774,7 +1774,7 @@ impl<'t> TableGrid<'t> {
         own.filter(|side| *side != Side::None)
             .or(table)
             .and_then(Side::line)
-            .map(|border| self.table_rules.table_border(border))
+            .map(|border| self.device.drawn_border(border))
     }
 
     /// The lines of the own box of the cell of `span` in row `row` of a table with cell
@@ -1813,7 +1813,7 @@ impl<'t> TableGrid<'t> {
     /// The drawn border of a border side, applying this table's target border rules.
     fn side_border(&self, side: Option<Side>) -> Option<Border> {
         side.and_then(Side::line)
-            .map(|border| self.table_rules.table_border(border))
+            .map(|border| self.device.drawn_border(border))
     }
 
     /// The resolved diagonal borders (`w:tl2br` and `w:tr2bl`) of the cell of `span` in row

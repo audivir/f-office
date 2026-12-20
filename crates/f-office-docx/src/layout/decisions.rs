@@ -93,9 +93,9 @@ use crate::quirks::{
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
-    BorderWidthUnit, CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace,
-    CellFillRows, CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom,
-    CellTopBand, CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
+    CarriedMergeMove, CellBreak, CellClip, CellDrawingBounds, CellEndListSpace, CellFillRows,
+    CellFillSides, CellFrames, CellLineFills, CellPaintOrder, CellTextRoom, CellTopBand,
+    CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
@@ -1967,23 +1967,6 @@ impl TableRules {
             StyleRegionBorders::EachCell => None,
             // quirk: StyleRegionBorders::Blocks (src/quirks.rs)
             StyleRegionBorders::Blocks => Some(blocks()),
-        }
-    }
-
-    /// The side `border` of a table or a cell as the table takes it, for its lines and for the
-    /// room that it takes: with its line cut to whole twips before its lines and gaps are taken
-    /// from it where the target holds a border's width in whole twips
-    /// (`BorderWidthUnit::WholeTwips`), as it holds a paragraph border's.
-    pub(in crate::layout) fn table_border(self, border: Border) -> Border {
-        // quirk: ThreeDBorders::OneLine (src/quirks.rs)
-        let border = match self.0.three_d_borders {
-            crate::quirks::ThreeDBorders::OneLine => border.as_one_line(),
-            crate::quirks::ThreeDBorders::Bands => border,
-        };
-        match self.0.border_width_unit {
-            BorderWidthUnit::EighthPoints => border,
-            // quirk: BorderWidthUnit::WholeTwips (src/quirks.rs)
-            BorderWidthUnit::WholeTwips => border.in_whole_twips(),
         }
     }
 }
