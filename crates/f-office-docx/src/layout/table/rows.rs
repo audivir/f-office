@@ -23,7 +23,7 @@ use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
 use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{
-    CellRests, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TableTwips, TwipsRest,
+    CellRests, Column, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TableTwips, TwipsRest,
 };
 use crate::numbering::ListCounters;
 use crate::props::ShadingFill;
@@ -1434,10 +1434,7 @@ impl Layout<'_> {
                 align: empty,
             };
         }
-        let origin = self.column.origin;
-        let mut cell_column = slot.column(&self.context.quirks);
-        cell_column.origin = origin;
-        cell_column.cell_fill_edges = Some(self.cell_horizontal_inner(slot));
+        let cell_column = self.cell_column(slot);
         let outer_column = std::mem::replace(&mut self.column, cell_column);
         let carried = self
             .table_twips
@@ -1554,6 +1551,15 @@ impl Layout<'_> {
             row: row_bottom,
             align: align_bottom,
         }
+    }
+
+    /// Layout column for an upright table cell, keeping the enclosing page-column origin and
+    /// recording the cell's inner horizontal border edges for paragraph shading clamps.
+    fn cell_column(&self, slot: &Slot) -> Column {
+        let mut column = slot.column(&self.context.quirks);
+        column.origin = self.column.origin;
+        column.cell_fill_edges = Some(self.cell_horizontal_inner(slot));
+        column
     }
 
     /// Blocks of `cell` that take room in the row: like [`crate::table::Cell::shown_blocks`],
