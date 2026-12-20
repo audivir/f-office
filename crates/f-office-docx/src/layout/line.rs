@@ -1605,18 +1605,16 @@ impl Layout<'_> {
     }
 
     /// The unified `(top, bottom)` vertical band for run highlights (`w:highlight`) and run
-    /// shading (`w:rPr/w:shd`) on `line`, in whole device dots anchored to the line box's exact
-    /// edges `(line_top, line_bottom)`:
+    /// shading (`w:rPr/w:shd`) on `line`, in whole device dots:
     ///
-    /// - Under `Exact` spacing or short multiple spacing (`Auto(n)` with `n < LINE`), fills the
-    ///   full line box `(line_top, line_bottom)`.
-    /// - Under `Auto` spacing above single (`n > LINE`), or single/effective-single spacing
-    ///   followed by paragraph space after (`spaced`), extra room lies below the text, so the
-    ///   band runs from `line_top` down by `snap(single)`.
-    /// - Under unspaced single/effective-single spacing (`!spaced`), fills `(line_top, line_bottom)`
-    ///   so consecutive highlighted lines tile with zero 1-dot gaps or overlaps.
-    /// - Under `AtLeast` spacing taller than `single`, extra room lies above the text, so the
-    ///   band runs from `line_bottom` up by `snap(single)` (clamped to `line_top`).
+    /// - Under `Exact` spacing, short multiple spacing (`Auto(n)` with `n < LINE`), or unspaced
+    ///   single / effective-single spacing (`!spaced`), fills the exact rounded line box
+    ///   `(line_top, line_bottom)` so consecutive lines tile with zero 1-dot gaps or overlaps.
+    /// - Under `Auto` spacing above single (`n > LINE`), `AtLeast` spacing taller than `single`,
+    ///   or single spacing followed by paragraph space after (`spaced`), anchors to the drawn
+    ///   baseline `base` as `(base - (snap(single) - snap(descent)), base + snap(descent))`, so
+    ///   extra spacing above (`atLeast`) or below (`auto > 1` / `after`) stays outside the band
+    ///   while inheriting the baseline's exact box-top rounding.
     /// - On a document line grid, keeps the text band around the drawn baseline `base`.
     fn highlight_band(
         &self,
@@ -1630,29 +1628,21 @@ impl Layout<'_> {
             return self.line_text_band(line, size, base);
         }
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
-        let rests = (self.y_rest, self.twips_here());
-        let (line_top, line_bottom) =
-            height::line_box_dots(&self.device, self.y, size, self.ties(), rests);
         let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
         let spaced =
             last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
-        if let LineSpacing::AtLeast(h) = rule
-            && h > single
-        {
-            return (
-                (line_bottom - self.device.snap(single)).max(line_top),
-                line_bottom,
-            );
-        }
-        let from_top = match rule {
-            LineSpacing::Auto(n) => n > LINE || (n == LINE && spaced),
-            LineSpacing::AtLeast(_) => spaced,
+        let around_base = match rule {
             LineSpacing::Exact(_) => false,
+            LineSpacing::Auto(n) => n > LINE || (n == LINE && spaced),
+            LineSpacing::AtLeast(h) => h > single || spaced,
         };
-        if from_top {
-            (line_top, line_top + self.device.snap(single))
+        if around_base {
+            let below = self.device.snap(size.descent);
+            let above = (self.device.snap(single) - below).max(Length::ZERO);
+            (base - above, base + below)
         } else {
-            (line_top, line_bottom)
+            let rests = (self.y_rest, self.twips_here());
+            height::line_box_dots(&self.device, self.y, size, self.ties(), rests)
         }
     }
 
