@@ -1,6 +1,6 @@
 //! The look of a run's glyphs from its properties: size, rise, scale, spacing and colors.
 
-use f_office_paint::{Join, Outline, Rgb};
+use f_office_paint::Rgb;
 use f_office_units::scale::PERCENT;
 use f_office_units::{Length, div_round_i128, saturated};
 
@@ -11,8 +11,7 @@ use super::{
 use crate::FaceMetrics;
 use crate::grid::{Dot, Rounding};
 use crate::props::{
-    Color, Highlight, MathScript, MathStep, MathStyle, OutlineColor, RunProps, TextOutline,
-    VerticalAlign,
+    Color, Highlight, MathScript, MathStep, MathStyle, RunProps, TextOutline, VerticalAlign,
 };
 use crate::styles::FullWidthSpacing;
 
@@ -551,21 +550,15 @@ pub(super) fn background(props: &RunProps, settings: &ShaperSettings) -> Option<
         .or_else(|| props.shading.and_then(Color::rgb))
 }
 
-/// The line along the glyph outlines of a run, with round joins. A line in a color of the
-/// theme takes the color that the target's `settings` give it
-/// ([`ShaperSettings::theme_outline_color`]).
-pub(super) fn outline(props: &RunProps, settings: &ShaperSettings) -> Option<Outline> {
+/// The line along the glyph outlines of a run, with round joins, and its vector-path fill color
+/// when the target draws outlined runs as vector paths ([`ShaperSettings::solid_outline`]).
+pub(super) fn outline(
+    props: &RunProps,
+    fill: Rgb,
+    settings: &ShaperSettings,
+) -> Option<super::decisions::OutlinedRunLook> {
     match props.outline? {
         TextOutline::None => None,
-        TextOutline::Solid { width, color } => Some(Outline {
-            width,
-            color: match color {
-                OutlineColor::Rgb([r, g, b]) => Rgb { r, g, b },
-                OutlineColor::Scheme(theme) => {
-                    settings.theme_outline_color(theme, self::color(props))
-                }
-            },
-            join: Join::Round,
-        }),
+        TextOutline::Solid { width, color } => Some(settings.solid_outline(width, color, fill)),
     }
 }

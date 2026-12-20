@@ -20,11 +20,11 @@ use crate::body::{BaseBox, RowSpacing};
 use crate::font_choice::HELVETICA;
 use crate::params::{
     ADVANCE_PARTS_PER_POINT, HIGHLIGHT_COLORS, MATH_MATRIX_ONE_AND_A_HALF, OUTLINE_THEME_COLOR,
-    SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
+    OUTLINED_TEXT_SRGB_DROPS, SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
 };
 use crate::props::{
-    EastAsianScript, HighlightColor, RunProps, Strike, TextGlow, TextReflection, TextShadow,
-    ThemeBidiScript, Underline,
+    EastAsianScript, HighlightColor, OutlineColor, RunProps, Strike, TextGlow, TextReflection,
+    TextShadow, ThemeBidiScript, Underline,
 };
 use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
@@ -54,6 +54,40 @@ pub(crate) enum Invisible {
     /// layout makes a mark without width that sizes the line when a character comes before
     /// it in the paragraph.
     Joined,
+}
+
+/// The resolved outline and optional vector-path fill color of a run with a solid
+/// `w14:textOutline`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OutlinedRunLook {
+    /// The drawn outline along the glyph contours.
+    pub(super) outline: f_office_paint::Outline,
+    /// The sRGB-rounded fill color when the target draws the outlined run as vector paths at
+    /// exact device coordinates (`GroupPlaces::Own`), or `None` when it stays on the text writer.
+    pub(super) path_fill: Option<f_office_paint::Rgb>,
+}
+
+/// Applies the single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> `floor(s * 255)`
+/// round-trip to an 8-bit RGB color, using the 256-bit drop mask in
+/// [`OUTLINED_TEXT_SRGB_DROPS`].
+pub(super) fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rgb {
+    fn channel(u: u8) -> u8 {
+        let [w0, w1, w2, w3] = OUTLINED_TEXT_SRGB_DROPS;
+        let bits = u64::BITS;
+        let bit = u32::from(u) % bits;
+        let word = match u32::from(u) / bits {
+            0 => w0,
+            1 => w1,
+            2 => w2,
+            _ => w3,
+        };
+        if (word >> bit) & 1 != 0 { u - 1 } else { u }
+    }
+    f_office_paint::Rgb {
+        r: channel(rgb.r),
+        g: channel(rgb.g),
+        b: channel(rgb.b),
+    }
 }
 
 /// The drawn text effects of a run resolved for the current target.
@@ -443,24 +477,64 @@ impl ShaperSettings {
         }
     }
 
-    /// The color of the line along a run's glyphs whose solid fill names a color of the theme:
-    /// yellow where the target draws every such line yellow (`TextOutlineColor::Yellow`), and
-    /// where it draws the theme's color (`TextOutlineColor::Theme`) that color, `theme`, as the
-    /// reader resolved it in the document's theme, or the run's text color `text` where the
-    /// reader resolved none.
-    pub(super) fn theme_outline_color(
+    /// The outline and vector-path fill of a run with a solid `w14:textOutline` (`width`,
+    /// `outline_color`) over fill color `fill`: under `TextOutlineColor::Yellow`, theme outlines
+    /// take `OUTLINE_THEME_COLOR` and the run stays on the text writer; under
+    /// `TextOutlineColor::Theme`, unresolved theme outlines fall back to `fill`, and any
+    /// positive-width outline (`width > 0`) runs through the vector-path pipeline (exact device
+    /// coordinates without text-writer offsets, and single-precision sRGB round-trip on both fill
+    /// and stroke colors).
+    pub(super) fn solid_outline(
         self,
-        theme: Option<[u8; 3]>,
-        text: f_office_paint::Rgb,
-    ) -> f_office_paint::Rgb {
+        width: Length,
+        outline_color: OutlineColor,
+        fill: f_office_paint::Rgb,
+    ) -> OutlinedRunLook {
         match self.quirks.text_outline_color {
             TextOutlineColor::Yellow => {
-                let [r, g, b] = OUTLINE_THEME_COLOR;
-                f_office_paint::Rgb { r, g, b }
+                let stroke = match outline_color {
+                    OutlineColor::Rgb([r, g, b]) => f_office_paint::Rgb { r, g, b },
+                    OutlineColor::Scheme(_) => {
+                        let [r, g, b] = OUTLINE_THEME_COLOR;
+                        f_office_paint::Rgb { r, g, b }
+                    }
+                };
+                OutlinedRunLook {
+                    outline: f_office_paint::Outline {
+                        width,
+                        color: stroke,
+                        join: f_office_paint::Join::Round,
+                    },
+                    path_fill: None,
+                }
             }
             // quirk: TextOutlineColor::Theme (src/quirks.rs)
             TextOutlineColor::Theme => {
-                theme.map_or(text, |[r, g, b]| f_office_paint::Rgb { r, g, b })
+                let stroke = match outline_color {
+                    OutlineColor::Rgb([r, g, b]) => f_office_paint::Rgb { r, g, b },
+                    OutlineColor::Scheme(theme) => {
+                        theme.map_or(fill, |[r, g, b]| f_office_paint::Rgb { r, g, b })
+                    }
+                };
+                if width > Length::ZERO {
+                    OutlinedRunLook {
+                        outline: f_office_paint::Outline {
+                            width,
+                            color: outlined_text_srgb(stroke),
+                            join: f_office_paint::Join::Round,
+                        },
+                        path_fill: Some(outlined_text_srgb(fill)),
+                    }
+                } else {
+                    OutlinedRunLook {
+                        outline: f_office_paint::Outline {
+                            width,
+                            color: stroke,
+                            join: f_office_paint::Join::Round,
+                        },
+                        path_fill: None,
+                    }
+                }
             }
         }
     }

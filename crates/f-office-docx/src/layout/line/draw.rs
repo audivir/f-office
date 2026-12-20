@@ -2245,9 +2245,7 @@ impl Layout<'_> {
         }
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
-        let outlined_colors =
-            decisions::outlined_text_path_colors(&self.context.quirks, face.color, face.outline);
-        if outlined_colors.is_some() {
+        if face.outline_path_fill.is_some() {
             run.use_device_xs();
         }
         let pieces = std::mem::take(&mut run.pieces);
@@ -2259,23 +2257,22 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            self.emit_glyph_run(&face, glyphs, &horizontal, pushed, outlined_colors);
+            self.emit_glyph_run(&face, glyphs, &horizontal, pushed);
         }
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
-    /// and vector-path outlined text placement/sRGB round-trip when `outlined_colors` is `Some`.
+    /// and vector-path outlined text placement/sRGB round-trip when `face.outline_path_fill` is
+    /// `Some`.
     fn emit_glyph_run(
         &mut self,
         face: &Face,
         mut glyphs: GlyphRun,
         horizontal: &[HorizontalPlace],
         pushed: Length,
-        outlined_colors: Option<(f_office_paint::Rgb, Outline)>,
     ) {
-        if let Some((fill, outline)) = outlined_colors {
+        if let Some(fill) = face.outline_path_fill {
             glyphs.color = fill;
-            glyphs.outline = Some(outline);
         }
         let mut items = Vec::new();
         match (self.east_asian_axis, self.column.within) {
@@ -2323,7 +2320,7 @@ impl Layout<'_> {
                 glyphs,
             )),
         }
-        if outlined_colors.is_some() && !items.is_empty() {
+        if face.outline_path_fill.is_some() && !items.is_empty() {
             self.items.push(Item::Group(Group {
                 items,
                 clip: None,
@@ -8158,29 +8155,25 @@ mod tests {
     }
 
     #[test]
-    fn outlined_text_srgb_matches_float32_srgb_round_trip() {
-        use f_office_paint::Rgb;
-
-        const DROPS: [u8; 62] = [
-            11, 12, 13, 18, 24, 31, 32, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
-            49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 97, 114, 115, 116, 117,
-            118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 132, 187, 215, 241, 243, 245, 247,
-            249, 251, 253,
-        ];
-        for u in 0_u8..=255 {
-            let expected = if DROPS.contains(&u) { u - 1 } else { u };
-            let out = crate::layout::decisions::outlined_text_srgb(Rgb { r: u, g: u, b: u });
-            assert_eq!((out.r, out.g, out.b), (expected, expected, expected), "{u}");
-        }
-    }
-
-    #[test]
     fn outlined_run_keeps_device_places_and_srgb_colors_under_theme_outline() {
         use crate::grid::Advances;
-        use crate::layout::testing::{NORMAL, on_base_with, pass_with};
+        use crate::layout::testing::{Fake, NORMAL, on_base_with, pass_on};
         use crate::numbering::Numbering;
         use crate::quirks::TextOutlineColor;
-        use f_office_paint::{GroupPlaces, Item, Offset, Rgb, Writer, WriterOffset};
+        use crate::text::ShaperSettings;
+        use f_office_paint::{GlyphRun, GroupPlaces, Item, Offset, Rgb, Writer, WriterOffset};
+
+        fn find_own_outlined(items: &[Item]) -> Option<&GlyphRun> {
+            items.iter().find_map(|item| match item {
+                Item::Group(group) if group.places == GroupPlaces::Own => {
+                    group.items.iter().find_map(|inner| match inner {
+                        Item::Glyphs(run) if run.outline.is_some() => Some(run),
+                        _ => None,
+                    })
+                }
+                _ => None,
+            })
+        }
 
         let shift = WriterOffset::EveryPage(Offset::Share {
             share: 100,
@@ -8195,6 +8188,7 @@ mod tests {
             point_steps: None,
             start: shift,
         });
+        let shaper = ShaperSettings::base_with(|p| p.with_variant(TextOutlineColor::Theme));
         let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
         let body = format!(
             concat!(
@@ -8205,45 +8199,26 @@ mod tests {
             ),
             w14 = w14
         );
-        let mut list = pass_with(
+        let mut list = pass_on(
             &body,
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            (device, quirks),
+            (device, quirks, crate::layout::EarlierPass::default()),
+            &(&Fake, shaper),
         )
         .list;
-        let baseline_before = |items: &[Item]| {
-            items
-                .iter()
-                .find_map(|item| match item {
-                    Item::Group(group) if group.places == GroupPlaces::Own => {
-                        group.items.iter().find_map(|inner| match inner {
-                            Item::Glyphs(run) if run.outline.is_some() => Some(run.glyphs[0].y),
-                            _ => None,
-                        })
-                    }
-                    _ => None,
-                })
-                .expect("outlined run")
-        };
-        let own_y_before = baseline_before(list.pages()[0].items());
+        let own_y_before = find_own_outlined(list.pages()[0].items())
+            .expect("outlined run")
+            .glyphs[0]
+            .y;
         Writer::new(Length::from_units(1))
             .unwrap()
             .with_horizontal_offset(shift)
             .with_vertical_offset(shift)
             .finish(&mut list);
         let items = list.pages()[0].items();
-        let own_run = items.iter().find_map(|item| match item {
-            Item::Group(group) if group.places == GroupPlaces::Own => {
-                group.items.iter().find_map(|inner| match inner {
-                    Item::Glyphs(run) if run.outline.is_some() => Some(run),
-                    _ => None,
-                })
-            }
-            _ => None,
-        });
-        let own_run = own_run.expect("outlined run wrapped in GroupPlaces::Own");
+        let own_run = find_own_outlined(items).expect("outlined run wrapped in GroupPlaces::Own");
         assert_eq!(own_run.glyphs[0].x, Length::from_points(72).unwrap());
         assert_eq!(own_run.glyphs[0].y, own_y_before);
         assert_eq!(
@@ -8251,7 +8226,7 @@ mod tests {
             Rgb {
                 r: 246,
                 g: 202,
-                b: 172,
+                b: 172
             }
         );
         assert_eq!(
@@ -8259,21 +8234,23 @@ mod tests {
             Rgb {
                 r: 237,
                 g: 124,
-                b: 48,
+                b: 48
             }
         );
-        let plain_run = items.iter().find_map(|item| match item {
-            Item::Glyphs(run) if run.outline.is_none() => Some(run),
-            _ => None,
-        });
-        let plain_run = plain_run.expect("plain top-level GlyphRun");
+        let plain_run = items
+            .iter()
+            .find_map(|item| match item {
+                Item::Glyphs(run) if run.outline.is_none() => Some(run),
+                _ => None,
+            })
+            .expect("plain top-level GlyphRun");
         assert!(plain_run.glyphs[0].x > Length::from_points(72).unwrap());
         assert_eq!(
             plain_run.color,
             Rgb {
                 r: 247,
                 g: 202,
-                b: 172,
+                b: 172
             }
         );
     }

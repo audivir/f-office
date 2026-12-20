@@ -2521,7 +2521,7 @@ impl<'a> Shaper<'a> {
     pub(crate) fn draws_text_effects(&self, props: &RunProps) -> (bool, bool, bool, bool) {
         let effects = self.settings.drawn_text_effects(
             props,
-            outline(props, &self.settings),
+            outline(props, color(props), &self.settings).map(|o| o.outline),
             Length::ZERO,
             (Length::ZERO, Length::ZERO, Length::ZERO),
         );
@@ -3177,6 +3177,7 @@ impl<'a> Shaper<'a> {
                 ..self.math_face(props, in_fraction, math_font, math_em)
             },
             outline: None,
+            outline_path_fill: None,
             text_fill: DrawnTextFill::Solid,
             effect: props.effect.unwrap_or(false),
             shadow_room: ShadowRoom::default(),
@@ -3230,7 +3231,9 @@ impl<'a> Shaper<'a> {
     fn apply_face_effects(&mut self, face: &mut Face, props: &RunProps) {
         let line_metrics = (face.ascent(), face.descent(), face.line_size);
         let (color, mut text_fill) = self.resolve_text_fill(props);
-        let mut drawn_outline = outline(props, &self.settings);
+        let resolved_outline = outline(props, color, &self.settings);
+        let mut drawn_outline = resolved_outline.map(|o| o.outline);
+        let outline_path_fill = resolved_outline.and_then(|o| o.path_fill);
         let effects =
             self.settings
                 .drawn_text_effects(props, drawn_outline, face.size, line_metrics);
@@ -3263,6 +3266,7 @@ impl<'a> Shaper<'a> {
         face.lines.under_color = props.underline_color.and_then(crate::props::Color::rgb);
         face.text_fill = text_fill;
         face.outline = drawn_outline;
+        face.outline_path_fill = outline_path_fill;
         face.color_emoji = if matches!(props.color, None | Some(crate::props::Color::Auto))
             && face.text_fill == DrawnTextFill::Solid
             && face.outline.is_none()

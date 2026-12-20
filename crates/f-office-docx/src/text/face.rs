@@ -50,6 +50,10 @@ pub struct Face {
     pub math: MathFace,
     /// The line along the outline of each glyph, if any.
     pub outline: Option<Outline>,
+    /// The sRGB-rounded fill color of a `w14:textOutline` run that the target draws as vector
+    /// paths at exact device coordinates (`GroupPlaces::Own`), without the text writer's page
+    /// offsets or adjustments.
+    pub(crate) outline_path_fill: Option<Rgb>,
     /// How each glyph's interior is filled (`w14:textFill`).
     pub text_fill: DrawnTextFill,
     /// Whether the run has an effect that F-Office does not draw, such as a reflection.
@@ -1682,6 +1686,7 @@ impl Face {
             raised: Length::ZERO,
             math: MathFace::default(),
             outline: None,
+            outline_path_fill: None,
             text_fill: DrawnTextFill::Solid,
             effect: false,
             shadow_room: ShadowRoom::default(),

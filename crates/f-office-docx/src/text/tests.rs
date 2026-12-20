@@ -57,6 +57,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         raised: Length::ZERO,
         math: crate::text::MathFace::default(),
         outline: None,
+        outline_path_fill: None,
         text_fill: super::DrawnTextFill::Solid,
         effect: false,
         shadow_room: super::ShadowRoom::default(),
@@ -3980,7 +3981,10 @@ fn decides_what_each_kind_of_invisible_character_does() {
 
 /// The line of a run of the text color `0A141E` with the outline `line`, on a target whose
 /// `TextOutlineColor` is `variant`.
-fn drawn_outline(line: Option<TextOutline>, variant: TextOutlineColor) -> Option<Outline> {
+fn drawn_outline(
+    line: Option<TextOutline>,
+    variant: TextOutlineColor,
+) -> Option<super::decisions::OutlinedRunLook> {
     let props = RunProps {
         outline: line,
         color: Some(crate::props::Color::Rgb([10, 20, 30])),
@@ -3988,39 +3992,72 @@ fn drawn_outline(line: Option<TextOutline>, variant: TextOutlineColor) -> Option
     };
     outline(
         &props,
+        super::look::color(&props),
         &super::ShaperSettings::base_with(|p| p.with_variant(variant)),
     )
+}
+
+#[test]
+fn outlined_text_srgb_matches_float32_srgb_round_trip() {
+    const DROPS: [u8; 62] = [
+        11, 12, 13, 18, 24, 31, 32, 33, 34, 35, 36, 37, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+        50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 97, 114, 115, 116, 117, 118, 119,
+        120, 121, 122, 123, 124, 125, 126, 127, 132, 187, 215, 241, 243, 245, 247, 249, 251, 253,
+    ];
+    for u in 0_u8..=255 {
+        let expected = if DROPS.contains(&u) { u - 1 } else { u };
+        let out = super::decisions::outlined_text_srgb(Rgb { r: u, g: u, b: u });
+        assert_eq!((out.r, out.g, out.b), (expected, expected, expected), "{u}");
+    }
 }
 
 #[test]
 fn draws_outlines_with_a_theme_color_as_the_target_does() {
     let width = Length::from_emus(9_525).unwrap();
     let solid = |color| Some(TextOutline::Solid { width, color });
-    let line = |r, g, b| {
-        Some(Outline {
-            width,
-            color: Rgb { r, g, b },
-            join: Join::Round,
+    let yellow_line = |r, g, b| {
+        Some(super::decisions::OutlinedRunLook {
+            outline: Outline {
+                width,
+                color: Rgb { r, g, b },
+                join: Join::Round,
+            },
+            path_fill: None,
+        })
+    };
+    let theme_line = |r, g, b| {
+        Some(super::decisions::OutlinedRunLook {
+            outline: Outline {
+                width,
+                color: Rgb { r, g, b },
+                join: Join::Round,
+            },
+            path_fill: Some(Rgb {
+                r: 10,
+                g: 20,
+                b: 30,
+            }),
         })
     };
     // Each line, and what a target that draws theme colors in yellow and one that draws the
     // theme's color give it: a theme color that F-Office does not resolve takes the run's text
-    // color, and an RGB color is its own on both.
+    // color, an RGB color is its own on both, and positive-width outlines under
+    // TextOutlineColor::Theme apply the vector-path sRGB round-trip (0x72 -> 0x71).
     let cases = [
         (
             solid(OutlineColor::Scheme(Some([0x44, 0x72, 0xC4]))),
-            line(255, 255, 0),
-            line(0x44, 0x72, 0xC4),
+            yellow_line(255, 255, 0),
+            theme_line(0x44, 0x71, 0xC4),
         ),
         (
             solid(OutlineColor::Scheme(None)),
-            line(255, 255, 0),
-            line(10, 20, 30),
+            yellow_line(255, 255, 0),
+            theme_line(10, 20, 30),
         ),
         (
             solid(OutlineColor::Rgb([1, 2, 3])),
-            line(1, 2, 3),
-            line(1, 2, 3),
+            yellow_line(1, 2, 3),
+            theme_line(1, 2, 3),
         ),
         (Some(TextOutline::None), None, None),
         (None, None, None),
@@ -8874,6 +8911,7 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
         raised: Length::ZERO,
         math: super::MathFace::default(),
         outline: None,
+        outline_path_fill: None,
         text_fill: super::DrawnTextFill::Solid,
         effect: false,
         shadow_room: super::ShadowRoom::default(),
