@@ -698,6 +698,16 @@ fn takes_top_border_and_space_before_into_the_bottom_line_text_edge_of_a_single_
         bottom_top(true, 0, r#"w:line="340" w:lineRule="atLeast""#, false),
         450
     );
+    // - A bottom border whose drawn space + width equals its full exact room (w:sz="24"
+    //   w:space="0", 3 pt = 12.5 dots? At 300 DPI, 24 eighths = 3 pt = 12.5 dots -> floor 12;
+    //   w:sz="48" w:space="0" = 6 pt = 25 exact whole dots) never extends below the paragraph's
+    //   rounded outer edge even when the text-edge second term drops by 1 dot.
+    let flush = r#"<w:p><w:pPr><w:spacing w:after="0"/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>p</w:t></w:r></w:p><w:p><w:pPr><w:pBdr><w:top w:val="single" w:sz="8" w:space="2"/><w:bottom w:val="single" w:sz="48" w:space="0"/></w:pBdr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>h</w:t></w:r></w:p>"#;
+    let flush_list = pass_with(flush, (NORMAL, None), None, Numbering::default(), target).list;
+    // Outer edge: snap(358.333 + 12.5 + 58.333 + 25.0) = snap(454.167) = 454.
+    // Second term: snap(25 + 58.333 + 12.5) - snap(12.5) - 59 = 96 - 13 - 59 = 24 < drawn_room 25.
+    // Clamped to 25 so the 25-dot border ends at outer edge 454 (top = 454 - 25 = 429).
+    assert_eq!(rects(&flush_list, 0).iter().map(|r| r.1).max(), Some(429));
 }
 
 #[test]

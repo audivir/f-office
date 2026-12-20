@@ -3809,13 +3809,15 @@ impl Layout<'_> {
 
     /// Draws a paragraph's bottom border line from the rounded text edge above it, under
     /// `BorderTextEdge::Rounded` or `MultipleBottomBorder::FromTextEdge`, below a last line of
-    /// the box `size` whose part `below` lies below its text, with the space `after` that
-    /// follows the paragraph joining the border's space and width (0 where it does not join
-    /// them): the place below the border's space and width and `after` rounded to the nearest
-    /// dot, less the whole dots of [`Self::text_edge_room`] of the three, plus the border's
-    /// space rounded down to whole dots, from where its lines and gaps stack down, each rounded
-    /// down to whole dots, a line or a gap at least one dot. It adds the border's space and
-    /// width to the paragraph and returns the line's top as drawn.
+    /// the box `size` whose part `below` lies below its text and whose above-text room `above`
+    /// (own space before plus top border room on a one-line box) lies above it, with the space
+    /// `after` that follows the paragraph joining the border's space and width (0 where it does
+    /// not join them): the place below the border's space and width and `after` rounded to the
+    /// nearest dot, less the whole dots of [`Self::text_edge_room`] of the three — floored at the
+    /// border's drawn space and line/gap parts so the drawn line never extends past that rounded
+    /// outer edge — plus the border's space rounded down to whole dots, from where its lines and
+    /// gaps stack down, each rounded down to whole dots, a line or a gap at least one dot. It
+    /// adds the border's space and width to the paragraph and returns the line's top as drawn.
     fn bottom_line_from_text_edge(
         &mut self,
         size: &super::line::height::LineBox,
@@ -3824,11 +3826,14 @@ impl Layout<'_> {
         (below, after, above): (Length, Length, Length),
     ) -> Length {
         let rule = border.space + border.total_width();
-        let room = self.text_edge_room(size, rule + after, TextEdgeSide::Bottom { below, above });
+        let parts = self.drawn_parts(border);
+        let drawn_room = parts.iter().copied().sum::<Length>() + self.device.floor(border.space);
+        let room = self
+            .text_edge_room(size, rule + after, TextEdgeSide::Bottom { below, above })
+            .max(drawn_room);
         let edge = self.device.snap(self.y + rule + after) - room;
         let top = edge + self.device.floor(border.space);
         let edges = self.border_edges(props);
-        let parts = self.drawn_parts(border);
         self.stacked_lines(&parts, edges, top, border);
         self.y += rule;
         top
