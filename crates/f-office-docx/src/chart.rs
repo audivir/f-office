@@ -7867,12 +7867,12 @@ impl Part {
             &mut warnings,
         )?;
         omit_uncached_series(&mut resolved.group, &mut resolved.series, rules)?;
-        resolve_3d_floor_default_line(doc, &mut resolved.group, (axis_lines, style), &mut warnings);
         let (category_axis, value_axis, sec_pair, axis_text) = drawn_axes(
             doc,
             chart.axes,
             (&mut resolved.group, &resolved.line_ax_ids, &resolved.series),
             (&chart.text, rules, axis_lines, style),
+            &mut warnings,
         )?;
         let legend = drawn_legend(chart.legend, &chart.text);
         group_limits(resolved.x_format.as_ref(), &category_axis)?;
@@ -7885,14 +7885,12 @@ impl Part {
         )?;
         let title = drawn_title(chart.title, rules, &chart.text, &mut warnings)?;
         let plot_place = plot_place(chart.plot_layout.as_ref());
-        let (category_crossing, value_crossing) = match axis_crossings(
+        let (category_crossing, value_crossing) = axis_crossings(
             &resolved.group,
             (category_axis.crosses, value_axis.crosses),
             rules,
-        ) {
-            Some((cat, val)) => (Some(cat), val),
-            None => (None, ValueCrossing::Start),
-        };
+        )
+        .map_or((None, ValueCrossing::Start), |(cat, val)| (Some(cat), val));
         let value_format = value_format(&resolved.group, &value_axis, &resolved.series, rules);
         let group = resolved.group;
         let date_ctx = (
@@ -9774,7 +9772,9 @@ fn drawn_axes(
     axes: Vec<Axis>,
     (group, line_ax_ids, series): (&mut ChartGroup, &[String], &[ChartSeries]),
     (text, rules, axis_lines, style): (&ChartText, PlotRules, bool, StyleLineMode),
+    floor_warnings: &mut Warnings<DrawingMlWarning>,
 ) -> Result<(Axis, Axis, Option<(Axis, Axis)>, AxisText), ChartReason> {
+    resolve_3d_floor_default_line(doc, group, (axis_lines, style), floor_warnings);
     let text_categories = has_text_categories(series);
     let numeric_categories = date_axis::has_numeric_categories(series);
     let cat_ctx = (text_categories, numeric_categories, rules);
@@ -9816,26 +9816,16 @@ fn drawn_axes(
     }
     let size = text.size(category_axis.label_size);
     let cat_font = text.font(category_axis.label_font.clone());
-    let (cat_bold, cat_italic) = category_axis.label_emphasis.drawn(text.bold);
-    let category_style = AxisTextStyle {
-        bold: cat_bold,
-        italic: cat_italic,
-        caps: category_axis.label_emphasis.capitals(text.caps),
-    };
+    let category_style = axis_text_style(category_axis.label_emphasis, text);
     // A deleted value axis draws no labels, so that its text sets nothing. Labels set to none
     // keep their text, whose line counts the axis' units.
     let (value_size, font, value_style) = if forms.value_labels == ValueLabels::Deleted {
         (size, cat_font.clone(), category_style)
     } else {
-        let (val_bold, val_italic) = value_axis.label_emphasis.drawn(text.bold);
         (
             text.size(value_axis.label_size),
             text.font(value_axis.label_font.clone()),
-            AxisTextStyle {
-                bold: val_bold,
-                italic: val_italic,
-                caps: value_axis.label_emphasis.capitals(text.caps),
-            },
+            axis_text_style(value_axis.label_emphasis, text),
         )
     };
     let category_font = (cat_font != font).then_some(cat_font);
@@ -9855,14 +9845,12 @@ fn drawn_axes(
         text,
         &mut warnings,
     );
-    let series_axis = raw_series_axis.map(|ser| {
-        Box::new(resolve_series_axis(
-            doc,
-            ser,
-            (text, axis_lines, style),
-            &mut warnings,
-        ))
-    });
+    let series_axis = resolve_series_axis(
+        doc,
+        raw_series_axis,
+        (text, axis_lines, style),
+        &mut warnings,
+    );
     let axis_text = AxisText {
         size,
         value_size,
@@ -9884,6 +9872,15 @@ fn drawn_axes(
     Ok((category_axis, value_axis, secondary_axes, axis_text))
 }
 
+fn axis_text_style(emphasis: Emphasis, text: &ChartText) -> AxisTextStyle {
+    let (bold, italic) = emphasis.drawn(text.bold);
+    AxisTextStyle {
+        bold,
+        italic,
+        caps: emphasis.capitals(text.caps),
+    }
+}
+
 /// Adopts the chart style's default line on `<c:floor>` when a 3-D chart omits `<c:floor/c:spPr>`
 /// or `<a:ln>` under an active style look.
 fn resolve_3d_floor_default_line(
@@ -9892,9 +9889,9 @@ fn resolve_3d_floor_default_line(
     (axis_lines, style): (bool, StyleLineMode),
     warnings: &mut Warnings<DrawingMlWarning>,
 ) {
-    let floor = match group {
-        ChartGroup::Columns3D { walls, .. } => &mut walls[0],
-        ChartGroup::Scene3D(scene) => &mut scene.walls[0],
+    let [floor, _, _] = match group {
+        ChartGroup::Columns3D { walls, .. } => walls.as_mut(),
+        ChartGroup::Scene3D(scene) => scene.walls.as_mut(),
         _ => return,
     };
     let adopt = std::mem::take(&mut floor.default_line);
@@ -9913,10 +9910,11 @@ fn resolve_3d_floor_default_line(
 /// Resolves a parsed `<c:serAx>` axis into a drawn [`SeriesAxis`].
 fn resolve_series_axis(
     doc: &Document,
-    ser: Axis,
+    ser: Option<Axis>,
     (text, axis_lines, style): (&ChartText, bool, StyleLineMode),
     warnings: &mut Warnings<f_office_drawingml::Warning>,
-) -> SeriesAxis {
+) -> Option<Box<SeriesAxis>> {
+    let ser = ser?;
     let (bold, italic) = ser.label_emphasis.drawn(text.bold);
     warnings.extend(ser.label_fill.warnings, std::convert::identity);
     let (ser_line, ser_ticks) = shown_axis_line(ser.deleted, ser.line, ser.tick_marks);
@@ -9927,7 +9925,7 @@ fn resolve_series_axis(
     } else {
         ShapeLook::plain(Geometry::Line, None, None)
     };
-    SeriesAxis {
+    Some(Box::new(SeriesAxis {
         hidden: ser.deleted || ser.labels == LabelPosition::None,
         label_size: text.size(ser.label_size),
         font: text.font(ser.label_font),
@@ -9943,7 +9941,7 @@ fn resolve_series_axis(
         } else {
             AxisTicks::NONE
         },
-    }
+    }))
 }
 
 fn supports_axis_titles(group: &ChartGroup) -> bool {
