@@ -49,6 +49,12 @@ impl Layout<'_> {
             right: after,
             bottom: below,
         } = place.distance;
+        // The text beside the table keeps away from it by its distances, from its grid lines or
+        // from the outer edges of its lines as the target says.
+        let (reach_left, reach_right) = shape.grid.floating_line_reach(edge_rules);
+        let quirks = self.context.quirks;
+        let before = decisions::floating_wrap_room(&quirks, reach_left, before);
+        let after = decisions::floating_wrap_room(&quirks, reach_right, after);
         let room = (x - before - outer_left).max(outer_left + outer_width - x - total - after);
         let no_side_room = place.vertical == Anchor::Text && room < NARROWEST_WRAP;
         // On targets whose floating tables break across pages, a full-width body/cell table
@@ -59,10 +65,15 @@ impl Layout<'_> {
             && self.fragment.is_none()
             && decisions::floating_breaks(&self.context.quirks, || ()).is_some();
         let in_body = outer.cell.is_none() && self.story.is_none() && self.page.is_none();
-        let upward_table = (outer.cell.is_some() || in_body)
-            && place.vertical == Anchor::Text
-            && place.y < Length::ZERO
-            && self.fragment.is_none();
+        // A table that hangs on the text wraps the lines before it where its top distance or
+        // its offset reaches above its place: in a cell where its offset lies above it, in the
+        // body as the target says.
+        let reaches_up = if in_body {
+            decisions::wraps_upward(&quirks, place.y, above, edge_rules.aligns_table_edge())
+        } else {
+            outer.cell.is_some() && place.y < Length::ZERO
+        };
+        let upward_table = reaches_up && place.vertical == Anchor::Text && self.fragment.is_none();
         if no_side_room && !floats_above && !upward_table {
             self.table_in_flow(&mut shape, (column, outer), (place.y, below));
             return;

@@ -1043,6 +1043,19 @@ value = "TwipHigher"
 [quirks.FloatingTableLeft]
 value = "TwipLeft"
 
+# The text beside a floating table stops at the outer edge of the table's lines on that side,
+# half the widest line out from the grid line, or 15 twips out on a side without a line that is
+# not nil (on the right, and on the left before mode 15), and then the distance from the text,
+# at least 10 twips.
+[quirks.FloatingTableWrap]
+value = "OuterEdges"
+
+# A floating table that hangs on the text in the body wraps the lines before it when its offset
+# down lies below its top distance: from an offset of 0 in mode 15, and from an offset other than
+# 0 before.
+[quirks.FloatingTableUpward]
+value = "BelowTopDistance"
+
 # A frame placed at an offset across lies one twip left of its offset.
 [quirks.FrameLeft]
 value = "TwipLeft"
@@ -1423,12 +1436,13 @@ value = "EquationMathFont"
 value = "GrownByInk"
 
 # Before mode 15, an explicit indent fixes the first cell's text start, also in a table with
-# cell spacing.
+# cell spacing, and a floating table's frame edge fixes the text start of its first or last cell.
 [quirks.TableIndent]
 value = "SpacedTextStart"
 
 # There half the first cell's left line, where it is wider than the cell's left margin, takes
-# half the line rounded up to a whole twip, so that the first grid line lies on a whole twip.
+# half the line rounded up to a whole twip, so that the first grid line lies on a whole twip; so
+# does half the left line of a floating table at its frame's start from mode 15.
 [quirks.IndentLineRoom]
 value = "UpToTwip"
 

@@ -5371,14 +5371,24 @@ pub const UNSET_SIDE_MARGIN: Length = twips(10);
 /// - status: measured
 pub const NORMAL_TABLE_SIDE_MARGIN: Length = twips(108);
 
-/// Half the right-edge room that an aligned left-to-right floating table takes from mode 15 (and
-/// in nested tables in all modes) when the first row's last cell has no drawn right border and
-/// the table's right border is not `nil`: 15 twips, 0.75 pt.
+/// How far past its outer grid line a row of a floating table reaches on a side where its cell
+/// draws no line and the table's side is not `nil`, or the cell sets that side: 15 twips,
+/// 0.75 pt. An aligned left-to-right floating table takes it on its right from mode 15 (and in
+/// nested tables in all modes), and the text beside a floating table keeps it as the quirk
+/// `FloatingTableWrap` says.
 ///
 /// - unit: half-EMU
 /// - status: measured
 /// - targets: all
-pub const FLOATING_UNBORDERED_RIGHT_HALF: Length = twips(15);
+pub const FLOATING_UNBORDERED_HALF: Length = twips(15);
+
+/// The least distance at which the text beside a floating table stops from the outer edge of
+/// the table's lines under `FloatingTableWrap::OuterEdges`, where the table's distance from the
+/// text on that side is smaller: 10 twips, 0.5 pt.
+///
+/// - unit: half-EMU
+/// - status: measured
+pub const FLOATING_TABLE_LEAST_DISTANCE: Length = twips(10);
 
 /// Minimum content width of any table cell in Word for Windows during autofit column sizing:
 /// 6 twips, independent of font size, margins, borders, or compatibility mode.

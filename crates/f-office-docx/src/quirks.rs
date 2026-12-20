@@ -2504,7 +2504,9 @@ pub enum ParagraphPartFrames {
 }
 quirk!(ParagraphPartFrames: LastPart, EachPart);
 
-/// How the first cell sets a table's grid place before the edge-aligned mode.
+/// How the first cell sets a table's grid place before the edge-aligned mode. A floating table at
+/// its frame's start or end takes the place of an explicit indent there: on the variants that
+/// fix the text start, the text of its first or last cell lies on the frame's edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableIndent {
     /// The first grid line lies one specified left margin left of the indent, including
@@ -2546,7 +2548,10 @@ impl TableIndent {
 
 /// How much room half the first cell's left line takes left of the indent, where an explicit
 /// indent fixes the first cell's text start before the edge-aligned mode and that half is wider
-/// than the cell's left margin ([`TableIndent`], `layout/table/shape.rs`).
+/// than the cell's left margin ([`TableIndent`], `layout/table/shape.rs`). The same half sets
+/// the first grid line of a floating table at its frame's start from the edge-aligned mode, and
+/// a floating table's last cell takes half its right line the same way at its frame's end
+/// before that mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentLineRoom {
     /// Exactly half the line: the first grid line can lie between two twips.
@@ -4237,6 +4242,51 @@ pub enum FloatingTableLeft {
     TwipLeft,
 }
 quirk!(FloatingTableLeft: AtOffset, TwipLeft);
+
+/// Where the text beside a floating table (`w:tblpPr`) stops on each side of the table: how far
+/// from its outer grid line, with its distance from the text on that side (`w:leftFromText`,
+/// `w:rightFromText`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingTableWrap {
+    /// The distance from the outer grid line. This is F-Office's layout before the rule of the
+    /// other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    GridLines,
+    /// The distance from the outer edge of the table's lines on that side, and at least
+    /// `FLOATING_TABLE_LEAST_DISTANCE`. The outer edge lies half the widest line that a row's
+    /// cell at that side draws there out from the grid line. A row that draws no line there
+    /// reaches `FLOATING_UNBORDERED_HALF` out where the table's side there is not `nil` or the
+    /// cell sets that side: on the table's right in every mode, and on its left before the
+    /// edge-aligned mode.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    OuterEdges,
+}
+quirk!(FloatingTableWrap: GridLines, OuterEdges);
+
+/// Which floating tables that hang on the text (`w:vertAnchor` text) in the body wrap the lines
+/// of the body before them: those lines move beside the table, or below it where the table
+/// leaves no room beside it, and the table stays where it hangs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingTableUpward {
+    /// A table whose offset down (`w:tblpY`) lies below 0. This is F-Office's layout before
+    /// the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    BelowZero,
+    /// A table whose offset down lies below its top distance (`w:topFromText`), so that the
+    /// lines before it reach into its top distance: from an offset of 0 in the edge-aligned
+    /// mode, and before that mode only where the offset is not 0.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    BelowTopDistance,
+}
+quirk!(FloatingTableUpward: BelowZero, BelowTopDistance);
 
 /// Where a frame with an offset across (`w:framePr` with `w:x` and no `w:xAlign`) lies: its
 /// text right of its anchor. A frame aligned across, or placed without an offset across, keeps
@@ -10757,6 +10807,10 @@ pub struct Quirks {
     pub(crate) floating_table_top: FloatingTableTop,
     /// See [`FloatingTableLeft`].
     pub(crate) floating_table_left: FloatingTableLeft,
+    /// See [`FloatingTableWrap`].
+    pub(crate) floating_table_wrap: FloatingTableWrap,
+    /// See [`FloatingTableUpward`].
+    pub(crate) floating_table_upward: FloatingTableUpward,
     /// See [`FrameLeft`].
     pub(crate) frame_left: FrameLeft,
     /// See [`FrameLastBox`].
@@ -11533,6 +11587,8 @@ pub const NAMES: &[&str] = &[
     BandHeight::NAME,
     FloatingTableTop::NAME,
     FloatingTableLeft::NAME,
+    FloatingTableWrap::NAME,
+    FloatingTableUpward::NAME,
     FrameLeft::NAME,
     FrameLastBox::NAME,
     FrameTop::NAME,
@@ -12019,6 +12075,8 @@ impl Quirks {
             band_height: one(variant)?,
             floating_table_top: one(variant)?,
             floating_table_left: one(variant)?,
+            floating_table_wrap: one(variant)?,
+            floating_table_upward: one(variant)?,
             frame_left: one(variant)?,
             frame_last_box: one(variant)?,
             frame_top: one(variant)?,
@@ -12473,6 +12531,8 @@ impl Quirks {
             |quirks| chosen(quirks.band_height),
             |quirks| chosen(quirks.floating_table_top),
             |quirks| chosen(quirks.floating_table_left),
+            |quirks| chosen(quirks.floating_table_wrap),
+            |quirks| chosen(quirks.floating_table_upward),
             |quirks| chosen(quirks.frame_left),
             |quirks| chosen(quirks.frame_last_box),
             |quirks| chosen(quirks.frame_top),

@@ -639,36 +639,66 @@ impl<'t> TableGrid<'t> {
         use crate::props::Align;
         let half_left = width(first.borders.left).div_toward_zero(2);
         let half_right = if floating {
-            self.floating_max_half_right()
+            self.side_reach(true, true)
         } else {
             width(last.borders.right).div_toward_zero(2)
         };
+        // At its frame's start, a floating table has the outer edge of its first cell's left
+        // line on the frame's edge, and its first grid line half that line in, on a whole twip
+        // where the target puts it there.
+        let start = if floating {
+            self.table_rules
+                .whole_twip_line_half(|| super::columns::ceil_twip(half_left))
+                .unwrap_or(half_left)
+        } else {
+            half_left
+        };
         match align {
-            Align::Start | Align::Inside => half_left,
+            Align::Start | Align::Inside => start,
             Align::Center => (half_left - half_right).div_toward_zero(2),
             Align::End | Align::Outside => -half_right,
         }
     }
 
-    /// Maximum right-edge overhang across all rows of an aligned LTR floating table from mode 15:
-    /// each row's last cell contributes half its drawn right border width, or
-    /// `FLOATING_UNBORDERED_RIGHT_HALF` (15 twips) when that cell has no drawn right border and
-    /// either the row's table-level right border is not `nil` or the cell sets `w:tcBorders/w:right`.
-    fn floating_max_half_right(&self) -> Length {
+    /// How far a floating table's lines reach past its outer grid lines on the page's left and
+    /// right, for the text that wraps beside it, in the mode of `rules`: on each side the
+    /// farthest reach of its rows ([`Self::side_reach`]), where a row without a line on its left
+    /// reaches out only before the edge-aligned mode.
+    pub(super) fn floating_line_reach(&self, rules: ModeRules) -> (Length, Length) {
+        (
+            self.side_reach(false, !rules.aligns_table_edge()),
+            self.side_reach(true, true),
+        )
+    }
+
+    /// How far the rows of the table reach past its outer grid line on the page's right
+    /// (`right`) or left: the farthest of its rows, each half the width of the line that its
+    /// cell at that side draws there, or, where it draws none and `unbordered` is set,
+    /// `FLOATING_UNBORDERED_HALF` when the row's table side there is not `nil` or the cell sets
+    /// that side. A right-to-left table's first cell stands at the page's right, and its side
+    /// that the file calls left faces out there.
+    fn side_reach(&self, right: bool, unbordered: bool) -> Length {
+        let outward = right != self.right_to_left();
         (0..self.table.rows.len())
             .filter_map(|row| {
-                let last = *self.spans(row).last()?;
-                let drawn = self.own_borders(row, last, PageEdges::default()).right;
-                let half = if let Some(border) = drawn {
-                    border.width.div_toward_zero(2)
-                } else if self.row_borders(row).right != Some(Side::Nil)
-                    || last.cell.borders.right.is_some()
-                {
-                    crate::params::FLOATING_UNBORDERED_RIGHT_HALF
+                let spans = self.spans(row);
+                let span = if outward { spans.last() } else { spans.first() };
+                let span = *span?;
+                let own = self.own_borders(row, span, PageEdges::default());
+                let table = self.row_borders(row);
+                let (drawn, table, cell) = if outward {
+                    (own.right, table.right, span.cell.borders.right)
                 } else {
-                    Length::ZERO
+                    (own.left, table.left, span.cell.borders.left)
                 };
-                Some(half)
+                let reach = match drawn {
+                    Some(border) => border.width.div_toward_zero(2),
+                    None if unbordered && (table != Some(Side::Nil) || cell.is_some()) => {
+                        crate::params::FLOATING_UNBORDERED_HALF
+                    }
+                    None => Length::ZERO,
+                };
+                Some(reach)
             })
             .max()
             .unwrap_or(Length::ZERO)
@@ -720,12 +750,58 @@ impl<'t> TableGrid<'t> {
                 _ => Length::ZERO,
             }
         } else {
+            // A floating table at its frame's edge has the text of its first or last cell there,
+            // after the room of that cell's line where the target fixes it so.
+            let fixed = |slot: &Slot, right: bool| {
+                if floating
+                    && self
+                        .table_rules
+                        .fixed_text_start(slot, slot.gaps.is_some())
+                        .is_some()
+                {
+                    self.text_room(slot, right)
+                } else if right {
+                    slot.margins.right
+                } else {
+                    slot.margins.left
+                }
+            };
             match align {
-                Align::Start | Align::Inside => -first.margins.left,
+                Align::Start | Align::Inside => -fixed(first, false),
                 Align::Center => Length::ZERO,
-                Align::End | Align::Outside => last.margins.right,
+                Align::End | Align::Outside => fixed(last, true),
             }
         }
+    }
+
+    /// The room between the grid line on the left (or the right, `right`) of the cell of `slot`
+    /// and its text, where a place that fixes the table fixes that text's start: the cell's
+    /// margin there, or half the cell's line there where that is wider, in whole twips as the
+    /// target's `IndentLineRoom` says; in a table with cell spacing, the margin, the spacing
+    /// before the cell's box and the box's whole line.
+    fn text_room(&self, slot: &Slot, right: bool) -> Length {
+        let (margin, line, gap) = if right {
+            (
+                slot.margins.right,
+                slot.borders.right,
+                slot.gaps.map(|g| g.right),
+            )
+        } else {
+            (
+                slot.margins.left,
+                slot.borders.left,
+                slot.gaps.map(|g| g.left),
+            )
+        };
+        if let Some(gap) = gap {
+            return margin + gap + width(line);
+        }
+        let half = width(line).div_toward_zero(2);
+        let half = self
+            .table_rules
+            .whole_twip_line_half(|| super::columns::ceil_twip(half))
+            .unwrap_or(half);
+        margin.max(half)
     }
 
     /// How far the first grid line of a table in the text at its leading edge lies in from its
@@ -889,19 +965,9 @@ impl<'t> TableGrid<'t> {
                     self.table_rules.fixed_text_start(slot, slot.gaps.is_some())
                     && slot.left_margin_set =>
             {
-                match (self.props.indent, slot.gaps) {
-                    (None, _) => Length::ZERO,
-                    (Some(_), None) => {
-                        let half = width(slot.borders.left).div_toward_zero(2);
-                        let half = self
-                            .table_rules
-                            .whole_twip_line_half(|| super::columns::ceil_twip(half))
-                            .unwrap_or(half);
-                        -slot.margins.left.max(half)
-                    }
-                    (Some(_), Some(gaps)) => {
-                        -(slot.margins.left + gaps.left + width(slot.borders.left))
-                    }
+                match self.props.indent {
+                    None => Length::ZERO,
+                    Some(_) => -self.text_room(slot, false),
                 }
             }
             Some(slot) => -slot.margins.left,

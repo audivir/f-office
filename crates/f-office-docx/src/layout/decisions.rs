@@ -96,12 +96,13 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
     ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingTableBreaks, FloatingTableLeft, FloatingTableTop, GrownDelimiters, HalfLineText,
-    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
-    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
-    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
-    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    FloatingTableBreaks, FloatingTableLeft, FloatingTableTop, FloatingTableUpward,
+    FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
+    HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows,
+    LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent,
+    LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
+    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
+    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing,
@@ -1718,16 +1719,19 @@ impl TableRules {
     }
 
     /// A table's first cell `cell`, with cell spacing (`spaced`) or without, where an explicit
-    /// indent fixes the start of that cell's text: with spacing under
-    /// `TableIndent::SpacedTextStart` only. `None` where the indent fixes the grid instead.
+    /// indent, or a floating table's frame edge, fixes the start of that cell's text: with
+    /// spacing under `TableIndent::SpacedTextStart` only. `None` where the indent fixes the grid
+    /// instead.
     pub(in crate::layout) fn fixed_text_start<T>(self, cell: T, spaced: bool) -> Option<T> {
         // quirk: TableIndent::SpacedTextStart (src/quirks.rs)
         self.0.table_indent.fixes_text_start(spaced).then_some(cell)
     }
 
-    /// Half the first cell's left line in whole twips, `whole`, where an explicit indent fixes
-    /// the first cell's text start and the target rounds that half up to a whole twip
-    /// (`IndentLineRoom::UpToTwip`). `None` where it takes exactly half the line.
+    /// Half the first cell's left line in whole twips, `whole`, where an explicit indent or a
+    /// floating table's frame edge fixes the first cell's text start, or where a floating table's
+    /// first grid line lies half that line in from its frame's start, and the target rounds that
+    /// half up to a whole twip (`IndentLineRoom::UpToTwip`). `None` where it takes exactly half
+    /// the line.
     pub(in crate::layout) fn whole_twip_line_half<T>(self, whole: impl FnOnce() -> T) -> Option<T> {
         match self.0.indent_line_room {
             IndentLineRoom::Exact => None,
@@ -2074,6 +2078,45 @@ pub(in crate::layout) fn floating_table_shift_left(quirks: &Quirks) -> Length {
         // quirk: FloatingTableLeft::TwipLeft (src/quirks.rs)
         FloatingTableLeft::TwipLeft => Length::from_units(Length::UNITS_PER_TWIP),
         FloatingTableLeft::AtOffset => Length::ZERO,
+    }
+}
+
+/// How far the text beside a floating table keeps from the table's outer grid line on one side,
+/// with the table's distance from the text there `distance`: the distance alone under
+/// `FloatingTableWrap::GridLines`; under `FloatingTableWrap::OuterEdges` the reach of the
+/// table's lines past that grid line, `reach`, and the distance, at least
+/// `params::FLOATING_TABLE_LEAST_DISTANCE`.
+pub(in crate::layout) fn floating_wrap_room(
+    quirks: &Quirks,
+    reach: Length,
+    distance: Length,
+) -> Length {
+    match quirks.floating_table_wrap {
+        FloatingTableWrap::GridLines => distance,
+        // quirk: FloatingTableWrap::OuterEdges (src/quirks.rs)
+        FloatingTableWrap::OuterEdges => {
+            reach + distance.max(params::FLOATING_TABLE_LEAST_DISTANCE)
+        }
+    }
+}
+
+/// Whether a floating table that hangs on the text in the body at the offset down `down`, with
+/// the top distance `above`, wraps the lines before it, in the edge-aligned mode (`edge_mode`)
+/// or before it: where `down` lies below 0 under `FloatingTableUpward::BelowZero`, and under
+/// `FloatingTableUpward::BelowTopDistance` where it lies below `above`, and before the
+/// edge-aligned mode is not 0.
+pub(in crate::layout) fn wraps_upward(
+    quirks: &Quirks,
+    down: Length,
+    above: Length,
+    edge_mode: bool,
+) -> bool {
+    match quirks.floating_table_upward {
+        FloatingTableUpward::BelowZero => down < Length::ZERO,
+        // quirk: FloatingTableUpward::BelowTopDistance (src/quirks.rs)
+        FloatingTableUpward::BelowTopDistance => {
+            down < Length::ZERO || (down < above && (edge_mode || down != Length::ZERO))
+        }
     }
 }
 

@@ -4,11 +4,12 @@ use super::{
     ChartUnits, GridTies, SingleUnderline, SliceStroke, SolidPaint, TableRules,
     aligned_check_box_end, area_share, box_top_inset, chart_unit_label, chart_units,
     check_box_cross, check_box_square_top, check_box_strokes, check_box_top, end_space_fit,
-    fitted_box_height, grid_single_parts, inline_picture_cut, justifies_east_asian,
-    kept_end_spaces, kept_start_moves, lowered_picture_ascent, opening_without_half,
-    own_size_share, play_emf, play_wmf, property_date, screen_form_share, share_size,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
+    fitted_box_height, floating_wrap_room, grid_single_parts, inline_picture_cut,
+    justifies_east_asian, kept_end_spaces, kept_start_moves, lowered_picture_ascent,
+    opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
+    share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
+    translucent_paint, upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
+    wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -22,11 +23,11 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AreaShare, BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, FittedBoxHeight, GridSingleLine,
-    GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MathBarDots,
-    OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize,
-    TranslucentPaint, UnderlineRoom, UnderlineSize, UprightAcross, UprightForms, VmlPictureRoom,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, FittedBoxHeight, FloatingTableUpward,
+    FloatingTableWrap, GridSingleLine, GridStepsTop, InlinePictureClip, LoweredPictureAscent,
+    MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
+    RightToLeftEndSpace, ShareSize, TranslucentPaint, UnderlineRoom, UnderlineSize, UprightAcross,
+    UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -1269,4 +1270,59 @@ fn lays_each_item_of_a_translucent_paint_in_a_layer_of_its_opacity_and_an_opaque
     let opaque = SolidPaint::opaque(RED);
     assert_eq!(opaque.layered(two.clone()), two);
     assert_eq!(opaque.layered_item(square.clone()), square);
+}
+
+#[test]
+fn keeps_the_text_beside_a_floating_table_from_its_grid_line_or_from_its_outer_line_edge() {
+    let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
+    let base = Profile::base();
+    let grid = base.with_variant(FloatingTableWrap::GridLines).quirks();
+    assert_eq!(floating_wrap_room(&grid, twips(8), twips(180)), twips(180));
+    assert_eq!(
+        floating_wrap_room(&grid, twips(8), Length::ZERO),
+        Length::ZERO
+    );
+    let outer = base.with_variant(FloatingTableWrap::OuterEdges).quirks();
+    // Half a line of 15 twips (7.5 twips) and a distance of 180 twips.
+    let half = Length::from_units(15 * Length::UNITS_PER_TWIP / 2);
+    assert_eq!(
+        floating_wrap_room(&outer, half, twips(180)),
+        half + twips(180)
+    );
+    // A distance below 10 twips counts as 10 twips, and one above it as itself.
+    assert_eq!(
+        floating_wrap_room(&outer, half, Length::ZERO),
+        half + twips(10)
+    );
+    assert_eq!(floating_wrap_room(&outer, half, twips(8)), half + twips(10));
+    assert_eq!(
+        floating_wrap_room(&outer, Length::ZERO, twips(11)),
+        twips(11)
+    );
+}
+
+#[test]
+fn wraps_the_lines_before_a_floating_table_below_zero_or_below_its_top_distance() {
+    let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
+    let base = Profile::base();
+    let zero = base.with_variant(FloatingTableUpward::BelowZero).quirks();
+    for edge_mode in [false, true] {
+        assert!(wraps_upward(&zero, twips(-20), twips(120), edge_mode));
+        assert!(!wraps_upward(&zero, Length::ZERO, twips(120), edge_mode));
+        assert!(!wraps_upward(&zero, twips(60), twips(120), edge_mode));
+    }
+    let top = base
+        .with_variant(FloatingTableUpward::BelowTopDistance)
+        .quirks();
+    for edge_mode in [false, true] {
+        assert!(wraps_upward(&top, twips(-20), twips(120), edge_mode));
+        assert!(wraps_upward(&top, twips(1), twips(120), edge_mode));
+        assert!(wraps_upward(&top, twips(119), twips(120), edge_mode));
+        assert!(!wraps_upward(&top, twips(120), twips(120), edge_mode));
+        assert!(wraps_upward(&top, twips(-20), Length::ZERO, edge_mode));
+        assert!(!wraps_upward(&top, Length::ZERO, Length::ZERO, edge_mode));
+    }
+    // An offset of 0 wraps only in the edge-aligned mode.
+    assert!(wraps_upward(&top, Length::ZERO, twips(120), true));
+    assert!(!wraps_upward(&top, Length::ZERO, twips(120), false));
 }

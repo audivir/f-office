@@ -562,6 +562,15 @@ value = "AtOffset"
 [quirks.FloatingTableLeft]
 value = "AtOffset"
 
+# The text beside a floating table stops at its distance from the table's outer grid line.
+[quirks.FloatingTableWrap]
+value = "GridLines"
+
+# A floating table that hangs on the text in the body wraps the lines before it only when its
+# offset down lies below 0.
+[quirks.FloatingTableUpward]
+value = "BelowZero"
+
 [quirks.FrameLeft]
 value = "AtOffset"
 
