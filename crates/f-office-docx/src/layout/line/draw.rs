@@ -370,13 +370,14 @@ impl Layout<'_> {
             let pdf_steps = drawn_x(&self.device, previous, (x, placed.advance), (size, em));
             let at = self.place_line_glyph(
                 (line, origin, index, placed, &glyph),
-                (x, size, stretch, starts, &marks),
+                (x, size, stretch, starts, &marks, right_to_left),
                 (
                     &mut edge_steps,
                     &mut steps,
                     &mut device_stretches,
                     &from_right,
                     trailing,
+                    &parts,
                 ),
                 run.as_mut(),
                 pdf_steps.at,
@@ -546,8 +547,33 @@ impl Layout<'_> {
             builder.widen(glyph.ch, (at, at), trailing);
             return;
         }
-        let glyph_of_piece = (glyph.ch, self.shaper.drawn_id(glyph).0, Some(index));
-        builder.push(glyph_of_piece, at, placed, trailing);
+        let mut blank_mark = false;
+        match edge_steps.rtl_lead.take() {
+            Some(RtlLeadAction::Emit {
+                ch,
+                id,
+                at: lead_at,
+                shifted_mark,
+            }) => {
+                builder.push_with_text((ch, ch, id, None), lead_at, placed, true);
+                if shifted_mark {
+                    blank_mark = true;
+                } else {
+                    parts.take_first();
+                }
+            }
+            Some(RtlLeadAction::BlankMark) => blank_mark = true,
+            Some(RtlLeadAction::TakePart) => {
+                parts.take_first();
+            }
+            None => {}
+        }
+        let id = self.shaper.drawn_id(glyph).0;
+        if blank_mark {
+            builder.push_with_text((glyph.ch, ' ', id, Some(index)), at, placed, trailing);
+        } else {
+            builder.push((glyph.ch, id, Some(index)), at, placed, trailing);
+        }
         if glyph.horizontal.is_some() {
             let shaping = (self.shaper.faces(), &self.device);
             builder
@@ -870,13 +896,21 @@ impl Layout<'_> {
     fn place_line_glyph(
         &self,
         (line, origin, index, placed, glyph): (&Line, &Origin, usize, &Placed, &crate::text::Glyph),
-        (x, size, stretch, starts, marks): (Length, Length, Length, bool, &ObjectMarks),
-        (edge_steps, steps, device_stretches, from_right, trailing): (
+        (x, size, stretch, starts, marks, right_to_left): (
+            Length,
+            Length,
+            Length,
+            bool,
+            &ObjectMarks,
+            bool,
+        ),
+        (edge_steps, steps, device_stretches, from_right, trailing, parts): (
             &mut EdgeGlyphs,
             &mut Steps,
             &mut DeviceStretchCursor,
             &RightToLeftPlaces,
             Option<(usize, TrailingSpace)>,
+            &LigatureParts,
         ),
         run: Option<&mut RunBuilder>,
         fallback_at: Length,
@@ -890,6 +924,13 @@ impl Layout<'_> {
         self.set_scaled_glyph(edge_steps, glyph, size);
         self.step_glyph_start(edge_steps, glyph);
         let (step_x, step_stretch) = device_stretches.step(index, x, stretch, ltr_stepped);
+        let rtl_lead = self.rtl_lead_candidate(
+            glyph,
+            size,
+            right_to_left,
+            from_right.slot_left(index),
+            parts,
+        );
         edge_steps
             .place(
                 &self.device,
@@ -901,10 +942,55 @@ impl Layout<'_> {
                     self.shaper.drawn_id(glyph).1,
                     self.glyph_extra(line, origin, (glyph, index, step_stretch)),
                 ),
-                (index, from_right.place(index), marks.is_off_baseline(index)),
+                (
+                    index,
+                    from_right.place(index),
+                    marks.is_off_baseline(index),
+                    rtl_lead,
+                ),
                 run,
             )
             .unwrap_or(fallback_at)
+    }
+
+    /// Builds a leading space candidate for the first visual glyph of a right-to-left text
+    /// object when it is a zero-advance shifted mark or a baseline ligature with waiting parts.
+    fn rtl_lead_candidate(
+        &self,
+        glyph: &crate::text::Glyph,
+        size: Length,
+        right_to_left: bool,
+        slot_left: Option<Length>,
+        parts: &LigatureParts,
+    ) -> Option<RtlLeadCandidate> {
+        if !right_to_left || !self.device.writes_left_end_spaces() {
+            return None;
+        }
+        let slot_left = slot_left?;
+        let (ch, shifted_mark) = if glyph.advance == Length::ZERO
+            && glyph.offset != (Length::ZERO, Length::ZERO)
+            && glyph.source == crate::text::GlyphSource::Text
+            && !glyph.ch.is_whitespace()
+        {
+            (glyph.ch, true)
+        } else if let Some(ch) = parts.peek_first() {
+            (ch, false)
+        } else {
+            return None;
+        };
+        let space = self.shaper.glyph(glyph.face, ' ')?;
+        let (id, written) = self.shaper.drawn_id(&space);
+        Some(RtlLeadCandidate {
+            slot_left,
+            ch,
+            shifted_mark,
+            space: StepsEndSpace {
+                id,
+                advance: space.advance,
+                size,
+                written,
+            },
+        })
     }
 
     /// Simulates pure unchecked device steps (with the line's slots `slots` unstretched) across
@@ -2989,6 +3075,18 @@ impl LigatureParts {
         run.map(|builder| builder.join(glyph.ch)).is_some()
     }
 
+    /// Peeks the visual-leftmost (reading-order last) waiting character of a right-to-left
+    /// ligature, if any.
+    fn peek_first(&self) -> Option<char> {
+        self.0.first().copied()
+    }
+
+    /// Removes and returns the visual-leftmost (reading-order last) waiting character of a
+    /// right-to-left ligature when a leading space carries it.
+    fn take_first(&mut self) -> Option<char> {
+        (!self.0.is_empty()).then(|| self.0.remove(0))
+    }
+
     /// Joins the waiting characters to the text of the glyph that `builder` drew last, the
     /// ligature, after its own character, in the order of the text: the reverse of the order
     /// in which the line drew them.
@@ -3150,10 +3248,27 @@ impl RunBuilder {
         placed: &Placed,
         trailing: bool,
     ) {
+        self.push_with_text(
+            (ch, run_text_char(ch, placed), id, piece),
+            x,
+            placed,
+            trailing,
+        );
+    }
+
+    /// Like [`Self::push`], with an explicit PDF text character `text_ch` independent of the
+    /// layout character `ch` used to widen word and fill spans.
+    fn push_with_text(
+        &mut self,
+        (ch, text_ch, id, piece): (char, char, u32, Option<usize>),
+        x: Length,
+        placed: &Placed,
+        trailing: bool,
+    ) {
         self.pieces.push(piece);
         self.device_xs.push(x);
         let text_start = u32::try_from(self.text.len()).unwrap_or(u32::MAX);
-        self.text.push(run_text_char(ch, placed));
+        self.text.push(text_ch);
         let text_end = u32::try_from(self.text.len()).unwrap_or(u32::MAX);
         self.glyphs.push(PaintGlyph {
             id,
@@ -3303,7 +3418,14 @@ fn run_text_char(ch: char, placed: &Placed) -> char {
     match (ch, &placed.piece) {
         (NON_BREAKING_HYPHEN | LINE_END_HYPHEN, _) => '-',
         (OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE, _) => '\u{00A0}',
-        (_, Piece::Glyph(glyph)) if glyph.source == crate::text::GlyphSource::Kashida => ' ',
+        (_, Piece::Glyph(glyph))
+            if matches!(
+                glyph.source,
+                crate::text::GlyphSource::Kashida | crate::text::GlyphSource::Decomposed
+            ) =>
+        {
+            ' '
+        }
         _ => ch,
     }
 }
@@ -3752,6 +3874,7 @@ struct TrailingSpace {
 /// their pieces, and what the edge check found at each as its stretch's steps placed it.
 struct RightToLeftPlaces {
     places: Vec<Option<Length>>,
+    slot_lefts: Vec<Option<Length>>,
     checks: Vec<Option<crate::grid::EdgeCheck>>,
 }
 
@@ -3760,6 +3883,7 @@ impl RightToLeftPlaces {
     fn of(count: usize) -> Self {
         Self {
             places: vec![None; count],
+            slot_lefts: vec![None; count],
             checks: vec![None; count],
         }
     }
@@ -3769,15 +3893,23 @@ impl RightToLeftPlaces {
         self.places.get(index).copied().flatten()
     }
 
+    /// The slot left edge of the piece `index`, when its stretch's steps gave one.
+    fn slot_left(&self, index: usize) -> Option<Length> {
+        self.slot_lefts.get(index).copied().flatten()
+    }
+
     /// Takes what the edge check found at the piece `index`.
     fn take_check(&mut self, index: usize) -> Option<crate::grid::EdgeCheck> {
         self.checks.get_mut(index).and_then(Option::take)
     }
 
-    /// Gives the piece `index` its place `at`.
-    fn place_at(&mut self, index: usize, at: Length) {
+    /// Gives the piece `index` its place `at` and slot left edge `slot_left`.
+    fn place_at(&mut self, index: usize, at: Length, slot_left: Length) {
         if let Some(place) = self.places.get_mut(index) {
             *place = Some(at);
+        }
+        if let Some(left) = self.slot_lefts.get_mut(index) {
+            *left = Some(slot_left);
         }
     }
 
@@ -4079,7 +4211,7 @@ fn place_stepped_stretch(
         } else {
             left
         };
-        out.place_at(entry.piece, place);
+        out.place_at(entry.piece, place, left);
         right = left;
     }
     right
@@ -4214,11 +4346,42 @@ struct EdgeGlyphs {
     /// The line's spaces at its end that the writer writes at its left
     /// ([`Layout::left_end_spaces`]).
     left_ends: LeftEndSpaces,
+    /// Action pending for the leading space glyph of a right-to-left text object whose first
+    /// visual glyph is a shifted mark or a ligature whose slot left differs from its place.
+    rtl_lead: Option<RtlLeadAction>,
     /// The equation that the line's steps go across as one piece of whole dots, while its
     /// glyphs are drawn (`Device::after_text`).
     equation: Option<EquationSteps>,
     /// The line's split clusters and the runs that wait for their ends.
     split: SplitRuns,
+}
+
+/// Candidate for a leading space glyph at the visual-left start of a right-to-left text object.
+#[derive(Clone, Copy)]
+struct RtlLeadCandidate {
+    slot_left: Length,
+    ch: char,
+    shifted_mark: bool,
+    space: StepsEndSpace,
+}
+
+/// Pending leading-space action decided in [`EdgeGlyphs::place`] and applied in
+/// [`Layout::write_glyph`].
+#[derive(Clone, Copy)]
+enum RtlLeadAction {
+    /// Emit a leading space glyph carrying `ch` at `(at, baseline)`.
+    Emit {
+        ch: char,
+        id: u32,
+        at: Length,
+        shifted_mark: bool,
+    },
+    /// `LeftEndSpaces` already emitted the leading space carrying the mark's character; blank
+    /// the mark's own PDF text to `' '`.
+    BlankMark,
+    /// `LeftEndSpaces` already emitted the leading space carrying the ligature's last character;
+    /// consume that character from `LigatureParts`.
+    TakePart,
 }
 
 /// The spaces at the end of a line of a right-to-left paragraph that the PDF writer writes at
@@ -4248,6 +4411,9 @@ struct LeftEndSpaces {
     steps_end_place: Option<Length>,
     /// Whether the writer writes the face's space where the steps end.
     steps_end_written: bool,
+    /// Character carried by the steps end space when a right-to-left text object starts with a
+    /// shifted mark or a ligature whose slot left differs from its place; defaults to `' '`.
+    steps_end_char: Option<char>,
     /// On a justified line whose spaces stretch or shrink, where the first space's slot ends on
     /// the page: `params::RIGHT_TO_LEFT_LINE_DOTS` dots right of the dot on which the line's
     /// exact left edge lands, counted from the page's edge (`Device::line_start`). The spaces
@@ -4399,7 +4565,7 @@ impl LeftEndSpaces {
             .steps_end
             .zip(self.steps_end_place)
             .filter(|_| self.steps_end_written)
-            .map(|(space, at)| (' ', space.id, None, at));
+            .map(|(space, at)| (self.steps_end_char.unwrap_or(' '), space.id, None, at));
         let spaces = self
             .spaces
             .iter()
@@ -4718,7 +4884,12 @@ impl EdgeGlyphs {
             Option<u16>,
             crate::grid::GlyphExtra,
         ),
-        (index, from_right, per_glyph): (usize, Option<Length>, bool),
+        (index, from_right, per_glyph, rtl_lead): (
+            usize,
+            Option<Length>,
+            bool,
+            Option<RtlLeadCandidate>,
+        ),
         run: Option<&mut RunBuilder>,
     ) -> Option<Length> {
         let last = self.last_glyph.take();
@@ -4754,21 +4925,52 @@ impl EdgeGlyphs {
             // The space stands at the line's left, first in the object of its leftmost glyph.
             return Some(place);
         }
-        if self
+        self.rtl_lead = None;
+        let object_started = self
             .objects
-            .starts(writer_ch, device.writer_side(glyph_side), starts)
-        {
+            .starts(writer_ch, device.writer_side(glyph_side), starts);
+        if object_started {
             self.finish(run);
         }
         if per_glyph {
             self.object.set_per_glyph();
         }
         self.object.set_x_scale(self.glyph_x_scale);
+        let had_left_ends = self.left_ends.before == Some(index) && from_right.is_some();
         if self.left_ends.before == Some(index)
             && let Some(stepped) = from_right
         {
             self.left_ends
                 .push(device, (place, place - stepped), &mut self.object);
+        }
+        if object_started
+            && let (Some(lead), Some(stepped)) = (rtl_lead, from_right)
+            && !(had_left_ends && !self.left_ends.spaces.is_empty())
+        {
+            let lead_at = place + (lead.slot_left - stepped);
+            if lead.shifted_mark || lead_at != place {
+                if had_left_ends && self.left_ends.steps_end_written {
+                    self.left_ends.steps_end_char = Some(lead.ch);
+                    self.rtl_lead = Some(if lead.shifted_mark {
+                        RtlLeadAction::BlankMark
+                    } else {
+                        RtlLeadAction::TakePart
+                    });
+                } else {
+                    self.object.push_at(
+                        lead_at,
+                        lead.space.advance,
+                        (lead.space.size, device.snap(lead.space.size)),
+                        lead.space.written,
+                    );
+                    self.rtl_lead = Some(RtlLeadAction::Emit {
+                        ch: lead.ch,
+                        id: lead.space.id,
+                        at: lead_at,
+                        shifted_mark: lead.shifted_mark,
+                    });
+                }
+            }
         }
         self.object.push_at(place, advance, (size, drawn), written);
         Some(place)
@@ -7252,6 +7454,168 @@ mod tests {
         }
         assert_eq!(builder.text, "\u{0640} ");
         assert_eq!(builder.glyphs.len(), 2);
+    }
+
+    #[test]
+    fn writes_a_decomposed_arabic_mark_as_a_space_without_breaking_word_spans() {
+        let face = FaceIndex::nth(0);
+        let mut builder = RunBuilder::new(face);
+        for (ch, source) in [
+            ('ن', crate::text::GlyphSource::Text),
+            ('ن', crate::text::GlyphSource::Decomposed),
+            ('ي', crate::text::GlyphSource::Text),
+        ] {
+            let glyph = crate::text::Glyph {
+                source,
+                advance: if source == crate::text::GlyphSource::Decomposed {
+                    Length::ZERO
+                } else {
+                    Length::from_units(10_000)
+                },
+                ..crate::text::Glyph::plain(face, ch)
+            };
+            let placed = Placed {
+                piece: Piece::Glyph(glyph),
+                x: Length::ZERO,
+                advance: glyph.advance,
+                leader: None,
+                tab: None,
+            };
+            builder.push((glyph.ch, glyph.id, Some(0)), Length::ZERO, &placed, false);
+        }
+        assert_eq!(builder.text, "ن ي");
+        assert!(!builder.starts_with_space);
+        assert!(!builder.ends_with_space);
+        assert_eq!(builder.words.len(), 1);
+    }
+
+    #[test]
+    fn rtl_object_start_leading_space_triggers_for_shifted_marks_and_shifted_ligatures() {
+        use super::{LigatureParts, RtlLeadAction, RtlLeadCandidate, StepsEndSpace};
+        let device = end_move_device_with(|p| {
+            p.with_variant(crate::quirks::RightToLeftEndSpaceObject::LeftmostObject)
+        })
+        .0;
+        let dot = device.dots(1);
+        let size = Length::from_units(11 * Length::UNITS_PER_POINT);
+        let space = StepsEndSpace {
+            id: 3,
+            advance: dot * 20,
+            size,
+            written: None,
+        };
+
+        // LigatureParts pops the visual-leftmost (reading-order last) character first.
+        let mut parts = LigatureParts::default();
+        let part_a = crate::text::Glyph {
+            part: true,
+            ..crate::text::Glyph::plain(FaceIndex::nth(0), 'ا')
+        };
+        assert!(parts.take(&part_a, true, None));
+        assert_eq!(parts.peek_first(), Some('ا'));
+        assert_eq!(parts.take_first(), Some('ا'));
+        assert_eq!(parts.peek_first(), None);
+
+        // 1. Shifted zero-advance mark at RTL object start emits leading space even when slot_left == place.
+        let mut edge = EdgeGlyphs::new(&device);
+        let lead = RtlLeadCandidate {
+            slot_left: dot * 100,
+            ch: 'ي',
+            shifted_mark: true,
+            space,
+        };
+        let at = edge.place(
+            &device,
+            (dot * 100, Length::ZERO, size, Length::ZERO),
+            (
+                (false, 'ي', 'ي'),
+                crate::text::FontSide::ComplexScript,
+                true,
+                None,
+                crate::grid::GlyphExtra::NONE,
+            ),
+            (0, Some(dot * 100), true, Some(lead)),
+            None,
+        );
+        assert_eq!(at, Some(dot * 100));
+        assert!(matches!(
+            edge.rtl_lead,
+            Some(RtlLeadAction::Emit {
+                ch: 'ي',
+                id: 3,
+                shifted_mark: true,
+                ..
+            })
+        ));
+
+        // 2. Mid-object shifted mark (starts = false) does NOT emit a leading space.
+        let _ = edge.place(
+            &device,
+            (dot * 100, Length::ZERO, size, Length::ZERO),
+            (
+                (false, 'ي', 'ي'),
+                crate::text::FontSide::ComplexScript,
+                false,
+                None,
+                crate::grid::GlyphExtra::NONE,
+            ),
+            (1, Some(dot * 100), true, Some(lead)),
+            None,
+        );
+        assert!(edge.rtl_lead.is_none());
+
+        // 3. Baseline ligature at RTL object start emits only when slot_left != place.
+        let mut edge_same = EdgeGlyphs::new(&device);
+        let lig_same = RtlLeadCandidate {
+            slot_left: dot * 100,
+            ch: 'ا',
+            shifted_mark: false,
+            space,
+        };
+        let _ = edge_same.place(
+            &device,
+            (dot * 100, dot * 50, size, Length::ZERO),
+            (
+                (false, 'ل', 'ل'),
+                crate::text::FontSide::ComplexScript,
+                true,
+                None,
+                crate::grid::GlyphExtra::NONE,
+            ),
+            (0, Some(dot * 100), false, Some(lig_same)),
+            None,
+        );
+        assert!(edge_same.rtl_lead.is_none());
+
+        let mut edge_diff = EdgeGlyphs::new(&device);
+        let lig_diff = RtlLeadCandidate {
+            slot_left: dot * 101,
+            ch: 'ا',
+            shifted_mark: false,
+            space,
+        };
+        let _ = edge_diff.place(
+            &device,
+            (dot * 100, dot * 50, size, Length::ZERO),
+            (
+                (false, 'ل', 'ل'),
+                crate::text::FontSide::ComplexScript,
+                true,
+                None,
+                crate::grid::GlyphExtra::NONE,
+            ),
+            (0, Some(dot * 100), false, Some(lig_diff)),
+            None,
+        );
+        assert!(matches!(
+            edge_diff.rtl_lead,
+            Some(RtlLeadAction::Emit {
+                ch: 'ا',
+                id: 3,
+                shifted_mark: false,
+                ..
+            })
+        ));
     }
 
     #[test]

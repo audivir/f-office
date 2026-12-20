@@ -4244,14 +4244,45 @@ impl<'a> Shaper<'a> {
     ) {
         let settings = self.settings;
         let len = cluster_glyphs.len();
+        let is_arabic = group
+            .first()
+            .is_some_and(|&ch| ShapedScript::of(ch) == Some(ShapedScript::Arabic));
+        let arabic_extra = if is_arabic && len > group.len() {
+            len - group.len()
+        } else {
+            0
+        };
+        let base_ligature_extra = if is_arabic
+            && len > 1
+            && len < group.len()
+            && group
+                .last()
+                .is_some_and(|&ch| unicode_bidi::bidi_class(ch) != unicode_bidi::BidiClass::NSM)
+        {
+            group.len() - len
+        } else {
+            0
+        };
         let mut whole = false;
         for (index, shaped) in cluster_glyphs.iter().enumerate() {
-            let ch = group.get(index).or(group.last()).copied();
-            format_characters.note(ch, out.len());
+            let decomposed = arabic_extra > 0 && index > 0 && index <= arabic_extra;
+            let ch = if decomposed {
+                group.first().copied()
+            } else if arabic_extra > 0 && index > arabic_extra {
+                group.get(index - arabic_extra).copied()
+            } else if base_ligature_extra > 0 && index > 0 {
+                group.get(index + base_ligature_extra).copied()
+            } else {
+                group.get(index).or(group.last()).copied()
+            };
+            if !decomposed {
+                format_characters.note(ch, out.len());
+            }
             let Some(ch) = ch.filter(|&ch| !settings.leaves_out(ch, math)) else {
                 continue;
             };
-            let written = if settings.writes_lowest_mapped_character()
+            let written = if !decomposed
+                && settings.writes_lowest_mapped_character()
                 && ShapedScript::of(ch) == Some(ShapedScript::Arabic)
             {
                 self.written_char(face, shaped.glyph)
@@ -4260,11 +4291,28 @@ impl<'a> Shaper<'a> {
             };
             whole = len == 1 && written.is_some();
             if let Some(mut glyph) = self.shaped_glyph(face, written.unwrap_or(ch), shaped) {
+                if decomposed {
+                    glyph.source = GlyphSource::Decomposed;
+                }
                 glyph.shaped_break = cluster_break_role(index, has_break);
                 out.push(glyph);
             }
+            if index == 0 && base_ligature_extra > 0 {
+                let end = 1 + base_ligature_extra;
+                self.push_shaped_parts(
+                    face,
+                    group.get(..end).unwrap_or(group),
+                    1,
+                    math,
+                    (out, format_characters),
+                );
+            }
         }
-        let parts = if whole { group.len() } else { len };
+        let parts = if whole || base_ligature_extra > 0 {
+            group.len()
+        } else {
+            len
+        };
         self.push_shaped_parts(face, group, parts, math, (out, format_characters));
     }
 

@@ -9595,3 +9595,122 @@ fn gap_move_carries_a_glyph_at_a_place_of_its_own() {
         assert_eq!(place.carried(), place);
     }
 }
+
+/// Mock font whose Arabic shaper emits multi-glyph decompositions and base/mark ligatures.
+struct DecomposedArabic;
+
+impl crate::Fonts for DecomposedArabic {
+    fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+        Joining.face(family, bold, italic)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Joining.glyph(font, ch)
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph >= 6200 && glyph < 6340 {
+            0
+        } else {
+            100
+        })
+    }
+
+    fn shape(
+        &self,
+        _font: f_office_fonts::FontId,
+        request: &f_office_fonts::ShapeRequest<'_>,
+    ) -> Result<Vec<f_office_fonts::ShapedGlyph>, f_office_fonts::ShapeFailure> {
+        let g = |glyph, advance, offset, cluster| f_office_fonts::ShapedGlyph {
+            glyph,
+            advance,
+            offset,
+            cluster,
+        };
+        Ok(match request.text {
+            // 2 chars -> 3 glyphs: base ligature + dot above + two dots below.
+            "ني" => vec![
+                g(6349, 100, (0, 0), 0),
+                g(6247, 0, (40, 50), 0),
+                g(6301, 0, (30, -30), 0),
+            ],
+            // 3 chars -> 4 glyphs: base ligature + dot above + kasra + two dots below.
+            "فِي" => vec![
+                g(6362, 100, (0, 0), 0),
+                g(6247, 0, (40, 50), 0),
+                g(4630, 0, (25, -20), 0),
+                g(6301, 0, (30, -30), 0),
+            ],
+            // 3 chars -> 2 glyphs: letter ligature across medial fatha (`ل + َ + ى`).
+            "لَى" => vec![g(6370, 100, (0, 0), 0), g(6160, 0, (50, 60), 0)],
+            // 3 chars -> 2 glyphs: base letter + ligatured combining marks (`ث + َ + ّ`).
+            "ثَ\u{0651}" => vec![g(4773, 100, (0, 0), 0), g(4697, 0, (30, 60), 0)],
+            _ => Vec::new(),
+        })
+    }
+}
+
+#[test]
+fn decomposed_arabic_cluster_marks_extra_glyphs_and_preserves_trailing_characters() {
+    let settings =
+        super::ShaperSettings::base_with(|p| p.with_variant(ShapedGlyphText::ClusterLetters));
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let shape = |text: &str| {
+        let mut shaper = super::Shaper::new(&DecomposedArabic, &theme, &table, &settings);
+        let mut glyphs = Vec::new();
+        shaper.measure(&RunProps::default(), text, &mut glyphs);
+        glyphs
+            .into_iter()
+            .map(|g| (g.ch, g.id, g.part, g.source))
+            .collect::<Vec<_>>()
+    };
+
+    // 2 chars -> 3 glyphs: middle dot is `Decomposed`, trailing dots carry `'ي'`.
+    assert_eq!(
+        shape("ني"),
+        [
+            ('ن', 6349, false, super::GlyphSource::Text),
+            ('ن', 6247, false, super::GlyphSource::Decomposed),
+            ('ي', 6301, false, super::GlyphSource::Text),
+        ]
+    );
+
+    // 3 chars -> 4 glyphs: middle dot is `Decomposed`, kasra and `'ي'` stay aligned.
+    assert_eq!(
+        shape("فِي"),
+        [
+            ('ف', 6362, false, super::GlyphSource::Text),
+            ('ف', 6247, false, super::GlyphSource::Decomposed),
+            ('ِ', 4630, false, super::GlyphSource::Text),
+            ('ي', 6301, false, super::GlyphSource::Text),
+        ]
+    );
+
+    // 3 chars -> 2 glyphs with trailing base letter: medial mark joins `g_0`, mark gets `'ى'`.
+    assert_eq!(
+        shape("لَى"),
+        [
+            ('ل', 6370, false, super::GlyphSource::Text),
+            ('َ', u32::from('َ'), true, super::GlyphSource::Text),
+            ('ى', 6160, false, super::GlyphSource::Text),
+        ]
+    );
+
+    // 3 chars -> 2 glyphs with trailing combining mark: extra mark joins `g_1` as before.
+    assert_eq!(
+        shape("ثَ\u{0651}"),
+        [
+            ('ث', 4773, false, super::GlyphSource::Text),
+            ('َ', 4697, false, super::GlyphSource::Text),
+            (
+                '\u{0651}',
+                u32::from('\u{0651}'),
+                true,
+                super::GlyphSource::Text
+            ),
+        ]
+    );
+}
