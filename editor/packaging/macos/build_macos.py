@@ -131,6 +131,23 @@ def build_app_bundle(
     return app_dir
 
 
+def verify_signed_and_stapled_bundle(app_dir: Path) -> None:
+    """Ensures an .app bundle has the expected executable, code signature, and stapled ticket."""
+    if not app_dir.is_dir():
+        raise ValueError(f"app bundle directory not found: {app_dir}")
+    required = [
+        app_dir / "Contents" / "Info.plist",
+        app_dir / "Contents" / "MacOS" / EXECUTABLE_NAME,
+        app_dir / "Contents" / "_CodeSignature" / "CodeResources",
+        app_dir / "Contents" / "CodeResources",
+    ]
+    missing = [str(p.relative_to(app_dir)) for p in required if not p.is_file()]
+    if missing:
+        raise ValueError(
+            f"refusing to pack unsigned or un-stapled bundle {app_dir}: missing {', '.join(missing)}"
+        )
+
+
 def build_update_archive(app_dir: Path, archive_path: Path, *, mtime: int = DEFAULT_EPOCH) -> Path:
     """Packs F-Office.app into a deterministic .tar.gz archive for the signed updater."""
     raw = io.BytesIO()
@@ -145,7 +162,12 @@ def build_update_archive(app_dir: Path, archive_path: Path, *, mtime: int = DEFA
             info.uname = "root"
             info.gname = "wheel"
             info.mtime = mtime
-            if path.is_dir():
+            if path.is_symlink():
+                info.type = tarfile.SYMTYPE
+                info.linkname = os.readlink(path)
+                info.mode = 0o777
+                tf.addfile(info)
+            elif path.is_dir():
                 info.type = tarfile.DIRTYPE
                 info.mode = 0o755
                 tf.addfile(info)
@@ -165,12 +187,43 @@ def build_update_archive(app_dir: Path, archive_path: Path, *, mtime: int = DEFA
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--binary", required=True, type=Path, help="Compiled macOS f-office binary")
-    parser.add_argument("--version", required=True, help="Bundle short version (e.g. 0.12.3)")
+    parser.add_argument("--binary", type=Path, default=None, help="Compiled macOS f-office binary")
+    parser.add_argument("--version", default=None, help="Bundle short version (e.g. 0.12.3)")
     parser.add_argument("--build-version", default=None, help="Optional CFBundleVersion")
-    parser.add_argument("--out-dir", required=True, type=Path, help="Directory to create F-Office.app")
-    parser.add_argument("--archive", type=Path, default=None, help="Optional .tar.gz update archive output")
+    parser.add_argument("--out-dir", type=Path, default=None, help="Directory to create F-Office.app")
+    parser.add_argument(
+        "--pack-only",
+        type=Path,
+        default=None,
+        help="Pack an already-signed, notarized, and stapled F-Office.app into --archive",
+    )
+    parser.add_argument("--archive", type=Path, default=None, help="Output .tar.gz update archive")
+    parser.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="Allow packing an unsigned/un-stapled bundle (offline development/testing only)",
+    )
     args = parser.parse_args()
+
+    if args.pack_only is not None:
+        if args.binary is not None or args.version is not None or args.out_dir is not None:
+            parser.error("--pack-only cannot be combined with --binary, --version, or --out-dir")
+        if args.archive is None:
+            parser.error("--pack-only requires --archive")
+        if not args.allow_unsigned:
+            verify_signed_and_stapled_bundle(args.pack_only)
+        build_update_archive(args.pack_only, args.archive)
+        print(f"packed {args.archive}")
+        return 0
+
+    if args.binary is None or args.version is None or args.out_dir is None:
+        parser.error("either --pack-only or all of --binary, --version, and --out-dir are required")
+
+    if args.archive is not None and not args.allow_unsigned:
+        parser.error(
+            "refusing to pack an unsigned bundle with --binary --archive; run sign_and_notarize.sh "
+            "first and then --pack-only (or pass --allow-unsigned for offline testing)"
+        )
 
     app_dir = build_app_bundle(
         args.binary,

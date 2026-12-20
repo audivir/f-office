@@ -1,0 +1,206 @@
+name: Desktop macOS Sign & Notarize (Dry Run)
+
+# Manually invoked, non-publishing validation workflow for macOS desktop packaging.
+# Builds F-Office.app, signs with Developer ID, builds and notarizes the .dmg, staples
+# both the .dmg and F-Office.app, packs the updater .tar.gz from the stapled app,
+# verifies both deliverables before generating checksums, and uploads workflow artifacts
+# only (no GitHub Release upload, no crates.io/npm publication, no schedule).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional bundle version override (defaults to Cargo.toml workspace version)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-dry-run-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-sign-notarize-macos:
+    name: Build, sign, notarize, and verify macOS desktop (dry run)
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate configuration and resolve version
+        id: meta
+        env:
+          HAS_P12: ${{ secrets.P12_BASE64 != '' }}
+          HAS_P12_PASS: ${{ secrets.P12_PASSWORD != '' }}
+          HAS_ASC_KEY: ${{ secrets.ASC_API_KEY != '' }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_P12}" != "true" ] || [ "${HAS_P12_PASS}" != "true" ] || [ "${HAS_ASC_KEY}" != "true" ]; then
+            echo "Missing required release environment secrets (P12_BASE64, P12_PASSWORD, ASC_API_KEY)" >&2
+            exit 1
+          fi
+          if [ -z "${ASC_KEY_ID}" ] || [ -z "${ASC_ISSUER_ID}" ]; then
+            echo "Missing required release environment variables (ASC_KEY_ID, ASC_ISSUER_ID)" >&2
+            exit 1
+          fi
+          WORKSPACE_VER="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          EDITOR_PKG_VER="$(python3 -c 'import tomllib; print(tomllib.load(open("editor/Cargo.toml","rb"))["package"]["version"])')"
+          VERSION="${INPUT_VERSION:-${WORKSPACE_VER}}"
+          VERSION="${VERSION#v}"
+          python3 - "${VERSION}" <<'PY'
+          import re, sys
+          ver = sys.argv[1]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", ver):
+              sys.exit(f"Invalid bundle version: {ver!r}")
+          PY
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "editor_pkg_version=${EDITOR_PKG_VER}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved bundle version: ${VERSION} (editor crate version: ${EDITOR_PKG_VER})"
+
+      - name: Ensure Rust target on pinned toolchain
+        run: |
+          rustc --version
+          cargo --version
+          rustup target add aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor -> target
+
+      - name: Build native f-office-editor binary (aarch64-apple-darwin)
+        run: |
+          cargo build \
+            --manifest-path editor/Cargo.toml \
+            --release \
+            --bin f-office-editor \
+            --target aarch64-apple-darwin
+
+      - name: Assemble unsigned F-Office.app bundle (without updater archive)
+        run: |
+          python3 editor/packaging/macos/build_macos.py \
+            --binary editor/target/aarch64-apple-darwin/release/f-office-editor \
+            --version "${{ steps.meta.outputs.version }}" \
+            --out-dir dist/macos
+
+      - name: Import signing certificate into ephemeral keychain and stage notary API key
+        id: creds
+        env:
+          P12_BASE64: ${{ secrets.P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/f-office-signing.keychain-db"
+          P12_PATH="${RUNNER_TEMP}/signing-cert.p12"
+          P8_PATH="${RUNNER_TEMP}/AuthKey.p8"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+
+          umask 077
+          printf '%s' "${P12_BASE64}" | base64 --decode > "${P12_PATH}"
+          chmod 600 "${P12_PATH}"
+
+          # Accept either raw PEM text or base64-encoded PEM in ASC_API_KEY.
+          if printf '%s' "${ASC_API_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "${ASC_API_KEY}" > "${P8_PATH}"
+          else
+            printf '%s' "${ASC_API_KEY}" | base64 --decode > "${P8_PATH}"
+          fi
+          chmod 600 "${P8_PATH}"
+          if ! grep -q "BEGIN PRIVATE KEY" "${P8_PATH}"; then
+            echo "ASC_API_KEY did not decode to a valid PKCS#8 PEM private key" >&2
+            exit 1
+          fi
+
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${P12_PATH}" \
+            -P "${P12_PASSWORD}" \
+            -t cert \
+            -f pkcs12 \
+            -k "${KEYCHAIN_PATH}" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          DEFAULT_KEYCHAIN="$(security default-keychain -d user | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" "${DEFAULT_KEYCHAIN}"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "${KEYCHAIN_PASS}" \
+            "${KEYCHAIN_PATH}" >/dev/null
+
+          # Remove .p12 immediately after importing into the ephemeral keychain.
+          rm -f "${P12_PATH}"
+
+          IDENTITIES="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
+          ID_COUNT="$(printf '%s\n' "${IDENTITIES}" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [ "${ID_COUNT}" -ne 1 ]; then
+            echo "Expected exactly 1 'Developer ID Application' identity in P12_BASE64, found ${ID_COUNT}" >&2
+            exit 1
+          fi
+
+          echo "keychain=${KEYCHAIN_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "p8_path=${P8_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "sign_identity=${IDENTITIES}" >> "${GITHUB_OUTPUT}"
+          echo "Using signing identity: ${IDENTITIES}"
+
+      - name: Sign, build DMG, notarize, staple, pack updater archive, and verify both
+        env:
+          MACOS_SIGN_IDENTITY: ${{ steps.creds.outputs.sign_identity }}
+          MACOS_KEYCHAIN: ${{ steps.creds.outputs.keychain }}
+          APPLE_NOTARY_KEY_PATH: ${{ steps.creds.outputs.p8_path }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          EXPECTED_VERSION: ${{ steps.meta.outputs.editor_pkg_version }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          bash editor/packaging/macos/sign_and_notarize.sh \
+            dist/macos/F-Office.app \
+            "dist/macos/F-Office-${VERSION}-arm64.dmg" \
+            "dist/macos/F-Office-${VERSION}-macos-aarch64.tar.gz"
+
+      - name: Generate SHA256SUMS after DMG and updater verification succeed
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          cd dist/macos
+          shasum -a 256 \
+            "F-Office-${VERSION}-arm64.dmg" \
+            "F-Office-${VERSION}-macos-aarch64.tar.gz" \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Clean up ephemeral signing keychain and key material
+        if: always()
+        run: |
+          set +e
+          if [ -n "${{ steps.creds.outputs.keychain }}" ] && [ -f "${{ steps.creds.outputs.keychain }}" ]; then
+            security delete-keychain "${{ steps.creds.outputs.keychain }}" || true
+          fi
+          rm -f \
+            "${RUNNER_TEMP}/f-office-signing.keychain-db" \
+            "${RUNNER_TEMP}/signing-cert.p12" \
+            "${RUNNER_TEMP}/AuthKey.p8"
+
+      - name: Upload non-published dry-run workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: f-office-macos-dry-run-${{ steps.meta.outputs.version }}
+          retention-days: 7
+          path: |
+            dist/macos/F-Office-*.dmg
+            dist/macos/F-Office-*.tar.gz
+            dist/macos/SHA256SUMS.txt
