@@ -6629,7 +6629,9 @@ pub enum OwnRowSpacing {
     /// and lies as the same row of a table with that spacing on every row: its cells' boxes
     /// inside its spacing, its spacing above them and below them. The line above a row with
     /// spacing after a row without lies in the room of that spacing, and a row without spacing
-    /// after a row with spacing keeps the room of its own top line.
+    /// after a row with spacing keeps the room of its own top line: two rows meet at one line
+    /// only where neither has spacing. The columns take the spacing parts of the first row's
+    /// spacing.
     ///
     /// - class: undocumented
     /// - status: measured
