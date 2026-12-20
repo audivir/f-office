@@ -25,18 +25,17 @@ const BLUE: Rgb = Rgb {
     b: 182,
 };
 
-/// Bounding box `(min_x, min_y, max_x, max_y)` of a path item's points, in points.
-fn path_bounds(commands: &[PathCommand]) -> (f64, f64, f64, f64) {
-    let mut min_x = f64::INFINITY;
-    let mut min_y = f64::INFINITY;
-    let mut max_x = f64::NEG_INFINITY;
-    let mut max_y = f64::NEG_INFINITY;
+/// Bounding box `(min_x, min_y, max_x, max_y)` of a path item's points in length units.
+fn path_bounds(commands: &[PathCommand]) -> (Length, Length, Length, Length) {
+    let mut min_x = Length::from_units(i64::MAX);
+    let mut min_y = Length::from_units(i64::MAX);
+    let mut max_x = Length::from_units(i64::MIN);
+    let mut max_y = Length::from_units(i64::MIN);
     for pt in commands.iter().flat_map(PathCommand::points) {
-        let (x, y) = (pt.x.points_f64(), pt.y.points_f64());
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
+        min_x = min_x.min(pt.x);
+        min_y = min_y.min(pt.y);
+        max_x = max_x.max(pt.x);
+        max_y = max_y.max(pt.y);
     }
     (min_x, min_y, max_x, max_y)
 }
@@ -54,11 +53,26 @@ fn first_quad_corners(commands: &[PathCommand]) -> Vec<Point> {
         .collect()
 }
 
-/// Distance between two points in points.
-fn dist_pt(a: Point, b: Point) -> f64 {
-    let dx = a.x.points_f64() - b.x.points_f64();
-    let dy = a.y.points_f64() - b.y.points_f64();
-    dx.hypot(dy)
+/// Euclidean distance between two points in length units.
+fn dist(a: Point, b: Point) -> Length {
+    let dx = i128::from((a.x - b.x).units());
+    let dy = i128::from((a.y - b.y).units());
+    Length::from_units(i64::try_from((dx * dx + dy * dy).isqrt()).unwrap_or(i64::MAX))
+}
+
+/// Asserts two lengths agree within `tol_hundredths_pt` hundredths of a point.
+fn assert_near(actual: Length, expected_hundredths_pt: i64, tol_hundredths_pt: i64, label: &str) {
+    let expected = Length::from_units(expected_hundredths_pt * (Length::UNITS_PER_POINT / 100));
+    let tol = Length::from_units(tol_hundredths_pt * (Length::UNITS_PER_POINT / 100));
+    let diff = Length::from_units((actual - expected).units().abs());
+    assert!(
+        diff <= tol,
+        "{label}: actual={} units, expected={} units, diff={} > tol={}",
+        actual.units(),
+        expected.units(),
+        diff.units(),
+        tol.units()
+    );
 }
 
 /// Lays out a table body with the `RoundsCenters` target quirk and returns the first page's
@@ -118,8 +132,8 @@ fn single_tl2br_and_tr2bl_paint_in_order_after_text_and_borders() {
     // Stroke thicknesses match snapped 12/8 = 1.44 pt and 8/8 = 0.96 pt.
     let p_corners = first_quad_corners(purple[0].1);
     let g_corners = first_quad_corners(green[0].1);
-    assert!((dist_pt(p_corners[0], p_corners[3]) - 1.44).abs() < 0.02);
-    assert!((dist_pt(g_corners[0], g_corners[3]) - 0.96).abs() < 0.02);
+    assert_near(dist(p_corners[0], p_corners[3]), 144, 2, "purple 1.44 pt");
+    assert_near(dist(g_corners[0], g_corners[3]), 96, 2, "green 0.96 pt");
 }
 
 #[test]
@@ -137,9 +151,8 @@ fn dashed_diagonals_use_fixed_cosmetic_width_regardless_of_sz() {
             &[(r#"<w:trHeight w:val="420" w:hRule="exact"/>"#, &[&cell])],
         )
     };
-    let expected_unit = Length::from_emus(params::DIAGONAL_DASH_WIDTH_EMU)
-        .expect("dash unit")
-        .points_f64();
+    let expected = Length::from_emus(params::DIAGONAL_DASH_WIDTH_EMU).expect("dash unit");
+    let tol = Length::from_units(Length::UNITS_PER_POINT / 100);
     for style in ["dotted", "dashed", "dotDash", "dotDotDash", "dashSmallGap"] {
         let thin = layout_items(&make(style, 4), NORMAL);
         let thick = layout_items(&make(style, 24), NORMAL);
@@ -150,8 +163,9 @@ fn dashed_diagonals_use_fixed_cosmetic_width_regardless_of_sz() {
         // Identical dash count and geometry regardless of w:sz.
         assert_eq!(thin_paths[0].1, thick_paths[0].1, "{style} width-invariant");
         let corners = first_quad_corners(thin_paths[0].1);
+        let actual = dist(corners[0], corners[3]);
         assert!(
-            (dist_pt(corners[0], corners[3]) - expected_unit).abs() < 0.01,
+            Length::from_units((actual - expected).units().abs()) <= tol,
             "{style} thickness"
         );
     }
@@ -175,15 +189,12 @@ fn double_diagonal_is_three_times_line_width_and_other_compounds_are_single() {
     let dbl = layout_items(&make("double"), NORMAL);
     let dbl_c = first_quad_corners(paths_of(&dbl, PURPLE)[0].1);
     // sz=12 -> 1.44 pt snapped; double draws 3 * 1.44 = 4.32 pt.
-    assert!((dist_pt(dbl_c[0], dbl_c[3]) - 4.32).abs() < 0.02);
+    assert_near(dist(dbl_c[0], dbl_c[3]), 432, 2, "double 4.32 pt");
 
     for style in ["triple", "thinThickSmallGap", "thickThinMediumGap", "inset"] {
         let items = layout_items(&make(style), NORMAL);
         let corners = first_quad_corners(paths_of(&items, PURPLE)[0].1);
-        assert!(
-            (dist_pt(corners[0], corners[3]) - 1.44).abs() < 0.02,
-            "{style} should stroke at 1x line width"
-        );
+        assert_near(dist(corners[0], corners[3]), 144, 2, style);
     }
 }
 
@@ -223,13 +234,12 @@ fn vmerge_restart_spans_merged_region_and_continuation_is_ignored() {
     let green = paths_of(&items, GREEN);
     assert_eq!(red.len(), 1);
     // Continuation cell diagonal is ignored.
-    assert!(green.is_empty());
+    assert_eq!(green.len(), 0);
     // Merged diagonal spans both 20 pt rows (~40 pt tall).
     let (_, min_y, _, max_y) = path_bounds(red[0].1);
     assert!(
-        (max_y - min_y) > 38.0,
-        "expected ~40 pt span, got {}",
-        max_y - min_y
+        max_y - min_y > Length::from_points(38).expect("38 pt"),
+        "expected ~40 pt span"
     );
 }
 
@@ -325,7 +335,8 @@ fn spaced_table_diagonal_connects_spaced_cell_inner_corners() {
     let (min_x, _, max_x, _) = path_bounds(red[0].1);
     let span_x = max_x - min_x;
     assert!(
-        span_x < 166.0 && span_x > 158.0,
-        "expected spaced inner width ~161 pt, got {span_x}"
+        span_x > Length::from_points(158).expect("158 pt")
+            && span_x < Length::from_points(166).expect("166 pt"),
+        "expected spaced inner width ~161 pt"
     );
 }
