@@ -1,0 +1,542 @@
+//! Inline paragraph content emitter: runs, fields, hyperlinks, tracked changes (`w:ins`/`w:del`),
+//! footnote/endnote references, and comment range anchors.
+
+use std::fmt::Write as _;
+
+use f_office_xml::escaped;
+
+use crate::emit::{DocModel, EmitState};
+use crate::fonts::FontTable;
+use crate::piece::PieceChar;
+use crate::sprm::{CharProps, ooxml_underline};
+use crate::stories::decode_dttm;
+use crate::styles::StyleSheet;
+
+const CHAR_NOTE_REF: char = '\x02';
+const CHAR_COMMENT_REF: char = '\x05';
+const CHAR_FIELD_BEGIN: char = '\x13';
+const CHAR_FIELD_SEP: char = '\x14';
+const CHAR_FIELD_END: char = '\x15';
+
+/// Emits all inline content for one paragraph's characters into `xml`.
+pub(crate) fn emit_inline_body(
+    xml: &mut String,
+    doc: &DocModel,
+    body: &[PieceChar],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let mut i = 0usize;
+    while i < body.len() {
+        let Some(&pc) = body.get(i) else {
+            break;
+        };
+        if in_main_story {
+            emit_comment_boundaries(xml, doc, pc.cp);
+        }
+        if pc.ch == CHAR_FIELD_BEGIN
+            && let Some(end_idx) = find_matching_field_end(body, i)
+        {
+            let slice = body.get(i..=end_idx).unwrap_or(&[]);
+            emit_field(xml, doc, slice, state, in_main_story);
+            i = end_idx + 1;
+            continue;
+        }
+        let next = find_plain_segment_end(body, i, doc, in_main_story);
+        let seg = body.get(i..next).unwrap_or(&[]);
+        emit_plain_segment(xml, doc, seg, state, in_main_story);
+        i = next;
+    }
+}
+
+fn find_matching_field_end(body: &[PieceChar], start: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, pc) in body.get(start..)?.iter().enumerate() {
+        match pc.ch {
+            CHAR_FIELD_BEGIN => depth += 1,
+            CHAR_FIELD_END => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(start + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn find_plain_segment_end(
+    body: &[PieceChar],
+    start: usize,
+    doc: &DocModel,
+    in_main_story: bool,
+) -> usize {
+    let mut j = start + 1;
+    while j < body.len() {
+        let Some(&pc) = body.get(j) else {
+            break;
+        };
+        if pc.ch == CHAR_FIELD_BEGIN {
+            break;
+        }
+        if in_main_story && has_comment_boundary(doc, pc.cp) {
+            break;
+        }
+        j += 1;
+    }
+    j
+}
+
+fn has_comment_boundary(doc: &DocModel, cp: u32) -> bool {
+    doc.comments
+        .iter()
+        .any(|c| c.range_start_cp == cp || c.range_end_cp == cp)
+}
+
+fn emit_comment_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
+    for c in &doc.comments {
+        if c.range_end_cp == cp && c.range_start_cp < cp {
+            let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
+        }
+    }
+    for c in &doc.comments {
+        if c.range_start_cp == cp {
+            let _ = write!(xml, "<w:commentRangeStart w:id=\"{}\"/>", c.id);
+            if c.range_end_cp == cp {
+                let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
+            }
+        }
+    }
+}
+
+pub(crate) fn emit_comment_ends_at(xml: &mut String, doc: &DocModel, cp: u32) {
+    for c in &doc.comments {
+        if c.range_end_cp == cp && c.range_start_cp < cp {
+            let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
+        }
+    }
+}
+
+fn emit_field(
+    xml: &mut String,
+    doc: &DocModel,
+    field: &[PieceChar],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let inner = field.get(1..field.len().saturating_sub(1)).unwrap_or(&[]);
+    let sep_pos = find_top_level_sep(inner);
+    let (instr_slice, result_slice) = match sep_pos {
+        Some(pos) => (
+            inner.get(..pos).unwrap_or(&[]),
+            inner.get(pos + 1..).unwrap_or(&[]),
+        ),
+        None => (inner, &[][..]),
+    };
+
+    let instr_text: String = instr_slice
+        .iter()
+        .map(|pc| pc.ch)
+        .filter(|&c| is_valid_xml_text_char(c))
+        .collect();
+
+    if let Some(target) = parse_hyperlink_instruction(&instr_text)
+        && (in_main_story || matches!(target, HyperlinkTarget::Anchor(_)))
+    {
+        emit_hyperlink(xml, doc, &target, result_slice, state, in_main_story);
+        return;
+    }
+
+    xml.push_str("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>");
+    if !instr_text.is_empty() {
+        let _ = write!(
+            xml,
+            "<w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+            escaped(&instr_text)
+        );
+    }
+    if sep_pos.is_some() {
+        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
+        emit_inline_body(xml, doc, result_slice, state, in_main_story);
+    }
+    xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+}
+
+fn find_top_level_sep(inner: &[PieceChar]) -> Option<usize> {
+    let mut depth = 0usize;
+    for (idx, pc) in inner.iter().enumerate() {
+        match pc.ch {
+            CHAR_FIELD_BEGIN => depth += 1,
+            CHAR_FIELD_END => depth = depth.saturating_sub(1),
+            CHAR_FIELD_SEP if depth == 0 => return Some(idx),
+            _ => {}
+        }
+    }
+    None
+}
+
+enum HyperlinkTarget {
+    External(String),
+    Anchor(String),
+}
+
+fn parse_hyperlink_instruction(instr: &str) -> Option<HyperlinkTarget> {
+    let trimmed = instr.trim();
+    let rest = trimmed
+        .strip_prefix("HYPERLINK")
+        .or_else(|| trimmed.strip_prefix("hyperlink"))?
+        .trim();
+    if let Some(after_l) = rest.strip_prefix("\\l") {
+        let anchor = extract_quoted_or_token(after_l.trim())?;
+        return Some(HyperlinkTarget::Anchor(anchor));
+    }
+    let url = extract_quoted_or_token(rest)?;
+    Some(HyperlinkTarget::External(url))
+}
+
+fn extract_quoted_or_token(s: &str) -> Option<String> {
+    if let Some(after_quote) = s.strip_prefix('"') {
+        let end = after_quote.find('"')?;
+        let val = after_quote.get(..end)?.trim();
+        return (!val.is_empty()).then(|| val.to_owned());
+    }
+    let tok = s.split_whitespace().next()?;
+    (!tok.is_empty()).then(|| tok.to_owned())
+}
+
+fn emit_hyperlink(
+    xml: &mut String,
+    doc: &DocModel,
+    target: &HyperlinkTarget,
+    result_slice: &[PieceChar],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    match target {
+        HyperlinkTarget::External(url) => {
+            let rid = state.add_hyperlink(url);
+            let _ = write!(xml, "<w:hyperlink r:id=\"{rid}\">");
+        }
+        HyperlinkTarget::Anchor(anchor) => {
+            let _ = write!(xml, "<w:hyperlink w:anchor=\"{}\">", escaped(anchor));
+        }
+    }
+    emit_inline_body(xml, doc, result_slice, state, in_main_story);
+    xml.push_str("</w:hyperlink>");
+}
+
+fn emit_plain_segment(
+    xml: &mut String,
+    doc: &DocModel,
+    seg: &[PieceChar],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let mut cur_props: Option<CharProps> = None;
+    let mut run_chars: Vec<PieceChar> = Vec::new();
+
+    for &pc in seg {
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        if cur_props.as_ref() != Some(&props) {
+            if let Some(prev) = cur_props.take() {
+                flush_styled_run(xml, doc, &prev, &run_chars, state, in_main_story);
+                run_chars.clear();
+            }
+            cur_props = Some(props);
+        }
+        run_chars.push(pc);
+    }
+    if let Some(last) = cur_props {
+        flush_styled_run(xml, doc, &last, &run_chars, state, in_main_story);
+    }
+}
+
+fn flush_styled_run(
+    xml: &mut String,
+    doc: &DocModel,
+    props: &CharProps,
+    chars: &[PieceChar],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let mut rpr = String::new();
+    emit_rpr(&mut rpr, props, &doc.fonts, &doc.styles);
+
+    let rev_kind = if props.del_rmark {
+        Some(RevKind::Del)
+    } else if props.ins_rmark {
+        Some(RevKind::Ins)
+    } else {
+        None
+    };
+
+    if let Some(kind) = rev_kind {
+        emit_revision_open(xml, doc, props, kind, state);
+        emit_run_inner(xml, doc, &rpr, chars, kind == RevKind::Del, in_main_story);
+        xml.push_str(if kind == RevKind::Del {
+            "</w:del>"
+        } else {
+            "</w:ins>"
+        });
+    } else {
+        emit_run_inner(xml, doc, &rpr, chars, false, in_main_story);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RevKind {
+    Ins,
+    Del,
+}
+
+fn emit_revision_open(
+    xml: &mut String,
+    doc: &DocModel,
+    props: &CharProps,
+    kind: RevKind,
+    state: &mut EmitState,
+) {
+    let rev_id = state.next_revision_id();
+    let (ibst, dttm, tag) = match kind {
+        RevKind::Ins => (props.ibst_rmark, props.dttm_rmark, "w:ins"),
+        RevKind::Del => (props.ibst_rmark_del, props.dttm_rmark_del, "w:del"),
+    };
+    let author = ibst
+        .and_then(|idx| usize::try_from(idx).ok())
+        .and_then(|idx| doc.rmark_authors.get(idx))
+        .map_or("Author", String::as_str);
+    let _ = write!(
+        xml,
+        "<{tag} w:id=\"{rev_id}\" w:author=\"{}\"",
+        escaped(author)
+    );
+    if let Some(date) = dttm.and_then(decode_dttm) {
+        let _ = write!(xml, " w:date=\"{date}\"");
+    }
+    xml.push('>');
+}
+
+fn emit_run_inner(
+    xml: &mut String,
+    doc: &DocModel,
+    rpr: &str,
+    chars: &[PieceChar],
+    is_del: bool,
+    in_main_story: bool,
+) {
+    let mut pending = String::new();
+    let mut opened = false;
+    let open = |xml: &mut String, opened: &mut bool| {
+        if !*opened {
+            xml.push_str("<w:r>");
+            xml.push_str(rpr);
+            *opened = true;
+        }
+    };
+
+    for &pc in chars {
+        match pc.ch {
+            '\t' => {
+                open(xml, &mut opened);
+                flush_text(xml, &mut pending, is_del);
+                xml.push_str("<w:tab/>");
+            }
+            '\x0B' => {
+                open(xml, &mut opened);
+                flush_text(xml, &mut pending, is_del);
+                xml.push_str("<w:br/>");
+            }
+            '\x0C' => {
+                open(xml, &mut opened);
+                flush_text(xml, &mut pending, is_del);
+                xml.push_str("<w:br w:type=\"page\"/>");
+            }
+            CHAR_NOTE_REF if in_main_story => {
+                emit_note_ref(xml, doc, pc.cp, &mut opened, &mut pending, rpr, is_del);
+            }
+            CHAR_COMMENT_REF if in_main_story => {
+                emit_comment_ref(xml, doc, pc.cp, &mut opened, &mut pending, rpr, is_del);
+            }
+            c if is_valid_xml_text_char(c) => pending.push(c),
+            _ => {}
+        }
+    }
+    if !pending.is_empty() {
+        open(xml, &mut opened);
+        flush_text(xml, &mut pending, is_del);
+    }
+    if opened {
+        xml.push_str("</w:r>");
+    }
+}
+
+fn emit_note_ref(
+    xml: &mut String,
+    doc: &DocModel,
+    cp: u32,
+    opened: &mut bool,
+    pending: &mut String,
+    rpr: &str,
+    is_del: bool,
+) {
+    let tag = if let Some(f) = doc.footnotes.iter().find(|n| n.ref_cp == cp) {
+        Some(format!("<w:footnoteReference w:id=\"{}\"/>", f.id))
+    } else {
+        doc.endnotes
+            .iter()
+            .find(|n| n.ref_cp == cp)
+            .map(|e| format!("<w:endnoteReference w:id=\"{}\"/>", e.id))
+    };
+    if let Some(el) = tag {
+        if !*opened {
+            xml.push_str("<w:r>");
+            xml.push_str(rpr);
+            *opened = true;
+        }
+        flush_text(xml, pending, is_del);
+        xml.push_str(&el);
+    }
+}
+
+fn emit_comment_ref(
+    xml: &mut String,
+    doc: &DocModel,
+    cp: u32,
+    opened: &mut bool,
+    pending: &mut String,
+    _rpr: &str,
+    is_del: bool,
+) {
+    if let Some(c) = doc.comments.iter().find(|c| c.ref_cp == cp) {
+        if *opened {
+            flush_text(xml, pending, is_del);
+            xml.push_str("</w:r>");
+            *opened = false;
+        }
+        let _ = write!(xml, "<w:r><w:commentReference w:id=\"{}\"/></w:r>", c.id);
+    }
+}
+
+fn flush_text(xml: &mut String, pending: &mut String, is_del: bool) {
+    if pending.is_empty() {
+        return;
+    }
+    let tag = if is_del { "w:delText" } else { "w:t" };
+    let _ = write!(
+        xml,
+        "<{tag} xml:space=\"preserve\">{}</{tag}>",
+        escaped(pending)
+    );
+    pending.clear();
+}
+
+/// XML 1.0 valid printable characters.
+pub(crate) fn is_valid_xml_text_char(c: char) -> bool {
+    let cp = u32::from(c);
+    (0x20..=0xD7FF).contains(&cp) || (0xE000..=0xFFFD).contains(&cp) || cp >= 0x10000
+}
+
+/// Emits `<w:rPr>` for `props` into `xml`.
+pub(crate) fn emit_rpr(
+    xml: &mut String,
+    props: &CharProps,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+) {
+    let mut inner = String::new();
+    if let Some(istd) = props.istd
+        && let Some(id) = styles.style_id(istd)
+    {
+        let _ = write!(inner, "<w:rStyle w:val=\"{}\"/>", escaped(&id));
+    }
+    emit_rfonts(&mut inner, props, fonts);
+    emit_rpr_toggles(&mut inner, props);
+    emit_rpr_values(&mut inner, props);
+    if !inner.is_empty() {
+        xml.push_str("<w:rPr>");
+        xml.push_str(&inner);
+        xml.push_str("</w:rPr>");
+    }
+}
+
+fn emit_rpr_toggles(inner: &mut String, props: &CharProps) {
+    emit_bool_tag(inner, "w:b", props.bold);
+    emit_bool_tag(inner, "w:i", props.italic);
+    emit_bool_tag(inner, "w:caps", props.caps);
+    emit_bool_tag(inner, "w:smallCaps", props.small_caps);
+    emit_bool_tag(inner, "w:strike", props.strike);
+    emit_bool_tag(inner, "w:dstrike", props.dstrike);
+    emit_bool_tag(inner, "w:vanish", props.vanish);
+}
+
+fn emit_rpr_values(inner: &mut String, props: &CharProps) {
+    if let Some(ref rgb) = props.color_rgb {
+        let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
+    }
+    if let Some(sp) = props.dxa_space {
+        let _ = write!(inner, "<w:spacing w:val=\"{sp}\"/>");
+    }
+    if let Some(hps) = props.hps {
+        let _ = write!(inner, "<w:sz w:val=\"{hps}\"/>");
+    }
+    if let Some(hps_bi) = props.hps_bi {
+        let _ = write!(inner, "<w:szCs w:val=\"{hps_bi}\"/>");
+    }
+    if let Some(hl) = props.highlight {
+        let _ = write!(inner, "<w:highlight w:val=\"{hl}\"/>");
+    }
+    if let Some(u) = props.kul.and_then(ooxml_underline) {
+        let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
+    }
+    emit_vert_align(inner, props.iss);
+    if props.rtl == Some(true) {
+        inner.push_str("<w:rtl/>");
+    }
+}
+
+fn emit_vert_align(inner: &mut String, iss: Option<u8>) {
+    let val = match iss {
+        Some(1) => "superscript",
+        Some(2) => "subscript",
+        _ => return,
+    };
+    let _ = write!(inner, "<w:vertAlign w:val=\"{val}\"/>");
+}
+
+fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
+    let ascii = props.ftc_ascii.and_then(|i| fonts.name(i));
+    let east_asia = props.ftc_fe.and_then(|i| fonts.name(i));
+    let h_ansi = props.ftc_other.and_then(|i| fonts.name(i)).or(ascii);
+    let cs = props.ftc_bi.and_then(|i| fonts.name(i));
+    if ascii.is_none() && east_asia.is_none() && h_ansi.is_none() && cs.is_none() {
+        return;
+    }
+    xml.push_str("<w:rFonts");
+    if let Some(name) = ascii {
+        let _ = write!(xml, " w:ascii=\"{}\"", escaped(name));
+    }
+    if let Some(name) = h_ansi {
+        let _ = write!(xml, " w:hAnsi=\"{}\"", escaped(name));
+    }
+    if let Some(name) = east_asia {
+        let _ = write!(xml, " w:eastAsia=\"{}\"", escaped(name));
+    }
+    if let Some(name) = cs {
+        let _ = write!(xml, " w:cs=\"{}\"", escaped(name));
+    }
+    xml.push_str("/>");
+}
+
+fn emit_bool_tag(xml: &mut String, tag: &str, value: Option<bool>) {
+    match value {
+        Some(true) => {
+            let _ = write!(xml, "<{tag}/>");
+        }
+        Some(false) => {
+            let _ = write!(xml, "<{tag} w:val=\"0\"/>");
+        }
+        None => {}
+    }
+}

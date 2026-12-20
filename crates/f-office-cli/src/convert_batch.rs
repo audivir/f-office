@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::args::{ConvertArgs, MarkupArg, OutputKind, PageRange};
 use crate::context::Context;
 use crate::convert::{
-    ConvertReply, ConvertRequest, WrittenFile, print, validate_output_options, write_page_images,
-    write_pdf,
+    ConvertReply, ConvertRequest, WrittenFile, print, validate_output_options, write_docx,
+    write_page_images, write_pdf,
 };
 use crate::document;
 use crate::failure::{Choice, ErrorKind, Failure, Piece, text};
@@ -21,7 +21,7 @@ use crate::output::{Notes, Out};
 use crate::store::FileStore;
 
 /// The extensions of the Word files that a walk of an input folder takes, compared without case.
-pub(crate) const WORD_EXTENSIONS: [&str; 3] = ["docx", "dotx", "docm"];
+pub(crate) const WORD_EXTENSIONS: [&str; 4] = ["docx", "dotx", "docm", "doc"];
 
 /// Options shared by CLI and MCP batch conversions.
 pub(crate) struct BatchOptions<'a> {
@@ -272,7 +272,11 @@ fn plan_jobs(discovered: &[(PathBuf, PathBuf)], outdir: &Path, to: OutputKind) -
         };
         let base_stem = stem(input);
         let unique_stem = allocate_unique_stem(rel_dir, &base_stem, &mut used_keys);
-        let pdf_path = (to == OutputKind::Pdf).then(|| job_dir.join(format!("{unique_stem}.pdf")));
+        let pdf_path = match to {
+            OutputKind::Pdf => Some(job_dir.join(format!("{unique_stem}.pdf"))),
+            OutputKind::Docx => Some(job_dir.join(format!("{unique_stem}.docx"))),
+            OutputKind::Png => None,
+        };
         jobs.push(BatchJob {
             input: input.clone(),
             out_dir: job_dir,
@@ -398,8 +402,6 @@ fn convert_one_job(
     context: &Context,
     notes: &mut BufferedNotes,
 ) -> Result<(usize, Vec<WrittenFile>), Failure> {
-    let document =
-        document::open_with_markup(&job.input, options.markup_mode.into(), context, notes)?;
     let request = ConvertRequest {
         file: job.input.clone(),
         to: options.to,
@@ -411,6 +413,12 @@ fn convert_one_job(
         markup_mode: options.markup_mode,
         overwrite: options.overwrite,
     };
+    if options.to == OutputKind::Docx {
+        let files = write_docx(&request, &job.out_dir, &job.unique_stem, context, notes)?;
+        return Ok((0, files));
+    }
+    let document =
+        document::open_with_markup(&job.input, options.markup_mode.into(), context, notes)?;
     let files = match options.to {
         OutputKind::Pdf => write_pdf(
             &document,
@@ -427,6 +435,7 @@ fn convert_one_job(
             context,
             notes,
         )?,
+        OutputKind::Docx => Vec::new(),
     };
     Ok((document.page_count(), files))
 }

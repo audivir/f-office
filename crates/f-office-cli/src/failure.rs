@@ -10,6 +10,19 @@ use crate::output::shell_word;
 /// The fix of a file that is not a DOCX package, or whose content cannot be laid out.
 const NOT_DOCX_FIX: &str = "check that it is a DOCX file that Word saved; foffice reads DOCX only";
 
+/// The fix of a legacy Word binary (`.doc`) conversion error.
+const fn doc_fix(error: &f_office::DocError) -> &'static str {
+    match error {
+        f_office::DocError::Encrypted => {
+            "remove its password in Word (File, Info, Protect Document, Encrypt with Password) and save it again; foffice opens no encrypted file"
+        }
+        f_office::DocError::UnsupportedVersion { .. } => {
+            "save it in Word as a Word Document (.docx); foffice supports Word 97-2003 (.doc) and OOXML (.docx)"
+        }
+        _ => "check that it is a valid Word 97-2003 (.doc) or DOCX file that Word saved",
+    }
+}
+
 /// The fix of a package that cannot be read, by what it is: a document that is encrypted with a
 /// password or a Word 97-2003 document has a fix in Word, and every other file the fix of a file
 /// that is not a DOCX package.
@@ -269,6 +282,7 @@ impl Failure {
                 }
             }
             f_office::Error::Package(error) => (ErrorKind::NotDocx, package_fix(error)),
+            f_office::Error::Doc(error) => (ErrorKind::NotDocx, doc_fix(error)),
             _ => (ErrorKind::NotDocx, NOT_DOCX_FIX),
         };
         Self::new(kind, format!("{}: {chain}: {fix}", file.display()))
@@ -279,6 +293,7 @@ impl Failure {
         let chain = f_office::error_chain(error);
         let fix = match error {
             f_office::Error::Package(error) => package_fix(error),
+            f_office::Error::Doc(error) => doc_fix(error),
             _ => NOT_DOCX_FIX,
         };
         Self::new(

@@ -102,7 +102,7 @@ fn expect(layout: LayoutNeed, reads: &[&str], folders: &[&str]) -> ToolNeeds {
 
 /// The extensions of the Word files that a call reads in a folder.
 fn word_extensions() -> Vec<String> {
-    ["docx", "dotx", "docm"].map(str::to_owned).to_vec()
+    ["docx", "dotx", "docm", "doc"].map(str::to_owned).to_vec()
 }
 
 #[test]

@@ -41,10 +41,10 @@ pub struct FilePickerSpec {
     pub selection: PickerSelection,
 }
 
-/// Extension filter for Word Open XML documents (`.docx`).
+/// Extension filter for Microsoft Word documents (`.docx` and legacy Word 97-2003 `.doc`).
 pub const DOCX_FILTER: FileFilter = FileFilter {
     label: "Word Document",
-    extensions: &["docx"],
+    extensions: &["docx", "doc"],
 };
 
 /// Extension filter for supported raster and vector image inserts.
@@ -148,9 +148,9 @@ mod tests {
     };
 
     #[test]
-    fn open_and_compare_specs_filter_strictly_to_docx() {
+    fn open_and_compare_specs_filter_to_word_documents() {
         assert_eq!(DOCX_FILTER.label, "Word Document");
-        assert_eq!(DOCX_FILTER.extensions, &["docx"]);
+        assert_eq!(DOCX_FILTER.extensions, &["docx", "doc"]);
 
         assert_eq!(OPEN_DOCX_SPEC.title, "Open");
         assert_eq!(OPEN_DOCX_SPEC.filters, &[DOCX_FILTER]);

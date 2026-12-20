@@ -90,9 +90,10 @@ impl PapxTable {
         Ok(Self { runs })
     }
 
-    /// Resolves [`ParaProps`] covering the paragraph mark at `fc`.
-    pub(crate) fn props_at(&self, fc: u32, piece_grpprl: Option<&[u8]>) -> ParaProps {
+    /// Resolves [`ParaProps`] and raw `grpprl` covering the paragraph mark at `fc`.
+    pub(crate) fn lookup_at(&self, fc: u32, piece_grpprl: Option<&[u8]>) -> (ParaProps, Vec<u8>) {
         let mut props = ParaProps::default();
+        let mut raw = Vec::new();
         let idx = self.runs.partition_point(|r| r.fc_start <= fc);
         if let Some(idx_prev) = idx.checked_sub(1)
             && let Some(run) = self.runs.get(idx_prev)
@@ -101,11 +102,13 @@ impl PapxTable {
         {
             props.istd = run.istd;
             props.apply_grpprl(&run.grpprl);
+            raw.extend_from_slice(&run.grpprl);
         }
         if let Some(p_grp) = piece_grpprl {
             props.apply_grpprl(p_grp);
+            raw.extend_from_slice(p_grp);
         }
-        props
+        (props, raw)
     }
 }
 

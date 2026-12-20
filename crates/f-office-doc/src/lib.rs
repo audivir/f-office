@@ -8,19 +8,26 @@
 mod bytes;
 mod cfb;
 mod emit;
+mod emit_inline;
+mod emit_table;
 mod fib;
 mod fkp;
 mod fonts;
+mod lists;
 mod piece;
 mod sprm;
+mod stories;
 mod styles;
+mod table;
+#[cfg(test)]
+mod tests_phase2;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     //! Synthetic `[MS-CFB]` and `[MS-DOC]` binary builders for integration and unit tests.
     pub use crate::builder::{
-        CfbVersion, ChpxSpec, DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec,
-        StyleSpec, TableStream, build_cfb,
+        CfbVersion, ChpxSpec, DocBuilder, ExtraStories, PapxSpec, PieceEncoding, PieceSpec,
+        SectionSpec, StyleSpec, TableStream, build_cfb,
     };
 }
 #[cfg(any(test, feature = "testing"))]
@@ -36,7 +43,12 @@ use emit::{DocModel, emit_docx};
 use fib::Fib;
 use fkp::{ChpxTable, PapxTable, parse_sections};
 use fonts::FontTable;
+use lists::NumberingTable;
 use piece::PieceTable;
+use stories::{
+    CommentEntry, HeaderFooterStory, NoteEntry, parse_atn_owners, parse_comments, parse_notes,
+    parse_plcf_hdd, parse_sttbf_rmark,
+};
 use styles::StyleSheet;
 
 /// Returns `true` when `bytes` begins with the 8-byte OLE2 Compound File Binary signature
@@ -69,18 +81,20 @@ pub fn to_docx(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let Some(table_stm) = container.read_stream(fib.table_stream_name)? else {
         return Err(Error::MissingStream(fib.table_stream_name));
     };
-    let model = parse_doc_model(&word_doc, &table_stm, &fib)?;
+    let model = parse_doc_model(word_doc, &table_stm, &fib)?;
     emit_docx(&model)
 }
 
-fn parse_doc_model(word_doc: &[u8], table_stm: &[u8], fib: &Fib) -> Result<DocModel, Error> {
+fn parse_doc_model(word_doc: Vec<u8>, table_stm: &[u8], fib: &Fib) -> Result<DocModel, Error> {
     let _ = fib.version;
     let pieces = PieceTable::parse(fib.clx.slice(table_stm, "FIB Clx range")?)?;
-    let chars = pieces.extract_main_text(word_doc, fib.ccp_text)?;
+    let chars = pieces.extract_range(&word_doc, 0, fib.stories.text)?;
     let fonts = FontTable::parse(fib.sttbf_ffn.slice(table_stm, "FIB SttbfFfn range")?)?;
     let styles = StyleSheet::parse(fib.stshf.slice(table_stm, "FIB Stshf range")?)?;
-    let (chpx, papx, sections) = parse_formatting(word_doc, table_stm, fib)?;
+    let (chpx, papx, sections) = parse_formatting(&word_doc, table_stm, fib)?;
+    let aux = parse_auxiliary_stories(table_stm, fib)?;
     Ok(DocModel {
+        word_doc,
         chars,
         pieces,
         fonts,
@@ -88,7 +102,88 @@ fn parse_doc_model(word_doc: &[u8], table_stm: &[u8], fib: &Fib) -> Result<DocMo
         chpx,
         papx,
         sections,
+        numbering: aux.numbering,
+        headers_footers: aux.headers_footers,
+        footnotes: aux.footnotes,
+        endnotes: aux.endnotes,
+        comments: aux.comments,
+        rmark_authors: aux.rmark_authors,
     })
+}
+
+struct ParsedAux {
+    numbering: NumberingTable,
+    headers_footers: Vec<HeaderFooterStory>,
+    footnotes: Vec<NoteEntry>,
+    endnotes: Vec<NoteEntry>,
+    comments: Vec<CommentEntry>,
+    rmark_authors: Vec<String>,
+}
+
+fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Error> {
+    let a = fib.aux;
+    let numbering = NumberingTable::parse(
+        a.plf_lst.slice(table_stm, "FIB PlfLst range")?,
+        a.plf_lfo.slice(table_stm, "FIB PlfLfo range")?,
+    )?;
+    let headers_footers = if fib.stories.hdd > 0 {
+        parse_plcf_hdd(
+            a.plcf_hdd.slice(table_stm, "FIB PlcfHdd range")?,
+            fib.stories.hdd_base(),
+        )?
+    } else {
+        Vec::new()
+    };
+    let footnotes = if fib.stories.ftn > 0 {
+        parse_notes(
+            a.plcffnd_ref.slice(table_stm, "FIB PlcffndRef range")?,
+            a.plcffnd_txt.slice(table_stm, "FIB PlcffndTxt range")?,
+            2,
+            fib.stories.ftn_base(),
+        )?
+    } else {
+        Vec::new()
+    };
+    let endnotes = if fib.stories.edn > 0 {
+        parse_notes(
+            a.plcfend_ref.slice(table_stm, "FIB PlcfendRef range")?,
+            a.plcfend_txt.slice(table_stm, "FIB PlcfendTxt range")?,
+            2,
+            fib.stories.edn_base(),
+        )?
+    } else {
+        Vec::new()
+    };
+    let comments = if fib.stories.atn > 0 {
+        parse_aux_comments(table_stm, fib)?
+    } else {
+        Vec::new()
+    };
+    let rmark_authors = parse_sttbf_rmark(a.sttbf_rmark.slice(table_stm, "FIB SttbfRMark range")?)?;
+    Ok(ParsedAux {
+        numbering,
+        headers_footers,
+        footnotes,
+        endnotes,
+        comments,
+        rmark_authors,
+    })
+}
+
+fn parse_aux_comments(table_stm: &[u8], fib: &Fib) -> Result<Vec<CommentEntry>, Error> {
+    let a = fib.aux;
+    let owners = parse_atn_owners(
+        a.grp_xst_atn_owners
+            .slice(table_stm, "FIB GrpXstAtnOwners range")?,
+    )?;
+    parse_comments(
+        a.plcfand_ref.slice(table_stm, "FIB PlcfandRef range")?,
+        a.plcfand_txt.slice(table_stm, "FIB PlcfandTxt range")?,
+        a.plcf_atn_bkf.slice(table_stm, "FIB PlcfAtnBkf range")?,
+        a.plcf_atn_bkl.slice(table_stm, "FIB PlcfAtnBkl range")?,
+        &owners,
+        fib.stories.atn_base(),
+    )
 }
 
 fn parse_formatting(

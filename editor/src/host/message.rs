@@ -139,20 +139,22 @@ pub fn sync_of_name_with_modified(
     })
 }
 
-/// Strips a trailing `.docx` extension (ASCII case-insensitively) when the stem before it is
-/// non-empty, preventing doubled extensions such as `report.docx.docx` or `report.docx.pdf`.
+/// Strips a trailing `.docx` or `.doc` extension (ASCII case-insensitively) when the stem before
+/// it is non-empty, preventing doubled extensions such as `report.docx.docx`, `report.doc.docx`,
+/// or `report.docx.pdf`.
 #[must_use]
 pub fn strip_docx_extension(title: &str) -> &str {
-    const EXT_LEN: usize = ".docx".len();
-    if title.len() > EXT_LEN
-        && title
-            .get(title.len() - EXT_LEN..)
-            .is_some_and(|suffix| suffix.eq_ignore_ascii_case(".docx"))
-    {
-        &title[..title.len() - EXT_LEN]
-    } else {
-        title
+    for ext in [".docx", ".doc"] {
+        let len = ext.len();
+        if title.len() > len
+            && title
+                .get(title.len() - len..)
+                .is_some_and(|suffix| suffix.eq_ignore_ascii_case(ext))
+        {
+            return &title[..title.len() - len];
+        }
     }
+    title
 }
 
 /// The value of a field of the formatting that a page gets.
@@ -367,7 +369,10 @@ mod tests {
         );
         assert_eq!(strip_docx_extension("Quarterly.docx"), "Quarterly");
         assert_eq!(strip_docx_extension("Quarterly.DOCX"), "Quarterly");
+        assert_eq!(strip_docx_extension("Quarterly.doc"), "Quarterly");
+        assert_eq!(strip_docx_extension("Quarterly.DOC"), "Quarterly");
         assert_eq!(strip_docx_extension("Quarterly"), "Quarterly");
         assert_eq!(strip_docx_extension(".docx"), ".docx");
+        assert_eq!(strip_docx_extension(".doc"), ".doc");
     }
 }

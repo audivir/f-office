@@ -199,6 +199,11 @@
                 "const": "png",
                 "description": "One PNG file for each page.",
                 "type": "string"
+              },
+              {
+                "const": "docx",
+                "description": "One OOXML DOCX file (upgrading a legacy `.doc` file to `.docx`).",
+                "type": "string"
               }
             ]
           },
@@ -536,6 +541,19 @@
                 "required": [
                   "path",
                   "pages"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "An OOXML DOCX file converted from a legacy `.doc` (or verified `.docx`).",
+                "properties": {
+                  "path": {
+                    "description": "The file.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "path"
                 ],
                 "type": "object"
               }

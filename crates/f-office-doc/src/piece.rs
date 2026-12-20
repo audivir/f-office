@@ -97,49 +97,76 @@ impl PieceTable {
         self.prcs.get(idx).map(Vec::as_slice)
     }
 
-    /// Decodes the main document story `0..ccp_text` into a vector of [`PieceChar`].
-    pub(crate) fn extract_main_text(
+    /// Decodes characters in `cp_start..cp_end` into a vector of [`PieceChar`].
+    pub(crate) fn extract_range(
         &self,
         word_doc: &[u8],
-        ccp_text: u32,
+        cp_start: u32,
+        cp_end: u32,
     ) -> Result<Vec<PieceChar>, Error> {
-        let cap = usize::try_from(ccp_text).unwrap_or(0).min(4 * 1024 * 1024);
+        if cp_end <= cp_start {
+            return Ok(Vec::new());
+        }
+        let cap = usize::try_from(cp_end - cp_start)
+            .unwrap_or(0)
+            .min(4 * 1024 * 1024);
         let mut out = Vec::with_capacity(cap);
 
         for (piece_idx, piece) in self.pieces.iter().enumerate() {
-            if piece.cp_start >= ccp_text {
+            if piece.cp_start >= cp_end {
                 break;
             }
-            let end_cp = piece.cp_end.min(ccp_text);
-            if end_cp <= piece.cp_start {
+            let seg_start = piece.cp_start.max(cp_start);
+            let seg_end = piece.cp_end.min(cp_end);
+            if seg_end <= seg_start {
                 continue;
             }
-            let count = usize::try_from(end_cp - piece.cp_start)
-                .map_err(|_| Error::Corrupt("piece length overflow"))?;
-            let fc_start =
-                usize::try_from(piece.fc_start).map_err(|_| Error::Corrupt("piece fc overflow"))?;
-
-            if piece.compressed {
-                let raw = slice(word_doc, fc_start, count, "compressed piece out of bounds")?;
-                for (i, &b) in raw.iter().enumerate() {
-                    let delta = u32::try_from(i).map_err(|_| Error::Corrupt("CP overflow"))?;
-                    out.push(PieceChar {
-                        ch: decode_cp1252(b),
-                        cp: piece.cp_start + delta,
-                        fc: piece.fc_start + delta,
-                        piece_idx,
-                    });
-                }
-            } else {
-                let byte_len = count
-                    .checked_mul(2)
-                    .ok_or(Error::Corrupt("UTF-16 piece byte length overflow"))?;
-                let raw = slice(word_doc, fc_start, byte_len, "UTF-16 piece out of bounds")?;
-                decode_utf16_piece(raw, piece, piece_idx, &mut out)?;
-            }
+            extract_piece_segment(word_doc, piece, piece_idx, (seg_start, seg_end), &mut out)?;
         }
         Ok(out)
     }
+}
+
+fn extract_piece_segment(
+    word_doc: &[u8],
+    piece: &Piece,
+    piece_idx: usize,
+    (seg_start, seg_end): (u32, u32),
+    out: &mut Vec<PieceChar>,
+) -> Result<(), Error> {
+    let skip = seg_start - piece.cp_start;
+    let count = usize::try_from(seg_end - seg_start)
+        .map_err(|_| Error::Corrupt("piece length overflow"))?;
+
+    if piece.compressed {
+        let fc_start = piece
+            .fc_start
+            .checked_add(skip)
+            .ok_or(Error::Corrupt("piece fc overflow"))?;
+        let off = usize::try_from(fc_start).map_err(|_| Error::Corrupt("piece fc overflow"))?;
+        let raw = slice(word_doc, off, count, "compressed piece out of bounds")?;
+        for (i, &b) in raw.iter().enumerate() {
+            let delta = u32::try_from(i).map_err(|_| Error::Corrupt("CP overflow"))?;
+            out.push(PieceChar {
+                ch: decode_cp1252(b),
+                cp: seg_start + delta,
+                fc: fc_start + delta,
+                piece_idx,
+            });
+        }
+    } else {
+        let fc_start = piece
+            .fc_start
+            .checked_add(skip.saturating_mul(2))
+            .ok_or(Error::Corrupt("piece fc overflow"))?;
+        let off = usize::try_from(fc_start).map_err(|_| Error::Corrupt("piece fc overflow"))?;
+        let byte_len = count
+            .checked_mul(2)
+            .ok_or(Error::Corrupt("UTF-16 piece byte length overflow"))?;
+        let raw = slice(word_doc, off, byte_len, "UTF-16 piece out of bounds")?;
+        decode_utf16_segment(raw, seg_start, fc_start, piece_idx, out)?;
+    }
+    Ok(())
 }
 
 fn parse_plcpcd(plcpcd: &[u8]) -> Result<Vec<Piece>, Error> {
@@ -174,9 +201,10 @@ fn parse_plcpcd(plcpcd: &[u8]) -> Result<Vec<Piece>, Error> {
     Ok(pieces)
 }
 
-fn decode_utf16_piece(
+fn decode_utf16_segment(
     raw: &[u8],
-    piece: &Piece,
+    seg_cp_start: u32,
+    seg_fc_start: u32,
     piece_idx: usize,
     out: &mut Vec<PieceChar>,
 ) -> Result<(), Error> {
@@ -185,8 +213,8 @@ fn decode_utf16_piece(
     while i < units {
         let u = read_u16(raw, i * 2, "UTF-16 code unit")?;
         let delta = u32::try_from(i).map_err(|_| Error::Corrupt("CP overflow"))?;
-        let cp = piece.cp_start + delta;
-        let fc = piece.fc_start + delta * 2;
+        let cp = seg_cp_start + delta;
+        let fc = seg_fc_start + delta * 2;
         if (0xD800..=0xDBFF).contains(&u) && i + 1 < units {
             let low = read_u16(raw, (i + 1) * 2, "UTF-16 low surrogate")?;
             if (0xDC00..=0xDFFF).contains(&low) {

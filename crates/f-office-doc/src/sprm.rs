@@ -75,6 +75,18 @@ pub(crate) struct CharProps {
     pub(crate) ftc_bi: Option<u16>,
     /// Character spacing adjustment in twips (`sprmCDxaSpace`).
     pub(crate) dxa_space: Option<i16>,
+    /// Tracked insertion (`sprmCFRMarkIns`, `0x0801`).
+    pub(crate) ins_rmark: bool,
+    /// Tracked deletion (`sprmCFRMarkDel`, `0x0800`).
+    pub(crate) del_rmark: bool,
+    /// Author index into `SttbfRMark` for insertion (`sprmCIbstRMark`, `0x4804`).
+    pub(crate) ibst_rmark: Option<i16>,
+    /// Author index into `SttbfRMark` for deletion (`sprmCIbstRMarkDel`, `0x4863`).
+    pub(crate) ibst_rmark_del: Option<i16>,
+    /// Packed `DTTM` timestamp for insertion (`sprmCDttmRMark`, `0x6805`).
+    pub(crate) dttm_rmark: Option<u32>,
+    /// Packed `DTTM` timestamp for deletion (`sprmCDttmRMarkDel`, `0x6864`).
+    pub(crate) dttm_rmark_del: Option<u32>,
 }
 
 /// Paragraph line spacing (`LSPD`, `[MS-DOC]` section 2.9.131).
@@ -102,6 +114,52 @@ pub(crate) struct ParaProps {
     pub(crate) widow_control: Option<bool>,
     pub(crate) bidi: Option<bool>,
     pub(crate) outline_lvl: Option<u8>,
+    /// Bitmask of table-membership SPRM flags (`FLAG_IN_TABLE`, `FLAG_TTP`, `FLAG_INNER_CELL`, `FLAG_INNER_TTP`).
+    pub(crate) table_flags: u8,
+    /// Table nesting depth (`sprmPItap`, `0x6649`); defaults to 1 if `in_table` is true.
+    pub(crate) itap: Option<u32>,
+    /// List level 0..=8 (`sprmPIlvl`, `0x260A`).
+    pub(crate) ilvl: Option<u8>,
+    /// 1-based list override index into `PlfLfo` (`sprmPIlfo`, `0x460B`).
+    pub(crate) ilfo: Option<u16>,
+}
+
+const FLAG_IN_TABLE: u8 = 1 << 0;
+const FLAG_TTP: u8 = 1 << 1;
+const FLAG_INNER_CELL: u8 = 1 << 2;
+const FLAG_INNER_TTP: u8 = 1 << 3;
+
+impl ParaProps {
+    fn set_table_flag(&mut self, bit: u8, on: bool) {
+        if on {
+            self.table_flags |= bit;
+        } else {
+            self.table_flags &= !bit;
+        }
+    }
+
+    pub(crate) const fn is_ttp(&self) -> bool {
+        (self.table_flags & FLAG_TTP) != 0
+    }
+
+    pub(crate) const fn is_inner_cell(&self) -> bool {
+        (self.table_flags & FLAG_INNER_CELL) != 0
+    }
+
+    pub(crate) const fn is_inner_ttp(&self) -> bool {
+        (self.table_flags & FLAG_INNER_TTP) != 0
+    }
+
+    /// Effective table nesting depth (`0` outside tables, `1` outer table, `2+` nested).
+    pub(crate) fn table_depth(&self) -> u32 {
+        if let Some(d) = self.itap {
+            d
+        } else if (self.table_flags & (FLAG_INNER_CELL | FLAG_INNER_TTP)) != 0 {
+            2
+        } else {
+            u32::from((self.table_flags & (FLAG_IN_TABLE | FLAG_TTP)) != 0)
+        }
+    }
 }
 
 /// Decoded section properties (`SEPX`, `[MS-DOC]` section 2.6.4).
@@ -189,10 +247,11 @@ fn sprm_operand_span(grpprl: &[u8], pos: usize, opcode: u16, spra: u16) -> Optio
 }
 
 fn variable_sprm_span(grpprl: &[u8], pos: usize, opcode: u16) -> Option<(usize, usize)> {
-    // sprmTDefTable (0xD608) carries a 2-byte length word (operand length = cb + 1).
+    // sprmTDefTable (0xD608, [MS-DOC] section 2.9.286 TDefTableOperand):
+    // 2-byte cb equals total TDefTableOperand size minus 1, so bytes after cb have length cb - 1.
     if opcode == 0xD608 {
         let cb = usize::from(read_u16(grpprl, pos, "sprmTDefTable cb").ok()?);
-        return Some((pos + 2, cb.checked_add(1)?));
+        return Some((pos + 2, cb.checked_sub(1)?));
     }
     let cb = usize::from(read_u8(grpprl, pos, "sprm var cb").ok()?);
     if opcode == 0xC615 && cb == 255 {
@@ -254,6 +313,12 @@ impl ApplySprm for CharProps {
             0x4A51 => self.ftc_other = read_u16(op, 0, "sprmCRgFtc2").ok(),
             0x4A5E => self.ftc_bi = read_u16(op, 0, "sprmCFtcBi").ok(),
             0x8840 => self.dxa_space = read_i16(op, 0, "sprmCDxaSpace").ok(),
+            0x0801 => self.ins_rmark = read_u8(op, 0, "sprmCFRMarkIns").is_ok_and(|b| b != 0),
+            0x0800 => self.del_rmark = read_u8(op, 0, "sprmCFRMarkDel").is_ok_and(|b| b != 0),
+            0x4804 => self.ibst_rmark = read_i16(op, 0, "sprmCIbstRMark").ok(),
+            0x4863 => self.ibst_rmark_del = read_i16(op, 0, "sprmCIbstRMarkDel").ok(),
+            0x6805 => self.dttm_rmark = read_u32(op, 0, "sprmCDttmRMark").ok(),
+            0x6864 => self.dttm_rmark_del = read_u32(op, 0, "sprmCDttmRMarkDel").ok(),
             _ => {}
         }
     }
@@ -347,6 +412,42 @@ impl ApplySprm for ParaProps {
             }
             0x2441 => self.bidi = read_u8(op, 0, "sprmPFBiDi").ok().map(|b| b != 0),
             0x2640 => self.outline_lvl = read_u8(op, 0, "sprmPOutlineLvl").ok(),
+            0x2416 | 0x2417 | 0x6649 | 0x244B | 0x244C | 0x260A | 0x460B => {
+                self.apply_table_list_sprm(sprm);
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ParaProps {
+    fn apply_table_list_sprm(&mut self, sprm: Sprm<'_>) {
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x2416 => {
+                self.set_table_flag(
+                    FLAG_IN_TABLE,
+                    read_u8(op, 0, "sprmPFInTable").is_ok_and(|b| b != 0),
+                );
+            }
+            0x2417 => {
+                self.set_table_flag(FLAG_TTP, read_u8(op, 0, "sprmPFTtp").is_ok_and(|b| b != 0));
+            }
+            0x6649 => self.itap = read_u32(op, 0, "sprmPItap").ok(),
+            0x244B => {
+                self.set_table_flag(
+                    FLAG_INNER_CELL,
+                    read_u8(op, 0, "sprmPFInnerTableCell").is_ok_and(|b| b != 0),
+                );
+            }
+            0x244C => {
+                self.set_table_flag(
+                    FLAG_INNER_TTP,
+                    read_u8(op, 0, "sprmPFInnerTtp").is_ok_and(|b| b != 0),
+                );
+            }
+            0x260A => self.ilvl = read_u8(op, 0, "sprmPIlvl").ok(),
+            0x460B => self.ilfo = read_u16(op, 0, "sprmPIlfo").ok(),
             _ => {}
         }
     }

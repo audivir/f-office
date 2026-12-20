@@ -88,13 +88,23 @@ pub(crate) fn redlined(
     request: &RedlineRequest,
     context: &Context,
 ) -> Result<Warned<Edited>, Failure> {
-    let original = document::read(&request.original, context)?;
-    let revised = document::read(&request.revised, context)?;
+    let original = read_docx_or_doc(&request.original, context)?;
+    let revised = read_docx_or_doc(&request.revised, context)?;
     let mut track = TrackChanges::new(request.author.clone());
     track.date.clone_from(&request.date);
     track.enable_in_settings = request.enable_track_revisions;
     f_office::redline(&original, &revised, &track, context.limits)
         .map_err(|error| failure_of_edit(&request.original, &error))
+}
+
+fn read_docx_or_doc(path: &std::path::Path, context: &Context) -> Result<Vec<u8>, Failure> {
+    let bytes = document::read(path, context)?;
+    if f_office::is_ole_compound_file(&bytes) {
+        f_office::doc_to_docx(&bytes)
+            .map_err(|error| Failure::of_package(path, &f_office::Error::Doc(error)))
+    } else {
+        Ok(bytes)
+    }
 }
 
 /// Computes the tracked-changes redline from `request.original` to `request.revised` and writes

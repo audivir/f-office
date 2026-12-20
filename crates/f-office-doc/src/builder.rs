@@ -344,6 +344,23 @@ pub struct SectionSpec {
     pub grpprl: Vec<u8>,
 }
 
+/// Extra raw table-stream blobs & story character counts for Phase 2 builder tests.
+#[derive(Clone, Debug, Default)]
+pub struct ExtraStories {
+    /// Additional story counts `(ftn, hdd, mcr, atn, edn)` after `ccp_text`.
+    pub ccp_text_override: Option<u32>,
+    /// Footnote story character count.
+    pub ccp_ftn: u32,
+    /// Header/footer story character count.
+    pub ccp_hdd: u32,
+    /// Comment story character count.
+    pub ccp_atn: u32,
+    /// Endnote story character count.
+    pub ccp_edn: u32,
+    /// Raw table-stream blobs indexed by `FibRgFcLcb97` pair index (e.g. `2`, `3`, `4`, `5`, `11`, `36`, `42`, `43`, `46`, `47`, `51`, `73`, `74`).
+    pub raw_tables: Vec<(usize, Vec<u8>)>,
+}
+
 /// Builder for valid synthetic Word 97-2003 `.doc` binaries strictly per `[MS-DOC]`.
 #[derive(Clone, Debug)]
 pub struct DocBuilder {
@@ -369,6 +386,8 @@ pub struct DocBuilder {
     pub papx_runs: Vec<PapxSpec>,
     /// Section definitions for `PlcfSed`.
     pub sections: Vec<SectionSpec>,
+    /// Optional Phase 2 auxiliary stories and raw table-stream tables.
+    pub extra: ExtraStories,
 }
 
 impl Default for DocBuilder {
@@ -392,6 +411,7 @@ impl Default for DocBuilder {
             chpx_runs: Vec::new(),
             papx_runs: Vec::new(),
             sections: Vec::new(),
+            extra: ExtraStories::default(),
         }
     }
 }
@@ -419,21 +439,37 @@ impl DocBuilder {
             &encoded.pcds,
         );
 
+        let mut pairs = vec![
+            (1, stsh_fclcb),
+            (6, sed_fclcb),
+            (12, chpx_fclcb),
+            (13, papx_fclcb),
+            (15, ffn_fclcb),
+            (33, clx_fclcb),
+        ];
+        for (idx, blob) in &self.extra.raw_tables {
+            let fc = u32::try_from(table_stm.len()).unwrap_or(0);
+            table_stm.extend_from_slice(blob);
+            let lcb = u32::try_from(blob.len()).unwrap_or(0);
+            pairs.push((*idx, (fc, lcb)));
+        }
+
         let use_table1 = self.table_stream == TableStream::Table1;
+        let ccp_text = self.extra.ccp_text_override.unwrap_or(encoded.cp_total);
         write_fib(
             &mut word_doc,
             self.n_fib,
             self.encrypted,
             use_table1,
-            encoded.cp_total,
-            &[
-                (1, stsh_fclcb),
-                (6, sed_fclcb),
-                (12, chpx_fclcb),
-                (13, papx_fclcb),
-                (15, ffn_fclcb),
-                (33, clx_fclcb),
+            [
+                ccp_text,
+                self.extra.ccp_ftn,
+                self.extra.ccp_hdd,
+                0,
+                self.extra.ccp_atn,
+                self.extra.ccp_edn,
             ],
+            &pairs,
         );
 
         if !self.use_mini_fat {
@@ -510,7 +546,7 @@ fn write_fib(
     n_fib: u16,
     encrypted: bool,
     use_table1: bool,
-    ccp_text: u32,
+    story_ccps: [u32; 6],
     pairs: &[(usize, (u32, u32))],
 ) {
     put_u16(word_doc, 0x00, 0xA5EC);
@@ -531,7 +567,9 @@ fn write_fib(
     let long_count = 22usize;
     put_u16(word_doc, lw_hdr, u16::try_from(long_count).unwrap_or(22));
     let lw_start = lw_hdr + 2;
-    put_u32(word_doc, lw_start + 12, ccp_text);
+    for (i, &ccp) in story_ccps.iter().enumerate() {
+        put_u32(word_doc, lw_start + (3 + i) * 4, ccp);
+    }
 
     let fclcb_hdr = lw_start + long_count * 4;
     let cb_rg = 93usize;

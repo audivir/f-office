@@ -284,6 +284,8 @@ pub(crate) enum ConvertTo {
     Pdf,
     /// One PNG file for each page.
     Png,
+    /// One OOXML DOCX file (upgrading a legacy `.doc` file to `.docx`).
+    Docx,
 }
 
 /// The arguments of `convert`.
@@ -733,6 +735,7 @@ pub(crate) fn convert(
     let to = match arguments.to {
         ConvertTo::Pdf => OutputKind::Pdf,
         ConvertTo::Png => OutputKind::Png,
+        ConvertTo::Docx => OutputKind::Docx,
     };
     let input = resolve(context, &arguments.file)?;
     if context.files().is_folder(&input) {
@@ -763,6 +766,8 @@ pub(crate) fn convert(
     }
     if let (Some(out), OutputKind::Pdf) = (&out, to) {
         check_extension(out, "pdf")?;
+    } else if let (Some(out), OutputKind::Docx) = (&out, to) {
+        check_extension(out, "docx")?;
     }
     let request = ConvertRequest {
         file: input,
@@ -794,6 +799,7 @@ fn written_block(file: &WrittenFile) -> Block {
     match file {
         WrittenFile::Pdf { path, .. } => Block::file(path, PDF_TYPE),
         WrittenFile::Page { path, .. } => Block::file(path, PNG_TYPE),
+        WrittenFile::Docx { path } => Block::file(path, DOCX_TYPE),
     }
 }
 
@@ -993,7 +999,12 @@ impl DocumentTool {
             Self::Check => CheckArguments::deserialize(arguments).map(|_| LayoutNeed::None)?,
             Self::Diff => DiffArguments::deserialize(arguments).map(|_| LayoutNeed::Required)?,
             Self::Convert => {
-                ConvertArguments::deserialize(arguments).map(|_| LayoutNeed::Required)?
+                let arguments = ConvertArguments::deserialize(arguments)?;
+                if matches!(arguments.to, ConvertTo::Docx) {
+                    LayoutNeed::None
+                } else {
+                    LayoutNeed::Required
+                }
             }
             Self::Report => {
                 ReportArguments::deserialize(arguments).map(|_| LayoutNeed::Optional)?

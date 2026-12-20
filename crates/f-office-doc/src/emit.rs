@@ -9,42 +9,24 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use crate::Error;
+use crate::emit_inline::{emit_inline_body, emit_rpr};
+use crate::emit_table::emit_table_at_depth;
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family};
+use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
 use crate::piece::{PieceChar, PieceTable};
-use crate::sprm::{
-    CharProps, LineSpacing, ParaProps, SectProps, ooxml_jc, ooxml_sect_type, ooxml_underline,
-};
-use crate::styles::{StyleKind, StyleSheet, make_style_id};
+use crate::sprm::{LineSpacing, ParaProps, SectProps, ooxml_jc, ooxml_sect_type};
+use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
+use crate::styles::{StyleDef, StyleKind, StyleSheet, make_style_id};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-
-const CONTENT_TYPES_XML: &str = concat!(
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
-    "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">",
-    "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>",
-    "<Default Extension=\"xml\" ContentType=\"application/xml\"/>",
-    "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
-    "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>",
-    "<Override PartName=\"/word/fontTable.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml\"/>",
-    "<Override PartName=\"/word/settings.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml\"/>",
-    "</Types>"
-);
+const REL_BASE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
 
 const ROOT_RELS_XML: &str = concat!(
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
     "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
     "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/>",
-    "</Relationships>"
-);
-
-const DOC_RELS_XML: &str = concat!(
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
-    "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
-    "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>",
-    "<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable\" Target=\"fontTable.xml\"/>",
-    "<Relationship Id=\"rId3\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings\" Target=\"settings.xml\"/>",
     "</Relationships>"
 );
 
@@ -60,6 +42,7 @@ const SETTINGS_XML: &str = concat!(
 
 /// Parsed `[MS-DOC]` model ready to emit as an OOXML `.docx` archive.
 pub(crate) struct DocModel {
+    pub(crate) word_doc: Vec<u8>,
     pub(crate) chars: Vec<PieceChar>,
     pub(crate) pieces: PieceTable,
     pub(crate) fonts: FontTable,
@@ -67,28 +50,249 @@ pub(crate) struct DocModel {
     pub(crate) chpx: ChpxTable,
     pub(crate) papx: PapxTable,
     pub(crate) sections: Vec<SectionRange>,
+    pub(crate) numbering: NumberingTable,
+    pub(crate) headers_footers: Vec<HeaderFooterStory>,
+    pub(crate) footnotes: Vec<NoteEntry>,
+    pub(crate) endnotes: Vec<NoteEntry>,
+    pub(crate) comments: Vec<CommentEntry>,
+    pub(crate) rmark_authors: Vec<String>,
+}
+
+/// One paragraph slice within a story, together with resolved `ParaProps` and raw `grpprl`.
+pub(crate) struct ParaEntry<'a> {
+    pub(crate) body: &'a [PieceChar],
+    pub(crate) end_cp: Option<u32>,
+    pub(crate) props: ParaProps,
+    pub(crate) raw_grpprl: Vec<u8>,
+    pub(crate) is_cell_mark: bool,
+    pub(crate) ends_section: Option<(usize, &'a SectProps)>,
+}
+
+/// Mutable state shared across part emission (relationship IDs, revision IDs, header/footer refs).
+pub(crate) struct EmitState {
+    next_rid: usize,
+    next_rev_id: usize,
+    doc_rels: Vec<DocRel>,
+    content_overrides: Vec<(String, &'static str)>,
+    sect_hf_refs: Vec<SectionHfRef>,
+}
+
+struct DocRel {
+    id: String,
+    rel_type: String,
+    target: String,
+    external: bool,
+}
+
+struct SectionHfRef {
+    section_idx: usize,
+    kind: HeaderFooterKind,
+    rid: String,
+}
+
+impl EmitState {
+    fn new() -> Self {
+        let mut s = Self {
+            next_rid: 1,
+            next_rev_id: 0,
+            doc_rels: Vec::new(),
+            content_overrides: vec![
+                (
+                    "/word/document.xml".to_owned(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+                ),
+                (
+                    "/word/styles.xml".to_owned(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml",
+                ),
+                (
+                    "/word/fontTable.xml".to_owned(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml",
+                ),
+                (
+                    "/word/settings.xml".to_owned(),
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
+                ),
+            ],
+            sect_hf_refs: Vec::new(),
+        };
+        s.add_internal_rel("styles", "styles.xml");
+        s.add_internal_rel("fontTable", "fontTable.xml");
+        s.add_internal_rel("settings", "settings.xml");
+        s
+    }
+
+    fn alloc_rid(&mut self) -> String {
+        let id = format!("rId{}", self.next_rid);
+        self.next_rid += 1;
+        id
+    }
+
+    fn add_internal_rel(&mut self, rel_kind: &str, target: &str) -> String {
+        let id = self.alloc_rid();
+        self.doc_rels.push(DocRel {
+            id: id.clone(),
+            rel_type: format!("{REL_BASE}/{rel_kind}"),
+            target: target.to_owned(),
+            external: false,
+        });
+        id
+    }
+
+    /// Registers an external hyperlink relationship in `word/_rels/document.xml.rels`.
+    pub(crate) fn add_hyperlink(&mut self, url: &str) -> String {
+        let id = self.alloc_rid();
+        self.doc_rels.push(DocRel {
+            id: id.clone(),
+            rel_type: format!("{REL_BASE}/hyperlink"),
+            target: url.to_owned(),
+            external: true,
+        });
+        id
+    }
+
+    /// Allocates the next monotonically increasing `w:id` for `w:ins` / `w:del`.
+    pub(crate) fn next_revision_id(&mut self) -> usize {
+        let id = self.next_rev_id;
+        self.next_rev_id += 1;
+        id
+    }
 }
 
 /// Emits a complete, valid `.docx` ZIP package in memory.
 pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
-    let document_xml = build_document_xml(doc);
+    let mut state = EmitState::new();
+    let mut extra_parts: Vec<(String, String)> = Vec::new();
+
+    if !doc.numbering.is_empty() {
+        state.add_internal_rel("numbering", "numbering.xml");
+        state.content_overrides.push((
+            "/word/numbering.xml".to_owned(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
+        ));
+        extra_parts.push((
+            "word/numbering.xml".to_owned(),
+            build_numbering_xml(&doc.numbering, &doc.fonts, &doc.styles),
+        ));
+    }
+
+    emit_header_footer_parts(doc, &mut state, &mut extra_parts)?;
+    emit_note_parts(doc, &mut state, &mut extra_parts)?;
+    emit_comment_part(doc, &mut state, &mut extra_parts)?;
+
+    let document_xml = build_document_xml(doc, &mut state);
     let styles_xml = build_styles_xml(&doc.styles, &doc.fonts);
     let font_table_xml = build_font_table_xml(&doc.fonts);
+    let content_types_xml = build_content_types_xml(&state);
+    let doc_rels_xml = build_doc_rels_xml(&state);
 
     let mut buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut buf);
     let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    write_part(&mut zip, opts, "[Content_Types].xml", CONTENT_TYPES_XML)?;
+    write_part(&mut zip, opts, "[Content_Types].xml", &content_types_xml)?;
     write_part(&mut zip, opts, "_rels/.rels", ROOT_RELS_XML)?;
-    write_part(&mut zip, opts, "word/_rels/document.xml.rels", DOC_RELS_XML)?;
+    write_part(
+        &mut zip,
+        opts,
+        "word/_rels/document.xml.rels",
+        &doc_rels_xml,
+    )?;
     write_part(&mut zip, opts, "word/document.xml", &document_xml)?;
     write_part(&mut zip, opts, "word/styles.xml", &styles_xml)?;
     write_part(&mut zip, opts, "word/fontTable.xml", &font_table_xml)?;
     write_part(&mut zip, opts, "word/settings.xml", SETTINGS_XML)?;
+    for (name, xml) in &extra_parts {
+        write_part(&mut zip, opts, name, xml)?;
+    }
 
     zip.finish().map_err(|e| Error::Zip(e.to_string()))?;
     Ok(buf.into_inner())
+}
+
+fn emit_header_footer_parts(
+    doc: &DocModel,
+    state: &mut EmitState,
+    extra_parts: &mut Vec<(String, String)>,
+) -> Result<(), Error> {
+    let mut hdr_n = 0usize;
+    let mut ftr_n = 0usize;
+    for story in &doc.headers_footers {
+        let chars = doc
+            .pieces
+            .extract_range(&doc.word_doc, story.cp_start, story.cp_end)?;
+        let (part, rel_kind, ct, root_tag) = if story.kind.is_header() {
+            hdr_n += 1;
+            (
+                format!("header{hdr_n}.xml"),
+                "header",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
+                "w:hdr",
+            )
+        } else {
+            ftr_n += 1;
+            (
+                format!("footer{ftr_n}.xml"),
+                "footer",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+                "w:ftr",
+            )
+        };
+        let rid = state.add_internal_rel(rel_kind, &part);
+        state.content_overrides.push((format!("/word/{part}"), ct));
+        state.sect_hf_refs.push(SectionHfRef {
+            section_idx: story.section_idx,
+            kind: story.kind,
+            rid,
+        });
+        let xml = build_story_part_xml(doc, &chars, root_tag, state);
+        extra_parts.push((format!("word/{part}"), xml));
+    }
+    Ok(())
+}
+
+fn emit_note_parts(
+    doc: &DocModel,
+    state: &mut EmitState,
+    extra_parts: &mut Vec<(String, String)>,
+) -> Result<(), Error> {
+    if !doc.footnotes.is_empty() {
+        state.add_internal_rel("footnotes", "footnotes.xml");
+        state.content_overrides.push((
+            "/word/footnotes.xml".to_owned(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+        ));
+        let xml = build_notes_xml(doc, &doc.footnotes, ("w:footnotes", "w:footnote"), state)?;
+        extra_parts.push(("word/footnotes.xml".to_owned(), xml));
+    }
+    if !doc.endnotes.is_empty() {
+        state.add_internal_rel("endnotes", "endnotes.xml");
+        state.content_overrides.push((
+            "/word/endnotes.xml".to_owned(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+        ));
+        let xml = build_notes_xml(doc, &doc.endnotes, ("w:endnotes", "w:endnote"), state)?;
+        extra_parts.push(("word/endnotes.xml".to_owned(), xml));
+    }
+    Ok(())
+}
+
+fn emit_comment_part(
+    doc: &DocModel,
+    state: &mut EmitState,
+    extra_parts: &mut Vec<(String, String)>,
+) -> Result<(), Error> {
+    if doc.comments.is_empty() {
+        return Ok(());
+    }
+    state.add_internal_rel("comments", "comments.xml");
+    state.content_overrides.push((
+        "/word/comments.xml".to_owned(),
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml",
+    ));
+    let xml = build_comments_xml(doc, &doc.comments, state)?;
+    extra_parts.push(("word/comments.xml".to_owned(), xml));
+    Ok(())
 }
 
 fn write_part(
@@ -104,7 +308,44 @@ fn write_part(
     Ok(())
 }
 
-fn build_document_xml(doc: &DocModel) -> String {
+fn build_content_types_xml(state: &EmitState) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
+         <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
+         <Default Extension=\"xml\" ContentType=\"application/xml\"/>",
+    );
+    for (part, ct) in &state.content_overrides {
+        let _ = write!(xml, "<Override PartName=\"{part}\" ContentType=\"{ct}\"/>");
+    }
+    xml.push_str("</Types>");
+    xml
+}
+
+fn build_doc_rels_xml(state: &EmitState) -> String {
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+         <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
+    );
+    for rel in &state.doc_rels {
+        let mode = if rel.external {
+            " TargetMode=\"External\""
+        } else {
+            ""
+        };
+        let _ = write!(
+            xml,
+            "<Relationship Id=\"{}\" Type=\"{}\" Target=\"{}\"{mode}/>",
+            rel.id,
+            rel.rel_type,
+            escaped(&rel.target)
+        );
+    }
+    xml.push_str("</Relationships>");
+    xml
+}
+
+fn build_document_xml(doc: &DocModel, state: &mut EmitState) -> String {
     let mut xml = String::with_capacity(doc.chars.len().saturating_mul(2) + 512);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(
@@ -112,54 +353,150 @@ fn build_document_xml(doc: &DocModel) -> String {
         "<w:document xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\"><w:body>"
     );
 
-    let paras = split_paragraphs(&doc.chars, &doc.sections);
-    for para in &paras {
-        emit_paragraph(&mut xml, doc, para);
-    }
+    let paras = split_story_paragraphs(doc, &doc.chars, true);
+    emit_block_sequence(&mut xml, doc, &paras, state, true);
     if paras.is_empty() {
         xml.push_str("<w:p/>");
     }
 
+    let final_idx = doc.sections.len().saturating_sub(1);
     let final_sect = doc
         .sections
         .last()
         .map(|s| &s.props)
         .cloned()
         .unwrap_or_default();
-    emit_sect_pr(&mut xml, &final_sect, false);
+    emit_sect_pr(&mut xml, &final_sect, final_idx, state, false);
     xml.push_str("</w:body></w:document>");
     xml
 }
 
-/// One paragraph slice within `doc.chars`, plus an optional section break owned by its terminator.
-struct ParaSlice<'a> {
-    body: &'a [PieceChar],
-    mark: Option<PieceChar>,
-    ends_section: Option<&'a SectProps>,
+fn build_story_part_xml(
+    doc: &DocModel,
+    chars: &[PieceChar],
+    root_tag: &str,
+    state: &mut EmitState,
+) -> String {
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let paras = split_story_paragraphs(doc, chars, false);
+    emit_block_sequence(&mut xml, doc, &paras, state, false);
+    if paras.is_empty() {
+        xml.push_str("<w:p/>");
+    }
+    let _ = write!(xml, "</{root_tag}>");
+    xml
 }
 
-fn split_paragraphs<'a>(
+fn build_notes_xml(
+    doc: &DocModel,
+    notes: &[NoteEntry],
+    (root_tag, item_tag): (&str, &str),
+    state: &mut EmitState,
+) -> Result<String, Error> {
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+    let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    let _ = write!(
+        xml,
+        "<{item_tag} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></{item_tag}>\
+         <{item_tag} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></{item_tag}>"
+    );
+    for note in notes {
+        let chars = doc
+            .pieces
+            .extract_range(&doc.word_doc, note.cp_start, note.cp_end)?;
+        let _ = write!(xml, "<{item_tag} w:id=\"{}\">", note.id);
+        let paras = split_story_paragraphs(doc, &chars, false);
+        emit_block_sequence(&mut xml, doc, &paras, state, false);
+        if paras.is_empty() {
+            xml.push_str("<w:p/>");
+        }
+        let _ = write!(xml, "</{item_tag}>");
+    }
+    let _ = write!(xml, "</{root_tag}>");
+    Ok(xml)
+}
+
+fn build_comments_xml(
+    doc: &DocModel,
+    comments: &[CommentEntry],
+    state: &mut EmitState,
+) -> Result<String, Error> {
+    let mut xml = String::new();
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+    let _ = write!(xml, "<w:comments xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
+    for c in comments {
+        let chars = doc
+            .pieces
+            .extract_range(&doc.word_doc, c.txt_start_cp, c.txt_end_cp)?;
+        let _ = write!(
+            xml,
+            "<w:comment w:id=\"{}\" w:author=\"{}\" w:initials=\"{}\">",
+            c.id,
+            escaped(&c.author),
+            escaped(&c.initials)
+        );
+        let paras = split_story_paragraphs(doc, &chars, false);
+        emit_block_sequence(&mut xml, doc, &paras, state, false);
+        if paras.is_empty() {
+            xml.push_str("<w:p/>");
+        }
+        xml.push_str("</w:comment>");
+    }
+    xml.push_str("</w:comments>");
+    Ok(xml)
+}
+
+fn emit_block_sequence(
+    xml: &mut String,
+    doc: &DocModel,
+    paras: &[ParaEntry<'_>],
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let mut i = 0usize;
+    while i < paras.len() {
+        let Some(p) = paras.get(i) else {
+            break;
+        };
+        if p.props.table_depth() >= 1 {
+            i = emit_table_at_depth(xml, doc, paras, i, 1, state, in_main_story);
+        } else {
+            emit_paragraph_entry(xml, doc, p, state, in_main_story);
+            i += 1;
+        }
+    }
+}
+
+fn split_story_paragraphs<'a>(
+    doc: &'a DocModel,
     chars: &'a [PieceChar],
-    sections: &'a [SectionRange],
-) -> Vec<ParaSlice<'a>> {
+    with_sections: bool,
+) -> Vec<ParaEntry<'a>> {
     let mut out = Vec::new();
     let mut start = 0usize;
-    let total_sections = sections.len();
+    let total_sections = doc.sections.len();
 
     for (idx, pc) in chars.iter().enumerate() {
-        let is_para_end = pc.ch == '\r';
-        let is_sect_break = pc.ch == '\x0C' && section_break_at(sections, pc.cp).is_some();
-        if is_para_end || is_sect_break {
-            let ends_section = if is_sect_break {
-                section_break_at(sections, pc.cp)
-                    .filter(|&(si, _)| si + 1 < total_sections)
-                    .map(|(_, props)| props)
+        let is_para_end = pc.ch == '\r' || pc.ch == '\x07';
+        let sect_hit =
+            with_sections && pc.ch == '\x0C' && section_break_at(&doc.sections, pc.cp).is_some();
+        if is_para_end || sect_hit {
+            let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+            let (props, raw_grpprl) = doc.papx.lookup_at(pc.fc, p_grp);
+            let ends_section = if sect_hit {
+                section_break_at(&doc.sections, pc.cp).filter(|&(si, _)| si + 1 < total_sections)
             } else {
                 None
             };
-            out.push(ParaSlice {
+            out.push(ParaEntry {
                 body: chars.get(start..idx).unwrap_or(&[]),
-                mark: Some(*pc),
+                end_cp: Some(pc.cp),
+                props,
+                raw_grpprl,
+                is_cell_mark: pc.ch == '\x07',
                 ends_section,
             });
             start = idx + 1;
@@ -167,9 +504,12 @@ fn split_paragraphs<'a>(
     }
 
     if start < chars.len() {
-        out.push(ParaSlice {
+        out.push(ParaEntry {
             body: chars.get(start..).unwrap_or(&[]),
-            mark: None,
+            end_cp: None,
+            props: ParaProps::default(),
+            raw_grpprl: Vec::new(),
+            is_cell_mark: false,
             ends_section: None,
         });
     }
@@ -184,117 +524,37 @@ fn section_break_at(sections: &[SectionRange], cp: u32) -> Option<(usize, &SectP
         .map(|(i, s)| (i, &s.props))
 }
 
-fn emit_paragraph(xml: &mut String, doc: &DocModel, para: &ParaSlice<'_>) {
-    let p_props = if let Some(mark) = para.mark {
-        let p_grp = doc.pieces.piece_grpprl(mark.piece_idx);
-        doc.papx.props_at(mark.fc, p_grp)
-    } else {
-        ParaProps::default()
-    };
-
-    xml.push_str("<w:p>");
-    emit_ppr(xml, &p_props, &doc.styles, para.ends_section);
-    emit_runs(xml, doc, para.body);
-    xml.push_str("</w:p>");
-}
-
-fn emit_runs(xml: &mut String, doc: &DocModel, body: &[PieceChar]) {
-    if body.is_empty() {
-        return;
-    }
-    let mut cur_props: Option<CharProps> = None;
-    let mut run_chars: Vec<char> = Vec::new();
-
-    for &pc in body {
-        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
-        let props = doc.chpx.props_at(pc.fc, p_grp);
-        if cur_props.as_ref() != Some(&props) {
-            if let Some(prev) = cur_props.take() {
-                flush_run(xml, &prev, &run_chars, &doc.fonts, &doc.styles);
-                run_chars.clear();
-            }
-            cur_props = Some(props);
-        }
-        run_chars.push(pc.ch);
-    }
-    if let Some(last) = cur_props {
-        flush_run(xml, &last, &run_chars, &doc.fonts, &doc.styles);
-    }
-}
-
-fn flush_run(
+/// Emits one `<w:p>` element from a [`ParaEntry`].
+pub(crate) fn emit_paragraph_entry(
     xml: &mut String,
-    props: &CharProps,
-    chars: &[char],
-    fonts: &FontTable,
-    styles: &StyleSheet,
+    doc: &DocModel,
+    para: &ParaEntry<'_>,
+    state: &mut EmitState,
+    in_main_story: bool,
 ) {
-    let mut pending = String::new();
-    let mut has_output = false;
-    let mut rpr_buf = String::new();
-    emit_rpr(&mut rpr_buf, props, fonts, styles);
-
-    let start_run = |xml: &mut String, has_out: &mut bool, rpr: &str| {
-        if !*has_out {
-            xml.push_str("<w:r>");
-            xml.push_str(rpr);
-            *has_out = true;
-        }
-    };
-
-    for &ch in chars {
-        match ch {
-            '\t' => {
-                start_run(xml, &mut has_output, &rpr_buf);
-                flush_text_segment(xml, &mut pending);
-                xml.push_str("<w:tab/>");
-            }
-            '\x0B' => {
-                start_run(xml, &mut has_output, &rpr_buf);
-                flush_text_segment(xml, &mut pending);
-                xml.push_str("<w:br/>");
-            }
-            '\x0C' => {
-                start_run(xml, &mut has_output, &rpr_buf);
-                flush_text_segment(xml, &mut pending);
-                xml.push_str("<w:br w:type=\"page\"/>");
-            }
-            c if is_valid_xml_text_char(c) => {
-                pending.push(c);
-            }
-            _ => {}
-        }
+    xml.push_str("<w:p>");
+    emit_ppr(
+        xml,
+        &para.props,
+        &doc.styles,
+        &doc.numbering,
+        para.ends_section,
+        state,
+    );
+    emit_inline_body(xml, doc, para.body, state, in_main_story);
+    if in_main_story && let Some(end_cp) = para.end_cp {
+        crate::emit_inline::emit_comment_ends_at(xml, doc, end_cp);
     }
-    if !pending.is_empty() {
-        start_run(xml, &mut has_output, &rpr_buf);
-        flush_text_segment(xml, &mut pending);
-    }
-    if has_output {
-        xml.push_str("</w:r>");
-    }
-}
-
-fn flush_text_segment(xml: &mut String, pending: &mut String) {
-    if pending.is_empty() {
-        return;
-    }
-    xml.push_str("<w:t xml:space=\"preserve\">");
-    xml.push_str(&escaped(pending));
-    xml.push_str("</w:t>");
-    pending.clear();
-}
-
-/// XML 1.0 valid printable characters (excludes legacy Word control markers like 0x07/0x13/0x14/0x15).
-fn is_valid_xml_text_char(c: char) -> bool {
-    let cp = u32::from(c);
-    (0x20..=0xD7FF).contains(&cp) || (0xE000..=0xFFFD).contains(&cp) || cp >= 0x10000
+    xml.push_str("</w:p>");
 }
 
 fn emit_ppr(
     xml: &mut String,
     props: &ParaProps,
     styles: &StyleSheet,
-    sect_break: Option<&SectProps>,
+    numbering: &NumberingTable,
+    sect_break: Option<(usize, &SectProps)>,
+    state: &EmitState,
 ) {
     let mut inner = String::new();
     if props.istd != 0
@@ -302,7 +562,7 @@ fn emit_ppr(
     {
         let _ = write!(inner, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }
-    emit_ppr_flags(&mut inner, props);
+    emit_ppr_flags(&mut inner, props, numbering);
     emit_spacing(
         &mut inner,
         props.dya_before,
@@ -318,8 +578,8 @@ fn emit_ppr(
     {
         let _ = write!(inner, "<w:outlineLvl w:val=\"{lvl}\"/>");
     }
-    if let Some(sect) = sect_break {
-        emit_sect_pr(&mut inner, sect, true);
+    if let Some((sect_idx, sect)) = sect_break {
+        emit_sect_pr(&mut inner, sect, sect_idx, state, true);
     }
     if !inner.is_empty() {
         xml.push_str("<w:pPr>");
@@ -328,7 +588,7 @@ fn emit_ppr(
     }
 }
 
-fn emit_ppr_flags(inner: &mut String, props: &ParaProps) {
+fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTable) {
     if props.keep_next == Some(true) {
         inner.push_str("<w:keepNext/>");
     }
@@ -340,6 +600,15 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps) {
     }
     if let Some(wc) = props.widow_control {
         let _ = write!(inner, "<w:widowControl w:val=\"{}\"/>", u8::from(wc));
+    }
+    if let Some(ilfo) = props.ilfo
+        && numbering.has_num_id(ilfo)
+    {
+        let ilvl = props.ilvl.unwrap_or(0).min(8);
+        let _ = write!(
+            inner,
+            "<w:numPr><w:ilvl w:val=\"{ilvl}\"/><w:numId w:val=\"{ilfo}\"/></w:numPr>"
+        );
     }
     if props.bidi == Some(true) {
         inner.push_str("<w:bidi/>");
@@ -397,105 +666,29 @@ fn emit_indent(xml: &mut String, left: Option<i16>, right: Option<i16>, left1: O
     xml.push_str("/>");
 }
 
-fn emit_rpr(xml: &mut String, props: &CharProps, fonts: &FontTable, styles: &StyleSheet) {
-    let mut inner = String::new();
-    if let Some(istd) = props.istd
-        && let Some(id) = styles.style_id(istd)
-    {
-        let _ = write!(inner, "<w:rStyle w:val=\"{}\"/>", escaped(&id));
-    }
-    emit_rfonts(&mut inner, props, fonts);
-    emit_rpr_toggles(&mut inner, props);
-    emit_rpr_values(&mut inner, props);
-    if !inner.is_empty() {
-        xml.push_str("<w:rPr>");
-        xml.push_str(&inner);
-        xml.push_str("</w:rPr>");
-    }
-}
-
-fn emit_rpr_toggles(inner: &mut String, props: &CharProps) {
-    emit_bool_tag(inner, "w:b", props.bold);
-    emit_bool_tag(inner, "w:i", props.italic);
-    emit_bool_tag(inner, "w:caps", props.caps);
-    emit_bool_tag(inner, "w:smallCaps", props.small_caps);
-    emit_bool_tag(inner, "w:strike", props.strike);
-    emit_bool_tag(inner, "w:dstrike", props.dstrike);
-    emit_bool_tag(inner, "w:vanish", props.vanish);
-}
-
-fn emit_rpr_values(inner: &mut String, props: &CharProps) {
-    if let Some(ref rgb) = props.color_rgb {
-        let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
-    }
-    if let Some(sp) = props.dxa_space {
-        let _ = write!(inner, "<w:spacing w:val=\"{sp}\"/>");
-    }
-    if let Some(hps) = props.hps {
-        let _ = write!(inner, "<w:sz w:val=\"{hps}\"/>");
-    }
-    if let Some(hps_bi) = props.hps_bi {
-        let _ = write!(inner, "<w:szCs w:val=\"{hps_bi}\"/>");
-    }
-    if let Some(hl) = props.highlight {
-        let _ = write!(inner, "<w:highlight w:val=\"{hl}\"/>");
-    }
-    if let Some(u) = props.kul.and_then(ooxml_underline) {
-        let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
-    }
-    emit_vert_align(inner, props.iss);
-    if props.rtl == Some(true) {
-        inner.push_str("<w:rtl/>");
-    }
-}
-
-fn emit_vert_align(inner: &mut String, iss: Option<u8>) {
-    let val = match iss {
-        Some(1) => "superscript",
-        Some(2) => "subscript",
-        _ => return,
-    };
-    let _ = write!(inner, "<w:vertAlign w:val=\"{val}\"/>");
-}
-
-fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
-    let ascii = props.ftc_ascii.and_then(|i| fonts.name(i));
-    let east_asia = props.ftc_fe.and_then(|i| fonts.name(i));
-    let h_ansi = props.ftc_other.and_then(|i| fonts.name(i)).or(ascii);
-    let cs = props.ftc_bi.and_then(|i| fonts.name(i));
-    if ascii.is_none() && east_asia.is_none() && h_ansi.is_none() && cs.is_none() {
-        return;
-    }
-    xml.push_str("<w:rFonts");
-    if let Some(name) = ascii {
-        let _ = write!(xml, " w:ascii=\"{}\"", escaped(name));
-    }
-    if let Some(name) = h_ansi {
-        let _ = write!(xml, " w:hAnsi=\"{}\"", escaped(name));
-    }
-    if let Some(name) = east_asia {
-        let _ = write!(xml, " w:eastAsia=\"{}\"", escaped(name));
-    }
-    if let Some(name) = cs {
-        let _ = write!(xml, " w:cs=\"{}\"", escaped(name));
-    }
-    xml.push_str("/>");
-}
-
-fn emit_bool_tag(xml: &mut String, tag: &str, value: Option<bool>) {
-    match value {
-        Some(true) => {
-            let _ = write!(xml, "<{tag}/>");
-        }
-        Some(false) => {
-            let _ = write!(xml, "<{tag} w:val=\"0\"/>");
-        }
-        None => {}
-    }
-}
-
-fn emit_sect_pr(xml: &mut String, sect: &SectProps, include_break_type: bool) {
+fn emit_sect_pr(
+    xml: &mut String,
+    sect: &SectProps,
+    section_idx: usize,
+    state: &EmitState,
+    include_break_type: bool,
+) {
     xml.push_str("<w:sectPr>");
+    for hf in &state.sect_hf_refs {
+        if hf.section_idx == section_idx {
+            let tag = if hf.kind.is_header() {
+                "w:headerReference"
+            } else {
+                "w:footerReference"
+            };
+            let _ = write!(
+                xml,
+                "<{tag} w:type=\"{}\" r:id=\"{}\"/>",
+                hf.kind.ooxml_type(),
+                hf.rid
+            );
+        }
+    }
     if include_break_type {
         let _ = write!(
             xml,
@@ -535,6 +728,64 @@ fn emit_sect_pr(xml: &mut String, sect: &SectProps, include_break_type: bool) {
     xml.push_str("</w:sectPr>");
 }
 
+fn build_numbering_xml(
+    numbering: &NumberingTable,
+    fonts: &FontTable,
+    styles: &StyleSheet,
+) -> String {
+    let mut xml = String::with_capacity(1024);
+    xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+    let _ = write!(xml, "<w:numbering xmlns:w=\"{W_NS}\">");
+    for abs in &numbering.abstracts {
+        emit_abstract_num(&mut xml, abs, fonts, styles);
+    }
+    for ov in &numbering.overrides {
+        let _ = write!(
+            xml,
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{}\"/></w:num>",
+            ov.num_id, ov.abstract_num_id
+        );
+    }
+    xml.push_str("</w:numbering>");
+    xml
+}
+
+fn emit_abstract_num(xml: &mut String, abs: &AbstractList, fonts: &FontTable, styles: &StyleSheet) {
+    let _ = write!(
+        xml,
+        "<w:abstractNum w:abstractNumId=\"{}\">",
+        abs.abstract_num_id
+    );
+    for lvl in &abs.levels {
+        emit_list_level(xml, lvl, fonts, styles);
+    }
+    xml.push_str("</w:abstractNum>");
+}
+
+fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles: &StyleSheet) {
+    let _ = write!(xml, "<w:lvl w:ilvl=\"{}\">", lvl.ilvl);
+    let _ = write!(xml, "<w:start w:val=\"{}\"/>", lvl.start_at.max(0));
+    let _ = write!(xml, "<w:numFmt w:val=\"{}\"/>", ooxml_num_fmt(lvl.nfc));
+    let _ = write!(xml, "<w:suff w:val=\"{}\"/>", ooxml_list_suff(lvl.follow));
+    let _ = write!(xml, "<w:lvlText w:val=\"{}\"/>", escaped(&lvl.lvl_text));
+    let jc = ooxml_jc(lvl.jc).unwrap_or("left");
+    let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
+    let mut ppr = String::new();
+    emit_indent(
+        &mut ppr,
+        lvl.para.dxa_left,
+        lvl.para.dxa_right,
+        lvl.para.dxa_left1,
+    );
+    if !ppr.is_empty() {
+        xml.push_str("<w:pPr>");
+        xml.push_str(&ppr);
+        xml.push_str("</w:pPr>");
+    }
+    emit_rpr(xml, &lvl.char_props, fonts, styles);
+    xml.push_str("</w:lvl>");
+}
+
 fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable) -> String {
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
@@ -562,29 +813,31 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable) -> String {
         escaped(def_ascii)
     );
 
+    let empty_num = NumberingTable::default();
+    let empty_state = EmitState::new();
     let mut wrote_normal = false;
     for style in styles.iter() {
         if style.istd == 0 && style.kind == StyleKind::Paragraph {
             wrote_normal = true;
         }
-        emit_single_style(&mut xml, style, styles, fonts);
+        emit_single_style(&mut xml, style, styles, fonts, &empty_num, &empty_state);
     }
-
     if !wrote_normal {
         xml.push_str(
             "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>",
         );
     }
-
     xml.push_str("</w:styles>");
     xml
 }
 
 fn emit_single_style(
     xml: &mut String,
-    style: &crate::styles::StyleDef,
+    style: &StyleDef,
     styles: &StyleSheet,
     fonts: &FontTable,
+    numbering: &NumberingTable,
+    state: &EmitState,
 ) {
     let id = make_style_id(style.istd, &style.name);
     let is_default_para = style.istd == 0 && style.kind == StyleKind::Paragraph;
@@ -616,7 +869,7 @@ fn emit_single_style(
     if style.kind == StyleKind::Paragraph {
         let mut ppr = style.para.clone();
         ppr.istd = 0;
-        emit_ppr(xml, &ppr, styles, None);
+        emit_ppr(xml, &ppr, styles, numbering, None, state);
     }
     let mut rpr = style.char_props.clone();
     rpr.istd = None;

@@ -732,6 +732,41 @@ fn desktop_window_options(title: &str, window_bounds: Option<gpui::WindowBounds>
 ///
 /// # Errors
 ///
+struct PreparedDocumentBytes {
+    path: Option<PathBuf>,
+    title_override: Option<String>,
+    bytes: Vec<u8>,
+}
+
+/// Prepares raw opened file bytes for the editor: if `bytes` is a legacy Word 97-2003 `.doc`
+/// OLE2 container, upgrades it in memory to `.docx` and detaches its on-disk path (`None`) while
+/// preserving its file stem as the window title so Save / AutoSave prompts `Save As <stem>.docx`
+/// and never overwrites the original `.doc` file.
+fn prepare_opened_bytes(
+    path: Option<PathBuf>,
+    bytes: Vec<u8>,
+) -> Result<PreparedDocumentBytes, String> {
+    if f_office::is_ole_compound_file(&bytes) {
+        let converted = f_office::doc_to_docx(&bytes)
+            .map_err(|error| format!("cannot convert legacy Word document: {error}"))?;
+        let title_override = path
+            .as_deref()
+            .map(title_of)
+            .filter(|stem| !stem.trim().is_empty());
+        Ok(PreparedDocumentBytes {
+            path: None,
+            title_override,
+            bytes: converted,
+        })
+    } else {
+        Ok(PreparedDocumentBytes {
+            path,
+            title_override: None,
+            bytes,
+        })
+    }
+}
+
 /// Returns an error if the document fails to open or lay out.
 pub fn open_smoke_window(
     fonts: &FontDb,
@@ -741,20 +776,30 @@ pub fn open_smoke_window(
     on_first_frame: impl FnOnce() + 'static,
     cx: &mut App,
 ) -> anyhow::Result<(usize, Task<anyhow::Result<WindowHandle<EditorShell>>>)> {
-    let fingerprint = Some(FileFingerprint::from_bytes(&path, &bytes));
+    let PreparedDocumentBytes {
+        path: effective_path,
+        title_override,
+        bytes,
+    } = prepare_opened_bytes(Some(path), bytes).map_err(|msg| anyhow::anyhow!(msg))?;
+    let fingerprint = effective_path
+        .as_deref()
+        .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
     let (doc, viewport) = open_document(&bytes, fonts.clone(), face_count)?;
     let page_count = viewport.page_count();
     anyhow::ensure!(page_count > 0, "opened document has zero pages");
     let revision = DocumentRevision::of(doc.session());
-    let host = DesktopHost::with_state(
+    let mut host = DesktopHost::with_state(
         fonts.clone(),
         face_count,
-        Some(path),
+        effective_path,
         revision,
         DesktopConfigStore::ephemeral(),
         fingerprint,
     )
     .with_first_frame(on_first_frame);
+    if let Some(title) = title_override {
+        host.title = title;
+    }
     let options = desktop_window_options(&host.title, None);
     Ok((
         page_count,
@@ -762,17 +807,17 @@ pub fn open_smoke_window(
     ))
 }
 
-/// Opens the DOCX file `path`, or a new document when it is none, in a new window of `cx`;
-/// `fonts`, of `face_count` faces, lay out the document. Uses the default persistent desktop
-/// configuration store.
+/// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
+/// of `cx`; `fonts`, of `face_count` faces, lay out the document. Uses the default persistent
+/// desktop configuration store.
 pub fn open_window(fonts: &FontDb, face_count: usize, path: Option<PathBuf>, cx: &mut App) {
     let config = DesktopConfigStore::open_default();
     open_window_with_config(fonts, face_count, path, config, cx);
 }
 
-/// Opens the DOCX file `path`, or a new document when it is none, in a new window of `cx` using
-/// the shared `config` store (restoring saved theme, zoom, measurement unit, and window bounds,
-/// and recording opened files in the recent list).
+/// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
+/// of `cx` using the shared `config` store (restoring saved theme, zoom, measurement unit, and
+/// window bounds, and recording opened `.docx` files in the recent list).
 pub fn open_window_with_config(
     fonts: &FontDb,
     face_count: usize,
@@ -788,7 +833,23 @@ pub fn open_window_with_config(
             Err(error) => return log_error(&format!("cannot make a new document: {error}")),
         },
     };
-    open_window_with_bytes(fonts, face_count, path, None, bytes, config, cx);
+    let PreparedDocumentBytes {
+        path: effective_path,
+        title_override,
+        bytes,
+    } = match prepare_opened_bytes(path, bytes) {
+        Ok(prepared) => prepared,
+        Err(error) => return log_error(&error),
+    };
+    open_window_with_bytes(
+        fonts,
+        face_count,
+        effective_path,
+        title_override,
+        bytes,
+        config,
+        cx,
+    );
 }
 
 /// Opens a new untitled desktop window populated from in-memory DOCX `bytes` (for example a
@@ -3241,5 +3302,156 @@ mod tests {
         cx.simulate_prompt_answer("OK");
         cx.run_until_parked();
         assert!(!cx.read(|cx| hosted.read(cx).host().update_check_in_flight));
+    }
+
+    fn minimal_legacy_doc_bytes(ascii_text: &str) -> Vec<u8> {
+        let text_len = u32::try_from(ascii_text.len()).expect("short text");
+        let fc_min: u32 = 2048;
+        let mut word_doc = vec![0u8; 4096];
+        word_doc[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes()); // wIdent
+        word_doc[2..4].copy_from_slice(&0x00C1u16.to_le_bytes()); // nFib Word 97
+        word_doc[24..28].copy_from_slice(&fc_min.to_le_bytes()); // fcMin
+        word_doc[28..32].copy_from_slice(&(fc_min + text_len).to_le_bytes()); // fcMac
+        word_doc[32..34].copy_from_slice(&14u16.to_le_bytes()); // csw = 14
+        word_doc[62..64].copy_from_slice(&22u16.to_le_bytes()); // cslw = 22
+        word_doc[64 + 12..64 + 16].copy_from_slice(&text_len.to_le_bytes()); // ccpText
+        word_doc[152..154].copy_from_slice(&93u16.to_le_bytes()); // cbRgFcLcb = 93
+        // Clx in 0Table at offset 0: 0x02 + lcb (16) + 2 CPs (0, text_len) + 1 PCD (8 bytes)
+        let mut table = vec![0u8; 4096];
+        let mut clx = vec![0x02u8];
+        clx.extend_from_slice(&16u32.to_le_bytes());
+        clx.extend_from_slice(&0u32.to_le_bytes());
+        clx.extend_from_slice(&text_len.to_le_bytes());
+        let fc_compressed = (fc_min << 1) | 0x4000_0000;
+        clx.extend_from_slice(&0u16.to_le_bytes());
+        clx.extend_from_slice(&fc_compressed.to_le_bytes());
+        clx.extend_from_slice(&0u16.to_le_bytes());
+        let clx_len = u32::try_from(clx.len()).expect("clx len");
+        table[..clx.len()].copy_from_slice(&clx);
+        let clx_pair = 154 + 33 * 8;
+        word_doc[clx_pair..clx_pair + 4].copy_from_slice(&0u32.to_le_bytes());
+        word_doc[clx_pair + 4..clx_pair + 8].copy_from_slice(&clx_len.to_le_bytes());
+        word_doc[fc_min as usize..fc_min as usize + ascii_text.len()]
+            .copy_from_slice(ascii_text.as_bytes());
+
+        // Minimal CFB v3 container: Header + FAT (sec 0) + Dir (sec 1) + WordDocument (sec 2..10) + 0Table (sec 10..18)
+        let mut cfb = vec![0u8; 512 * 19];
+        cfb[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+        cfb[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+        cfb[26..28].copy_from_slice(&0x0003u16.to_le_bytes());
+        cfb[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        cfb[30..32].copy_from_slice(&9u16.to_le_bytes());
+        cfb[32..34].copy_from_slice(&6u16.to_le_bytes());
+        cfb[44..48].copy_from_slice(&1u32.to_le_bytes()); // csectFat = 1
+        cfb[48..52].copy_from_slice(&1u32.to_le_bytes()); // sectDirStart = 1
+        cfb[56..60].copy_from_slice(&4096u32.to_le_bytes());
+        cfb[60..64].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        cfb[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        cfb[76..80].copy_from_slice(&0u32.to_le_bytes()); // DIFAT[0] = sector 0
+        for i in 1..109 {
+            cfb[76 + i * 4..80 + i * 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        }
+        // FAT at sector 0 (offset 512)
+        let mut fat = vec![0xFFFF_FFFFu32; 128];
+        fat[0] = 0xFFFF_FFFD; // FATSECT
+        fat[1] = 0xFFFF_FFFE; // ENDOFCHAIN (Dir)
+        for (s, entry) in fat.iter_mut().enumerate().take(9).skip(2) {
+            *entry = u32::try_from(s + 1).expect("sec");
+        }
+        fat[9] = 0xFFFF_FFFE;
+        for (s, entry) in fat.iter_mut().enumerate().take(17).skip(10) {
+            *entry = u32::try_from(s + 1).expect("sec");
+        }
+        fat[17] = 0xFFFF_FFFE;
+        for (i, &v) in fat.iter().enumerate() {
+            cfb[512 + i * 4..516 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        // Directory at sector 1 (offset 1024): Root (0), WordDocument (1), 0Table (2)
+        let write_dir = |buf: &mut [u8],
+                         idx: usize,
+                         name: &str,
+                         kind: u8,
+                         start: u32,
+                         size: u32,
+                         child: u32,
+                         right: u32| {
+            let off = 1024 + idx * 128;
+            let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            for (k, u) in units.iter().enumerate() {
+                buf[off + k * 2..off + k * 2 + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            buf[off + 64..off + 66]
+                .copy_from_slice(&(u16::try_from(units.len() * 2).expect("len")).to_le_bytes());
+            buf[off + 66] = kind;
+            buf[off + 67] = 1; // black
+            buf[off + 68..off + 72].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            buf[off + 72..off + 76].copy_from_slice(&right.to_le_bytes());
+            buf[off + 76..off + 80].copy_from_slice(&child.to_le_bytes());
+            buf[off + 116..off + 120].copy_from_slice(&start.to_le_bytes());
+            buf[off + 120..off + 124].copy_from_slice(&size.to_le_bytes());
+        };
+        write_dir(&mut cfb, 0, "Root Entry", 5, 0xFFFF_FFFE, 0, 1, 0xFFFF_FFFF);
+        write_dir(&mut cfb, 1, "WordDocument", 2, 2, 4096, 0xFFFF_FFFF, 2);
+        write_dir(&mut cfb, 2, "0Table", 2, 10, 4096, 0xFFFF_FFFF, 0xFFFF_FFFF);
+        cfb[512 * 3..512 * 11].copy_from_slice(&word_doc);
+        cfb[512 * 11..512 * 19].copy_from_slice(&table);
+        cfb
+    }
+
+    #[test]
+    fn opening_legacy_doc_upgrades_in_memory_and_detaches_path() {
+        let legacy = minimal_legacy_doc_bytes("Legacy agreement text.\r");
+        let path = std::path::PathBuf::from("/tmp/LegacyContract.doc");
+        let super::PreparedDocumentBytes {
+            path: effective_path,
+            title_override: title,
+            bytes: upgraded,
+        } = super::prepare_opened_bytes(Some(path), legacy).expect("legacy .doc converts");
+
+        assert!(
+            effective_path.is_none(),
+            "upgraded .doc must detach on-disk path so Save prompts Save As .docx"
+        );
+        assert_eq!(title.as_deref(), Some("LegacyContract"));
+        assert!(!f_office::is_ole_compound_file(&upgraded));
+        assert!(upgraded.starts_with(b"PK\x03\x04"));
+
+        let mut host = DesktopHost::with_state(
+            f_office_fonts::FontDb::new(),
+            0,
+            effective_path,
+            DocumentRevision::default(),
+            super::DesktopConfigStore::ephemeral(),
+            None,
+        );
+        if let Some(t) = title {
+            host.title = t;
+        }
+        assert_eq!(host.suggested_file_name("docx"), "LegacyContract.docx");
+        assert!(
+            host.save_docx(b"must not overwrite").is_err(),
+            "direct save must refuse when path is detached"
+        );
+    }
+
+    #[test]
+    fn compare_documents_supports_legacy_doc_inputs() {
+        let legacy = minimal_legacy_doc_bytes("Pay within 30 days.\r");
+        let fonts = f_office_fonts::FontDb::new();
+        let revised_doc =
+            DocSession::new(fonts, 0, vec!["Pay within 45 days.".to_owned()]).expect("doc");
+        let revised = DocxExportJob::capture(revised_doc.session())
+            .expect("export")
+            .bytes;
+
+        let out = super::compare_docx_bytes(
+            &legacy,
+            &revised,
+            "Counsel",
+            Some("2026-12-21T00:00:00Z".to_owned()),
+        )
+        .expect("compare legacy .doc against .docx");
+        assert!(out.has_differences);
+        assert!(out.revision_count > 0);
     }
 }

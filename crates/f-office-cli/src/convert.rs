@@ -138,6 +138,11 @@ pub(crate) enum WrittenFile {
         /// The number of pages.
         pages: usize,
     },
+    /// An OOXML DOCX file converted from a legacy `.doc` (or verified `.docx`).
+    Docx {
+        /// The file.
+        path: PathBuf,
+    },
 }
 
 /// Runs `foffice convert`.
@@ -170,24 +175,36 @@ pub(crate) fn validate_output_options(
     dpi: Option<NonZeroU32>,
     has_out: bool,
 ) -> Result<(), Failure> {
-    if to == OutputKind::Pdf && pages.is_some() {
+    if to != OutputKind::Png && pages.is_some() {
+        let what = if to == OutputKind::Docx {
+            "a DOCX file holds the whole document"
+        } else {
+            "a PDF file holds every page"
+        };
         return Err(Failure::of(
             ErrorKind::Usage,
             vec![
                 Piece::Choice(Choice::Pages),
-                text(" chooses page images, and a PDF file holds every page: use "),
+                text(format!(" chooses page images, and {what}: use ")),
                 Piece::Choice(Choice::ToPng),
                 text(", or leave out "),
                 Piece::Choice(Choice::Pages),
             ],
         ));
     }
-    if to == OutputKind::Pdf && dpi.is_some() {
+    if to != OutputKind::Png && dpi.is_some() {
+        let what = if to == OutputKind::Docx {
+            "a DOCX file has none"
+        } else {
+            "a PDF file has none"
+        };
         return Err(Failure::of(
             ErrorKind::Usage,
             vec![
                 Piece::Choice(Choice::Dpi),
-                text(" is the resolution of page images, and a PDF file has none: use "),
+                text(format!(
+                    " is the resolution of page images, and {what}: use "
+                )),
                 Piece::Choice(Choice::ToPng),
                 text(", or leave out "),
                 Piece::Choice(Choice::Dpi),
@@ -241,12 +258,31 @@ pub(crate) fn execute(
     }
     context.files().check_allowed(&request.file)?;
     (context.files()).check_allowed(request.out.as_deref().unwrap_or(&outdir))?;
+    let stem = stem(&request.file);
+    if request.to == OutputKind::Docx {
+        let files = write_docx(request, &outdir, &stem, context, notes)?;
+        let next_file = files
+            .first()
+            .map_or_else(|| request.file.clone(), |f| f.path().clone());
+        return Ok(Converted {
+            done: Done {
+                reply: ConvertReply {
+                    page_count: 0,
+                    files,
+                    pages: Vec::new(),
+                    to: request.to,
+                },
+                next: Some(Next::Read { file: next_file }),
+            },
+            images: Vec::new(),
+        });
+    }
     let document =
         document::open_with_markup(&request.file, request.markup_mode.into(), context, notes)?;
-    let stem = stem(&request.file);
     let files = match request.to {
         OutputKind::Pdf => write_pdf(&document, request, &outdir, &stem, context, notes)?,
         OutputKind::Png => write_page_images(&document, request, (&outdir, &stem), context, notes)?,
+        OutputKind::Docx => Vec::new(),
     };
     Ok(Converted {
         done: Done {
@@ -279,11 +315,16 @@ fn draw_into_result(
     context: &Context,
     notes: &mut dyn Notes,
 ) -> Result<Converted, Failure> {
-    if request.to == OutputKind::Pdf {
+    if request.to != OutputKind::Png {
+        let what = if request.to == OutputKind::Docx {
+            "a DOCX file"
+        } else {
+            "a PDF file"
+        };
         return Err(Failure::of(
             ErrorKind::Usage,
             vec![
-                text("a PDF file goes to a file: give "),
+                text(format!("{what} goes to a file: give ")),
                 Piece::Choice(Choice::Out),
                 text(" or "),
                 Piece::Choice(Choice::Outdir),
@@ -392,12 +433,17 @@ fn check_region(request: &ConvertRequest) -> Result<(), Failure> {
     if request.region.is_none() {
         return Ok(());
     }
-    if request.to == OutputKind::Pdf {
+    if request.to != OutputKind::Png {
+        let what = if request.to == OutputKind::Docx {
+            "a DOCX file holds the whole document"
+        } else {
+            "a PDF file holds whole pages"
+        };
         return Err(Failure::of(
             ErrorKind::Usage,
             vec![
                 Piece::Choice(Choice::Region),
-                text(" is a part of a page image, and a PDF file holds whole pages: use "),
+                text(format!(" is a part of a page image, and {what}: use ")),
                 Piece::Choice(Choice::ToPng),
                 text(", or leave out "),
                 Piece::Choice(Choice::Region),
@@ -548,6 +594,56 @@ fn check_image_pages(total: usize) -> Result<(), Failure> {
     ))
 }
 
+fn output_unwritable(path: &Path, error: &std::io::Error) -> Failure {
+    Failure::new(
+        ErrorKind::OutputUnwritable,
+        format!("cannot write {}: {error}", path.display()),
+    )
+}
+
+/// Writes an OOXML DOCX file of `request.file` (converting a legacy Word 97-2003 `.doc` input
+/// via [`f_office::doc_to_docx`], or validating an existing `.docx`) to `request.out` or
+/// `STEM.docx` in `outdir`.
+pub(crate) fn write_docx(
+    request: &ConvertRequest,
+    outdir: &Path,
+    stem: &str,
+    context: &Context,
+    notes: &mut dyn Notes,
+) -> Result<Vec<WrittenFile>, Failure> {
+    let (dir, path) = match &request.out {
+        Some(path) => (folder_of(path), path.clone()),
+        None => (outdir.to_path_buf(), outdir.join(format!("{stem}.docx"))),
+    };
+    let raw = document::read(&request.file, context)?;
+    let docx_bytes = if f_office::is_ole_compound_file(&raw) {
+        f_office::doc_to_docx(&raw)
+            .map_err(|error| Failure::of_package(&request.file, &f_office::Error::Doc(error)))?
+    } else {
+        let layered = context.layered()?;
+        let opened = f_office::UnlaidDocument::open(&raw, &f_office::Options::default())
+            .map_err(|error| Failure::of_document(&request.file, &error, layered))?;
+        notes.warnings(&opened.warnings);
+        raw
+    };
+    let files = context.files();
+    prepare_outputs(files, std::slice::from_ref(&path), &dir, request.overwrite)?;
+    let mut stage = files.stage();
+    let mut writer = stage
+        .create(&path)
+        .map_err(|error| output_unwritable(&path, &error))?;
+    writer
+        .write_all(&docx_bytes)
+        .map_err(|error| output_unwritable(&path, &error))?;
+    writer
+        .flush()
+        .map_err(|error| output_unwritable(&path, &error))?;
+    drop(writer);
+    stop_if_cancelled(notes)?;
+    commit(stage)?;
+    Ok(vec![WrittenFile::Docx { path }])
+}
+
 /// Writes the PDF file of `document` to `request.out`, or to `STEM.pdf` in `outdir`, with the
 /// warnings of the writer on `notes`.
 pub(crate) fn write_pdf(
@@ -564,14 +660,10 @@ pub(crate) fn write_pdf(
     };
     let files = context.files();
     prepare_outputs(files, std::slice::from_ref(&path), &dir, request.overwrite)?;
-    let unwritable = |error: std::io::Error| {
-        Failure::new(
-            ErrorKind::OutputUnwritable,
-            format!("cannot write {}: {error}", path.display()),
-        )
-    };
     let mut stage = files.stage();
-    let mut writer = stage.create(&path).map_err(unwritable)?;
+    let mut writer = stage
+        .create(&path)
+        .map_err(|error| output_unwritable(&path, &error))?;
     let pdf = match document.write_pdf_to(&mut writer) {
         Ok(pdf) => pdf,
         Err(error) => {
@@ -582,7 +674,9 @@ pub(crate) fn write_pdf(
             ));
         }
     };
-    writer.flush().map_err(unwritable)?;
+    writer
+        .flush()
+        .map_err(|error| output_unwritable(&path, &error))?;
     drop(writer);
     stop_if_cancelled(notes)?;
     commit(stage)?;
@@ -662,18 +756,26 @@ pub(crate) fn print(reply: &ConvertReply, out: &mut Out<'_>) {
             }
         }
         Format::Agent => {
-            out.data(if reply.to == OutputKind::Pdf {
-                "path\tpages"
-            } else {
-                "path\tpage"
+            out.data(match reply.to {
+                OutputKind::Pdf => "path\tpages",
+                OutputKind::Png => "path\tpage",
+                OutputKind::Docx => "path",
             });
             for file in &reply.files {
-                let (path, number) = match file {
-                    WrittenFile::Page { path, page } => (path, page),
-                    WrittenFile::Pdf { path, pages } => (path, pages),
-                };
-                let path = path.to_string_lossy();
-                out.data(format_args!("{}\t{number}", escaped(&path)));
+                match file {
+                    WrittenFile::Page { path, page } => {
+                        let path = path.to_string_lossy();
+                        out.data(format_args!("{}\t{page}", escaped(&path)));
+                    }
+                    WrittenFile::Pdf { path, pages } => {
+                        let path = path.to_string_lossy();
+                        out.data(format_args!("{}\t{pages}", escaped(&path)));
+                    }
+                    WrittenFile::Docx { path } => {
+                        let path = path.to_string_lossy();
+                        out.data(escaped(&path));
+                    }
+                }
             }
         }
         Format::Human => {
@@ -694,6 +796,13 @@ pub(crate) fn print(reply: &ConvertReply, out: &mut Out<'_>) {
                             p.dim(format_args!("{pages} pages"))
                         ));
                     }
+                    WrittenFile::Docx { path } => {
+                        out.data(format_args!(
+                            "{}  {}",
+                            p.success(path.display()),
+                            p.dim("docx")
+                        ));
+                    }
                 }
             }
         }
@@ -702,9 +811,9 @@ pub(crate) fn print(reply: &ConvertReply, out: &mut Out<'_>) {
 
 impl WrittenFile {
     /// The file's path.
-    const fn path(&self) -> &PathBuf {
+    pub(crate) const fn path(&self) -> &PathBuf {
         match self {
-            Self::Page { path, .. } | Self::Pdf { path, .. } => path,
+            Self::Page { path, .. } | Self::Pdf { path, .. } | Self::Docx { path } => path,
         }
     }
 }

@@ -4,6 +4,7 @@
 //! single-engine [`f_office::redline`] planner off the UI thread, producing a standard OOXML
 //! tracked-changes `.docx` ready for review, Accept/Reject, and Save in a new desktop window.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -101,18 +102,31 @@ pub fn redline_window_title(original_title: &str, revised_path: &Path) -> String
     format!("Compare - {orig} vs {revised}")
 }
 
-/// Runs the single-engine redline comparison of `original_docx` against `revised_docx`, returning
-/// a tracked-changes `.docx` ready to open in an editor window.
+fn normalize_word_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
+    if f_office::is_ole_compound_file(bytes) {
+        let converted = f_office::doc_to_docx(bytes)
+            .map_err(|err| format!("redline comparison failed: {err}"))?;
+        Ok(Cow::Owned(converted))
+    } else {
+        Ok(Cow::Borrowed(bytes))
+    }
+}
+
+/// Runs the single-engine redline comparison of `original_docx` against `revised_docx` (each may
+/// be `.docx` or legacy Word 97-2003 `.doc`), returning a tracked-changes `.docx` ready to open in
+/// an editor window.
 ///
 /// # Errors
 ///
-/// Returns an error description when either DOCX package cannot be read or redlining fails.
+/// Returns an error description when either document cannot be read or redlining fails.
 pub fn compare_docx_bytes(
     original_docx: &[u8],
     revised_docx: &[u8],
     author: &str,
     date: Option<String>,
 ) -> Result<CompareOutput, String> {
+    let original = normalize_word_bytes(original_docx)?;
+    let revised = normalize_word_bytes(revised_docx)?;
     let clean_author = author.trim();
     let mut track = TrackChanges::new(if clean_author.is_empty() {
         "F-Office".to_owned()
@@ -122,7 +136,7 @@ pub fn compare_docx_bytes(
     track.date = date;
     track.enable_in_settings = true;
     let limits = EditLimits::default();
-    let warned = f_office::redline(original_docx, revised_docx, &track, limits)
+    let warned = f_office::redline(&original, &revised, &track, limits)
         .map_err(|err| format!("redline comparison failed: {err}"))?;
     let docx = warned.value.docx;
 
@@ -130,7 +144,7 @@ pub fn compare_docx_bytes(
         .ok()
         .and_then(|pkg| f_office_docx::redline::acceptances(&pkg, &limits).ok())
         .map_or(0, |ops| ops.len());
-    let has_differences = revision_count > 0 || docx != original_docx;
+    let has_differences = revision_count > 0 || docx.as_slice() != original.as_ref();
 
     Ok(CompareOutput {
         docx,

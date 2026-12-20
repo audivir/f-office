@@ -934,6 +934,223 @@ mod tests {
             }))
         ));
     }
+
+    fn build_phase2_aux_tables(
+        main_len: u32,
+        ftn_len: u32,
+        hdd_len: u32,
+        atn_len: u32,
+        edn_len: u32,
+    ) -> Vec<(usize, Vec<u8>)> {
+        let plc = |cps: &[u32], payloads: &[&[u8]]| {
+            let mut out = Vec::new();
+            for &cp in cps {
+                out.extend_from_slice(&cp.to_le_bytes());
+            }
+            for p in payloads {
+                out.extend_from_slice(p);
+            }
+            out
+        };
+
+        let mut plf_lst = Vec::new();
+        plf_lst.extend_from_slice(&1u16.to_le_bytes());
+        plf_lst.extend_from_slice(&7i32.to_le_bytes());
+        plf_lst.extend_from_slice(&0i32.to_le_bytes());
+        for _ in 0..9 {
+            plf_lst.extend_from_slice(&0x0FFFu16.to_le_bytes());
+        }
+        plf_lst.extend_from_slice(&[1, 0]);
+        let mut lvlf = [0u8; 28];
+        lvlf[0..4].copy_from_slice(&1i32.to_le_bytes());
+        plf_lst.extend_from_slice(&lvlf);
+        plf_lst.extend_from_slice(&2u16.to_le_bytes());
+        plf_lst.extend_from_slice(&0u16.to_le_bytes());
+        plf_lst.extend_from_slice(&u16::from(b'.').to_le_bytes());
+
+        let mut plf_lfo = Vec::new();
+        plf_lfo.extend_from_slice(&1i32.to_le_bytes());
+        let mut lfo = [0u8; 16];
+        lfo[0..4].copy_from_slice(&7i32.to_le_bytes());
+        plf_lfo.extend_from_slice(&lfo);
+
+        let mut rmark = vec![0xFF, 0xFF, 1, 0, 0, 0, 5, 0];
+        for u in "Alice".encode_utf16() {
+            rmark.extend_from_slice(&u.to_le_bytes());
+        }
+
+        let mut owners = vec![3, 0];
+        for u in "Bob".encode_utf16() {
+            owners.extend_from_slice(&u.to_le_bytes());
+        }
+        let mut atrd = [0u8; 30];
+        atrd[0..2].copy_from_slice(&1u16.to_le_bytes());
+        atrd[2..4].copy_from_slice(&u16::from(b'B').to_le_bytes());
+
+        vec![
+            (2, plc(&[21, main_len], &[&[1, 0]])),
+            (3, plc(&[0, ftn_len], &[])),
+            (4, plc(&[19, main_len], &[&atrd])),
+            (5, plc(&[0, atn_len], &[])),
+            (
+                11,
+                plc(
+                    &[0, 0, 0, 0, 0, 0, 0, 0, 18, 18, hdd_len, hdd_len, hdd_len],
+                    &[],
+                ),
+            ),
+            (36, owners),
+            (42, plc(&[15, main_len], &[&[0, 0, 0, 0]])),
+            (43, plc(&[19, main_len], &[])),
+            (46, plc(&[23, main_len], &[&[1, 0]])),
+            (47, plc(&[0, edn_len], &[])),
+            (51, rmark),
+            (73, plf_lst),
+            (74, plf_lfo),
+        ]
+    }
+
+    fn build_phase2_runs(
+        p0_end: u32,
+        p1_end: u32,
+        main_len: u32,
+    ) -> (
+        Vec<f_office_doc::testing::ChpxSpec>,
+        Vec<f_office_doc::testing::PapxSpec>,
+    ) {
+        use f_office_doc::testing::{ChpxSpec, PapxSpec};
+        let s8 = |op: u16, v: u8| [op.to_le_bytes().as_slice(), &[v]].concat();
+        let s16 = |op: u16, v: u16| [op.to_le_bytes().as_slice(), &v.to_le_bytes()].concat();
+        let s32 = |op: u16, v: u32| [op.to_le_bytes().as_slice(), &v.to_le_bytes()].concat();
+        let mut tdef_op = vec![2u8];
+        for v in [0i16, 3000, 6000] {
+            tdef_op.extend_from_slice(&v.to_le_bytes());
+        }
+        tdef_op.resize(tdef_op.len() + 40, 0);
+        let tdef = [
+            0xD608u16.to_le_bytes().as_slice(),
+            &u16::try_from(tdef_op.len() + 1).unwrap_or(1).to_le_bytes(),
+            &tdef_op,
+        ]
+        .concat();
+        let dttm: u32 = 0x1E | (0x0E << 6) | (0x0F << 11) | (0x06 << 16) | (0x7E << 20);
+        let del_c = [s8(0x0800, 1), s16(0x4863, 0), s32(0x6864, dttm)].concat();
+        let ins_c = [s8(0x0801, 1), s16(0x4804, 0), s32(0x6805, dttm)].concat();
+        let list_p = [s16(0x460B, 1), s8(0x260A, 0)].concat();
+        let in_tbl = s8(0x2416, 1);
+        let row1_ttp = [in_tbl.clone(), s8(0x2417, 1), s8(0x3404, 1), tdef.clone()].concat();
+        let row2_ttp = [in_tbl.clone(), s8(0x2417, 1), tdef].concat();
+        let ch = |rel_start, rel_end, grpprl| ChpxSpec {
+            rel_start,
+            rel_end,
+            grpprl,
+        };
+        let pa = |rel_start, rel_end, grpprl| PapxSpec {
+            rel_start,
+            rel_end,
+            istd: 0,
+            grpprl,
+        };
+        (
+            vec![
+                ch(0, 7, Vec::new()),
+                ch(7, 11, del_c),
+                ch(11, 15, ins_c),
+                ch(15, main_len, Vec::new()),
+            ],
+            vec![
+                pa(0, p0_end, Vec::new()),
+                pa(p0_end, p1_end, list_p),
+                pa(p1_end, p1_end + 6, in_tbl.clone()),
+                pa(p1_end + 6, p1_end + 7, row1_ttp),
+                pa(p1_end + 7, p1_end + 11, in_tbl),
+                pa(p1_end + 11, main_len, row2_ttp),
+            ],
+        )
+    }
+
+    fn build_phase2_showcase_doc() -> Vec<u8> {
+        use f_office_doc::testing::{
+            DocBuilder, ExtraStories, PieceEncoding, PieceSpec, SectionSpec,
+        };
+
+        let p0 = b"Clause old new note\x05 \x02 \x02\r";
+        let p1 = b"Item \x13 HYPERLINK \"https://f-office.org\" \x14Link\x15\r";
+        let p2 = b"H1\x07H2\x07\x07A\x07B\x07\x07";
+        let ftn = b"Footnote body\r";
+        let hdd = b"Header \x13 PAGE \x141\x15\rFooter\r";
+        let atn = b"Check clause\r";
+        let edn = b"Endnote body\r";
+
+        let mut all = Vec::new();
+        for chunk in [&p0[..], &p1[..], &p2[..], ftn, hdd, atn, edn] {
+            all.extend_from_slice(chunk);
+        }
+
+        let p0_end = u32::try_from(p0.len()).unwrap_or(0);
+        let p1_end = p0_end + u32::try_from(p1.len()).unwrap_or(0);
+        let main_len = p1_end + u32::try_from(p2.len()).unwrap_or(0);
+        let ftn_len = u32::try_from(ftn.len()).unwrap_or(0);
+        let hdd_len = u32::try_from(hdd.len()).unwrap_or(0);
+        let atn_len = u32::try_from(atn.len()).unwrap_or(0);
+        let edn_len = u32::try_from(edn.len()).unwrap_or(0);
+        let (chpx_runs, papx_runs) = build_phase2_runs(p0_end, p1_end, main_len);
+
+        DocBuilder {
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(all),
+                prc_grpprl: None,
+            }],
+            chpx_runs,
+            papx_runs,
+            sections: vec![SectionSpec {
+                cp_end: main_len,
+                grpprl: Vec::new(),
+            }],
+            extra: ExtraStories {
+                ccp_text_override: Some(main_len),
+                ccp_ftn: ftn_len,
+                ccp_hdd: hdd_len,
+                ccp_atn: atn_len,
+                ccp_edn: edn_len,
+                raw_tables: build_phase2_aux_tables(main_len, ftn_len, hdd_len, atn_len, edn_len),
+            },
+            ..Default::default()
+        }
+        .build()
+    }
+
+    #[test]
+    fn phase2_legacy_doc_tables_lists_stories_revisions_and_comments_pass_package_check()
+    -> Result<(), String> {
+        let doc_bytes = build_phase2_showcase_doc();
+        let converted = super::doc_to_docx(&doc_bytes).map_err(|e| e.to_string())?;
+        let findings = super::package_check::check(
+            &converted,
+            super::Target::default(),
+            &super::Limits::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(
+            findings.is_empty(),
+            "Phase 2 converted .docx must pass 3-layer package_check with 0 findings: {findings:?}"
+        );
+
+        let unlaid = super::UnlaidDocument::open(&doc_bytes, &Options::default())
+            .map_err(|e| e.to_string())?
+            .value;
+        assert_eq!(unlaid.revisions().len(), 2, "expected 1 del + 1 ins");
+        assert_eq!(unlaid.comments().len(), 1, "expected 1 comment");
+
+        let fonts = super::test_fonts::carlito();
+        let laid = Document::open(&doc_bytes, &fonts, &Options::base())
+            .map_err(|e| e.to_string())?
+            .value;
+        assert!(laid.page_count() >= 1);
+        let pdf = laid.write_pdf().map_err(|e| e.to_string())?.value;
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        Ok(())
+    }
 }
 
 #[cfg(test)]

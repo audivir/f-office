@@ -970,17 +970,17 @@ impl From<MarkupArg> for f_office::MarkupMode {
 /// The arguments of `foffice convert`.
 #[derive(Debug, Args)]
 pub(crate) struct ConvertArgs {
-    /// One or more Word files (.docx, .dotx, .docm) or folders containing them.
+    /// One or more Word files (.docx, .doc, .dotx, .docm) or folders containing them.
     #[arg(required = true, num_args = 1.., value_name = "FILE")]
     pub(crate) file: Vec<PathBuf>,
-    /// What to write: a PDF file or PNG page images.
+    /// What to write: a PDF file, PNG page images, or an upgraded OOXML DOCX file.
     #[arg(long, value_enum)]
     pub(crate) to: OutputKind,
     /// The folder of the output files, which is made when it does not exist.
     #[arg(long, value_name = "DIR", default_value = ".")]
     pub(crate) outdir: PathBuf,
-    /// The PDF file to write directly, instead of NAME.pdf in --outdir. Valid only with a single
-    /// input file and --to pdf.
+    /// The single output file to write directly, instead of NAME.pdf or NAME.docx in --outdir.
+    /// Valid only with a single input file and --to pdf or --to docx.
     #[arg(long, value_name = "FILE", conflicts_with = "outdir")]
     pub(crate) out: Option<PathBuf>,
     /// Maximum number of files to convert in parallel for batch inputs. Defaults to available CPU
@@ -1018,6 +1018,8 @@ pub(crate) enum OutputKind {
     Pdf,
     /// One PNG image for each page.
     Png,
+    /// One OOXML DOCX file (upgrading a legacy Word 97-2003 `.doc` input to `.docx`).
+    Docx,
 }
 
 /// The arguments of `foffice read`.
