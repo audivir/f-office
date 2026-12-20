@@ -109,13 +109,13 @@ use crate::quirks::{
     NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
-    ParagraphPartFrames, PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing,
-    RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine,
-    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
-    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
-    ThaiDeviceSlots, TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
-    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot,
-    ZeroRevision,
+    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
+    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
+    ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
+    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
+    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TranslucentPaint, TurnedLineRoom,
+    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize,
+    VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -2072,6 +2072,53 @@ pub(in crate::layout) fn fill_row_edge(
         CellFillRows::Exact => place,
         // quirk: CellFillRows::WholeDots (src/quirks.rs)
         CellFillRows::WholeDots => snap(place),
+    }
+}
+
+/// The fill of the band of a filled cell's top margin, for a cell that continues a merged region
+/// from the row above (`merged_above`) or not: where the target paints the band of such a cell
+/// in the cell's own fill (`PartTopBand::OwnFill`), `own`, which may be none; else the fill that
+/// the cell draws, `drawn`, which is the region's first cell's where the region takes it.
+pub(in crate::layout) fn top_band_fill<T>(
+    quirks: &Quirks,
+    merged_above: bool,
+    drawn: Option<T>,
+    own: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    match quirks.part_top_band {
+        PartTopBand::RegionFill => drawn,
+        // quirk: PartTopBand::OwnFill (src/quirks.rs)
+        PartTopBand::OwnFill if merged_above => own(),
+        PartTopBand::OwnFill => drawn,
+    }
+}
+
+/// Where a filled cell's fill starts in a row whose lines start at `top` and whose content
+/// starts at `inner`: at `top` for a cell that continues a merged region from the row above
+/// (`merged_above`), which draws no line there, where it is on the same page as the cell above
+/// it (`joined_above`), and also at the top of a page where the target fills it so
+/// (`PartTopBand::RegionFill`); else at `inner`, below the row's top line, as a cell of its own.
+pub(in crate::layout) fn fill_top(
+    quirks: &Quirks,
+    (merged_above, joined_above): (bool, bool),
+    (top, inner): (Length, Length),
+) -> Length {
+    let from_top = match quirks.part_top_band {
+        PartTopBand::RegionFill => merged_above,
+        // quirk: PartTopBand::OwnFill (src/quirks.rs)
+        PartTopBand::OwnFill => joined_above,
+    };
+    if from_top { top } else { inner }
+}
+
+/// The bands of the top margins of a part of a row that splits between pages, `bands`, where the
+/// target paints them as in a whole row (`PartTopBand::OwnFill`). `None` where a part paints
+/// none.
+pub(in crate::layout) fn part_top_bands<T>(quirks: &Quirks, bands: T) -> Option<T> {
+    match quirks.part_top_band {
+        PartTopBand::RegionFill => None,
+        // quirk: PartTopBand::OwnFill (src/quirks.rs)
+        PartTopBand::OwnFill => Some(bands),
     }
 }
 

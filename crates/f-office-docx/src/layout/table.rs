@@ -30,7 +30,7 @@ use super::decisions::{
 use super::floating::SquareKind;
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
 use crate::body::Block;
-use crate::props::{Anchor, Border, ShadingFill};
+use crate::props::{Anchor, Border, Color, ShadingFill, ShadingPattern};
 use crate::quirks::Quirks;
 use crate::styles::TableStyle;
 use crate::table::{Cell, HeightRule, Row, Table, TableAlignment, TablePlacement, VerticalAlign};
@@ -258,6 +258,23 @@ impl<T> Sides<T> {
     }
 }
 
+/// The shading of `cell` with its pattern: its own (`w:shd`), else the one that its table style
+/// `style` gives it.
+fn own_or_style_shading(
+    cell: &Cell,
+    style: &TableStyle,
+) -> Option<(Color, Option<ShadingPattern>)> {
+    cell.shading
+        .map(|color| (color, cell.shading_pattern))
+        .or_else(|| style.shading.map(|color| (color, style.shading_pattern)))
+}
+
+/// The fill that `shading`, a color with its pattern, draws, or `None`.
+fn shading_fill(shading: Option<(Color, Option<ShadingPattern>)>) -> Option<ShadingFill> {
+    let (color, pattern) = shading.map_or((None, None), |(color, pattern)| (Some(color), pattern));
+    ShadingFill::of(color, pattern)
+}
+
 impl Slot<'_> {
     /// The vertical alignment of the cell's content: the cell's own `w:vAlign`, else the one
     /// that its table style gives it, from the style or from a region that the cell is in.
@@ -284,6 +301,12 @@ impl Slot<'_> {
             }),
             ..self
         }
+    }
+
+    /// The fill of the cell's own shading, else its style's ([`own_or_style_shading`]), also
+    /// where the cell goes on with a merged cell and draws the region's fill.
+    fn own_fill(&self) -> Option<ShadingFill> {
+        shading_fill(own_or_style_shading(self.cell, &self.style))
     }
 
     /// Whether the slot's cell continues a merged region from the row above.

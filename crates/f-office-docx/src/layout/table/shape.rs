@@ -10,7 +10,7 @@ use super::borders::SideLines;
 use super::columns::CellContent;
 use super::{
     ClosingStart, Diagonals, Gaps, MergeAbove, Sides, Slot, Span, TopPart, drawn_line, heavier,
-    line_room, width,
+    line_room, own_or_style_shading, shading_fill, width,
 };
 use crate::layout::Column;
 use crate::layout::decisions::{RowAlignmentSource, TableRules};
@@ -18,7 +18,7 @@ use crate::mode::ModeRules;
 use crate::props::{Border, ShadingFill};
 use crate::styles::TableStyle;
 use crate::table::{
-    Cell, Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps, TableShading,
+    Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps, TableShading,
 };
 
 /// Where a row stands at a page break. A row that starts a page, below no row of its table,
@@ -1307,21 +1307,16 @@ impl<'t> TableGrid<'t> {
         style: &TableStyle,
         merged_above: bool,
     ) -> Option<ShadingFill> {
-        let own_or_style = |cell: &Cell, style: &TableStyle| {
-            cell.shading
-                .map(|color| (color, cell.shading_pattern))
-                .or_else(|| style.shading.map(|color| (color, style.shading_pattern)))
-        };
         let first_fill = || {
             let (start, first) = self.region_start(row, span);
-            own_or_style(first.cell, &self.region_style(start, first))
+            own_or_style_shading(first.cell, &self.region_style(start, first))
         };
-        let (color, pattern) = merged_above
-            .then(|| self.table_rules.first_cell_fill(first_fill))
-            .flatten()
-            .unwrap_or_else(|| own_or_style(span.cell, style))
-            .map_or((None, None), |(color, pattern)| (Some(color), pattern));
-        ShadingFill::of(color, pattern)
+        shading_fill(
+            merged_above
+                .then(|| self.table_rules.first_cell_fill(first_fill))
+                .flatten()
+                .unwrap_or_else(|| own_or_style_shading(span.cell, style)),
+        )
     }
 
     /// The row and the cell that start the merged cell that the cell `span` of `row` goes on

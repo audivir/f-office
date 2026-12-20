@@ -3219,6 +3219,28 @@ pub enum SplitPartFoot {
 }
 quirk!(SplitPartFoot: RowBottom, PageFoot);
 
+/// How a filled cell's part at the top of a page or below a row on it, in a row that splits
+/// between pages or in a cell that goes on with a merged cell (`w:vMerge`) where a page starts,
+/// paints its fill and the band of its top margin (`layout/table/borders.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartTopBand {
+    /// A part of a row that splits paints no band. A cell that goes on with a merged cell at
+    /// the top of a page fills from the row's top, under its top line, and paints the band in
+    /// the merged cell's fill.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    RegionFill,
+    /// Each part of a row that splits paints the bands of a whole row. A cell that goes on with
+    /// a merged cell at the top of a page fills from below its top line, as a cell of its own,
+    /// and paints the band in its own fill, and none without one.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    OwnFill,
+}
+quirk!(PartTopBand: RegionFill, OwnFill);
+
 /// In which order the cells of a table row paint their fills (`w:shd`) and their content
 /// (`layout/table/rows.rs`, `layout/table/split.rs`), which decides whether a later cell's fill
 /// lies over what an earlier cell draws past its side, such as a VML picture in line, which no
@@ -10881,6 +10903,8 @@ pub struct Quirks {
     pub(crate) split_row_fills: SplitRowFills,
     /// See [`SplitPartFoot`].
     pub(crate) split_part_foot: SplitPartFoot,
+    /// See [`PartTopBand`].
+    pub(crate) part_top_band: PartTopBand,
     /// See [`CellPaintOrder`].
     pub(crate) cell_paint_order: CellPaintOrder,
     /// See [`PagePartJunctions`].
@@ -11710,6 +11734,7 @@ pub const NAMES: &[&str] = &[
     MergedContentPages::NAME,
     SplitRowFills::NAME,
     SplitPartFoot::NAME,
+    PartTopBand::NAME,
     CellPaintOrder::NAME,
     PagePartJunctions::NAME,
     CellBoxLines::NAME,
@@ -12205,6 +12230,7 @@ impl Quirks {
             merged_content_pages: one(variant)?,
             split_row_fills: one(variant)?,
             split_part_foot: one(variant)?,
+            part_top_band: one(variant)?,
             cell_paint_order: one(variant)?,
             page_part_junctions: one(variant)?,
             cell_box_lines: one(variant)?,
@@ -12668,6 +12694,7 @@ impl Quirks {
             |quirks| chosen(quirks.merged_content_pages),
             |quirks| chosen(quirks.split_row_fills),
             |quirks| chosen(quirks.split_part_foot),
+            |quirks| chosen(quirks.part_top_band),
             |quirks| chosen(quirks.cell_paint_order),
             |quirks| chosen(quirks.page_part_junctions),
             |quirks| chosen(quirks.cell_box_lines),

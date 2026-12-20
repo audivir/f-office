@@ -448,7 +448,12 @@ impl Layout<'_> {
         slot: &Slot,
         (top, inner): (RowTop, Length),
     ) -> Option<(Length, Length, Length, Length, ShadingFill)> {
-        let fill = super::rows::cell_fill(slot)?;
+        let fill = decisions::top_band_fill(
+            &self.context.quirks,
+            slot.merged_above(),
+            super::rows::cell_fill(slot),
+            || slot.own_fill(),
+        )?;
         if slot.gaps.is_some() {
             return None;
         }
@@ -1743,6 +1748,14 @@ impl Layout<'_> {
         }
         let lines = decisions::page_part_junctions(&self.context.quirks)
             .then(|| self.cut_at_junctions(from, above, slots, part));
+        // On a target that paints them, each filled cell's top margin is painted again after the
+        // part's lines, as in a whole row.
+        let top = span.0;
+        if let Some(inner) =
+            decisions::part_top_bands(&self.context.quirks, top.at + Shape::top_part(slots))
+        {
+            self.top_bands(slots, (top, inner), from);
+        }
         self.part_diagonals(slots, span);
         lines
     }

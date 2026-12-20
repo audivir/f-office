@@ -1823,7 +1823,11 @@ pub(super) fn cell_fills(
             fills.push(own);
             continue;
         };
-        let from = edge(if slot.merged_above() { top } else { inner });
+        let from = edge(decisions::fill_top(
+            quirks,
+            (slot.merged_above(), slot.joined_above()),
+            (top, inner),
+        ));
         let (left, right) = slot.fill(quirks);
         let fill = shading_fill_item((left, from, right - left, edge(bottom) - from), shading);
         if slot.merged_above() {
