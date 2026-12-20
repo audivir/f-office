@@ -2266,54 +2266,67 @@ fn unifies_run_highlights_and_shading_to_line_band_while_keeping_strike_per_run(
     assert_ne!(strikes[0].y, strikes[1].y);
 }
 
+fn highlighted_para(spacing: &str, text: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/></w:pPr>{}</w:p>"#,
+        styled_run(r#"<w:sz w:val="22"/><w:highlight w:val="yellow"/>"#, text)
+    )
+}
+
 #[test]
-fn anchors_run_highlight_band_to_line_box_across_spacing_rules() {
-    let hl = r#"<w:sz w:val="22"/><w:highlight w:val="yellow"/>"#;
-    let para = |spacing: &str, text: &str| {
-        format!(
-            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/></w:pPr>{}</w:p>"#,
-            styled_run(hl, text)
-        )
-    };
+fn tiles_single_short_multiple_and_exact_highlight_bands_to_line_box() {
     let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
 
     // Consecutive single-spaced lines tile seamlessly with zero gaps or overlaps.
-    let single_body = format!(
+    let single = rects(&format!(
         "{}{}{}",
-        para(r#"w:line="240" w:lineRule="auto""#, "line 1"),
-        para(r#"w:line="240" w:lineRule="auto""#, "line 2"),
-        para(r#"w:line="240" w:lineRule="auto""#, "line 3"),
-    );
-    let single = rects(&single_body);
+        highlighted_para(r#"w:line="240" w:lineRule="auto""#, "line 1"),
+        highlighted_para(r#"w:line="240" w:lineRule="auto""#, "line 2"),
+        highlighted_para(r#"w:line="240" w:lineRule="auto""#, "line 3"),
+    ));
     assert_eq!(single.len(), 3);
     assert_eq!(single[0].y + single[0].height, single[1].y);
     assert_eq!(single[1].y + single[1].height, single[2].y);
-    let single_h = single[0].height;
 
-    // Exact spacing fills the exact line box whether taller (18 pt) or shorter (8 pt) than text.
-    let exact_tall = rects(&para(r#"w:line="360" w:lineRule="exact""#, "exact 18pt"));
+    // Exact spacing fills the exact line box whether taller (18 pt) or shorter (6 pt) than text.
+    let exact_tall = rects(&highlighted_para(
+        r#"w:line="360" w:lineRule="exact""#,
+        "exact 18pt",
+    ));
+    let exact_short = rects(&highlighted_para(
+        r#"w:line="120" w:lineRule="exact""#,
+        "exact 6pt",
+    ));
     assert_eq!(exact_tall[0].height, Length::from_points(18).unwrap());
-    let exact_short = rects(&para(r#"w:line="160" w:lineRule="exact""#, "exact 8pt"));
-    assert_eq!(exact_short[0].height, Length::from_points(8).unwrap());
+    assert_eq!(exact_short[0].height, Length::from_points(6).unwrap());
 
     // Short multiple spacing (< 1x) clamps to the compressed line box and tiles seamlessly.
     let short_mult = rects(&format!(
         "{}{}",
-        para(r#"w:line="180" w:lineRule="auto""#, "short 1"),
-        para(r#"w:line="180" w:lineRule="auto""#, "short 2"),
+        highlighted_para(r#"w:line="180" w:lineRule="auto""#, "short 1"),
+        highlighted_para(r#"w:line="180" w:lineRule="auto""#, "short 2"),
     ));
-    assert!(short_mult[0].height < single_h);
+    assert!(short_mult[0].height < single[0].height);
     assert_eq!(short_mult[0].y + short_mult[0].height, short_mult[1].y);
+}
 
-    // Multiple > 1x keeps single-line height anchored at top; AtLeast > single anchors at bottom.
-    let mult = rects(&para(r#"w:line="360" w:lineRule="auto""#, "mult 1.5x"));
-    assert_eq!(mult[0].height, single_h);
-    assert_eq!(mult[0].y, single[0].y);
-    let at_least = rects(&para(
+#[test]
+fn anchors_multiple_and_at_least_highlight_bands_to_box_edges() {
+    let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
+    let single = rects(&highlighted_para(
+        r#"w:line="240" w:lineRule="auto""#,
+        "single",
+    ));
+    let mult = rects(&highlighted_para(
+        r#"w:line="360" w:lineRule="auto""#,
+        "mult 1.5x",
+    ));
+    let at_least = rects(&highlighted_para(
         r#"w:line="360" w:lineRule="atLeast""#,
         "atLeast 18pt",
     ));
-    assert_eq!(at_least[0].height, single_h);
+    assert_eq!((mult[0].y, mult[0].height), (single[0].y, single[0].height));
+    assert_eq!(at_least[0].height, single[0].height);
     assert_eq!(
         at_least[0].y + at_least[0].height,
         single[0].y + Length::from_points(18).unwrap()

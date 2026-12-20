@@ -1412,18 +1412,7 @@ impl Layout<'_> {
             drop: self.shape_drop(line, rule, &size),
             anchor_bottom: self.anchor_bottom(line, rule, &size),
             rule_bottom: self.rule_bottom(line, rule, &size, (base, self.y + unrounded_offset)),
-            highlight_band: Some(self.line_highlight_band(
-                line,
-                &size,
-                (
-                    rule,
-                    place.last
-                        && self.kept_after(props, true) + self.held_space_after(true)
-                            > Length::ZERO,
-                ),
-                base,
-                height::line_box_dots(&self.device, self.y, &size, rounding.0, rests),
-            )),
+            highlight_band: Some(self.highlight_band(line, props, &size, place.last, base)),
             text_from: self.text_from(line),
             mark: place.last,
             right_to_left: props.flags().bidi.then(|| self.right_to_left_shift(left)),
@@ -1629,31 +1618,41 @@ impl Layout<'_> {
     /// - Under `AtLeast` spacing taller than `single`, extra room lies above the text, so the
     ///   band runs from `line_bottom` up by `snap(single)` (clamped to `line_top`).
     /// - On a document line grid, keeps the text band around the drawn baseline `base`.
-    fn line_highlight_band(
+    fn highlight_band(
         &self,
         line: &Line,
+        props: &ParaProps,
         size: &height::LineBox,
-        (rule, spaced): (LineSpacing, bool),
+        last: bool,
         base: Length,
-        (line_top, line_bottom): (Length, Length),
     ) -> (Length, Length) {
         if self.grid_pitch.is_some() {
             return self.line_text_band(line, size, base);
         }
+        let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
+        let rests = (self.y_rest, self.twips_here());
+        let (line_top, line_bottom) =
+            height::line_box_dots(&self.device, self.y, size, self.ties(), rests);
         let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
-        match rule {
-            LineSpacing::Exact(_) => (line_top, line_bottom),
-            LineSpacing::Auto(n) if n < LINE => (line_top, line_bottom),
-            LineSpacing::Auto(n) if n > LINE || spaced => {
-                (line_top, line_top + self.device.snap(single))
-            }
-            LineSpacing::Auto(_) => (line_top, line_bottom),
-            LineSpacing::AtLeast(h) if h > single => {
-                let top = (line_bottom - self.device.snap(single)).max(line_top);
-                (top, line_bottom)
-            }
-            LineSpacing::AtLeast(_) if spaced => (line_top, line_top + self.device.snap(single)),
-            LineSpacing::AtLeast(_) => (line_top, line_bottom),
+        let spaced =
+            last && self.kept_after(props, true) + self.held_space_after(true) > Length::ZERO;
+        if let LineSpacing::AtLeast(h) = rule
+            && h > single
+        {
+            return (
+                (line_bottom - self.device.snap(single)).max(line_top),
+                line_bottom,
+            );
+        }
+        let from_top = match rule {
+            LineSpacing::Auto(n) => n > LINE || (n == LINE && spaced),
+            LineSpacing::AtLeast(_) => spaced,
+            LineSpacing::Exact(_) => false,
+        };
+        if from_top {
+            (line_top, line_top + self.device.snap(single))
+        } else {
+            (line_top, line_bottom)
         }
     }
 
