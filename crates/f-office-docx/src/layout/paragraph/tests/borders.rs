@@ -661,14 +661,7 @@ fn takes_top_border_and_space_before_into_the_bottom_line_text_edge_of_a_single_
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:after="0"/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr><w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>p</w:t></w:r></w:p><w:p><w:pPr><w:pBdr>{top_xml}<w:bottom {line}/></w:pBdr><w:spacing w:before="{before}" w:after="0" {spacing}/><w:rPr><w:sz w:val="28"/></w:rPr></w:pPr>{runs}</w:p>"#
         );
-        let list = pass_with(
-            &body,
-            (NORMAL, None),
-            None,
-            Numbering::default(),
-            target.clone(),
-        )
-        .list;
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
         rects(&list, 0).iter().map(|r| r.1).max().unwrap()
     };
     // At 300 DPI (0.24 pt/dot), the 14 pt fake font has ascent 46.667 (-> 47), descent 11.667

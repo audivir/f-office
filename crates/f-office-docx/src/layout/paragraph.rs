@@ -703,6 +703,15 @@ struct BoxFrom {
     last_above: Length,
 }
 
+impl BoxFrom {
+    /// Records the room standing above the line that was just placed (`top_room + before`) and
+    /// clears `top_room` for any subsequent line.
+    fn note_line(&mut self, before: Length) {
+        self.last_above = self.top_room + before;
+        self.top_room = Length::ZERO;
+    }
+}
+
 /// Whether a paragraph starts a page with `w:pageBreakBefore`, so that a chain of kept blocks
 /// before it ends there.
 pub(super) fn starts_page(r: &Resolved) -> bool {
@@ -2068,7 +2077,7 @@ impl Layout<'_> {
             };
             let piece = narrow.get(index).copied().flatten();
             beside_drop_cap = self.lines_under_drop_cap(line, piece.is_some(), beside_drop_cap);
-            let ((top, page, held), line_before) = self.draw_paragraph_line(
+            let (top, page, held) = self.draw_paragraph_line(
                 (paragraph, resolved, line_props),
                 (&lines, &frame, piece, now.normal),
                 (
@@ -2079,10 +2088,8 @@ impl Layout<'_> {
                     anchors,
                     first_on_empty_page && anchors && index == 0,
                 ),
-                (&mut pages, &mut widows, &mut overflow_previous),
+                (&mut pages, &mut widows, &mut overflow_previous, &mut from),
             );
-            from.last_above = from.top_room + line_before;
-            from.top_room = Length::ZERO;
             self.space_after_leading_breaks((index, widows.first_line), page, own_before);
             self.open_box_after_break(
                 (&mut after_break, index),
@@ -2228,9 +2235,8 @@ impl Layout<'_> {
         (stays, overflowed)
     }
 
-    /// Places one line of `paragraph`, updates anchor-page and widow tracking, and returns the
-    /// line's `((top, page, holds_page_break), own_space_before)` where `own_space_before` is
-    /// the paragraph space before that stood above that line.
+    /// Places one line of `paragraph`, updates anchor-page, widow, and above-line border room
+    /// tracking, and returns the line's `(top, page, holds_page_break)`.
     fn draw_paragraph_line(
         &mut self,
         (paragraph, resolved, line_props): (&Paragraph, &Resolved, &ParaProps),
@@ -2248,14 +2254,15 @@ impl Layout<'_> {
             bool,
             bool,
         ),
-        (pages, widows, overflow_previous): (
+        (pages, widows, overflow_previous, from): (
             &mut AnchorPages,
             &mut WidowBreak,
             &mut Option<Previous>,
+            &mut BoxFrom,
         ),
-    ) -> ((Length, usize, bool), Length) {
+    ) -> (Length, usize, bool) {
         let Some(line) = lines.get(index) else {
-            return ((self.y, self.output.pages.len(), false), Length::ZERO);
+            return (self.y, self.output.pages.len(), false);
         };
         let before_rule = lines
             .get(index + 1)
@@ -2313,10 +2320,10 @@ impl Layout<'_> {
             pages.note(paragraph, line, placed.page);
         }
         widows.placed((self.output.pages.len(), self.column_index), index);
-        let line_before = self.own_space_before;
+        from.note_line(self.own_space_before);
         self.start_space_before(Length::ZERO);
         self.held_borders.top = Length::ZERO;
-        ((top, page, held), line_before)
+        (top, page, held)
     }
 
     /// Flushes paragraph pictures, warns on paragraph features, closes the paragraph frame, and
