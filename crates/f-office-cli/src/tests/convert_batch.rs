@@ -312,83 +312,15 @@ fn reads_and_redlines_legacy_doc_files() {
     assert!(fs::read(&redline_out).unwrap().starts_with(b"PK\x03\x04"));
 }
 
-/// Builds a minimal CFB v4 (4096-byte sector) Word 97-2003 `.doc` containing ASCII `text`.
+/// Builds a minimal Word 97-2003 `.doc` containing compressed CP1252 `text`.
 fn build_legacy_doc_fixture(text: &[u8]) -> Vec<u8> {
-    let n = u32::try_from(text.len()).unwrap();
-    let fc_min: u32 = 2048;
-    let mut word_doc = vec![0u8; 4096];
-    word_doc[0..4].copy_from_slice(&[0xEC, 0xA5, 0xC1, 0x00]); // wIdent + nFib Word 97
-    word_doc[24..28].copy_from_slice(&fc_min.to_le_bytes());
-    word_doc[28..32].copy_from_slice(&(fc_min + n).to_le_bytes());
-    word_doc[32..34].copy_from_slice(&14u16.to_le_bytes());
-    word_doc[62..64].copy_from_slice(&22u16.to_le_bytes());
-    word_doc[76..80].copy_from_slice(&n.to_le_bytes());
-    word_doc[152..154].copy_from_slice(&93u16.to_le_bytes());
-    word_doc[fc_min as usize..fc_min as usize + text.len()].copy_from_slice(text);
-
-    // Clx in 0Table at offset 0: tag 0x02 + lcb (16) + CPs [0, n] + 1 PCD
-    let mut table = vec![0u8; 4096];
-    let fc_comp = (fc_min << 1) | 0x4000_0000;
-    table[0] = 0x02;
-    table[1..5].copy_from_slice(&16u32.to_le_bytes());
-    table[9..13].copy_from_slice(&n.to_le_bytes());
-    table[15..19].copy_from_slice(&fc_comp.to_le_bytes());
-    let clx_pair = 154 + 33 * 8;
-    word_doc[clx_pair + 4..clx_pair + 8].copy_from_slice(&21u32.to_le_bytes());
-
-    // CFB v4 container: Header (4096) + FAT (sec 0) + Dir (sec 1) + WordDocument (sec 2) + 0Table (sec 3)
-    let mut cfb = vec![0u8; 4096 * 5];
-    cfb[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
-    cfb[24..34].copy_from_slice(&[0x3E, 0x00, 0x04, 0x00, 0xFE, 0xFF, 0x0C, 0x00, 0x06, 0x00]);
-    cfb[40..44].copy_from_slice(&1u32.to_le_bytes()); // csectDir = 1
-    cfb[44..48].copy_from_slice(&1u32.to_le_bytes()); // csectFat = 1
-    cfb[48..52].copy_from_slice(&1u32.to_le_bytes()); // sectDirStart = 1
-    cfb[56..60].copy_from_slice(&4096u32.to_le_bytes());
-    cfb[60..64].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-    cfb[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-    cfb[76..80].copy_from_slice(&0u32.to_le_bytes());
-    for slot in cfb[80..512].as_chunks_mut::<4>().0 {
-        *slot = 0xFFFF_FFFFu32.to_le_bytes();
+    use f_office_doc::testing::{DocBuilder, PieceEncoding, PieceSpec};
+    DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text.to_vec()),
+            prc_grpprl: None,
+        }],
+        ..Default::default()
     }
-    // FAT at sector 0 (offset 4096): [FATSECT, ENDOFCHAIN, ENDOFCHAIN, ENDOFCHAIN, FREESECT...]
-    let fat_off = 4096;
-    for slot in cfb[fat_off..fat_off + 4096].as_chunks_mut::<4>().0 {
-        *slot = 0xFFFF_FFFFu32.to_le_bytes();
-    }
-    cfb[fat_off..fat_off + 4].copy_from_slice(&0xFFFF_FFFDu32.to_le_bytes());
-    cfb[fat_off + 4..fat_off + 8].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-    cfb[fat_off + 8..fat_off + 12].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-    cfb[fat_off + 12..fat_off + 16].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
-
-    let dir_off = 4096 * 2;
-    let entries = [
-        (
-            "Root Entry",
-            5u8,
-            0xFFFF_FFFEu32,
-            0u32,
-            1u32,
-            0xFFFF_FFFFu32,
-        ),
-        ("WordDocument", 2, 2, 4096, 0xFFFF_FFFF, 2),
-        ("0Table", 2, 3, 4096, 0xFFFF_FFFF, 0xFFFF_FFFF),
-    ];
-    for (idx, (name, kind, start, size, child, right)) in entries.into_iter().enumerate() {
-        let base = dir_off + idx * 128;
-        for (k, u) in name.encode_utf16().chain(std::iter::once(0)).enumerate() {
-            cfb[base + k * 2..base + k * 2 + 2].copy_from_slice(&u.to_le_bytes());
-        }
-        let nbytes = u16::try_from((name.len() + 1) * 2).unwrap();
-        cfb[base + 64..base + 66].copy_from_slice(&nbytes.to_le_bytes());
-        cfb[base + 66] = kind;
-        cfb[base + 67] = 1;
-        cfb[base + 68..base + 72].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
-        cfb[base + 72..base + 76].copy_from_slice(&right.to_le_bytes());
-        cfb[base + 76..base + 80].copy_from_slice(&child.to_le_bytes());
-        cfb[base + 116..base + 120].copy_from_slice(&start.to_le_bytes());
-        cfb[base + 120..base + 124].copy_from_slice(&size.to_le_bytes());
-    }
-    cfb[4096 * 3..4096 * 4].copy_from_slice(&word_doc);
-    cfb[4096 * 4..4096 * 5].copy_from_slice(&table);
-    cfb
+    .build()
 }

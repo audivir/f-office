@@ -1114,6 +1114,7 @@ mod tests {
                 ccp_atn: atn_len,
                 ccp_edn: edn_len,
                 raw_tables: build_phase2_aux_tables(main_len, ftn_len, hdd_len, atn_len, edn_len),
+                ..Default::default()
             },
             ..Default::default()
         }
@@ -1147,6 +1148,110 @@ mod tests {
             .map_err(|e| e.to_string())?
             .value;
         assert!(laid.page_count() >= 1);
+        let pdf = laid.write_pdf().map_err(|e| e.to_string())?.value;
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        Ok(())
+    }
+
+    fn build_phase3_showcase_doc() -> Vec<u8> {
+        use f_office_doc::testing::{
+            ChpxSpec, DocBuilder, ExtraStories, PieceEncoding, PieceSpec, SectionSpec,
+            build_bitmap_blip, build_fspa, build_picf, build_plc, build_sp_container,
+            build_tiny_png, chpx_inline_pic, odraw_record,
+        };
+
+        let png = build_tiny_png([0x2B, 0x57, 0x9A]);
+        let picf = build_picf(1440, 720, &build_bitmap_blip(0xF01E, 0x06E0, &png));
+
+        // Floating textbox shape (spid 1025, lTxid = 1 << 16, fill #E8F0FE, 1 pt border)
+        let sp = build_sp_container(
+            1025,
+            202,
+            &[
+                (0x0080, 1u32 << 16),
+                (0x0181, 0x00FE_F0E8),
+                (0x01C0, 0x0040_4040),
+            ],
+        );
+        let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &sp));
+        let mut dgg_info = odraw_record(0x0F, 0, 0xF000, &[]);
+        dgg_info.push(0x00);
+        dgg_info.extend_from_slice(&dg);
+
+        let flags = (1u16 << 1) | (2u16 << 3) | (2u16 << 5);
+        let plc_spa = build_plc(&[5, 10], &[build_fspa(1025, (720, 720, 3600, 1440), flags)]);
+
+        let mut ftx = vec![0u8; 22];
+        ftx[14..18].copy_from_slice(&1025u32.to_le_bytes());
+        let plc_txbx = build_plc(&[0, 12], &[ftx]);
+
+        let mut dop = vec![0u8; 544];
+        dop[8..10].copy_from_slice(&0x000Fu16.to_le_bytes());
+        dop[10..12].copy_from_slice(&720u16.to_le_bytes());
+        dop[512..516].copy_from_slice(&((1u32 << 1) | (1u32 << 9) | (1u32 << 17)).to_le_bytes());
+
+        let mut all = b"Pic \x01\x08end\r".to_vec();
+        all.extend_from_slice(b"Callout box\r");
+
+        DocBuilder {
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(all),
+                prc_grpprl: None,
+            }],
+            chpx_runs: vec![
+                ChpxSpec {
+                    rel_start: 0,
+                    rel_end: 4,
+                    grpprl: Vec::new(),
+                },
+                ChpxSpec {
+                    rel_start: 4,
+                    rel_end: 5,
+                    grpprl: chpx_inline_pic(0),
+                },
+                ChpxSpec {
+                    rel_start: 5,
+                    rel_end: 22,
+                    grpprl: Vec::new(),
+                },
+            ],
+            sections: vec![SectionSpec {
+                cp_end: 10,
+                grpprl: Vec::new(),
+            }],
+            extra: ExtraStories {
+                ccp_text_override: Some(10),
+                ccp_txbx: 12,
+                data_stream: picf,
+                raw_tables: vec![(31, dop), (40, plc_spa), (50, dgg_info), (56, plc_txbx)],
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+        .build()
+    }
+
+    #[test]
+    fn phase3_legacy_doc_images_textbox_and_dop_pass_package_check_and_render() -> Result<(), String>
+    {
+        let doc_bytes = build_phase3_showcase_doc();
+        let converted = super::doc_to_docx(&doc_bytes).map_err(|e| e.to_string())?;
+        let findings = super::package_check::check(
+            &converted,
+            super::Target::default(),
+            &super::Limits::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(
+            findings.is_empty(),
+            "Phase 3 converted .docx must pass 3-layer package_check with 0 findings: {findings:?}"
+        );
+
+        let fonts = super::test_fonts::carlito();
+        let laid = Document::open(&doc_bytes, &fonts, &Options::base())
+            .map_err(|e| e.to_string())?
+            .value;
+        assert_eq!(laid.page_count(), 1);
         let pdf = laid.write_pdf().map_err(|e| e.to_string())?.value;
         assert!(pdf.starts_with(b"%PDF-1.7"));
         Ok(())

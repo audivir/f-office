@@ -87,6 +87,10 @@ pub(crate) struct CharProps {
     pub(crate) dttm_rmark: Option<u32>,
     /// Packed `DTTM` timestamp for deletion (`sprmCDttmRMarkDel`, `0x6864`).
     pub(crate) dttm_rmark_del: Option<u32>,
+    /// Special character flag (`sprmCFSpec`, `0x0855`) used by inline/floating drawings.
+    pub(crate) spec: bool,
+    /// Offset of `PICF` inside the `Data` stream (`sprmCPicLocation`, `0x6A03`).
+    pub(crate) pic_location: Option<u32>,
 }
 
 /// Paragraph line spacing (`LSPD`, `[MS-DOC]` section 2.9.131).
@@ -319,6 +323,8 @@ impl ApplySprm for CharProps {
             0x4863 => self.ibst_rmark_del = read_i16(op, 0, "sprmCIbstRMarkDel").ok(),
             0x6805 => self.dttm_rmark = read_u32(op, 0, "sprmCDttmRMark").ok(),
             0x6864 => self.dttm_rmark_del = read_u32(op, 0, "sprmCDttmRMarkDel").ok(),
+            0x0855 => self.spec = read_u8(op, 0, "sprmCFSpec").is_ok_and(|b| b != 0),
+            0x6A03 => self.pic_location = read_u32(op, 0, "sprmCPicLocation").ok(),
             _ => {}
         }
     }

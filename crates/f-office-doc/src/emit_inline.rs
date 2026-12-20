@@ -6,14 +6,18 @@ use std::fmt::Write as _;
 use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState};
+use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture};
 use crate::fonts::FontTable;
+use crate::odraw::parse_inline_picture;
 use crate::piece::PieceChar;
 use crate::sprm::{CharProps, ooxml_underline};
 use crate::stories::decode_dttm;
 use crate::styles::StyleSheet;
 
+const CHAR_INLINE_PIC: char = '\x01';
 const CHAR_NOTE_REF: char = '\x02';
 const CHAR_COMMENT_REF: char = '\x05';
+const CHAR_FLOAT_DRAWING: char = '\x08';
 const CHAR_FIELD_BEGIN: char = '\x13';
 const CHAR_FIELD_SEP: char = '\x14';
 const CHAR_FIELD_END: char = '\x15';
@@ -274,14 +278,28 @@ fn flush_styled_run(
 
     if let Some(kind) = rev_kind {
         emit_revision_open(xml, doc, props, kind, state);
-        emit_run_inner(xml, doc, &rpr, chars, kind == RevKind::Del, in_main_story);
+        emit_run_inner(
+            xml,
+            doc,
+            (&rpr, props),
+            chars,
+            (kind == RevKind::Del, in_main_story),
+            state,
+        );
         xml.push_str(if kind == RevKind::Del {
             "</w:del>"
         } else {
             "</w:ins>"
         });
     } else {
-        emit_run_inner(xml, doc, &rpr, chars, false, in_main_story);
+        emit_run_inner(
+            xml,
+            doc,
+            (&rpr, props),
+            chars,
+            (false, in_main_story),
+            state,
+        );
     }
 }
 
@@ -321,54 +339,127 @@ fn emit_revision_open(
 fn emit_run_inner(
     xml: &mut String,
     doc: &DocModel,
-    rpr: &str,
+    (rpr, props): (&str, &CharProps),
     chars: &[PieceChar],
-    is_del: bool,
-    in_main_story: bool,
+    (is_del, in_main_story): (bool, bool),
+    state: &mut EmitState,
 ) {
     let mut pending = String::new();
     let mut opened = false;
-    let open = |xml: &mut String, opened: &mut bool| {
-        if !*opened {
-            xml.push_str("<w:r>");
-            xml.push_str(rpr);
-            *opened = true;
-        }
-    };
 
     for &pc in chars {
-        match pc.ch {
-            '\t' => {
-                open(xml, &mut opened);
-                flush_text(xml, &mut pending, is_del);
-                xml.push_str("<w:tab/>");
-            }
-            '\x0B' => {
-                open(xml, &mut opened);
-                flush_text(xml, &mut pending, is_del);
-                xml.push_str("<w:br/>");
-            }
-            '\x0C' => {
-                open(xml, &mut opened);
-                flush_text(xml, &mut pending, is_del);
-                xml.push_str("<w:br w:type=\"page\"/>");
-            }
-            CHAR_NOTE_REF if in_main_story => {
-                emit_note_ref(xml, doc, pc.cp, &mut opened, &mut pending, rpr, is_del);
-            }
-            CHAR_COMMENT_REF if in_main_story => {
-                emit_comment_ref(xml, doc, pc.cp, &mut opened, &mut pending, rpr, is_del);
-            }
-            c if is_valid_xml_text_char(c) => pending.push(c),
-            _ => {}
-        }
+        emit_run_char(
+            xml,
+            doc,
+            pc,
+            (rpr, props),
+            (is_del, in_main_story),
+            (&mut opened, &mut pending),
+            state,
+        );
     }
     if !pending.is_empty() {
-        open(xml, &mut opened);
+        open_run(xml, rpr, &mut opened);
         flush_text(xml, &mut pending, is_del);
     }
     if opened {
         xml.push_str("</w:r>");
+    }
+}
+
+fn emit_run_char(
+    xml: &mut String,
+    doc: &DocModel,
+    pc: PieceChar,
+    (rpr, props): (&str, &CharProps),
+    (is_del, in_main_story): (bool, bool),
+    (opened, pending): (&mut bool, &mut String),
+    state: &mut EmitState,
+) {
+    match pc.ch {
+        '\t' | '\x0B' | '\x0C' => {
+            open_run(xml, rpr, opened);
+            flush_text(xml, pending, is_del);
+            emit_control_elem(xml, pc.ch);
+        }
+        CHAR_INLINE_PIC if props.spec && !is_del => {
+            emit_inline_pic_at(xml, doc, props, (opened, pending), state);
+        }
+        CHAR_FLOAT_DRAWING if !is_del => {
+            emit_float_at(xml, doc, pc.cp, (opened, pending), state, in_main_story);
+        }
+        CHAR_NOTE_REF if in_main_story => {
+            emit_note_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
+        }
+        CHAR_COMMENT_REF if in_main_story => {
+            emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
+        }
+        c if is_valid_xml_text_char(c) => pending.push(c),
+        _ => {}
+    }
+}
+
+fn open_run(xml: &mut String, rpr: &str, opened: &mut bool) {
+    if !*opened {
+        xml.push_str("<w:r>");
+        xml.push_str(rpr);
+        *opened = true;
+    }
+}
+
+fn close_open_run(xml: &mut String, opened: &mut bool, pending: &mut String) {
+    if *opened {
+        flush_text(xml, pending, false);
+        xml.push_str("</w:r>");
+        *opened = false;
+    } else if !pending.is_empty() {
+        xml.push_str("<w:r>");
+        flush_text(xml, pending, false);
+        xml.push_str("</w:r>");
+    }
+}
+
+fn emit_control_elem(xml: &mut String, ch: char) {
+    match ch {
+        '\t' => xml.push_str("<w:tab/>"),
+        '\x0B' => xml.push_str("<w:br/>"),
+        '\x0C' => xml.push_str("<w:br w:type=\"page\"/>"),
+        _ => {}
+    }
+}
+
+fn emit_inline_pic_at(
+    xml: &mut String,
+    doc: &DocModel,
+    props: &CharProps,
+    (opened, pending): (&mut bool, &mut String),
+    state: &mut EmitState,
+) {
+    if let Some(loc) = props.pic_location
+        && let Some(pic) = parse_inline_picture(&doc.data_stream, loc)
+    {
+        close_open_run(xml, opened, pending);
+        emit_inline_picture(xml, &pic, state);
+    }
+}
+
+fn emit_float_at(
+    xml: &mut String,
+    doc: &DocModel,
+    cp: u32,
+    (opened, pending): (&mut bool, &mut String),
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let anchor = if in_main_story {
+        doc.main_anchors.iter().find(|a| a.cp == cp)
+    } else {
+        cp.checked_sub(doc.hdd_cp_base)
+            .and_then(|rel| doc.hdr_anchors.iter().find(|a| a.cp == rel))
+    };
+    if let Some(a) = anchor {
+        close_open_run(xml, opened, pending);
+        emit_floating_anchor(xml, doc, a, state, in_main_story);
     }
 }
 

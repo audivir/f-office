@@ -40,6 +40,8 @@ pub(crate) struct StoryCounts {
     pub(crate) mcr: u32,
     pub(crate) atn: u32,
     pub(crate) edn: u32,
+    pub(crate) txbx: u32,
+    pub(crate) hdr_txbx: u32,
 }
 
 impl StoryCounts {
@@ -64,9 +66,19 @@ impl StoryCounts {
     pub(crate) const fn edn_base(self) -> u32 {
         self.atn_base().saturating_add(self.atn)
     }
+
+    /// Absolute starting `CP` of the main-document textbox story (`edn_base + ccpEdn`).
+    pub(crate) const fn txbx_base(self) -> u32 {
+        self.edn_base().saturating_add(self.edn)
+    }
+
+    /// Absolute starting `CP` of the header/footer textbox story (`txbx_base + ccpTxbx`).
+    pub(crate) const fn hdr_txbx_base(self) -> u32 {
+        self.txbx_base().saturating_add(self.txbx)
+    }
 }
 
-/// Auxiliary Phase 2 table ranges from `FibRgFcLcb97` (`[MS-DOC]` section 2.5.6).
+/// Auxiliary Phase 2 & 3 table ranges from `FibRgFcLcb97` (`[MS-DOC]` section 2.5.6).
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct AuxTables {
     pub(crate) plcffnd_ref: FcLcb,
@@ -74,12 +86,18 @@ pub(crate) struct AuxTables {
     pub(crate) plcfand_ref: FcLcb,
     pub(crate) plcfand_txt: FcLcb,
     pub(crate) plcf_hdd: FcLcb,
+    pub(crate) dop: FcLcb,
     pub(crate) grp_xst_atn_owners: FcLcb,
+    pub(crate) plc_spa_mom: FcLcb,
+    pub(crate) plc_spa_hdr: FcLcb,
     pub(crate) plcf_atn_bkf: FcLcb,
     pub(crate) plcf_atn_bkl: FcLcb,
     pub(crate) plcfend_ref: FcLcb,
     pub(crate) plcfend_txt: FcLcb,
+    pub(crate) dgg_info: FcLcb,
     pub(crate) sttbf_rmark: FcLcb,
+    pub(crate) plcftxbx_txt: FcLcb,
+    pub(crate) plcf_hdrtxbx_txt: FcLcb,
     pub(crate) plf_lst: FcLcb,
     pub(crate) plf_lfo: FcLcb,
 }
@@ -189,6 +207,8 @@ fn parse_story_counts(
         mcr: read_ccp(6)?,
         atn: read_ccp(7)?,
         edn: read_ccp(8)?,
+        txbx: read_ccp(9)?,
+        hdr_txbx: read_ccp(10)?,
     })
 }
 
@@ -210,12 +230,18 @@ fn parse_aux_tables(word_doc: &[u8], start: usize, count: usize) -> Result<AuxTa
         plcfand_ref: read_pair(word_doc, start, count, 4)?,
         plcfand_txt: read_pair(word_doc, start, count, 5)?,
         plcf_hdd: read_pair(word_doc, start, count, 11)?,
+        dop: read_pair(word_doc, start, count, 31)?,
         grp_xst_atn_owners: read_pair(word_doc, start, count, 36)?,
+        plc_spa_mom: read_pair(word_doc, start, count, 40)?,
+        plc_spa_hdr: read_pair(word_doc, start, count, 41)?,
         plcf_atn_bkf: read_pair(word_doc, start, count, 42)?,
         plcf_atn_bkl: read_pair(word_doc, start, count, 43)?,
         plcfend_ref: read_pair(word_doc, start, count, 46)?,
         plcfend_txt: read_pair(word_doc, start, count, 47)?,
+        dgg_info: read_pair(word_doc, start, count, 50)?,
         sttbf_rmark: read_pair(word_doc, start, count, 51)?,
+        plcftxbx_txt: read_pair(word_doc, start, count, 56)?,
+        plcf_hdrtxbx_txt: read_pair(word_doc, start, count, 58)?,
         plf_lst: read_pair(word_doc, start, count, 73)?,
         plf_lfo: read_pair(word_doc, start, count, 74)?,
     })

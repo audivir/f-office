@@ -411,3 +411,31 @@ fn gives_a_call_of_a_base_tool_the_fonts_of_the_renderer() {
         without.text
     );
 }
+
+#[test]
+fn opens_and_renders_legacy_doc_through_wasm_renderer() {
+    let renderer = with_carlito();
+    let legacy = build_utf16_legacy_doc("WASM legacy doc\r");
+    let doc = renderer
+        .open_docx(&legacy, &Options::default())
+        .expect("wasm renderer opens legacy .doc");
+    assert_eq!(doc.page_count(), 1);
+    let pixmap = doc.render_page(0, 72).expect("render page").value;
+    assert!(ink(&pixmap) > 0, "rendered legacy .doc page must draw ink");
+    let pdf = doc.write_pdf().expect("export pdf").value;
+    assert!(pdf.starts_with(b"%PDF-1.7"));
+}
+
+/// Minimal CFB Word 97-2003 `.doc` carrying a UTF-16LE piece with `Calibri` as font 0.
+fn build_utf16_legacy_doc(text: &str) -> Vec<u8> {
+    use f_office_doc::testing::{DocBuilder, PieceEncoding, PieceSpec};
+    DocBuilder {
+        fonts: vec!["Calibri".to_owned()],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16(text.to_owned()),
+            prc_grpprl: None,
+        }],
+        ..Default::default()
+    }
+    .build()
+}

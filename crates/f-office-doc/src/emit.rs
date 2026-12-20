@@ -9,11 +9,13 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use crate::Error;
+use crate::dop::DocProps;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
 use crate::emit_table::emit_table_at_depth;
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
+use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{LineSpacing, ParaProps, SectProps, ooxml_jc, ooxml_sect_type};
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
@@ -30,19 +32,10 @@ const ROOT_RELS_XML: &str = concat!(
     "</Relationships>"
 );
 
-const SETTINGS_XML: &str = concat!(
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>",
-    "<w:settings xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">",
-    "<w:defaultTabStop w:val=\"720\"/>",
-    "<w:compat>",
-    "<w:compatSetting w:name=\"compatibilityMode\" w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"11\"/>",
-    "</w:compat>",
-    "</w:settings>"
-);
-
 /// Parsed `[MS-DOC]` model ready to emit as an OOXML `.docx` archive.
 pub(crate) struct DocModel {
     pub(crate) word_doc: Vec<u8>,
+    pub(crate) data_stream: Vec<u8>,
     pub(crate) chars: Vec<PieceChar>,
     pub(crate) pieces: PieceTable,
     pub(crate) fonts: FontTable,
@@ -56,6 +49,13 @@ pub(crate) struct DocModel {
     pub(crate) endnotes: Vec<NoteEntry>,
     pub(crate) comments: Vec<CommentEntry>,
     pub(crate) rmark_authors: Vec<String>,
+    pub(crate) dop: DocProps,
+    pub(crate) drawings: DrawingStore,
+    pub(crate) main_anchors: Vec<FloatAnchor>,
+    pub(crate) hdr_anchors: Vec<FloatAnchor>,
+    pub(crate) hdd_cp_base: u32,
+    pub(crate) textboxes: Vec<TextboxStory>,
+    pub(crate) hdr_textboxes: Vec<TextboxStory>,
 }
 
 /// One paragraph slice within a story, together with resolved `ParaProps` and raw `grpprl`.
@@ -68,11 +68,16 @@ pub(crate) struct ParaEntry<'a> {
     pub(crate) ends_section: Option<(usize, &'a SectProps)>,
 }
 
-/// Mutable state shared across part emission (relationship IDs, revision IDs, header/footer refs).
+/// Mutable state shared across part emission (relationship IDs, media, revision/drawing IDs).
 pub(crate) struct EmitState {
     next_rid: usize,
     next_rev_id: usize,
+    next_doc_pr: usize,
+    next_media_id: usize,
     doc_rels: Vec<DocRel>,
+    part_rels: Option<Vec<DocRel>>,
+    media_files: Vec<(String, Vec<u8>)>,
+    media_defaults: Vec<(&'static str, &'static str)>,
     content_overrides: Vec<(String, &'static str)>,
     sect_hf_refs: Vec<SectionHfRef>,
 }
@@ -95,7 +100,12 @@ impl EmitState {
         let mut s = Self {
             next_rid: 1,
             next_rev_id: 0,
+            next_doc_pr: 1,
+            next_media_id: 1,
             doc_rels: Vec::new(),
+            part_rels: None,
+            media_files: Vec::new(),
+            media_defaults: Vec::new(),
             content_overrides: vec![
                 (
                     "/word/document.xml".to_owned(),
@@ -128,6 +138,14 @@ impl EmitState {
         id
     }
 
+    fn push_active_rel(&mut self, rel: DocRel) {
+        if let Some(ref mut part) = self.part_rels {
+            part.push(rel);
+        } else {
+            self.doc_rels.push(rel);
+        }
+    }
+
     fn add_internal_rel(&mut self, rel_kind: &str, target: &str) -> String {
         let id = self.alloc_rid();
         self.doc_rels.push(DocRel {
@@ -139,10 +157,39 @@ impl EmitState {
         id
     }
 
+    /// Registers an image payload in `word/media/imageN.<ext>` and returns its relationship ID.
+    pub(crate) fn add_media(&mut self, blip: &BlipData) -> String {
+        let ext = blip.kind.ext();
+        let ct = blip.kind.content_type();
+        if !self.media_defaults.iter().any(|&(e, _)| e == ext) {
+            self.media_defaults.push((ext, ct));
+        }
+        let num = self.next_media_id;
+        self.next_media_id += 1;
+        let rel_target = format!("media/image{num}.{ext}");
+        self.media_files
+            .push((format!("word/{rel_target}"), blip.bytes.clone()));
+        let id = self.alloc_rid();
+        self.push_active_rel(DocRel {
+            id: id.clone(),
+            rel_type: format!("{REL_BASE}/image"),
+            target: rel_target,
+            external: false,
+        });
+        id
+    }
+
+    /// Allocates the next unique positive `wp:docPr/@id`.
+    pub(crate) fn next_doc_pr_id(&mut self) -> usize {
+        let id = self.next_doc_pr;
+        self.next_doc_pr += 1;
+        id
+    }
+
     /// Registers an external hyperlink relationship in `word/_rels/document.xml.rels`.
     pub(crate) fn add_hyperlink(&mut self, url: &str) -> String {
         let id = self.alloc_rid();
-        self.doc_rels.push(DocRel {
+        self.push_active_rel(DocRel {
             id: id.clone(),
             rel_type: format!("{REL_BASE}/hyperlink"),
             target: url.to_owned(),
@@ -183,8 +230,9 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
     let document_xml = build_document_xml(doc, &mut state);
     let styles_xml = build_styles_xml(&doc.styles, &doc.fonts);
     let font_table_xml = build_font_table_xml(&doc.fonts);
+    let settings_xml = doc.dop.emit_settings_xml();
     let content_types_xml = build_content_types_xml(&state);
-    let doc_rels_xml = build_doc_rels_xml(&state);
+    let doc_rels_xml = build_rels_xml(&state.doc_rels);
 
     let mut buf = Cursor::new(Vec::new());
     let mut zip = ZipWriter::new(&mut buf);
@@ -201,9 +249,12 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
     write_part(&mut zip, opts, "word/document.xml", &document_xml)?;
     write_part(&mut zip, opts, "word/styles.xml", &styles_xml)?;
     write_part(&mut zip, opts, "word/fontTable.xml", &font_table_xml)?;
-    write_part(&mut zip, opts, "word/settings.xml", SETTINGS_XML)?;
+    write_part(&mut zip, opts, "word/settings.xml", &settings_xml)?;
     for (name, xml) in &extra_parts {
         write_part(&mut zip, opts, name, xml)?;
+    }
+    for (name, bytes) in &state.media_files {
+        write_binary_part(&mut zip, opts, name, bytes)?;
     }
 
     zip.finish().map_err(|e| Error::Zip(e.to_string()))?;
@@ -245,7 +296,13 @@ fn emit_header_footer_parts(
             kind: story.kind,
             rid,
         });
+        state.part_rels = Some(Vec::new());
         let xml = build_story_part_xml(doc, &chars, root_tag, state);
+        if let Some(rels) = state.part_rels.take()
+            && !rels.is_empty()
+        {
+            extra_parts.push((format!("word/_rels/{part}.rels"), build_rels_xml(&rels)));
+        }
         extra_parts.push((format!("word/{part}"), xml));
     }
     Ok(())
@@ -301,9 +358,18 @@ fn write_part(
     name: &str,
     xml: &str,
 ) -> Result<(), Error> {
+    write_binary_part(zip, opts, name, xml.as_bytes())
+}
+
+fn write_binary_part(
+    zip: &mut ZipWriter<&mut Cursor<Vec<u8>>>,
+    opts: SimpleFileOptions,
+    name: &str,
+    bytes: &[u8],
+) -> Result<(), Error> {
     zip.start_file(name, opts)
         .map_err(|e| Error::Zip(e.to_string()))?;
-    zip.write_all(xml.as_bytes())
+    zip.write_all(bytes)
         .map_err(|e| Error::Zip(e.to_string()))?;
     Ok(())
 }
@@ -315,6 +381,9 @@ fn build_content_types_xml(state: &EmitState) -> String {
          <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
          <Default Extension=\"xml\" ContentType=\"application/xml\"/>",
     );
+    for &(ext, ct) in &state.media_defaults {
+        let _ = write!(xml, "<Default Extension=\"{ext}\" ContentType=\"{ct}\"/>");
+    }
     for (part, ct) in &state.content_overrides {
         let _ = write!(xml, "<Override PartName=\"{part}\" ContentType=\"{ct}\"/>");
     }
@@ -322,12 +391,12 @@ fn build_content_types_xml(state: &EmitState) -> String {
     xml
 }
 
-fn build_doc_rels_xml(state: &EmitState) -> String {
+fn build_rels_xml(rels: &[DocRel]) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
          <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">",
     );
-    for rel in &state.doc_rels {
+    for rel in rels {
         let mode = if rel.external {
             " TargetMode=\"External\""
         } else {
@@ -449,7 +518,7 @@ fn build_comments_xml(
     Ok(xml)
 }
 
-fn emit_block_sequence(
+pub(crate) fn emit_block_sequence(
     xml: &mut String,
     doc: &DocModel,
     paras: &[ParaEntry<'_>],
@@ -470,7 +539,7 @@ fn emit_block_sequence(
     }
 }
 
-fn split_story_paragraphs<'a>(
+pub(crate) fn split_story_paragraphs<'a>(
     doc: &'a DocModel,
     chars: &'a [PieceChar],
     with_sections: bool,
@@ -794,6 +863,7 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable) -> String {
     let def_ascii = styles
         .default_ftc_ascii
         .and_then(|i| fonts.name(i))
+        .or_else(|| fonts.name(0))
         .unwrap_or("Times New Roman");
     let def_hansi = styles
         .default_ftc_other

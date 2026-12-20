@@ -2052,6 +2052,7 @@ name = "f-office-doc"
 version = "0.12.3"
 dependencies = [
  "f-office-xml",
+ "flate2",
  "zip",
 ]
 

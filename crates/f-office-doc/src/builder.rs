@@ -344,10 +344,10 @@ pub struct SectionSpec {
     pub grpprl: Vec<u8>,
 }
 
-/// Extra raw table-stream blobs & story character counts for Phase 2 builder tests.
+/// Extra raw table-stream blobs, optional `Data` stream, and story counts for builder tests.
 #[derive(Clone, Debug, Default)]
 pub struct ExtraStories {
-    /// Additional story counts `(ftn, hdd, mcr, atn, edn)` after `ccp_text`.
+    /// Override for main-body `ccpText` when extra stories follow in the piece stream.
     pub ccp_text_override: Option<u32>,
     /// Footnote story character count.
     pub ccp_ftn: u32,
@@ -357,7 +357,13 @@ pub struct ExtraStories {
     pub ccp_atn: u32,
     /// Endnote story character count.
     pub ccp_edn: u32,
-    /// Raw table-stream blobs indexed by `FibRgFcLcb97` pair index (e.g. `2`, `3`, `4`, `5`, `11`, `36`, `42`, `43`, `46`, `47`, `51`, `73`, `74`).
+    /// Main-document textbox story character count (`ccpTxbx`).
+    pub ccp_txbx: u32,
+    /// Header/footer textbox story character count (`ccpHdrTxbx`).
+    pub ccp_hdr_txbx: u32,
+    /// Optional OLE2 `Data` stream bytes (for inline `PICF` pictures).
+    pub data_stream: Vec<u8>,
+    /// Raw table-stream blobs indexed by `FibRgFcLcb97` pair index.
     pub raw_tables: Vec<(usize, Vec<u8>)>,
 }
 
@@ -468,10 +474,13 @@ impl DocBuilder {
                 0,
                 self.extra.ccp_atn,
                 self.extra.ccp_edn,
+                self.extra.ccp_txbx,
+                self.extra.ccp_hdr_txbx,
             ],
             &pairs,
         );
 
+        let mut data_stm = self.extra.data_stream.clone();
         if !self.use_mini_fat {
             if word_doc.len() < 4096 {
                 word_doc.resize(4096, 0);
@@ -479,10 +488,18 @@ impl DocBuilder {
             if table_stm.len() < 4096 {
                 table_stm.resize(4096, 0);
             }
+            if !data_stm.is_empty() && data_stm.len() < 4096 {
+                data_stm.resize(4096, 0);
+            }
         }
         let tbl_name = if use_table1 { "1Table" } else { "0Table" };
+        let mut streams: Vec<(&str, &[u8])> =
+            vec![("WordDocument", &word_doc), (tbl_name, &table_stm)];
+        if !data_stm.is_empty() {
+            streams.push(("Data", &data_stm));
+        }
         build_cfb(
-            &[("WordDocument", &word_doc), (tbl_name, &table_stm)],
+            &streams,
             self.cfb_version == CfbVersion::V4,
             self.use_mini_fat,
         )
@@ -546,7 +563,7 @@ fn write_fib(
     n_fib: u16,
     encrypted: bool,
     use_table1: bool,
-    story_ccps: [u32; 6],
+    story_ccps: [u32; 8],
     pairs: &[(usize, (u32, u32))],
 ) {
     put_u16(word_doc, 0x00, 0xA5EC);
@@ -851,4 +868,135 @@ fn put_slice(buf: &mut [u8], off: usize, src: &[u8]) {
     if let Some(dst) = buf.get_mut(off..off + src.len()) {
         dst.copy_from_slice(src);
     }
+}
+
+/// Encodes a single `[MS-ODRAW]` 8-byte record header + payload.
+#[must_use]
+pub fn odraw_record(ver: u16, inst: u16, rec_type: u16, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(8 + payload.len());
+    out.extend_from_slice(&((inst << 4) | (ver & 0x0F)).to_le_bytes());
+    out.extend_from_slice(&rec_type.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(payload.len()).unwrap_or(0).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// Encodes an `[MS-ODRAW]` single-UID bitmap blip record (PNG, JPEG, DIB, or GIF).
+#[must_use]
+pub fn build_bitmap_blip(rec_type: u16, inst: u16, raw: &[u8]) -> Vec<u8> {
+    let mut payload = vec![0u8; 17];
+    if let Some(tag) = payload.get_mut(16) {
+        *tag = 0xFF;
+    }
+    payload.extend_from_slice(raw);
+    odraw_record(0, inst, rec_type, &payload)
+}
+
+/// Encodes a minimal `[MS-DOC]` `PICF` record wrapping an inline ODRAW blip.
+#[must_use]
+pub fn build_picf(dxa: u16, dya: u16, blip_rec: &[u8]) -> Vec<u8> {
+    let sp_rec = odraw_record(0x0F, 0, 0xF004, &[]);
+    let total = 68 + sp_rec.len() + blip_rec.len();
+    let mut picf = vec![0u8; 68];
+    put_slice(
+        &mut picf,
+        0,
+        &i32::try_from(total).unwrap_or(68).to_le_bytes(),
+    );
+    put_u16(&mut picf, 4, 68);
+    put_u16(&mut picf, 6, 0x0064); // MM_SHAPE
+    put_u16(&mut picf, 28, dxa);
+    put_u16(&mut picf, 30, dya);
+    put_u16(&mut picf, 32, 1000);
+    put_u16(&mut picf, 34, 1000);
+    picf.extend_from_slice(&sp_rec);
+    picf.extend_from_slice(blip_rec);
+    picf
+}
+
+/// Encodes `sprmCFSpec = 1` + `sprmCPicLocation = pic_loc` for an inline `0x01` picture run.
+#[must_use]
+pub fn chpx_inline_pic(pic_loc: u32) -> Vec<u8> {
+    let mut out = vec![0x55, 0x08, 1];
+    out.extend_from_slice(&0x6A03u16.to_le_bytes());
+    out.extend_from_slice(&pic_loc.to_le_bytes());
+    out
+}
+
+/// Encodes an `[MS-ODRAW]` `OfficeArtSpContainer` with `FSP` and `FOPT` property pairs.
+#[must_use]
+pub fn build_sp_container(spid: u32, shape_type: u16, fopt_props: &[(u16, u32)]) -> Vec<u8> {
+    let mut fsp = Vec::with_capacity(8);
+    fsp.extend_from_slice(&spid.to_le_bytes());
+    fsp.extend_from_slice(&0x0000_0A00u32.to_le_bytes());
+    let mut body = odraw_record(2, shape_type, 0xF00A, &fsp);
+
+    let mut fopt = Vec::with_capacity(fopt_props.len() * 6);
+    for &(pid, val) in fopt_props {
+        fopt.extend_from_slice(&pid.to_le_bytes());
+        fopt.extend_from_slice(&val.to_le_bytes());
+    }
+    let count = u16::try_from(fopt_props.len()).unwrap_or(0);
+    body.extend_from_slice(&odraw_record(3, count, 0xF00B, &fopt));
+    odraw_record(0x0F, 0, 0xF004, &body)
+}
+
+/// Encodes a 26-byte `[MS-DOC]` `FSPA` floating-shape anchor record.
+#[must_use]
+pub fn build_fspa(spid: u32, rect: (i32, i32, i32, i32), flags: u16) -> Vec<u8> {
+    let mut out = Vec::with_capacity(26);
+    out.extend_from_slice(&spid.to_le_bytes());
+    out.extend_from_slice(&rect.0.to_le_bytes());
+    out.extend_from_slice(&rect.1.to_le_bytes());
+    out.extend_from_slice(&rect.2.to_le_bytes());
+    out.extend_from_slice(&rect.3.to_le_bytes());
+    out.extend_from_slice(&flags.to_le_bytes());
+    out.extend_from_slice(&0i32.to_le_bytes());
+    out
+}
+
+/// Encodes an `[MS-DOC]` `PLC` table (`cps` followed by fixed-size `records`).
+#[must_use]
+pub fn build_plc(cps: &[u32], records: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &cp in cps {
+        out.extend_from_slice(&cp.to_le_bytes());
+    }
+    for r in records {
+        out.extend_from_slice(r);
+    }
+    out
+}
+
+/// Generates a valid 1x1 RGB PNG image of the given `[r, g, b]` color using `flate2`.
+#[must_use]
+pub fn build_tiny_png(rgb: [u8; 3]) -> Vec<u8> {
+    use std::io::Write as _;
+
+    use flate2::write::ZlibEncoder;
+    use flate2::{Compression, Crc};
+
+    fn chunk(dst: &mut Vec<u8>, tag: [u8; 4], body: &[u8]) {
+        dst.extend_from_slice(&u32::try_from(body.len()).unwrap_or(0).to_be_bytes());
+        let start = dst.len();
+        dst.extend_from_slice(&tag);
+        dst.extend_from_slice(body);
+        let mut crc = Crc::new();
+        crc.update(dst.get(start..).unwrap_or_default());
+        dst.extend_from_slice(&crc.sum().to_be_bytes());
+    }
+
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::with_capacity(13);
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&1u32.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+    chunk(&mut png, *b"IHDR", &ihdr);
+
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    let _ = enc.write_all(&[0, rgb[0], rgb[1], rgb[2]]);
+    let idat = enc.finish().unwrap_or_default();
+    chunk(&mut png, *b"IDAT", &idat);
+    chunk(&mut png, *b"IEND", &[]);
+    png
 }

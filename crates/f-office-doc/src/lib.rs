@@ -7,13 +7,16 @@
 
 mod bytes;
 mod cfb;
+mod dop;
 mod emit;
+mod emit_drawing;
 mod emit_inline;
 mod emit_table;
 mod fib;
 mod fkp;
 mod fonts;
 mod lists;
+mod odraw;
 mod piece;
 mod sprm;
 mod stories;
@@ -21,13 +24,16 @@ mod styles;
 mod table;
 #[cfg(test)]
 mod tests_phase2;
+#[cfg(test)]
+mod tests_phase3;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing {
     //! Synthetic `[MS-CFB]` and `[MS-DOC]` binary builders for integration and unit tests.
     pub use crate::builder::{
         CfbVersion, ChpxSpec, DocBuilder, ExtraStories, PapxSpec, PieceEncoding, PieceSpec,
-        SectionSpec, StyleSpec, TableStream, build_cfb,
+        SectionSpec, StyleSpec, TableStream, build_bitmap_blip, build_cfb, build_fspa, build_picf,
+        build_plc, build_sp_container, build_tiny_png, chpx_inline_pic, odraw_record,
     };
 }
 #[cfg(any(test, feature = "testing"))]
@@ -39,11 +45,13 @@ pub use cfb::OLE_SIGNATURE;
 pub use error::Error;
 
 use cfb::CompoundFile;
+use dop::DocProps;
 use emit::{DocModel, emit_docx};
 use fib::Fib;
 use fkp::{ChpxTable, PapxTable, parse_sections};
 use fonts::FontTable;
 use lists::NumberingTable;
+use odraw::{DrawingStore, FloatAnchor, TextboxStory, parse_plc_spa, parse_plc_txbx};
 use piece::PieceTable;
 use stories::{
     CommentEntry, HeaderFooterStory, NoteEntry, parse_atn_owners, parse_comments, parse_notes,
@@ -81,11 +89,17 @@ pub fn to_docx(bytes: &[u8]) -> Result<Vec<u8>, Error> {
     let Some(table_stm) = container.read_stream(fib.table_stream_name)? else {
         return Err(Error::MissingStream(fib.table_stream_name));
     };
-    let model = parse_doc_model(word_doc, &table_stm, &fib)?;
+    let data_stream = container.read_stream("Data")?.unwrap_or_default();
+    let model = parse_doc_model(word_doc, &table_stm, data_stream, &fib)?;
     emit_docx(&model)
 }
 
-fn parse_doc_model(word_doc: Vec<u8>, table_stm: &[u8], fib: &Fib) -> Result<DocModel, Error> {
+fn parse_doc_model(
+    word_doc: Vec<u8>,
+    table_stm: &[u8],
+    data_stream: Vec<u8>,
+    fib: &Fib,
+) -> Result<DocModel, Error> {
     let _ = fib.version;
     let pieces = PieceTable::parse(fib.clx.slice(table_stm, "FIB Clx range")?)?;
     let chars = pieces.extract_range(&word_doc, 0, fib.stories.text)?;
@@ -93,8 +107,10 @@ fn parse_doc_model(word_doc: Vec<u8>, table_stm: &[u8], fib: &Fib) -> Result<Doc
     let styles = StyleSheet::parse(fib.stshf.slice(table_stm, "FIB Stshf range")?)?;
     let (chpx, papx, sections) = parse_formatting(&word_doc, table_stm, fib)?;
     let aux = parse_auxiliary_stories(table_stm, fib)?;
+    let media = parse_drawings_and_dop(&word_doc, table_stm, fib)?;
     Ok(DocModel {
         word_doc,
+        data_stream,
         chars,
         pieces,
         fonts,
@@ -108,6 +124,59 @@ fn parse_doc_model(word_doc: Vec<u8>, table_stm: &[u8], fib: &Fib) -> Result<Doc
         endnotes: aux.endnotes,
         comments: aux.comments,
         rmark_authors: aux.rmark_authors,
+        dop: media.dop,
+        drawings: media.drawings,
+        main_anchors: media.main_anchors,
+        hdr_anchors: media.hdr_anchors,
+        hdd_cp_base: fib.stories.hdd_base(),
+        textboxes: media.textboxes,
+        hdr_textboxes: media.hdr_textboxes,
+    })
+}
+
+struct ParsedMedia {
+    dop: DocProps,
+    drawings: DrawingStore,
+    main_anchors: Vec<FloatAnchor>,
+    hdr_anchors: Vec<FloatAnchor>,
+    textboxes: Vec<TextboxStory>,
+    hdr_textboxes: Vec<TextboxStory>,
+}
+
+fn parse_drawings_and_dop(
+    word_doc: &[u8],
+    table_stm: &[u8],
+    fib: &Fib,
+) -> Result<ParsedMedia, Error> {
+    let a = fib.aux;
+    let dop = DocProps::parse(a.dop.slice(table_stm, "FIB Dop range")?);
+    let drawings = DrawingStore::parse(a.dgg_info.slice(table_stm, "FIB DggInfo range")?, word_doc);
+    let main_anchors = parse_plc_spa(a.plc_spa_mom.slice(table_stm, "FIB PlcSpaMom range")?);
+    let hdr_anchors = parse_plc_spa(a.plc_spa_hdr.slice(table_stm, "FIB PlcSpaHdr range")?);
+    let textboxes = if fib.stories.txbx > 0 {
+        parse_plc_txbx(
+            a.plcftxbx_txt.slice(table_stm, "FIB PlcftxbxTxt range")?,
+            fib.stories.txbx_base(),
+        )
+    } else {
+        Vec::new()
+    };
+    let hdr_textboxes = if fib.stories.hdr_txbx > 0 {
+        parse_plc_txbx(
+            a.plcf_hdrtxbx_txt
+                .slice(table_stm, "FIB PlcfHdrtxbxTxt range")?,
+            fib.stories.hdr_txbx_base(),
+        )
+    } else {
+        Vec::new()
+    };
+    Ok(ParsedMedia {
+        dop,
+        drawings,
+        main_anchors,
+        hdr_anchors,
+        textboxes,
+        hdr_textboxes,
     })
 }
 

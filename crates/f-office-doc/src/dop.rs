@@ -1,0 +1,179 @@
+//! `[MS-DOC]` Document Properties (`DOP`, sections 2.7.2–2.7.15) and OOXML `word/settings.xml`
+//! `<w:compat>` translation (`compatibilityMode = 11`).
+
+use std::fmt::Write as _;
+
+use crate::bytes::{read_u16, read_u32};
+
+const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+
+/// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DocProps {
+    /// Default tab stop width in twips (`DopBase.dxaTab`, default 720 = 0.5 in).
+    pub(crate) dxa_tab: u16,
+    /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
+    pub(crate) copts80: u32,
+    /// Word 2000–2003 extended compatibility bitmask (`Copts` bytes 4..8, offset 512).
+    pub(crate) copts_ext1: u32,
+    /// Word 2003 extended compatibility bitmask (`Copts` bytes 8..12, offset 516).
+    pub(crate) copts_ext2: u32,
+    /// Whether `Copts` (Word 2000+) bytes were present in `Dop`.
+    pub(crate) has_copts_ext: bool,
+    /// `Dop2000.fMaybeFEL` East Asian layout hint (offset 506, bit 13).
+    pub(crate) use_fe_layout: bool,
+}
+
+impl Default for DocProps {
+    fn default() -> Self {
+        Self {
+            dxa_tab: 720,
+            copts80: 0,
+            copts_ext1: 0,
+            copts_ext2: 0,
+            has_copts_ext: false,
+            use_fe_layout: false,
+        }
+    }
+}
+
+impl DocProps {
+    /// Parses `[MS-DOC]` `Dop` bytes from the table stream (`fcDop`/`lcbDop`).
+    pub(crate) fn parse(data: &[u8]) -> Self {
+        let mut props = Self::default();
+        if data.len() < 12 {
+            return props;
+        }
+        let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
+        let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
+        if dxa_tab > 0 {
+            props.dxa_tab = dxa_tab;
+        }
+        props.copts80 = u32::from(copts60);
+        props.parse_extended(data, copts60);
+        props
+    }
+
+    fn parse_extended(&mut self, data: &[u8], copts60: u16) {
+        if data.len() >= 88
+            && let Ok(c80) = read_u32(data, 84, "Dop95 copts80")
+        {
+            self.copts80 = c80 | u32::from(copts60);
+        }
+        if data.len() < 520 {
+            return;
+        }
+        if let Ok(flags2k) = read_u16(data, 506, "Dop2000 flags") {
+            self.use_fe_layout = (flags2k & (1 << 13)) != 0;
+        }
+        if let Ok(c0) = read_u32(data, 508, "Dop2000 copts[0]") {
+            self.copts80 |= c0;
+        }
+        if let Ok(c1) = read_u32(data, 512, "Dop2000 copts[1]") {
+            self.copts_ext1 = c1;
+            self.has_copts_ext = true;
+        }
+        if let Ok(c2) = read_u32(data, 516, "Dop2000 copts[2]") {
+            self.copts_ext2 = c2;
+        }
+    }
+
+    /// Emits a schema-valid `word/settings.xml` preserving `dxaTab`, `CT_Compat` flags in
+    /// ECMA-376 sequence order, and Word 2003 `compatibilityMode = 11`.
+    pub(crate) fn emit_settings_xml(&self) -> String {
+        let mut xml = String::with_capacity(512);
+        let _ = write!(
+            xml,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+             <w:settings xmlns:w=\"{W_NS}\">\
+             <w:defaultTabStop w:val=\"{}\"/>\
+             <w:compat>",
+            self.dxa_tab
+        );
+        self.emit_compat_flags(&mut xml);
+        xml.push_str(
+            "<w:compatSetting w:name=\"compatibilityMode\" \
+             w:uri=\"http://schemas.microsoft.com/office/word\" w:val=\"11\"/>\
+             </w:compat></w:settings>",
+        );
+        xml
+    }
+
+    /// Emits OOXML `<w:compat>` child flags strictly in ECMA-376 `CT_Compat` schema order.
+    fn emit_compat_flags(&self, xml: &mut String) {
+        let b80 = |bit: u32| (self.copts80 & (1u32 << bit)) != 0;
+        let b1 = |bit: u32| self.has_copts_ext && (self.copts_ext1 & (1u32 << bit)) != 0;
+        let b2 = |bit: u32| self.has_copts_ext && (self.copts_ext2 & (1u32 << bit)) != 0;
+
+        let flags: &[(&str, bool)] = &[
+            ("noTabHangInd", b80(0)),
+            ("noLeading", b80(19)),
+            ("spaceForUL", b80(20)),
+            ("noColumnBalance", b80(5)),
+            ("balanceSingleByteDoubleByteWidth", b80(15)),
+            ("noExtraLineSpacing", b80(22)),
+            ("ulTrailSpace", b80(14)),
+            ("doNotExpandShiftReturn", b80(13)),
+            ("lineWrapLikeWord6", b80(25)),
+            ("printBodyTextBeforeHeader", b80(18)),
+            ("printColBlack", b80(4)),
+            ("wpSpaceWidth", b80(29)),
+            ("showBreaksInFrames", b80(10)),
+            ("subFontBySize", b80(24)),
+            ("suppressBottomSpacing", b80(28)),
+            ("suppressTopSpacing", b80(7)),
+            ("suppressSpacingAtTopOfPage", b80(27)),
+            ("suppressTopSpacingWP", b80(16)),
+            ("suppressSpBfAfterPgBrk", b80(2)),
+            ("swapBordersFacingPages", b80(11)),
+            ("convMailMergeEsc", b80(6)),
+            ("truncateFontHeightsLikeWP6", b80(23)),
+            ("mwSmallCaps", b80(21)),
+            ("usePrinterMetrics", b80(31)),
+            ("doNotSuppressParagraphBorders", b80(26)),
+            ("wrapTrailSpaces", b80(3)),
+            ("footnoteLayoutLikeWW8", b1(1)),
+            ("shapeLayoutLikeWW8", b1(0)),
+            ("alignTablesRowByRow", b1(6)),
+            ("forgetLastTabAlignment", b1(4)),
+            // OOXML adjustLineHeightInTable is the inverse of fDontAdjustLineHeightInTable (b1(3)).
+            ("adjustLineHeightInTable", self.has_copts_ext && !b1(3)),
+            ("autoSpaceLikeWord95", b1(5)),
+            ("noSpaceRaiseLower", b80(1)),
+            ("doNotUseHTMLParagraphAutoSpacing", b1(2)),
+            ("layoutRawTableWidth", b1(7)),
+            ("layoutTableRowsApart", b1(8)),
+            ("useWord97LineBreakRules", b1(9)),
+            ("doNotBreakWrappedTables", b1(10)),
+            ("doNotSnapToGridInCell", b1(11)),
+            ("selectFldWithFirstOrLastChar", b1(12)),
+            ("applyBreakingRules", b1(13)),
+            ("doNotWrapTextWithPunct", b1(14)),
+            ("doNotUseEastAsianBreakRules", b1(15)),
+            ("useWord2002TableStyleRules", b1(16)),
+            ("growAutofit", b1(17)),
+            ("useFELayout", self.use_fe_layout),
+            ("useNormalStyleForList", b1(18)),
+            ("doNotUseIndentAsNumberingTabStop", b1(19)),
+            ("useAltKinsokuLineBreakRules", b1(20)),
+            ("allowSpaceOfSameStyleInTable", b1(21)),
+            ("doNotSuppressIndentation", b1(22)),
+            ("doNotAutofitConstrainedTables", b1(23)),
+            ("autofitToFirstFixedWidthCell", b1(24)),
+            ("underlineTabInNumList", b1(25)),
+            ("displayHangulFixedWidth", b1(26)),
+            ("splitPgBreakAndParaMark", b1(27)),
+            ("doNotVertAlignCellWithSp", b1(28)),
+            ("doNotBreakConstrainedForcedTable", b1(29)),
+            ("doNotVertAlignInTxbx", b1(30)),
+            ("useAnsiKerningPairs", b1(31)),
+            ("cachedColBalance", b2(0)),
+        ];
+
+        for &(name, enabled) in flags {
+            if enabled {
+                let _ = write!(xml, "<w:{name}/>");
+            }
+        }
+    }
+}

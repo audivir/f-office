@@ -388,6 +388,7 @@ fn build_stories_test_doc() -> Vec<u8> {
             (46, end_refs),
             (47, end_txts),
         ],
+        ..Default::default()
     };
     b.build()
 }
@@ -550,6 +551,7 @@ fn converts_tracked_changes_and_comments() -> Result<(), String> {
             (43, bookmark_ends),
             (51, sttbf_rmark),
         ],
+        ..Default::default()
     };
 
     let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
