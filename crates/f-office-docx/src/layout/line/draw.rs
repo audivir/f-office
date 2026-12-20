@@ -2245,6 +2245,11 @@ impl Layout<'_> {
         }
         let (filled, emit_glyphs) =
             self.emit_special_text_fill(&face, span, baseline, outline_inputs.as_ref());
+        let outlined_paths = face.outline.is_some_and(|line| line.width > Length::ZERO)
+            && self.context.quirks.text_outline_color == crate::quirks::TextOutlineColor::Theme;
+        if outlined_paths {
+            run.use_device_xs();
+        }
         let pieces = std::mem::take(&mut run.pieces);
         let horizontal = std::mem::take(&mut run.horizontal);
         let pushed = run.device_xs.first().copied().unwrap_or(Length::ZERO);
@@ -2254,53 +2259,82 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            match (self.east_asian_axis, self.column.within) {
-                (Some(axis), Within::TurnedFrame(_, turn, _)) if !horizontal.is_empty() => {
-                    let width = horizontal.first().map_or(Length::ZERO, |place| place.width);
-                    let across = decisions::horizontal_across(
-                        &self.context.quirks,
-                        &self.device,
-                        (width, glyphs.size, axis),
-                    );
-                    let along = horizontal
-                        .first()
-                        .map_or(pushed, |place| pushed - place.along + place.baseline);
-                    let stood = stand_horizontal(glyphs, &horizontal, (along, across), turn);
-                    self.items.push(Item::Glyphs(stood));
-                }
-                (Some(axis), Within::TurnedFrame(_, turn, _)) => {
-                    let bold_shift = if face.standing.synthetic_bold {
-                        self.shaper.upright_bold_shift(face.size)
-                    } else {
-                        Length::ZERO
-                    };
-                    let fonts = self.shaper.fonts();
-                    let across = decisions::upright_across(
-                        &self.context.quirks,
-                        &self.device,
-                        (glyphs.size, axis),
-                    );
-                    let quirks = &self.context.quirks;
-                    self.items.extend(
-                        upright_east_asian(glyphs, across, turn, |gid| {
-                            let drawn = decisions::upright_form(quirks, fonts, (face.font, gid));
-                            let top = fonts
-                                .vertical_origin_y(face.font, drawn)
-                                .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
-                            (drawn, top + bold_shift)
-                        })
-                        .into_iter()
-                        .map(Item::Glyphs),
-                    );
-                }
-                _ => self
-                    .items
-                    .extend(super::color_emoji::expand_color_glyph_run(
-                        self.shaper.fonts(),
-                        &face,
-                        glyphs,
-                    )),
+            self.emit_glyph_run(&face, glyphs, &horizontal, pushed, outlined_paths);
+        }
+    }
+
+    /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
+    /// and vector-path outlined text placement/sRGB round-trip on targets that draw `w14:textOutline`
+    /// as paths (`TextOutlineColor::Theme`).
+    fn emit_glyph_run(
+        &mut self,
+        face: &Face,
+        mut glyphs: GlyphRun,
+        horizontal: &[HorizontalPlace],
+        pushed: Length,
+        outlined_paths: bool,
+    ) {
+        if outlined_paths {
+            glyphs.color = outlined_text_srgb(glyphs.color);
+            if let Some(outline) = &mut glyphs.outline {
+                outline.color = outlined_text_srgb(outline.color);
             }
+        }
+        let mut items = Vec::new();
+        match (self.east_asian_axis, self.column.within) {
+            (Some(axis), Within::TurnedFrame(_, turn, _)) if !horizontal.is_empty() => {
+                let width = horizontal.first().map_or(Length::ZERO, |place| place.width);
+                let across = decisions::horizontal_across(
+                    &self.context.quirks,
+                    &self.device,
+                    (width, glyphs.size, axis),
+                );
+                let along = horizontal
+                    .first()
+                    .map_or(pushed, |place| pushed - place.along + place.baseline);
+                let stood = stand_horizontal(glyphs, horizontal, (along, across), turn);
+                items.push(Item::Glyphs(stood));
+            }
+            (Some(axis), Within::TurnedFrame(_, turn, _)) => {
+                let bold_shift = if face.standing.synthetic_bold {
+                    self.shaper.upright_bold_shift(face.size)
+                } else {
+                    Length::ZERO
+                };
+                let fonts = self.shaper.fonts();
+                let across = decisions::upright_across(
+                    &self.context.quirks,
+                    &self.device,
+                    (glyphs.size, axis),
+                );
+                let quirks = &self.context.quirks;
+                items.extend(
+                    upright_east_asian(glyphs, across, turn, |gid| {
+                        let drawn = decisions::upright_form(quirks, fonts, (face.font, gid));
+                        let top = fonts
+                            .vertical_origin_y(face.font, drawn)
+                            .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
+                        (drawn, top + bold_shift)
+                    })
+                    .into_iter()
+                    .map(Item::Glyphs),
+                );
+            }
+            _ => items.extend(super::color_emoji::expand_color_glyph_run(
+                self.shaper.fonts(),
+                face,
+                glyphs,
+            )),
+        }
+        if outlined_paths && !items.is_empty() {
+            self.items.push(Item::Group(Group {
+                items,
+                clip: None,
+                places: GroupPlaces::Own,
+                opacity: f_office_paint::Opacity::FULL,
+            }));
+        } else {
+            self.items.extend(items);
         }
     }
 
@@ -2551,6 +2585,30 @@ impl Layout<'_> {
 }
 
 /// Shifts a run's main glyphs by `(-d, -d)` for `w:emboss` or `(+d, +d)` for `w:imprint`.
+/// Applies the single-precision IEC 61966-2-1 sRGB -> linear -> sRGB -> floor(* 255) round-trip
+/// that the target's vector-path pipeline performs on 8-bit `w14:textOutline` fill and stroke
+/// channels, using a deterministic 256-bit table of the 62 channels that truncate down by 1.
+const fn outlined_text_srgb(rgb: f_office_paint::Rgb) -> f_office_paint::Rgb {
+    const fn channel(u: u8) -> u8 {
+        let word: u64 = match u >> 6 {
+            0 => 0xFFFF_FFBF_8104_3800,
+            1 => 0xFFFC_0002_0000_0000,
+            2 => 0x0800_0000_0000_0010,
+            _ => 0x2AAA_0000_0080_0000,
+        };
+        if (word >> (u & 63)) & 1 != 0 {
+            u - 1
+        } else {
+            u
+        }
+    }
+    f_office_paint::Rgb {
+        r: channel(rgb.r),
+        g: channel(rgb.g),
+        b: channel(rgb.b),
+    }
+}
+
 fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
     let Some(relief) = face.relief else {
         return;
@@ -3330,6 +3388,15 @@ impl RunBuilder {
         let end = u32::try_from(self.text.len()).unwrap_or(u32::MAX);
         if let Some(last) = self.glyphs.last_mut() {
             last.text_end = end;
+        }
+    }
+
+    /// Replaces each glyph's PDF-writer horizontal coordinate with its exact device coordinate
+    /// before [`Self::settle`], for runs whose glyphs the target draws as vector paths without
+    /// the text writer's page offset or adjustments.
+    fn use_device_xs(&mut self) {
+        for (glyph, &x) in self.glyphs.iter_mut().zip(&self.device_xs) {
+            glyph.x = x;
         }
     }
 
@@ -8115,5 +8182,164 @@ mod tests {
             assert_eq!(out.place(4), Some(dot * 141));
             assert_eq!(out.place(0), Some(dot * 100));
         }
+    }
+
+    #[test]
+    fn outlined_text_srgb_matches_float32_srgb_round_trip() {
+        use f_office_paint::Rgb;
+
+        // Check exact boundary transitions (drops vs non-drops) including isolated singularities.
+        for (input, expected) in [
+            (0_u8, 0_u8),
+            (10, 10),
+            (11, 10),
+            (12, 11),
+            (13, 12),
+            (14, 14),
+            (18, 17),
+            (23, 23),
+            (24, 23),
+            (25, 25),
+            (30, 30),
+            (31, 30),
+            (37, 36),
+            (38, 38),
+            (39, 38),
+            (47, 46),
+            (49, 48),
+            (51, 50),
+            (63, 62),
+            (64, 64),
+            (96, 96),
+            (97, 96),
+            (113, 113),
+            (114, 113),
+            (125, 124),
+            (127, 126),
+            (128, 128),
+            (131, 131),
+            (132, 131),
+            (186, 186),
+            (187, 186),
+            (188, 188),
+            (202, 202),
+            (214, 214),
+            (215, 214),
+            (216, 216),
+            (237, 237),
+            (240, 240),
+            (241, 240),
+            (242, 242),
+            (247, 246),
+            (252, 252),
+            (253, 252),
+            (255, 255),
+        ] {
+            let out = super::outlined_text_srgb(Rgb {
+                r: input,
+                g: input,
+                b: input,
+            });
+            assert_eq!(out.r, expected, "channel {input}");
+            assert_eq!(out.g, expected, "channel {input}");
+            assert_eq!(out.b, expected, "channel {input}");
+        }
+        // Verify full 0..=255 table matches IEC 61966-2-1 float32 sRGB -> linear -> sRGB -> floor.
+        for u in 0_u8..=255 {
+            let expected = if u == 0 || u == 255 {
+                u
+            } else {
+                let c = f32::from(u) / 255.0_f32;
+                let linear = if c <= 0.04045_f32 {
+                    c / 12.92_f32
+                } else {
+                    ((c + 0.055_f32) / 1.055_f32).powf(2.4_f32)
+                };
+                let srgb = if linear <= 0.003_130_8_f32 {
+                    linear * 12.92_f32
+                } else {
+                    1.055_f32 * linear.powf(1.0_f32 / 2.4_f32) - 0.055_f32
+                };
+                let floored = (srgb * 255.0_f32).floor();
+                if floored < f32::from(u) { u - 1 } else { u }
+            };
+            let got = super::outlined_text_srgb(Rgb { r: u, g: u, b: u }).r;
+            assert_eq!(got, expected, "channel {u}");
+        }
+    }
+
+    #[test]
+    fn outlined_run_keeps_device_places_and_srgb_colors_under_theme_outline() {
+        use crate::layout::testing::{NORMAL, pass_with};
+        use crate::numbering::Numbering;
+        use crate::profile::{Profile, Target};
+        use f_office_paint::{GroupPlaces, Item, Rgb};
+
+        let profile = Profile::of("word-win".parse::<Target>().unwrap()).unwrap();
+        let w14 = "http://schemas.microsoft.com/office/word/2010/wordml";
+        let body = format!(
+            concat!(
+                r#"<w:p><w:r><w:rPr><w:color w:val="F7CAAC"/><w:sz w:val="96"/>"#,
+                r#"<w14:textOutline xmlns:w14="{w14}" w14:w="11112"><w14:solidFill><w14:srgbClr w14:val="ED7D31"/></w14:solidFill></w14:textOutline>"#,
+                r#"</w:rPr><w:t>Sample</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:rPr><w:color w:val="F7CAAC"/><w:sz w:val="96"/></w:rPr><w:t>Sample</w:t></w:r></w:p>"#,
+            ),
+            w14 = w14
+        );
+        let mut list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            (profile.device(), profile.quirks().clone()),
+        )
+        .list;
+        profile.writer().finish(&mut list);
+        let items = list.pages()[0].items();
+        // First paragraph's outlined run sits inside GroupPlaces::Own with sRGB round-trip colors
+        // and exact 600-DPI dot coordinates (left margin 72.00 pt, zero horizontal writer offset).
+        let own_run = items.iter().find_map(|item| match item {
+            Item::Group(group) if group.places == GroupPlaces::Own => {
+                group.items.iter().find_map(|inner| match inner {
+                    Item::Glyphs(run) if run.outline.is_some() => Some(run),
+                    _ => None,
+                })
+            }
+            _ => None,
+        });
+        let own_run = own_run.expect("outlined run wrapped in GroupPlaces::Own");
+        assert_eq!(own_run.glyphs[0].x, Length::from_points(72).unwrap());
+        assert_eq!(
+            own_run.color,
+            Rgb {
+                r: 246,
+                g: 202,
+                b: 172,
+            }
+        );
+        assert_eq!(
+            own_run.outline.unwrap().color,
+            Rgb {
+                r: 237,
+                g: 124,
+                b: 48,
+            }
+        );
+        // Second paragraph's plain run stays a top-level GlyphRun with WriterOffset (> 72.00 pt)
+        // and unmodified fill color.
+        let plain_run = items.iter().find_map(|item| match item {
+            Item::Glyphs(run) if run.outline.is_none() => Some(run),
+            _ => None,
+        });
+        let plain_run = plain_run.expect("plain top-level GlyphRun");
+        assert!(plain_run.glyphs[0].x > Length::from_points(72).unwrap());
+        assert_eq!(
+            plain_run.color,
+            Rgb {
+                r: 247,
+                g: 202,
+                b: 172,
+            }
+        );
     }
 }
