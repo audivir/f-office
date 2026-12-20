@@ -3367,19 +3367,24 @@ impl Layout<'_> {
     }
 
     /// Scales glyph advances of synthetic bold faces inside turned frames (`tbRlV`, `tbRl`,
-    /// `btLr`) to whole font units via [`crate::text::Shaper::turned_bold_advance`], as spacing,
-    /// which the steps round on their own, and clears per-glyph counted font units of line
-    /// breaking when active.
+    /// `btLr`) and East Asian glyphs rotated in `lrTbV`/`tbV` cells to whole font units via
+    /// [`crate::text::Shaper::turned_bold_advance`], as spacing, which the steps round on their
+    /// own, and clears per-glyph counted font units of line breaking when active.
     fn adjust_turned_synthetic_bold(&self, pieces: &mut [Piece]) {
-        if !matches!(self.column.within, super::Within::TurnedFrame(..)) {
-            return;
-        }
+        let east_asian_only = match self.column.within {
+            super::Within::TurnedFrame(..) => false,
+            super::Within::Cell(_, _, super::CellGlyphs::EastAsianTurned) => true,
+            super::Within::Page | super::Within::Cell(_, _, super::CellGlyphs::Upright) => return,
+        };
         let faces = self.shaper.faces();
         for piece in pieces {
             let Piece::Glyph(glyph) = piece else {
                 continue;
             };
             if glyph.part {
+                continue;
+            }
+            if east_asian_only && !CharacterClass::EastAsianFont.contains(glyph.ch) {
                 continue;
             }
             if !faces

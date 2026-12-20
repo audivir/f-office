@@ -823,9 +823,12 @@ pub(crate) const CELL_V_ALIGN: &Values<VerticalAlign> = &Values::new(&[
 /// The direction of a cell's text (`w:textDirection`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TextDirection {
-    /// Upright, from left to right, line below line (`lrTb`).
+    /// Upright, from left to right, line below line (`lrTb`, `tb`).
     #[default]
     Upright,
+    /// Horizontal lines from left to right, line below line, with East Asian glyphs turned a
+    /// quarter to the left (`lrTbV`, `tbV`).
+    EastAsianHorizontal,
     /// Turned a quarter to the left: the text reads from bottom to top, and the lines stack from
     /// left to right (`btLr`).
     BottomToTop,
@@ -837,20 +840,28 @@ pub enum TextDirection {
     EastAsianTopToBottom,
 }
 
+impl TextDirection {
+    /// Whether lines run horizontally from left to right and stack top to bottom (`lrTb`, `tb`,
+    /// `lrTbV`, `tbV`), rather than in a quarter-turned frame.
+    pub(crate) const fn is_horizontal(self) -> bool {
+        matches!(self, Self::Upright | Self::EastAsianHorizontal)
+    }
+}
+
 /// `ST_TextDirection` of a cell, with the names of ECMA-376 first edition beside those of the
-/// Strict schema: the directions other than upright, `btLr`, `tbRl`, `rl`, `tbRlV` and `rlV` are
-/// drawn upright.
+/// Strict schema: the directions other than upright, `lrTbV`, `tbV`, `btLr`, `tbRl`, `rl`,
+/// `tbRlV` and `rlV` are drawn upright.
 pub(crate) const TEXT_DIRECTION: &Values<TextDirection> = &Values::new(&[
     own("lrTb", TextDirection::Upright),
     own("tb", TextDirection::Upright),
+    own("lrTbV", TextDirection::EastAsianHorizontal),
+    own("tbV", TextDirection::EastAsianHorizontal),
     own("btLr", TextDirection::BottomToTop),
     own("tbRl", TextDirection::TopToBottom),
     own("rl", TextDirection::TopToBottom),
     own("tbRlV", TextDirection::EastAsianTopToBottom),
     own("rlV", TextDirection::EastAsianTopToBottom),
     another("lr", TextDirection::Upright),
-    another("lrTbV", TextDirection::Upright),
-    another("tbV", TextDirection::Upright),
     another("tbLrV", TextDirection::Upright),
     another("lrV", TextDirection::Upright),
 ]);

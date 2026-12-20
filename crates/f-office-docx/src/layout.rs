@@ -1922,14 +1922,25 @@ enum Within {
     Page,
     /// An upright table cell, with the parts of the column's left edge (the table's leftmost
     /// grid line, the cell's grid line, and the part that lies inside the cell's edge, the
-    /// cell's left margin) and the whole-twip half of the cell's own left border that splits
-    /// that inner margin when summing the edge in fixed point.
-    Cell(CellEdgeParts, Length),
+    /// cell's left margin), the whole-twip half of the cell's own left border that splits that
+    /// inner margin when summing the edge in fixed point, and how East Asian glyphs orient on its
+    /// horizontal lines.
+    Cell(CellEdgeParts, Length, CellGlyphs),
     /// The frame of a turned cell, or of a text box whose body turns its text, whose lines run
     /// along the page's other axis, with whether its lines lie on the page's dots across the
     /// page, else on the frame's, the turn that takes the frame onto the page, and how its
     /// glyphs lie there.
     TurnedFrame(bool, f_office_paint::Turn, TurnedGlyphs),
+}
+
+/// How the glyphs of an upright horizontal table cell's lines orient on the page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CellGlyphs {
+    /// Every glyph lies upright (`lrTb`, `tb`).
+    Upright,
+    /// Glyphs of the East Asian font side turn a quarter to the left in place (`lrTbV`, `tbV`),
+    /// while non-East-Asian glyphs stay upright.
+    EastAsianTurned,
 }
 
 /// How the glyphs of a turned frame's lines lie on the page.
@@ -1979,7 +1990,7 @@ impl Within {
     /// The parts of the column's left edge in an upright table cell, or none outside one.
     const fn cell_edge(self) -> Option<CellEdgeParts> {
         match self {
-            Self::Cell(parts, _) => Some(parts),
+            Self::Cell(parts, _, _) => Some(parts),
             Self::Page | Self::TurnedFrame(..) => None,
         }
     }

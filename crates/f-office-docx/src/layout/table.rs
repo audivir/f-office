@@ -304,9 +304,10 @@ impl Slot<'_> {
         !self.upright() && !self.merged_above() && !self.merged_below
     }
 
-    /// Whether the slot's cell has upright text, without a text direction.
+    /// Whether the slot's cell lays its lines out horizontally (`lrTb`, `tb`, `lrTbV`, `tbV`),
+    /// rather than in a quarter-turned frame.
     fn upright(&self) -> bool {
-        self.cell.direction == crate::table::TextDirection::Upright
+        self.cell.direction.is_horizontal()
     }
 
     /// The text column of the cell, in the room that [`decisions::cell_text_room`] gives it.
@@ -347,6 +348,11 @@ impl Slot<'_> {
         } else {
             Length::ZERO
         };
+        let glyphs = if self.cell.direction == crate::table::TextDirection::EastAsianHorizontal {
+            super::CellGlyphs::EastAsianTurned
+        } else {
+            super::CellGlyphs::Upright
+        };
         Column {
             left: room.left,
             within: Within::Cell(
@@ -357,6 +363,7 @@ impl Slot<'_> {
                     outer: self.outer_place,
                 },
                 border_half,
+                glyphs,
             ),
             origin: Length::ZERO,
             width: room.width,
@@ -633,7 +640,7 @@ impl Layout<'_> {
         depth: usize,
     ) -> columns::CellContent {
         self.column.cell = Some(Rc::new(cell_style.style));
-        let turned = cell.direction != crate::table::TextDirection::Upright;
+        let turned = !cell.direction.is_horizontal();
         let margins = (cell_style.margin_left, cell_style.margin_right);
         let mut bounds = CellMeasureBounds::default();
         for block in cell.shown_blocks() {

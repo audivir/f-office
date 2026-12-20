@@ -83,7 +83,7 @@ impl Layout<'_> {
     /// page.
     pub(super) fn turned_content(&mut self, slot: &Slot, (top, bottom): (Length, Length)) {
         let (turn, stands) = match slot.cell.direction {
-            TextDirection::Upright => return,
+            TextDirection::Upright | TextDirection::EastAsianHorizontal => return,
             TextDirection::BottomToTop => (UP, false),
             TextDirection::TopToBottom => (DOWN, false),
             TextDirection::EastAsianTopToBottom => (DOWN, true),
@@ -263,7 +263,7 @@ impl Layout<'_> {
     /// line exactly half a dot past a whole dot takes the dot that the sum gives; none for other
     /// frames, and none where the device does not sum the side in fixed point.
     fn turned_side_rest(&self, upright: &Column, dots: bool) -> i64 {
-        let Within::Cell(parts, _) = upright.within else {
+        let Within::Cell(parts, _, _) = upright.within else {
             return 0;
         };
         let inner = parts.inner;

@@ -22,7 +22,7 @@ impl Layout<'_> {
     /// quirk is fixed point.
     pub(in crate::layout) fn column_dot(&self) -> Length {
         match self.column.within {
-            Within::Cell(parts, border_half) => {
+            Within::Cell(parts, border_half, _) => {
                 let inner = parts.inner;
                 let rest = inner - border_half;
                 // quirk: CenteredTablePlace::FixedPointHalf (src/quirks.rs)

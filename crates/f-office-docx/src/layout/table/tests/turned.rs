@@ -799,3 +799,123 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
     assert!(b0 > v0 && b0 - v0 < 25_400 / 2);
     assert!(b1 - b0 < v1 - v0);
 }
+
+fn collect_glyph_runs<'a>(
+    items: &'a [f_office_paint::Item],
+    out: &mut Vec<&'a f_office_paint::GlyphRun>,
+) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => out.push(run),
+            f_office_paint::Item::Group(group) => collect_glyph_runs(&group.items, out),
+            _ => {}
+        }
+    }
+}
+
+fn lrtbv_cell_package(dir: &str, runs: &str) -> f_office_opc::Package {
+    use crate::testing::WordParts;
+
+    let body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="3000" w:type="dxa"/><w:tblLayout w:type="fixed"/>"#,
+            r#"<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="0" w:type="dxa"/></w:tblCellMar>"#,
+            r#"</w:tblPr><w:tblGrid><w:gridCol w:w="3000"/></w:tblGrid>"#,
+            r#"<w:tr><w:trPr><w:trHeight w:val="1200" w:hRule="exact"/></w:trPr>"#,
+            r#"<w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:textDirection w:val="{dir}"/></w:tcPr>"#,
+            r#"<w:p>{runs}</w:p></w:tc></w:tr></w:tbl>"#,
+        ),
+        dir = dir,
+        runs = runs,
+    );
+    let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+    f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap()
+}
+
+#[test]
+fn lrtbv_and_tbv_turn_east_asian_glyphs_counterclockwise_on_horizontal_lines() {
+    let opts = crate::Options::default();
+    let arts = crate::ArtPictures::new();
+    let font = VertFont {
+        voy: Some(220),
+        synthetic_bold: false,
+    };
+    let mixed = r#"<w:r><w:rPr><w:sz w:val="36"/></w:rPr><w:t>AB</w:t></w:r><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>项目</w:t></w:r>"#;
+
+    let lrtbv = crate::layout(&lrtbv_cell_package("lrTbV", mixed), (&font, &arts), &opts).unwrap();
+    let tbv = crate::layout(&lrtbv_cell_package("tbV", mixed), (&font, &arts), &opts).unwrap();
+    assert_eq!(
+        (lrtbv.warnings.len(), tbv.warnings.len()),
+        (0, 0),
+        "lrTbV and tbV cell directions emit no unsupported-value warnings",
+    );
+    assert_eq!(lrtbv.value.pages()[0].items(), tbv.value.pages()[0].items());
+
+    let mut runs = Vec::new();
+    collect_glyph_runs(lrtbv.value.pages()[0].items(), &mut runs);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(
+        (runs[0].turn, runs[1].turn, runs[1].glyphs[0].y),
+        (None, Some(crate::layout::table::UP), runs[1].glyphs[1].y),
+    );
+    // Mixed sizes on one line: East Asian glyphs advance along +x and shift down from the
+    // baseline by their own face's across offset, not the taller 18pt Latin run's axis.
+    let dy = runs[1].glyphs[0].y - runs[0].glyphs[0].y;
+    assert!(
+        runs[1].glyphs[1].x > runs[1].glyphs[0].x
+            && dy > Length::ZERO
+            && dy < Length::from_units(25_400 * 2)
+    );
+}
+
+#[test]
+fn lrtbv_synthetic_bold_applies_turned_advance_shrink_and_origin_shift() {
+    let opts = crate::Options::default();
+    let arts = crate::ArtPictures::new();
+    let regular = crate::layout(
+        &lrtbv_cell_package(
+            "lrTbV",
+            r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>项目</w:t></w:r>"#,
+        ),
+        (
+            &VertFont {
+                voy: Some(220),
+                synthetic_bold: false,
+            },
+            &arts,
+        ),
+        &opts,
+    )
+    .unwrap()
+    .value;
+    let bold = crate::layout(
+        &lrtbv_cell_package(
+            "lrTbV",
+            r#"<w:r><w:rPr><w:b/><w:sz w:val="24"/></w:rPr><w:t>项目</w:t></w:r>"#,
+        ),
+        (
+            &VertFont {
+                voy: Some(220),
+                synthetic_bold: true,
+            },
+            &arts,
+        ),
+        &opts,
+    )
+    .unwrap()
+    .value;
+
+    let xs = |list: &f_office_paint::DisplayList| -> (i64, i64) {
+        let mut found = Vec::new();
+        collect_glyph_runs(list.pages()[0].items(), &mut found);
+        let out: Vec<i64> = found
+            .into_iter()
+            .flat_map(|run| run.glyphs.iter().map(|g| g.x.units()))
+            .collect();
+        (out[0], out[1])
+    };
+    let (p0, p1) = xs(&regular);
+    let (b0, b1) = xs(&bold);
+    assert!(b0 > p0 && b0 - p0 < 25_400 / 2);
+    assert!(b1 - b0 < p1 - p0);
+}

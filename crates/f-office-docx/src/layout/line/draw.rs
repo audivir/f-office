@@ -19,7 +19,7 @@ use crate::layout::floating::Size;
 use crate::layout::horizontal_runs::{self, HorizontalPlace};
 use crate::layout::metafile::PictureCut;
 use crate::layout::table::after;
-use crate::layout::{Layout, TurnedGlyphs, Within, decisions};
+use crate::layout::{CellGlyphs, Layout, TurnedGlyphs, Within, decisions};
 use crate::lines::{Line, Piece, Placed, Step, is_space, is_trailing_space};
 use crate::params;
 use crate::props::TabKind;
@@ -2290,6 +2290,27 @@ impl Layout<'_> {
             }
             (Some(axis), Within::TurnedFrame(_, turn, kind)) => {
                 items.extend(self.stand_upright(glyphs, face, (axis, turn, kind), upright_places));
+            }
+            (_, Within::Cell(_, _, CellGlyphs::EastAsianTurned))
+                if glyphs.glyphs.iter().any(|glyph| {
+                    glyphs
+                        .glyph_text(glyph)
+                        .and_then(|text| text.chars().next())
+                        .is_some_and(|ch| CharacterClass::EastAsianFont.contains(ch))
+                }) =>
+            {
+                let descent = face.scale(i64::from(face.metrics.descent));
+                let axis = (face.win_top() - descent).div_toward_zero(2);
+                items.extend(self.stand_upright(
+                    glyphs,
+                    face,
+                    (
+                        axis,
+                        crate::layout::table::DOWN,
+                        TurnedGlyphs::EastAsianUpright(Length::ZERO),
+                    ),
+                    upright_places,
+                ));
             }
             _ => items.extend(super::color_emoji::expand_color_glyph_run(
                 self.shaper.fonts(),
