@@ -2604,7 +2604,8 @@ pub enum PercentRest {
     /// As the columns of a table without percent columns share the table's width: a column that
     /// asks for twips keeps the larger of its width and its least width, and the columns that
     /// ask for nothing share what is left, where the columns in twips and the least widths of
-    /// the others fit the rest; else as `ByAsked`.
+    /// the others fit the rest; where they do not, as `TwipsOverWidth` says, or else as
+    /// `ByAsked`.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -2654,29 +2655,17 @@ pub enum TwipsOverWidth {
     /// width give up the rest in proportion to their slack, their width less their least width.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     TwipsBySlack,
-    /// As `TwipsBySlack`, but the columns that ask for a width narrow in proportion to their
-    /// widths, each at least its least width.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TwipsByWidth,
-    /// As `TwipsBySlack`, but the columns that ask for a width keep their widths from the first
-    /// while what is left holds the least widths of those after them, and the last takes the
-    /// rest.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TwipsFromFirst,
 }
-quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack, TwipsByWidth, TwipsFromFirst);
+quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack);
 
 /// How wide a table of automatic layout without a preferred width (`w:tblW` absent or `auto`)
 /// whose cells ask for a percent (`w:tcW` of type `pct`) is. Its implied width is the largest of
 /// each percent column's largest width over its percent and the other columns' widths over the
-/// percent that the percent columns leave, at most its room; the percent cells resolve against
-/// it (`layout/table/columns.rs`).
+/// percent that the percent columns leave, at most its room, where a table of percent columns
+/// alone takes the sum of its percents for the whole; the percent cells resolve against it
+/// (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ImpliedTableWidth {
     /// As wide as its columns: the other columns take what they ask for where the columns fit
@@ -2691,16 +2680,10 @@ pub enum ImpliedTableWidth {
     /// that preferred width.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Implied,
-    /// As wide as its room, its columns fitted to it as the columns of a table with that
-    /// preferred width.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    Room,
 }
-quirk!(ImpliedTableWidth: Columns, Implied, Room);
+quirk!(ImpliedTableWidth: Columns, Implied);
 
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).

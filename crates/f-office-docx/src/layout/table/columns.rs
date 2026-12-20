@@ -14,7 +14,7 @@ use f_office_units::{Length, div_round, div_round_i128};
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
-use crate::layout::decisions::{TableRules, TwipsNarrowing};
+use crate::layout::decisions::TableRules;
 use crate::mode::ModeRules;
 use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
@@ -2058,10 +2058,11 @@ fn scale_pct_around_other_min(
 
 /// The widths of `specs` fitted to `target` where some columns ask for a width and some for
 /// nothing: each column that asks for a width at the larger of its width and its least width,
-/// and the columns that ask for nothing fitted to what is left. Where those do not fit, the
-/// columns that ask for nothing, if any, keep their least widths and the others narrow as `rules`
-/// says ([`narrow_asked_columns`]); `None` where the target narrows every column in proportion to
-/// its slack, where no column asks for a width, or where every column does and they fit.
+/// and the columns that ask for nothing fitted to what is left. Where those do not fit and
+/// `rules` says so, the columns that ask for nothing, if any, keep their least widths and the
+/// others narrow to the rest ([`narrow_asked_columns`]); `None` where the target narrows every
+/// column in proportion to its slack, where no column asks for a width, or where every column
+/// does and they fit.
 fn fit_explicit_auto_tier(
     specs: &[ColumnSpec],
     target: Length,
@@ -2086,9 +2087,7 @@ fn fit_explicit_auto_tier(
         .filter_map(|&j| specs.get(j).map(|c| c.min))
         .collect();
     if exp_sum + auto_min.iter().copied().sum::<Length>() > target {
-        return rules
-            .twips_narrowing()
-            .and_then(|narrowing| narrow_asked_columns(specs, target, narrowing));
+        return rules.narrowed_asked_columns(|| narrow_asked_columns(specs, target));
     }
     if !has_auto {
         return None;
@@ -2113,13 +2112,10 @@ fn fit_explicit_auto_tier(
 /// The widths of `specs` in whole twips where its columns that ask for a width, each at the
 /// larger of its width and its least width, and the least widths of its columns that ask for
 /// nothing add up to more than `target`: the columns that ask for nothing keep their least
-/// widths, and the others narrow to what is left as `narrowing` says. `None` where what is left
-/// does not hold their least widths, or holds their widths.
-fn narrow_asked_columns(
-    specs: &[ColumnSpec],
-    target: Length,
-    narrowing: TwipsNarrowing,
-) -> Option<Vec<Length>> {
+/// widths, and the others narrow to what is left in proportion to their slack
+/// ([`narrow_by_slack`]). `None` where what is left does not hold their least widths, or holds
+/// their widths.
+fn narrow_asked_columns(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
     let least: Vec<i64> = specs.iter().map(|c| round_twip(c.min).max(0)).collect();
     let asked: Vec<Option<i64>> = specs
         .iter()
@@ -2141,12 +2137,7 @@ fn narrow_asked_columns(
     if left < floors.iter().sum::<i64>() || left >= widths.iter().sum::<i64>() {
         return None;
     }
-    let mut narrowed = match narrowing {
-        TwipsNarrowing::BySlack => narrow_by_slack(&widths, &floors, left),
-        TwipsNarrowing::ByWidth => narrow_by_width(&widths, &floors, left),
-        TwipsNarrowing::FromFirst => narrow_from_first(&widths, &floors, left),
-    }
-    .into_iter();
+    let mut narrowed = narrow_by_slack(&widths, &floors, left).into_iter();
     let out: Vec<i64> = asked
         .iter()
         .zip(least)
@@ -2166,66 +2157,6 @@ fn narrow_by_slack(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
         .collect();
     let takes = distribute_capped_round_lr(widths.iter().sum::<i64>() - total, &slacks);
     widths.iter().zip(takes).map(|(w, t)| w - t).collect()
-}
-
-/// `widths` narrowed to `total` in proportion to themselves, each at least its floor: a width
-/// whose share falls below its floor keeps the floor, and the others share the rest. Each share
-/// is rounded to the nearest twip, a half up, and the twips left go from the first on.
-fn narrow_by_width(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
-    let mut held = vec![false; widths.len()];
-    loop {
-        let kept: i64 = floors
-            .iter()
-            .zip(&held)
-            .filter(|(_, held)| **held)
-            .map(|(&f, _)| f)
-            .sum();
-        let weights: Vec<i64> = widths
-            .iter()
-            .zip(&held)
-            .map(|(&w, &held)| if held { 0 } else { w })
-            .collect();
-        let shares = distribute_capped_round_lr(total - kept, &weights);
-        let mut capped = false;
-        for ((held, &share), &floor) in held.iter_mut().zip(&shares).zip(floors) {
-            if !*held && share < floor {
-                *held = true;
-                capped = true;
-            }
-        }
-        if !capped {
-            return shares
-                .iter()
-                .zip(floors)
-                .zip(&held)
-                .map(|((&share, &floor), &held)| if held { floor } else { share })
-                .collect();
-        }
-    }
-}
-
-/// `widths` narrowed to `total` from the first: each keeps its width while what is left holds
-/// the floors of those after it, else takes what is left above them, and the last takes the
-/// rest.
-fn narrow_from_first(widths: &[i64], floors: &[i64], total: i64) -> Vec<i64> {
-    let mut left = total;
-    let mut after: i64 = floors.iter().sum();
-    let count = widths.len();
-    widths
-        .iter()
-        .zip(floors)
-        .enumerate()
-        .map(|(index, (&width, &floor))| {
-            after -= floor;
-            let take = if index + 1 == count {
-                left
-            } else {
-                width.min(left - after)
-            };
-            left -= take;
-            take
-        })
-        .collect()
 }
 
 impl TableGrid<'_> {
@@ -2700,7 +2631,7 @@ impl TableGrid<'_> {
         let mut scanned = scan_rows(self, ncols, cells);
         let preferred = preferred.or_else(|| {
             let implied = implied_auto_pct_target(&scanned, all_percent(&scanned), room);
-            self.table_rules.implied_table_width(implied, room)
+            self.table_rules.implied_table_width(implied)
         });
         let all_pct_resolved =
             resolve_percent_widths(&mut scanned, preferred, room, &self.table_rules);
@@ -3371,16 +3302,17 @@ mod tests {
     }
 
     #[test]
-    fn two_columns_in_twips_narrow_by_slack_by_width_or_from_the_first() {
-        let (widths, floors) = ([3000, 2000], [600, 800]);
+    fn two_columns_in_twips_narrow_by_slack() {
         // 1,000 twips from the slacks 2,400 and 1,200: 667 and 333.
-        assert_eq!(narrow_by_slack(&widths, &floors, 4000), vec![2333, 1667]);
-        assert_eq!(narrow_by_width(&widths, &floors, 4000), vec![2400, 1600]);
-        assert_eq!(narrow_from_first(&widths, &floors, 4000), vec![3000, 1000]);
-        // Of 3,000 twips by width the second would take 1,200, under its floor of 1,600.
         assert_eq!(
-            narrow_by_width(&widths, &[600, 1600], 3000),
-            vec![1400, 1600]
+            narrow_by_slack(&[3000, 2000], &[600, 800], 4000),
+            vec![2333, 1667]
+        );
+        // 1,001 twips from the slacks 1,000 and 1,000: 500.5 each, the half up, and the twip
+        // over the excess given back by the first.
+        assert_eq!(
+            narrow_by_slack(&[2000, 2000], &[1000, 1000], 2999),
+            vec![1500, 1499]
         );
     }
 
