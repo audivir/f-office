@@ -2629,7 +2629,7 @@ pub enum LeftLineRoom {
     /// The half rounded up to whole twips, as the right line's half: a line of 15 twips takes 8.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     UpToTwip,
 }
 quirk!(LeftLineRoom: Exact, UpToTwip);

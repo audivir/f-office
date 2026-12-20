@@ -2552,16 +2552,14 @@ impl TableGrid<'_> {
             return Some(column.width + end.margins.left - indent - self.edge_shift(rules));
         }
         let (left, right) = outer_room_edges(first, end, rules);
-        if !rules.aligns_table_edge() && self.props.alignment == Some(TableAlignment::Center) {
-            return Some(column.width + left + right - indent);
+        let shift = self.indent_shift(rules);
+        if !rules.aligns_table_edge() {
+            if self.props.alignment == Some(TableAlignment::Center) {
+                return Some(column.width + left + right - indent);
+            }
+            return Some(column.width + right - indent - shift);
         }
-        let shift = if rules.aligns_table_edge() {
-            self.table_rules
-                .left_line_room(self.indent_shift(rules), -left)
-        } else {
-            self.indent_shift(rules)
-        };
-        Some(column.width + right - indent - shift)
+        Some(column.width + right - indent - self.table_rules.left_line_room(shift, -left))
     }
 
     /// Whether the table sets an explicit positive preferred width (`w:tblW`).
