@@ -1194,7 +1194,7 @@ pub(crate) fn read_line_style(
 }
 
 /// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes
-/// and the depth of its style. A side of a 3-D style is one line ([`Border::as_one_line`]).
+/// and the depth of its style.
 pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option<Border> {
     let dash = dash_of(reader.doc, side);
     let depth = reader
@@ -1205,7 +1205,7 @@ pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option
     read_border(reader, side).map(|border| Border {
         dash,
         depth,
-        ..border.as_one_line()
+        ..border
     })
 }
 

@@ -21,7 +21,10 @@ const LINE: [i64; 4] = [1000, 2000, 30_000, 100];
 fn draw(layout: &mut Layout<'_>) {
     let [x, y, width, height] = LINE.map(Length::from_units);
     let at = f_office_paint::Point { x, y };
-    layout.push_line((border(), 0), super::line_rect(border(), at, width, height));
+    layout.push_line(
+        (border(), 0),
+        super::line_rect(border().color.drawn(), at, width, height),
+    );
 }
 
 /// The item of the line at [`LINE`].

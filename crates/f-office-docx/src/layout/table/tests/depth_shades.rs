@@ -155,3 +155,72 @@ fn covers_the_corners_of_a_spaced_table_s_outline_with_its_lines_across() {
     assert_eq!(color_at(&rects, (left, bottom)), Some(DARK));
     assert_eq!(color_at(&rects, (right, bottom)), Some(DARK));
 }
+
+#[test]
+fn draws_three_d_table_borders_as_three_touching_shaded_bands_under_bands_quirk() {
+    use crate::quirks::{CompoundTableLines, ThreeDBorders};
+
+    let render = |style: &str, spacing: &str, quirk: ThreeDBorders| -> Vec<([i64; 4], Rgb)> {
+        let mut sides = String::new();
+        for side in ["top", "left", "bottom", "right"] {
+            let _ = write!(
+                sides,
+                r#"<w:{side} w:val="{style}" w:sz="24" w:space="0" w:color="000000"/>"#
+            );
+        }
+        let props = format!("{spacing}<w:tblBorders>{sides}</w:tblBorders>");
+        let cell = p("a");
+        let body = table(&props, &[3000], &[("", &[cell.as_str()])]) + &p("z");
+        let target = on_base_with(|profile| {
+            profile
+                .with_variant(quirk)
+                .with_variant(CompoundTableLines::WholeBorder)
+        });
+        pass_with(&body, (NORMAL, None), None, Numbering::default(), target)
+            .list
+            .pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) => {
+                    let [x, y, width, height] = [r.x, r.y, r.width, r.height].map(Length::units);
+                    Some(([x, y, x + width, y + height], r.color))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+
+    let light = Rgb {
+        r: 192,
+        g: 192,
+        b: 192,
+    };
+    let mid = Rgb {
+        r: 96,
+        g: 96,
+        b: 96,
+    };
+    let dark = Rgb::BLACK;
+
+    // Collapsed table under ThreeDBorders::Bands: 3 touching bands (light, mid, dark for emboss;
+    // dark, mid, light for engrave) across both horizontal and vertical sides.
+    let emboss = render("threeDEmboss", "", ThreeDBorders::Bands);
+    let engrave = render("threeDEngrave", "", ThreeDBorders::Bands);
+    assert_eq!(runs(&emboss, true), [light, mid, dark, light, mid, dark]);
+    assert_eq!(runs(&emboss, false), [light, mid, dark, light, mid, dark]);
+    assert_eq!(runs(&engrave, true), [dark, mid, light, dark, mid, light]);
+
+    // Spaced table under ThreeDBorders::Bands: outline + cell box each keep 3 touching bands.
+    let spaced = render("threeDEmboss", SPACED, ThreeDBorders::Bands);
+    assert_eq!(
+        runs(&spaced, true),
+        [
+            light, mid, dark, light, mid, dark, light, mid, dark, light, mid, dark
+        ]
+    );
+
+    // Under ThreeDBorders::OneLine: collapses to a single black line.
+    let one = render("threeDEmboss", "", ThreeDBorders::OneLine);
+    assert_eq!(runs(&one, true), [dark, dark]);
+}

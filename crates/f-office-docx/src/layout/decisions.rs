@@ -1975,6 +1975,11 @@ impl TableRules {
     /// from it where the target holds a border's width in whole twips
     /// (`BorderWidthUnit::WholeTwips`), as it holds a paragraph border's.
     pub(in crate::layout) fn table_border(self, border: Border) -> Border {
+        // quirk: ThreeDBorders::OneLine (src/quirks.rs)
+        let border = match self.0.three_d_borders {
+            crate::quirks::ThreeDBorders::OneLine => border.as_one_line(),
+            crate::quirks::ThreeDBorders::Bands => border,
+        };
         match self.0.border_width_unit {
             BorderWidthUnit::EighthPoints => border,
             // quirk: BorderWidthUnit::WholeTwips (src/quirks.rs)

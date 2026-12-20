@@ -244,15 +244,17 @@ impl Layout<'_> {
         let line_top = self.top_line_dot(top, Length::ZERO);
         let height = self.top_line_end(as_wide, top) - line_top;
         let number = self.items.len();
-        for line in cell.sides.parts(CellSide::Right) {
+        for (line, color) in cell
+            .sides
+            .parts(CellSide::Right)
+            .iter()
+            .zip(vertical.line_colors())
+        {
             let at = Point {
                 x: line.start,
                 y: line_top,
             };
-            self.push_line(
-                (vertical, number),
-                line_rect(vertical, at, line.thick, height),
-            );
+            self.push_line((vertical, number), line_rect(color, at, line.thick, height));
         }
     }
 
@@ -295,9 +297,9 @@ impl Layout<'_> {
         for (border, side) in [(b.left, CellSide::Left), (b.right, CellSide::Right)] {
             let Some(border) = border else { continue };
             let number = self.items.len();
-            for part in slot.sides.parts(side) {
+            for (part, color) in slot.sides.parts(side).iter().zip(border.line_colors()) {
                 let at = Point { x: part.start, y };
-                self.push_line((border, number), line_rect(border, at, part.thick, height));
+                self.push_line((border, number), line_rect(color, at, part.thick, height));
             }
         }
     }
@@ -376,14 +378,18 @@ impl Layout<'_> {
     fn row_top_border(&mut self, border: Border, (x0, x1): (Length, Length), top: RowTop) {
         let device = self.device;
         let number = self.items.len();
-        for part in self.top_parts(border, top) {
+        for (part, color) in self
+            .top_parts(border, top)
+            .into_iter()
+            .zip(border.line_colors())
+        {
             let at = Point {
                 x: device.snap(x0),
                 y: part.start,
             };
             self.push_line(
                 (border, number),
-                line_rect(border, at, device.snap(x1 - x0), part.thick),
+                line_rect(color, at, device.snap(x1 - x0), part.thick),
             );
         }
     }
@@ -1441,7 +1447,7 @@ impl Layout<'_> {
         };
         let device = self.device;
         let number = self.items.len();
-        for (offset, thickness) in border.lines() {
+        for ((offset, thickness), color) in border.lines().into_iter().zip(border.line_colors()) {
             let x = device.snap(start.x + offset);
             let y0 = device.snap(start.y);
             let y1 = y0 + device.snap(length);
@@ -1452,7 +1458,7 @@ impl Layout<'_> {
             if to > from {
                 let at = Point { x, y: from };
                 let thick = device.table_line_thickness(thickness);
-                self.push_line((border, number), line_rect(border, at, thick, to - from));
+                self.push_line((border, number), line_rect(color, at, thick, to - from));
             }
         }
     }
@@ -1657,8 +1663,8 @@ impl Layout<'_> {
         ] {
             let Some(border) = border else { continue };
             let number = self.items.len();
-            for &line in slot.sides.parts(side) {
-                let found = self.run_on_to(border, line, (start, top));
+            for (&line, color) in slot.sides.parts(side).iter().zip(border.line_colors()) {
+                let found = self.run_on_to(border, color, line, (start, top));
                 let at = Point {
                     x: line.start,
                     y: found.unwrap_or(start),
@@ -1668,7 +1674,7 @@ impl Layout<'_> {
                 }
                 self.push_line(
                     (border, number),
-                    line_rect(border, at, line.thick, end - at.y),
+                    line_rect(color, at, line.thick, end - at.y),
                 );
             }
         }
@@ -1682,13 +1688,13 @@ impl Layout<'_> {
     fn run_on_to(
         &mut self,
         border: Border,
+        color: Rgb,
         line: LinePart,
         (start, top): (Length, Length),
     ) -> Option<Length> {
         if decisions::table_dash(&self.context.quirks, border.dash).is_some() {
             return None;
         }
-        let color = border.color.drawn();
         let found = (self.items.placed(0..self.items.len()))
             .filter_map(|(at, item)| match item {
                 Item::Rect(r)
@@ -1780,9 +1786,10 @@ impl Layout<'_> {
         let (left, length) = (self.device.snap(x0), self.device.snap(x1 - x0));
         self.bottom_parts(border, y)
             .into_iter()
-            .map(|part| {
+            .zip(border.line_colors())
+            .map(|(part, color)| {
                 line_rect(
-                    border,
+                    color,
                     Point {
                         x: left,
                         y: part.start,
@@ -1799,7 +1806,7 @@ impl Layout<'_> {
     fn border_rect(&mut self, border: Border, start: Point, length: Length, direction: Direction) {
         let device = self.device;
         let number = self.items.len();
-        for (offset, thickness) in border.lines() {
+        for ((offset, thickness), color) in border.lines().into_iter().zip(border.line_colors()) {
             let thick = device.table_line_thickness(thickness);
             let line = match direction {
                 Direction::Down => {
@@ -1807,14 +1814,14 @@ impl Layout<'_> {
                         x: device.snap(start.x + offset),
                         y: device.snap(start.y),
                     };
-                    line_rect(border, at, thick, device.snap(length))
+                    line_rect(color, at, thick, device.snap(length))
                 }
                 Direction::Across => {
                     let at = Point {
                         x: device.snap(start.x),
                         y: device.snap(start.y + offset),
                     };
-                    line_rect(border, at, device.snap(length), thick)
+                    line_rect(color, at, device.snap(length), thick)
                 }
             };
             self.push_line((border, number), line);
@@ -1969,15 +1976,14 @@ impl Layout<'_> {
     }
 }
 
-/// The filled rectangle of a border line from `at`, `width` across and `height` down, in the
-/// border's color as drawn.
-fn line_rect(border: Border, at: Point, width: Length, height: Length) -> Rect {
+/// The filled rectangle of a border line from `at`, `width` across and `height` down, in `color`.
+fn line_rect(color: Rgb, at: Point, width: Length, height: Length) -> Rect {
     Rect {
         x: at.x,
         y: at.y,
         width,
         height,
-        color: border.color.drawn(),
+        color,
     }
 }
 
