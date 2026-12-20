@@ -3367,9 +3367,9 @@ impl Layout<'_> {
     }
 
     /// Scales glyph advances of synthetic bold faces inside turned frames (`tbRlV`, `tbRl`,
-    /// `btLr`) to whole font units via [`crate::text::Shaper::turned_bold_advance`], as spacing,
-    /// which the steps round on their own, and clears per-glyph counted font units of line
-    /// breaking when active.
+    /// `btLr`) via [`crate::text::Shaper::turned_bold_advance`], as spacing, which the steps
+    /// round on their own, and clears per-glyph counted font units of line breaking when
+    /// active.
     fn adjust_turned_synthetic_bold(&self, pieces: &mut [Piece]) {
         if !matches!(self.column.within, super::Within::TurnedFrame(..)) {
             return;
@@ -3389,7 +3389,7 @@ impl Layout<'_> {
                 continue;
             }
             let base = glyph.advance - glyph.spacing - glyph.kerning - glyph.auto_space;
-            let Some(scaled) = self.shaper.turned_bold_advance(glyph, base) else {
+            let Some(scaled) = self.shaper.turned_bold_advance(base) else {
                 return;
             };
             let delta = scaled - base;

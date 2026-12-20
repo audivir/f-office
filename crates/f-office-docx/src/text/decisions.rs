@@ -809,30 +809,22 @@ impl ShaperSettings {
     }
 
     /// The advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
-    /// whose regular advance is `base`, in a face of `units_per_em` at `size`, under
-    /// `SyntheticBoldWidth::CountsAFontUnit`: the regular advance less a fifty-first of it, in
-    /// whole font units of the face to the nearest, a half up. The edge check counts one font
-    /// unit of the face beside it, as on a horizontal line (`bold_counted_unit`). `None` under
-    /// the other variants and for a size or units per em that is not positive.
-    pub(crate) fn turned_bold_advance(
-        self,
-        base: Length,
-        size: Length,
-        units_per_em: i64,
-    ) -> Option<Length> {
-        self.bold_counted_unit(size.units(), units_per_em)?;
-        if size.units() <= 0 || units_per_em <= 0 {
-            return None;
-        }
+    /// whose regular advance is `base`, under `SyntheticBoldWidth::CountsAFontUnit`: the regular
+    /// advance less a fifty-first of it, to the nearest of its
+    /// [`crate::params::TURNED_BOLD_ADVANCE_PARTS`] parts (251/256 of it), in every face. The
+    /// edge check counts one font unit of the face beside it, as on a horizontal line
+    /// (`bold_counted_unit`). `None` under the other variants.
+    pub(crate) fn turned_bold_advance(self, base: Length) -> Option<Length> {
+        self.bold_counted_unit(base.units(), 1)?;
         let parts = i128::from(crate::params::SYNTHETIC_BOLD_PARTS);
-        let (size, units_per_em) = (i128::from(size.units()), i128::from(units_per_em));
-        let units = f_office_units::div_round_i128(
-            i128::from(base.units()) * units_per_em * parts,
-            size * (parts + 1),
-        );
-        i64::try_from(f_office_units::div_round_i128(units * size, units_per_em))
-            .ok()
-            .map(Length::from_units)
+        let steps = i128::from(crate::params::TURNED_BOLD_ADVANCE_PARTS);
+        let kept = f_office_units::div_round_i128(steps * parts, parts + 1);
+        i64::try_from(f_office_units::div_round_i128(
+            i128::from(base.units()) * kept,
+            steps,
+        ))
+        .ok()
+        .map(Length::from_units)
     }
 
     /// Downward vertical-origin shift for an upright East Asian glyph of a synthetic bold face
