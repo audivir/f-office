@@ -5,15 +5,15 @@ use std::fmt::Write as _;
 
 use f_office_drawingml::shape::ShapeLook;
 use f_office_paint::{Group, GroupClip, Item, Point, Rgb, stroke};
-use f_office_units::scale::{DRAWING_WHOLE, HALF_POINTS_PER_POINT};
 use f_office_units::{Edges, Length};
 
 use super::labels::ChartText;
+use super::title::script_run_size_and_lift;
 use super::trendline_math::{Fixed, compute_r_squared, fit_polynomial};
 use super::{Across, BarDirection, Layout, ValueAxis, path};
 use crate::chart::{
     ChartGroup, Columns, Decimal, Series, Trendline, TrendlineLabel, TrendlineRichRun,
-    TrendlineType,
+    TrendlineType, title_size_length,
 };
 use crate::params::{
     CHART_DATA_LABEL_GAP, CHART_DATA_LABEL_INSETS, CHART_TRENDLINE_CURVE_SAMPLES,
@@ -618,17 +618,23 @@ impl Layout<'_> {
         let mut width = Length::ZERO;
         for run in runs {
             let base_sz = run.size.unwrap_or(lbl.size);
+            let base_len = title_size_length(base_sz, None);
+            let (drawn_len, y_lift) = script_run_size_and_lift(base_len, run.baseline);
             let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
-            let eff_sz = if run.baseline != 0 {
-                (base_sz * scale_num + scale_den / 2) / scale_den
+            let (eff_sz, exact_size) = if run.baseline != 0 {
+                (
+                    (base_sz * scale_num + scale_den / 2) / scale_den,
+                    Some(drawn_len),
+                )
             } else {
-                base_sz
+                (base_sz, None)
             };
             let run_font = run.font.clone().unwrap_or_else(|| lbl.font.clone());
             let props = RunProps {
                 font_ascii: Some(run_font.clone()),
                 font_hansi: Some(run_font),
                 size: Some(eff_sz),
+                exact_size,
                 bold: run.bold.unwrap_or(lbl.bold).then_some(true),
                 italic: run.italic.unwrap_or(lbl.italic).then_some(true),
                 ..RunProps::default()
@@ -639,8 +645,6 @@ impl Layout<'_> {
                 .map_or(default_color, |c| self.label_color(Some(c)));
             if let Some(text) = self.chart_text(&props, &run.text) {
                 width += text.width();
-                let base_units = base_sz * Length::UNITS_PER_POINT / HALF_POINTS_PER_POINT;
-                let y_lift = Length::from_units(base_units * run.baseline / DRAWING_WHOLE);
                 shaped_runs.push(ShapedTrendlineRun {
                     text,
                     color,

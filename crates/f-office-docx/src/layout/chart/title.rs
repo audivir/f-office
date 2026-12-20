@@ -9,18 +9,19 @@
 //! keeping their line slot ([`Layout::axis_title_items`]).
 
 use f_office_paint::{Item, Rgb};
-use f_office_units::scale::THOUSANDTHS;
+use f_office_units::scale::{DRAWING_WHOLE, THOUSANDTHS};
 use f_office_units::{Edges, Length};
 
 use crate::chart::{
     AxisTitle, Columns, LayoutCorner, LayoutMode, LegendPlace, PlotPlace, Title, TitleAlong,
-    TitleParagraph, TitleRun, TitleText,
+    TitleParagraph, TitleRun, TitleText, title_size_length,
 };
 use crate::layout::Layout;
 use crate::params::{
     CHART_AXIS_TITLE_GAP, CHART_CATEGORY_TITLE_BOTTOM, CHART_LINES_LABEL_START,
     CHART_TITLE_CORNER_LEFT, CHART_TITLE_CORNER_TOP, CHART_TITLE_LINE_INSET,
-    CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_UNIT_LABEL_END, CHART_VALUE_TITLE_LEFT,
+    CHART_TITLE_LINE_SHARE, CHART_TITLE_LINE_TOP, CHART_TRENDLINE_SCRIPT_SCALE,
+    CHART_UNIT_LABEL_END, CHART_VALUE_TITLE_LEFT,
 };
 use crate::props::RunProps;
 
@@ -104,7 +105,7 @@ impl Layout<'_> {
             for run in line.runs {
                 let width = run.text.width();
                 run.text
-                    .push_items(cursor, baseline, run.color, &mut items)?;
+                    .push_items(cursor, baseline - run.y_lift, run.color, &mut items)?;
                 cursor += width;
             }
             box_top += height;
@@ -287,7 +288,11 @@ impl Layout<'_> {
                 Some(text) => {
                     let width = text.width();
                     StyledTitleLine {
-                        runs: vec![ShapedTitleRun { text, color }],
+                        runs: vec![ShapedTitleRun {
+                            text,
+                            color,
+                            y_lift: Length::ZERO,
+                        }],
                         width,
                         height: metrics.single_line,
                         descent,
@@ -404,29 +409,17 @@ impl Layout<'_> {
             (axis, plot, frame),
             (max_width, block),
         )?;
-        let mut box_x = if corner_top.is_some() {
+        let placed_left = if corner_top.is_some() {
             box_left
         } else {
             box_left + inset
         };
-        let mut items = Vec::with_capacity(lines.len());
-        for line in lines {
-            let baseline_x = box_x + line.height - line.descent;
-            let mut cursor_y =
-                left_title_along(title.along, plot, corner_top, (max_width, line.width));
-            for run in line.runs {
-                let width = run.text.width();
-                run.text.push_turned_items(
-                    (baseline_x, cursor_y),
-                    (UPWARD, run.color),
-                    |reached| Some((Length::ZERO, -reached)),
-                    &mut items,
-                )?;
-                cursor_y -= width;
-            }
-            box_x += line.height;
-        }
-        Some(items)
+        paint_upward_axis_title(
+            lines,
+            (placed_left, max_width),
+            (plot, corner_top),
+            title.along,
+        )
     }
 
     /// Computes `(box_left, manual_box_top)` for a left upward axis title.
@@ -529,7 +522,7 @@ impl Layout<'_> {
             for run in line.runs {
                 let width = run.text.width();
                 run.text
-                    .push_items(cursor_x, baseline, run.color, &mut items)?;
+                    .push_items(cursor_x, baseline - run.y_lift, run.color, &mut items)?;
                 cursor_x += width;
             }
             box_y += line.height;
@@ -776,7 +769,7 @@ impl Layout<'_> {
                 seg_end += 1;
             }
             let run = para.runs.get(run_idx)?;
-            let props = styled_run_props(run);
+            let (props, _) = styled_run_drawn_props(run);
             total += self.chart_text(&props, text.get(pos..seg_end)?)?.width();
             pos = seg_end;
         }
@@ -802,12 +795,13 @@ impl Layout<'_> {
                 seg_end += 1;
             }
             let run = para.runs.get(run_idx)?;
-            let props = styled_run_props(run);
+            let (props, y_lift) = styled_run_drawn_props(run);
             let shaped = self.chart_text(&props, full.get(pos..seg_end)?)?;
             width += shaped.width();
             runs.push(ShapedTitleRun {
                 text: shaped,
                 color: self.label_color(run.fill.as_ref()),
+                y_lift,
             });
             pos = seg_end;
         }
@@ -1011,6 +1005,8 @@ fn corner_place_width(
 struct ShapedTitleRun {
     text: ChartText,
     color: Rgb,
+    /// Perpendicular baseline shift: positive lifts toward ascent, negative lowers toward descent.
+    y_lift: Length,
 }
 
 /// One laid-out line of a mixed-format chart or axis title.
@@ -1090,7 +1086,7 @@ fn paint_upward_axis_title(
         for run in line.runs {
             let width = run.text.width();
             run.text.push_turned_items(
-                (baseline_x, cursor_y),
+                (baseline_x - run.y_lift, cursor_y),
                 (UPWARD, run.color),
                 |reached| Some((Length::ZERO, -reached)),
                 &mut items,
@@ -1120,7 +1116,7 @@ fn paint_downward_axis_title(
         for run in line.runs {
             let width = run.text.width();
             run.text.push_turned_items(
-                (baseline_x, cursor_y),
+                (baseline_x + run.y_lift, cursor_y),
                 (DOWNWARD, run.color),
                 |reached| Some((Length::ZERO, reached)),
                 &mut items,
@@ -1165,9 +1161,13 @@ pub(super) fn title_text_looks(
     for para in paragraphs {
         visit(&empty_paragraph_props(para, default_font), None);
         for run in &para.runs {
-            let props = styled_run_props(run);
-            visit(&props, None);
-            visit(&props, Some(&run.text));
+            let base = styled_run_props(run);
+            visit(&base, None);
+            let (drawn, _) = styled_run_drawn_props(run);
+            if run.baseline != 0 {
+                visit(&drawn, None);
+            }
+            visit(&drawn, Some(&run.text));
         }
     }
 }
@@ -1177,7 +1177,28 @@ pub(super) fn axis_title_looks(title: &AxisTitle, visit: &mut dyn FnMut(&RunProp
     title_text_looks(&title.text, &title.text.font, (title.size, None), visit);
 }
 
-/// Converts a [`TitleRun`] into [`RunProps`] for shaping.
+/// Returns `(drawn_size, baseline_lift)` for a chart text run with base size `base` and OOXML
+/// `a:rPr/@baseline` shift `baseline` (in thousandths of a percent).
+///
+/// Non-zero `baseline` scales the drawn glyph size to `2/3` of `base`
+/// ([`CHART_TRENDLINE_SCRIPT_SCALE`]) and shifts the baseline perpendicular to the reading
+/// direction by `base * baseline / DRAWING_WHOLE` (positive lifts toward ascent, negative lowers
+/// toward descent). Line-box height keeps the unscaled `base` size.
+pub(super) fn script_run_size_and_lift(base: Length, baseline: i64) -> (Length, Length) {
+    if baseline == 0 {
+        return (base, Length::ZERO);
+    }
+    let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
+    let scaled_units = (i128::from(base.units()) * i128::from(scale_num)
+        + i128::from(scale_den) / 2)
+        / i128::from(scale_den);
+    let lift_units = (i128::from(base.units()) * i128::from(baseline)) / i128::from(DRAWING_WHOLE);
+    let drawn = i64::try_from(scaled_units).map_or(base, Length::from_units);
+    let lift = i64::try_from(lift_units).map_or(Length::ZERO, Length::from_units);
+    (drawn, lift)
+}
+
+/// Converts a [`TitleRun`] into its unscaled [`RunProps`] for line-box metrics.
 fn styled_run_props(run: &TitleRun) -> RunProps {
     let (caps, small_caps, small_caps_form) = run.caps.run_caps();
     RunProps {
@@ -1195,6 +1216,21 @@ fn styled_run_props(run: &TitleRun) -> RunProps {
         kern: Some(run.kern),
         ..RunProps::default()
     }
+}
+
+/// Converts a [`TitleRun`] into its drawn [`RunProps`] and perpendicular baseline shift `y_lift`,
+/// scaling non-zero `baseline` runs to `2/3` of their base size via [`script_run_size_and_lift`].
+fn styled_run_drawn_props(run: &TitleRun) -> (RunProps, Length) {
+    let mut props = styled_run_props(run);
+    if run.baseline == 0 {
+        return (props, Length::ZERO);
+    }
+    let base = title_size_length(run.size, run.exact_size);
+    let (drawn, y_lift) = script_run_size_and_lift(base, run.baseline);
+    let (scale_num, scale_den) = CHART_TRENDLINE_SCRIPT_SCALE;
+    props.size = Some((run.size * scale_num + scale_den / 2) / scale_den);
+    props.exact_size = Some(drawn);
+    (props, y_lift)
 }
 
 /// Returns `(max_line_width, total_line_block, line_count)` for an axis title's shaped lines.

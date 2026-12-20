@@ -441,7 +441,7 @@ fn push_split_rich_run(
         .map(f_office_drawingml::boolean);
     let baseline = rpr
         .and_then(|r| doc.attribute(r, None, "baseline"))
-        .and_then(|s| s.parse::<i64>().ok())
+        .and_then(f_office_drawingml::color::percentage)
         .unwrap_or(0);
     let fill = rpr.and_then(|r| read_solid_fill(doc, r));
     let mut parts = text.split('\n').peekable();

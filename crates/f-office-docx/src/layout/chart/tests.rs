@@ -2377,6 +2377,7 @@ fn lays_out_mixed_format_chart_and_axis_titles() {
         italic: false,
         caps: crate::chart::TextCaps::None,
         fill: None,
+        baseline: 0,
     };
     let para = |runs: Vec<TitleRun>, default_size: i64| TitleParagraph {
         runs,
@@ -12193,6 +12194,7 @@ fn title_room_and_styled_lines_use_tallest_title_face_line_height() {
         font,
         complex: ComplexText::default(),
         fill: None,
+        baseline: 0,
     };
     let mixed_para = TitleParagraph {
         runs: vec![
@@ -13967,4 +13969,268 @@ fn draws_3d_perspective_axis_paths_and_serax_ticks() {
         .filter(|i| matches!(i, Item::Rect(r) if r.color == green))
         .count();
     assert_eq!(green_ticks, 4);
+}
+
+#[test]
+fn lays_out_chart_and_axis_title_baseline_shifts_and_script_scale() {
+    use crate::chart::{
+        AxisTitle, AxisTitles, SecondaryAxisTitle, TitleAlong, TitleParagraph, TitleRun, TitleText,
+    };
+
+    let run = |text: &str, size: i64, baseline: i64| TitleRun {
+        text: text.to_owned(),
+        size,
+        exact_size: None,
+        font: FontRef::MinorLatin,
+        complex: crate::chart::ComplexText::default(),
+        bold: false,
+        italic: false,
+        caps: crate::chart::TextCaps::None,
+        fill: None,
+        kern: 0,
+        baseline,
+    };
+    let para = |runs: Vec<TitleRun>, default_size: i64| TitleParagraph {
+        runs,
+        default_size,
+        default_exact_size: None,
+    };
+    let text = |lines: &[&str], styled: Vec<TitleParagraph>| TitleText {
+        bold: false,
+        styled_lines: Some(styled),
+        ..plain_title_text(lines)
+    };
+
+    let base_title = Title {
+        lines: 2,
+        size: 36,
+        exact_size: None,
+        font: FontRef::MinorLatin,
+        text: Some(text(
+            &["CO2m3", "SUP"],
+            vec![
+                para(
+                    vec![
+                        run("CO", 36, 0),
+                        run("2", 36, -25_000),
+                        run("m", 36, 0),
+                        run("3", 36, 30_000),
+                    ],
+                    36,
+                ),
+                para(vec![run("SUP", 36, 30_000)], 36),
+            ],
+        )),
+        corner: None,
+        overlay: false,
+    };
+    let mut chart = columns(219, -27);
+    chart.axis_titles = AxisTitles::Drawn {
+        value: Some(Box::new(AxisTitle {
+            size: 20,
+            text: text(
+                &["H2O-1"],
+                vec![para(
+                    vec![
+                        run("H", 20, 0),
+                        run("2", 20, -25_000),
+                        run("O", 20, 0),
+                        run("-1", 20, 30_000),
+                    ],
+                    20,
+                )],
+            ),
+            corner: None,
+            along: TitleAlong::Middle,
+            overlay: false,
+        })),
+        category: Some(Box::new(AxisTitle {
+            size: 20,
+            text: text(
+                &["X0y2"],
+                vec![para(
+                    vec![
+                        run("X", 20, 0),
+                        run("0", 20, -25_000),
+                        run("y", 20, 0),
+                        run("2", 20, 30_000),
+                    ],
+                    20,
+                )],
+            ),
+            corner: None,
+            along: TitleAlong::Middle,
+            overlay: false,
+        })),
+    };
+    let frame = Edges {
+        left: points(72),
+        top: points(85),
+        right: points(504),
+        bottom: points(337),
+    };
+    with_layout_on(
+        |p| p.with_variant(ChartPlotArea::FontLines),
+        |layout| {
+            // Line-box height uses the unscaled 18pt line height for both lines (even all-sup).
+            let h18 = layout.chart_line(&chart, 36).unwrap();
+            let block = layout
+                .title_block_height(&base_title, &chart.font, frame)
+                .unwrap();
+            assert_eq!(block, h18 + h18);
+
+            // Horizontal chart title: +30000 lifts by 18 * 0.30 = 5.4pt (-y), -25000 lowers by 4.5pt (+y).
+            let items = layout.chart_title(&base_title, frame).unwrap();
+            let glyph_runs: Vec<_> = items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Glyphs(g) => Some(g),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(glyph_runs.len(), 5);
+            let y_base = glyph_runs[0].glyphs[0].y;
+            let y_sub = glyph_runs[1].glyphs[0].y;
+            let y_sup = glyph_runs[3].glyphs[0].y;
+            let y_line2_sup = glyph_runs[4].glyphs[0].y;
+            assert_eq!(
+                y_sub - y_base,
+                Length::from_units(18 * Length::UNITS_PER_POINT * 25 / 100)
+            );
+            assert_eq!(
+                y_base - y_sup,
+                Length::from_units(18 * Length::UNITS_PER_POINT * 30 / 100)
+            );
+            assert_eq!(
+                (y_base + h18) - y_line2_sup,
+                Length::from_units(18 * Length::UNITS_PER_POINT * 30 / 100)
+            );
+            assert_eq!(glyph_runs[1].size, points(12));
+            assert_eq!(glyph_runs[3].size, points(12));
+
+            // Left upward (-90 deg) axis title: +30000 shifts left (-x by 3.0pt), -25000 right (+x by 2.5pt).
+            let plot = Edges {
+                left: points(110),
+                top: points(100),
+                right: points(480),
+                bottom: points(280),
+            };
+            let axis = ValueAxis::of(&chart).unwrap();
+            let ax_items = layout
+                .axis_title_items(&chart, (&axis, plot), frame)
+                .unwrap();
+            let turned: Vec<_> = ax_items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Glyphs(g) if g.turn.is_some() => Some(g),
+                    _ => None,
+                })
+                .collect();
+            // 4 runs in left axis title ("H", "2", "O", "-1") -> check x baseline shifts.
+            let x_base = turned[0].glyphs[0].x;
+            let x_sub = turned[1].glyphs[0].x;
+            let x_sup = turned[3].glyphs[0].x;
+            assert_eq!(
+                x_sub - x_base,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 25 / 100)
+            );
+            assert_eq!(
+                x_base - x_sup,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 30 / 100)
+            );
+
+            // Bottom horizontal axis title: +30000 lifts (-y by 3.0pt), -25000 lowers (+y by 2.5pt).
+            let upright: Vec<_> = ax_items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Glyphs(g) if g.turn.is_none() => Some(g),
+                    _ => None,
+                })
+                .collect();
+            let bx_base = upright[0].glyphs[0].y;
+            let bx_sub = upright[1].glyphs[0].y;
+            let bx_sup = upright[3].glyphs[0].y;
+            assert_eq!(
+                bx_sub - bx_base,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 25 / 100)
+            );
+            assert_eq!(
+                bx_base - bx_sup,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 30 / 100)
+            );
+
+            // Secondary right downward (+90 deg) axis title: +30000 shifts right (+x), -25000 left (-x).
+            let mut sec_chart = chart.clone();
+            sec_chart.secondary_axis = Some(Box::new(crate::chart::SecondaryValueAxis {
+                scale: crate::chart::SetScale::default(),
+                format: crate::chart::LabelFormat::all_digits(),
+                label_size: 18,
+                font: FontRef::MinorLatin,
+                style: crate::chart::AxisTextStyle::default(),
+                label_fill: None,
+                line: f_office_drawingml::shape::ShapeLook::plain(
+                    f_office_drawingml::shape::Geometry::Line,
+                    None,
+                    None,
+                ),
+                ticks: crate::chart::AxisTicks::default(),
+                labels_hidden: false,
+                display_units: None,
+                title: Some(SecondaryAxisTitle {
+                    title: AxisTitle {
+                        size: 20,
+                        text: text(
+                            &["Sn0"],
+                            vec![para(
+                                vec![run("S", 20, 0), run("n", 20, 30_000), run("0", 20, -25_000)],
+                                20,
+                            )],
+                        ),
+                        corner: None,
+                        along: TitleAlong::Middle,
+                        overlay: false,
+                    },
+                    upward: false,
+                }),
+                unit_label: None,
+                gridlines: None,
+                category_crossing: crate::chart::CategoryCrossing::AutoZero,
+            }));
+            let sec_items = layout
+                .secondary_axis_title_items(&sec_chart, Some(&axis), plot, frame)
+                .unwrap();
+            let sec_turned: Vec<_> = sec_items
+                .iter()
+                .filter_map(|i| match i {
+                    Item::Glyphs(g) if g.turn.is_some() => Some(g),
+                    _ => None,
+                })
+                .collect();
+            let sx_base = sec_turned[0].glyphs[0].x;
+            let sx_sup = sec_turned[1].glyphs[0].x;
+            let sx_sub = sec_turned[2].glyphs[0].x;
+            assert_eq!(
+                sx_sup - sx_base,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 30 / 100)
+            );
+            assert_eq!(
+                sx_base - sx_sub,
+                Length::from_units(10 * Length::UNITS_PER_POINT * 25 / 100)
+            );
+
+            // title_text_looks visits both unscaled base look and 2/3-scaled script look.
+            let mut visited_exact = Vec::new();
+            super::title::title_text_looks(
+                base_title.text.as_ref().unwrap(),
+                &base_title.font,
+                (base_title.size, base_title.exact_size),
+                &mut |props, txt| {
+                    if txt.is_some() {
+                        visited_exact.push(props.exact_size);
+                    }
+                },
+            );
+            assert!(visited_exact.contains(&Some(points(12))));
+        },
+    );
 }

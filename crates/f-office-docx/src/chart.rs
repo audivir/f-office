@@ -3504,6 +3504,9 @@ pub(crate) struct TitleRun {
     /// The smallest size at which the run's characters are kerned, in half-points; 0 kerns no
     /// size.
     pub(crate) kern: i64,
+    /// Baseline shift in thousandths of a percent (`a:rPr/@baseline`, ECMA-376 Part 1, 21.1.2.3.9),
+    /// e.g. `30_000` for superscript or `-25_000` for subscript; `0` for normal baseline.
+    pub(crate) baseline: i64,
 }
 
 /// Effect override on a chart series or point (`a:outerShdw` or `a:sp3d/a:bevelT`).
@@ -4706,7 +4709,29 @@ struct RawTitleRun {
 /// One paragraph or newline-split line of a mixed-format title before the chart's text defaults.
 struct RawTitleLine {
     runs: Vec<RawTitleRun>,
-    default_size: Option<i64>,
+    default_size: Option<TitleSize>,
+}
+
+/// A title or run font size parsed from DrawingML hundredths of a point (`sz`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TitleSize {
+    /// Truncated half-point size for targets that do not use sub-half-point overrides.
+    half_points: i64,
+    /// Exact length when `sz` is not a whole multiple of half-points (e.g. `sz="1093"` -> 10.93 pt).
+    exact: Option<Length>,
+}
+
+impl TitleSize {
+    fn from_hundredths(hundredths: i64) -> Self {
+        let half_points = hundredths * HALF_POINTS_PER_POINT / PERCENT;
+        let exact = (hundredths > 0 && hundredths * HALF_POINTS_PER_POINT % PERCENT != 0)
+            .then(|| Length::from_units(hundredths * (Length::UNITS_PER_POINT / PERCENT)));
+        Self { half_points, exact }
+    }
+
+    const fn pair(self) -> (i64, Option<Length>) {
+        (self.half_points, self.exact)
+    }
 }
 
 /// The text of a chart's own title, as its part writes it.
@@ -4735,7 +4760,7 @@ impl OwnText {
             Self::Styled(raw) => {
                 let fallback = text.scaled_title_size(rules);
                 Some(resolve_styled_lines(raw, text, |s| {
-                    s.map_or(fallback, |hp| (hp, None))
+                    s.map_or(fallback, TitleSize::pair)
                 }))
             }
             Self::Placeholder(series) => rules
@@ -4751,7 +4776,7 @@ impl OwnText {
 fn resolve_styled_lines(
     raw: Vec<RawTitleLine>,
     text: &ChartText,
-    resolve_size: impl Fn(Option<i64>) -> (i64, Option<Length>),
+    resolve_size: impl Fn(Option<TitleSize>) -> (i64, Option<Length>),
 ) -> ResolvedTitleLines {
     let default_bold = text.bold.unwrap_or(true);
     let mut plain = Vec::with_capacity(raw.len());
@@ -4776,6 +4801,7 @@ fn resolve_styled_lines(
                 caps: TextCaps::drawn(run.props.caps, text.caps),
                 fill: run.props.fill,
                 kern: text.title_kern(run.props.kern),
+                baseline: run.props.baseline.unwrap_or(0),
             });
         }
         plain.push(joined);
@@ -4800,8 +4826,8 @@ struct TitleSeries {
 /// What one place of a title's text properties (`a:rPr` or `a:defRPr`) writes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct TitleProps {
-    /// The size (`sz`), in half-points.
-    size: Option<i64>,
+    /// The size (`sz`), preserving exact length when finer than half-points.
+    size: Option<TitleSize>,
     /// Whether it is bold (`b`).
     bold: Option<bool>,
     /// Whether it is italic (`i`).
@@ -4818,6 +4844,8 @@ struct TitleProps {
     fill: Option<DrawColor>,
     /// The smallest kerned size (`kern`), as [`PartReader::kerned_size`] reads it.
     kern: Option<KernedSize>,
+    /// Baseline shift (`baseline`), in thousandths of a percent (`ST_Percentage`).
+    baseline: Option<i64>,
 }
 
 impl TitleProps {
@@ -4835,7 +4863,7 @@ impl TitleProps {
         Self {
             size: reader
                 .or_missing_in(props, (None, "sz"), f_office_drawingml::integer)
-                .map(|hundredths| hundredths * HALF_POINTS_PER_POINT / PERCENT),
+                .map(TitleSize::from_hundredths),
             bold: flag("b"),
             italic: flag("i"),
             caps: TextCaps::read(doc, props),
@@ -4852,6 +4880,11 @@ impl TitleProps {
                 .child(props, A, "solidFill")
                 .and_then(|solid| DrawColor::read(doc, solid, warnings)),
             kern: reader.kerned_size(props),
+            baseline: reader.or_missing_in(
+                props,
+                (None, "baseline"),
+                f_office_drawingml::color::percentage,
+            ),
         }
     }
 
@@ -4867,6 +4900,7 @@ impl TitleProps {
             lang: self.lang.or_else(|| fallback.lang.clone()),
             fill: self.fill.or_else(|| fallback.fill.clone()),
             kern: self.kern.or(fallback.kern),
+            baseline: self.baseline.or(fallback.baseline),
         }
     }
 }
@@ -4895,7 +4929,11 @@ impl OwnTitle {
         let [run, _, own] = &places;
         let font = text.font(places.iter().find_map(|place| place.font.clone()));
         if !rules.draws_title_text() {
-            let size = run.size.or(own.size).ok_or(ChartReason::UnknownTitle)?;
+            let size = run
+                .size
+                .or(own.size)
+                .map(|s| s.half_points)
+                .ok_or(ChartReason::UnknownTitle)?;
             let title = Title {
                 lines,
                 size,
@@ -4911,7 +4949,7 @@ impl OwnTitle {
         let (size, exact_size) = places
             .iter()
             .find_map(|place| place.size)
-            .map_or_else(|| text.scaled_title_size(rules), |hp| (hp, None));
+            .map_or_else(|| text.scaled_title_size(rules), TitleSize::pair);
         let bold = places
             .iter()
             .find_map(|place| place.bold)
@@ -4970,7 +5008,9 @@ impl OwnTitle {
         }
         let (lines, styled_lines) = match shown {
             OwnText::Lines(lines) => (lines, None),
-            OwnText::Styled(raw) => resolve_styled_lines(raw, text, |s| (text.size(s), None)),
+            OwnText::Styled(raw) => resolve_styled_lines(raw, text, |s| {
+                s.map_or_else(|| (text.size(None), None), TitleSize::pair)
+            }),
             OwnText::Placeholder(_) | OwnText::Undrawn => return None,
         };
         if lines.is_empty() || !lines.iter().any(|line| !line.is_empty()) {
@@ -4982,7 +5022,11 @@ impl OwnTitle {
             .unwrap_or_else(|| text.bold.unwrap_or(true));
         warnings.extend(own, std::convert::identity);
         Some(AxisTitle {
-            size: text.size(places.iter().find_map(|place| place.size)),
+            size: text.size(
+                places
+                    .iter()
+                    .find_map(|place| place.size.map(|s| s.half_points)),
+            ),
             text: TitleText {
                 lines,
                 font: text.font(places.iter().find_map(|place| place.font.clone())),
@@ -10979,8 +11023,9 @@ fn title_lines(
     }
 }
 
-/// Returns `true` when every run in `lines` shares the first run's resolved [`TitleProps`] and
-/// every empty line's `default_size` agrees with that size (or is omitted).
+/// Returns `true` when every run in `lines` shares the first run's resolved [`TitleProps`] with
+/// no baseline shift and no sub-half-point size override, and every empty line's `default_size`
+/// agrees with that size (or is omitted).
 fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
     let Some(first) = lines
         .iter()
@@ -10988,6 +11033,9 @@ fn lines_are_uniform(lines: &[RawTitleLine]) -> bool {
     else {
         return true;
     };
+    if first.baseline.unwrap_or(0) != 0 || first.size.is_some_and(|s| s.exact.is_some()) {
+        return false;
+    }
     lines.iter().all(|line| {
         line.runs.iter().all(|run| run.props == *first)
             && (!line.runs.is_empty()
@@ -11056,7 +11104,7 @@ fn read_paragraph_runs(
 fn push_split_run(
     text: &str,
     props: &TitleProps,
-    default_size: Option<i64>,
+    default_size: Option<TitleSize>,
     current: &mut RawTitleLine,
     out: &mut Vec<RawTitleLine>,
 ) {
