@@ -1283,6 +1283,45 @@ fn fills_a_path_with_a_tiling_pattern_whose_cell_is_one_copy_of_the_picture() {
     assert_eq!(page.filled.len(), 1);
 }
 
+#[test]
+fn tiling_pattern_keeps_exact_step_far_from_page_origin() {
+    let at = |x, y| paint::Point { x: pt(x), y: pt(y) };
+    // A path near the bottom-right of an A4 page whose tile is anchored at (0, 0) with a 0.96 pt
+    // step must not suffer f32 cancellation against the path's anchor.
+    let commands = vec![
+        PathCommand::MoveTo(at(350, 700)),
+        PathCommand::LineTo(at(550, 700)),
+        PathCommand::LineTo(at(550, 780)),
+        PathCommand::LineTo(at(350, 780)),
+        PathCommand::Close,
+    ];
+    let step = Length::from_units(Length::UNITS_PER_POINT * 96 / 100);
+    let picture = encoded(gray(2, 2), image::ImageFormat::Png).unwrap();
+    let tiling = TilingItem::new(
+        commands,
+        paint::FillRule::NonZero,
+        paint::Point::default(),
+        (step, step),
+        None,
+        picture,
+    );
+    let list = DisplayList::new(vec![Page::new(
+        pt(595),
+        pt(842),
+        Orientation::Portrait,
+        vec![Item::Tiling(tiling)],
+    )]);
+    let page = &read(&write_pdf(&list, &FontDb::new()).unwrap())[0];
+    let [tiled] = page.tiled.as_slice() else {
+        panic!("not one tiling pattern: {:?}", page.tiled);
+    };
+    let [origin, across, up] = tiled.corners;
+    let dx = across.x - origin.x;
+    let dy = origin.y - up.y;
+    assert!((dx - 0.96).abs() < 1e-6, "dx={dx}");
+    assert!((dy - 0.96).abs() < 1e-6, "dy={dy}");
+}
+
 /// Checks that the colors of a shading's function at 21 places from its start to its end lie
 /// within 1 of the colors of `gradient` there.
 fn assert_colors_of(shaded: &Shaded, gradient: &GradientItem) {

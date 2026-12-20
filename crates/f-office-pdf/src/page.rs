@@ -487,17 +487,18 @@ fn fill_tiling<W: Write>(
         }
     };
     let anchor = path_fill_anchor(ctx, &item.commands);
-    let [origin, right, top] = [(0, 0), (1, 0), (0, 1)].map(|(across, up)| {
-        let (x, y) = copy_corner(item, across, up);
-        anchor.local(x, y)
-    });
-    let square = [
-        right.0 - origin.0,
-        right.1 - origin.1,
-        top.0 - origin.0,
-        top.1 - origin.1,
-        origin.0,
-        origin.1,
+    // Compute the tiling pattern matrix directly in PDF page space from exact Length differences
+    // so small tile steps (e.g. 0.96 pt) do not suffer catastrophic f32 cancellation against a
+    // far-away path anchor.
+    let [origin, right, top] =
+        [(0, 0), (1, 0), (0, 1)].map(|(across, up)| copy_corner(item, across, up));
+    let matrix = [
+        points(right.0 - origin.0),
+        points(origin.1 - right.1),
+        points(top.0 - origin.0),
+        points(origin.1 - top.1),
+        points(origin.0),
+        points(ctx.height - origin.1),
     ];
     let pattern_ref = state.pdf.alloc();
     let mut pattern_chunk = Chunk::new();
@@ -508,7 +509,7 @@ fn fill_tiling<W: Write>(
         .bbox(Rect::new(0.0, 0.0, 1.0, 1.0))
         .x_step(1.0)
         .y_step(1.0)
-        .matrix(then(square, anchor.matrix()));
+        .matrix(matrix);
     pattern.resources().x_objects().pair(Name(b"Im0"), xobj_ref);
     pattern.finish();
     state.pdf.emit(pattern_ref, &pattern_chunk)?;
@@ -559,20 +560,6 @@ fn copy_corner(item: &TilingItem, across: i64, up: i64) -> (Length, Length) {
         Length::from_units(i64::try_from(twice.div_euclid(2)).unwrap_or(i64::MAX))
     };
     (place(item.x, width, du), place(item.y, height, dv))
-}
-
-/// The matrix that maps by `first` and then by `second`.
-fn then(first: [f32; 6], second: [f32; 6]) -> [f32; 6] {
-    let [a1, b1, c1, d1, e1, f1] = first;
-    let [a2, b2, c2, d2, e2, f2] = second;
-    [
-        a1 * a2 + b1 * c2,
-        a1 * b2 + b1 * d2,
-        c1 * a2 + d1 * c2,
-        c1 * b2 + d1 * d2,
-        e1 * a2 + f1 * c2 + e2,
-        e1 * b2 + f1 * d2 + f2,
-    ]
 }
 
 /// Emits an axial (type 2) or a radial (type 3) shading object with the coordinates `coords`,
