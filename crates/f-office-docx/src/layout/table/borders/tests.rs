@@ -573,3 +573,200 @@ fn places_the_lines_across_a_box_from_the_dots_of_the_table_top_and_of_the_closi
     let first = edges(dots(2218, 1), dots(2400, 0), (wide, Length::ZERO));
     assert_eq!(first.top, Some((device.dots(2235), device.dots(4))));
 }
+
+/// A solid line of one line of the side `number` with the edges `[left, top, right, bottom]`, in
+/// units, drawn in `color`.
+fn solid(
+    number: usize,
+    [left, top, right, bottom]: [i64; 4],
+    color: f_office_paint::Rgb,
+) -> super::DrawnLine {
+    let u = Length::from_units;
+    super::DrawnLine {
+        edges: f_office_units::Edges {
+            left: u(left),
+            top: u(top),
+            right: u(right),
+            bottom: u(bottom),
+        },
+        color,
+        dash: None,
+        side: Some((number, border())),
+        closing: false,
+    }
+}
+
+/// The edges, in units, the color and the count of each junction square of the line across
+/// `across` and the line down `down`, on a target that draws a joint's square as its owner line
+/// does where `owned` says so.
+fn squares_of(
+    across: &super::DrawnLine,
+    down: &super::DrawnLine,
+    owned: bool,
+) -> Vec<([i64; 4], f_office_paint::Rgb, usize)> {
+    super::junctions(&[*across], &[*down], &[], owned)
+        .into_iter()
+        .map(|j| {
+            let e = j.edges;
+            (
+                [e.left, e.top, e.right, e.bottom].map(Length::units),
+                j.color,
+                j.count,
+            )
+        })
+        .collect()
+}
+
+const DARK: f_office_paint::Rgb = f_office_paint::Rgb {
+    r: 0x40,
+    g: 0x40,
+    b: 0x40,
+};
+const LIGHT: f_office_paint::Rgb = f_office_paint::Rgb {
+    r: 0xA6,
+    g: 0xA6,
+    b: 0xA6,
+};
+
+#[test]
+fn paints_a_t_whose_line_down_runs_on_in_the_color_of_the_line_down_but_of_a_darker_line_across_as_wide()
+ {
+    // A line across 4 units thick ends at a line down that runs on from 0 to 1,000.
+    let across = |color| solid(1, [0, 400, 500, 404], color);
+    let down = |wide, color| solid(2, [0, 0, wide, 1000], color);
+    // The line down is wider: its color, though the line across is darker.
+    let wider = squares_of(&across(DARK), &down(6, LIGHT), true);
+    assert_eq!(wider, [([0, 400, 6, 404], LIGHT, 1)]);
+    // The line across is wider: the line down's color, though it is lighter.
+    let narrower = squares_of(&solid(1, [0, 400, 500, 406], DARK), &down(4, LIGHT), true);
+    assert_eq!(narrower, [([0, 400, 4, 406], LIGHT, 1)]);
+    // Equally wide: the darker line across, or the darker line down.
+    assert_eq!(
+        squares_of(&across(DARK), &down(4, LIGHT), true),
+        [([0, 400, 4, 404], DARK, 1)]
+    );
+    assert_eq!(
+        squares_of(&across(LIGHT), &down(4, DARK), true),
+        [([0, 400, 4, 404], DARK, 1)]
+    );
+    // The earlier drawing takes the line across's color.
+    assert_eq!(
+        squares_of(&across(DARK), &down(6, LIGHT), false),
+        [([0, 400, 6, 404], DARK, 1)]
+    );
+}
+
+#[test]
+fn draws_a_t_whose_line_across_runs_on_from_the_line_down_left_edge_as_wide_as_the_line_across_is_thick()
+ {
+    // A line down from the top of a line across 4 units thick that runs on from 0 to 1,000.
+    let across = solid(1, [0, 0, 1000, 4], DARK);
+    let down = |wide: i64| solid(2, [500, 0, 500 + wide, 300], LIGHT);
+    // A narrower line down: the square is as wide as the line across is thick.
+    assert_eq!(
+        squares_of(&across, &down(3), true),
+        [([500, 0, 504, 4], DARK, 1)]
+    );
+    // A wider line down: the square is still as wide as the line across is thick.
+    assert_eq!(
+        squares_of(&across, &down(6), true),
+        [([500, 0, 504, 4], DARK, 1)]
+    );
+    // The earlier drawing is the box where the lines cross.
+    assert_eq!(
+        squares_of(&across, &down(3), false),
+        [([500, 0, 503, 4], DARK, 1)]
+    );
+}
+
+#[test]
+fn gives_a_cross_to_the_wider_line_and_to_the_line_across_where_both_are_as_wide() {
+    let across = |thick: i64| solid(1, [0, 400, 1000, 400 + thick], DARK);
+    let down = solid(2, [500, 0, 506, 1000], LIGHT);
+    // The wider line down: the box where the lines cross, in its color.
+    assert_eq!(
+        squares_of(&across(4), &down, true),
+        [([500, 400, 506, 404], LIGHT, 1)]
+    );
+    // The thicker line across: a square as wide as it is thick, in its color.
+    assert_eq!(
+        squares_of(&across(8), &down, true),
+        [([500, 400, 508, 408], DARK, 1)]
+    );
+    // As wide: the line across's color.
+    assert_eq!(
+        squares_of(&across(6), &down, true),
+        [([500, 400, 506, 406], DARK, 1)]
+    );
+}
+
+#[test]
+fn keeps_the_crossing_in_the_line_across_color_where_a_line_is_dashed_or_has_no_side() {
+    let across = solid(1, [0, 400, 1000, 404], DARK);
+    let dashed = super::DrawnLine {
+        dash: Some(crate::props::DashStyle::Dashed),
+        ..solid(2, [500, 0, 506, 1000], LIGHT)
+    };
+    let sideless = super::DrawnLine {
+        side: None,
+        ..solid(2, [500, 0, 506, 1000], LIGHT)
+    };
+    for down in [dashed, sideless] {
+        assert_eq!(
+            squares_of(&across, &down, true),
+            [([500, 400, 506, 404], DARK, 1)]
+        );
+    }
+}
+
+#[test]
+fn draws_a_row_top_line_with_its_squares_in_place_then_each_line_down_and_its_foot() {
+    use super::Direction::{Across, Down};
+    let u = Length::from_units;
+    let at = |[left, top, right, bottom]: [i64; 4], direction| {
+        let edges = f_office_units::Edges {
+            left: u(left),
+            top: u(top),
+            right: u(right),
+            bottom: u(bottom),
+        };
+        let rect = Item::Rect(Rect {
+            x: edges.left,
+            y: edges.top,
+            width: edges.width(),
+            height: edges.height(),
+            color: DARK,
+        });
+        (edges, direction, rect)
+    };
+    // The last row of a table of one cell as the row gives them: its lines across, its lines
+    // down, then the squares of its four corners.
+    let mut placed = vec![
+        at([4, 0, 100, 4], Across),
+        at([4, 96, 100, 100], Across),
+        at([0, 4, 4, 96], Down),
+        at([100, 4, 104, 96], Down),
+        at([0, 0, 4, 4], Across),
+        at([100, 0, 104, 4], Across),
+        at([0, 96, 4, 100], Across),
+        at([100, 96, 104, 100], Across),
+    ];
+    super::in_drawing_order(&mut placed);
+    let order: Vec<_> = placed
+        .iter()
+        .map(|(edges, ..)| [edges.left.units(), edges.top.units()])
+        .collect();
+    assert_eq!(
+        order,
+        [
+            [0, 0],
+            [4, 0],
+            [100, 0],
+            [0, 4],
+            [0, 96],
+            [4, 96],
+            [100, 4],
+            [100, 96]
+        ]
+    );
+}

@@ -1891,14 +1891,16 @@ impl Layout<'_> {
             .map_or_else(Vec::new, |()| cell_cuts(&horizontal, &vertical, lead));
         let horizontal = joined(horizontal);
         let drawn = drawn_once(&vertical);
-        let squares = junctions(&horizontal, &drawn, above);
+        let owned = decisions::owned_junction_squares(&self.context.quirks);
+        let squares = junctions(&horizontal, &drawn, above, owned);
         let joints = self.nested_joints(&horizontal, &drawn, above);
         let order = SquareOrder::of(&squares);
         let rooms: Vec<Junction> = cell_cuts.iter().map(|cell_cut| cell_cut.room).collect();
         let dashed_order = SquareOrder::of(&[squares.as_slice(), &rooms].concat());
         // The items of the page before the row's lines, for the limit of the dashes.
         let held = self.items.count_before(from);
-        let mut pieces: Vec<Item> = Vec::new();
+        // Each piece and square with its edges and the way its line runs.
+        let mut placed: Vec<(Edges<Length>, Direction, Item)> = Vec::new();
         // The items that the pieces so far paint, for the limit of the dashes.
         let mut painted_so_far = 0;
         let mut whole = false;
@@ -1923,7 +1925,7 @@ impl Layout<'_> {
                     );
                     whole |= limited;
                     painted_so_far += painted(&item);
-                    pieces.push(item);
+                    placed.push((piece, direction, item));
                 }
             }
         }
@@ -1948,11 +1950,18 @@ impl Layout<'_> {
                     height: b.height(),
                     color,
                 });
-                pieces.extend(std::iter::repeat_n(rect, square.count));
+                placed.extend(std::iter::repeat_n(
+                    (b, Direction::Across, rect),
+                    square.count,
+                ));
             }
         }
+        if owned {
+            in_drawing_order(&mut placed);
+        }
         self.items.cut(from);
-        self.items.extend_lines(pieces);
+        self.items
+            .extend_lines(placed.into_iter().map(|(_, _, item)| item));
         vertical
             .iter()
             .map(|v| Point {
@@ -2481,13 +2490,23 @@ fn started(
 
 /// The squares where horizontal and vertical lines meet, each with the number of times Word
 /// draws it: once for each line that ends there, and at least once. A vertical line whose left
-/// edge and top are in `above` runs on from the row above.
-fn junctions(horizontal: &[DrawnLine], vertical: &[DrawnLine], above: &[Point]) -> Vec<Junction> {
+/// edge and top are in `above` runs on from the row above. Where `owned`
+/// (`TableJunctionSquares::Owned`), the square of two single solid lines is the one of the line
+/// that owns their joint ([`owned_square`]); else, and for other lines, it is the box where the
+/// two lines cross, in the color of the line across.
+fn junctions(
+    horizontal: &[DrawnLine],
+    vertical: &[DrawnLine],
+    above: &[Point],
+    owned: bool,
+) -> Vec<Junction> {
     let mut squares: Vec<Junction> = Vec::new();
     let mut seen = HashSet::new();
+    let single_down: Vec<bool> = vertical.iter().map(single_solid).collect();
     for line in horizontal {
         let h = line.edges;
-        for down in vertical {
+        let single_across = owned && single_solid(line);
+        for (down, &single) in vertical.iter().zip(&single_down) {
             let v = down.edges;
             let j = Edges {
                 left: h.left.max(v.left),
@@ -2508,9 +2527,14 @@ fn junctions(horizontal: &[DrawnLine], vertical: &[DrawnLine], above: &[Point]) 
             });
             let v_ends = (j.top <= v.top && !runs_on) || j.bottom >= v.bottom;
             let ends = usize::from(h_ends) + usize::from(v_ends);
+            let (edges, color) = if single_across && single {
+                owned_square((line, down), j, (h_ends, v_ends))
+            } else {
+                (j, line.color)
+            };
             squares.push(Junction {
-                edges: j,
-                color: line.color,
+                edges,
+                color,
                 count: ends.max(1),
                 sides: (
                     line.side.map(|(number, _)| number),
@@ -2520,6 +2544,67 @@ fn junctions(horizontal: &[DrawnLine], vertical: &[DrawnLine], above: &[Point]) 
         }
     }
     squares
+}
+
+/// Puts the pieces and the junction squares of a row's lines `placed`, each with its edges and
+/// the way its line runs, in the order in which a target that gives each square to the line that
+/// owns its joint draws them (`TableJunctionSquares::Owned`): first the lines across that lie
+/// above every piece of a line down, the row's top line, from left to right with their squares
+/// in their places; then the pieces of the lines down and the other lines across, the table's
+/// bottom line, from left to right, each piece of a line down before the square at its foot.
+/// Pieces and squares at one place keep their order.
+fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)]) {
+    let first_down = placed
+        .iter()
+        .filter(|(_, direction, _)| *direction == Direction::Down)
+        .map(|(edges, ..)| edges.top)
+        .min();
+    placed.sort_by_key(|(edges, direction, _)| {
+        let down = *direction == Direction::Down;
+        let top_line = !down && first_down.is_none_or(|top| edges.bottom <= top);
+        (!top_line, edges.left, !down)
+    });
+}
+
+/// Whether `line` is the line of a side of one line, solid.
+fn single_solid(line: &DrawnLine) -> bool {
+    line.dash.is_none()
+        && line
+            .side
+            .as_ref()
+            .is_some_and(|(_, border)| border.lines().len() == 1)
+}
+
+/// The square and its color where the line across `across` and the line down `down` meet, on a
+/// target where the line that owns their joint gives it (`TableJunctionSquares::Owned`).
+/// `crossing` is the box where the two lines cross, and `ends` whether each line ends there.
+/// The owner is, at a T whose line across runs on, the line across; at a T whose line down runs
+/// on, the line down, but the line across where the two are equally wide and the line across is
+/// darker ([`decisions::darker`]); at a cross, the wider line, and the line across where the two
+/// are equally wide; at a corner, the line across. The square takes the owner's color. Where the
+/// line across owns a joint that it runs on through, the square starts at the line down's left
+/// edge, which way the table's cells run, and is as wide as the line across is thick, and the
+/// line across goes on from its end; elsewhere the square is the crossing.
+fn owned_square(
+    (across, down): (&DrawnLine, &DrawnLine),
+    crossing: Edges<Length>,
+    (across_ends, down_ends): (bool, bool),
+) -> (Edges<Length>, Rgb) {
+    let thick = across.edges.height();
+    let wide = down.edges.width();
+    let down_owns = match (across_ends, down_ends) {
+        (true, false) => thick != wide || !decisions::darker(across.color, down.color),
+        (false, false) => wide > thick,
+        _ => false,
+    };
+    if down_owns {
+        (crossing, down.color)
+    } else if across_ends {
+        (crossing, across.color)
+    } else {
+        let right = (crossing.left + thick).min(across.edges.right);
+        (Edges { right, ..crossing }, across.color)
+    }
 }
 
 /// The squares where the lines of a row meet, as [`cut`] reads them: down by their tops and

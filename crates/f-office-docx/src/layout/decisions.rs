@@ -22,7 +22,7 @@ use crate::lines::{
 use crate::mode::ModeRules;
 use crate::params;
 use crate::props::{
-    Anchor, Border, Color, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
+    Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
 };
 use crate::quirks::BarStructureDots;
 use crate::quirks::ClosingDashStart;
@@ -84,9 +84,9 @@ use crate::quirks::{
     PolygonPlace, PolygonWrap, RestartSide, RightToLeftEdge, RightToLeftEndSpace,
     RightToLeftSectionColumns, SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing,
     SpaceAfterFill, StepEnd, StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15,
-    TableJoints, TextBoxClip, TextBoxColumns, TextEquationBreaks, TurnedAcrossDots,
-    UnsetCellMargins, UprightAcross, UprightForms, VmlAlignedBox, VmlBoxOutline, WidowForecast,
-    WordPerfectJustification, WrapEdgeMove,
+    TableJoints, TableJunctionSquares, TextBoxClip, TextBoxColumns, TextEquationBreaks,
+    TurnedAcrossDots, UnsetCellMargins, UprightAcross, UprightForms, VmlAlignedBox, VmlBoxOutline,
+    WidowForecast, WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -1604,15 +1604,20 @@ fn tie_first(line: &Border, other: &Border) -> bool {
     }
     match (line.dash, other.dash) {
         (None, Some(_)) => true,
-        (dash, other_dash) if dash == other_dash => darkness(line.color) < darkness(other.color),
+        (dash, other_dash) if dash == other_dash => darker(line.color.drawn(), other.color.drawn()),
         _ => false,
     }
 }
 
-/// The order of the darkness of a line's color, darker first: red plus blue plus twice green,
-/// then blue plus twice green, then green, the automatic color as black.
-fn darkness(color: Color) -> (u16, u16, u8) {
-    let Rgb { r, g, b } = color.drawn();
+/// Whether the drawn color `color` of a line is darker than `other`, by the order of
+/// [`darkness`].
+pub(in crate::layout) fn darker(color: Rgb, other: Rgb) -> bool {
+    darkness(color) < darkness(other)
+}
+
+/// The order of the darkness of a line's drawn color, darker first: red plus blue plus twice
+/// green, then blue plus twice green, then green.
+fn darkness(Rgb { r, g, b }: Rgb) -> (u16, u16, u8) {
     let (r, g16, b) = (u16::from(r), u16::from(g), u16::from(b));
     (r + b + 2 * g16, b + 2 * g16, g)
 }
@@ -4216,6 +4221,16 @@ pub(in crate::layout) fn nested_box_corners(quirks: &Quirks) -> bool {
 pub(in crate::layout) fn nested_table_joints(quirks: &Quirks) -> bool {
     // quirk: TableJoints::Nested (src/quirks.rs)
     quirks.table_joints == TableJoints::Nested
+}
+
+/// Whether the junction square where a table's single solid lines meet takes the color of the
+/// line that owns the joint, and the width of the line across where the line across owns a joint
+/// that it runs on through, and a row draws its top line with its squares in place before its
+/// lines down (`TableJunctionSquares::Owned`); else the square is the box where the two lines
+/// cross, in the color of the line across, drawn after the row's lines.
+pub(in crate::layout) fn owned_junction_squares(quirks: &Quirks) -> bool {
+    // quirk: TableJunctionSquares::Owned (src/quirks.rs)
+    quirks.table_junction_squares == TableJunctionSquares::Owned
 }
 
 /// The blocks `blocks` of a section whose hidden continuous section end keeps its spaces

@@ -9881,6 +9881,35 @@ pub enum TableJoints {
 }
 quirk!(TableJoints: Crossed, Nested);
 
+/// Which line gives the junction square where a table's single solid lines across and down meet,
+/// its color and its width, and the order in which a row draws its lines and squares
+/// (`layout/table/borders.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableJunctionSquares {
+    /// The square is the box where the two lines cross, in the color of the line across, and a
+    /// row draws its lines across, then its lines down, then the squares. This is F-Office's
+    /// earlier drawing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Crossing,
+    /// The square takes the color of the line that owns the joint: at a T whose line across runs
+    /// on, the line across; at a T whose line down runs on, the line down, but the line across
+    /// where the two are equally wide and the line across is darker; at a cross, the wider line,
+    /// and the line across where the two are equally wide; at a corner, the line across. Where
+    /// the line across owns a joint that it runs on through, the square starts at the line
+    /// down's left edge and is as wide as the line across is thick, whichever way the table's
+    /// cells run, and the line across goes on from its end; elsewhere the square is the box
+    /// where the two lines cross. A row draws its top line first, from left to right with its
+    /// squares in their places, then its lines down from left to right, each followed on the
+    /// table's bottom line by the square at its foot and the piece of the bottom line after it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Owned,
+}
+quirk!(TableJunctionSquares: Crossing, Owned);
+
 /// Which of two lines of one width a table draws where two cells meet, each cell giving the
 /// line a side of its own or of the table's inside line (`layout/table.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11265,6 +11294,8 @@ pub struct Quirks {
     pub(crate) box_corners: BoxCorners,
     /// See [`TableJoints`].
     pub(crate) table_joints: TableJoints,
+    /// See [`TableJunctionSquares`].
+    pub(crate) table_junction_squares: TableJunctionSquares,
     /// See [`CellLineTies`].
     pub(crate) cell_line_ties: CellLineTies,
     /// See [`EndnoteSeparatorKeep`].
@@ -11830,6 +11861,7 @@ pub const NAMES: &[&str] = &[
     LeadingBreakBorders::NAME,
     BoxCorners::NAME,
     TableJoints::NAME,
+    TableJunctionSquares::NAME,
     CellLineTies::NAME,
     EndnoteSeparatorKeep::NAME,
     ClosingDashStart::NAME,
@@ -12319,6 +12351,7 @@ impl Quirks {
             leading_break_borders: one(variant)?,
             box_corners: one(variant)?,
             table_joints: one(variant)?,
+            table_junction_squares: one(variant)?,
             cell_line_ties: one(variant)?,
             endnote_separator_keep: one(variant)?,
             closing_dash_start: one(variant)?,
@@ -12776,6 +12809,7 @@ impl Quirks {
             |quirks| chosen(quirks.leading_break_borders),
             |quirks| chosen(quirks.box_corners),
             |quirks| chosen(quirks.table_joints),
+            |quirks| chosen(quirks.table_junction_squares),
             |quirks| chosen(quirks.cell_line_ties),
             |quirks| chosen(quirks.endnote_separator_keep),
             |quirks| chosen(quirks.closing_dash_start),

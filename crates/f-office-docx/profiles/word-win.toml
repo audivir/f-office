@@ -2253,6 +2253,13 @@ value = "Nested"
 [quirks.TableJoints]
 value = "Nested"
 
+# Where a table's single solid lines meet, the junction square takes the color of the line that
+# owns the joint, and where the line across owns a joint that it runs on through, the square
+# starts at the line down's left edge and is as wide as the line across is thick. A row draws its
+# top line with its squares in place, then its lines down, each with its foot on the bottom line.
+[quirks.TableJunctionSquares]
+value = "Owned"
+
 # Of two lines of one width where two cells meet, a solid side over a dashed one, and of one
 # style the darker color.
 [quirks.CellLineTies]
