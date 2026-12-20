@@ -4378,10 +4378,7 @@ impl Layout<'_> {
             y,
             width: right - left,
             height: bottom - y,
-            color: match fill {
-                crate::props::ShadingFill::Solid(color) => color,
-                crate::props::ShadingFill::Pattern(pattern) => pattern.background,
-            },
+            color: fill.key_color(),
         };
         let at = (self.output.pages.len(), self.column_index);
         let group = border_group(props);
@@ -4440,11 +4437,10 @@ impl Layout<'_> {
             && self
                 .items
                 .extend_fill_to(meet.above.place, &meet.above.rect, end)
+            && next_top < next.y
         {
-            if next_top < next.y {
-                next.height += next.y - next_top;
-                next.y = next_top;
-            }
+            next.height += next.y - next_top;
+            next.y = next_top;
         }
     }
 

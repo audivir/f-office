@@ -2434,12 +2434,16 @@ fn table_shading_gives_no_feature_or_value_warnings_for_solid_percent_or_stripe_
     let fill = r#"<w:shd w:val="clear" w:color="auto" w:fill="D9D9D9"/>"#;
     let pattern = r#"<w:shd w:val="pct20" w:color="auto" w:fill="auto"/>"#;
     let stripes = r#"<w:shd w:val="horzStripe" w:color="FF0000" w:fill="auto"/>"#;
-    assert_eq!(feature_and_value_warnings(&table(fill, ""), ""), vec![]);
-    assert_eq!(feature_and_value_warnings(&table("", pattern), ""), vec![]);
-    assert_eq!(feature_and_value_warnings(&table("", ""), fill), vec![]);
-    assert_eq!(feature_and_value_warnings(&table(stripes, ""), ""), vec![]);
-    assert_eq!(feature_and_value_warnings(&table("", stripes), ""), vec![]);
-    assert_eq!(feature_and_value_warnings(&table("", ""), stripes), vec![]);
+    for (tbl, row, style) in [
+        (fill, "", ""),
+        ("", pattern, ""),
+        ("", "", fill),
+        (stripes, "", ""),
+        ("", stripes, ""),
+        ("", "", stripes),
+    ] {
+        assert_eq!(feature_and_value_warnings(&table(tbl, row), style), vec![]);
+    }
     // No fill and no pattern give no warning.
     for none in [
         r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#,

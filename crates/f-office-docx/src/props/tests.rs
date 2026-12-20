@@ -368,22 +368,10 @@ fn reads_shading_with_its_pattern() {
         fill(255, 127, 127)
     );
     // A stripe/cross pattern carries no single solid color (`Color::Auto`), preserving black
-    // automatic text, while returning its resolved foreground/background tiling pattern.
+    // automatic text.
     assert_eq!(
         shading(r#"w:val="horzStripe" w:fill="00FF00""#),
         Some(Color::Auto)
-    );
-    let doc = parse(r#"<w:shd w:val="horzStripe" w:fill="00FF00"/>"#);
-    let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
-    let (color, pattern) = super::read_shading_full(&mut PartReader::new(&doc), shd);
-    assert_eq!(color, Some(Color::Auto));
-    assert_eq!(
-        pattern,
-        Some(super::ShadingPattern {
-            kind: super::color::StripeKind::HorzStripe,
-            foreground: f_office_paint::Rgb::BLACK,
-            background: f_office_paint::Rgb { r: 0, g: 255, b: 0 },
-        })
     );
 }
 

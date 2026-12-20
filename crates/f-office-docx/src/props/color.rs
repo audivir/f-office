@@ -115,6 +115,14 @@ impl ShadingFill {
             None
         }
     }
+
+    /// A representative RGB color for this fill (its solid color, or its pattern's background).
+    pub(crate) const fn key_color(self) -> Rgb {
+        match self {
+            Self::Solid(color) => color,
+            Self::Pattern(pattern) => pattern.background,
+        }
+    }
 }
 
 /// A pattern of shading: none, a foreground share in thousandths over the fill, or a tiled

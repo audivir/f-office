@@ -983,7 +983,7 @@ impl Cell {
                         .unwrap_or_default();
                 }
                 "shd" => {
-                    (self.shading, self.shading_pattern) = read_own_shading_full(reader, child)
+                    (self.shading, self.shading_pattern) = read_own_shading_full(reader, child);
                 }
                 "hideMark" => {
                     self.hide_mark = on_off::element(doc, child, W);

@@ -209,7 +209,10 @@ pub(crate) fn tiling(commands: Vec<PathCommand>, fill_rule: FillRule, image: Ima
 /// pixels, one pixel per cell, set bits in the foreground color and clear bits in the background
 /// color.
 fn shading_picture(pattern: ShadingPattern) -> Image {
-    let rows = SHADING_PATTERN_BITMAPS[pattern.kind.index()];
+    let rows = SHADING_PATTERN_BITMAPS
+        .get(pattern.kind.index())
+        .copied()
+        .unwrap_or_default();
     let fg = [
         pattern.foreground.r,
         pattern.foreground.g,
