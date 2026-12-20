@@ -13,12 +13,16 @@
 
 use gpui::{App, Menu, MenuItem, OsAction, SharedString, SystemMenuType};
 
-use super::ChromeConfig;
 use super::browser_keys::KeyHost;
 use super::command::Command;
-use super::command_table::{Quit, RunCommand, TopMenu, row, rows, submenu_label};
+use super::command_table::{
+    ClearRecentFiles, OpenRecentFile, Quit, RunCommand, TopMenu, row, rows, submenu_label,
+};
+use super::menus::recent_menu_label;
+use super::{ChromeConfig, RecentDocument};
 use crate::clipboard::PasteKind;
 use crate::contract::{EditorCommand, HostAction};
+use crate::i18n::{MessageKey, t};
 
 /// The name of the macOS application menu (displayed bold beside the Apple menu).
 pub const APP_MENU_NAME: &str = "F-Office";
@@ -44,13 +48,28 @@ pub fn build_macos_menus(
     host: KeyHost,
     cx: &App,
 ) -> Vec<Menu> {
+    build_macos_menus_with_recent(available, config, host, &[], cx)
+}
+
+/// Builds the native macOS menu bar including the desktop `File -> Open Recent` submenu when
+/// [`ChromeConfig::in_app_documents_panel`] is enabled.
+#[must_use]
+pub fn build_macos_menus_with_recent(
+    available: &dyn Fn(&Command) -> bool,
+    config: &ChromeConfig,
+    host: KeyHost,
+    recent: &[RecentDocument],
+    cx: &App,
+) -> Vec<Menu> {
     let mut menus = Vec::with_capacity(TopMenu::ALL.len() + 1);
     if let Some(app_menu) = build_app_menu(available, host, cx) {
         menus.push(app_menu);
     }
     for top in TopMenu::ALL {
         let entries = top_menu_entries(top, available, config, host, cx);
-        let items = build_level(&entries, 0, cx);
+        let recent_for_menu =
+            (top == TopMenu::File && config.in_app_documents_panel).then_some(recent);
+        let items = build_level(&entries, 0, recent_for_menu, cx);
         if !items.is_empty() {
             menus.push(Menu::new(top.localized_label(cx)).items(items));
         }
@@ -131,7 +150,12 @@ fn top_menu_entries(
 
 /// Converts a slice of [`NativeEntry`] items at submenu nesting `depth` into GPUI [`MenuItem`]s,
 /// inserting separators only between distinct non-empty groups and skipping empty submenus.
-fn build_level(entries: &[NativeEntry], depth: usize, cx: &App) -> Vec<MenuItem> {
+fn build_level(
+    entries: &[NativeEntry],
+    depth: usize,
+    recent: Option<&[RecentDocument]>,
+    cx: &App,
+) -> Vec<MenuItem> {
     let mut items = Vec::new();
     let mut last_group = None;
     let mut index = 0;
@@ -142,6 +166,8 @@ fn build_level(entries: &[NativeEntry], depth: usize, cx: &App) -> Vec<MenuItem>
         } else {
             entry.group
         };
+        let is_open_file =
+            depth == 0 && matches!(entry.command, Command::Host(HostAction::OpenFile));
         let next_item = match entry.path.get(depth) {
             Some(segment) => {
                 let end = entries
@@ -151,7 +177,7 @@ fn build_level(entries: &[NativeEntry], depth: usize, cx: &App) -> Vec<MenuItem>
                     .map_or(entries.len(), |count| index + count);
                 let children = entries
                     .get(index..end)
-                    .map_or_else(Vec::new, |slice| build_level(slice, depth + 1, cx));
+                    .map_or_else(Vec::new, |slice| build_level(slice, depth + 1, None, cx));
                 index = end;
                 if children.is_empty() {
                     None
@@ -173,9 +199,33 @@ fn build_level(entries: &[NativeEntry], depth: usize, cx: &App) -> Vec<MenuItem>
             }
             last_group = Some(group);
             items.push(item);
+            if is_open_file && let Some(recent) = recent {
+                items.push(build_open_recent_submenu(recent, cx));
+            }
         }
     }
     items
+}
+
+fn build_open_recent_submenu(recent: &[RecentDocument], cx: &App) -> MenuItem {
+    let mut sub_items = Vec::new();
+    if recent.is_empty() {
+        sub_items.push(MenuItem::action(
+            t(cx, MessageKey::EditorHeaderDocuments),
+            RunCommand(Command::Host(HostAction::OpenDocumentList)),
+        ));
+    } else {
+        for doc in recent {
+            let label = recent_menu_label(doc, recent);
+            sub_items.push(MenuItem::action(label, OpenRecentFile(doc.path.clone())));
+        }
+        sub_items.push(MenuItem::separator());
+        sub_items.push(MenuItem::action(
+            t(cx, MessageKey::EditorDocumentsClearRecent),
+            ClearRecentFiles,
+        ));
+    }
+    MenuItem::submenu(Menu::new(t(cx, MessageKey::EditorMenuOpenRecent)).items(sub_items))
 }
 
 fn leaf_menu_item(entry: &NativeEntry) -> MenuItem {

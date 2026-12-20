@@ -31,7 +31,7 @@ use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
     ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus, FontChoices, PageStatus,
-    WordCountStatus, bind_keys,
+    RecentDocument, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -152,6 +152,37 @@ pub trait AppHost: DocHost + 'static {
     {
         let _ = (view, window, cx);
         true
+    }
+
+    /// Returns recent local documents (newest first) for the in-app Documents panel and
+    /// `File -> Open Recent`. Web and [`NullHost`] return an empty list.
+    fn recent_documents(&self) -> Vec<RecentDocument> {
+        Vec::new()
+    }
+
+    /// Opens a recent local document by `path` (or activates its window if already open).
+    fn open_recent_document(
+        &mut self,
+        _path: &str,
+        _window: &mut Window,
+        _cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+    }
+
+    /// Removes `path` from the host's recent-files history without deleting the file on disk.
+    fn remove_recent_document(&mut self, _path: &str, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+    }
+
+    /// Clears all entries from the host's recent-files history without deleting files on disk.
+    fn clear_recent_documents(&mut self, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
     }
 
     /// Stores `file`, the DOCX file of one committed revision, as Save asks of a host that does
@@ -1056,6 +1087,25 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
     fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let view = self.view.clone();
         self.host.request_close(&view, window, cx)
+    }
+
+    fn recent_documents(&self) -> Vec<RecentDocument> {
+        self.host.recent_documents()
+    }
+
+    fn open_recent_document(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.host.open_recent_document(path, window, cx);
+        cx.notify();
+    }
+
+    fn remove_recent_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.host.remove_recent_document(path, cx);
+        cx.notify();
+    }
+
+    fn clear_recent_documents(&mut self, cx: &mut Context<Self>) {
+        self.host.clear_recent_documents(cx);
+        cx.notify();
     }
 }
 

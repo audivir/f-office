@@ -45,7 +45,12 @@ pub struct RunCommand(pub Command);
 #[action(namespace = editor, no_json, no_register)]
 pub struct OpenMenu(pub TopMenu);
 
-gpui::actions!(editor, [Quit]);
+/// The action that opens a recent local document by path (used by `File -> Open Recent`).
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = editor, no_json, no_register)]
+pub struct OpenRecentFile(pub SharedString);
+
+gpui::actions!(editor, [Quit, ClearRecentFiles]);
 
 /// A menu of the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

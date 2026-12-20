@@ -10,6 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
@@ -280,6 +281,106 @@ impl DesktopConfig {
             .filter(|path| path.is_file())
             .collect()
     }
+
+    /// Removes `path` from `recent_files` without touching the file on disk.
+    pub fn remove_recent(&mut self, path: &Path) {
+        let raw = path.to_string_lossy();
+        let normalized = fs::canonicalize(path).ok();
+        let norm_str = normalized
+            .as_deref()
+            .map(|canonical| canonical.to_string_lossy());
+        self.recent_files.retain(|entry| {
+            entry.as_str() != raw.as_ref()
+                && norm_str
+                    .as_deref()
+                    .is_none_or(|canonical| entry.as_str() != canonical)
+        });
+    }
+
+    /// Clears all entries from `recent_files` without deleting any files on disk.
+    pub fn clear_recent(&mut self) {
+        self.recent_files.clear();
+    }
+}
+
+/// Formats `path`'s parent directory for compact display, abbreviating `home` to `~`.
+#[must_use]
+pub fn abbreviate_parent_dir(path: &Path, home: Option<&Path>) -> String {
+    let Some(parent) = path.parent() else {
+        return String::new();
+    };
+    if let Some(home) = home.filter(|home| !home.as_os_str().is_empty()) {
+        if parent == home {
+            return "~".to_owned();
+        }
+        if let Ok(rel) = parent.strip_prefix(home) {
+            return format!("~/{}", rel.display());
+        }
+    }
+    parent.display().to_string()
+}
+
+/// Converts days since Unix epoch (`1970-01-01`) to `(year, month 1..=12, day 1..=31)` using
+/// Howard Hinnant's civil-from-days algorithm (pure integer math, zero external dependencies).
+const fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m as u32, d as u32)
+}
+
+/// Short English month names for absolute date labels (`1..=12`).
+const MONTH_ABBR: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Formats a file's last-modified [`SystemTime`] relative to `now` in a compact human-friendly
+/// label (`"Just now"`, `"5m ago"`, `"3h ago"`, `"Yesterday"`, `"4d ago"`, `"Dec 18"`, or
+/// `"Dec 18, 2025"`). Pure `std::time`, zero external dependencies.
+#[must_use]
+pub fn format_modified_time(modified: SystemTime, now: SystemTime) -> String {
+    let elapsed_secs = now
+        .duration_since(modified)
+        .map_or(0, |duration| duration.as_secs());
+    if elapsed_secs < 60 {
+        return "Just now".to_owned();
+    }
+    if elapsed_secs < 3_600 {
+        return format!("{}m ago", elapsed_secs / 60);
+    }
+    if elapsed_secs < 86_400 {
+        return format!("{}h ago", elapsed_secs / 3_600);
+    }
+    if elapsed_secs < 172_800 {
+        return "Yesterday".to_owned();
+    }
+    if elapsed_secs < 7 * 86_400 {
+        return format!("{}d ago", elapsed_secs / 86_400);
+    }
+    let days_of = |t: SystemTime| -> i64 {
+        match t.duration_since(UNIX_EPOCH) {
+            Ok(d) => (d.as_secs() / 86_400) as i64,
+            Err(e) => -(e.duration().as_secs().div_ceil(86_400) as i64),
+        }
+    };
+    let (year, month, day) = civil_from_days(days_of(modified));
+    let (now_year, _, _) = civil_from_days(days_of(now));
+    let month_name = MONTH_ABBR
+        .get(month.saturating_sub(1) as usize)
+        .copied()
+        .unwrap_or("Jan");
+    if year == now_year {
+        format!("{month_name} {day}")
+    } else {
+        format!("{month_name} {day}, {year}")
+    }
 }
 
 /// Resolves the platform config directory from environment lookup `env`.
@@ -388,10 +489,11 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, UNIX_EPOCH};
 
     use super::{
         ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfig, DesktopConfigStore, MAX_RECENT_FILES,
-        SavedWindowBounds, config_dir_with,
+        SavedWindowBounds, abbreviate_parent_dir, config_dir_with, format_modified_time,
     };
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
@@ -512,5 +614,98 @@ mod tests {
         assert_eq!(loaded.window_bounds, None);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remove_and_clear_recent_preserve_files_on_disk() {
+        let dir = temp_dir("remove-recent");
+        let doc_a = dir.join("alpha.docx");
+        let doc_b = dir.join("beta.docx");
+        fs::write(&doc_a, b"alpha").expect("write alpha");
+        fs::write(&doc_b, b"beta").expect("write beta");
+
+        let mut cfg = DesktopConfig::default();
+        cfg.record_recent(&doc_a);
+        cfg.record_recent(&doc_b);
+        assert_eq!(cfg.recent_files.len(), 2);
+
+        cfg.remove_recent(&doc_a);
+        assert_eq!(cfg.recent_files.len(), 1);
+        assert!(cfg.recent_files[0].ends_with("beta.docx"));
+        assert!(
+            doc_a.is_file(),
+            "removing recent entry must never delete the file on disk"
+        );
+
+        cfg.clear_recent();
+        assert!(cfg.recent_files.is_empty());
+        assert!(
+            doc_a.is_file() && doc_b.is_file(),
+            "clearing recent list must preserve disk files"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn abbreviate_parent_dir_uses_tilde_for_home_and_subpaths() {
+        let home = Path::new("/home/alice");
+        assert_eq!(
+            abbreviate_parent_dir(Path::new("/home/alice/notes.docx"), Some(home)),
+            "~"
+        );
+        assert_eq!(
+            abbreviate_parent_dir(Path::new("/home/alice/Documents/2026/q4.docx"), Some(home)),
+            "~/Documents/2026"
+        );
+        assert_eq!(
+            abbreviate_parent_dir(Path::new("/var/tmp/report.docx"), Some(home)),
+            "/var/tmp"
+        );
+        assert_eq!(
+            abbreviate_parent_dir(Path::new("/home/alice/Documents/q4.docx"), None),
+            "/home/alice/Documents"
+        );
+    }
+
+    #[test]
+    fn format_modified_time_produces_human_friendly_labels() {
+        // 2026-12-21T12:00:00Z = 20808 days + 43200s since 1970-01-01T00:00:00Z.
+        let now = UNIX_EPOCH + Duration::from_secs(20_808 * 86_400 + 43_200);
+        assert_eq!(format_modified_time(now, now), "Just now");
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(30), now),
+            "Just now"
+        );
+        assert_eq!(
+            format_modified_time(now + Duration::from_secs(120), now),
+            "Just now"
+        );
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(5 * 60), now),
+            "5m ago"
+        );
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(3 * 3_600), now),
+            "3h ago"
+        );
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(30 * 3_600), now),
+            "Yesterday"
+        );
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(4 * 86_400), now),
+            "4d ago"
+        );
+        // Same calendar year, >7 days ago -> "Dec 1" (20 days before Dec 21).
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(20 * 86_400), now),
+            "Dec 1"
+        );
+        // Earlier calendar year -> includes 4-digit year (400 days before 2026-12-21 = 2025-11-16).
+        assert_eq!(
+            format_modified_time(now - Duration::from_secs(400 * 86_400), now),
+            "Nov 16, 2025"
+        );
     }
 }

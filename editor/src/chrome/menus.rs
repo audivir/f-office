@@ -33,10 +33,12 @@ use gpui_component::{
 
 use super::browser_keys::KeyHost;
 use super::command::{Command, has_pagination, pressed, subscript, superscript};
-use super::command_table::{RunCommand, TopMenu, row, rows, same_zoom, submenu_label};
+use super::command_table::{
+    ClearRecentFiles, OpenRecentFile, RunCommand, TopMenu, row, rows, same_zoom, submenu_label,
+};
 use super::table_picker::TablePicker;
-use super::{ChromeState, EditorShell};
-use crate::contract::{EditorCommand, ListKind, SelectionFormat};
+use super::{ChromeState, EditorShell, RecentDocument};
+use crate::contract::{EditorCommand, HostAction, ListKind, SelectionFormat};
 use crate::i18n::{MessageKey, is_rtl, t};
 use crate::theme::size;
 
@@ -175,6 +177,31 @@ fn label(
     }
 }
 
+/// Formats a recent document label for menus, appending the abbreviated parent folder only when
+/// two recent entries share the same document title.
+pub(super) fn recent_menu_label(doc: &RecentDocument, all: &[RecentDocument]) -> SharedString {
+    let duplicate = all
+        .iter()
+        .filter(|other| other.title == doc.title)
+        .take(2)
+        .count()
+        > 1;
+    if duplicate && !doc.folder.is_empty() {
+        format!("{} — {}", doc.title, doc.folder).into()
+    } else {
+        doc.title.clone()
+    }
+}
+
+/// Optional top-level menu extras (table-size picker submenu, `File -> Open Recent` submenu,
+/// and the document's action-context focus handle).
+#[derive(Default)]
+struct FillExtras<'a> {
+    table_picker: Option<&'a Entity<TablePicker>>,
+    recent_files: Option<&'a [RecentDocument]>,
+    document_focus: Option<&'a FocusHandle>,
+}
+
 /// Adds the entries at one depth of a menu: the items, and a submenu for each run of entries
 /// that share the next part of their path, with a line between groups.
 pub(super) fn fill(
@@ -184,15 +211,14 @@ pub(super) fn fill(
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    fill_entries(menu, entries, depth, None, None, window, cx)
+    fill_entries(menu, entries, depth, &FillExtras::default(), window, cx)
 }
 
 fn fill_entries(
     mut menu: PopupMenu,
     entries: &[MenuEntry],
     depth: usize,
-    table_picker: Option<&Entity<TablePicker>>,
-    document_focus: Option<&FocusHandle>,
+    extras: &FillExtras<'_>,
     window: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
@@ -231,10 +257,10 @@ fn fill_entries(
                 if matches!(
                     entry.command,
                     Command::Editor(EditorCommand::OpenInsertTable)
-                ) && let Some(picker) = table_picker.cloned()
+                ) && let Some(picker) = extras.table_picker.cloned()
                 {
                     let parent_menu = cx.entity().downgrade();
-                    let document = document_focus.cloned();
+                    let document = extras.document_focus.cloned();
                     menu = menu.submenu(
                         entry.label.clone(),
                         window,
@@ -299,6 +325,45 @@ fn fill_entries(
                     ),
                     None => menu.menu_with_disabled(entry.label.clone(), action, !entry.enabled),
                 };
+                if depth == 0
+                    && matches!(entry.command, Command::Host(HostAction::OpenFile))
+                    && let Some(recent) = extras.recent_files
+                {
+                    let recent_owned = recent.to_vec();
+                    let document = extras.document_focus.cloned();
+                    menu = menu.submenu(
+                        t(cx, MessageKey::EditorMenuOpenRecent),
+                        window,
+                        cx,
+                        move |mut submenu, _, cx| {
+                            if let Some(document) = document.clone() {
+                                submenu = submenu.action_context(document);
+                            }
+                            if recent_owned.is_empty() {
+                                submenu.item(
+                                    PopupMenuItem::new(t(
+                                        cx,
+                                        MessageKey::EditorDocumentsEmptyTitle,
+                                    ))
+                                    .disabled(true),
+                                )
+                            } else {
+                                for doc in &recent_owned {
+                                    let label = recent_menu_label(doc, &recent_owned);
+                                    submenu = submenu.menu_with_check(
+                                        label,
+                                        doc.is_current,
+                                        Box::new(OpenRecentFile(doc.path.clone())),
+                                    );
+                                }
+                                submenu.separator().menu(
+                                    t(cx, MessageKey::EditorDocumentsClearRecent),
+                                    Box::new(ClearRecentFiles),
+                                )
+                            }
+                        },
+                    );
+                }
                 index += 1;
             }
         }
@@ -407,18 +472,17 @@ impl EditorShell {
             });
             self.table_picker.clone()
         });
+        let recent_files = (menu == TopMenu::File && self.config().in_app_documents_panel)
+            .then(|| (self.target.recent_documents)(cx));
         let popup = PopupMenu::build(window, cx, move |popup, window, cx| {
-            fill_entries(
-                popup,
-                &entries,
-                0,
-                table_picker.as_ref(),
-                Some(&document),
-                window,
-                cx,
-            )
-            .action_context(document.clone())
-            .accessibility_label(menu.localized_label(cx))
+            let extras = FillExtras {
+                table_picker: table_picker.as_ref(),
+                recent_files: recent_files.as_deref(),
+                document_focus: Some(&document),
+            };
+            fill_entries(popup, &entries, 0, &extras, window, cx)
+                .action_context(document.clone())
+                .accessibility_label(menu.localized_label(cx))
         });
         // The popup gives the focus back to the document itself, its action context, before it
         // runs an item and when it closes with none, so its close leaves the focus where the

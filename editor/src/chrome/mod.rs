@@ -18,6 +18,7 @@ mod cached_bars;
 pub mod command;
 pub mod command_table;
 pub mod dialogs;
+mod documents_panel;
 pub mod find_bar;
 mod header;
 pub mod icons;
@@ -54,7 +55,9 @@ use crate::contract::{
 };
 use crate::theme::{self, ChromeTheme};
 use command::Command;
-use command_table::{CONTEXT, OpenMenu, Quit, RunCommand, TopMenu};
+use command_table::{
+    CONTEXT, ClearRecentFiles, OpenMenu, OpenRecentFile, Quit, RunCommand, TopMenu,
+};
 
 /// What the chrome draws and offers around the document view. The desktop app draws all of it; a
 /// page that embeds the editor turns off the rows that it draws itself, hides the commands that
@@ -80,6 +83,10 @@ pub struct ChromeConfig {
     /// Save & Print buttons, open drag area, local AutoSave switch, status pill, Files, and Theme.
     /// Always `false` for web / embedded builds.
     pub unified_titlebar: bool,
+    /// Desktop in-app Documents / Recent Files panel: intercepts the top-bar folder button
+    /// (`HostAction::OpenDocumentList`) to open the in-app Documents overlay and exposes
+    /// `File -> Open Recent` in menus. Always `false` for web / embedded builds.
+    pub in_app_documents_panel: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -122,6 +129,7 @@ impl ChromeConfig {
             ruler: true,
             paper_only: false,
             unified_titlebar: false,
+            in_app_documents_panel: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -205,6 +213,21 @@ impl ChromeConfig {
 }
 use palette::ThemeColors;
 use rulers::RulerGeometry;
+
+/// One recent local document shown in the in-app Documents panel and `File -> Open Recent`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentDocument {
+    /// File path on disk passed back to the host to open or remove.
+    pub path: SharedString,
+    /// Display title (file stem without `.docx`).
+    pub title: SharedString,
+    /// Abbreviated parent folder path (e.g. `~/Documents`).
+    pub folder: SharedString,
+    /// Human-friendly last-modified timestamp (e.g. `"Just now"`, `"5m ago"`, `"Dec 18"`).
+    pub modified_label: SharedString,
+    /// Whether this entry is the file currently open in this window.
+    pub is_current: bool,
+}
 
 /// The fonts that the font list offers, in the order of Word's list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -408,6 +431,22 @@ pub trait ChromeTarget: Render + Focusable {
         let _ = (window, cx);
         true
     }
+
+    /// Returns recent local documents (newest first) for the in-app Documents panel and
+    /// `File -> Open Recent`.
+    fn recent_documents(&self) -> Vec<RecentDocument> {
+        Vec::new()
+    }
+
+    /// Opens a recent local document by `path` (or activates its window if already open).
+    fn open_recent_document(&mut self, _path: &str, _window: &mut Window, _cx: &mut Context<Self>) {
+    }
+
+    /// Removes `path` from the host's recent-files list without deleting the file on disk.
+    fn remove_recent_document(&mut self, _path: &str, _cx: &mut Context<Self>) {}
+
+    /// Clears the host's recent-files list without deleting any files on disk.
+    fn clear_recent_documents(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// Reads the view's state for the chrome.
@@ -424,6 +463,14 @@ type RenameStarter = Rc<dyn Fn(&mut Window, &mut App)>;
 type AutoSaveSetter = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 /// Evaluates a window close request initiated from chrome controls.
 type CloseRequester = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
+/// Reads the host's recent local documents list.
+type RecentReader = Rc<dyn Fn(&App) -> Vec<RecentDocument>>;
+/// Opens a recent local document by path.
+type RecentOpener = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Removes a recent local document from history (never from disk).
+type RecentRemover = Rc<dyn Fn(&str, &mut App)>;
+/// Clears all recent local document entries from history (never from disk).
+type RecentClearer = Rc<dyn Fn(&mut App)>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -437,6 +484,10 @@ struct Target {
     start_rename: RenameStarter,
     set_auto_save: AutoSaveSetter,
     request_close: CloseRequester,
+    recent_documents: RecentReader,
+    open_recent: RecentOpener,
+    remove_recent: RecentRemover,
+    clear_recent: RecentClearer,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -512,6 +563,30 @@ impl Target {
                 entity.update(cx, |target, cx| target.request_close(window, cx))
             })
         };
+        let recent_documents = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &App| entity.read(cx).recent_documents())
+        };
+        let open_recent = {
+            let entity = entity.clone();
+            Rc::new(move |path: &str, window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| {
+                    target.open_recent_document(path, window, cx)
+                });
+            })
+        };
+        let remove_recent = {
+            let entity = entity.clone();
+            Rc::new(move |path: &str, cx: &mut App| {
+                entity.update(cx, |target, cx| target.remove_recent_document(path, cx));
+            })
+        };
+        let clear_recent = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |target, cx| target.clear_recent_documents(cx));
+            })
+        };
         Target {
             view: entity.into(),
             focus,
@@ -522,6 +597,10 @@ impl Target {
             start_rename,
             set_auto_save,
             request_close,
+            recent_documents,
+            open_recent,
+            remove_recent,
+            clear_recent,
             config,
         }
     }
@@ -573,6 +652,7 @@ pub struct EditorShell {
     link_popover: link_popover::LinkPopoverState,
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
+    documents_panel: documents_panel::DocumentsPanelState,
     toast: toast::ToastState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
@@ -613,6 +693,7 @@ impl EditorShell {
         let shell_weak = cx.entity().downgrade();
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
+        let documents_panel = documents_panel::DocumentsPanelState::new(cx);
         let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
         let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
@@ -627,6 +708,7 @@ impl EditorShell {
             link_popover,
             table_picker,
             dialogs,
+            documents_panel,
             toast: toast::ToastState::default(),
             bars,
             cached_state: None,
@@ -697,6 +779,32 @@ impl EditorShell {
         cx.notify();
     }
 
+    /// Opens a recent local document by path and closes the Documents panel if open.
+    pub(super) fn open_recent_document(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_documents_panel(window, cx);
+        (self.target.open_recent)(path, window, cx);
+        cx.notify();
+    }
+
+    /// Removes `path` from the host's recent-files list (never deleting disk files) and refreshes
+    /// the Documents panel if open.
+    pub(super) fn remove_recent_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        (self.target.remove_recent)(path, cx);
+        self.refresh_documents_panel(cx);
+    }
+
+    /// Clears the host's recent-files list (never deleting disk files) and refreshes the Documents
+    /// panel if open.
+    pub(super) fn clear_recent_documents(&mut self, cx: &mut Context<Self>) {
+        (self.target.clear_recent)(cx);
+        self.refresh_documents_panel(cx);
+    }
+
     /// The command whose id is `id`: a row of the command table, or the page's own menu item.
     pub fn command_with_id(&self, id: &str) -> Option<Command> {
         command_table::row_with_id(id)
@@ -750,6 +858,12 @@ impl EditorShell {
                 self.rename(window, cx);
                 self.bars.notify_header(cx);
                 cx.notify();
+                None
+            }
+            Command::Host(HostAction::OpenDocumentList)
+                if self.target.config.in_app_documents_panel =>
+            {
+                self.open_documents_panel(window, cx);
                 None
             }
             command => (self.target.run)(command, window, cx),
@@ -849,7 +963,7 @@ impl EditorShell {
     }
 
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
-        if dialogs::is_modal(self.dialog) {
+        if dialogs::is_modal(self.dialog) || self.documents_panel.is_open() {
             cx.propagate();
             return;
         }
@@ -860,10 +974,37 @@ impl EditorShell {
         self.run(action.0.clone(), window, cx);
     }
 
+    fn on_open_recent_file(
+        &mut self,
+        action: &OpenRecentFile,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if dialogs::is_modal(self.dialog) {
+            cx.propagate();
+            return;
+        }
+        self.open_recent_document(action.0.as_ref(), window, cx);
+    }
+
+    fn on_clear_recent_files(
+        &mut self,
+        _: &ClearRecentFiles,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if dialogs::is_modal(self.dialog) {
+            cx.propagate();
+            return;
+        }
+        self.clear_recent_documents(cx);
+    }
+
     fn on_open_menu(&mut self, action: &OpenMenu, window: &mut Window, cx: &mut Context<Self>) {
         if !self.target.config.menu_bar
             || self.state(cx).view.compact_chrome
             || dialogs::is_modal(self.dialog)
+            || self.documents_panel.is_open()
         {
             return;
         }
@@ -877,6 +1018,7 @@ impl EditorShell {
             || self.find_bar.has_focus(window, cx)
             || self.link_popover.has_focus(window, cx)
             || self.dialogs.has_focus(window, cx)
+            || self.documents_panel.has_focus(window, cx)
     }
 }
 
@@ -897,6 +1039,8 @@ impl Render for EditorShell {
             .id("editor-shell")
             .key_context(CONTEXT)
             .on_action(cx.listener(Self::on_run_command))
+            .on_action(cx.listener(Self::on_open_recent_file))
+            .on_action(cx.listener(Self::on_clear_recent_files))
             .on_action(cx.listener(Self::on_open_menu))
             .relative()
             .size_full()
@@ -957,6 +1101,9 @@ impl Render for EditorShell {
         root = root.child(body.child(canvas));
         if let Some(dialog) = dialog.filter(|dialog| dialogs::is_modal(Some(*dialog))) {
             root = root.child(self.render_dialog(dialog, &state, window, cx));
+        }
+        if self.documents_panel.is_open() {
+            root = root.child(self.render_documents_panel(cx));
         }
         root
     }
@@ -1114,15 +1261,37 @@ pub fn bind_keys<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) -> anyhow::R
         cx,
     )?;
     bindings.extend(command_table::context_key_bindings(cx)?);
+    let recent = (handle.recent_documents)(cx);
     let macos_menus = (host.is_mac() && !host.browser).then(|| {
-        native_menus::build_macos_menus(
+        native_menus::build_macos_menus_with_recent(
             &|command| available(&handle, command, cx),
             &handle.config,
             host,
+            &recent,
             cx,
         )
     });
     install_keys_and_menus(bindings, macos_menus, cx);
     cx.set_global(KeysBound);
     Ok(())
+}
+
+/// Rebuilds the native macOS application menu bar (for example after `File -> Open Recent`
+/// changes) through the single [`install_keys_and_menus`] entry point. No-op on non-macOS and
+/// browser targets.
+pub fn refresh_native_menus<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) {
+    let host = browser_keys::KeyHost::current(cx);
+    if !host.is_mac() || host.browser || !cx.has_global::<KeysBound>() {
+        return;
+    }
+    let handle = Target::new(target.clone(), cx);
+    let recent = (handle.recent_documents)(cx);
+    let menus = native_menus::build_macos_menus_with_recent(
+        &|command| available(&handle, command, cx),
+        &handle.config,
+        host,
+        &recent,
+        cx,
+    );
+    install_keys_and_menus(Vec::new(), Some(menus), cx);
 }

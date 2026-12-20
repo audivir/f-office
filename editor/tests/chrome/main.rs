@@ -19,7 +19,7 @@ use f_office_editor::chrome::rulers::{Handle, RulerGeometry, drag_command};
 use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
     ChromeConfig, ChromeState, ChromeTarget, CustomItem, EditorShell, FindStatus, FontChoices,
-    PageStatus, WordCountStatus, bind_keys,
+    PageStatus, RecentDocument, WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -64,6 +64,14 @@ struct TestDoc {
     close_requests: usize,
     /// Whether `request_close` permits immediate window close.
     allow_close: bool,
+    /// Sample recent documents returned by `recent_documents`.
+    recent: Vec<RecentDocument>,
+    /// Paths opened via `open_recent_document`.
+    opened_recent: Vec<String>,
+    /// Paths removed via `remove_recent_document`.
+    removed_recent: Vec<String>,
+    /// Count of `clear_recent_documents` calls.
+    cleared_recent: usize,
 }
 
 /// A host that carries out every host action, as the web host does.
@@ -180,6 +188,10 @@ impl TestDoc {
             auto_save_toggles: Vec::new(),
             close_requests: 0,
             allow_close: true,
+            recent: Vec::new(),
+            opened_recent: Vec::new(),
+            removed_recent: Vec::new(),
+            cleared_recent: 0,
         }
     }
 }
@@ -344,6 +356,27 @@ impl ChromeTarget for TestDoc {
         self.close_requests += 1;
         cx.notify();
         self.allow_close
+    }
+
+    fn recent_documents(&self) -> Vec<RecentDocument> {
+        self.recent.clone()
+    }
+
+    fn open_recent_document(&mut self, path: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.opened_recent.push(path.to_owned());
+        cx.notify();
+    }
+
+    fn remove_recent_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.removed_recent.push(path.to_owned());
+        self.recent.retain(|doc| doc.path.as_ref() != path);
+        cx.notify();
+    }
+
+    fn clear_recent_documents(&mut self, cx: &mut Context<Self>) {
+        self.cleared_recent += 1;
+        self.recent.clear();
+        cx.notify();
     }
 }
 
@@ -2141,6 +2174,91 @@ mod pictures {
             }
         }
     }
+
+    /// In-app Documents / Recent Files modal panel over the unified desktop title bar in both
+    /// Light and Dark themes.
+    #[test]
+    fn layer3_documents_panel_light_and_dark() {
+        let folder = folder();
+        let mut cx = app();
+        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+            let mut config = ChromeConfig::full();
+            config.unified_titlebar = true;
+            config.menu_bar = false;
+            config.in_app_documents_panel = true;
+            let shell_slot: std::rc::Rc<std::cell::RefCell<Option<Entity<EditorShell>>>> =
+                std::rc::Rc::default();
+            let shell_slot_init = shell_slot.clone();
+            let window = cx
+                .open_window(size(px(1280.0), px(720.0)), move |window, cx| {
+                    let doc = cx.new(|cx| {
+                        let mut doc = TestDoc::new(
+                            super::HostCapabilities {
+                                share: false,
+                                connect_agent: false,
+                                open_document_list: true,
+                                print: true,
+                                move_to_trash: false,
+                            },
+                            Vec::new(),
+                            cx,
+                        );
+                        doc.state.title = "Quarterly Roadmap".into();
+                        doc.state.sync = super::SyncStatus::Local {
+                            path: Some("/home/alice/Documents/Quarterly Roadmap.docx".to_owned()),
+                            modified: false,
+                        };
+                        doc.state.auto_save = Some(false);
+                        doc.state.view.theme = mode;
+                        doc.config = config;
+                        doc.recent = vec![
+                            super::RecentDocument {
+                                path: "/home/alice/Documents/Quarterly Roadmap.docx".into(),
+                                title: "Quarterly Roadmap".into(),
+                                folder: "~/Documents".into(),
+                                modified_label: "Just now".into(),
+                                is_current: true,
+                            },
+                            super::RecentDocument {
+                                path: "/home/alice/Documents/Board Update Q4.docx".into(),
+                                title: "Board Update Q4".into(),
+                                folder: "~/Documents".into(),
+                                modified_label: "2h ago".into(),
+                                is_current: false,
+                            },
+                            super::RecentDocument {
+                                path: "/home/alice/Legal/MSA Redline v3.docx".into(),
+                                title: "MSA Redline v3".into(),
+                                folder: "~/Legal".into(),
+                                modified_label: "Yesterday".into(),
+                                is_current: false,
+                            },
+                            super::RecentDocument {
+                                path: "/home/alice/Specs/Desktop Architecture Notes.docx".into(),
+                                title: "Desktop Architecture Notes".into(),
+                                folder: "~/Specs".into(),
+                                modified_label: "Dec 12".into(),
+                                is_current: false,
+                            },
+                        ];
+                        doc
+                    });
+                    bind_keys(&doc, cx).expect("the table's keys parse");
+                    let shell = cx.new(|cx| EditorShell::new(doc, window, cx));
+                    *shell_slot_init.borrow_mut() = Some(shell.clone());
+                    shell
+                })
+                .expect("documents panel window opens");
+            let shell = shell_slot.borrow().clone().expect("shell");
+            cx.update_window(window.into(), |_, window, cx| {
+                shell.update(cx, |shell, cx| shell.open_documents_panel(window, cx));
+            })
+            .expect("open documents panel");
+            let image = capture(&mut cx, window.into());
+            let name = format!("documents-panel-{}.png", format!("{mode:?}").to_lowercase());
+            image.save(folder.join(name)).expect("the picture saves");
+        }
+    }
 }
 
 #[gpui::test]
@@ -2358,4 +2476,385 @@ fn classic_web_chrome_unchanged_without_unified_titlebar(cx: &mut TestAppContext
         (output_width - expected_with_print).abs() < 0.01,
         "classic web toolbar must keep Print inside Output"
     );
+}
+
+#[gpui::test]
+fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_component::init);
+
+    let desktop_caps = HostCapabilities {
+        share: false,
+        connect_agent: false,
+        open_document_list: true,
+        print: true,
+        move_to_trash: false,
+    };
+
+    // 1. Desktop mode (`in_app_documents_panel = true`).
+    let mut desktop_config = ChromeConfig::full();
+    desktop_config.unified_titlebar = true;
+    desktop_config.menu_bar = false;
+    desktop_config.in_app_documents_panel = true;
+
+    let doc_slot: Rc<RefCell<Option<Entity<TestDoc>>>> = Rc::default();
+    let doc_slot_init = doc_slot.clone();
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(desktop_caps, Vec::new(), cx);
+            doc.state.title = "Alpha".into();
+            doc.state.sync = SyncStatus::Local {
+                path: Some("/home/u/Docs/Alpha.docx".to_owned()),
+                modified: false,
+            };
+            doc.state.auto_save = Some(false);
+            doc.config = desktop_config;
+            doc.recent = vec![
+                RecentDocument {
+                    path: "/home/u/Docs/Alpha.docx".into(),
+                    title: "Alpha".into(),
+                    folder: "~/Docs".into(),
+                    modified_label: "Just now".into(),
+                    is_current: true,
+                },
+                RecentDocument {
+                    path: "/home/u/Docs/Beta.docx".into(),
+                    title: "Beta".into(),
+                    folder: "~/Docs".into(),
+                    modified_label: "2h ago".into(),
+                    is_current: false,
+                },
+            ];
+            doc
+        });
+        bind_keys(&doc, cx).expect("bind keys");
+        *doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+    let doc = doc_slot.borrow().clone().expect("doc");
+
+    // `OpenFile` (Cmd/Ctrl+O / File -> Open…) still goes straight to the host's native picker.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.run(Command::Host(HostAction::OpenFile), window, cx);
+    });
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.log.clone()),
+        vec![Command::Host(HostAction::OpenFile)]
+    );
+
+    // Top-bar folder icon (`header-files`) opens the in-app Documents panel instead of forwarding
+    // `OpenDocumentList` to the host.
+    let folder_center = vcx
+        .debug_bounds("header-files")
+        .expect("header-files button")
+        .center();
+    vcx.simulate_click(folder_center, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert!(vcx.debug_bounds("documents-panel").is_some());
+    assert!(vcx.debug_bounds("documents-new").is_some());
+    assert!(vcx.debug_bounds("documents-open").is_some());
+    assert!(vcx.debug_bounds("documents-recent-row-0").is_some());
+    assert!(vcx.debug_bounds("documents-current-badge").is_some());
+    assert!(vcx.debug_bounds("documents-recent-row-1").is_some());
+    assert!(vcx.debug_bounds("documents-clear-recent").is_some());
+    assert!(
+        !doc.read_with(vcx, |doc, _| doc
+            .log
+            .contains(&Command::Host(HostAction::OpenDocumentList))),
+        "desktop folder icon must open the in-app panel rather than forward OpenDocumentList"
+    );
+
+    // Clicking the per-row remove button removes Beta without opening it or closing the panel.
+    let remove_beta = vcx
+        .debug_bounds("documents-recent-remove-1")
+        .expect("remove beta button")
+        .center();
+    vcx.simulate_click(remove_beta, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.removed_recent.clone()),
+        vec!["/home/u/Docs/Beta.docx".to_owned()]
+    );
+    assert!(doc.read_with(vcx, |doc, _| doc.opened_recent.is_empty()));
+    assert!(vcx.debug_bounds("documents-recent-row-1").is_none());
+
+    // Switching to F-Office Drive tab renders the local-first notice and hides Clear recent.
+    let drive_tab = vcx
+        .debug_bounds("documents-tab-drive")
+        .expect("drive tab")
+        .center();
+    vcx.simulate_click(drive_tab, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("documents-drive-pane").is_some());
+    assert!(vcx.debug_bounds("documents-clear-recent").is_none());
+
+    // Switching back to Recent shows row 0 again.
+    let recent_tab = vcx
+        .debug_bounds("documents-tab-recent")
+        .expect("recent tab")
+        .center();
+    vcx.simulate_click(recent_tab, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("documents-recent-row-0").is_some());
+
+    // Clicking a recent row opens that file and closes the panel.
+    let row0 = vcx
+        .debug_bounds("documents-recent-row-0")
+        .expect("row 0")
+        .center();
+    vcx.simulate_click(row0, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.opened_recent.clone()),
+        vec!["/home/u/Docs/Alpha.docx".to_owned()]
+    );
+
+    // Re-open panel -> "Open from computer…" closes panel and dispatches OpenFile.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
+    vcx.run_until_parked();
+    let open_btn = vcx
+        .debug_bounds("documents-open")
+        .expect("open from computer")
+        .center();
+    vcx.simulate_click(open_btn, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc
+            .log
+            .iter()
+            .filter(|cmd| **cmd == Command::Host(HostAction::OpenFile))
+            .count()),
+        2
+    );
+
+    // Re-open panel -> "New document" closes panel and dispatches NewDocument.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
+    vcx.run_until_parked();
+    let new_btn = vcx
+        .debug_bounds("documents-new")
+        .expect("new document")
+        .center();
+    vcx.simulate_click(new_btn, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert!(doc.read_with(vcx, |doc, _| {
+        doc.log.contains(&Command::Host(HostAction::NewDocument))
+    }));
+
+    // Re-open panel -> "Clear recent" clears entries and shows the empty state.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
+    vcx.run_until_parked();
+    let clear_btn = vcx
+        .debug_bounds("documents-clear-recent")
+        .expect("clear recent")
+        .center();
+    vcx.simulate_click(clear_btn, Modifiers::none());
+    vcx.run_until_parked();
+    assert_eq!(doc.read_with(vcx, |doc, _| doc.cleared_recent), 1);
+    assert!(vcx.debug_bounds("documents-empty").is_some());
+    assert!(vcx.debug_bounds("documents-clear-recent").is_none());
+
+    // Pressing Escape dismisses the panel and returns focus to the document.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    let focused_after_escape =
+        vcx.update(|window, cx| doc.read(cx).focus_handle(cx).is_focused(window));
+    assert!(
+        focused_after_escape,
+        "closing Documents panel with Escape must return focus to the document"
+    );
+
+    // Clicking the backdrop outside the modal also closes the panel and returns focus.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
+    vcx.run_until_parked();
+    let backdrop = vcx
+        .debug_bounds("documents-backdrop")
+        .expect("documents backdrop");
+    vcx.simulate_click(
+        point(backdrop.origin.x + px(8.0), backdrop.origin.y + px(8.0)),
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    let focused_after_backdrop =
+        vcx.update(|window, cx| doc.read(cx).focus_handle(cx).is_focused(window));
+    assert!(
+        focused_after_backdrop,
+        "closing Documents panel via backdrop click must return focus to the document"
+    );
+
+    // 2. Web / embedded mode (`ChromeConfig::full()`, `in_app_documents_panel = false`):
+    // top-bar folder icon stays 100% untouched and forwards `OpenDocumentList` to the JS host.
+    let web_doc_slot: Rc<RefCell<Option<Entity<TestDoc>>>> = Rc::default();
+    let web_doc_slot_init = web_doc_slot.clone();
+    let (web_shell, web_vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| TestDoc::new(ALL_HOST, Vec::new(), cx));
+        *web_doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    web_vcx.run_until_parked();
+    let web_doc = web_doc_slot.borrow().clone().expect("web doc");
+
+    let web_folder = web_vcx
+        .debug_bounds("header-files")
+        .expect("web header-files")
+        .center();
+    web_vcx.simulate_click(web_folder, Modifiers::none());
+    web_vcx.run_until_parked();
+    assert!(!web_shell.read_with(web_vcx, |shell, _| shell.documents_panel_open()));
+    assert!(web_vcx.debug_bounds("documents-panel").is_none());
+    assert!(
+        web_doc.read_with(web_vcx, |doc, _| doc
+            .log
+            .contains(&Command::Host(HostAction::OpenDocumentList))),
+        "web host must keep receiving HostAction::OpenDocumentList unchanged"
+    );
+}
+
+#[gpui::test]
+fn file_menu_open_recent_in_macos_and_in_window_menus(cx: &mut TestAppContext) {
+    use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile};
+    use f_office_editor::chrome::native_menus::build_macos_menus_with_recent;
+    use gpui::MenuItem;
+
+    cx.update(gpui_component::init);
+
+    let recent = vec![
+        RecentDocument {
+            path: "/home/u/Work/Notes.docx".into(),
+            title: "Notes".into(),
+            folder: "~/Work".into(),
+            modified_label: "Just now".into(),
+            is_current: true,
+        },
+        RecentDocument {
+            path: "/home/u/Personal/Notes.docx".into(),
+            title: "Notes".into(),
+            folder: "~/Personal".into(),
+            modified_label: "Yesterday".into(),
+            is_current: false,
+        },
+        RecentDocument {
+            path: "/home/u/Specs/Plan.docx".into(),
+            title: "Plan".into(),
+            folder: "~/Specs".into(),
+            modified_label: "3d ago".into(),
+            is_current: false,
+        },
+    ];
+
+    // macOS native menu with `in_app_documents_panel = true` includes `File -> Open Recent` right
+    // after `Open…`, disambiguates duplicate titles, and appends `Clear recent`.
+    let mac_desktop = KeyHost {
+        os: OperatingSystem::Mac,
+        browser: false,
+    };
+    let mut desktop_config = ChromeConfig::full();
+    desktop_config.in_app_documents_panel = true;
+    let menus = cx.read(|cx| {
+        build_macos_menus_with_recent(&|_| true, &desktop_config, mac_desktop, &recent, cx)
+    });
+    let file_menu = menus
+        .iter()
+        .find(|menu| menu.name.as_ref() == "File")
+        .expect("File menu");
+    let open_pos = file_menu
+        .items
+        .iter()
+        .position(|item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "Open…"))
+        .expect("Open… in File menu");
+    let MenuItem::Submenu(open_recent) = &file_menu.items[open_pos + 1] else {
+        panic!("expected Open Recent submenu immediately after Open…");
+    };
+    assert_eq!(open_recent.name.as_ref(), "Open Recent");
+    let sub_names: Vec<&str> = open_recent
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            MenuItem::Action { name, .. } => Some(name.as_ref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sub_names,
+        vec![
+            "Notes — ~/Work",
+            "Notes — ~/Personal",
+            "Plan",
+            "Clear recent"
+        ]
+    );
+
+    // Web config (`in_app_documents_panel = false`) omits `Open Recent` completely.
+    let web_menus = cx.read(|cx| {
+        build_macos_menus_with_recent(&|_| true, &ChromeConfig::full(), mac_desktop, &recent, cx)
+    });
+    let web_file = web_menus
+        .iter()
+        .find(|menu| menu.name.as_ref() == "File")
+        .expect("web File menu");
+    assert!(
+        !web_file.items.iter().any(
+            |item| matches!(item, MenuItem::Submenu(sub) if sub.name.as_ref() == "Open Recent")
+        ),
+        "web config must not inject Open Recent submenu"
+    );
+
+    // In-window `File` menu (`menu_bar = true, in_app_documents_panel = true`) opens cleanly and
+    // `EditorShell` handles `OpenRecentFile` and `ClearRecentFiles` actions.
+    let mut linux_config = ChromeConfig::full();
+    linux_config.unified_titlebar = true;
+    linux_config.menu_bar = true;
+    linux_config.in_app_documents_panel = true;
+    let doc_slot: Rc<RefCell<Option<Entity<TestDoc>>>> = Rc::default();
+    let doc_slot_init = doc_slot.clone();
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(ALL_HOST, Vec::new(), cx);
+            doc.config = linux_config;
+            doc.recent = recent.clone();
+            doc
+        });
+        *doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+    let doc = doc_slot.borrow().clone().expect("linux doc");
+
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_menu(TopMenu::File, window, cx);
+    });
+    vcx.run_until_parked();
+    assert_eq!(
+        shell.read_with(vcx, |shell, _| shell.open_menu_title()),
+        Some(TopMenu::File)
+    );
+
+    vcx.dispatch_action(OpenRecentFile("/home/u/Specs/Plan.docx".into()));
+    vcx.run_until_parked();
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.opened_recent.clone()),
+        vec!["/home/u/Specs/Plan.docx".to_owned()]
+    );
+
+    vcx.dispatch_action(ClearRecentFiles);
+    vcx.run_until_parked();
+    assert_eq!(doc.read_with(vcx, |doc, _| doc.cleared_recent), 1);
 }

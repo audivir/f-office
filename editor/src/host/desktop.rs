@@ -73,7 +73,10 @@ impl DesktopOs {
 }
 
 use self::atomic::write_atomic;
-use self::config::{ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds};
+use self::config::{
+    ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds,
+    abbreviate_parent_dir, format_modified_time,
+};
 use self::print::{launch_print, write_temp_print_pdf};
 use self::redline::{
     COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
@@ -84,7 +87,7 @@ use self::watcher::{
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
-use crate::chrome::{ChromeConfig, EditorShell};
+use crate::chrome::{ChromeConfig, EditorShell, RecentDocument};
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
     ZoomLevel,
@@ -418,12 +421,13 @@ pub struct DesktopHost {
     on_first_frame: Option<Box<dyn FnOnce()>>,
 }
 
-/// Builds the desktop app's [`ChromeConfig`] with the unified title bar and desktop-only menu
-/// commands.
+/// Builds the desktop app's [`ChromeConfig`] with the unified title bar, in-app Documents panel,
+/// and desktop-only menu commands.
 #[must_use]
 fn desktop_chrome_config() -> ChromeConfig {
     let mut config = ChromeConfig::full();
     config.unified_titlebar = true;
+    config.in_app_documents_panel = true;
     if DesktopOs::current() == DesktopOs::MacOs {
         config.menu_bar = false;
     }
@@ -576,6 +580,99 @@ impl DesktopHost {
     /// Suggested filename for `extension`, stripping any redundant trailing `.docx` from the title.
     fn suggested_file_name(&self, extension: &str) -> String {
         format!("{}.{extension}", strip_docx_extension(&self.title))
+    }
+
+    /// Opens `path` in a new desktop window, or activates the existing desktop window if `path` is
+    /// already open. Pass `current_entity` and `current_window` when called from inside an active
+    /// `HostedView<DesktopHost>` update so we never re-borrow our own entity or window.
+    fn open_or_focus_path(
+        &self,
+        path: PathBuf,
+        current_entity: gpui::EntityId,
+        current_window: Option<&mut Window>,
+        cx: &mut App,
+    ) {
+        let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        if let Some(own_path) = self.path.as_deref() {
+            let own_norm =
+                std::fs::canonicalize(own_path).unwrap_or_else(|_| own_path.to_path_buf());
+            if own_norm == target {
+                self.config.update(|cfg| cfg.record_recent(&path));
+                if let Some(window) = current_window {
+                    window.activate_window();
+                }
+                return;
+            }
+        }
+        let existing_window = cx.try_global::<DesktopWindows>().and_then(|windows| {
+            windows.entries.iter().find_map(|entry| {
+                if entry.hosted.entity_id() == current_entity {
+                    return None;
+                }
+                let hosted = entry.hosted.upgrade()?;
+                let open_path = hosted.read(cx).host().path()?;
+                let normalized =
+                    std::fs::canonicalize(open_path).unwrap_or_else(|_| open_path.to_path_buf());
+                (normalized == target).then_some(entry.window)
+            })
+        });
+        if let Some(window) = existing_window {
+            self.config.update(|cfg| cfg.record_recent(&path));
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        open_window_with_config(
+            &self.fonts,
+            self.face_count,
+            Some(path),
+            self.config.clone(),
+            cx,
+        );
+    }
+
+    /// Rebuilds the macOS native menu bar (`File -> Open Recent`) on the next foreground turn so
+    /// the current `HostedView<DesktopHost>` entity lease is already released.
+    fn schedule_refresh_native_menus(cx: &mut Context<HostedView<Self>>) {
+        let weak = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            cx.update(|cx| {
+                if let Some(entity) = weak.upgrade() {
+                    crate::chrome::refresh_native_menus(&entity, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Builds [`RecentDocument`] entries from persisted `DesktopConfig::existing_recent_files()`.
+    fn build_recent_documents(&self) -> Vec<RecentDocument> {
+        let current = self
+            .path
+            .as_deref()
+            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let now = std::time::SystemTime::now();
+        self.config
+            .snapshot()
+            .existing_recent_files()
+            .into_iter()
+            .map(|path| {
+                let normalized = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                let is_current = current.as_deref() == Some(normalized.as_path());
+                let modified_label = std::fs::metadata(&path)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .map(|modified| format_modified_time(modified, now))
+                    .unwrap_or_default();
+                RecentDocument {
+                    path: SharedString::from(path.to_string_lossy().into_owned()),
+                    title: SharedString::from(title_of(&path)),
+                    folder: SharedString::from(abbreviate_parent_dir(&path, home.as_deref())),
+                    modified_label: SharedString::from(modified_label),
+                    is_current,
+                }
+            })
+            .collect()
     }
 
     /// The folder that the save dialog starts in: the document's folder, else the home folder.
@@ -1010,6 +1107,9 @@ impl DesktopHost {
                 };
                 if should_schedule_trailing {
                     hosted.host_mut().schedule_autosave(&view, cx);
+                }
+                if ok {
+                    DesktopHost::schedule_refresh_native_menus(cx);
                 }
                 cx.notify();
             })
@@ -1596,6 +1696,7 @@ impl AppHost for DesktopHost {
             view.downgrade(),
             cx,
         );
+        Self::schedule_refresh_native_menus(cx);
         let close_view = view.clone();
         window.on_window_should_close(cx, move |window, cx| {
             weak_close
@@ -1715,6 +1816,37 @@ impl AppHost for DesktopHost {
         DesktopHost::request_close(self, view, window, cx)
     }
 
+    fn recent_documents(&self) -> Vec<RecentDocument> {
+        self.build_recent_documents()
+    }
+
+    fn open_recent_document(
+        &mut self,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        let path_buf = PathBuf::from(path);
+        if !path_buf.is_file() {
+            self.config.update(|cfg| cfg.remove_recent(&path_buf));
+            Self::schedule_refresh_native_menus(cx);
+            return;
+        }
+        let current_entity = cx.entity_id();
+        self.open_or_focus_path(path_buf, current_entity, Some(window), cx);
+        Self::schedule_refresh_native_menus(cx);
+    }
+
+    fn remove_recent_document(&mut self, path: &str, cx: &mut Context<HostedView<Self>>) {
+        self.config.update(|cfg| cfg.remove_recent(Path::new(path)));
+        Self::schedule_refresh_native_menus(cx);
+    }
+
+    fn clear_recent_documents(&mut self, cx: &mut Context<HostedView<Self>>) {
+        self.config.update(|cfg| cfg.clear_recent());
+        Self::schedule_refresh_native_menus(cx);
+    }
+
     fn unit_changed(&mut self, unit: MeasurementUnit) {
         self.config
             .update(|cfg| cfg.unit = Some(ConfigUnit::from(unit)));
@@ -1801,7 +1933,7 @@ impl AppHost for DesktopHost {
                     cx,
                 );
             }
-            HostAction::OpenFile | HostAction::OpenDocumentList => {
+            HostAction::OpenFile => {
                 let dir = dialog::starting_directory(self.path.as_deref());
                 cx.spawn(async move |this, cx| {
                     let paths = dialog::pick_open_docx_files(dir.as_deref()).await;
@@ -1809,25 +1941,27 @@ impl AppHost for DesktopHost {
                         return;
                     }
                     this.update(cx, |hosted, cx| {
-                        let host = hosted.host();
-                        let config = host.config.clone();
+                        let current_entity = cx.entity_id();
                         for path in paths {
-                            open_window_with_config(
-                                &host.fonts,
-                                host.face_count,
-                                Some(path),
-                                config.clone(),
-                                cx,
-                            );
+                            hosted
+                                .host()
+                                .open_or_focus_path(path, current_entity, None, cx);
                         }
+                        DesktopHost::schedule_refresh_native_menus(cx);
                     })
                     .ok();
                 })
                 .detach();
             }
+            HostAction::OpenDocumentList => {
+                // Handled in-app by `EditorShell`'s Documents panel when
+                // `ChromeConfig::in_app_documents_panel` is enabled.
+            }
             HostAction::RenameDocument { title } => {
                 self.rename(title);
                 window.set_window_title(&self.title);
+                let entity = cx.entity();
+                crate::chrome::refresh_native_menus(&entity, cx);
             }
             HostAction::DownloadDocx | HostAction::ExportDocx => {
                 self.save_as(view, window, cx);
@@ -2663,6 +2797,133 @@ mod tests {
             cx.read(|cx| hosted.read(cx).auto_save_enabled()),
             Some(false)
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn desktop_recent_documents_open_or_focus_and_remove_preserves_disk(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::config::DesktopConfigStore;
+        use super::{DesktopWindows, desktop_chrome_config, open_window_with_config};
+        use crate::chrome::{ChromeConfig, ChromeTarget as _};
+
+        cx.update(gpui_component::init);
+
+        // Web/embedded ChromeConfig leaves in_app_documents_panel off; desktop enables it.
+        assert!(!ChromeConfig::full().in_app_documents_panel);
+        assert!(desktop_chrome_config().in_app_documents_panel);
+
+        let dir = std::env::temp_dir().join(format!(
+            "f-office-editor-recent-docs-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let config_path = dir.join("config.json");
+        let alpha_path = dir.join("alpha.docx");
+        let beta_path = dir.join("beta.docx");
+        let missing_path = dir.join("deleted.docx");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let make_docx = |text: &str| {
+            let doc = DocSession::new(fonts.clone(), 0, vec![text.to_owned()]).expect("doc");
+            DocxExportJob::capture(doc.session())
+                .expect("capture")
+                .bytes
+        };
+        std::fs::write(&alpha_path, make_docx("Alpha body")).expect("write alpha");
+        std::fs::write(&beta_path, make_docx("Beta body")).expect("write beta");
+
+        let store = DesktopConfigStore::open_at(config_path);
+        store.update(|cfg| {
+            cfg.record_recent(&missing_path);
+            cfg.record_recent(&beta_path);
+        });
+
+        // Open alpha.docx -> records alpha as most recent and marks it current.
+        cx.update(|cx| {
+            open_window_with_config(&fonts, 0, Some(alpha_path.clone()), store.clone(), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+
+        let (window_handle, hosted) = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window registered");
+            (entry.window, entry.hosted.upgrade().expect("hosted alive"))
+        });
+
+        // Missing file is omitted; alpha is marked current; beta is present with metadata.
+        let recent = cx.read(|cx| hosted.read(cx).recent_documents());
+        assert_eq!(recent.len(), 2, "missing file must be filtered out");
+        assert_eq!(recent[0].title.as_ref(), "alpha");
+        assert!(recent[0].is_current);
+        assert!(!recent[0].folder.is_empty());
+        assert!(!recent[0].modified_label.is_empty());
+        assert_eq!(recent[1].title.as_ref(), "beta");
+        assert!(!recent[1].is_current);
+
+        // Opening an already-open document focuses the existing window instead of opening a second.
+        let alpha_str = recent[0].path.clone();
+        let beta_str = recent[1].path.clone();
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.open_recent_document(alpha_str.as_ref(), window, cx);
+                });
+            })
+            .expect("open already-open recent");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.windows().len(),
+            1,
+            "clicking an already-open recent document must focus it rather than open a duplicate"
+        );
+
+        // Opening a different recent document opens a new window for it.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.open_recent_document(beta_str.as_ref(), window, cx);
+                });
+            })
+            .expect("open beta recent");
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 2);
+
+        // Removing beta from recent updates config without deleting beta.docx on disk.
+        window_handle
+            .update(cx, |_, _, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.remove_recent_document(beta_str.as_ref(), cx);
+                });
+            })
+            .expect("remove beta recent");
+        cx.run_until_parked();
+        let after_remove = cx.read(|cx| hosted.read(cx).recent_documents());
+        assert_eq!(after_remove.len(), 1);
+        assert_eq!(after_remove[0].title.as_ref(), "alpha");
+        assert!(
+            beta_path.is_file(),
+            "removing a file from recent list must never delete it on disk"
+        );
+
+        // Clearing recent empties the list while keeping all files on disk.
+        window_handle
+            .update(cx, |_, _, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.clear_recent_documents(cx);
+                });
+            })
+            .expect("clear recent");
+        cx.run_until_parked();
+        assert!(cx.read(|cx| hosted.read(cx).recent_documents()).is_empty());
+        assert!(alpha_path.is_file() && beta_path.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
