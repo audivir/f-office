@@ -14,10 +14,17 @@
 //! - **External file-change detection** ([`watcher`]): detects external edits (for example from
 //!   CLI or MCP AI agents) on focus and periodic poll, auto-reloading cleanly when no local edits
 //!   exist or prompting Reload / Keep Local when local edits conflict.
+//! - **Desktop printing** ([`print`]): renders to PDF on the PDF lane into a private temp file and
+//!   hands it directly to the platform viewer/print command without a shell.
+//! - **Local Compare Documents (Redline)** ([`redline`]): `Tools -> Compare documents…` compares
+//!   the open document against a revised `.docx` off the UI thread via `f_office::redline` and
+//!   opens the resulting tracked-changes `.docx` in a new window.
 
 pub mod atomic;
 pub mod config;
 pub mod ipc;
+pub mod print;
+pub mod redline;
 pub mod watcher;
 
 use std::future::{Future, ready};
@@ -33,13 +40,49 @@ use gpui::{
 
 gpui::actions!(f_office_desktop, [Quit]);
 
+/// Desktop operating system family used to select platform conventions (config paths, print
+/// commands) from a single classification helper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopOs {
+    /// macOS (`"macos"`).
+    MacOs,
+    /// Windows (`"windows"`).
+    Windows,
+    /// Linux, BSD, and other Unix-like desktops.
+    Unix,
+}
+
+impl DesktopOs {
+    /// Classifies a `std::env::consts::OS` string into a [`DesktopOs`] family.
+    #[must_use]
+    pub fn from_os_str(os: &str) -> Self {
+        match os {
+            "macos" => Self::MacOs,
+            "windows" => Self::Windows,
+            _ => Self::Unix,
+        }
+    }
+
+    /// Returns the desktop OS family of the current host.
+    #[must_use]
+    pub fn current() -> Self {
+        Self::from_os_str(std::env::consts::OS)
+    }
+}
+
 use self::atomic::write_atomic;
 use self::config::{ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds};
+use self::print::{launch_print, write_temp_print_pdf};
+use self::redline::{
+    COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
+    redline_window_title, utc_iso8601_now,
+};
 use self::watcher::{
     DiskWatchState, ExternalChange, ExternalChangeAction, FileFingerprint, check_disk_change,
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
+use crate::chrome::ChromeConfig;
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
     ZoomLevel,
@@ -170,6 +213,20 @@ pub struct DesktopHost {
     window_subscriptions: Vec<Subscription>,
     /// Periodic disk poll task; dropped automatically when the window closes.
     poll_task: Option<Task<()>>,
+    /// Desktop chrome configuration (adds desktop-only items such as `Tools -> Compare documents…`).
+    chrome_config: ChromeConfig,
+}
+
+/// Builds the desktop app's [`ChromeConfig`] with desktop-only menu commands.
+#[must_use]
+fn desktop_chrome_config() -> ChromeConfig {
+    let mut config = ChromeConfig::full();
+    if let Err(error) = config.add_item(compare_documents_item()) {
+        log_error(&format!(
+            "could not register desktop Compare documents menu item: {error}"
+        ));
+    }
+    config
 }
 
 impl DesktopHost {
@@ -219,6 +276,7 @@ impl DesktopHost {
             disk_check_in_flight: false,
             window_subscriptions: Vec::new(),
             poll_task: None,
+            chrome_config: desktop_chrome_config(),
         }
     }
 
@@ -341,6 +399,31 @@ pub fn open_window_with_config(
             Err(error) => return log_error(&format!("cannot make a new document: {error}")),
         },
     };
+    open_window_with_bytes(fonts, face_count, path, None, bytes, config, cx);
+}
+
+/// Opens a new untitled desktop window populated from in-memory DOCX `bytes` (for example a
+/// freshly generated Compare Documents redline), titled `title`.
+pub fn open_window_from_bytes(
+    fonts: &FontDb,
+    face_count: usize,
+    title: String,
+    bytes: Vec<u8>,
+    config: DesktopConfigStore,
+    cx: &mut App,
+) {
+    open_window_with_bytes(fonts, face_count, None, Some(title), bytes, config, cx);
+}
+
+fn open_window_with_bytes(
+    fonts: &FontDb,
+    face_count: usize,
+    path: Option<PathBuf>,
+    title_override: Option<String>,
+    bytes: Vec<u8>,
+    config: DesktopConfigStore,
+    cx: &mut App,
+) {
     let fingerprint = path
         .as_deref()
         .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
@@ -368,7 +451,7 @@ pub fn open_window_with_config(
     }
 
     let revision = DocumentRevision::of(doc.session());
-    let host = DesktopHost::with_state(
+    let mut host = DesktopHost::with_state(
         fonts.clone(),
         face_count,
         path,
@@ -376,6 +459,9 @@ pub fn open_window_with_config(
         config,
         fingerprint,
     );
+    if let Some(title) = title_override {
+        host.title = title;
+    }
     let options = WindowOptions {
         window_bounds: saved.window_bounds.and_then(SavedWindowBounds::to_gpui),
         titlebar: Some(TitlebarOptions {
@@ -417,7 +503,7 @@ impl DocHost for DesktopHost {
             share: false,
             connect_agent: false,
             open_document_list: true,
-            print: false,
+            print: true,
             move_to_trash: false,
         }
     }
@@ -591,6 +677,163 @@ impl DesktopHost {
         }
     }
 
+    /// Lays out and writes the current document as PDF on `pdf_lane` into a private temporary
+    /// file, then launches the OS print viewer/command off the UI thread. Surfaces a clear GPUI
+    /// prompt if PDF generation or OS printing fails.
+    fn print_document(
+        &mut self,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        let title = self.title.clone();
+        let job = match PdfExportJob::capture(view.read(cx).doc()) {
+            Ok(job) => job,
+            Err(error) => {
+                show_desktop_notice(
+                    window,
+                    PromptLevel::Warning,
+                    format!("Could not print \"{title}\""),
+                    format!("PDF layout could not start: {error}"),
+                    cx,
+                );
+                return;
+            }
+        };
+        let revision = job.revision();
+        let made = outcome_of(revision, self.pdf_lane.run(move || job.run()));
+        cx.spawn_in(window, async move |_, cx| {
+            let pdf_bytes = match made.await.result {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    let _ = cx.update(|window, cx| {
+                        show_desktop_notice(
+                            window,
+                            PromptLevel::Warning,
+                            format!("Could not print \"{title}\""),
+                            format!("PDF generation failed: {error}"),
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
+            let title_for_file = title.clone();
+            let launch_result = cx
+                .background_executor()
+                .spawn(async move {
+                    let pdf_path = write_temp_print_pdf(&title_for_file, &pdf_bytes)?;
+                    launch_print(&pdf_path)
+                })
+                .await;
+            if let Err(error) = launch_result {
+                let _ = cx.update(|window, cx| {
+                    show_desktop_notice(
+                        window,
+                        PromptLevel::Warning,
+                        format!("Could not print \"{title}\""),
+                        error.to_string(),
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Prompts for a revised `.docx` on disk, runs single-engine redline comparison off the UI
+    /// thread, and opens the resulting tracked-changes `.docx` in a new desktop window ready for
+    /// review, Accept/Reject, and Save.
+    fn compare_documents(
+        &self,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        let original_title = self.title.clone();
+        let original_job = match DocxExportJob::capture(view.read(cx).session()) {
+            Ok(job) => job,
+            Err(error) => {
+                show_desktop_notice(
+                    window,
+                    PromptLevel::Warning,
+                    "Could not compare documents".to_owned(),
+                    format!("Could not snapshot the current document: {error}"),
+                    cx,
+                );
+                return;
+            }
+        };
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(SharedString::new_static("Compare with revised DOCX")),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(revised_path) = paths.into_iter().next() else {
+                return;
+            };
+            let author = default_compare_author();
+            let date = Some(utc_iso8601_now());
+            let original_bytes = original_job.bytes;
+            let revised_path_bg = revised_path.clone();
+            let compared = cx
+                .background_executor()
+                .spawn(async move {
+                    let revised_bytes = std::fs::read(&revised_path_bg)
+                        .map_err(|err| format!("could not read comparison file: {err}"))?;
+                    compare_docx_bytes(&original_bytes, &revised_bytes, &author, date)
+                })
+                .await;
+            match compared {
+                Ok(output) if output.has_differences => {
+                    let title = redline_window_title(&original_title, &revised_path);
+                    let _ = this.update(cx, |hosted, cx| {
+                        let host = hosted.host();
+                        open_window_from_bytes(
+                            &host.fonts,
+                            host.face_count,
+                            title,
+                            output.docx,
+                            host.config.clone(),
+                            cx,
+                        );
+                    });
+                }
+                Ok(_) => {
+                    let revised_name = title_of(&revised_path);
+                    let _ = cx.update(|window, cx| {
+                        show_desktop_notice(
+                            window,
+                            PromptLevel::Info,
+                            "No differences found".to_owned(),
+                            format!(
+                                "\"{original_title}\" and \"{revised_name}\" have identical content."
+                            ),
+                            cx,
+                        );
+                    });
+                }
+                Err(error) => {
+                    let _ = cx.update(|window, cx| {
+                        show_desktop_notice(
+                            window,
+                            PromptLevel::Warning,
+                            "Could not compare documents".to_owned(),
+                            error,
+                            cx,
+                        );
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     /// Probes the open file on disk in the background and reloads cleanly (if no local edits)
     /// or prompts Reload / Keep Local (if unsaved local edits conflict).
     fn trigger_disk_check(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
@@ -616,6 +859,22 @@ impl DesktopHost {
         })
         .detach();
     }
+}
+
+/// Shows a one-button informational or warning modal prompt on `window`.
+fn show_desktop_notice(
+    window: &mut Window,
+    level: PromptLevel,
+    message: String,
+    detail: String,
+    cx: &mut App,
+) {
+    let answer = window.prompt(level, &message, Some(&detail), &["OK"], cx);
+    window
+        .spawn(cx, async move |_| {
+            let _ = answer.await;
+        })
+        .detach();
 }
 
 /// Saves the document (prompting for a path if new) and returns `true` only if the atomic save
@@ -1060,6 +1319,24 @@ impl AppHost for DesktopHost {
         true
     }
 
+    fn chrome_config(&self) -> &ChromeConfig {
+        &self.chrome_config
+    }
+
+    fn carry_out_custom(
+        &mut self,
+        id: &str,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> bool {
+        if id == COMPARE_DOCUMENTS_ITEM_ID {
+            self.compare_documents(view, window, cx);
+            return true;
+        }
+        false
+    }
+
     fn carry_out(
         &mut self,
         action: &HostAction,
@@ -1131,6 +1408,9 @@ impl AppHost for DesktopHost {
                 let markdown = markdown.map_err(|error| format!("{error:#}"));
                 self.export(ready(markdown), "md", cx);
             }
+            HostAction::Print => {
+                self.print_document(view, window, cx);
+            }
             HostAction::CloseDocument => {
                 if self.request_close(view, window, cx) {
                     window.remove_window();
@@ -1144,10 +1424,7 @@ impl AppHost for DesktopHost {
                 })
                 .detach();
             }
-            HostAction::Share
-            | HostAction::ConnectAgent
-            | HostAction::Print
-            | HostAction::MoveToTrash => return false,
+            HostAction::Share | HostAction::ConnectAgent | HostAction::MoveToTrash => return false,
         }
         true
     }
@@ -1219,7 +1496,7 @@ mod tests {
     }
 
     #[test]
-    fn the_desktop_draws_no_share_agents_print_or_trash() {
+    fn the_desktop_draws_print_but_no_share_agents_or_trash() {
         let host = DesktopHost::new(
             f_office_fonts::FontDb::new(),
             0,
@@ -1231,11 +1508,11 @@ mod tests {
         for kind in [
             HostActionKind::Share,
             HostActionKind::ConnectAgent,
-            HostActionKind::Print,
             HostActionKind::MoveToTrash,
         ] {
             assert!(!capabilities.supports(kind), "{kind:?}");
         }
+        assert!(capabilities.supports(HostActionKind::Print));
         assert!(capabilities.supports(HostActionKind::OpenDocumentList));
     }
 
@@ -1583,5 +1860,126 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_fonts_resolve_word_families_to_metric_compatible_faces() {
+        let (fonts, face_count) = crate::doc::load_native_system_fonts();
+        assert!(
+            face_count > 0,
+            "native desktop fonts must include bundled Compatifont faces"
+        );
+
+        let doc = DocSession::new(
+            fonts,
+            face_count,
+            vec!["Metric-compatible desktop font test".to_owned()],
+        )
+        .expect("open doc with native fonts");
+
+        for (word_family, expected_cf) in [
+            ("Arial", "Arimo CF"),
+            ("Times New Roman", "Tinos CF"),
+            ("Calibri", "Celeborn CF"),
+            ("Cambria", "Caladea CF"),
+            ("Aptos", "Intos CF"),
+            ("Georgia", "Gelasio CF"),
+            ("Courier New", "Curunír CF"),
+        ] {
+            assert!(
+                doc.has_face_or_stand_in(word_family),
+                "native fonts should satisfy {word_family} via metric-compatible fallback"
+            );
+            assert_eq!(
+                doc.stand_in_family(word_family).as_deref(),
+                Some(expected_cf),
+                "unexpected stand-in family for {word_family}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn desktop_compare_documents_menu_item_opens_redline_window_with_tracked_changes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::config::DesktopConfigStore;
+        use super::redline::{COMPARE_DOCUMENTS_ITEM_ID, compare_docx_bytes};
+        use super::{DesktopWindows, open_window_from_bytes};
+        use crate::chrome::ChromeConfig;
+
+        cx.update(gpui_component::init);
+
+        // Default web/full ChromeConfig has no Compare documents item; desktop adds it under Tools.
+        assert!(
+            ChromeConfig::full()
+                .custom_item(COMPARE_DOCUMENTS_ITEM_ID)
+                .is_none()
+        );
+        let host = DesktopHost::new(f_office_fonts::FontDb::new(), 0, None, DocumentRevision(0));
+        let item = host
+            .chrome_config()
+            .custom_item(COMPARE_DOCUMENTS_ITEM_ID)
+            .expect("desktop host registers Compare documents menu item");
+        assert_eq!(item.menu, crate::chrome::command_table::TopMenu::Tools);
+
+        // Run single-engine redline and open the resulting tracked-changes DOCX in a new window.
+        let fonts = f_office_fonts::FontDb::new();
+        let orig_doc = DocSession::new(
+            fonts.clone(),
+            0,
+            vec!["Seller delivers within 10 business days.".to_owned()],
+        )
+        .expect("orig");
+        let rev_doc = DocSession::new(
+            fonts.clone(),
+            0,
+            vec!["Seller delivers within 20 calendar days.".to_owned()],
+        )
+        .expect("rev");
+        let orig_bytes = DocxExportJob::capture(orig_doc.session())
+            .expect("cap orig")
+            .bytes;
+        let rev_bytes = DocxExportJob::capture(rev_doc.session())
+            .expect("cap rev")
+            .bytes;
+
+        let compared = compare_docx_bytes(
+            &orig_bytes,
+            &rev_bytes,
+            "Reviewer",
+            Some("2026-12-20T15:00:00Z".to_owned()),
+        )
+        .expect("compare succeeds");
+        assert!(compared.has_differences && compared.revision_count > 0);
+
+        cx.update(|cx| {
+            open_window_from_bytes(
+                &fonts,
+                0,
+                "Compare - Original vs Revised".to_owned(),
+                compared.docx,
+                DesktopConfigStore::ephemeral(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        assert_eq!(cx.windows().len(), 1);
+        let title = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("redline window registered");
+            entry
+                .hosted
+                .upgrade()
+                .expect("hosted alive")
+                .read(cx)
+                .host()
+                .document_title()
+                .to_owned()
+        });
+        assert_eq!(title, "Compare - Original vs Revised");
     }
 }

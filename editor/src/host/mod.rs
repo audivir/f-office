@@ -131,6 +131,22 @@ pub trait AppHost: DocHost + 'static {
         let _ = id;
     }
 
+    /// Carries out a host-added custom menu item with access to `view`, `window`, and `cx`.
+    /// Returns `true` when handled; otherwise falls back to [`AppHost::run_custom`].
+    fn carry_out_custom(
+        &mut self,
+        id: &str,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = (id, view, window, cx);
+        false
+    }
+
     /// Whether the host hears each change of the selection's formatting
     /// ([`AppHost::format_changed`]); the view works it out only for a host that hears it.
     fn hears_format(&self) -> bool {
@@ -912,9 +928,11 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
     }
 
     fn run_custom(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        self.host.run_custom(&id);
-        // The page carries out its own items, with a dialog or a panel of its own as it likes.
-        self.give_keyboard_to_host(window, cx);
+        if !self.host.carry_out_custom(&id, &self.view, window, cx) {
+            self.host.run_custom(&id);
+            // The page carries out its own items, with a dialog or a panel of its own as it likes.
+            self.give_keyboard_to_host(window, cx);
+        }
         cx.notify();
     }
 

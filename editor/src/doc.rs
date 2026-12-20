@@ -1213,7 +1213,10 @@ pub fn build_sample_docx(paragraphs: &[String]) -> Result<Vec<u8>> {
         .map_err(|err| anyhow!("write_new_package failed: {err}"))
 }
 
-/// Loads native system open-source fonts from disk (never embedded into the binary).
+/// Loads native system open-source fonts from disk and supplements any missing families with
+/// bundled Compatifont metric-compatible fallback faces so Windows Word documents (Arial, Times
+/// New Roman, Calibri, Cambria, Aptos, Georgia, Courier New, etc.) lay out faithfully on Linux
+/// and macOS. Strictly native-only (never compiled into WebAssembly).
 #[cfg(not(target_family = "wasm"))]
 pub fn load_native_system_fonts() -> (FontDb, usize) {
     let mut db = FontDb::new();
@@ -1230,6 +1233,16 @@ pub fn load_native_system_fonts() -> (FontDb, usize) {
             && let Ok(added) = db.add_font(bytes)
         {
             faces += added.len();
+        }
+    }
+    match f_office_fonts::open_fonts::add_missing(&mut db) {
+        Ok(added) => {
+            faces += added.iter().map(|font| font.files.len()).sum::<usize>();
+        }
+        Err(error) => {
+            crate::host::log_error(&format!(
+                "could not load bundled Compatifont fallbacks: {error}"
+            ));
         }
     }
     (db, faces)

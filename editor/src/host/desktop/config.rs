@@ -285,14 +285,14 @@ impl DesktopConfig {
 /// Resolves the platform config directory from environment lookup `env`.
 #[must_use]
 pub fn config_dir_with(target_os: &str, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    match target_os {
-        "macos" => env("HOME")
+    match super::DesktopOs::from_os_str(target_os) {
+        super::DesktopOs::MacOs => env("HOME")
             .filter(|home| !home.is_empty())
             .map(|home| PathBuf::from(home).join("Library/Application Support/F-Office")),
-        "windows" => env("APPDATA")
+        super::DesktopOs::Windows => env("APPDATA")
             .filter(|dir| !dir.is_empty())
             .map(|dir| PathBuf::from(dir).join("F-Office")),
-        _ => {
+        super::DesktopOs::Unix => {
             if let Some(xdg) = env("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
                 return Some(PathBuf::from(xdg).join("f-office"));
             }

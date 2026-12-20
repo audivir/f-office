@@ -1073,6 +1073,133 @@ dependencies = [
 ]
 
 [[package]]
+name = "compatifont-arimo-black-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "50611df7e4c7699fbf9108ee90f9c93c924f7e098f0c28d8f5cff47628675f6c"
+
+[[package]]
+name = "compatifont-arimo-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7080ad8d4c529cff5f54c9bb62d1f87c1a13144d0b62d445788317bf916ecf0"
+
+[[package]]
+name = "compatifont-arimo-narrow-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e0483bd67fd965e02fe19bf9e16f77343c65c92728763155551c34924a0b3a6"
+
+[[package]]
+name = "compatifont-caladea-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee218ef8bccae507dfda0d6ebd43c807d4a5a0ef1ef17a7dd6ac27c10caff50f"
+
+[[package]]
+name = "compatifont-caladea-math-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "237c4c8a355f538f1aeeb6a4c9b9c26f6b8334ee311626709d7ba3bd3e2e8143"
+
+[[package]]
+name = "compatifont-celeborn-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43bbc4587821eb3bb37342e54f0dd244844e1dcc27624136c65b32de326a911e"
+
+[[package]]
+name = "compatifont-comic-relief-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53f7a4584534f1986f162a5dd9c60de35f7f96474853ddfeeb8a858e56c1c21b"
+
+[[package]]
+name = "compatifont-curunir-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b3e0a5efc4e5d6e631520208407431550a48c6a89cdcfd07e2a2a68529b87a82"
+
+[[package]]
+name = "compatifont-fonts"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "090cabd9e0bd42d70f7ed0702a8ac5ba4dbddfd40985f552637df75d0a5944cc"
+dependencies = [
+ "compatifont-arimo-black-cf",
+ "compatifont-arimo-cf",
+ "compatifont-arimo-narrow-cf",
+ "compatifont-caladea-cf",
+ "compatifont-caladea-math-cf",
+ "compatifont-celeborn-cf",
+ "compatifont-comic-relief-cf",
+ "compatifont-curunir-cf",
+ "compatifont-gelasio-cf",
+ "compatifont-intos-cf",
+ "compatifont-intos-display-cf",
+ "compatifont-noto-symbols-cf",
+ "compatifont-plumeria-cf",
+ "compatifont-sindar-cf",
+ "compatifont-tinos-cf",
+ "compatifont-tulkas-cf",
+ "compatifont-varda-cf",
+]
+
+[[package]]
+name = "compatifont-gelasio-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77a2cfa92d44cd7248d54eec4d5802d4166e05b8da54e11c2fb6919bf04769cb"
+
+[[package]]
+name = "compatifont-intos-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38ad1e986b9c82fb447da1d8968aa75ee2ccf4caa3a52340cd281e9bdb1ae9a5"
+
+[[package]]
+name = "compatifont-intos-display-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c373ff1a333eff399ac9faaf92cea5f9ca74fa60358108b7079bd833f09ee1e"
+
+[[package]]
+name = "compatifont-noto-symbols-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "37cb5a0907fe77e8e3c7d5fe2271675bc43a6cedf63a958d759b3bc856111c25"
+
+[[package]]
+name = "compatifont-plumeria-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0f2d66a22397b00d3af8a6019ba668a45ef4ddfa1b588f4aed60815f0a1e7442"
+
+[[package]]
+name = "compatifont-sindar-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba526649c85dd2adebd6f0ceac0b203a6ec853256d93aceeb60dd9f1a46fba4e"
+
+[[package]]
+name = "compatifont-tinos-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c60ec8c0547c7734bff22018fedf6396f431abdf079f89ff3253ad48f209a5ec"
+
+[[package]]
+name = "compatifont-tulkas-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a446692528c75d5f67ab41616dea4748faa091009a992bd2ee8d22fe280ce10a"
+
+[[package]]
+name = "compatifont-varda-cf"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0926546a12ecc39650359304a1ca8538c59210d2621023a432d0fc40be2636f"
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1905,6 +2032,7 @@ name = "f-office-fonts"
 version = "0.12.3"
 dependencies = [
  "compatifont",
+ "compatifont-fonts",
  "f-office-truetype",
  "harfrust 0.15.0",
  "sha2",
