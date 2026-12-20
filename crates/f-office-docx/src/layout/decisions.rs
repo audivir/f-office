@@ -1728,10 +1728,10 @@ impl TableRules {
     }
 
     /// Half the first cell's left line in whole twips, `whole`, where an explicit indent or a
-    /// floating table's frame edge fixes the first cell's text start, or where a floating table's
-    /// first grid line lies half that line in from its frame's start, and the target rounds that
-    /// half up to a whole twip (`IndentLineRoom::UpToTwip`). `None` where it takes exactly half
-    /// the line.
+    /// floating table's frame edge fixes the first cell's text start, or where the text beside a
+    /// floating table at its frame's start wraps from half that line in, and the target rounds
+    /// that half up to a whole twip (`IndentLineRoom::UpToTwip`). `None` where it takes exactly
+    /// half the line.
     pub(in crate::layout) fn whole_twip_line_half<T>(self, whole: impl FnOnce() -> T) -> Option<T> {
         match self.0.indent_line_room {
             IndentLineRoom::Exact => None,

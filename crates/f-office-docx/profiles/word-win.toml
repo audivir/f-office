@@ -1441,8 +1441,8 @@ value = "GrownByInk"
 value = "SpacedTextStart"
 
 # There half the first cell's left line, where it is wider than the cell's left margin, takes
-# half the line rounded up to a whole twip, so that the first grid line lies on a whole twip; so
-# does half the left line of a floating table at its frame's start from mode 15.
+# half the line rounded up to a whole twip, so that the first grid line lies on a whole twip; from
+# mode 15, the text beside a floating table at its frame's start wraps from that rounded half.
 [quirks.IndentLineRoom]
 value = "UpToTwip"
 

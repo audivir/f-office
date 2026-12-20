@@ -51,7 +51,11 @@ impl Layout<'_> {
         } = place.distance;
         // The text beside the table keeps away from it by its distances, from its grid lines or
         // from the outer edges of its lines as the target says.
-        let (reach_left, reach_right) = shape.grid.floating_line_reach(edge_rules);
+        let at_start = place
+            .x_align
+            .map(|align| align.on_page(self.current_page_is_even()))
+            .is_some_and(|align| matches!(align, Align::Start | Align::Inside));
+        let (reach_left, reach_right) = shape.grid.floating_line_reach(edge_rules, at_start);
         let quirks = self.context.quirks;
         let before = decisions::floating_wrap_room(&quirks, reach_left, before);
         let after = decisions::floating_wrap_room(&quirks, reach_right, after);

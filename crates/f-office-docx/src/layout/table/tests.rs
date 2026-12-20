@@ -29,6 +29,7 @@ mod depth_shades;
 mod floating_lefts;
 mod floating_tables;
 mod floating_tops;
+mod floating_wraps;
 mod frames;
 mod inline_wraps;
 mod keeps;

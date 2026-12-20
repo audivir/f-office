@@ -2548,10 +2548,10 @@ impl TableIndent {
 
 /// How much room half the first cell's left line takes left of the indent, where an explicit
 /// indent fixes the first cell's text start before the edge-aligned mode and that half is wider
-/// than the cell's left margin ([`TableIndent`], `layout/table/shape.rs`). The same half sets
-/// the first grid line of a floating table at its frame's start from the edge-aligned mode, and
-/// a floating table's last cell takes half its right line the same way at its frame's end
-/// before that mode.
+/// than the cell's left margin ([`TableIndent`], `layout/table/shape.rs`). A floating table's
+/// last cell takes half its right line the same way at its frame's end before that mode, and
+/// from the edge-aligned mode the text beside a floating table at its frame's start wraps as
+/// if its first grid line lay that half in, while the table keeps its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IndentLineRoom {
     /// Exactly half the line: the first grid line can lie between two twips.

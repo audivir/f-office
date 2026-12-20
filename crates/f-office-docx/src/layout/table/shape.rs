@@ -643,18 +643,8 @@ impl<'t> TableGrid<'t> {
         } else {
             width(last.borders.right).div_toward_zero(2)
         };
-        // At its frame's start, a floating table has the outer edge of its first cell's left
-        // line on the frame's edge, and its first grid line half that line in, on a whole twip
-        // where the target puts it there.
-        let start = if floating {
-            self.table_rules
-                .whole_twip_line_half(|| super::columns::ceil_twip(half_left))
-                .unwrap_or(half_left)
-        } else {
-            half_left
-        };
         match align {
-            Align::Start | Align::Inside => start,
+            Align::Start | Align::Inside => half_left,
             Align::Center => (half_left - half_right).div_toward_zero(2),
             Align::End | Align::Outside => -half_right,
         }
@@ -663,12 +653,35 @@ impl<'t> TableGrid<'t> {
     /// How far a floating table's lines reach past its outer grid lines on the page's left and
     /// right, for the text that wraps beside it, in the mode of `rules`: on each side the
     /// farthest reach of its rows ([`Self::side_reach`]), where a row without a line on its left
-    /// reaches out only before the edge-aligned mode.
-    pub(super) fn floating_line_reach(&self, rules: ModeRules) -> (Length, Length) {
+    /// reaches out only before the edge-aligned mode. From that mode, a left-to-right table at
+    /// its frame's start (`at_start`) reaches further on its right by the rest of half its first
+    /// cell's left line to a whole twip ([`Self::start_line_rest`]).
+    pub(super) fn floating_line_reach(&self, rules: ModeRules, at_start: bool) -> (Length, Length) {
+        let edge = rules.aligns_table_edge();
+        let rest = if edge && at_start && !self.right_to_left() {
+            self.start_line_rest()
+        } else {
+            Length::ZERO
+        };
         (
-            self.side_reach(false, !rules.aligns_table_edge()),
-            self.side_reach(true, true),
+            self.side_reach(false, !edge),
+            self.side_reach(true, true) + rest,
         )
+    }
+
+    /// How far half the first cell's left line lies short of a whole twip, where the target
+    /// rounds that half up to one (`IndentLineRoom::UpToTwip`), else nothing. The text beside a
+    /// floating table at its frame's start wraps as if the table's first grid line lay that
+    /// much further in, while the table keeps its place.
+    fn start_line_rest(&self) -> Length {
+        let slots = self.build_slots(0, PageEdges::default());
+        let Some(first) = slots.first() else {
+            return Length::ZERO;
+        };
+        let half = width(first.borders.left).div_toward_zero(2);
+        self.table_rules
+            .whole_twip_line_half(|| super::columns::ceil_twip(half) - half)
+            .unwrap_or(Length::ZERO)
     }
 
     /// How far the rows of the table reach past its outer grid line on the page's right
