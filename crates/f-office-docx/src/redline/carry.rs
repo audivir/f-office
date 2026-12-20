@@ -14,7 +14,7 @@ use super::RedlineFault;
 use super::import::{Import, RELATIONSHIP_ATTRIBUTES};
 use super::markup::{ElementAttribute, PayloadXml, attributes};
 use super::part_error;
-use super::write::Marks;
+use super::write::Changes;
 use crate::ns::{W, W_STRICT};
 
 /// `WordprocessingDrawing` namespaces (transitional and strict) for `wp:docPr/@id`.
@@ -115,7 +115,7 @@ impl<'a> Carry<'a> {
     /// when a new value does not go into the markup.
     pub(super) fn carried(
         &mut self,
-        marks: &mut Marks<'_>,
+        marks: &mut Changes<'_>,
         (part, rels): (&str, &[Relationship]),
         markup: &str,
         scope: &[(String, String)],
@@ -143,7 +143,7 @@ impl<'a> Carry<'a> {
     /// of the document.
     fn value(
         &mut self,
-        marks: &mut Marks<'_>,
+        marks: &mut Changes<'_>,
         (part, rels): (&str, &[Relationship]),
         attribute: &ElementAttribute,
     ) -> Result<Option<String>, RedlineFault> {
@@ -167,7 +167,7 @@ impl<'a> Carry<'a> {
 
     /// The ID in the original of the copied bookmark `id`: a new one when the original holds
     /// `id`.
-    fn bookmark(&mut self, marks: &mut Marks<'_>, id: &str) -> String {
+    fn bookmark(&mut self, marks: &mut Changes<'_>, id: &str) -> String {
         if let Some(held) = self.bookmark_ids.get(id) {
             return held.clone();
         }

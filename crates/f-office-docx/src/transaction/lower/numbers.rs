@@ -5,16 +5,18 @@
 //! drawing ID and annotation number that it gives after is one above the last, and each
 //! paragraph ID the lowest that is free, so that no number that the version held is given
 //! again. The source of the patch planner of `foffice` finds them at the first number that a
-//! list takes.
+//! list takes, and the redline before it compares, in the parts of both of its packages.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use f_office_xml::{NodeKey, XmlPart};
+use f_office_opc::Package;
+use f_office_xml::{Limits as XmlLimits, NodeKey, XmlPart};
 
 use super::super::markup::elements;
-use crate::ns::{W, W14, W15, WP};
+use crate::ns::{self, W, W14, W15, WP};
 use crate::params::{HEX_RADIX, MAX_PARA_ID};
+use crate::part_names::is_xml_name;
 
 /// The attributes that hold a paragraph ID: the ID of a paragraph, and the ID and the parent
 /// of a comment's paragraph in the comments' extended part.
@@ -38,13 +40,18 @@ pub(crate) struct NextNumbers {
 impl NextNumbers {
     /// The numbers above those of the main part `main`.
     pub(crate) fn of_main(main: &XmlPart) -> Self {
+        Self::of_parts([main])
+    }
+
+    /// The numbers above those of the XML parts `parts`.
+    pub(crate) fn of_parts<'p>(parts: impl IntoIterator<Item = &'p XmlPart>) -> Self {
         let numbers = Self {
             drawing: None,
             annotation: None,
             paragraphs: Arc::default(),
             paragraph: 1,
         };
-        numbers.with_part(main)
+        parts.into_iter().fold(numbers, Self::with_part)
     }
 
     /// The numbers above those of the XML part `part` too.
@@ -58,6 +65,31 @@ impl NextNumbers {
                 self.annotation = self.annotation.max(Some(number));
             }
             paragraphs.extend(paragraph_ids(part, node));
+        }
+        self
+    }
+
+    /// The numbers above those of each XML part that the relationships of the part `source` of
+    /// `package` name too, read within `limits`; a part that does not read holds none.
+    pub(crate) fn with_related(
+        mut self,
+        package: &Package,
+        source: &str,
+        limits: &XmlLimits,
+    ) -> Self {
+        let names = package.relationships(source).map_or_default(|part| {
+            (part.relationships.iter())
+                .filter(|rel| !rel.external && is_xml_name(&rel.target))
+                .map(|rel| rel.target.clone())
+                .collect::<Vec<_>>()
+        });
+        for name in names {
+            let parsed = (package.part(&name)).and_then(|bytes| {
+                XmlPart::parse(Arc::from(bytes), limits, ns::STRICT_ALIASES).ok()
+            });
+            if let Some(part) = parsed {
+                self = self.with_part(&part);
+            }
         }
         self
     }

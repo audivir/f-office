@@ -20,8 +20,9 @@ use f_office_xml::{Document as XmlDoc, NodeId, XmlPart, qualified};
 use super::markup::{Names, slice, start_tag};
 use super::story::{Atom, Token};
 use super::text;
-use super::write::{Marks, renamed};
+use super::write::Changes;
 use crate::ns::W;
+use crate::transaction::lower::revisions::renamed;
 
 /// The containers of runs that a mark does not hold: their runs are marked inside them.
 const OUTSIDE: [&str; 2] = ["hyperlink", "fldSimple"];
@@ -175,7 +176,7 @@ pub(super) fn declaration((prefix, uri): &(String, String)) -> String {
 pub(super) struct Marker<'a, 'm, 't> {
     pub(super) part: &'a XmlPart,
     pub(super) names: &'a Names,
-    pub(super) marks: &'m mut Marks<'t>,
+    pub(super) marks: &'m mut Changes<'t>,
     pub(super) declarations: &'a [(String, String)],
     pub(super) subs: Option<&'m mut HashMap<NodeId, String>>,
 }
@@ -353,10 +354,10 @@ impl<'a> Marker<'a, '_, '_> {
     fn deleted(&mut self, node: NodeId) -> String {
         let doc = self.doc();
         if doc.is(node, W, "t") {
-            return renamed(doc, node, &self.copy(node), "delText");
+            return renamed(self.part, self.part.key(node), "t", "delText");
         }
         if doc.is(node, W, "instrText") {
-            return renamed(doc, node, &self.copy(node), "delInstrText");
+            return renamed(self.part, self.part.key(node), "instrText", "delInstrText");
         }
         let holds = doc.child_elements(node).next().is_some();
         if !holds || !holds_text(doc, node) {

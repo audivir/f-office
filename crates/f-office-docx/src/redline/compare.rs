@@ -30,10 +30,11 @@ use super::RedlineFault;
 use super::align::align_alike;
 use super::carry::Carry;
 use super::marked::{Mark, Marker, declaration};
-use super::markup::{Names, slice, undeclared};
+use super::markup::{Names, undeclared};
 use super::story::{Block, Paragraph, Row, Source, Table, block_words, canonical, note_reference};
-use super::write::{Edits, Marks};
+use super::write::{Changes, Edits};
 use crate::ns::W;
+use crate::transaction::lower::revisions::kept_children;
 
 /// The least likeness, of 1000, of two blocks that pair.
 const MIN_LIKENESS: u32 = 400;
@@ -85,7 +86,7 @@ enum BlockStep {
 /// of copied markup into the original, the number of the next move, the first fault and the
 /// limits of the XML.
 pub(super) struct Shared<'a, 't> {
-    pub(super) marks: Marks<'t>,
+    pub(super) marks: Changes<'t>,
     pub(super) carry: Carry<'a>,
     pub(super) next_move: u64,
     pub(super) fault: Option<RedlineFault>,
@@ -492,8 +493,8 @@ impl<'t> Compare<'_, '_, 't> {
             return;
         }
         let w = self.names.prefix.clone();
-        let old_inner = children_markup(self.old.part, one, record);
-        let new_inner = children_markup(self.new.part, two, record);
+        let old_inner = one.map_or_default(|one| without_record(self.old.part, one, record));
+        let new_inner = two.map_or_default(|two| without_record(self.new.part, two, record));
         let declarations: String = (two
             .map_or_default(|two| needed(new_doc, two, &self.scope, false)))
         .iter()
@@ -524,8 +525,8 @@ impl<'t> Compare<'_, '_, 't> {
             return;
         }
         let w = self.names.prefix.clone();
-        let old_inner = children_markup(self.old.part, Some(one), record);
-        let new_inner = children_markup(self.new.part, Some(two), record);
+        let old_inner = without_record(self.old.part, one, record);
+        let new_inner = without_record(self.new.part, two, record);
         let saved = format!("<{w}tblGrid>{old_inner}</{w}tblGrid>");
         let change = self.shared.marks.wrap_with_id(&self.names, record, &saved);
         self.edits
@@ -533,14 +534,10 @@ impl<'t> Compare<'_, '_, 't> {
     }
 }
 
-/// The markup of the children of the element `node` of `part` but its earlier change `record`.
-pub(super) fn children_markup(part: &XmlPart, node: Option<NodeId>, record: &str) -> String {
-    let doc = part.original();
-    (node.into_iter())
-        .flat_map(|node| doc.children(node).iter().copied())
-        .filter(|&child| !doc.is(child, W, record))
-        .filter_map(|child| slice(part, child))
-        .collect()
+/// The markup of the children of the properties `node` of `part` without the record `record` of
+/// a change that they hold, as the engine keeps the old properties of a change.
+fn without_record(part: &XmlPart, node: NodeId, record: &str) -> String {
+    kept_children(part, part.key(node), &|child| part.is(child, W, record))
 }
 
 /// The namespaces that the revised element `node` of `doc` uses, with those that it declares

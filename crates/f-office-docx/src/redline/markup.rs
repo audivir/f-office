@@ -118,6 +118,11 @@ impl Names {
         self.prefix.strip_suffix(':').unwrap_or_default()
     }
 
+    /// The prefix of the attributes of new elements without its colon.
+    pub(super) fn attribute_prefix(&self) -> &str {
+        self.attribute.strip_suffix(':').unwrap_or_default()
+    }
+
     /// The empty element `local` whose `w:id` is `id`, such as a comment's range start.
     pub(super) fn with_id(&self, local: &str, id: &str) -> String {
         let Self {

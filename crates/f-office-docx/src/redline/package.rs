@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use f_office_opc::Relationship;
-use f_office_xml::{Document as XmlDoc, NodeId, XmlPart};
+use f_office_xml::{Document as XmlDoc, Limits as XmlLimits, NodeId, XmlPart};
 
 use super::RedlineFault;
 use super::carry::Carry;
@@ -27,10 +27,12 @@ use super::marked::{Mark, Marker, declaration, tags};
 use super::markup::{Names, slice};
 use super::stage::Stage;
 use super::story::{Block, Source, canonical};
-use super::write::{Edits, Marks, Renumber};
+use super::write::{Changes, Edits, Renumber};
 use super::{controls, editable, package_error, part_error};
 use crate::ns::W;
-use crate::patch::{EditLimits, TrackChanges};
+use crate::patch::{EditLimits, PatchFault, TrackChanges};
+use crate::transaction::lower::numbers::NextNumbers;
+use crate::transaction::lower::revisions::RevisionStamp;
 
 /// The slots of a section's headers and footers.
 const SLOTS: [&str; 3] = ["default", "first", "even"];
@@ -128,25 +130,6 @@ impl<'a> Docx<'a> {
             .filter(|name| self.parts.contains_key(*name))
     }
 
-    /// The highest numeric `w:id` of the stories.
-    fn highest_id(&self) -> Option<u64> {
-        let mut highest = None;
-        for part in self.parts.values() {
-            let doc = part.original();
-            let mut stack: Vec<NodeId> = doc.root().into_iter().collect();
-            while let Some(node) = stack.pop() {
-                if let Some(id) = doc
-                    .attribute(node, Some(W), "id")
-                    .and_then(|id| id.parse::<u64>().ok())
-                {
-                    highest = highest.max(Some(id));
-                }
-                stack.extend(doc.child_elements(node));
-            }
-        }
-        highest
-    }
-
     /// The key that each relationship of the part `part` compares by: the URI of an external
     /// target, else the bytes of the target part.
     fn targets(&self, part: &str) -> HashMap<String, String> {
@@ -239,6 +222,18 @@ fn note_node(part: &XmlPart, local: &str, id: &str) -> Option<NodeId> {
         .find(|&note| doc.is(note, W, local) && doc.attribute(note, Some(W), "id") == Some(id))
 }
 
+/// The next numbers above those of the main parts of `original` and `revised` and of every XML
+/// part that their relationships name, read within `limits`, from which the changes of the
+/// redline take their IDs.
+fn next_numbers(original: &Docx<'_>, revised: &Docx<'_>, limits: &XmlLimits) -> NextNumbers {
+    let mains = [original, revised]
+        .into_iter()
+        .filter_map(|docx| docx.parts.get(docx.main));
+    NextNumbers::of_parts(mains)
+        .with_related(original.package, original.main, limits)
+        .with_related(revised.package, revised.main, limits)
+}
+
 /// The comparison of the stories of a redline's packages.
 pub(super) fn compare(
     packages: &Packages<'_>,
@@ -247,7 +242,7 @@ pub(super) fn compare(
 ) -> Result<Outcome, RedlineFault> {
     let original = Docx::read(packages.original, packages.original_main, limits)?;
     let revised = Docx::read(packages.revised, packages.revised_main, limits)?;
-    let above = original.highest_id().max(revised.highest_id());
+    let numbers = next_numbers(&original, &revised, &limits.package.xml);
     let mut carry = Carry::new(Import::new(packages)?);
     for part in original.parts.values() {
         carry.holds(part.original());
@@ -265,7 +260,13 @@ pub(super) fn compare(
         original: &original,
         revised: &revised,
         shared: Shared {
-            marks: Marks::new(&track.author, track.date.as_deref(), above),
+            marks: Changes::new(
+                RevisionStamp {
+                    author: &track.author,
+                    date: track.date.as_deref(),
+                },
+                numbers,
+            ),
             carry,
             next_move: 1,
             fault: None,
@@ -831,6 +832,9 @@ impl Run<'_, '_, '_> {
                 .write(&mut part, &mut shared.marks)
                 .map_err(part_error)?;
             written.push((name, part));
+        }
+        if shared.marks.full() {
+            return Err(RedlineFault::Patch(PatchFault::NoFreeId("revision")));
         }
         written.sort_by_key(|(name, _)| name != original.main);
         let mut renumber = Renumber::new(shared.marks.given());

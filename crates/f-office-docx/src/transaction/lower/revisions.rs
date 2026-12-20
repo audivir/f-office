@@ -100,14 +100,18 @@ fn tags<T: MarkupTree>(tree: &T, node: T::Node, w: &str, local: &str) -> (String
 }
 
 /// The element `node` with the local name of its tags changed from `from` to `to`.
-fn renamed<T: MarkupTree>(tree: &T, node: T::Node, from: &str, to: &str) -> String {
+pub(crate) fn renamed<T: MarkupTree>(tree: &T, node: T::Node, from: &str, to: &str) -> String {
     let markup = tree.markup(node);
     rename_element_tags(markup.as_bytes(), &(0..markup.len()), from, to)
 }
 
 /// The markup of the children of `node` as written, without the child elements for which
 /// `skip` holds.
-fn kept_children<T: MarkupTree>(tree: &T, node: T::Node, skip: &dyn Fn(T::Node) -> bool) -> String {
+pub(crate) fn kept_children<T: MarkupTree>(
+    tree: &T,
+    node: T::Node,
+    skip: &dyn Fn(T::Node) -> bool,
+) -> String {
     tree.child_nodes(node)
         .into_iter()
         .filter(|&child| tree.local_name(child).is_none() || !skip(child))
@@ -115,16 +119,18 @@ fn kept_children<T: MarkupTree>(tree: &T, node: T::Node, skip: &dyn Fn(T::Node) 
         .collect()
 }
 
+/// The children of a `w:pPr` that the record of a change of its properties leaves out: the
+/// properties of the paragraph's mark, its section and an earlier change (`CT_PPrChange/w:pPr`
+/// takes `CT_PPrBase`, which has no `w:rPr`, `w:sectPr` or nested `w:pPrChange`).
+pub(crate) const NOT_IN_PPR_BASE: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
+
 /// The children of the properties `target`, a `w:pPr` when `is_ppr` holds and else a `w:rPr`,
 /// as the change of the properties keeps them: without the children that its schema leaves
 /// out.
 pub(crate) fn original_props<T: MarkupTree>(tree: &T, target: T::Node, is_ppr: bool) -> String {
     if is_ppr {
-        // CT_PPrChange/w:pPr takes CT_PPrBase (no rPr, sectPr, or nested pPrChange).
         kept_children(tree, target, &|child| {
-            ["rPr", "sectPr", "pPrChange"]
-                .iter()
-                .any(|local| tree.is(child, W, local))
+            NOT_IN_PPR_BASE.iter().any(|local| tree.is(child, W, local))
         })
     } else {
         // CT_RPrChange/w:rPr takes CT_RPrOriginal (no nested rPrChange).

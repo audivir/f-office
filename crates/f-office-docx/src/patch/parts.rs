@@ -20,7 +20,7 @@ use super::comments_ops::{self, CommentExSpec};
 use super::{Comment, NewRelationship, PatchError, PatchFault, WholePartFault};
 use crate::kinds::Kind;
 use crate::ns::{self, MC, W, W14, W15};
-use crate::part_names::{first_free, is_xml_name, key};
+use crate::part_names::{first_free, key};
 use crate::transaction::lower::numbers::NextNumbers;
 use crate::transaction::lower::rewrite::{Place, Rewrite};
 use crate::transaction::lower::settings::{set_track_revisions, tracks_revisions};
@@ -1031,24 +1031,5 @@ fn first_numbers(
     if let Some(extra) = extra {
         numbers = numbers.with_part(extra);
     }
-    for name in related_xml_parts(package, source) {
-        let parsed = package
-            .part(&name)
-            .and_then(|bytes| XmlPart::parse(Arc::from(bytes), limits, ns::STRICT_ALIASES).ok());
-        if let Some(part) = parsed {
-            numbers = numbers.with_part(&part);
-        }
-    }
-    numbers
-}
-
-/// The names of the XML parts that the relationships of the part `source` of `package` name.
-fn related_xml_parts(package: &Package, source: &str) -> Vec<String> {
-    package.relationships(source).map_or_default(|part| {
-        part.relationships
-            .iter()
-            .filter(|rel| !rel.external && is_xml_name(&rel.target))
-            .map(|rel| rel.target.clone())
-            .collect()
-    })
+    numbers.with_related(package, source, limits)
 }

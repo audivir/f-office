@@ -19,6 +19,7 @@ use super::import::RELATIONSHIP_ATTRIBUTES;
 use super::text;
 use crate::body::{BodyWrapper, RunWrapper, is_run_text};
 use crate::ns::W;
+use crate::transaction::lower::revisions::NOT_IN_PPR_BASE;
 
 /// The containers of runs whose edges are tokens: a content control, a hyperlink and a simple
 /// field. The text inside a hyperlink or a simple field compares with its target or its
@@ -58,10 +59,6 @@ const UNSEEN_RUN_PROPERTIES: [&str; 2] = ["lang", "noProof"];
 /// The most characters of a clause's label that is a piece of text that ends with a bracket,
 /// such as `(viii)`.
 const MAX_LABEL: usize = 6;
-
-/// The paragraph properties that the paragraph's own comparison leaves out: the properties of
-/// its mark, its section, and an earlier change.
-pub(super) const OTHER_PARAGRAPH_PROPERTIES: [&str; 3] = ["rPr", "sectPr", "pPrChange"];
 
 /// What a token is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,7 +402,7 @@ impl<'a> Source<'a> {
         Paragraph {
             node,
             properties: properties
-                .map_or_default(|ppr| canonical(self.doc(), ppr, &OTHER_PARAGRAPH_PROPERTIES)),
+                .map_or_default(|ppr| canonical(self.doc(), ppr, &NOT_IN_PPR_BASE)),
             style: properties.and_then(|ppr| self.value(ppr, &["pStyle"])),
             list: properties.and_then(|ppr| {
                 Some((

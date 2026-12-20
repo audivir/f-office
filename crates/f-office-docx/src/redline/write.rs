@@ -9,82 +9,92 @@
 //! or moved away, those with new properties and a record of the old ones, and the new content
 //! between them. The edits are written from the end of the part to its start and from the inside
 //! out, and a run is written again from the part as the edits inside it left it, so that it
-//! holds the edits of the text boxes inside it.
+//! holds the edits of the text boxes inside it. Each change takes its attributes, its text and
+//! its deleted text from the engine's writers of tracked changes
+//! (`transaction::lower::revisions`), and its ID from the next numbers of both packages.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::ops::Range;
 
-use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart, escaped};
+use f_office_xml::{Document as XmlDoc, Error as XmlError, NodeId, NodeKey, XmlPart};
 
 use super::markup::{Names, place, slice, start_tag};
 use super::text;
 use crate::ns::W;
+use crate::transaction::lower::numbers::NextNumbers;
+use crate::transaction::lower::revisions::{RevisionStamp, renamed, track_attrs};
 
-/// The author and the date of each change of a redline, and the next `w:id` of an annotation.
-pub(super) struct Marks<'t> {
-    author: &'t str,
-    date: Option<&'t str>,
-    first: u64,
-    next: u64,
+/// The tracked changes that a redline writes: the revision stamp that each carries, the next
+/// numbers of both packages, from which each takes its `w:id` ([`NextNumbers`]), and the IDs
+/// that they took.
+pub(super) struct Changes<'t> {
+    stamp: RevisionStamp<'t>,
+    numbers: NextNumbers,
+    given: Option<Range<u64>>,
+    /// Whether a change found no free ID, the largest being taken.
+    full: bool,
 }
 
-impl<'t> Marks<'t> {
-    /// The marks of `author` and `date`, whose IDs start above `above`, or at 0 when none.
-    pub(super) fn new(author: &'t str, date: Option<&'t str>, above: Option<u64>) -> Self {
-        let first = above.map_or(0, |above| above.saturating_add(1));
+impl<'t> Changes<'t> {
+    /// The changes of the stamp `stamp`, whose IDs come from `numbers`.
+    pub(super) const fn new(stamp: RevisionStamp<'t>, numbers: NextNumbers) -> Self {
         Self {
-            author,
-            date,
-            first,
-            next: first,
+            stamp,
+            numbers,
+            given: None,
+            full: false,
         }
     }
 
     /// Whether the changes have a date.
     pub(super) const fn dated(&self) -> bool {
-        self.date.is_some()
+        self.stamp.date.is_some()
     }
 
-    /// The IDs that the marks gave.
-    pub(super) const fn given(&self) -> Range<u64> {
-        self.first..self.next
+    /// The IDs that the changes took.
+    pub(super) fn given(&self) -> Range<u64> {
+        self.given.clone().unwrap_or_default()
     }
 
-    /// A new ID of an annotation.
+    /// Whether a change found no free ID.
+    pub(super) const fn full(&self) -> bool {
+        self.full
+    }
+
+    /// A new ID of an annotation: the next annotation number.
     pub(super) fn id(&mut self) -> u64 {
-        let id = self.next;
-        self.next = self.next.saturating_add(1);
+        let Some(id) = self.numbers.take_annotation() else {
+            self.full = true;
+            return u64::MAX;
+        };
+        self.given.get_or_insert(id..id).end = id.saturating_add(1);
         id
     }
 
-    /// The attributes of a new change for the names `names`, each after a space: the namespace's
-    /// declaration when the names need one, a new ID, the author and the date.
-    pub(super) fn attributes(&mut self, names: &Names) -> String {
-        let id = self.id();
-        let w = &names.attribute;
-        let mut out = format!(
-            r#"{} {w}id="{id}" {w}author="{}""#,
-            names.declaration,
-            escaped(self.author)
-        );
-        if let Some(date) = self.date {
-            let _ = write!(out, r#" {w}date="{}""#, escaped(date));
-        }
-        out
+    /// The attributes of the change `id` for the names `names`, each after a space: the
+    /// namespace's declaration when the names need one, then those of [`track_attrs`].
+    fn attributes_of(&self, names: &Names, id: u64) -> String {
+        let attributes = track_attrs(names.attribute_prefix(), id, self.stamp);
+        format!("{} {attributes}", names.declaration)
     }
 
     /// The empty element `local` of a change, such as the mark of an inserted paragraph.
     pub(super) fn empty(&mut self, names: &Names, local: &str) -> String {
-        format!("<{}{local}{}/>", names.prefix, self.attributes(names))
+        let id = self.id();
+        format!(
+            "<{}{local}{}/>",
+            names.prefix,
+            self.attributes_of(names, id)
+        )
     }
 
     /// `content` in the element `local` of a change, such as an insertion of runs.
     pub(super) fn wrap(&mut self, names: &Names, local: &str, content: &str) -> String {
+        let id = self.id();
         let prefix = &names.prefix;
         format!(
             "<{prefix}{local}{}>{content}</{prefix}{local}>",
-            self.attributes(names)
+            self.attributes_of(names, id)
         )
     }
 
@@ -102,8 +112,8 @@ impl<'t> Marks<'t> {
     /// The start and the end of the range of a move of the element `local` (`moveFrom` or
     /// `moveTo`), whose name is `name`.
     pub(super) fn range(&mut self, names: &Names, local: &str, name: &str) -> (String, String) {
-        let id = self.next;
-        let attributes = self.attributes(names);
+        let id = self.id();
+        let attributes = self.attributes_of(names, id);
         let (prefix, w) = (&names.prefix, &names.attribute);
         let declaration = &names.declaration;
         (
@@ -234,7 +244,7 @@ impl Edits {
     pub(super) fn write(
         mut self,
         part: &mut XmlPart,
-        marks: &mut Marks<'_>,
+        marks: &mut Changes<'_>,
     ) -> Result<(), XmlError> {
         let doc = part.original().clone();
         let mut order: Vec<(Range<usize>, u8, Edit)> = Vec::new();
@@ -279,7 +289,7 @@ impl Edits {
         part: &mut XmlPart,
         doc: &XmlDoc,
         edit: Edit,
-        marks: &mut Marks<'_>,
+        marks: &mut Changes<'_>,
     ) -> Result<(), XmlError> {
         match edit {
             Edit::Replace(node) => {
@@ -344,7 +354,7 @@ fn rewritten_run(
     doc: &XmlDoc,
     run: NodeId,
     pieces: &[Piece],
-    marks: &mut Marks<'_>,
+    marks: &mut Changes<'_>,
 ) -> String {
     let names = Names::of(doc, run);
     let tags = Tags {
@@ -401,7 +411,7 @@ impl Tags {
         group: &mut Option<(Action, String)>,
         out: &mut String,
         names: &Names,
-        marks: &mut Marks<'_>,
+        marks: &mut Changes<'_>,
     ) {
         let Some((action, children)) = group.take() else {
             return;
@@ -436,11 +446,10 @@ fn piece_markup(
     if let Some(range) = range {
         return text_piece(part, doc, node, range, deleted);
     }
-    let markup = slice(part, node).unwrap_or_default();
     if deleted && doc.is(node, W, "instrText") {
-        return renamed(doc, node, &markup, "delInstrText");
+        return renamed(part, part.key(node), "instrText", "delInstrText");
     }
-    markup
+    slice(part, node).unwrap_or_default()
 }
 
 /// The markup of the range `range` of the text of the `w:t` element `node` as the layout reads
@@ -458,11 +467,10 @@ fn text_piece(
     if range.start > 0 || range.end < elem.text.len() {
         return text::piece(Names::of(doc, node).w(), local, &elem, range.clone());
     }
-    let markup = slice(part, node).unwrap_or_default();
     if deleted {
-        renamed(doc, node, &markup, local)
+        renamed(part, part.key(node), "t", local)
     } else {
-        markup
+        slice(part, node).unwrap_or_default()
     }
 }
 
@@ -542,25 +550,5 @@ impl Renumber {
             return Ok(());
         }
         part.set_attribute(key, Some(W), "id", &new.to_string())
-    }
-}
-
-/// The markup `markup` of the element `node` with the local name of its tags changed to `to`,
-/// its prefix and attributes as they are.
-pub(super) fn renamed(doc: &XmlDoc, node: NodeId, markup: &str, to: &str) -> String {
-    let Some(element) = doc.element(node) else {
-        return markup.to_owned();
-    };
-    let name = f_office_xml::qualified(element.name.prefix, element.name.local);
-    let new = f_office_xml::qualified(element.name.prefix, to);
-    let mut out = markup.to_owned();
-    let close = format!("</{name}>");
-    if out.ends_with(&close) {
-        out.truncate(out.len() - close.len());
-        let _ = write!(out, "</{new}>");
-    }
-    match out.strip_prefix(&format!("<{name}")) {
-        Some(rest) => format!("<{new}{rest}"),
-        None => out,
     }
 }

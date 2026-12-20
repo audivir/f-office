@@ -10,10 +10,11 @@
 //! footnotes and endnotes, and the text boxes inside them) as blocks: paragraphs and tables of
 //! rows and cells. It aligns the blocks of each pair of stories, pairs the changed paragraphs
 //! and rows that are alike, and compares each paired paragraph word by word, so that a change
-//! marks whole words. The marks go into the original's own markup: a deleted run keeps its
-//! properties, an inserted run is copied from the revised document with the relationships,
-//! bookmarks, pictures and notes that it names, and a change of properties keeps a record of
-//! the original's.
+//! marks whole words. The marks go into the original's own markup through the editing engine's
+//! writers of tracked changes, with IDs from the next numbers of both packages: a deleted run
+//! keeps its properties, an inserted run is copied from the revised document with the
+//! relationships, bookmarks, pictures and notes that it names, and a change of properties keeps
+//! a record of the original's. Every pass reads the text of a story as the layout reads it.
 //!
 //! Because the original is the base package, every part that no change touches (styles,
 //! theme, numbering, images and relationships) survives byte-for-byte.
