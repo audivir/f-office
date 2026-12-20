@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Findings of Google Docs exports in `foffice check` (`f-office-docx`)**: `foffice check` again reports a built-in style that the styles part does not define, page margins without `w:gutter` and numbers with a fraction such as `80.0`, for files of every generator, now as warnings with exit code 0, because Word for Windows opens such files and reads each number with its fraction dropped.
+
 ## [0.12.3] - 2026-12-20
 
 ### Added

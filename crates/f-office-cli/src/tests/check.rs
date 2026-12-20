@@ -71,8 +71,9 @@ fn gives_each_finding_of_a_file_like_a_google_docs_export_the_severity_of_word()
         })
         .collect();
     // Each number with a fraction is a value that its type lacks, the margins lack the gutter,
-    // and the styles part defines none of the three styles that the parts name. The findings of
-    // one element come in the order of its attributes.
+    // and the styles part defines none of the three styles that the parts name. Word opens a
+    // file with each of these faults, so each finding is a warning and the check exits with 0.
+    // The findings of one element come in the order of its attributes.
     let body = "w:document/w:body";
     let at = |rest: &str| format!("{body}/{rest}");
     let (spacing, indents) = (at("w:p/w:pPr/w:spacing"), at("w:p/w:pPr/w:ind"));
@@ -89,27 +90,27 @@ fn gives_each_finding_of_a_file_like_a_google_docs_export_the_severity_of_word()
     let (page, margins) = (at("w:sectPr/w:pgSz"), at("w:sectPr/w:pgMar"));
     let (style, run_style) = (at("w:p/w:pPr/w:pStyle"), at("w:p/w:r[2]/w:rPr/w:rStyle"));
     let comment_style = "w:comments/w:comment/w:p/w:pPr/w:pStyle";
-    let (warning, error, invalid) = ("warning", "error", "value-invalid");
+    let (warning, invalid) = ("warning", "value-invalid");
     let expected: [(&str, &str, &str); 24] = [
         (warning, invalid, &spacing),
-        (error, invalid, &spacing),
+        (warning, invalid, &spacing),
         (warning, invalid, &spacing),
         (warning, invalid, &indents),
         (warning, invalid, &indents),
         (warning, invalid, &size),
         (warning, invalid, &complex_size),
         (warning, invalid, &width),
-        (error, invalid, &first_column),
-        (error, invalid, &second_column),
+        (warning, invalid, &first_column),
+        (warning, invalid, &second_column),
         (warning, invalid, &cell),
         (warning, invalid, &other_cell),
         (warning, invalid, &page),
         (warning, invalid, &page),
         (warning, invalid, &margins),
-        (error, invalid, &margins),
         (warning, invalid, &margins),
-        (error, invalid, &margins),
-        (error, invalid, &margins),
+        (warning, invalid, &margins),
+        (warning, invalid, &margins),
+        (warning, invalid, &margins),
         (warning, invalid, &margins),
         (warning, "attribute-missing", &margins),
         (warning, "no-such-style", &style),
@@ -117,9 +118,9 @@ fn gives_each_finding_of_a_file_like_a_google_docs_export_the_severity_of_word()
         (warning, "no-such-style", comment_style),
     ];
     assert_eq!(found, expected, "{}", ran.stdout);
-    assert_eq!(reply["error_count"], 6, "{}", ran.stdout);
-    assert_eq!(reply["warning_count"], 18, "{}", ran.stdout);
-    assert_eq!(ran.code, FILE_HAS_ERRORS, "{}", ran.stderr);
+    assert_eq!(reply["error_count"], 0, "{}", ran.stdout);
+    assert_eq!(reply["warning_count"], 24, "{}", ran.stdout);
+    assert_eq!(ran.code, 0, "{}", ran.stderr);
 }
 
 #[test]

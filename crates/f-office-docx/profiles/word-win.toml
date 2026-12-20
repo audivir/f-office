@@ -2666,7 +2666,9 @@ value = "InDocument"
 # another type, and a comment reference to a comment that the comments part lacks. It opens a
 # file whose children stand in another order, lack or repeat a child, hold text, have an
 # attribute that their type does not declare, or name a style, a list, a comment range end, a
-# drawing ID or a bookmark ID amiss. The subjects that the base profile counts in files that
+# drawing ID or a bookmark ID amiss. A style ID amiss is no style also when it is the English ID
+# of a built-in style, such as `CommentText` or `Header`: the text takes no formatting of the
+# built-in style that the styles part does not define. The subjects that the base profile counts in files that
 # Word opens, such as a part in the folder `[trash]` without a content type, come before these
 # kinds.
 [open_outcomes.kinds]
@@ -2714,6 +2716,8 @@ duplicate-bookmark-id = "opens"
 "w:numId/@w:val" = "refuses"
 "w:shd/@w:val" = "opens"
 "w:comment/@w:author" = "opens"
+# Page margins without their gutter, which Word reads as a gutter of 0.
+"w:pgMar/@w:gutter" = "opens"
 
 # A justification that its type lacks makes Word refuse the file; a font size or a color that
 # does not parse, a width with a fraction, a negative space before, an on/off value that is not
@@ -2727,3 +2731,47 @@ duplicate-bookmark-id = "opens"
 "w:b/@w:val" = "opens"
 "w:rFonts/@w:hint" = "opens"
 "w:comment/@w:date" = "opens"
+# A number with a fraction, such as `120.0`, `240.` or `24.9`, in a measure of whole twips, of
+# whole half points or of a table width, which Word reads with its fraction dropped toward zero:
+# the measures of a paragraph, a run, a frame, a table, a floating table, a section and the
+# settings.
+"w:tab/@w:pos" = "opens"
+"w:spacing/@w:after" = "opens"
+"w:spacing/@w:line" = "opens"
+"w:ind/@w:left" = "opens"
+"w:ind/@w:right" = "opens"
+"w:ind/@w:firstLine" = "opens"
+"w:spacing/@w:val" = "opens"
+"w:kern/@w:val" = "opens"
+"w:position/@w:val" = "opens"
+"w:szCs/@w:val" = "opens"
+"w:framePr/@w:w" = "opens"
+"w:framePr/@w:h" = "opens"
+"w:framePr/@w:hSpace" = "opens"
+"w:framePr/@w:vSpace" = "opens"
+"w:framePr/@w:x" = "opens"
+"w:framePr/@w:y" = "opens"
+"w:tblCellSpacing/@w:w" = "opens"
+"w:tblInd/@w:w" = "opens"
+"w:left/@w:w" = "opens"
+"w:right/@w:w" = "opens"
+"w:gridCol/@w:w" = "opens"
+"w:trHeight/@w:val" = "opens"
+"w:tcW/@w:w" = "opens"
+"w:tblpPr/@w:leftFromText" = "opens"
+"w:tblpPr/@w:rightFromText" = "opens"
+"w:tblpPr/@w:topFromText" = "opens"
+"w:tblpPr/@w:bottomFromText" = "opens"
+"w:tblpPr/@w:tblpX" = "opens"
+"w:tblpPr/@w:tblpY" = "opens"
+"w:pgSz/@w:w" = "opens"
+"w:pgSz/@w:h" = "opens"
+"w:pgMar/@w:top" = "opens"
+"w:pgMar/@w:right" = "opens"
+"w:pgMar/@w:bottom" = "opens"
+"w:pgMar/@w:left" = "opens"
+"w:pgMar/@w:header" = "opens"
+"w:pgMar/@w:footer" = "opens"
+"w:pgMar/@w:gutter" = "opens"
+"w:cols/@w:space" = "opens"
+"w:defaultTabStop/@w:val" = "opens"
