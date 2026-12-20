@@ -82,6 +82,11 @@ use self::redline::{
     COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
     redline_window_title, utc_iso8601_now,
 };
+use self::updater::{
+    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateCheckOutcome, UpdateConfig, UpdateError,
+    check_for_update, check_for_updates_item, current_install_kind, current_platform_target,
+    download_and_install_update, relaunch_installed_target, resolve_update_config,
+};
 use self::watcher::{
     DiskWatchState, ExternalChange, ExternalChangeAction, FileFingerprint, check_disk_change,
 };
@@ -97,6 +102,7 @@ use crate::export::{
     DocumentRevision, DocxExportJob, ExportLane, ExportOutcome, ExportTracker, PdfExportJob,
     outcome_of,
 };
+use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::latency::now_ms;
 use crate::view::EditorView;
 
@@ -410,6 +416,8 @@ pub struct DesktopHost {
     disk_watch: DiskWatchState,
     /// Prevents overlapping background disk probes.
     disk_check_in_flight: bool,
+    /// Prevents overlapping background update checks or installs.
+    update_check_in_flight: bool,
     /// Window-scoped subscriptions (bounds, activation, quit).
     window_subscriptions: Vec<Subscription>,
     /// Periodic disk poll task; dropped automatically when the window closes.
@@ -434,6 +442,11 @@ fn desktop_chrome_config() -> ChromeConfig {
     if let Err(error) = config.add_item(compare_documents_item()) {
         log_error(&format!(
             "could not register desktop Compare documents menu item: {error}"
+        ));
+    }
+    if let Err(error) = config.add_item(check_for_updates_item()) {
+        log_error(&format!(
+            "could not register desktop Check for updates menu item: {error}"
         ));
     }
     config
@@ -486,6 +499,7 @@ impl DesktopHost {
             autosave_task: None,
             disk_watch: DiskWatchState::new(fingerprint),
             disk_check_in_flight: false,
+            update_check_in_flight: false,
             window_subscriptions: Vec::new(),
             poll_task: None,
             chrome_config: desktop_chrome_config(),
@@ -1313,6 +1327,192 @@ impl DesktopHost {
         .detach();
     }
 
+    /// Checks for a signed desktop update (`Help -> Check for updates…`), surfacing clear
+    /// localized prompts for package-manager installs, up-to-date state, available updates
+    /// (`Install & Restart` / `Later`), and verification or network failures.
+    fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
+        let Some(install_kind) = current_install_kind() else {
+            show_desktop_notice(
+                window,
+                PromptLevel::Warning,
+                t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
+                "Could not locate the running F-Office executable.".to_owned(),
+                cx,
+            );
+            return;
+        };
+        let req = UpdateCheckRequest {
+            install_kind,
+            current_version: env!("CARGO_PKG_VERSION").to_owned(),
+            platform_target: current_platform_target(),
+            config_result: resolve_update_config(),
+            relaunch_after_install: true,
+        };
+        self.check_for_updates_with(req, window, cx);
+    }
+
+    fn check_for_updates_with(
+        &mut self,
+        req: UpdateCheckRequest,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        if self.update_check_in_flight {
+            return;
+        }
+        let UpdateCheckRequest {
+            install_kind,
+            current_version,
+            platform_target,
+            config_result,
+            relaunch_after_install,
+        } = req;
+        if let InstallKind::ManagedByPackageManager {
+            manager,
+            upgrade_command,
+            binary,
+        } = install_kind
+        {
+            let path_display = binary.display().to_string();
+            let title = t_fmt(
+                cx,
+                MessageKey::EditorUpdateManagedTitle,
+                &[("manager", Arg::Str(manager))],
+            )
+            .to_string();
+            let detail = t_fmt(
+                cx,
+                MessageKey::EditorUpdateManagedDetail,
+                &[
+                    ("path", Arg::Str(&path_display)),
+                    ("command", Arg::Str(upgrade_command)),
+                ],
+            )
+            .to_string();
+            show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
+            return;
+        }
+
+        let config = match config_result {
+            Ok(config) => config,
+            Err(error) => {
+                show_desktop_notice(
+                    window,
+                    PromptLevel::Warning,
+                    t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
+                    error.to_string(),
+                    cx,
+                );
+                return;
+            }
+        };
+
+        self.update_check_in_flight = true;
+        let check_task = cx
+            .background_executor()
+            .spawn(async move { check_for_update(&current_version, &platform_target, &config) });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = check_task.await;
+            let _ = this.update_in(cx, |hosted, window, cx| match outcome {
+                Ok(UpdateCheckOutcome::UpToDate { current_version }) => {
+                    hosted.host_mut().update_check_in_flight = false;
+                    let title = t(cx, MessageKey::EditorUpdateUpToDateTitle).to_string();
+                    let detail = t_fmt(
+                        cx,
+                        MessageKey::EditorUpdateUpToDateDetail,
+                        &[("version", Arg::Str(&current_version))],
+                    )
+                    .to_string();
+                    show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
+                }
+                Ok(UpdateCheckOutcome::Available(available)) => {
+                    let title = t(cx, MessageKey::EditorUpdateAvailableTitle).to_string();
+                    let detail = t_fmt(
+                        cx,
+                        MessageKey::EditorUpdateAvailableDetail,
+                        &[
+                            ("version", Arg::Str(&available.manifest.version)),
+                            ("current", Arg::Str(&available.current_version)),
+                        ],
+                    )
+                    .to_string();
+                    let install_btn = t(cx, MessageKey::EditorUpdateInstallAndRestart).to_string();
+                    let later_btn = t(cx, MessageKey::EditorUpdateLater).to_string();
+                    let buttons = [install_btn.as_str(), later_btn.as_str()];
+                    let answer =
+                        window.prompt(PromptLevel::Info, &title, Some(&detail), &buttons, cx);
+                    cx.spawn_in(window, async move |this, cx| {
+                        if answer.await.ok() != Some(0) {
+                            let _ = this.update(cx, |hosted, _| {
+                                hosted.host_mut().update_check_in_flight = false;
+                            });
+                            return;
+                        }
+                        let install_kind_bg = install_kind.clone();
+                        let install_result = cx
+                            .background_executor()
+                            .spawn(async move {
+                                download_and_install_update(&available, &install_kind_bg)
+                            })
+                            .await;
+                        let _ = this.update_in(cx, |hosted, window, cx| {
+                            hosted.host_mut().update_check_in_flight = false;
+                            match install_result {
+                                Ok(applied) => {
+                                    let relaunched = relaunch_after_install
+                                        && relaunch_installed_target(&install_kind).is_ok();
+                                    if relaunched {
+                                        request_quit(cx);
+                                    } else {
+                                        let done_title =
+                                            t(cx, MessageKey::EditorUpdateInstalledTitle)
+                                                .to_string();
+                                        let done_detail = t_fmt(
+                                            cx,
+                                            MessageKey::EditorUpdateInstalledDetail,
+                                            &[("version", Arg::Str(&applied.version))],
+                                        )
+                                        .to_string();
+                                        show_desktop_notice(
+                                            window,
+                                            PromptLevel::Info,
+                                            done_title,
+                                            done_detail,
+                                            cx,
+                                        );
+                                    }
+                                }
+                                Err(error) => {
+                                    show_desktop_notice(
+                                        window,
+                                        PromptLevel::Warning,
+                                        t(cx, MessageKey::EditorUpdateInstallFailedTitle)
+                                            .to_string(),
+                                        error.to_string(),
+                                        cx,
+                                    );
+                                }
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                Err(error) => {
+                    hosted.host_mut().update_check_in_flight = false;
+                    show_desktop_notice(
+                        window,
+                        PromptLevel::Warning,
+                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
+                        error.to_string(),
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Probes the open file on disk in the background and reloads cleanly (if no local edits)
     /// or prompts Reload / Keep Local (if unsaved local edits conflict).
     fn trigger_disk_check(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
@@ -1338,6 +1538,15 @@ impl DesktopHost {
         })
         .detach();
     }
+}
+
+/// Inputs for a desktop update check (factored out for deterministic offline localhost tests).
+struct UpdateCheckRequest {
+    install_kind: InstallKind,
+    current_version: String,
+    platform_target: String,
+    config_result: Result<UpdateConfig, UpdateError>,
+    relaunch_after_install: bool,
 }
 
 /// Shows a one-button informational or warning modal prompt on `window`.
@@ -1910,6 +2119,10 @@ impl AppHost for DesktopHost {
     ) -> bool {
         if id == COMPARE_DOCUMENTS_ITEM_ID {
             self.compare_documents(view, window, cx);
+            return true;
+        }
+        if id == CHECK_FOR_UPDATES_ITEM_ID {
+            self.check_for_updates(window, cx);
             return true;
         }
         false
@@ -2926,5 +3139,107 @@ mod tests {
         assert!(alpha_path.is_file() && beta_path.is_file());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn desktop_help_check_for_updates_menu_and_managed_package_prompt(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::path::PathBuf;
+
+        use super::config::DesktopConfigStore;
+        use super::updater::{CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateError};
+        use super::{DesktopWindows, UpdateCheckRequest, open_window_with_config};
+        use crate::chrome::ChromeConfig;
+        use crate::chrome::command_table::TopMenu;
+
+        cx.update(gpui_component::init);
+
+        // Web/embedded ChromeConfig has no Check for updates item; desktop adds it under Help.
+        assert!(
+            ChromeConfig::full()
+                .custom_item(CHECK_FOR_UPDATES_ITEM_ID)
+                .is_none()
+        );
+        let host = DesktopHost::new(f_office_fonts::FontDb::new(), 0, None, DocumentRevision(0));
+        let item = host
+            .chrome_config()
+            .custom_item(CHECK_FOR_UPDATES_ITEM_ID)
+            .expect("desktop host registers Check for updates menu item");
+        assert_eq!(item.menu, TopMenu::Help);
+
+        let fonts = f_office_fonts::FontDb::new();
+        cx.update(|cx| {
+            open_window_with_config(&fonts, 0, None, DesktopConfigStore::ephemeral(), cx);
+        });
+        cx.run_until_parked();
+
+        let (window_handle, hosted) = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window registered");
+            (entry.window, entry.hosted.upgrade().expect("hosted alive"))
+        });
+
+        // 1. Linux /usr/bin/f-office managed by apt shows an info notice instead of overwriting /usr/bin.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.host_mut().check_for_updates_with(
+                        UpdateCheckRequest {
+                            install_kind: InstallKind::ManagedByPackageManager {
+                                manager: "apt",
+                                upgrade_command: "sudo apt update && sudo apt upgrade f-office",
+                                binary: PathBuf::from("/usr/bin/f-office"),
+                            },
+                            current_version: "0.12.3".to_owned(),
+                            platform_target: "linux-x86_64".to_owned(),
+                            config_result: Err(UpdateError::NotConfigured("unused".to_owned())),
+                            relaunch_after_install: false,
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("trigger managed check");
+        cx.run_until_parked();
+        assert!(
+            cx.has_pending_prompt(),
+            "package-manager install must prompt the user to update via apt/dnf"
+        );
+        cx.simulate_prompt_answer("OK");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| hosted.read(cx).host().update_check_in_flight));
+
+        // 2. Unconfigured signing key surfaces a clean warning prompt without crashing.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.host_mut().check_for_updates_with(
+                        UpdateCheckRequest {
+                            install_kind: InstallKind::StandaloneBinary(PathBuf::from(
+                                "/tmp/f-office",
+                            )),
+                            current_version: "0.12.3".to_owned(),
+                            platform_target: "linux-x86_64".to_owned(),
+                            config_result: Err(UpdateError::NotConfigured(
+                                "no signing key".to_owned(),
+                            )),
+                            relaunch_after_install: false,
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("trigger unconfigured check");
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("OK");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| hosted.read(cx).host().update_check_in_flight));
     }
 }

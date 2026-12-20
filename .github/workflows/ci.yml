@@ -25,6 +25,9 @@ jobs:
           python3 - <<'PY'
           import json, re, sys, tomllib
           ver = tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"]
+          editor_ver = tomllib.load(open("editor/Cargo.toml", "rb"))["package"]["version"]
+          if editor_ver != ver:
+              sys.exit(f"Version mismatch: Cargo.toml={ver}, editor/Cargo.toml={editor_ver}")
           for pkg in ("packages/locales/package.json", "packages/core/package.json", "packages/convert/package.json", "packages/docs/package.json", "packages/docs-react/package.json", "packages/docs-editor/package.json"):
               pkg_ver = json.load(open(pkg, encoding="utf-8"))["version"]
               if pkg_ver != ver:

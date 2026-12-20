@@ -1,0 +1,189 @@
+name: Desktop Linux Packages & Repos (Dry Run)
+
+# Manually invoked, non-publishing validation workflow for Linux desktop packaging.
+# Builds the native f-office-editor release binary, generates an ephemeral test GPG key
+# inside RUNNER_TEMP (zero secrets required), builds signed .deb and .rpm packages plus
+# signed apt and dnf repositories, runs Ubuntu 24.04 + Fedora 41 clean-container verification,
+# generates SHA256SUMS.txt, and uploads workflow artifacts only (no GitHub Release upload,
+# no crates.io/npm publication, no schedule).
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Optional package version override (defaults to Cargo.toml workspace version)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-linux-dry-run-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-package-verify-linux:
+    name: Build, package, sign (ephemeral GPG), and verify Linux desktop (dry run)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and check Cargo alignment
+        id: meta
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          WORKSPACE_VER="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          EDITOR_PKG_VER="$(python3 -c 'import tomllib; print(tomllib.load(open("editor/Cargo.toml","rb"))["package"]["version"])')"
+          if [ "${EDITOR_PKG_VER}" != "${WORKSPACE_VER}" ]; then
+            echo "Version mismatch: Cargo.toml=${WORKSPACE_VER}, editor/Cargo.toml=${EDITOR_PKG_VER}" >&2
+            exit 1
+          fi
+          VERSION="${INPUT_VERSION:-${WORKSPACE_VER}}"
+          VERSION="${VERSION#v}"
+          python3 - "${VERSION}" <<'PY'
+          import re, sys
+          ver = sys.argv[1]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?", ver):
+              sys.exit(f"Invalid package version: {ver!r}")
+          PY
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "editor_pkg_version=${EDITOR_PKG_VER}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved package version: ${VERSION} (editor crate version: ${EDITOR_PKG_VER})"
+
+      - name: Install native Linux GPUI build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libwayland-dev \
+            gnupg
+
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor -> target
+
+      - name: Build native f-office-editor release binary (x86_64)
+        working-directory: editor
+        run: |
+          set -euo pipefail
+          cargo build --release --bin f-office-editor
+          VERSION_OUT="$(target/release/f-office-editor --version)"
+          SELF_CHECK_OUT="$(target/release/f-office-editor --self-check)"
+          echo "Binary version: ${VERSION_OUT}"
+          echo "Self-check: ${SELF_CHECK_OUT}"
+          EXPECTED="${{ steps.meta.outputs.editor_pkg_version }}"
+          if [ "${VERSION_OUT}" != "f-office ${EXPECTED}" ]; then
+            echo "Expected --version 'f-office ${EXPECTED}', got '${VERSION_OUT}'" >&2
+            exit 1
+          fi
+          if [ "${SELF_CHECK_OUT}" != "ok ${EXPECTED}" ]; then
+            echo "Expected --self-check 'ok ${EXPECTED}', got '${SELF_CHECK_OUT}'" >&2
+            exit 1
+          fi
+
+      - name: Generate ephemeral dry-run GPG signing key
+        id: gpg
+        run: |
+          set -euo pipefail
+          GPG_HOME="${RUNNER_TEMP}/f-office-dry-run-gnupg"
+          rm -rf "${GPG_HOME}"
+          mkdir -p "${GPG_HOME}"
+          chmod 700 "${GPG_HOME}"
+          GNUPGHOME="${GPG_HOME}" gpg --batch --generate-key <<'EOF'
+          %no-protection
+          Key-Type: RSA
+          Key-Length: 3072
+          Name-Real: F-Office Dry-Run Test Key
+          Name-Email: dry-run@f-office.org
+          Expire-Date: 0
+          %commit
+          EOF
+          FPR="$(GNUPGHOME="${GPG_HOME}" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')"
+          PUB_ASC="${RUNNER_TEMP}/f-office-dry-run.gpg.asc"
+          GNUPGHOME="${GPG_HOME}" gpg --batch --armor --export "${FPR}" > "${PUB_ASC}"
+          echo "gnupghome=${GPG_HOME}" >> "${GITHUB_OUTPUT}"
+          echo "fingerprint=${FPR}" >> "${GITHUB_OUTPUT}"
+          echo "pub_asc=${PUB_ASC}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build .deb, GPG-signed .rpm, and signed apt/dnf repositories
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          FPR="${{ steps.gpg.outputs.fingerprint }}"
+          GPG_HOME="${{ steps.gpg.outputs.gnupghome }}"
+          PUB_ASC="${{ steps.gpg.outputs.pub_asc }}"
+
+          python3 editor/packaging/linux/build_packages.py \
+            --binary editor/target/release/f-office-editor \
+            --version "${VERSION}" \
+            --arch x86_64 \
+            --public-key "${PUB_ASC}" \
+            --out-dir dist/linux \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py apt \
+            --deb "dist/linux/f-office_${VERSION}_amd64.deb" \
+            --out-dir dist/linux/repos/apt \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py rpm \
+            --rpm "dist/linux/f-office-${VERSION}-1.x86_64.rpm" \
+            --out-dir dist/linux/repos/rpm/x86_64 \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+      - name: Run clean-container Ubuntu 24.04 & Fedora 41 verification
+        run: |
+          set -euo pipefail
+          bash editor/packaging/linux/verify_containers.sh
+
+      - name: Generate SHA256SUMS after packaging and container verification succeed
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.meta.outputs.version }}"
+          cd dist/linux
+          sha256sum \
+            "f-office_${VERSION}_amd64.deb" \
+            "f-office-${VERSION}-1.x86_64.rpm" \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Clean up ephemeral GPG key material
+        if: always()
+        run: |
+          set +e
+          rm -rf \
+            "${RUNNER_TEMP}/f-office-dry-run-gnupg" \
+            "${RUNNER_TEMP}/f-office-dry-run.gpg.asc"
+
+      - name: Upload non-published dry-run workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: f-office-linux-dry-run-${{ steps.meta.outputs.version }}
+          retention-days: 7
+          path: |
+            dist/linux/f-office_*.deb
+            dist/linux/f-office-*.rpm
+            dist/linux/repos/
+            dist/linux/SHA256SUMS.txt

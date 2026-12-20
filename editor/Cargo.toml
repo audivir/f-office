@@ -20,7 +20,7 @@ unwrap_used = "deny"
 
 [package]
 name = "f-office-editor"
-version = "0.1.0"
+version = "0.12.3"
 edition = "2024"
 license = "MIT"
 publish = false

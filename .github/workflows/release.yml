@@ -37,14 +37,15 @@ jobs:
             exit 1
           fi
           CARGO_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          EDITOR_VER=$(python3 -c 'import tomllib; print(tomllib.load(open("editor/Cargo.toml","rb"))["package"]["version"])')
           LOCALES_VER=$(node -p 'require("./packages/locales/package.json").version')
           CORE_VER=$(node -p 'require("./packages/core/package.json").version')
           CONVERT_VER=$(node -p 'require("./packages/convert/package.json").version')
           DOCS_VER=$(node -p 'require("./packages/docs/package.json").version')
           DOCS_REACT_VER=$(node -p 'require("./packages/docs-react/package.json").version')
           DOCS_EDITOR_VER=$(node -p 'require("./packages/docs-editor/package.json").version')
-          if [ "${CARGO_VER}" != "${VERSION}" ] || [ "${LOCALES_VER}" != "${VERSION}" ] || [ "${CORE_VER}" != "${VERSION}" ] || [ "${CONVERT_VER}" != "${VERSION}" ] || [ "${DOCS_VER}" != "${VERSION}" ] || [ "${DOCS_REACT_VER}" != "${VERSION}" ] || [ "${DOCS_EDITOR_VER}" != "${VERSION}" ]; then
-            echo "Version mismatch: tag=${VERSION} Cargo.toml=${CARGO_VER} locales=${LOCALES_VER} core=${CORE_VER} convert=${CONVERT_VER} docs=${DOCS_VER} docs-react=${DOCS_REACT_VER} docs-editor=${DOCS_EDITOR_VER}"
+          if [ "${CARGO_VER}" != "${VERSION}" ] || [ "${EDITOR_VER}" != "${VERSION}" ] || [ "${LOCALES_VER}" != "${VERSION}" ] || [ "${CORE_VER}" != "${VERSION}" ] || [ "${CONVERT_VER}" != "${VERSION}" ] || [ "${DOCS_VER}" != "${VERSION}" ] || [ "${DOCS_REACT_VER}" != "${VERSION}" ] || [ "${DOCS_EDITOR_VER}" != "${VERSION}" ]; then
+            echo "Version mismatch: tag=${VERSION} Cargo.toml=${CARGO_VER} editor=${EDITOR_VER} locales=${LOCALES_VER} core=${CORE_VER} convert=${CONVERT_VER} docs=${DOCS_VER} docs-react=${DOCS_REACT_VER} docs-editor=${DOCS_EDITOR_VER}"
             exit 1
           fi
           python3 - "${VERSION}" <<'PY'

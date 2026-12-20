@@ -32,6 +32,9 @@ fn main() -> anyhow::Result<()> {
         return run_smoke(&smoke_path);
     }
 
+    // Repair any interrupted desktop update staging/swap artifacts before opening windows.
+    let _ = f_office_editor::host::desktop::updater::recover_current_install_on_startup();
+
     let cwd = std::env::current_dir().unwrap_or_default();
     let cli_paths = ipc::resolve_cli_paths(&args, &cwd);
 
@@ -364,6 +367,23 @@ mod tests {
         assert!(parse_smoke_arg(&args(&["--smoke"])).is_err());
         assert!(parse_smoke_arg(&args(&["--smoke="])).is_err());
         assert!(parse_smoke_arg(&args(&["--smoke", "--version"])).is_err());
+    }
+
+    #[test]
+    fn package_version_is_aligned_semver() {
+        let ver = env!("CARGO_PKG_VERSION");
+        let parts: Vec<&str> = ver.split('.').collect();
+        assert_eq!(parts.len(), 3, "expected major.minor.patch, got {ver:?}");
+        for part in parts {
+            assert!(
+                part.parse::<u64>().is_ok(),
+                "non-numeric version component in {ver:?}"
+            );
+        }
+        assert_ne!(
+            ver, "0.1.0",
+            "editor package version must stay aligned with workspace version"
+        );
     }
 }
 

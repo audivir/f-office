@@ -19,13 +19,187 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use ed25519_dalek::{Signature, VerifyingKey};
+use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::atomic::write_atomic;
+use crate::chrome::CustomItem;
+use crate::chrome::command_table::TopMenu;
+use crate::host::log_error;
 
 /// Expected release manifest schema version.
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
+
+/// Custom menu item id registered by the desktop host under `Help -> Check for updates…`.
+pub const CHECK_FOR_UPDATES_ITEM_ID: &str = "checkForUpdates";
+
+/// Default HTTPS release manifest URL on `f-office.org`.
+pub const DEFAULT_UPDATE_MANIFEST_URL: &str = "https://f-office.org/downloads/releases.json";
+
+/// Environment variable overriding the release manifest URL (used for offline localhost testing).
+pub const UPDATE_MANIFEST_URL_ENV: &str = "F_OFFICE_UPDATE_MANIFEST_URL";
+
+/// Environment variable supplying the 64-hex-character Ed25519 release signing public key.
+pub const UPDATE_PUBKEY_HEX_ENV: &str = "F_OFFICE_UPDATE_PUBKEY_HEX";
+
+/// Upper bound on downloaded `releases.json` size (1 MiB).
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
+
+/// Upper bound on downloaded `releases.json.sig` size (4 KiB).
+const MAX_SIGNATURE_BYTES: usize = 4 * 1024;
+
+/// Upper bound on a downloaded release artifact archive or binary (512 MiB).
+const MAX_ARTIFACT_BYTES: usize = 512 * 1024 * 1024;
+
+/// Builds the desktop-only `Help -> Check for updates…` menu item.
+#[must_use]
+pub fn check_for_updates_item() -> CustomItem {
+    CustomItem {
+        id: SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID),
+        menu: TopMenu::Help,
+        label: SharedString::new_static("Check for updates…"),
+        key: None,
+    }
+}
+
+/// How the running desktop executable is installed on the host operating system.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InstallKind {
+    /// macOS application bundle (`.../F-Office.app/Contents/MacOS/f-office`).
+    MacOsAppBundle {
+        bundle: PathBuf,
+        executable: PathBuf,
+    },
+    /// Linux system package-manager install (e.g. `/usr/bin/f-office` from `.deb` or `.rpm`).
+    ManagedByPackageManager {
+        manager: &'static str,
+        upgrade_command: &'static str,
+        binary: PathBuf,
+    },
+    /// User-writable standalone binary (e.g. `~/.local/bin/f-office` or development/test binary).
+    StandaloneBinary(PathBuf),
+}
+
+impl InstallKind {
+    /// Returns the filesystem path that the atomic updater stages beside and recovers on startup,
+    /// or `None` when updates are owned by the OS package manager (`apt`/`dnf`).
+    #[must_use]
+    pub fn recovery_target(&self) -> Option<&Path> {
+        match self {
+            Self::MacOsAppBundle { bundle, .. } => Some(bundle.as_path()),
+            Self::StandaloneBinary(path) => Some(path.as_path()),
+            Self::ManagedByPackageManager { .. } => None,
+        }
+    }
+}
+
+/// Classifies an installed executable path for updater routing.
+#[must_use]
+pub fn detect_install_kind(
+    executable: &Path,
+    target_os: &str,
+    has_apt_sources: bool,
+    has_rpm_repo: bool,
+) -> InstallKind {
+    // Check for `<parent>/<Name>.app/Contents/MacOS/<exe>` bundle layout.
+    if let Some(macos_dir) = executable.parent()
+        && macos_dir.file_name().and_then(|n| n.to_str()) == Some("MacOS")
+        && let Some(contents_dir) = macos_dir.parent()
+        && contents_dir.file_name().and_then(|n| n.to_str()) == Some("Contents")
+        && let Some(bundle_dir) = contents_dir.parent()
+        && bundle_dir.extension().and_then(|e| e.to_str()) == Some("app")
+    {
+        return InstallKind::MacOsAppBundle {
+            bundle: bundle_dir.to_path_buf(),
+            executable: executable.to_path_buf(),
+        };
+    }
+
+    if target_os == "linux"
+        && (executable.starts_with("/usr/bin")
+            || executable.starts_with("/bin")
+            || executable.starts_with("/usr/libexec"))
+    {
+        let (manager, upgrade_command) = match (has_apt_sources, has_rpm_repo) {
+            (true, false) => ("apt", "sudo apt update && sudo apt upgrade f-office"),
+            (false, true) => ("dnf", "sudo dnf upgrade f-office"),
+            _ => ("apt / dnf", "apt or dnf"),
+        };
+        return InstallKind::ManagedByPackageManager {
+            manager,
+            upgrade_command,
+            binary: executable.to_path_buf(),
+        };
+    }
+
+    InstallKind::StandaloneBinary(executable.to_path_buf())
+}
+
+/// Inspects the running process executable to determine how F-Office is installed.
+#[must_use]
+pub fn current_install_kind() -> Option<InstallKind> {
+    let exe = std::env::current_exe().ok()?;
+    let has_apt = Path::new("/etc/apt/sources.list.d/f-office.sources").is_file();
+    let has_rpm = Path::new("/etc/yum.repos.d/f-office.repo").is_file();
+    Some(detect_install_kind(
+        &exe,
+        std::env::consts::OS,
+        has_apt,
+        has_rpm,
+    ))
+}
+
+/// Runs non-fatal interrupted-update recovery on desktop startup for the active install target.
+///
+/// Package-manager installs (`/usr/bin/f-office`) are skipped cleanly without touching system
+/// directories. Non-writable directories log a diagnostic error and never fail startup.
+#[must_use]
+pub fn recover_current_install_on_startup() -> RecoveryAction {
+    let Some(kind) = current_install_kind() else {
+        return RecoveryAction::NoneNeeded;
+    };
+    let Some(target) = kind.recovery_target() else {
+        return RecoveryAction::NoneNeeded;
+    };
+    match recover_interrupted_update(target) {
+        Ok(action) => action,
+        Err(err) => {
+            log_error(&format!(
+                "desktop updater startup recovery skipped for {}: {err}",
+                target.display()
+            ));
+            RecoveryAction::NoneNeeded
+        }
+    }
+}
+
+/// Runtime endpoint and trusted signing key configuration for update checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateConfig {
+    pub manifest_url: String,
+    pub signature_url: String,
+    pub trusted_key: TrustedPublicKey,
+}
+
+/// Outcome of a cryptographically verified update check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AvailableUpdate {
+    pub current_version: String,
+    pub manifest: ReleaseManifest,
+    pub manifest_bytes: Vec<u8>,
+    pub manifest_signature_hex: String,
+    pub platform_target: String,
+    pub artifact: ReleaseArtifact,
+    pub trusted_key: TrustedPublicKey,
+}
+
+/// Result returned by [`check_for_update`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UpdateCheckOutcome {
+    UpToDate { current_version: String },
+    Available(Box<AvailableUpdate>),
+}
 
 /// Pinned 32-byte Ed25519 public key used to verify release manifests and artifact archives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,6 +305,8 @@ pub struct AppliedUpdate {
 /// Why an update verification, staging, or swap step failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateError {
+    NotConfigured(String),
+    Network(String),
     InvalidPublicKey(String),
     InvalidSignature(String),
     MalformedManifest(String),
@@ -145,6 +321,8 @@ pub enum UpdateError {
 impl fmt::Display for UpdateError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NotConfigured(msg) => write!(f, "updates are not configured: {msg}"),
+            Self::Network(msg) => write!(f, "update download failed: {msg}"),
             Self::InvalidPublicKey(msg) => write!(f, "invalid updater public key: {msg}"),
             Self::InvalidSignature(msg) => write!(f, "invalid Ed25519 signature: {msg}"),
             Self::MalformedManifest(msg) => write!(f, "malformed release manifest: {msg}"),
@@ -207,6 +385,292 @@ pub fn is_newer_version(current: &str, candidate: &str) -> bool {
 #[must_use]
 pub fn current_platform_target() -> String {
     format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+/// Validates that an update URL uses `https://`, or loopback `http://` strictly for local testing.
+///
+/// # Errors
+///
+/// Returns [`UpdateError::Network`] if the URL uses an unsupported or insecure remote scheme.
+pub fn validate_update_url(url: &str) -> Result<(), UpdateError> {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") {
+        return Ok(());
+    }
+    if let Some(rest) = trimmed.strip_prefix("http://") {
+        let authority = rest.split('/').next().unwrap_or("");
+        let is_loopback = authority == "127.0.0.1"
+            || authority.starts_with("127.0.0.1:")
+            || authority == "localhost"
+            || authority.starts_with("localhost:")
+            || authority == "[::1]"
+            || authority.starts_with("[::1]:");
+        if is_loopback {
+            return Ok(());
+        }
+    }
+    Err(UpdateError::Network(format!(
+        "refusing insecure or unsupported update URL: {trimmed}"
+    )))
+}
+
+/// Resolves the update manifest URL, signature URL, and pinned Ed25519 public key using `env`.
+///
+/// # Errors
+///
+/// Returns [`UpdateError::NotConfigured`] if no trusted Ed25519 public key is configured,
+/// [`UpdateError::InvalidPublicKey`] if the key hex is invalid, or [`UpdateError::Network`] if
+/// the manifest URL is invalid.
+pub fn resolve_update_config_with(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<UpdateConfig, UpdateError> {
+    let manifest_url = env(UPDATE_MANIFEST_URL_ENV)
+        .map(|val| val.trim().to_owned())
+        .filter(|val| !val.is_empty())
+        .unwrap_or_else(|| DEFAULT_UPDATE_MANIFEST_URL.to_owned());
+    validate_update_url(&manifest_url)?;
+
+    let pubkey_hex = env(UPDATE_PUBKEY_HEX_ENV)
+        .map(|val| val.trim().to_owned())
+        .filter(|val| !val.is_empty())
+        .ok_or_else(|| {
+            UpdateError::NotConfigured(
+                "no release signing public key is configured for this build".to_owned(),
+            )
+        })?;
+    let trusted_key = TrustedPublicKey::from_hex(&pubkey_hex)?;
+    let signature_url = format!("{manifest_url}.sig");
+    Ok(UpdateConfig {
+        manifest_url,
+        signature_url,
+        trusted_key,
+    })
+}
+
+/// Resolves update configuration from the process environment.
+///
+/// # Errors
+///
+/// See [`resolve_update_config_with`].
+pub fn resolve_update_config() -> Result<UpdateConfig, UpdateError> {
+    resolve_update_config_with(|key| std::env::var(key).ok())
+}
+
+/// Fetches raw bytes from an allowed HTTPS (or loopback HTTP) update URL using the platform's
+/// `curl` client with strict size and timeout limits.
+///
+/// # Errors
+///
+/// Returns [`UpdateError::Network`] if URL validation, transfer, HTTP status, or size check fails.
+pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateError> {
+    validate_update_url(url)?;
+    let max_size_arg = max_bytes.to_string();
+    let user_agent = concat!("f-office/", env!("CARGO_PKG_VERSION"));
+    let output = Command::new("curl")
+        .args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--location",
+            "--proto",
+            "=https,http",
+            "--max-time",
+            "30",
+            "--max-filesize",
+            &max_size_arg,
+            "--user-agent",
+            user_agent,
+            "--",
+            url,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| UpdateError::Network(format!("could not run curl: {err}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        let detail = if stderr.is_empty() {
+            format!("curl exited with {}", output.status)
+        } else {
+            stderr
+        };
+        return Err(UpdateError::Network(detail));
+    }
+    if output.stdout.len() > max_bytes {
+        return Err(UpdateError::Network(format!(
+            "download exceeded maximum allowed size of {max_bytes} bytes"
+        )));
+    }
+    Ok(output.stdout)
+}
+
+/// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against
+/// `config.trusted_key` and checks whether a newer release is available for `platform_target`.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on network, signature, manifest schema, or platform errors.
+pub fn check_for_update(
+    current_version: &str,
+    platform_target: &str,
+    config: &UpdateConfig,
+) -> Result<UpdateCheckOutcome, UpdateError> {
+    let manifest_bytes = fetch_url_bytes(&config.manifest_url, MAX_MANIFEST_BYTES)?;
+    let sig_bytes = fetch_url_bytes(&config.signature_url, MAX_SIGNATURE_BYTES)?;
+    let manifest_signature_hex = String::from_utf8(sig_bytes)
+        .map_err(|err| UpdateError::InvalidSignature(err.to_string()))?
+        .trim()
+        .to_owned();
+
+    let manifest = verify_manifest(
+        &manifest_bytes,
+        &manifest_signature_hex,
+        &config.trusted_key,
+    )?;
+    if !is_newer_version(current_version, &manifest.version) {
+        return Ok(UpdateCheckOutcome::UpToDate {
+            current_version: current_version.to_owned(),
+        });
+    }
+
+    let artifact = manifest
+        .artifacts
+        .get(platform_target)
+        .cloned()
+        .ok_or_else(|| UpdateError::UnsupportedPlatform(platform_target.to_owned()))?;
+    validate_update_url(&artifact.url)?;
+
+    Ok(UpdateCheckOutcome::Available(Box::new(AvailableUpdate {
+        current_version: current_version.to_owned(),
+        manifest,
+        manifest_bytes,
+        manifest_signature_hex,
+        platform_target: platform_target.to_owned(),
+        artifact,
+        trusted_key: config.trusted_key.clone(),
+    })))
+}
+
+/// Extracts a verified `.tar.gz` macOS `.app` bundle archive into `staging_dir` using `tar`.
+fn extract_bundle_archive(
+    archive_bytes: &[u8],
+    staging_dir: &Path,
+    expected_bundle: &Path,
+) -> Result<(), UpdateError> {
+    let archive_path = staging_dir.join(".verified-update.tar.gz");
+    write_atomic(&archive_path, archive_bytes).map_err(|err| UpdateError::Io(err.to_string()))?;
+    let output = Command::new("tar")
+        .arg("-xzf")
+        .arg(&archive_path)
+        .arg("-C")
+        .arg(staging_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|err| UpdateError::Io(format!("could not run tar: {err}")))?;
+    remove_path_if_exists(&archive_path);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(UpdateError::Io(format!("tar extraction failed: {stderr}")));
+    }
+    if !expected_bundle.is_dir() {
+        return Err(UpdateError::Io(format!(
+            "verified archive did not contain expected bundle {}",
+            expected_bundle.display()
+        )));
+    }
+    Ok(())
+}
+
+/// Resolves the executable to pass `--self-check` to for either a standalone binary or a macOS
+/// `.app` bundle directory.
+fn probe_executable_for(target: &Path) -> PathBuf {
+    if target.is_dir() {
+        let macos_bin = target.join("Contents").join("MacOS").join("f-office");
+        if macos_bin.is_file() {
+            return macos_bin;
+        }
+    }
+    target.to_path_buf()
+}
+
+/// Stages either an extracted `.app` bundle (for `.tar.gz` archives / `.app` targets) or a
+/// standalone executable binary into `paths.staged_target`.
+fn stage_verified_payload(
+    paths: &UpdatePaths,
+    installed_path: &Path,
+    artifact_url: &str,
+    artifact_bytes: &[u8],
+) -> Result<(), UpdateError> {
+    let is_bundle_archive = artifact_url.ends_with(".tar.gz")
+        || installed_path.extension().and_then(|e| e.to_str()) == Some("app");
+    if is_bundle_archive {
+        extract_bundle_archive(artifact_bytes, &paths.staging_dir, &paths.staged_target)
+    } else {
+        write_executable_staged_file(&paths.staged_target, artifact_bytes)
+    }
+}
+
+/// Downloads the verified artifact for `available`, enforces strict Ed25519 + SHA-256 + size
+/// validation, probes `--self-check`, and atomically swaps it into `install_kind`.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on package-manager installs, network errors, verification mismatches,
+/// health-check failures, or filesystem errors (rolling back cleanly on any failure).
+pub fn download_and_install_update(
+    available: &AvailableUpdate,
+    install_kind: &InstallKind,
+) -> Result<AppliedUpdate, UpdateError> {
+    let Some(target_path) = install_kind.recovery_target() else {
+        return Err(UpdateError::Io(
+            "updates are managed by the system package manager".to_owned(),
+        ));
+    };
+    let artifact_bytes = fetch_url_bytes(&available.artifact.url, MAX_ARTIFACT_BYTES)?;
+    apply_verified_update(
+        target_path,
+        &available.current_version,
+        &available.platform_target,
+        &available.manifest_bytes,
+        &available.manifest_signature_hex,
+        &artifact_bytes,
+        &available.trusted_key,
+    )
+}
+
+/// Spawns the newly installed version in a detached process so the user can restart cleanly.
+///
+/// # Errors
+///
+/// Returns [`UpdateError::Io`] if launching the updated target fails.
+pub fn relaunch_installed_target(install_kind: &InstallKind) -> Result<(), UpdateError> {
+    match install_kind {
+        InstallKind::MacOsAppBundle { bundle, .. } => {
+            Command::new("open")
+                .arg("-n")
+                .arg(bundle)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| UpdateError::Io(format!("could not relaunch bundle: {err}")))?;
+            Ok(())
+        }
+        InstallKind::StandaloneBinary(path) => {
+            Command::new(path)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|err| UpdateError::Io(format!("could not relaunch binary: {err}")))?;
+            Ok(())
+        }
+        InstallKind::ManagedByPackageManager { .. } => Ok(()),
+    }
 }
 
 /// Computes lowercase hex SHA-256 digest of `bytes`.
@@ -360,7 +824,8 @@ pub fn recover_interrupted_update(installed_path: &Path) -> Result<RecoveryActio
     Ok(RecoveryAction::CleanedStaleArtifacts)
 }
 
-/// Runs `<executable> --self-check` and verifies it exits cleanly with status 0.
+/// Runs `<executable> --self-check` and verifies it exits cleanly with status 0. If `target` is a
+/// macOS `.app` bundle directory, probes `<target>/Contents/MacOS/f-office --self-check`.
 ///
 /// Retries briefly on Unix `ETXTBSY` (`ExecutableFileBusy`), which can occur momentarily when a
 /// sibling thread forks concurrently with closing a freshly written executable file descriptor.
@@ -369,9 +834,10 @@ pub fn recover_interrupted_update(installed_path: &Path) -> Result<RecoveryActio
 ///
 /// Returns [`UpdateError::HealthCheckFailed`] if the binary fails to launch or exits non-zero.
 pub fn run_self_check_probe(executable: &Path) -> Result<(), UpdateError> {
+    let probe_bin = probe_executable_for(executable);
     let mut attempt = 0_u8;
     let output = loop {
-        match Command::new(executable)
+        match Command::new(&probe_bin)
             .arg("--self-check")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -379,9 +845,9 @@ pub fn run_self_check_probe(executable: &Path) -> Result<(), UpdateError> {
             .output()
         {
             Ok(output) => break output,
-            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 8 => {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 25 => {
                 attempt += 1;
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
             Err(err) => return Err(UpdateError::HealthCheckFailed(err.to_string())),
         }
@@ -466,11 +932,12 @@ where
         .ok_or_else(|| UpdateError::UnsupportedPlatform(platform_target.to_owned()))?;
     verify_artifact(artifact_bytes, artifact, trusted_key)?;
 
-    // 3. Stage the verified binary beside the installed binary on the same filesystem.
+    // 3. Stage the verified binary or `.app` bundle beside the installed target on the same fs.
     let paths = UpdatePaths::for_target(installed_path)?;
     write_state(&paths.state_path, SwapPhase::Staging, &manifest.version)?;
     fs::create_dir_all(&paths.staging_dir).map_err(|err| UpdateError::Io(err.to_string()))?;
-    if let Err(err) = write_executable_staged_file(&paths.staged_target, artifact_bytes) {
+    if let Err(err) = stage_verified_payload(&paths, installed_path, &artifact.url, artifact_bytes)
+    {
         remove_path_if_exists(&paths.staging_dir);
         remove_path_if_exists(&paths.state_path);
         return Err(err);
@@ -557,17 +1024,23 @@ pub fn apply_verified_update(
 mod tests {
     use std::collections::BTreeMap;
     use std::fs;
+    use std::io::{Read as _, Write as _};
+    use std::net::TcpListener;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::thread;
 
     use ed25519_dalek::{Signer as _, SigningKey};
 
     use super::{
-        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
-        TrustedPublicKey, UpdateError, UpdatePaths, apply_verified_update,
-        apply_verified_update_with, is_newer_version, recover_interrupted_update,
-        run_self_check_probe, sha256_hex,
+        InstallKind, MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
+        TrustedPublicKey, UPDATE_MANIFEST_URL_ENV, UPDATE_PUBKEY_HEX_ENV, UpdateCheckOutcome,
+        UpdateConfig, UpdateError, UpdatePaths, apply_verified_update, apply_verified_update_with,
+        check_for_update, detect_install_kind, download_and_install_update, is_newer_version,
+        recover_interrupted_update, resolve_update_config_with, run_self_check_probe, sha256_hex,
+        validate_update_url,
     };
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
@@ -896,6 +1369,217 @@ mod tests {
         assert!(!paths.backup_path.exists());
         assert!(!paths.state_path.exists());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn install_kind_detects_macos_bundle_linux_package_manager_and_standalone() {
+        assert_eq!(
+            detect_install_kind(
+                Path::new("/Applications/F-Office.app/Contents/MacOS/f-office"),
+                "macos",
+                false,
+                false,
+            ),
+            InstallKind::MacOsAppBundle {
+                bundle: PathBuf::from("/Applications/F-Office.app"),
+                executable: PathBuf::from("/Applications/F-Office.app/Contents/MacOS/f-office"),
+            }
+        );
+
+        let apt = detect_install_kind(Path::new("/usr/bin/f-office"), "linux", true, false);
+        assert!(matches!(
+            apt,
+            InstallKind::ManagedByPackageManager { manager: "apt", .. }
+        ));
+        assert_eq!(apt.recovery_target(), None);
+
+        let dnf = detect_install_kind(Path::new("/usr/bin/f-office"), "linux", false, true);
+        assert!(matches!(
+            dnf,
+            InstallKind::ManagedByPackageManager { manager: "dnf", .. }
+        ));
+        assert_eq!(dnf.recovery_target(), None);
+
+        let standalone = detect_install_kind(
+            Path::new("/home/alice/.local/bin/f-office"),
+            "linux",
+            true,
+            false,
+        );
+        assert_eq!(
+            standalone,
+            InstallKind::StandaloneBinary(PathBuf::from("/home/alice/.local/bin/f-office"))
+        );
+        assert_eq!(
+            standalone.recovery_target(),
+            Some(Path::new("/home/alice/.local/bin/f-office"))
+        );
+    }
+
+    #[test]
+    fn update_config_resolution_and_url_safety_guards() {
+        let (signing, _) = test_keypair(0x55);
+        let pub_hex = hex::encode(signing.verifying_key().to_bytes());
+
+        // Missing key returns NotConfigured cleanly.
+        assert!(matches!(
+            resolve_update_config_with(|_| None),
+            Err(UpdateError::NotConfigured(_))
+        ));
+
+        // Remote plain HTTP and file:// URLs are refused; HTTPS and loopback HTTP are allowed.
+        assert!(validate_update_url("https://f-office.org/downloads/releases.json").is_ok());
+        assert!(validate_update_url("http://127.0.0.1:9999/releases.json").is_ok());
+        assert!(validate_update_url("http://localhost:8080/releases.json").is_ok());
+        assert!(validate_update_url("http://example.com/releases.json").is_err());
+        assert!(validate_update_url("file:///etc/passwd").is_err());
+
+        let cfg = resolve_update_config_with(|key| match key {
+            k if k == UPDATE_MANIFEST_URL_ENV => {
+                Some("http://127.0.0.1:4321/releases.json".to_owned())
+            }
+            k if k == UPDATE_PUBKEY_HEX_ENV => Some(pub_hex.clone()),
+            _ => None,
+        })
+        .expect("valid loopback config");
+        assert_eq!(cfg.manifest_url, "http://127.0.0.1:4321/releases.json");
+        assert_eq!(cfg.signature_url, "http://127.0.0.1:4321/releases.json.sig");
+    }
+
+    /// Minimal pure-std localhost HTTP fixture server for offline updater end-to-end tests.
+    fn spawn_fixture_server(
+        build_routes: impl FnOnce(&str) -> BTreeMap<String, Vec<u8>>,
+    ) -> (String, Arc<AtomicBool>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        listener
+            .set_nonblocking(true)
+            .expect("set nonblocking listener");
+        let addr = listener.local_addr().expect("local addr");
+        let base_url = format!("http://{addr}");
+        let routes = build_routes(&base_url);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+
+        thread::spawn(move || {
+            while !stop_bg.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let _ = stream.set_nonblocking(false);
+                        let mut buf = [0_u8; 2048];
+                        let n = stream.read(&mut buf).unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let path = req
+                            .lines()
+                            .next()
+                            .and_then(|line| line.split_whitespace().nth(1))
+                            .unwrap_or("/");
+                        if let Some(body) = routes.get(path) {
+                            let header = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = stream.write_all(header.as_bytes());
+                            let _ = stream.write_all(body);
+                        } else {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                            );
+                        }
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        (base_url, stop)
+    }
+
+    #[test]
+    fn localhost_signed_update_check_install_and_tamper_rejection() {
+        let root = temp_dir("localhost-e2e");
+        let bin_path = root.join("f-office");
+        write_executable_script(
+            &bin_path,
+            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.3; else echo f-office 0.12.3; fi\n",
+        );
+
+        let (signing, trusted) = test_keypair(0x33);
+        let (_, wrong_pub) = test_keypair(0x99);
+        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.12.4; else echo f-office 0.12.4; fi\n";
+
+        let (base_url, stop) = spawn_fixture_server(|base| {
+            let mut artifacts = BTreeMap::new();
+            artifacts.insert(
+                "linux-x86_64".to_owned(),
+                ReleaseArtifact {
+                    url: format!("{base}/f-office-v2"),
+                    sha256: sha256_hex(v2_bytes),
+                    size: v2_bytes.len() as u64,
+                    signature: hex::encode(signing.sign(v2_bytes).to_bytes()),
+                },
+            );
+            let manifest = ReleaseManifest {
+                schema_version: MANIFEST_SCHEMA_VERSION,
+                version: "0.12.4".to_owned(),
+                published_at: "2026-12-21T00:00:00Z".to_owned(),
+                notes_url: "https://f-office.org/releases/0.12.4".to_owned(),
+                artifacts,
+            };
+            let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("manifest json");
+            let manifest_sig = hex::encode(signing.sign(&manifest_bytes).to_bytes());
+            let mut routes = BTreeMap::new();
+            routes.insert("/releases.json".to_owned(), manifest_bytes);
+            routes.insert("/releases.json.sig".to_owned(), manifest_sig.into_bytes());
+            routes.insert("/f-office-v2".to_owned(), v2_bytes.to_vec());
+            routes
+        });
+
+        let cfg = UpdateConfig {
+            manifest_url: format!("{base_url}/releases.json"),
+            signature_url: format!("{base_url}/releases.json.sig"),
+            trusted_key: trusted,
+        };
+
+        // Already at 0.12.4 -> UpToDate.
+        let up_to_date =
+            check_for_update("0.12.4", "linux-x86_64", &cfg).expect("up-to-date check");
+        assert_eq!(
+            up_to_date,
+            UpdateCheckOutcome::UpToDate {
+                current_version: "0.12.4".to_owned()
+            }
+        );
+
+        // Wrong trusted key -> InvalidSignature.
+        let wrong_cfg = UpdateConfig {
+            trusted_key: wrong_pub,
+            ..cfg.clone()
+        };
+        assert!(matches!(
+            check_for_update("0.12.3", "linux-x86_64", &wrong_cfg),
+            Err(UpdateError::InvalidSignature(_))
+        ));
+
+        // 0.12.3 -> Available -> download + verify + atomic install -> v2 active!
+        let available = match check_for_update("0.12.3", "linux-x86_64", &cfg)
+            .expect("update check succeeds")
+        {
+            UpdateCheckOutcome::Available(avail) => avail,
+            other => panic!("expected Available, got {other:?}"),
+        };
+        let applied = download_and_install_update(
+            &available,
+            &InstallKind::StandaloneBinary(bin_path.clone()),
+        )
+        .expect("verified localhost update installs cleanly");
+        assert_eq!(applied.version, "0.12.4");
+        assert_eq!(run_version(&bin_path), "f-office 0.12.4");
+
+        stop.store(true, Ordering::Relaxed);
         let _ = fs::remove_dir_all(&root);
     }
 }
