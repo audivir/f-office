@@ -973,10 +973,9 @@ impl Layout<'_> {
             && !glyph.ch.is_whitespace()
         {
             (glyph.ch, true)
-        } else if let Some(ch) = parts.peek_first() {
-            (ch, false)
         } else {
-            return None;
+            let ch = parts.peek_first()?;
+            (ch, false)
         };
         let space = self.shaper.glyph(glyph.face, ' ')?;
         let (id, written) = self.shaper.drawn_id(&space);
@@ -4943,37 +4942,59 @@ impl EdgeGlyphs {
             self.left_ends
                 .push(device, (place, place - stepped), &mut self.object);
         }
-        if object_started
-            && let (Some(lead), Some(stepped)) = (rtl_lead, from_right)
-            && !(had_left_ends && !self.left_ends.spaces.is_empty())
-        {
-            let lead_at = place + (lead.slot_left - stepped);
-            if lead.shifted_mark || lead_at != place {
-                if had_left_ends && self.left_ends.steps_end_written {
-                    self.left_ends.steps_end_char = Some(lead.ch);
-                    self.rtl_lead = Some(if lead.shifted_mark {
-                        RtlLeadAction::BlankMark
-                    } else {
-                        RtlLeadAction::TakePart
-                    });
-                } else {
-                    self.object.push_at(
-                        lead_at,
-                        lead.space.advance,
-                        (lead.space.size, device.snap(lead.space.size)),
-                        lead.space.written,
-                    );
-                    self.rtl_lead = Some(RtlLeadAction::Emit {
-                        ch: lead.ch,
-                        id: lead.space.id,
-                        at: lead_at,
-                        shifted_mark: lead.shifted_mark,
-                    });
-                }
-            }
-        }
+        self.apply_rtl_lead(
+            device,
+            object_started,
+            rtl_lead,
+            (place, from_right),
+            had_left_ends,
+        );
         self.object.push_at(place, advance, (size, drawn), written);
         Some(place)
+    }
+
+    /// Emits (or assigns to `LeftEndSpaces`) the leading space glyph that Word for Windows writes
+    /// before a shifted zero-advance mark or shifted baseline ligature at the visual-left start
+    /// of a right-to-left text object.
+    fn apply_rtl_lead(
+        &mut self,
+        device: &Device,
+        object_started: bool,
+        rtl_lead: Option<RtlLeadCandidate>,
+        (place, from_right): (Length, Option<Length>),
+        had_left_ends: bool,
+    ) {
+        let (Some(lead), Some(stepped)) = (rtl_lead, from_right) else {
+            return;
+        };
+        if !object_started || (had_left_ends && !self.left_ends.spaces.is_empty()) {
+            return;
+        }
+        let lead_at = place + (lead.slot_left - stepped);
+        if !lead.shifted_mark && lead_at == place {
+            return;
+        }
+        if had_left_ends && self.left_ends.steps_end_written {
+            self.left_ends.steps_end_char = Some(lead.ch);
+            self.rtl_lead = Some(if lead.shifted_mark {
+                RtlLeadAction::BlankMark
+            } else {
+                RtlLeadAction::TakePart
+            });
+            return;
+        }
+        self.object.push_at(
+            lead_at,
+            lead.space.advance,
+            (lead.space.size, device.snap(lead.space.size)),
+            lead.space.written,
+        );
+        self.rtl_lead = Some(RtlLeadAction::Emit {
+            ch: lead.ch,
+            id: lead.space.id,
+            at: lead_at,
+            shifted_mark: lead.shifted_mark,
+        });
     }
 
     /// How far the device draws the glyph that the steps placed last from its steps' place,
@@ -7490,8 +7511,22 @@ mod tests {
     }
 
     #[test]
-    fn rtl_object_start_leading_space_triggers_for_shifted_marks_and_shifted_ligatures() {
-        use super::{LigatureParts, RtlLeadAction, RtlLeadCandidate, StepsEndSpace};
+    fn ligature_parts_pops_visual_leftmost_character_first() {
+        use super::LigatureParts;
+        let mut parts = LigatureParts::default();
+        let part_a = crate::text::Glyph {
+            part: true,
+            ..crate::text::Glyph::plain(FaceIndex::nth(0), 'ا')
+        };
+        assert!(parts.take(&part_a, true, None));
+        assert_eq!(parts.peek_first(), Some('ا'));
+        assert_eq!(parts.take_first(), Some('ا'));
+        assert_eq!(parts.peek_first(), None);
+    }
+
+    #[test]
+    fn rtl_object_start_leading_space_triggers_for_shifted_marks_only_at_object_start() {
+        use super::{RtlLeadAction, RtlLeadCandidate, StepsEndSpace};
         let device = end_move_device_with(|p| {
             p.with_variant(crate::quirks::RightToLeftEndSpaceObject::LeftmostObject)
         })
@@ -7505,18 +7540,7 @@ mod tests {
             written: None,
         };
 
-        // LigatureParts pops the visual-leftmost (reading-order last) character first.
-        let mut parts = LigatureParts::default();
-        let part_a = crate::text::Glyph {
-            part: true,
-            ..crate::text::Glyph::plain(FaceIndex::nth(0), 'ا')
-        };
-        assert!(parts.take(&part_a, true, None));
-        assert_eq!(parts.peek_first(), Some('ا'));
-        assert_eq!(parts.take_first(), Some('ا'));
-        assert_eq!(parts.peek_first(), None);
-
-        // 1. Shifted zero-advance mark at RTL object start emits leading space even when slot_left == place.
+        // Shifted zero-advance mark at RTL object start emits leading space when slot_left == place.
         let mut edge = EdgeGlyphs::new(&device);
         let lead = RtlLeadCandidate {
             slot_left: dot * 100,
@@ -7548,7 +7572,7 @@ mod tests {
             })
         ));
 
-        // 2. Mid-object shifted mark (starts = false) does NOT emit a leading space.
+        // Mid-object shifted mark (starts = false) does NOT emit a leading space.
         let _ = edge.place(
             &device,
             (dot * 100, Length::ZERO, size, Length::ZERO),
@@ -7563,8 +7587,24 @@ mod tests {
             None,
         );
         assert!(edge.rtl_lead.is_none());
+    }
 
-        // 3. Baseline ligature at RTL object start emits only when slot_left != place.
+    #[test]
+    fn rtl_object_start_leading_space_triggers_for_ligatures_only_when_slot_left_differs() {
+        use super::{RtlLeadAction, RtlLeadCandidate, StepsEndSpace};
+        let device = end_move_device_with(|p| {
+            p.with_variant(crate::quirks::RightToLeftEndSpaceObject::LeftmostObject)
+        })
+        .0;
+        let dot = device.dots(1);
+        let size = Length::from_units(11 * Length::UNITS_PER_POINT);
+        let space = StepsEndSpace {
+            id: 3,
+            advance: dot * 20,
+            size,
+            written: None,
+        };
+
         let mut edge_same = EdgeGlyphs::new(&device);
         let lig_same = RtlLeadCandidate {
             slot_left: dot * 100,

@@ -9609,7 +9609,7 @@ impl crate::Fonts for DecomposedArabic {
     }
 
     fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
-        Some(if glyph >= 6200 && glyph < 6340 {
+        Some(if (6200..6340).contains(&glyph) {
             0
         } else {
             100

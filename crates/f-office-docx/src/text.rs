@@ -1538,6 +1538,49 @@ fn retain_shaped_stretches(stretches: &mut Vec<Stretch>, chars: &[char], after: 
     });
 }
 
+/// Returns `(decomposed_extra, base_ligature_extra)` for an Arabic cluster of `group` shaped into
+/// `glyph_count` glyphs: extra detached mark glyphs after `g_0` when `glyph_count > group.len()`,
+/// or medial combining-mark characters absorbed into `g_0` when `1 < glyph_count < group.len()`
+/// and the cluster ends on a base letter.
+fn arabic_cluster_offsets(group: &[char], glyph_count: usize) -> (usize, usize) {
+    let is_arabic = group
+        .first()
+        .is_some_and(|&ch| ShapedScript::of(ch) == Some(ShapedScript::Arabic));
+    if !is_arabic {
+        return (0, 0);
+    }
+    if glyph_count > group.len() {
+        return (glyph_count - group.len(), 0);
+    }
+    let ends_on_letter = group
+        .last()
+        .is_some_and(|&ch| unicode_bidi::bidi_class(ch) != unicode_bidi::BidiClass::NSM);
+    if glyph_count > 1 && glyph_count < group.len() && ends_on_letter {
+        return (0, group.len() - glyph_count);
+    }
+    (0, 0)
+}
+
+/// Maps glyph `index` of a shaped cluster back to its source character and whether it is an
+/// extra decomposed mark glyph.
+fn cluster_char_at(
+    group: &[char],
+    index: usize,
+    (arabic_extra, base_ligature_extra): (usize, usize),
+) -> (Option<char>, bool) {
+    if arabic_extra > 0 && index > 0 && index <= arabic_extra {
+        return (group.first().copied(), true);
+    }
+    let ch = if arabic_extra > 0 && index > arabic_extra {
+        group.get(index - arabic_extra).copied()
+    } else if base_ligature_extra > 0 && index > 0 {
+        group.get(index + base_ligature_extra).copied()
+    } else {
+        group.get(index).or(group.last()).copied()
+    };
+    (ch, false)
+}
+
 /// Line-break role for the glyph at `index` inside a shaped cluster, given whether a
 /// dictionary/LSTM word boundary falls immediately before the cluster (`has_break`).
 const fn cluster_break_role(index: usize, has_break: bool) -> ShapedBreak {
@@ -4242,61 +4285,21 @@ impl<'a> Shaper<'a> {
         (has_break, math): (bool, bool),
         (out, format_characters): (&mut Vec<Glyph>, &mut FormatCharacters),
     ) {
-        let settings = self.settings;
         let len = cluster_glyphs.len();
-        let is_arabic = group
-            .first()
-            .is_some_and(|&ch| ShapedScript::of(ch) == Some(ShapedScript::Arabic));
-        let arabic_extra = if is_arabic && len > group.len() {
-            len - group.len()
-        } else {
-            0
-        };
-        let base_ligature_extra = if is_arabic
-            && len > 1
-            && len < group.len()
-            && group
-                .last()
-                .is_some_and(|&ch| unicode_bidi::bidi_class(ch) != unicode_bidi::BidiClass::NSM)
-        {
-            group.len() - len
-        } else {
-            0
-        };
+        let (arabic_extra, base_ligature_extra) = arabic_cluster_offsets(group, len);
         let mut whole = false;
         for (index, shaped) in cluster_glyphs.iter().enumerate() {
-            let decomposed = arabic_extra > 0 && index > 0 && index <= arabic_extra;
-            let ch = if decomposed {
-                group.first().copied()
-            } else if arabic_extra > 0 && index > arabic_extra {
-                group.get(index - arabic_extra).copied()
-            } else if base_ligature_extra > 0 && index > 0 {
-                group.get(index + base_ligature_extra).copied()
-            } else {
-                group.get(index).or(group.last()).copied()
-            };
+            let (ch, decomposed) =
+                cluster_char_at(group, index, (arabic_extra, base_ligature_extra));
             if !decomposed {
                 format_characters.note(ch, out.len());
             }
-            let Some(ch) = ch.filter(|&ch| !settings.leaves_out(ch, math)) else {
-                continue;
-            };
-            let written = if !decomposed
-                && settings.writes_lowest_mapped_character()
-                && ShapedScript::of(ch) == Some(ShapedScript::Arabic)
-            {
-                self.written_char(face, shaped.glyph)
-            } else {
-                None
-            };
-            whole = len == 1 && written.is_some();
-            if let Some(mut glyph) = self.shaped_glyph(face, written.unwrap_or(ch), shaped) {
-                if decomposed {
-                    glyph.source = GlyphSource::Decomposed;
-                }
-                glyph.shaped_break = cluster_break_role(index, has_break);
-                out.push(glyph);
-            }
+            whole = self.push_script_glyph(
+                face,
+                (ch, decomposed, shaped),
+                (index, len, has_break, math),
+                out,
+            );
             if index == 0 && base_ligature_extra > 0 {
                 let end = 1 + base_ligature_extra;
                 self.push_shaped_parts(
@@ -4314,6 +4317,38 @@ impl<'a> Shaper<'a> {
             len
         };
         self.push_shaped_parts(face, group, parts, math, (out, format_characters));
+    }
+
+    /// Emits one glyph of a non-emoji complex-script cluster; returns whether a single glyph
+    /// absorbed the whole cluster under `LowestMappedCharacter`.
+    fn push_script_glyph(
+        &mut self,
+        face: FaceIndex,
+        (ch, decomposed, shaped): (Option<char>, bool, &ShapedGlyph),
+        (index, len, has_break, math): (usize, usize, bool, bool),
+        out: &mut Vec<Glyph>,
+    ) -> bool {
+        let settings = self.settings;
+        let Some(ch) = ch.filter(|&ch| !settings.leaves_out(ch, math)) else {
+            return false;
+        };
+        let written = if !decomposed
+            && settings.writes_lowest_mapped_character()
+            && ShapedScript::of(ch) == Some(ShapedScript::Arabic)
+        {
+            self.written_char(face, shaped.glyph)
+        } else {
+            None
+        };
+        let whole = len == 1 && written.is_some();
+        if let Some(mut glyph) = self.shaped_glyph(face, written.unwrap_or(ch), shaped) {
+            if decomposed {
+                glyph.source = GlyphSource::Decomposed;
+            }
+            glyph.shaped_break = cluster_break_role(index, has_break);
+            out.push(glyph);
+        }
+        whole
     }
 
     /// Emits zero-advance ligature continuation parts for trailing characters of a shaped cluster.
