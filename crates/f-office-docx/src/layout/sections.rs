@@ -179,7 +179,7 @@ impl Layout<'_> {
                 // Nothing of the previous section has taken a line on the page that its page
                 // break began, so the continuous section adopts this page directly.
                 self.after_break = false;
-                self.alone_break = None;
+                self.alone_break = super::paragraph::BreakPrevious::None;
                 self.section_previous = self
                     .previous
                     .take()
@@ -226,7 +226,7 @@ impl Layout<'_> {
         }
         // The space after the last paragraph of the section stays on its page.
         self.after_break = false;
-        self.alone_break = None;
+        self.alone_break = super::paragraph::BreakPrevious::None;
         self.section_previous = self
             .previous
             .take()

@@ -254,10 +254,14 @@ impl PageItems {
         Some(start..start + items(self.entries.get(range)?))
     }
 
-    /// Whether the entries paint their items in place: no cell clip names items by their places
-    /// and no page fill goes before them.
+    /// Whether the entries paint their items in place: no cell clip names items by their places,
+    /// no page fill goes before them, and no picture clip waits for the end of a paragraph or
+    /// multi-column block.
     pub(in crate::layout) fn paints_in_place(&self) -> bool {
-        self.page_fills.is_empty() && self.clips.count() == 0
+        self.page_fills.is_empty()
+            && self.clips.count() == 0
+            && self.column_pictures.is_empty()
+            && self.paragraph_pictures.is_empty()
     }
 
     /// Takes the items of every entry, in the order of painting: each item, and the fills of

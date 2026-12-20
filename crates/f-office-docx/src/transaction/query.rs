@@ -199,8 +199,20 @@ impl SourceDocument {
     #[must_use]
     pub fn page_setup(&self, at: EditPosition) -> PageSetup {
         let part = self.main();
-        section_of(part, at.paragraph)
-            .map_or_else(PageSetup::default, |section| read_page_setup(part, section))
+        let mut slot = self.sections.borrow_mut();
+        let cache = slot.get_or_insert_with(|| SectionCache::of(part));
+        if !cache.has_paragraph_sections {
+            return cache.body_setup;
+        }
+        if let Some((paragraph, setup)) = cache.last
+            && paragraph == at.paragraph
+        {
+            return setup;
+        }
+        let setup = section_of(part, at.paragraph)
+            .map_or_else(PageSetup::default, |section| read_page_setup(part, section));
+        cache.last = Some((at.paragraph, setup));
+        setup
     }
 
     /// The stories of the source: its body.
@@ -382,6 +394,70 @@ fn is_word_boundary(text: &str, start: usize, end: usize) -> bool {
         .and_then(|s| s.chars().next())
         .is_none_or(|c| !c.is_alphanumeric());
     left_ok && right_ok
+}
+
+/// Cached section-break summary for `w:body` so repeated [`SourceDocument::page_setup`] queries
+/// across single-paragraph edits run in O(1) without rescanning every following body block.
+#[derive(Clone, Debug)]
+pub(super) struct SectionCache {
+    has_paragraph_sections: bool,
+    body_setup: PageSetup,
+    last: Option<(NodeKey, PageSetup)>,
+}
+
+impl SectionCache {
+    /// Scans `w:body` once for paragraph-level `w:pPr/w:sectPr` elements and parses the trailing
+    /// `w:body/w:sectPr` page setup.
+    fn of(part: &XmlPart) -> Self {
+        let Some(body) = part
+            .root_element()
+            .ok()
+            .and_then(|root| part.children(root).find(|&child| part.is(child, W, "body")))
+        else {
+            return Self {
+                has_paragraph_sections: false,
+                body_setup: PageSetup::default(),
+                last: None,
+            };
+        };
+        let mut has_paragraph_sections = false;
+        let mut body_section = None;
+        for child in part.children(body) {
+            if body_section.is_none() && part.is(child, W, "sectPr") {
+                body_section = Some(child);
+            } else if !has_paragraph_sections && has_paragraph_section_within(part, child) {
+                has_paragraph_sections = true;
+            }
+        }
+        let body_setup =
+            body_section.map_or_else(PageSetup::default, |section| read_page_setup(part, section));
+        Self {
+            has_paragraph_sections,
+            body_setup,
+            last: None,
+        }
+    }
+}
+
+/// Whether `node` contains a paragraph-level `w:pPr/w:sectPr` outside tables and other stories.
+fn has_paragraph_section_within(part: &XmlPart, node: NodeKey) -> bool {
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        let Some(name) = part.name(node) else {
+            continue;
+        };
+        match (name.namespace == Some(W)).then_some(name.local) {
+            Some("p") => {
+                if paragraph_section(part, node).is_some() {
+                    return true;
+                }
+            }
+            Some("tbl" | "sectPr") => {}
+            _ if is_other_story(part, node) => {}
+            _ => stack.extend(part.children(node)),
+        }
+    }
+    false
 }
 
 /// The section properties (`w:sectPr`) of the section that holds `paragraph`: those of the

@@ -39,6 +39,7 @@ pub(super) use clips::CellClips;
 use keeps::Around;
 use merges::{FirstPart, Merges};
 pub(super) use row_flow::RowFlow;
+pub(crate) use row_starts::ColumnKeep;
 pub(super) use row_starts::{RowStart, RowStarts, RowVia};
 pub(super) use rows::CellFloor;
 use shape::{Shape, TableGrid};
@@ -540,7 +541,44 @@ impl Layout<'_> {
         table: &Table,
         style: &TableStyle,
     ) -> Vec<Vec<columns::CellContent>> {
+        self.measure_table_content(table, style, 0).0
+    }
+
+    /// Like [`Self::least_widths_for`], also returning whether measuring the table mutated list
+    /// counters or earlier-tab state (which prevents single-cell incremental re-measurement).
+    pub(super) fn least_widths_and_numbering_for(
+        &mut self,
+        table: &Table,
+        style: &TableStyle,
+    ) -> (Vec<Vec<columns::CellContent>>, bool) {
         self.measure_table_content(table, style, 0)
+    }
+
+    /// Measures content widths for a single cell `(row_idx, cell_idx)` of an autofit table
+    /// without re-measuring every other cell. Returns `(content, numbering_mutated)`.
+    pub(in crate::layout::table) fn measure_single_cell_content(
+        &mut self,
+        table: &Table,
+        style: &TableStyle,
+        context: &shape::Context,
+        row_idx: usize,
+        cell_idx: usize,
+    ) -> Option<(columns::CellContent, bool)> {
+        let cell = table.rows.get(row_idx)?.cells.get(cell_idx)?;
+        let cell_style = shape::cell_style_and_margins(table, style, context, row_idx, cell_idx)?;
+        let numbering = self.numbering.clone();
+        let (pictures, drawings) = (self.output.pictures.len(), self.output.drawings.len());
+        let outer_cell = self.column.cell.clone();
+        let measured = self.layout_without_warnings(|layout| {
+            layout.measure_cell_content(cell, cell_style, context, 0)
+        });
+        let mutates_numbering = !self.numbering.counters_eq(&numbering)
+            || self.numbering.has_earlier_tab() != numbering.has_earlier_tab();
+        self.column.cell = outer_cell;
+        self.output.pictures.truncate(pictures);
+        self.output.drawings.truncate(drawings);
+        self.numbering = numbering;
+        Some((measured, mutates_numbering))
     }
 
     fn measure_table_content(
@@ -548,13 +586,13 @@ impl Layout<'_> {
         table: &Table,
         style: &TableStyle,
         depth: usize,
-    ) -> Vec<Vec<columns::CellContent>> {
+    ) -> (Vec<Vec<columns::CellContent>>, bool) {
         let mut props = style.table.clone();
         props.apply(&table.props);
         if props.layout == Some(crate::table::TableLayout::Fixed)
             || (depth == 0 && props.layout.is_none() && self.column.in_fixed_table)
         {
-            return Vec::new();
+            return (Vec::new(), false);
         }
         let context = self.shape_context();
         let styles = shape::cell_styles_and_margins(table, style, &context);
@@ -577,11 +615,13 @@ impl Layout<'_> {
             }
             rows
         });
+        let mutates_numbering = !self.numbering.counters_eq(&numbering)
+            || self.numbering.has_earlier_tab() != numbering.has_earlier_tab();
         self.column.cell = outer_cell;
         self.output.pictures.truncate(pictures);
         self.output.drawings.truncate(drawings);
         self.numbering = numbering;
-        measured
+        (measured, mutates_numbering)
     }
 
     fn measure_cell_content(
@@ -602,7 +642,8 @@ impl Layout<'_> {
                 }
                 Block::Table(nested) if depth < crate::params::MAX_NESTED_TABLE_MEASURE_DEPTH => {
                     let nested_style = self.styles.table(nested.props.style.as_deref());
-                    let nested_cells = self.measure_table_content(nested, &nested_style, depth + 1);
+                    let (nested_cells, _) =
+                        self.measure_table_content(nested, &nested_style, depth + 1);
                     let nested_bounds = columns::intrinsic_table_bounds(
                         nested,
                         &nested_style,
@@ -712,7 +753,7 @@ impl Layout<'_> {
         let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
         let outer = self.column.clone();
         let numbering = self.numbering.clone();
-        let least = self.least_widths_for(table, &style);
+        let (least, measure_mutates_numbering) = self.least_widths_and_numbering_for(table, &style);
         let mut table_column = outer.clone();
         let mut shape = Shape::new(
             table,
@@ -744,6 +785,7 @@ impl Layout<'_> {
         let start = row_starts::TableStart {
             column: &outer,
             least: &least,
+            measure_mutates_numbering,
             shape: &shape,
             numbering: &numbering,
             kept_before,

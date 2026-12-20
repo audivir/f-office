@@ -428,6 +428,7 @@ impl EditorShell {
             window,
             |shell: &mut EditorShell, _, _: &DismissEvent, _, cx| {
                 shell.menu_bar.close();
+                shell.bars.notify_header(cx);
                 cx.notify();
             },
         );
@@ -435,6 +436,7 @@ impl EditorShell {
         self.menu_bar.open = Some(menu);
         self.menu_bar.popup = Some(popup);
         self.menu_bar._dismiss = Some(dismiss);
+        self.bars.notify_header(cx);
         cx.notify();
     }
 
@@ -442,6 +444,7 @@ impl EditorShell {
         if self.menu_bar.open == Some(menu) {
             self.menu_bar.close();
             self.focus_document(window, cx);
+            self.bars.notify_header(cx);
             cx.notify();
         } else {
             self.open_menu(menu, window, cx);
@@ -495,6 +498,7 @@ impl EditorShell {
             .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
                 shell.menu_bar.close();
                 shell.focus_document(window, cx);
+                shell.bars.notify_header(cx);
                 cx.notify();
             }))
             .flex();

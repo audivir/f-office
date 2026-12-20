@@ -3,6 +3,7 @@
 //! there, and then goes on with the rows from what the stop holds. A later layout goes on from
 //! that checkpoint in the same way, without the rows before it.
 
+use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
 use f_office_paint::Point;
@@ -67,7 +68,9 @@ impl ColumnPlace {
 #[derive(Debug)]
 pub(crate) struct TableFrame {
     column: ColumnPlace,
-    least: Vec<Vec<CellContent>>,
+    least: RefCell<Vec<Vec<CellContent>>>,
+    measure_mutates_numbering: Cell<bool>,
+    has_place_text: bool,
     widths: Vec<Length>,
     numbering: Numbering,
     kept_before: bool,
@@ -75,6 +78,24 @@ pub(crate) struct TableFrame {
     outer_table_prev: Option<String>,
     table_number: usize,
     outer_table_number: usize,
+}
+
+/// Result of checking whether a single-cell edit keeps a table's column widths.
+pub(crate) enum ColumnKeep {
+    Changed,
+    Kept,
+    Updated(FrameLeastUpdate),
+}
+
+/// What a single-cell column-width check wants committed into [`TableFrame`] once the cell edit
+/// succeeds.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FrameLeastUpdate {
+    /// Update one cell's cached intrinsic width bounds.
+    Cell(CellContent),
+    /// The edited cell now mutates numbering/tab state during measurement; future edits must
+    /// measure the full table.
+    MutatesNumbering,
 }
 
 impl TableFrame {
@@ -93,9 +114,29 @@ impl TableFrame {
         self.table_prev.as_ref()
     }
 
-    /// The widths of the cells' content, as the table measured them at its start.
-    pub(super) fn least(&self) -> &[Vec<CellContent>] {
-        &self.least
+    /// The widths of the cells' content, as the table measured them at its start (and kept in
+    /// sync across committed single-cell edits).
+    pub(super) fn least(&self) -> Ref<'_, [Vec<CellContent>]> {
+        Ref::map(self.least.borrow(), Vec::as_slice)
+    }
+
+    /// Commits a cached single-cell width update after a fast cell edit succeeds.
+    pub(crate) fn apply_least_update(&self, row: usize, cell: usize, update: FrameLeastUpdate) {
+        match update {
+            FrameLeastUpdate::Cell(content) => {
+                if let Some(slot) = self
+                    .least
+                    .borrow_mut()
+                    .get_mut(row)
+                    .and_then(|r| r.get_mut(cell))
+                {
+                    *slot = content;
+                }
+            }
+            FrameLeastUpdate::MutatesNumbering => {
+                self.measure_mutates_numbering.set(true);
+            }
+        }
     }
 }
 
@@ -209,6 +250,7 @@ impl RowStarts {
 pub(super) struct TableStart<'a, 't> {
     pub(super) column: &'a Column,
     pub(super) least: &'a [Vec<CellContent>],
+    pub(super) measure_mutates_numbering: bool,
     pub(super) shape: &'a Shape<'t>,
     pub(super) numbering: &'a Numbering,
     pub(super) kept_before: bool,
@@ -242,7 +284,9 @@ impl Layout<'_> {
         }
         Some(Rc::new(TableFrame {
             column: ColumnPlace::of(start.column)?,
-            least: start.least.to_vec(),
+            least: RefCell::new(start.least.to_vec()),
+            measure_mutates_numbering: Cell::new(start.measure_mutates_numbering),
+            has_place_text: table_shows_place_text(shown),
             widths: start.shape.grid.column_widths_drawn(),
             numbering: start.numbering.clone(),
             kept_before: start.kept_before,
@@ -319,7 +363,9 @@ impl Layout<'_> {
         let frame = &start.frame;
         let style = self.styles.table(table.props.style.as_deref());
         let column = frame.column.column();
-        let mut shape = Shape::new(table, style, &column, &self.shape_context(), &frame.least);
+        let least = frame.least();
+        let mut shape = Shape::new(table, style, &column, &self.shape_context(), &least);
+        drop(least);
         self.table_prev_style.clone_from(&frame.table_prev);
         self.table_number = frame.table_number;
         let around = Around {
@@ -376,19 +422,102 @@ impl Layout<'_> {
         let shape = Shape::new(table, style, &column, &self.shape_context(), &least);
         shape.grid.column_widths_drawn() == frame.widths
     }
+
+    /// Checks whether `table`, after an edit to the single cell `(row, cell)`, keeps the column
+    /// widths of `frame`. Re-measures only the edited cell against `frame`'s cached per-cell
+    /// content bounds whenever the table has no numbering/tab dependencies across cells; falls
+    /// back to [`Self::keeps_frame_columns`] otherwise.
+    ///
+    /// Returns [`ColumnKeep::Changed`] if column widths changed or the table has place-dependent
+    /// fields, [`ColumnKeep::Kept`] when unchanged, or [`ColumnKeep::Updated`] with the bound
+    /// update to commit after the fast path succeeds.
+    pub(super) fn keeps_single_cell_columns(
+        &mut self,
+        table: &Table,
+        frame: &TableFrame,
+        (row, cell): (usize, usize),
+    ) -> ColumnKeep {
+        let Some(edited_cell) = table.rows.get(row).and_then(|r| r.cells.get(cell)) else {
+            return ColumnKeep::Changed;
+        };
+        if frame.has_place_text || cell_shows_place_text(edited_cell) {
+            return ColumnKeep::Changed;
+        }
+        let style = self.styles.table(table.props.style.as_deref());
+        let column = frame.column.column();
+        self.column = column.clone();
+        self.numbering.clone_from(&frame.numbering);
+        let context = self.shape_context();
+        let mut props = style.table.clone();
+        props.apply(&table.props);
+        let is_fixed = props.layout == Some(crate::table::TableLayout::Fixed)
+            || (props.layout.is_none() && self.column.in_fixed_table);
+        if is_fixed {
+            let shape = Shape::new(table, style, &column, &context, &[]);
+            return if shape.grid.column_widths_drawn() == frame.widths {
+                ColumnKeep::Kept
+            } else {
+                ColumnKeep::Changed
+            };
+        }
+        let cached_old = frame
+            .least
+            .borrow()
+            .get(row)
+            .and_then(|r| r.get(cell))
+            .copied();
+        if !frame.measure_mutates_numbering.get()
+            && let Some(old_content) = cached_old
+            && let Some((new_content, mutates_numbering)) =
+                self.measure_single_cell_content(table, &style, &context, row, cell)
+        {
+            if mutates_numbering {
+                return if self.keeps_frame_columns(table, frame) {
+                    ColumnKeep::Updated(FrameLeastUpdate::MutatesNumbering)
+                } else {
+                    ColumnKeep::Changed
+                };
+            }
+            if new_content == old_content {
+                return ColumnKeep::Kept;
+            }
+            let mut least = frame.least.borrow().clone();
+            if let Some(slot) = least.get_mut(row).and_then(|r| r.get_mut(cell)) {
+                *slot = new_content;
+            }
+            let shape = Shape::new(table, style, &column, &context, &least);
+            return if shape.grid.column_widths_drawn() == frame.widths {
+                ColumnKeep::Updated(FrameLeastUpdate::Cell(new_content))
+            } else {
+                ColumnKeep::Changed
+            };
+        }
+        if self.keeps_frame_columns(table, frame) {
+            ColumnKeep::Kept
+        } else {
+            ColumnKeep::Changed
+        }
+    }
+}
+
+/// Whether `cell`, or a table nested in it, shows place-dependent field text.
+fn cell_shows_place_text(cell: &crate::table::Cell) -> bool {
+    cell.deleted_paragraphs.iter().any(shows_place_text)
+        || cell.blocks.iter().any(|block| match block {
+            Block::Paragraph(paragraph) => shows_place_text(paragraph),
+            Block::Table(inner) => table_shows_place_text(inner),
+        })
 }
 
 /// Whether a cell of `table`, or of a table in one, shows the text of a field that depends on
 /// where it stands: the page number or count, or the text of a paragraph of a style before it.
 /// The paragraphs that a cell keeps from a tracked deletion count too: they are measured.
 fn table_shows_place_text(table: &Table) -> bool {
-    table.rows.iter().flat_map(|row| &row.cells).any(|cell| {
-        cell.deleted_paragraphs.iter().any(shows_place_text)
-            || cell.blocks.iter().any(|block| match block {
-                Block::Paragraph(paragraph) => shows_place_text(paragraph),
-                Block::Table(inner) => table_shows_place_text(inner),
-            })
-    })
+    table
+        .rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .any(cell_shows_place_text)
 }
 
 /// Whether `paragraph` shows the text of a field that depends on where it stands.

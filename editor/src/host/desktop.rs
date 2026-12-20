@@ -1261,6 +1261,10 @@ impl AppHost for DesktopHost {
         }));
     }
 
+    fn hears_fonts_needed(&self) -> bool {
+        false
+    }
+
     fn document_changed(&mut self, revision: DocumentRevision) {
         self.saves.edited(revision);
     }

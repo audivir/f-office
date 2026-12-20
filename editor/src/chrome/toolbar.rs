@@ -53,10 +53,10 @@ const PADDING: f32 = 8.0;
 const MARGIN: f32 = 16.0;
 /// The space below the toolbar's pill, above the ruler. With the header's 2 pixels below the menu
 /// bar's row it keeps the space under the pill near the space over it, from the menu bar's text.
-const SPACE_BELOW: f32 = 6.0;
+pub(super) const SPACE_BELOW: f32 = 6.0;
 /// The space above the toolbar's pill when no header area lies over it, as when the menus are
 /// hidden: the window's top edge does not touch the pill.
-const SPACE_ABOVE_ALONE: f32 = 6.0;
+pub(super) const SPACE_ABOVE_ALONE: f32 = 6.0;
 /// The width of the arrow part of a split button or a list.
 const ARROW: f32 = 16.0;
 /// The font sizes of the size list, in points, as in Google Docs.
@@ -518,14 +518,17 @@ impl ToolbarState {
 
     /// Keeps the item of the Borders list that `command` runs, from the toolbar or a menu, for
     /// the split button's main part.
-    pub(super) fn remember(&mut self, command: &Command) {
+    pub(super) fn remember(&mut self, command: &Command) -> bool {
         if let Some(item) = BORDER_ITEMS
             .concat()
             .into_iter()
             .find(|item| *command == Command::Editor(border_command(*item)))
+            && self.border_item != item
         {
             self.border_item = item;
+            return true;
         }
+        false
     }
 
     /// Shows the size of the selection, unless the user is typing in its box.
@@ -610,13 +613,18 @@ impl EditorShell {
 
     fn set_popup(&mut self, popup: Option<Popup>, cx: &mut Context<Self>) {
         self.toolbar.popup = popup;
+        self.bars.notify_toolbar(cx);
         cx.notify();
     }
 
     /// Closes the toolbar's popovers and its overflow, as a command run from one of them does.
     pub(super) fn close_toolbar_popups(&mut self, cx: &mut Context<Self>) {
+        if self.toolbar.popup.is_none() && !self.toolbar.overflow {
+            return;
+        }
         self.toolbar.popup = None;
         self.toolbar.overflow = false;
+        self.bars.notify_toolbar(cx);
         cx.notify();
     }
 
@@ -1472,6 +1480,7 @@ impl EditorShell {
                     .update(cx, |shell, cx| {
                         shell.toolbar.overflow = *open;
                         shell.toolbar.popup = None;
+                        shell.bars.notify_toolbar(cx);
                         cx.notify();
                     })
                     .ok();

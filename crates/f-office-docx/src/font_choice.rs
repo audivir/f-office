@@ -9,6 +9,7 @@
 mod file_metrics;
 mod symbols;
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, LazyLock};
@@ -85,7 +86,7 @@ pub struct FontChoice<'a> {
     /// by the family that each draws.
     uses: Vec<(FamilyName, String)>,
     /// The Compatifont descriptions of the database, then the known ones.
-    descriptions: Vec<Description>,
+    descriptions: Cow<'static, [Description]>,
     /// The target's rule for the line metrics of stand-ins.
     stand_in_lines: StandInLines,
     /// Word's numbers of the symbol fonts, for their symbol stand-in faces.
@@ -611,10 +612,16 @@ impl<'a> FontChoice<'a> {
         environment: Arc<FontEnvironment>,
         profile: &Profile,
     ) -> Self {
-        let descriptions = (db.descriptions().iter())
-            .chain(KNOWN.iter())
-            .cloned()
-            .collect();
+        let descriptions = if db.descriptions().is_empty() {
+            Cow::Borrowed(KNOWN.as_slice())
+        } else {
+            Cow::Owned(
+                (db.descriptions().iter())
+                    .chain(KNOWN.iter())
+                    .cloned()
+                    .collect(),
+            )
+        };
         Self {
             db,
             environment,

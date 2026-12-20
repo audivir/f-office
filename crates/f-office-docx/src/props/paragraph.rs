@@ -1082,6 +1082,12 @@ impl ParaProps {
         self.tabs.iter().filter_map(TabMark::stop)
     }
 
+    /// Whether the paragraph's tab settings define any decimal tab stop (`TabKind::Decimal`).
+    #[must_use]
+    pub(crate) fn has_decimal_tab(&self) -> bool {
+        self.tab_stops().any(|stop| stop.kind == TabKind::Decimal)
+    }
+
     /// Whether the paragraph's resolved tab settings consist of a single non-clear tab mark and
     /// that mark is a decimal stop (`TabKind::Decimal`), counting bar tabs as tab marks.
     #[must_use]

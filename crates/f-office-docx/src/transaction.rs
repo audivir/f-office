@@ -817,6 +817,9 @@ pub struct SourceDocument {
     /// transaction last read it or set it, so that the next transaction from that version need
     /// not read the settings part again.
     tracking: Option<(VersionId, bool)>,
+    /// Cached body section layout for O(1) `page_setup` queries across repeated single-paragraph
+    /// edits in large documents; cleared whenever any edit can change section breaks or setup.
+    sections: std::cell::RefCell<Option<query::SectionCache>>,
 }
 
 impl SourceDocument {
@@ -841,6 +844,7 @@ impl SourceDocument {
             composed: None,
             author: None,
             tracking: None,
+            sections: std::cell::RefCell::new(None),
         }
     }
 
@@ -1061,6 +1065,9 @@ impl SourceDocument {
         let before = self.version;
         let (shown, before_root, before_parts) = self.leave_composition(parts);
         self.main = part;
+        if !edits_keep_sections(edits) {
+            self.sections.borrow_mut().take();
+        }
         self.numbers = done.numbers;
         self.version = VersionId(self.next_version);
         self.next_version += 1;
@@ -1128,6 +1135,9 @@ impl SourceDocument {
         let replaced = self.replaced();
         let (shown, root, committed_parts) = self.leave_composition(parts);
         self.main = part;
+        if !edits_keep_sections(edits) {
+            self.sections.borrow_mut().take();
+        }
         let composed = Composed {
             root,
             parts: committed_parts,
@@ -1164,6 +1174,7 @@ impl SourceDocument {
         // The committed version's root is a version of this part, which restore takes.
         let restored = self.main.restore(composed.root.clone());
         debug_assert!(restored.is_ok());
+        self.sections.borrow_mut().take();
         self.parts = composed.parts.clone();
         let commit = Commit {
             before: self.version,
@@ -1228,6 +1239,7 @@ impl SourceDocument {
         // The part version that a step replaced is a version of this part, which restore takes.
         let restored = self.main.restore(replaced.root);
         debug_assert!(restored.is_ok());
+        self.sections.borrow_mut().take();
         self.parts = replaced.parts;
         if let Some(definitions) = replaced.definitions {
             self.definitions = definitions;
@@ -1305,6 +1317,7 @@ impl SourceDocument {
         // A kept version is a version of this part, which restore takes.
         let restored = self.main.restore(root);
         debug_assert!(restored.is_ok());
+        self.sections.borrow_mut().take();
         self.version = id;
         self.revision = PublicationRevision(self.revision.0 + 1);
         replaced.definitions = self.read_definitions_again(&before_parts, &changes);
@@ -1350,6 +1363,20 @@ impl SourceDocument {
             std::mem::replace(&mut self.definitions, definitions)
         })
     }
+}
+
+/// Whether every edit in `edits` stays inside a single paragraph's text or run properties and
+/// therefore cannot add, remove, or modify any `w:sectPr` element.
+fn edits_keep_sections(edits: &[Edit]) -> bool {
+    edits.iter().all(|edit| {
+        matches!(
+            edit,
+            Edit::ReplaceText { range, .. }
+                | Edit::SetRunProperties { range, .. }
+                | Edit::ClearRunProperties { range }
+                if range.start.paragraph == range.end.paragraph
+        )
+    })
 }
 
 /// The IDs that the attributes of `part` in the namespace of relationships name.

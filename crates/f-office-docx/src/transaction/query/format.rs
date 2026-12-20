@@ -17,14 +17,14 @@ use super::whole_twips;
 use crate::block_formats::{FontLook, font_look};
 use crate::body::ParagraphIds;
 use crate::cascade::{self, Cascaded};
-use crate::ns::{R, REL_NUMBERING, REL_STYLES, W};
+use crate::ns::{MC, R, REL_NUMBERING, REL_STYLES, W};
 use crate::numbering::{Format, Numbering};
 use crate::parts::{self, Reading};
 use crate::props::{FontRef, ParaProps, RunProps, Strike, TabKind, Underline};
 use crate::reader::PartReader;
 use crate::reader::settings::ReaderSettings;
 use crate::styles::{Settings, Styles, TableStyle, Theme};
-use crate::table::Table;
+use crate::table::{Table, TableProps};
 use crate::text::{ShaperSettings, requested_family};
 use crate::{Alignment, HighlightColor, LineSpacing, VerticalAlign, Warnings};
 
@@ -525,8 +525,20 @@ impl FormatContext {
     /// for the regions that format the cell as the layout counts them; none outside a table.
     fn cell_style(&self, part: &XmlPart, paragraph: NodeKey) -> Option<TableStyle> {
         let cell = ancestor(part, paragraph, "tc")?;
-        let table: Table = self.read(part, ancestor(part, cell, "tbl"), Table::read);
-        let style = self.styles.table(table.props.style.as_deref());
+        let tbl = ancestor(part, cell, "tbl")?;
+        let tbl_props: TableProps = self.read(part, child(part, tbl, "tblPr"), TableProps::read);
+        let style = self.styles.table(tbl_props.style.as_deref());
+        if style.regions.is_empty() {
+            return Some(style);
+        }
+        if let Some(place) = fast_cell_region_place(part, tbl, cell) {
+            let mut props = style.table.clone();
+            props.apply(&tbl_props);
+            let regions =
+                crate::table::style_regions(&props, place.table_size, place.row, place.cols);
+            return Some(style.for_regions(&regions));
+        }
+        let table: Table = self.read(part, Some(tbl), Table::read);
         style
             .cell_styles(&table)
             .into_iter()
@@ -828,4 +840,160 @@ pub(crate) fn uniform<T, V: PartialEq>(items: &[T], value: impl Fn(&T) -> Option
     items
         .all(|item| value(item).as_ref() == Some(&first))
         .then_some(first)
+}
+
+/// Table coordinates of a cell needed to compute its style regions.
+struct CellRegionPlace {
+    table_size: (usize, usize),
+    row: usize,
+    cols: (usize, usize),
+}
+
+/// Column summary for one `<w:tr>` scanned directly from XML.
+struct RowScan {
+    end: usize,
+    grid_after: usize,
+    found: Option<(usize, usize)>,
+}
+
+/// Collects `<w:tblGrid>` column count and direct/wrapped `<w:tr>` keys under `tbl`.
+fn collect_grid_and_rows(
+    part: &XmlPart,
+    tbl: NodeKey,
+    max_cols: usize,
+) -> Option<(usize, Vec<NodeKey>)> {
+    let mut grid_len = 0usize;
+    let mut rows = Vec::new();
+    for node in part.children(tbl) {
+        if part.is(node, W, "tblGrid") {
+            grid_len = part
+                .children(node)
+                .filter(|&c| part.is(c, W, "gridCol"))
+                .take(max_cols)
+                .count();
+        } else if !collect_row_keys(part, node, &mut rows) {
+            return None;
+        }
+    }
+    Some((grid_len, rows))
+}
+
+/// Computes [`CellRegionPlace`] for `target_cell` inside `tbl` directly from `part`, without
+/// cloning or parsing paragraphs/runs. Returns `None` if `mc:AlternateContent` wraps rows or cells.
+fn fast_cell_region_place(
+    part: &XmlPart,
+    tbl: NodeKey,
+    target_cell: NodeKey,
+) -> Option<CellRegionPlace> {
+    let max_cols = crate::params::MAX_GRID_COLUMNS;
+    let (mut widened, rows) = collect_grid_and_rows(part, tbl, max_cols)?;
+    let mut first_row_cols = 0usize;
+    let mut target = None;
+    let mut cells = Vec::new();
+    for (row_index, &row) in rows.iter().enumerate() {
+        let scan = scan_row_cell_columns(part, row, target_cell, max_cols, &mut cells)?;
+        if let Some(cols) = scan.found {
+            target = Some((row_index, cols));
+        }
+        if row_index == 0 {
+            first_row_cols = scan.end;
+        }
+        widened = widened.max(scan.end.saturating_add(scan.grid_after).min(max_cols));
+    }
+    let (row, cols) = target?;
+    let region_columns = if widened == 0 {
+        first_row_cols
+    } else {
+        widened
+    };
+    Some(CellRegionPlace {
+        table_size: (rows.len(), region_columns),
+        row,
+        cols,
+    })
+}
+
+/// Walks the cells of one `<w:tr>`, returning its column bounds and any match for `target_cell`.
+fn scan_row_cell_columns(
+    part: &XmlPart,
+    row: NodeKey,
+    target_cell: NodeKey,
+    max_cols: usize,
+    cells: &mut Vec<NodeKey>,
+) -> Option<RowScan> {
+    let tr_pr = child(part, row, "trPr");
+    let grid_before = tr_pr
+        .and_then(|pr| child(part, pr, "gridBefore"))
+        .and_then(|n| positive_grid_val(part, n, max_cols))
+        .unwrap_or(0);
+    let grid_after = tr_pr
+        .and_then(|pr| child(part, pr, "gridAfter"))
+        .and_then(|n| positive_grid_val(part, n, max_cols))
+        .unwrap_or(0);
+    cells.clear();
+    for node in part.children(row) {
+        if !collect_cell_keys(part, node, cells) {
+            return None;
+        }
+    }
+    let mut end = grid_before;
+    let mut found = None;
+    for &cell in cells.iter() {
+        let span = child(part, cell, "tcPr")
+            .and_then(|pr| child(part, pr, "gridSpan"))
+            .and_then(|n| positive_grid_val(part, n, max_cols))
+            .filter(|&n| n >= 1)
+            .unwrap_or(1);
+        let first = end;
+        end = end.saturating_add(span);
+        if cell == target_cell {
+            found = Some((first, end));
+        }
+    }
+    Some(RowScan {
+        end,
+        grid_after,
+        found,
+    })
+}
+
+fn collect_row_keys(part: &XmlPart, node: NodeKey, out: &mut Vec<NodeKey>) -> bool {
+    if part.is(node, W, "tr") {
+        out.push(node);
+        return true;
+    }
+    if part.is(node, MC, "AlternateContent") {
+        return false;
+    }
+    if part.is(node, W, "sdt") || part.is(node, W, "sdtContent") || part.is(node, W, "customXml") {
+        for c in part.children(node) {
+            if !collect_row_keys(part, c, out) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn collect_cell_keys(part: &XmlPart, node: NodeKey, out: &mut Vec<NodeKey>) -> bool {
+    if part.is(node, W, "tc") {
+        out.push(node);
+        return true;
+    }
+    if part.is(node, MC, "AlternateContent") {
+        return false;
+    }
+    if part.is(node, W, "sdt") || part.is(node, W, "sdtContent") || part.is(node, W, "customXml") {
+        for c in part.children(node) {
+            if !collect_cell_keys(part, c, out) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn positive_grid_val(part: &XmlPart, node: NodeKey, max_cols: usize) -> Option<usize> {
+    let raw = part.attribute(node, Some(W), "val")?.trim();
+    raw.parse::<usize>().ok().map(|n| n.min(max_cols))
 }

@@ -688,3 +688,88 @@ fn the_theme_of_a_document_without_one_is_the_template_s() {
     assert!(headings.is_some() && body.is_some());
     assert!(source.theme_colors().iter().all(Option::is_some));
 }
+
+#[test]
+fn cell_selection_format_resolves_table_regions_with_grid_before_and_span() {
+    let styles = concat!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:sz w:val="22"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>"#,
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>"#,
+        r#"<w:style w:type="table" w:styleId="Regions"><w:name w:val="Regions"/>"#,
+        r#"<w:tblStylePr w:type="firstRow"><w:rPr><w:b/></w:rPr></w:tblStylePr>"#,
+        r#"<w:tblStylePr w:type="lastCol"><w:rPr><w:i/></w:rPr></w:tblStylePr>"#,
+        r#"</w:style>"#,
+    );
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblStyle w:val="Regions"/>"#,
+        r#"<w:tblLook w:val="00A0" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="1" w:noHBand="1" w:noVBand="1"/>"#,
+        r#"</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/><w:gridCol w:w="2000"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>head</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>corner</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:trPr><w:gridBefore w:val="1"/></w:trPr>"#,
+        r#"<w:tc><w:p><w:r><w:t>mid</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>right</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let source = open(&word_package_styled(body, styles, |b| b));
+    let p = source.paragraphs();
+    let head = source.selection_format(caret(p[0], 1)).unwrap();
+    let corner = source.selection_format(caret(p[1], 1)).unwrap();
+    let mid = source.selection_format(caret(p[2], 1)).unwrap();
+    let right = source.selection_format(caret(p[3], 1)).unwrap();
+    assert_eq!((head.bold, head.italic), (TriState::On, TriState::Off));
+    assert_eq!((corner.bold, corner.italic), (TriState::On, TriState::On));
+    assert_eq!((mid.bold, mid.italic), (TriState::Off, TriState::Off));
+    assert_eq!((right.bold, right.italic), (TriState::Off, TriState::On));
+}
+
+#[test]
+fn cached_page_setup_tracks_section_edits_and_undo() {
+    use crate::transaction::{PageOrientation, SectionProperty};
+
+    let body = concat!(
+        r#"<w:p><w:r><w:t>Hello world</w:t></w:r></w:p>"#,
+        r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr>"#,
+    );
+    let mut source = formatted(body, |b| b);
+    let p0 = source.paragraphs()[0];
+    let pos = at(p0, 0, Affinity::After);
+    let initial = source.page_setup(pos);
+    assert_eq!(initial.width_twips, 12240);
+    assert_eq!(initial.orientation, PageOrientation::Portrait);
+
+    // Single-paragraph text edit keeps the cached setup accurate.
+    source
+        .apply(
+            &[Edit::ReplaceText {
+                range: caret(p0, 5),
+                text: "!".to_owned(),
+            }],
+            None,
+            HistoryMode::New,
+        )
+        .unwrap();
+    assert_eq!(source.page_setup(pos), initial);
+
+    // Changing section properties invalidates the cache immediately, and undo restores it.
+    source
+        .apply(
+            &[Edit::SetSectionProperties {
+                range: caret(p0, 0),
+                properties: vec![SectionProperty::PageSize {
+                    width: 15840,
+                    height: 12240,
+                    orientation: PageOrientation::Landscape,
+                }],
+            }],
+            None,
+            HistoryMode::New,
+        )
+        .unwrap();
+    let changed = source.page_setup(pos);
+    assert_eq!(changed.width_twips, 15840);
+    assert_eq!(changed.orientation, PageOrientation::Landscape);
+
+    source.undo().unwrap();
+    assert_eq!(source.page_setup(pos), initial);
+    source.redo().unwrap();
+    assert_eq!(source.page_setup(pos), changed);
+}

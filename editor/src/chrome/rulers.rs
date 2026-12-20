@@ -517,6 +517,7 @@ impl EditorShell {
             moved: false,
             bounds,
         });
+        self.bars.notify_rulers(cx);
         cx.notify();
     }
 
@@ -531,6 +532,7 @@ impl EditorShell {
         if f32::from(distance) >= DRAG_START {
             press.moved = true;
         }
+        self.bars.notify_rulers(cx);
         cx.notify();
     }
 
@@ -551,6 +553,7 @@ impl EditorShell {
             }
             _ => {}
         }
+        self.bars.notify_rulers(cx);
         cx.notify();
     }
 
@@ -589,6 +592,7 @@ impl EditorShell {
             |shell: &mut EditorShell, _, _: &DismissEvent, window, cx| {
                 shell.rulers.tab_menu = None;
                 shell.focus_document(window, cx);
+                shell.bars.notify_rulers(cx);
                 cx.notify();
             },
         );
@@ -634,6 +638,7 @@ impl EditorShell {
                 None if self.rulers.hovered.is_some_and(|cur| cur.axis == axis) => None,
                 None => self.rulers.hovered,
             };
+            self.bars.notify_rulers(cx);
             cx.notify();
         }
     }

@@ -117,20 +117,38 @@ impl BlockSplice {
     /// reading window starts in a body that the reader reads as a tree. The blocks after the
     /// changed one stay, as the flags of a paragraph that ends a section follow the block before
     /// it.
-    fn without_unchanged_start(mut self, body: &[Block]) -> Self {
+    /// Drops unchanged blocks from the start of the splice, and from its end when no section end
+    /// is recorded inside the splice, so a widened reading window (such as a content control
+    /// followed by a quiet paragraph) still hits the single-paragraph fast path.
+    fn without_unchanged_ends(mut self, body: &[Block]) -> Self {
         let old = body
             .get(self.start..self.start + self.removed)
             .unwrap_or_default();
-        let same = old
+        let same_start = old
             .iter()
             .zip(&self.blocks)
             .take_while(|(old, new)| old == new)
             .count()
             .min(self.removed.saturating_sub(1))
             .min(self.blocks.len().saturating_sub(1));
-        self.blocks.drain(..same);
-        self.start += same;
-        self.removed -= same;
+        self.blocks.drain(..same_start);
+        self.start += same_start;
+        self.removed -= same_start;
+        if self.ends.is_empty() {
+            let old = body
+                .get(self.start..self.start + self.removed)
+                .unwrap_or_default();
+            let same_end = old
+                .iter()
+                .rev()
+                .zip(self.blocks.iter().rev())
+                .take_while(|(old, new)| old == new)
+                .count()
+                .min(self.removed.saturating_sub(1))
+                .min(self.blocks.len().saturating_sub(1));
+            self.blocks.truncate(self.blocks.len() - same_end);
+            self.removed -= same_end;
+        }
         self
     }
 }
@@ -198,6 +216,7 @@ struct DocFeatureFlags {
     page_fields: PageFields,
     bookmark_refs: bool,
     text_boxes: bool,
+    table_decimal_tabs: bool,
 }
 
 /// Where the document's fields show a page number or the page count, which the layout of later
@@ -520,6 +539,19 @@ impl EditableLayoutEngine {
     #[must_use]
     pub fn text_blocks(&self) -> Vec<TextBlock> {
         self.parsed.text_blocks()
+    }
+
+    /// The text blocks of the top-level body blocks in `range`, with exact document-wide ordinals
+    /// and no page spans, avoiding scanning the whole body on narrow edits.
+    #[must_use]
+    pub fn text_blocks_in(&self, range: std::ops::Range<usize>) -> Vec<TextBlock> {
+        self.parsed.text_blocks_in(range)
+    }
+
+    /// Number of top-level paragraphs in the body (outside tables).
+    #[must_use]
+    pub fn top_paragraph_count(&self) -> usize {
+        self.parsed.top_paragraph_count()
     }
 
     /// Whether document-wide fields (`NUMPAGES`, `PAGEREF`, `TOC`) await a deferred refresh.
@@ -1088,6 +1120,7 @@ impl EditableLayoutEngine {
             return res;
         }
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
+        let check_earlier_tab = self.doc_flags.table_decimal_tabs;
         let (effective, _, fast) = self.with_layout(
             (fonts, art),
             EarlierPass::default(),
@@ -1095,7 +1128,15 @@ impl EditableLayoutEngine {
                 let Some(Block::Paragraph(para)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
                 };
-                layout.try_fast_paragraph(para, &slot, (ckpts, recorded_notes, has_bookmark_refs))
+                layout.try_fast_paragraph(
+                    para,
+                    &slot,
+                    (
+                        ckpts,
+                        recorded_notes,
+                        (has_bookmark_refs, check_earlier_tab),
+                    ),
+                )
             },
         );
         let fast = fast?;
@@ -1135,6 +1176,7 @@ impl EditableLayoutEngine {
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> Result<IncrementalEditUpdate, FastPathBailout> {
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
+        let check_earlier_tab = self.doc_flags.table_decimal_tabs;
         let (effective, _, fast) = self.with_layout(
             (fonts, art),
             EarlierPass::default(),
@@ -1145,7 +1187,11 @@ impl EditableLayoutEngine {
                 layout.try_fast_multipage_paragraph(
                     para,
                     slot,
-                    (ckpts, has_bookmark_refs, pause_after_page),
+                    (
+                        ckpts,
+                        (has_bookmark_refs, check_earlier_tab),
+                        pause_after_page,
+                    ),
                 )
             },
         );
@@ -1577,6 +1623,98 @@ impl EditableLayoutEngine {
         Ok(ckpt)
     }
 
+    /// Updates `earlier.later_anchors` from `reflow`, returning whether any entry changed.
+    fn merge_later_anchors(
+        &self,
+        earlier: &mut EarlierPass,
+        reflow: &crate::layout::ReflowResult,
+        prune_dropped: bool,
+    ) -> bool {
+        let mut changed = false;
+        if prune_dropped {
+            for &(block_idx, _) in &reflow.slots {
+                if let Some(Block::Paragraph(para)) = self.parsed.body.blocks.get(block_idx) {
+                    for drawing in earlier.later_anchors.of(para.id) {
+                        if !reflow.found_later.contains(&(para.id, drawing)) {
+                            changed |= earlier.later_anchors.remove(&(para.id, drawing));
+                        }
+                    }
+                }
+            }
+        }
+        for &entry in &reflow.found_later {
+            changed |= earlier.later_anchors.insert(entry);
+        }
+        changed
+    }
+
+    /// Runs reflow from `start`, retrying locally when only later-anchor entries changed so the
+    /// result matches a cold multi-pass layout without rebuilding the whole document.
+    fn run_reflow_with_later_anchors(
+        &mut self,
+        (start_page, start): (usize, ReflowStart<'_>),
+        (dirty, waiting_blocks, pause_after_page, unlaid_tail_end): (
+            &DirtyBlocks,
+            &[std::ops::RangeInclusive<FlowPlace>],
+            Option<usize>,
+            Option<FlowPlace>,
+        ),
+        (old_total_pages, has_bookmark_refs, old_styles): (usize, bool, &HeaderStyles),
+        (earlier, later_anchors_updated): (&mut EarlierPass, &mut bool),
+        (fonts, art): (&FontDb, &ArtPictures),
+    ) -> Result<(FontDb, Vec<Page>, crate::layout::ReflowResult), CheckpointDisabled> {
+        let mut attempt = 0u8;
+        loop {
+            let (effective, _, (drawn_pages, reflow)) = self.with_layout(
+                (fonts, art),
+                earlier.clone(),
+                |parsed, ckpts, recorded_notes, font_choice, layout| {
+                    let convergence = ConvergenceTarget {
+                        old_checkpoints: ckpts,
+                        old_notes: recorded_notes,
+                        last_dirty: dirty.last_dirty,
+                        same_paragraphs_from: dirty.same_paragraphs_from,
+                        waiting_blocks,
+                        block_delta: dirty.block_delta,
+                        start_page,
+                        old_total_pages,
+                        has_bookmark_refs,
+                        old_styles: old_styles.clone(),
+                        pause_after_page,
+                        unlaid_tail_end,
+                    };
+                    let mut reflow = layout.reflow_from(&parsed.body, start, convergence);
+                    let drawn_pages = font_choice
+                        .draw_symbol_stand_ins(DisplayList::new(std::mem::take(&mut reflow.pages)))
+                        .into_pages();
+                    (drawn_pages, reflow)
+                },
+            );
+            let whole = reflow.needs_pass.with(
+                CheckpointDisabled::TURNED_TEXT,
+                reflow.lines.iter().any(|line| !line.upright()),
+            );
+            let only_later = whole == CheckpointDisabled::LATER_ANCHORS
+                || (whole.is_empty() && attempt == 0 && reflow.dropped_later_anchors);
+            if only_later
+                && attempt < 2
+                && self.merge_later_anchors(
+                    earlier,
+                    &reflow,
+                    attempt == 0 && reflow.dropped_later_anchors,
+                )
+            {
+                *later_anchors_updated = true;
+                attempt += 1;
+                continue;
+            }
+            if !whole.is_empty() {
+                return Err(whole);
+            }
+            return Ok((effective, drawn_pages, reflow));
+        }
+    }
+
     /// Lays out the body again from `start`, the reflow start of page `start_page`, after the
     /// blocks of `dirty` changed, until the pages converge with those before after the changed
     /// blocks and the changed blocks of the paragraphs that wait, the body ends, or the reflow
@@ -1609,78 +1747,27 @@ impl EditableLayoutEngine {
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let old_styles = self.shown_styles.clone();
         let mut later_anchors_updated = false;
-        let mut attempt = 0u8;
-        let (effective, drawn_pages, reflow) = loop {
-            let (effective, _, (drawn_pages, reflow)) = self.with_layout(
-                (fonts, art),
-                earlier.clone(),
-                |parsed, ckpts, recorded_notes, font_choice, layout| {
-                    let convergence = ConvergenceTarget {
-                        old_checkpoints: ckpts,
-                        old_notes: recorded_notes,
-                        last_dirty: dirty.last_dirty,
-                        same_paragraphs_from: dirty.same_paragraphs_from,
-                        waiting_blocks: &waiting_blocks,
-                        block_delta: dirty.block_delta,
-                        start_page,
-                        old_total_pages,
-                        has_bookmark_refs,
-                        old_styles: old_styles.clone(),
-                        pause_after_page,
-                        unlaid_tail_end,
-                    };
-                    let mut reflow = layout.reflow_from(&parsed.body, start, convergence);
-                    let drawn_pages = font_choice
-                        .draw_symbol_stand_ins(DisplayList::new(std::mem::take(&mut reflow.pages)))
-                        .into_pages();
-                    (drawn_pages, reflow)
-                },
-            );
-            // A wrap or a styled-header change asks for a whole-document pass, and turned text
-            // keeps its lines apart in the text map. Later anchors are local to the paragraphs
-            // laid out from `start_page` onward, so re-running from `start_page` with updated
-            // later anchors matches a cold multi-pass layout without a whole-document rebuild.
-            let whole = reflow.needs_pass.with(
-                CheckpointDisabled::TURNED_TEXT,
-                reflow.lines.iter().any(|line| !line.upright()),
-            );
-            let only_later = whole == CheckpointDisabled::LATER_ANCHORS
-                || (whole.is_empty() && attempt == 0 && reflow.dropped_later_anchors);
-            if only_later && attempt < 2 {
-                let mut changed = false;
-                if attempt == 0 && reflow.dropped_later_anchors {
-                    for &(block_idx, _) in &reflow.slots {
-                        if let Some(Block::Paragraph(para)) = self.parsed.body.blocks.get(block_idx)
-                        {
-                            for drawing in earlier.later_anchors.of(para.id) {
-                                if !reflow.found_later.contains(&(para.id, drawing)) {
-                                    changed |= earlier.later_anchors.remove(&(para.id, drawing));
-                                }
-                            }
-                        }
-                    }
-                }
-                for &entry in &reflow.found_later {
-                    changed |= earlier.later_anchors.insert(entry);
-                }
-                if changed {
-                    later_anchors_updated = true;
-                    attempt += 1;
-                    continue;
-                }
+        let (effective, drawn_pages, reflow) = match self.run_reflow_with_later_anchors(
+            (start_page, start),
+            (&dirty, &waiting_blocks, pause_after_page, unlaid_tail_end),
+            (old_total_pages, has_bookmark_refs, &old_styles),
+            (&mut earlier, &mut later_anchors_updated),
+            (fonts, art),
+        ) {
+            Ok(done) => done,
+            Err(whole) => {
+                return self
+                    .run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
             }
-            if !whole.is_empty() {
-                return self.run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
-            }
-            break (effective, drawn_pages, reflow);
         };
         if later_anchors_updated {
             if let Some(kept) = &mut self.kept_earlier {
                 kept.later_anchors = earlier.later_anchors;
             } else if !earlier.later_anchors.is_empty() {
-                let mut kept = EarlierPass::default();
-                kept.later_anchors = earlier.later_anchors;
-                self.kept_earlier = Some(kept);
+                self.kept_earlier = Some(EarlierPass {
+                    later_anchors: earlier.later_anchors,
+                    ..EarlierPass::default()
+                });
             }
         }
         let reflowed_pages = drawn_pages.len();
@@ -2292,20 +2379,45 @@ impl DocFeatureFlags {
                 matches!(c, Content::PageRef(_) | Content::NumberRef(_))
             }),
             text_boxes: blocks().any(crate::buffers::block_has_text_boxes),
+            table_decimal_tabs: blocks_have_table_decimal_tabs(&parsed.styles, blocks()),
         }
     }
 
     /// Whether `blocks` hold something that a flag reads, so that a change of them may change
     /// the flags.
     fn read_in(blocks: &[Block]) -> bool {
-        blocks.iter().any(crate::buffers::block_has_text_boxes)
-            || blocks_any_content(blocks, &|c| {
-                matches!(
-                    c,
-                    Content::PageCount | Content::PageRef(_) | Content::NumberRef(_)
-                )
-            })
+        blocks.iter().any(|block| {
+            crate::buffers::block_has_text_boxes(block) || matches!(block, Block::Table(_))
+        }) || blocks_any_content(blocks, &|c| {
+            matches!(
+                c,
+                Content::PageCount | Content::PageRef(_) | Content::NumberRef(_)
+            )
+        })
     }
+}
+
+/// Whether any table in `blocks` can contain a cell paragraph with an implicit decimal tab stop.
+fn blocks_have_table_decimal_tabs<'a>(
+    styles: &crate::styles::Styles,
+    blocks: impl Iterator<Item = &'a Block>,
+) -> bool {
+    let style_has = styles.has_decimal_tab();
+    blocks
+        .filter_map(|block| match block {
+            Block::Table(table) => Some(table),
+            Block::Paragraph(_) => None,
+        })
+        .any(|table| style_has || table_has_decimal_tab(table))
+}
+
+fn table_has_decimal_tab(table: &crate::table::Table) -> bool {
+    table.rows.iter().flat_map(|row| &row.cells).any(|cell| {
+        cell.blocks.iter().any(|block| match block {
+            Block::Paragraph(para) => para.props.has_decimal_tab(),
+            Block::Table(inner) => table_has_decimal_tab(inner),
+        })
+    })
 }
 
 /// Whether a content of the blocks of the body's `parts` or of the stories of `parsed` answers

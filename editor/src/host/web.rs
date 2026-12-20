@@ -734,6 +734,10 @@ impl AppHost for WebHost {
         }
     }
 
+    fn hears_fonts_needed(&self) -> bool {
+        self.callbacks.fonts_needed.is_some()
+    }
+
     fn fonts_needed(&mut self, families: &[String]) {
         let Some(callback) = &self.callbacks.fonts_needed else {
             return;

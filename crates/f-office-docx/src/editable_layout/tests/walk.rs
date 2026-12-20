@@ -415,14 +415,7 @@ fn a_reflow_from_a_title_page_starts_the_later_pages_below_their_own_header() {
 fn fast_path_succeeds_on_first_list_item_with_label_tab() {
     let fonts = test_fonts();
     let art = ArtPictures::default();
-    let numbering = concat!(
-        r#"<w:abstractNum w:abstractNumId="0">"#,
-        r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
-        r#"<w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>"#,
-        r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
-        r#"</w:abstractNum>"#,
-        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
-    );
+    let numbering = r#"<w:abstractNum w:abstractNumId="2"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1)"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="2"/></w:num>"#;
     let item = |text: &str| {
         format!(
             r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
@@ -514,9 +507,7 @@ fn a_reflow_preserves_continuous_section_on_page_from_break() {
 fn a_reflow_preserves_dropped_space_before_on_natural_overflow() {
     let fonts = test_fonts();
     let art = ArtPictures::default();
-    let exact_spaced = concat!(
-        r#"<w:p><w:pPr><w:spacing w:before="22" w:after="0" w:line="300" w:lineRule="exact"/></w:pPr></w:p>"#
-    );
+    let exact_spaced = r#"<w:p><w:pPr><w:spacing w:before="22" w:after="0" w:line="300" w:lineRule="exact"/></w:pPr></w:p>"#;
     let short_page = concat!(
         r#"<w:sectPr><w:pgSz w:w="11906" w:h="3800"/>"#,
         r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
@@ -562,13 +553,13 @@ fn fast_path_preserves_contextual_spacing_drops_after() {
         r#"<w:pPr><w:spacing w:after="200" w:line="276" w:lineRule="auto"/><w:contextualSpacing/></w:pPr>"#,
         r#"</w:style>"#,
     );
-    let styled = |text: &str| {
+    let make_para = |text: &str| {
         format!(
             r#"<w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
         )
     };
     let build = |first: &str| {
-        docx(&format!("{}{}", styled(first), styled("Second line")))
+        docx(&format!("{}{}", make_para(first), make_para("Second line")))
             .word_part("styles", "styles", "styles.xml", "styles", styles)
             .zip()
             .unwrap()
@@ -577,11 +568,246 @@ fn fast_path_preserves_contextual_spacing_drops_after() {
     let mut engine =
         EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
             .unwrap();
-    let edited = styled("First linex");
+    let edited = make_para("First linex");
     let update = engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
     assert!(
         update.fast_path,
         "contextualSpacing edit must stay on fast path: {update:?}"
     );
     assert_matches_layout_of(&engine, &build("First linex"), &fonts, &art);
+}
+
+/// Typing inside a block-level content control (`w:sdt`) followed by a quiet paragraph trims the
+/// unchanged trailing paragraph from the reading window and stays on the single-paragraph fast
+/// path with exact cold-layout parity.
+#[test]
+fn fast_path_succeeds_in_block_content_control() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let body = concat!(
+        r#"<w:p><w:r><w:t>Before</w:t></w:r></w:p>"#,
+        r#"<w:sdt><w:sdtPr><w:id w:val="101"/></w:sdtPr><w:sdtContent>"#,
+        r#"<w:p><w:r><w:t>Inside control</w:t></w:r></w:p>"#,
+        r#"</w:sdtContent></w:sdt>"#,
+        r#"<w:p><w:r><w:t>After</w:t></w:r></w:p>"#,
+    );
+    let bytes = docx_of_body(body);
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let key = engine.source().paragraphs()[1];
+    let (_, update) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(key, 6, Affinity::After)),
+                text: "x".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        update.fast_path,
+        "typing inside block-level w:sdt must take fast path: {update:?}"
+    );
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Compares two display-list items, comparing inline images by geometry and decoded bytes.
+fn assert_draw_item_matches(inc: &f_office_paint::Item, cold: &f_office_paint::Item) {
+    if let (f_office_paint::Item::Image(a), f_office_paint::Item::Image(b)) = (inc, cold) {
+        assert_eq!(
+            (a.x, a.y, a.width, a.height, a.clip, a.turn, a.image.format),
+            (b.x, b.y, b.width, b.height, b.clip, b.turn, b.image.format),
+        );
+        assert_eq!(
+            a.image.load_bytes().as_deref(),
+            b.image.load_bytes().as_deref()
+        );
+    } else {
+        assert_eq!(inc, cold);
+    }
+}
+
+/// Compares page 0 items (comparing inline images by geometry + bytes) and text map against cold layout.
+fn assert_first_page_with_images_matches(
+    engine: &EditableLayoutEngine,
+    saved: &[u8],
+    fonts: &FontDb,
+    art: &ArtPictures,
+) {
+    let fresh = cold_layout_of(saved, fonts, art);
+    assert_eq!(engine.pages().len(), fresh.list.pages().len());
+    let (inc_items, fresh_items) = (engine.pages()[0].items(), fresh.list.pages()[0].items());
+    assert_eq!(inc_items.len(), fresh_items.len());
+    for (inc, cold) in inc_items.iter().zip(fresh_items.iter()) {
+        assert_draw_item_matches(inc, cold);
+    }
+    assert_eq!(engine.text_map().page(0), fresh.text_map.page(0));
+}
+
+/// Typing beside an inline DrawingML picture stays on the single-paragraph fast path in a
+/// single-column section and matches cold layout bit-for-bit.
+#[test]
+fn fast_path_succeeds_beside_inline_picture() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    // 1x1 valid PNG bytes.
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let body = concat!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>"#,
+        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<wp:extent cx="95250" cy="95250"/><wp:docPr id="1" name="Pic"/>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
+        r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Pic"/><pic:cNvPicPr/></pic:nvPicPr>"#,
+        r#"<pic:blipFill><a:blip r:embed="img1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
+        r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
+        r#"</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#,
+    );
+    let bytes = docx(body)
+        .plain_styles()
+        .part("word/media/image1.png", TINY_PNG)
+        .relationship("word/document.xml", "img1", "image", "media/image1.png")
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let key = engine.source().paragraphs()[0];
+    let (_, update) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(key, 6, Affinity::After)),
+                text: "x".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        update.fast_path,
+        "typing beside inline picture must take fast path: {update:?}"
+    );
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_first_page_with_images_matches(&engine, &saved, &fonts, &art);
+}
+
+/// Consecutive single-cell edits in an autofit table keep `TableFrame`'s cached per-cell bounds
+/// in sync, taking the fast path when widths stay unchanged and bailing out to reflow when a
+/// later cell edit widens its column.
+#[test]
+fn incremental_table_cell_edits_keep_autofit_bounds_in_sync() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:p><w:r><w:t>alpha</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>gamma delta epsilon</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:p><w:r><w:t>anchor line wider than cell zero</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>three four</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let bytes = docx_of_body(body);
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let paras = engine.source().paragraphs();
+    // Two small edits in cell (0, 0) stay narrower than row 1's anchor line -> fast path.
+    let (_, u1) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paras[0], 5, Affinity::After)),
+                text: "1".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        u1.fast_path,
+        "cell (0,0) edit must stay on fast path: {u1:?}"
+    );
+    let saved1 = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved1, &fonts, &art);
+
+    let (_, u1b) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paras[0], 6, Affinity::After)),
+                text: "2".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        u1b.fast_path,
+        "second cell (0,0) edit must stay on fast path: {u1b:?}"
+    );
+    let saved1b = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved1b, &fonts, &art);
+
+    // Edit in cell (1, 1) widening its unbroken word must detect the column change and match cold.
+    let (_, u2) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paras[3], 5, Affinity::After)),
+                text: "supercalifragilisticexpialidocious".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        !u2.fast_path,
+        "widening word in autofit cell must trigger reflow: {u2:?}"
+    );
+    let saved2 = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved2, &fonts, &art);
+
+    // Undo back through the widening edit and the verified fast-path edit, matching cold each time.
+    engine.undo((&fonts, &art)).unwrap();
+    let saved_undo1 = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved_undo1, &fonts, &art);
+    engine.undo((&fonts, &art)).unwrap();
+    let saved_undo2 = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved_undo2, &fonts, &art);
 }

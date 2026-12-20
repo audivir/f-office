@@ -14,6 +14,7 @@
 //! and its key is not bound.
 
 pub mod browser_keys;
+mod cached_bars;
 pub mod command;
 pub mod command_table;
 pub mod dialogs;
@@ -522,6 +523,13 @@ pub struct EditorShell {
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     toast: toast::ToastState,
+    bars: cached_bars::CachedBars,
+    /// State computed in `target_changed` and consumed once by the immediately following `render`
+    /// so keystrokes do not recompute `ChromeState` twice per frame.
+    cached_state: Option<ChromeState>,
+    /// State of the current `EditorShell::render` pass so cached chrome bars that miss their
+    /// cache during prepaint reuse the exact same `ChromeState` without recomputing it.
+    last_state: Option<ChromeState>,
 }
 
 impl EditorShell {
@@ -541,6 +549,7 @@ impl EditorShell {
         cx.observe_window_appearance(window, |this: &mut EditorShell, window, cx| {
             if this.theme == ThemeMode::System {
                 theme::apply(ThemeMode::System, window.appearance(), cx);
+                this.bars.notify_all(cx);
                 cx.notify();
             }
         })
@@ -551,8 +560,11 @@ impl EditorShell {
         let find_bar = find_bar::FindBarState::new(window, cx);
         let link_popover = link_popover::LinkPopoverState::new(window, cx);
         let shell_weak = cx.entity().downgrade();
-        let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak, cx));
+        let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
+        let draws_header_area = !state.view.compact_chrome
+            && (target_handle.config.header || target_handle.config.menu_bar);
+        let bars = cached_bars::CachedBars::new(shell_weak, &state, draws_header_area, cx);
         let mut shell = EditorShell {
             target: target_handle,
             theme: state.view.theme,
@@ -566,6 +578,9 @@ impl EditorShell {
             table_picker,
             dialogs,
             toast: toast::ToastState::default(),
+            bars,
+            cached_state: None,
+            last_state: Some(state.clone()),
         };
         shell.dialog_changed(&state, window, cx);
         shell.toast_changed(&state, window, cx);
@@ -578,12 +593,18 @@ impl EditorShell {
         self.find_bar.refresh_locale(window, cx);
         self.link_popover.refresh_locale(window, cx);
         self.dialogs.refresh_locale(window, cx);
+        self.bars.notify_all(cx);
         cx.notify();
     }
 
     /// The state of the document view.
     pub fn state(&self, cx: &App) -> ChromeState {
         (self.target.state)(cx)
+    }
+
+    /// The state of the current frame, reusing the `ChromeState` captured in `EditorShell::render`.
+    pub(super) fn frame_state(&self, cx: &App) -> ChromeState {
+        self.last_state.clone().unwrap_or_else(|| self.state(cx))
     }
 
     /// Whether the chrome offers a command: the chrome or the view carries it out, the host
@@ -642,7 +663,9 @@ impl EditorShell {
             return None;
         }
         self.close_toolbar_popups(cx);
-        self.toolbar.remember(&command);
+        if self.toolbar.remember(&command) {
+            self.bars.notify_toolbar(cx);
+        }
         match command {
             Command::Editor(EditorCommand::FocusTitle) => {
                 let show = Command::Editor(EditorCommand::ToggleCompactChrome);
@@ -650,6 +673,7 @@ impl EditorShell {
                     (self.target.run)(show, window, cx);
                 }
                 self.rename(window, cx);
+                self.bars.notify_header(cx);
                 cx.notify();
                 None
             }
@@ -685,12 +709,27 @@ impl EditorShell {
         if state.view.theme != self.theme {
             self.theme = state.view.theme;
             theme::apply(self.theme, window.appearance(), cx);
+            self.bars.notify_all(cx);
         }
         if state.view.compact_chrome {
             self.menu_bar.close();
         }
+        let draws_header_area = self.draws_header_area(&state);
+        let header_active = self.menu_bar.open().is_some() || self.header.has_focus(window, cx);
+        let toolbar_active = self.toolbar_popover_open()
+            || self.overflow_open()
+            || self.toolbar.field_has_focus(window, cx);
+        let ruler_active = self.tab_menu_open() || self.hovered_ruler_handle().is_some();
+        self.bars.sync(
+            &state,
+            draws_header_area,
+            (header_active, toolbar_active, ruler_active),
+            cx,
+        );
+        let dialog_changed = state.view.active_dialog != self.dialog;
         self.dialog_changed(&state, window, cx);
         self.toast_changed(&state, window, cx);
+        self.cached_state = (!dialog_changed).then_some(state);
         cx.notify();
     }
 
@@ -774,9 +813,11 @@ impl Focusable for EditorShell {
 
 impl Render for EditorShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let state = self.state(cx);
+        let state = self.cached_state.take().unwrap_or_else(|| self.state(cx));
+        self.last_state = Some(state.clone());
         let config = self.target.config.clone();
         let palette = ChromeTheme::palette(cx);
+        let draws_header = self.draws_header_area(&state);
         let mut root = div()
             .id("editor-shell")
             .key_context(CONTEXT)
@@ -795,19 +836,19 @@ impl Render for EditorShell {
             .text_color(palette.foreground.hsla())
             .text_size(gpui::px(theme::size::TEXT));
         root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks_for(cx));
-        if !config.paper_only && self.draws_header_area(&state) {
-            root = root.child(self.render_header(&state, window, cx));
+        if !config.paper_only && draws_header {
+            root = root.child(self.bars.header_element());
         }
         if !config.paper_only && config.toolbar {
-            root = root.child(self.render_toolbar(&state, window, cx));
+            root = root.child(self.bars.toolbar_element(draws_header));
         }
         let rulers = !config.paper_only && config.ruler && state.view.show_ruler;
         if rulers {
-            root = root.child(self.render_horizontal_ruler(&state, window, cx));
+            root = root.child(self.bars.h_ruler_element());
         }
         let mut body = div().flex().flex_row().flex_1().min_h_0().relative();
         if rulers {
-            body = body.child(self.render_vertical_ruler(&state, window, cx));
+            body = body.child(self.bars.v_ruler_element());
         }
         let dialog = self.dialog;
         let mut canvas = div()

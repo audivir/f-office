@@ -1163,8 +1163,9 @@ impl<'a> Layout<'a> {
     /// header/footer slot `kind`, or `None` when none before `self.first_page` did.
     fn earlier_section_fit_page(&self, origin: super::SectionOrigin, kind: Kind) -> Option<i64> {
         let title_page = self.section_of(origin.section).title_page;
+        let max_slots = [Kind::First, Kind::Even, Kind::Default].len();
         (origin.first_page..self.first_page)
-            .take(3)
+            .take(max_slots)
             .find_map(|page| {
                 let offset = page - origin.first_page;
                 let number = origin

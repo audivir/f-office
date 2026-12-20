@@ -53,8 +53,8 @@ pub(crate) use decisions::{break_texts, run_format, take_border_sides};
 pub(crate) use edit_cache::Resume;
 pub(crate) use edit_cache::{
     CheckpointMove, ConvergenceTarget, FastMultiPageResult, FastPagePatch, FastParagraphResult,
-    FlowPlace, PageCheckpoint, ParagraphSlot, RecordedNotes, ReflowStart, SlotMove, cell_bailout,
-    cell_keeps_bailout,
+    FlowPlace, PageCheckpoint, ParagraphSlot, RecordedNotes, ReflowResult, ReflowStart, SlotMove,
+    cell_bailout, cell_keeps_bailout,
 };
 pub use edit_route::{CheckpointDisabled, ContentKind, FastPathBailout, ReflowReason};
 pub use floating::{LaterAnchors, NoteHeights};
@@ -1770,10 +1770,10 @@ pub struct Layout<'a> {
     /// one that overflowed naturally onto a new page), until the next paragraph starts the new
     /// page: the part of that paragraph's space before that is larger than this one's space after
     /// is a space that the new page dropped.
-    alone_break: Option<Option<Previous>>,
+    alone_break: paragraph::BreakPrevious,
     /// The own space before computed when the most recent paragraph started, before any of its
     /// lines moved onto a new page by natural overflow.
-    moved_first_space: Length,
+    moved_first_space: paragraph::BreakPrevious,
     /// The last paragraph of the previous section, while a section that starts on a new page
     /// has no block yet. Its space after stays on its page.
     section_previous: Option<Previous>,
@@ -2133,8 +2133,8 @@ impl<'a> Layout<'a> {
             story_earlier_wraps: None,
             started: false,
             after_break: false,
-            alone_break: None,
-            moved_first_space: Length::ZERO,
+            alone_break: paragraph::BreakPrevious::None,
+            moved_first_space: paragraph::BreakPrevious::None,
             section_previous: None,
             table_chain: TableChain::Ends,
             page_from_break: None,

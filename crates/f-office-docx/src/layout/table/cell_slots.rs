@@ -11,7 +11,7 @@ use f_office_paint::Item;
 use f_office_units::Length;
 
 use super::borders::RowTop;
-use super::row_starts::TableFrame;
+use super::row_starts::{ColumnKeep, FrameLeastUpdate, TableFrame};
 use super::rows::{CellBottom, LaidCell};
 use super::shape::PageEdges;
 use super::{Shape, Slot, Table};
@@ -126,6 +126,10 @@ pub(crate) struct CellSlot {
     pub(crate) items: CellItems,
     /// The cell's line records, among those of the layout.
     pub(crate) lines: Range<usize>,
+    /// Whether `items` and `lines` on the page were already written by `lay_out_cell_alone`,
+    /// so subsequent edits in the same cell need not replay the old cell before laying out the
+    /// new one.
+    pub(crate) verified: bool,
 }
 
 impl CellSlot {
@@ -147,6 +151,13 @@ impl CellSlot {
     /// The band of the page from the top of the cell's row to its bottom.
     pub(crate) const fn row_band(&self) -> (Length, Length) {
         (self.place.top.at, self.place.bottom)
+    }
+
+    /// Commits a cached single-cell intrinsic-width update into the shared table frame after a
+    /// fast cell edit succeeds.
+    pub(crate) fn apply_least_update(&self, update: FrameLeastUpdate) {
+        self.frame
+            .apply_least_update(self.place.row, self.place.cell, update);
     }
 }
 
@@ -189,6 +200,7 @@ pub(crate) struct CellAlone {
     pub(crate) lines: Vec<PlacedLine>,
     notes: bool,
     counters_kept: bool,
+    pub(crate) updated_least: Option<FrameLeastUpdate>,
 }
 
 impl CellAlone {
@@ -223,9 +235,9 @@ pub(super) fn own_frame(
 
 impl Layout<'_> {
     /// Whether `table`, the table of `slot` after an edit of the text of its cell, keeps the
-    /// columns of the slot's table ([`Self::keeps_frame_columns`]).
-    pub(crate) fn keeps_cell_columns(&mut self, table: &Table, slot: &CellSlot) -> bool {
-        self.keeps_frame_columns(table, &slot.frame)
+    /// columns of the slot's table ([`Self::keeps_single_cell_columns`]).
+    pub(crate) fn keeps_cell_columns(&mut self, table: &Table, slot: &CellSlot) -> ColumnKeep {
+        self.keeps_single_cell_columns(table, &slot.frame, (slot.row(), slot.cell()))
     }
 
     /// Whether the layout notes the cell slots of the rows that it lays out now: those of a
@@ -296,6 +308,7 @@ impl Layout<'_> {
             numbering: cell.numbering,
             items: CellItems::Entries(cell.items),
             lines: cell.lines,
+            verified: false,
         };
         let page = self.output.pages.len();
         self.output.cell_slots.push((page, noted));
@@ -363,7 +376,9 @@ impl Layout<'_> {
             .is_none()
             .then(|| self.numbering.counters().clone());
         let style = self.styles.table(table.props.style.as_deref());
-        let shape = Shape::new(table, style, &column, &self.shape_context(), frame.least());
+        let least = frame.least();
+        let shape = Shape::new(table, style, &column, &self.shape_context(), &least);
+        drop(least);
         let slots = shape.slots_at(place.row, place.edges);
         let cell = slots.get(place.slot).filter(|cell| {
             table
@@ -396,6 +411,7 @@ impl Layout<'_> {
             lines: std::mem::take(&mut self.output.placed),
             notes,
             counters_kept,
+            updated_least: None,
         })
     }
 }

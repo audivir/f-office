@@ -201,6 +201,13 @@ pub trait AppHost: DocHost + 'static {
     /// header ([`ChromeConfig::header`]), whose page draws the title.
     fn start_rename(&mut self) {}
 
+    /// Whether the host listens for [`Self::fonts_needed`]. Hosts that do not fetch fonts on
+    /// demand return `false` so opening or editing a large document skips scanning every paragraph
+    /// for missing faces.
+    fn hears_fonts_needed(&self) -> bool {
+        true
+    }
+
     /// Hears that the open document or a font selection asked for one or more font families whose
     /// faces (or Compatifont stand-ins) are not loaded yet. A web host uses this to fetch the
     /// matching Compatifont TTFs on demand and push them back via [`HostedView::add_fonts`].
@@ -257,7 +264,11 @@ fn opens_host_ui(action: &HostAction) -> bool {
     }
 }
 
-impl AppHost for NullHost {}
+impl AppHost for NullHost {
+    fn hears_fonts_needed(&self) -> bool {
+        false
+    }
+}
 
 /// The editor's view with its document host: the document view that the editor chrome
 /// surrounds in the app.
@@ -298,6 +309,9 @@ pub struct HostedView<H: AppHost> {
     text: Option<Arc<FlatText>>,
     /// The characters other than ASCII of the body's text read so far.
     characters: HashSet<char>,
+    /// Whether the open document (or newly typed non-ASCII text) needs a deferred missing-font
+    /// scan after the next painted frame so opening a large document never blocks its first paint.
+    fonts_need_scan: bool,
     /// The view's host actions, and its changes, which tell the host of an edit and of the first
     /// page drawn.
     _subscriptions: [Subscription; 2],
@@ -328,16 +342,18 @@ impl<H: AppHost> HostedView<H> {
                 this.revision = revision;
                 this.host.document_changed(DocumentRevision(revision));
             }
-            let text = view.doc().flat_text();
             let mut new_characters = false;
-            if this
-                .text
-                .as_ref()
-                .is_none_or(|kept| !Arc::ptr_eq(kept, text))
-            {
-                new_characters =
-                    text.add_new_characters(this.text.as_deref(), &mut this.characters);
-                this.text = Some(Arc::clone(text));
+            if this.host.hears_fonts_needed() {
+                let text = view.doc().flat_text();
+                if this
+                    .text
+                    .as_ref()
+                    .is_none_or(|kept| !Arc::ptr_eq(kept, text))
+                {
+                    new_characters =
+                        text.add_new_characters(this.text.as_deref(), &mut this.characters);
+                    this.text = Some(Arc::clone(text));
+                }
             }
             if !this.drawn && first_page_drawn(view.viewport()) {
                 this.drawn = true;
@@ -370,12 +386,12 @@ impl<H: AppHost> HostedView<H> {
                 this.zoom = zoom;
                 this.host.zoom_changed(zoom);
             }
-            // Forward view updates across the HostedView boundary so EditorShell re-syncs
-            // dialogs, toolbar state, zoom, and toasts on EditorView-direct mutations (page menu,
-            // pointer selection, Ctrl+wheel zoom, Escape, paste).
             if new_characters {
                 this.request_document_missing_fonts(cx);
             }
+            // Forward view updates across the HostedView boundary so EditorShell re-syncs
+            // dialogs, toolbar state, zoom, and toasts on EditorView-direct mutations (page menu,
+            // pointer selection, Ctrl+wheel zoom, Escape, paste).
             cx.notify();
         });
         let revision = view.read(cx).session().revision();
@@ -385,15 +401,15 @@ impl<H: AppHost> HostedView<H> {
         let zoom = view.read(cx).session().view_state().zoom;
         let faces = list_faces(view.read(cx).doc(), &fonts);
         let stand_ins = list_stand_ins(view.read(cx), &fonts);
-        let text = Arc::clone(view.read(cx).doc().flat_text());
         let mut characters = HashSet::new();
-        text.add_new_characters(None, &mut characters);
-        cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.request_document_missing_fonts(cx);
-            });
-        })
-        .detach();
+        let text = if host.hears_fonts_needed() {
+            let text = Arc::clone(view.read(cx).doc().flat_text());
+            text.add_new_characters(None, &mut characters);
+            Some(text)
+        } else {
+            None
+        };
+        let fonts_need_scan = host.hears_fonts_needed();
         HostedView {
             view,
             host,
@@ -410,8 +426,9 @@ impl<H: AppHost> HostedView<H> {
             zoom,
             drawing_font: RefCell::default(),
             requested_fonts: BTreeSet::new(),
-            text: Some(text),
+            text,
             characters,
+            fonts_need_scan,
             _subscriptions: [events, edits],
         }
     }
@@ -450,11 +467,16 @@ impl<H: AppHost> HostedView<H> {
         self.faces = list_faces(self.view.read(cx).doc(), &self.fonts);
         self.stand_ins = list_stand_ins(self.view.read(cx), &self.fonts);
         self.drawing_font.take();
-        let text = Arc::clone(self.view.read(cx).doc().flat_text());
         self.characters.clear();
-        text.add_new_characters(None, &mut self.characters);
-        self.text = Some(text);
-        self.request_document_missing_fonts(cx);
+        if self.host.hears_fonts_needed() {
+            let text = Arc::clone(self.view.read(cx).doc().flat_text());
+            text.add_new_characters(None, &mut self.characters);
+            self.text = Some(text);
+            self.fonts_need_scan = true;
+        } else {
+            self.text = None;
+            self.fonts_need_scan = false;
+        }
         cx.notify();
     }
 
@@ -499,6 +521,9 @@ impl<H: AppHost> HostedView<H> {
 
     /// Notifies the host about any unloaded font families referenced by the open document.
     fn request_document_missing_fonts(&mut self, cx: &mut Context<Self>) {
+        if !self.host.hears_fonts_needed() {
+            return;
+        }
         let missing = self.view.read(cx).doc().missing_font_families();
         self.request_missing_fonts(&missing, cx);
     }
@@ -780,7 +805,18 @@ impl<H: AppHost> Focusable for HostedView<H> {
 }
 
 impl<H: AppHost> Render for HostedView<H> {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.fonts_need_scan {
+            self.fonts_need_scan = false;
+            if self.host.hears_fonts_needed() {
+                let this = cx.entity().downgrade();
+                window.on_next_frame(move |_, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.request_document_missing_fonts(cx);
+                    });
+                });
+            }
+        }
         let origin = self.origin.clone();
         div().relative().size_full().child(self.view.clone()).child(
             // Over the view at its top left corner: it records where the view is.

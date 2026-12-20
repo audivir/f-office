@@ -50,6 +50,9 @@ impl ContentKind {
             | Content::FootnoteReference(..)
             | Content::EndnoteReference(..)
             | Content::HyperlinkEdge
+            | Content::ControlEdge
+            | Content::Object { .. }
+            | Content::Drawing(_)
             | Content::Stack(_)
             | Content::Grown(_)
             | Content::Radical(_)
@@ -69,17 +72,15 @@ impl ContentKind {
             }
             Content::ClearingBreak | Content::ColumnBreak => Some(Self::Break),
             Content::PositionTab { .. } | Content::Advance(_) => Some(Self::PositionTab),
-            Content::ControlEdge
-            | Content::RemovedEdge
-            | Content::CommentAnchor(_)
-            | Content::CommentMark => Some(Self::Mark),
+            Content::RemovedEdge | Content::CommentAnchor(_) | Content::CommentMark => {
+                Some(Self::Mark)
+            }
             Content::Ruby(_) => Some(Self::Ruby),
             Content::FootnoteMark
             | Content::EndnoteMark
             | Content::Separator
             | Content::ContinuationSeparator => Some(Self::NoteMark),
             Content::Floating(_) => Some(Self::Floating),
-            Content::Object { .. } | Content::Drawing(_) => Some(Self::Inline),
             Content::FieldBegin
             | Content::FieldLock
             | Content::FieldCode(_)

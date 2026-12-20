@@ -147,25 +147,16 @@ struct BodyText {
 }
 
 impl BodyText {
-    /// The body text of the layout of `engine`, whose body's text blocks are `blocks`.
-    fn of(engine: &EditableLayoutEngine, blocks: &[TextBlock]) -> Self {
+    /// The body text of the layout of `engine`.
+    fn of(engine: &EditableLayoutEngine) -> Self {
         work::count(Counter::BodyTextsBuilt, 1);
         let heads = engine
             .text_map()
-            .story_heads()
-            .into_iter()
-            .find_map(|(story, heads)| (story == TextStory::Body).then_some(heads))
-            .unwrap_or_default();
+            .story_heads_in(TextStory::Body, 0..usize::MAX);
         let source = engine.source();
         let mut text = Self {
             paragraphs: heads.len(),
-            top_paragraphs: blocks
-                .iter()
-                .filter(|block| {
-                    block.address.steps().len() == 1
-                        && matches!(block.kind, TextBlockKind::Paragraph { .. })
-                })
-                .count(),
+            top_paragraphs: engine.top_paragraph_count(),
             ..Self::default()
         };
         for (index, head) in heads.iter().enumerate() {
@@ -177,6 +168,36 @@ impl BodyText {
             }
         }
         text
+    }
+
+    /// Incrementally refreshes `range` of body paragraphs (and updates total counts) after a tail
+    /// reflow slice, avoiding scanning the whole document's text map on every idle slice.
+    fn update_range(
+        &mut self,
+        engine: &EditableLayoutEngine,
+        range: Range<usize>,
+        total_paragraphs: usize,
+        top_paragraphs: usize,
+    ) {
+        work::count(Counter::BodyTextsBuilt, 1);
+        self.paragraphs = total_paragraphs;
+        self.top_paragraphs = top_paragraphs;
+        if range.is_empty() {
+            return;
+        }
+        let heads = engine
+            .text_map()
+            .story_heads_in(TextStory::Body, range.clone());
+        let source = engine.source();
+        for (offset, head) in heads.iter().enumerate() {
+            let index = range.start + offset;
+            if let Some(key) = source.source_paragraph(head) {
+                self.places.insert(key, index);
+            }
+            if let Some(address) = &head.address {
+                self.by_address.insert(address.clone(), index);
+            }
+        }
     }
 }
 
@@ -192,25 +213,15 @@ struct LaidOut {
 }
 
 impl LaidOut {
-    /// The blocks `laid_out` of the body whose text blocks are `blocks`.
-    fn of(blocks: &[TextBlock], laid_out: &Range<usize>) -> Self {
+    /// The blocks `laid_out` of the body of `engine`, reading only the laid-out slice.
+    fn of_engine(engine: &EditableLayoutEngine, laid_out: &Range<usize>) -> Self {
         let mut out = Self::default();
-        // The index of the body block that the text block lies in: a block of the top level
-        // starts the next one, and a paragraph of a table's cell lies in the table's.
-        let mut block = None;
-        for text_block in blocks {
-            if text_block.address.steps().len() == 1 {
-                block = Some(block.map_or(0, |index: usize| index + 1));
-            }
-            let Some(index) = block else {
-                continue;
-            };
-            if index >= laid_out.end {
-                break;
-            }
-            if index >= laid_out.start && matches!(text_block.kind, TextBlockKind::Paragraph { .. })
-            {
-                out.addresses.push(text_block.address.clone());
+        if laid_out.is_empty() {
+            return out;
+        }
+        for text_block in engine.text_blocks_in(laid_out.clone()) {
+            if matches!(text_block.kind, TextBlockKind::Paragraph { .. }) {
+                out.addresses.push(text_block.address);
                 out.holds_heading |=
                     text_block.outline_level.is_some() || text_block.toc_level.is_some();
             }
@@ -303,8 +314,8 @@ impl DocSession {
         let total_pages = engine.pages().len();
         let has_notes = engine.text_map().has_story(TextStory::Footnotes)
             || engine.text_map().has_story(TextStory::Endnotes);
+        let body_text = BodyText::of(engine);
         let blocks = engine.text_blocks();
-        let body_text = BodyText::of(engine, &blocks);
         let outline = build_outline(engine, &blocks, &body_text);
         let flat = Arc::new(FlatText::of(session.source()));
         let outline_waits = engine.has_pending_tail_reflow();
@@ -664,6 +675,7 @@ impl DocSession {
         let start = Instant::now();
         let mut pages = 0;
         let mut laid: Option<(Range<usize>, bool)> = None;
+        let mut dirty_pages = Vec::new();
         loop {
             let page_start = Instant::now();
             let (engine, resources) = self.session.host_mut().engine_mut();
@@ -671,6 +683,7 @@ impl DocSession {
                 break;
             };
             pages += update.reflowed_pages.max(1);
+            dirty_pages.extend(update.dirty_pages.iter().map(|dirty| dirty.page));
             self.record_changes(&update);
             laid = Some(match laid {
                 Some((blocks, fast_path)) => (
@@ -684,7 +697,7 @@ impl DocSession {
             }
         }
         if let Some((blocks, fast_path)) = laid {
-            self.take_text(&blocks, fast_path, &[]);
+            self.take_text(&blocks, fast_path, &[], Some(&dirty_pages));
         }
         pages
     }
@@ -861,7 +874,14 @@ impl DocSession {
         changes: &[Arc<ChangeSet>],
     ) {
         self.record_changes(&update);
-        self.take_text(&update.laid_out_blocks, update.fast_path, changes);
+        let tail_pages: Option<Vec<usize>> = (!edit && changes.is_empty())
+            .then(|| update.dirty_pages.iter().map(|dirty| dirty.page).collect());
+        self.take_text(
+            &update.laid_out_blocks,
+            update.fast_path,
+            changes,
+            tail_pages.as_deref(),
+        );
         if edit {
             self.last_update = Some(update);
         }
@@ -870,19 +890,69 @@ impl DocSession {
     /// Takes the change of the running stories' text, the outline and the body text that the
     /// session maps by, after layouts that laid out the body blocks `laid_out_blocks`, all on
     /// the fast path when `fast_path`. `changes` are what the commits that they lay out changed
-    /// in the source.
+    /// in the source; `tail_pages` holds the dirty pages when this is an incremental tail-reflow
+    /// step rather than an edit or whole-document relayout.
     fn take_text(
         &mut self,
         laid_out_blocks: &Range<usize>,
         fast_path: bool,
         changes: &[Arc<ChangeSet>],
+        tail_pages: Option<&[usize]>,
     ) {
         let engine = self.session.host().engine();
-        let blocks = engine.text_blocks();
         let before = (self.body_text.paragraphs, self.body_text.top_paragraphs);
-        self.body_text = BodyText::of(engine, &blocks);
-        let laid_out = LaidOut::of(&blocks, laid_out_blocks);
-        let edited = self.edited_paragraphs(changes);
+        let after_paragraphs = engine.text_map().story_paragraph_count(TextStory::Body);
+        let after_top = engine.top_paragraph_count();
+        let fast_keeps_body_text = fast_path
+            && after_paragraphs == before.0
+            && after_top == before.1
+            && !changes.is_empty()
+            && changes.iter().all(|change| {
+                change.story != StoryKey::Body
+                    || (!change.text.is_empty()
+                        && change
+                            .blocks
+                            .iter()
+                            .all(|block| matches!(block, BlockChange::Changed { .. }))
+                        && change
+                            .text
+                            .iter()
+                            .all(|text| self.body_text.places.contains_key(&text.paragraph)))
+            });
+        if fast_keeps_body_text {
+            // Fast-path text edits never add, remove, or reorder paragraphs.
+        } else if let Some(dirty_pages) = tail_pages
+            && after_paragraphs >= before.0
+            && after_top == before.1
+        {
+            let on_dirty = engine
+                .text_map()
+                .story_paragraphs_on(TextStory::Body, dirty_pages)
+                .1;
+            let range = if after_paragraphs > before.0 {
+                match on_dirty {
+                    Some(on) => on.start.min(before.0)..after_paragraphs,
+                    None => before.0..after_paragraphs,
+                }
+            } else {
+                on_dirty.unwrap_or(0..0)
+            };
+            self.body_text
+                .update_range(engine, range, after_paragraphs, after_top);
+        } else {
+            self.body_text = BodyText::of(engine);
+        }
+        let laid_out = LaidOut::of_engine(engine, laid_out_blocks);
+        let edited = if fast_keeps_body_text {
+            changes
+                .iter()
+                .filter(|change| change.story == StoryKey::Body)
+                .flat_map(|change| &change.text)
+                .filter_map(|text| self.body_text.places.get(&text.paragraph).copied())
+                .collect()
+        } else {
+            self.edited_paragraphs(changes)
+        };
         let sync = self.story_sync(&laid_out, before, &edited);
         self.pending_story_sync = Some(match self.pending_story_sync.take() {
             Some(earlier) => earlier.and(sync),
@@ -894,7 +964,7 @@ impl DocSession {
                 || engine.text_map().has_story(TextStory::Endnotes);
         }
         let kept = fast_path && before.0 == self.body_text.paragraphs;
-        self.refresh_outline(&blocks, &laid_out, kept);
+        self.refresh_outline(&laid_out, kept);
     }
 
     /// The indices in the body text of the paragraphs that `changes` changed or added in the
@@ -982,10 +1052,10 @@ impl DocSession {
         splice(first..last + 1, change)
     }
 
-    /// Builds the outline again after a layout that laid out `laid_out`, from the body's text
-    /// blocks `blocks`, unless paragraphs wait for their layout, or the layout `kept` the pages
-    /// and the number of paragraphs and laid out no heading of the outline before or after it.
-    fn refresh_outline(&mut self, blocks: &[TextBlock], laid_out: &LaidOut, kept: bool) {
+    /// Builds the outline again after a layout that laid out `laid_out`, unless paragraphs wait for
+    /// their layout, or the layout `kept` the pages and the number of paragraphs and laid out no
+    /// heading of the outline before or after it.
+    fn refresh_outline(&mut self, laid_out: &LaidOut, kept: bool) {
         let engine = self.session.host().engine();
         if engine.has_pending_tail_reflow() {
             self.outline_waits = true;
@@ -1000,7 +1070,8 @@ impl DocSession {
             return;
         }
         self.outline_waits = false;
-        let outline = build_outline(engine, blocks, &self.body_text);
+        let blocks = engine.text_blocks();
+        let outline = build_outline(engine, &blocks, &self.body_text);
         if outline != self.outline {
             self.outline = outline;
             self.outline_dirty = true;

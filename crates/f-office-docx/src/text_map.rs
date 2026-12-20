@@ -1158,6 +1158,82 @@ impl TextMap {
         self.read(story).paragraphs
     }
 
+    /// The number of paragraphs in `story`, in O(1) for the body story when page spans are
+    /// available.
+    #[must_use]
+    pub fn story_paragraph_count(&self, story: TextStory) -> usize {
+        if story == TextStory::Body {
+            let spans = self.page_spans();
+            if spans.usable() {
+                return spans.paragraphs();
+            }
+        }
+        let mut tracker = ParagraphTracker::new();
+        for line in
+            counted_lines(self.lines_of(story)).filter(|line| TextStory::of_compact(line) == story)
+        {
+            let _ = tracker.visit(line.paragraph);
+        }
+        tracker.count
+    }
+
+    /// The [`ParagraphHead`] of each paragraph of `story` at the indices `range`, in the order of
+    /// [`Self::story`], without copying their text or scanning earlier body pages. Fewer than
+    /// `range` holds when the story has fewer paragraphs.
+    #[must_use]
+    pub fn story_heads_in(&self, story: TextStory, range: Range<usize>) -> Vec<ParagraphHead> {
+        if range.is_empty() {
+            return Vec::new();
+        }
+        if story == TextStory::Body {
+            let spans = self.page_spans();
+            if spans.usable() && range.start >= spans.paragraphs() {
+                return Vec::new();
+            }
+        }
+        let (from_line, from_paragraph, ordered) = self.read_start(story, range.start);
+        let mut tracker = ParagraphTracker::new();
+        let mut found: Vec<Option<(ParagraphHead, u32)>> = Vec::new();
+        for line in counted_lines(self.lines.get(from_line..).unwrap_or_default())
+            .filter(|line| TextStory::of_compact(line) == story)
+        {
+            let (own, _) = tracker.visit(line.paragraph);
+            let paragraph = from_paragraph + own;
+            if ordered && paragraph >= range.end {
+                break;
+            }
+            let Some(slot_index) = paragraph.checked_sub(range.start) else {
+                continue;
+            };
+            if slot_index >= range.len() {
+                continue;
+            }
+            if found.len() <= slot_index {
+                found.resize_with(slot_index + 1, || None);
+            }
+            let Some(slot) = found.get_mut(slot_index) else {
+                continue;
+            };
+            let (head, before) = slot.get_or_insert_with(|| {
+                (
+                    ParagraphHead {
+                        address: self.addresses.get(&line.paragraph).cloned(),
+                        label_len: 0,
+                        breaks: self.breaks.of(story, line.cell),
+                        run_spans: Vec::new(),
+                        source_spans: self.source_spans(line.paragraph),
+                    },
+                    0,
+                )
+            });
+            let len = text_offset(line.text.text.len());
+            add_label(&mut head.label_len, *before, (line.text.label, len));
+            head.run_spans.extend(moved_spans(&line.text.runs, *before));
+            *before = before.saturating_add(len);
+        }
+        found.into_iter().flatten().map(|(head, _)| head).collect()
+    }
+
     /// The [`ParagraphHead`] of each paragraph of the text of each story, in the order of the
     /// paragraphs of [`Self::story`], from one read of the lines that copies none of their text;
     /// the stories in the order of their first lines.

@@ -30,7 +30,7 @@ const FULL_PERCENT: i64 =
 
 /// Measured content widths of one table cell (without its own margins or borders).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(in crate::layout) struct CellContent {
+pub(crate) struct CellContent {
     /// Minimum unbreakable width (widest word with margin-clamped indents), or `None` if empty.
     pub(super) min: Option<Length>,
     /// Unwrapped content width (widest unbroken line with indents).

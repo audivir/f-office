@@ -104,7 +104,7 @@ pub(super) struct Mark {
     y_twips: Option<super::TwipsRest>,
     started: bool,
     after_break: bool,
-    alone_break: Option<Option<super::Previous>>,
+    alone_break: super::paragraph::BreakPrevious,
     column: super::Column,
     column_index: usize,
     column_top: Length,

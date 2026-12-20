@@ -1341,7 +1341,7 @@ impl<'d> Work<'d> {
                 .position(|&item| self.part.is(node, W, item))
                 .unwrap_or(order.len())
         };
-        if children.windows(2).all(|pair| rank(pair[0]) <= rank(pair[1])) {
+        if children.is_sorted_by_key(|&node| rank(node)) {
             return Ok(());
         }
         let mut desired: Vec<(usize, usize, NodeKey)> = children

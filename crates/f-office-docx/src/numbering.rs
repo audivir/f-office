@@ -469,6 +469,14 @@ impl Numbering {
     pub(crate) fn counters_eq(&self, other: &Self) -> bool {
         self.counters == other.counters
     }
+
+    /// Whether these counters equal `other`, optionally ignoring `earlier_tab` when the document
+    /// has no table cell with a decimal tab stop that reads it.
+    pub(crate) fn counters_match(&self, other: &ListCounters, check_earlier_tab: bool) -> bool {
+        self.counters.levels == other.levels
+            && self.counters.started == other.started
+            && (!check_earlier_tab || self.counters.earlier_tab == other.earlier_tab)
+    }
 }
 
 /// The list counters: the counters of the lists and the list IDs that have started their

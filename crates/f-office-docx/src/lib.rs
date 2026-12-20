@@ -933,6 +933,28 @@ impl ParsedDocx {
         )
     }
 
+    /// The text blocks of the body's top-level block slice `range`, with exact document-wide
+    /// ordinals and no page spans.
+    pub(crate) fn text_blocks_in(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> Vec<text_blocks::TextBlock> {
+        text_blocks::text_blocks_in(
+            &self.body.blocks,
+            range,
+            (&self.styles, self.body.table_of_contents.as_ref()),
+        )
+    }
+
+    /// Number of top-level paragraphs in the body (outside tables).
+    pub(crate) fn top_paragraph_count(&self) -> usize {
+        self.body
+            .blocks
+            .iter()
+            .filter(|block| matches!(block, body::Block::Paragraph(_)))
+            .count()
+    }
+
     /// Parses a DOCX `package` once with `options` and resolved `profile`.
     pub(crate) fn parse(
         package: &Package,

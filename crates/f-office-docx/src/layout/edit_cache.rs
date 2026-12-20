@@ -101,7 +101,7 @@ struct SlotFlowState {
     y_rest: i64,
     y_twips: Option<TwipsRest>,
     previous: Option<Previous>,
-    alone_break: Option<Option<Previous>>,
+    alone_break: super::paragraph::BreakPrevious,
     after_break: bool,
     new_page_space: NewPageSpace,
     started: bool,
@@ -465,7 +465,7 @@ pub(crate) struct PageCheckpoint {
     /// Count of leading endnotes already flushed at earlier section ends.
     flushed_endnotes: usize,
     after_break: bool,
-    alone_break: Option<Option<Previous>>,
+    alone_break: super::paragraph::BreakPrevious,
     page_from_break: bool,
     new_page_space: NewPageSpace,
     started: bool,
@@ -704,6 +704,7 @@ impl PageCheckpoint {
             noted.slot.items = items;
             noted.slot.lines =
                 lines.start.saturating_sub(first_line)..lines.end.saturating_sub(first_line);
+            noted.slot.verified = true;
         }
     }
 }
@@ -910,7 +911,7 @@ struct PreParagraphSnap {
     /// Vertical height occupied by `page_notes_before` on the starting page.
     notes_height_before: Length,
     after_break_before: bool,
-    alone_break_before: Option<Option<Previous>>,
+    alone_break_before: super::paragraph::BreakPrevious,
     new_page_space_before: NewPageSpace,
     started_before: bool,
     section_before: Section,
@@ -1493,10 +1494,10 @@ impl Layout<'_> {
         mut self,
         para: &Paragraph,
         slot: &ParagraphSlot,
-        (ckpts, recorded_notes, has_bookmark_refs): (
+        (ckpts, recorded_notes, (has_bookmark_refs, check_earlier_tab)): (
             &ShiftList<PageCheckpoint>,
             &RecordedNotes,
-            bool,
+            (bool, bool),
         ),
     ) -> Result<FastParagraphResult, FastPathBailout> {
         if let Some(bailout) = slot.fast_bailout {
@@ -1535,7 +1536,7 @@ impl Layout<'_> {
         if !done {
             return Err(FastPathBailout::HeightChanged);
         }
-        if !self.fast_numbering_ok(slot, &pstate, para) {
+        if !self.fast_numbering_ok(slot, &pstate, para, check_earlier_tab) {
             return Err(FastPathBailout::NumberingChanged);
         }
         self.fast_post_state(slot, start_body_end, recorded_notes)?;
@@ -1570,9 +1571,9 @@ impl Layout<'_> {
         mut self,
         para: &Paragraph,
         slot: &ParagraphSlot,
-        (ckpts, has_bookmark_refs, pause_after_page): (
+        (ckpts, (has_bookmark_refs, check_earlier_tab), pause_after_page): (
             &ShiftList<PageCheckpoint>,
-            bool,
+            (bool, bool),
             Option<usize>,
         ),
     ) -> Result<FastMultiPageResult, FastPathBailout> {
@@ -1586,7 +1587,7 @@ impl Layout<'_> {
         self.set_body_grid_pitch(&props);
         let (lines, mark_face, _, dropped_lead) =
             self.prepare_with(para, resolved, self.drops_leading_break_space());
-        if !self.fast_numbering_ok(slot, &pstate, para) {
+        if !self.fast_numbering_ok(slot, &pstate, para, check_earlier_tab) {
             return Err(FastPathBailout::NumberingChanged);
         }
         if dropped_lead || lines.is_empty() || self.has_non_plain_multipage_line(&lines) {
@@ -1672,6 +1673,9 @@ impl Layout<'_> {
                 || !l.anchors.is_empty()
                 || l.breaks_page_or_column()
                 || self.holds_horizontal_rule(l)
+                || l.placed
+                    .iter()
+                    .any(|p| matches!(p.piece, crate::lines::Piece::Object { .. }))
         })
     }
 
@@ -2071,7 +2075,9 @@ impl Layout<'_> {
         self.take_section_device();
         let pages_into_section = page.saturating_sub(ckpt.section_first_page());
         self.section_first_page = 0;
-        self.section_title_page = ckpt.section_title_page().and_then(|tp| tp.checked_sub(page));
+        self.section_title_page = ckpt
+            .section_title_page()
+            .and_then(|tp| tp.checked_sub(page));
         self.number_start = stored
             .number_start
             .saturating_add(f_office_units::count_factor(pages_into_section));
@@ -2105,12 +2111,21 @@ impl Layout<'_> {
             return Err(FastPathBailout::StoryText);
         }
         self.enter_page_section(ckpt, page);
-        if columns && !self.keeps_cell_columns(table, slot) {
-            return Err(FastPathBailout::TableGridChanged);
-        }
-        let alone = self
+        let updated_least = if columns {
+            match self.keeps_cell_columns(table, slot) {
+                super::table::ColumnKeep::Changed => {
+                    return Err(FastPathBailout::TableGridChanged);
+                }
+                super::table::ColumnKeep::Kept => None,
+                super::table::ColumnKeep::Updated(update) => Some(update),
+            }
+        } else {
+            None
+        };
+        let mut alone = self
             .lay_out_cell_alone(table, slot)
             .ok_or(FastPathBailout::NoSlot)?;
+        alone.updated_least = updated_least;
         if !self.output.pages.is_empty() {
             return Err(FastPathBailout::HeightChanged);
         }
@@ -2145,12 +2160,13 @@ impl Layout<'_> {
         slot: &ParagraphSlot,
         pstate: &ParagraphChunkState,
         para: &Paragraph,
+        check_earlier_tab: bool,
     ) -> bool {
-        if self.numbering.has_earlier_tab() != slot.after.earlier_tab {
+        if check_earlier_tab && self.numbering.has_earlier_tab() != slot.after.earlier_tab {
             return false;
         }
         match &slot.numbering {
-            Some(nums) => *self.numbering.counters() == nums.1,
+            Some(nums) => self.numbering.counters_match(&nums.1, check_earlier_tab),
             None => !pstate.has_label(0) && para.props.numbering.is_none(),
         }
     }
@@ -2350,21 +2366,8 @@ impl Layout<'_> {
             &stamped_pages,
         );
         let found_later = std::mem::take(&mut self.output.found_later);
-        let new_later_anchors = found_later
-            .iter()
-            .any(|entry| !self.context.earlier.later_anchors.contains(entry));
-        let dropped_later_anchors = !self.context.earlier.later_anchors.is_empty()
-            && touched_slots.iter().any(|&(block_idx, _)| {
-                let Some(Block::Paragraph(para)) = body.blocks.get(block_idx) else {
-                    return false;
-                };
-                self.context
-                    .earlier
-                    .later_anchors
-                    .of(para.id)
-                    .into_iter()
-                    .any(|drawing| !found_later.contains(&(para.id, drawing)))
-            });
+        let (new_later_anchors, dropped_later_anchors) =
+            self.later_anchor_changes(body, &touched_slots, &found_later);
         let needs_pass = CheckpointDisabled::NONE
             .with(CheckpointDisabled::WRAPS, !self.output.found.is_empty())
             .with(CheckpointDisabled::LATER_ANCHORS, new_later_anchors)
@@ -2384,6 +2387,32 @@ impl Layout<'_> {
             found_later,
             dropped_later_anchors,
         }
+    }
+
+    /// Reports whether reflow discovered any new later-anchor entry or dropped one previously
+    /// recorded for a touched paragraph.
+    fn later_anchor_changes(
+        &self,
+        body: &Body,
+        touched_slots: &[(usize, Option<ParagraphSlot>)],
+        found_later: &[(crate::body::ParagraphId, usize)],
+    ) -> (bool, bool) {
+        let new_later_anchors = found_later
+            .iter()
+            .any(|entry| !self.context.earlier.later_anchors.contains(entry));
+        let dropped_later_anchors = !self.context.earlier.later_anchors.is_empty()
+            && touched_slots.iter().any(|&(block_idx, _)| {
+                let Some(Block::Paragraph(para)) = body.blocks.get(block_idx) else {
+                    return false;
+                };
+                self.context
+                    .earlier
+                    .later_anchors
+                    .of(para.id)
+                    .into_iter()
+                    .any(|drawing| !found_later.contains(&(para.id, drawing)))
+            });
+        (new_later_anchors, dropped_later_anchors)
     }
 
     /// Whether `table`, body block `ckpt`'s first block after an edit that changed only the
@@ -2610,31 +2639,13 @@ impl Layout<'_> {
         }
     }
 
-    /// Detects when a paragraph jumped wholly to a new page during `flow_step`, records the true
-    /// page-top checkpoint for that page (including pre-Mode-15 `<w:pageBreakBefore/>` spacing
-    /// state and post-`new_page()` resumability), and stops reflow immediately on convergence.
-    fn handle_post_step_page_boundary(
-        &mut self,
-        (block_idx, resolved): (usize, Option<&super::Resolved>),
-        section_index: usize,
-        (pages_before, pages_after): (usize, usize),
+    /// Computes the `(after_break, section_previous, goes_at_top)` state for a paragraph that
+    /// moved wholly onto a new page during `flow_step`.
+    fn moved_paragraph_break_state(
+        &self,
+        resolved: Option<&super::Resolved>,
         snap: &PreParagraphSnap,
-        rec: &mut Recorder<'_>,
-    ) -> bool {
-        if pages_after != pages_before + 1 || rec.checkpoints.len() > pages_after {
-            return false;
-        }
-        let para_lines = self
-            .output
-            .placed
-            .get(snap.lines_start..)
-            .unwrap_or_default();
-        let moved_wholly =
-            !para_lines.is_empty() && para_lines.iter().all(|line| line.page == pages_after);
-        if !moved_wholly {
-            return false;
-        }
-        let kept = resolved.is_some_and(|r| r.props.flags().keep_next);
+    ) -> (bool, Option<Previous>, bool) {
         let page_break_before = resolved.is_some_and(|r| r.props.flags().page_break_before);
         let with_frame = resolved.is_some_and(|r| r.props.frame.is_some());
         let display_eq = resolved.is_some_and(|r| r.props.internal.display_equation());
@@ -2660,6 +2671,36 @@ impl Layout<'_> {
             .as_ref()
             .is_none_or(|p| p.next_space == NewPageSpace::Goes)
             && (!display_eq || page_break_before || snap.after_break_before);
+        (after_break, section_previous, goes_at_top)
+    }
+
+    /// Detects when a paragraph jumped wholly to a new page during `flow_step`, records the true
+    /// page-top checkpoint for that page (including pre-Mode-15 `<w:pageBreakBefore/>` spacing
+    /// state and post-`new_page()` resumability), and stops reflow immediately on convergence.
+    fn handle_post_step_page_boundary(
+        &mut self,
+        (block_idx, resolved): (usize, Option<&super::Resolved>),
+        section_index: usize,
+        (pages_before, pages_after): (usize, usize),
+        snap: &PreParagraphSnap,
+        rec: &mut Recorder<'_>,
+    ) -> bool {
+        if pages_after != pages_before + 1 || rec.checkpoints.len() > pages_after {
+            return false;
+        }
+        let para_lines = self
+            .output
+            .placed
+            .get(snap.lines_start..)
+            .unwrap_or_default();
+        let moved_wholly =
+            !para_lines.is_empty() && para_lines.iter().all(|line| line.page == pages_after);
+        if !moved_wholly {
+            return false;
+        }
+        let kept = resolved.is_some_and(|r| r.props.flags().keep_next);
+        let (after_break, section_previous, goes_at_top) =
+            self.moved_paragraph_break_state(resolved, snap);
         let page_start_resumable = self.page_start_resumable(snap, pages_after);
         let body_area = self.current_body_area(pages_after);
         let body_top = self.body_top_of(pages_after);
@@ -2670,8 +2711,11 @@ impl Layout<'_> {
             snap.section_title_page,
             snap.number_start,
         );
-        let dropped_space = (after_break && self.moved_first_space > Length::ZERO)
-            .then(|| snap.previous_before.clone());
+        let dropped_space = if after_break {
+            self.moved_first_space.clone()
+        } else {
+            super::paragraph::BreakPrevious::None
+        };
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
@@ -2992,10 +3036,9 @@ impl Layout<'_> {
             lines_vertical_bounds_on_page(para_lines, slot_local_page, fallback_top, self.y);
         let lines_start = snap.lines_start;
         let line_count = self.line_count_on(snap.line_count, slot_local_page);
-        let moved_dropped_space = self.moved_first_space > Length::ZERO;
         let before = build_before_state(
             moved_wholly,
-            moved_dropped_space,
+            self.moved_first_space.clone(),
             (y_start, line_count),
             snap,
         );
@@ -3455,7 +3498,7 @@ fn resolved_section_origin(
 
 fn build_before_state(
     moved_wholly: bool,
-    moved_dropped_space: bool,
+    moved_dropped_space: super::paragraph::BreakPrevious,
     (y_start, line_count): (Length, i64),
     snap: PreParagraphSnap,
 ) -> SlotFlowState {
@@ -3466,7 +3509,7 @@ fn build_before_state(
             y_rest: 0,
             y_twips: None,
             previous: None,
-            alone_break: moved_dropped_space.then_some(snap.previous_before),
+            alone_break: moved_dropped_space,
             after_break: true,
             new_page_space: NewPageSpace::Goes,
             started: true,

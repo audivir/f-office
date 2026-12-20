@@ -871,13 +871,14 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
     if script::symbol_stand_in(source) == Some(shown) {
         return true;
     }
-    let start = 0xF020u32;
-    let end = 0xF0FFu32;
+    let base = u32::from(crate::params::SYMBOL_AREA[0]);
+    let start = base + u32::from(' ');
+    let end = u32::from(crate::params::SYMBOL_AREA[1]);
     let code = u32::from(source);
     let symbol_code = if (start..=end).contains(&code) {
         Some(code)
     } else if (' '..='\u{FF}').contains(&source) {
-        Some(0xF000 + code)
+        Some(base + code)
     } else {
         None
     };
@@ -888,7 +889,7 @@ pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
         return true;
     }
     if (start..=end).contains(&code)
-        && (shown == char::REPLACEMENT_CHARACTER || char::from_u32(code - 0xF000) == Some(shown))
+        && (shown == char::REPLACEMENT_CHARACTER || char::from_u32(code - base) == Some(shown))
     {
         return true;
     }

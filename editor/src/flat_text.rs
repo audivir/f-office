@@ -25,7 +25,7 @@ pub struct FlatText {
     /// The body's paragraphs whose text the source reads, in reading order.
     paragraphs: Vec<Paragraph>,
     /// Each paragraph's index in `paragraphs`.
-    index: HashMap<NodeKey, usize>,
+    index: Arc<HashMap<NodeKey, usize>>,
     /// The counts of the words, characters, paragraphs and lines of the paragraphs.
     words: WordCount,
 }
@@ -73,35 +73,36 @@ impl FlatText {
         // layout puts its pages in place of it.
         let mut words = WordCount::default();
         words.pages = 1;
-        let mut flat = Self {
-            version: source.version(),
-            paragraphs: Vec::with_capacity(keys.len()),
-            index: HashMap::with_capacity(keys.len()),
-            words,
-        };
+        let mut index = HashMap::with_capacity(keys.len());
+        let mut paragraphs = Vec::with_capacity(keys.len());
         let (mut start, mut start_utf16) = (0, 0);
         for &key in keys {
-            let Some((text, len_utf16, words)) = kept(key)
+            let Some((text, len_utf16, para_words)) = kept(key)
                 .map(|kept| (Arc::clone(&kept.text), kept.len_utf16, kept.words))
                 .or_else(|| read(source, key))
             else {
                 continue;
             };
             let len = text.len();
-            flat.index.insert(key, flat.paragraphs.len());
-            flat.words += words;
-            flat.paragraphs.push(Paragraph {
+            index.insert(key, paragraphs.len());
+            words += para_words;
+            paragraphs.push(Paragraph {
                 key,
                 text,
                 start,
                 start_utf16,
                 len_utf16,
-                words,
+                words: para_words,
             });
             start += len + 1;
             start_utf16 += len_utf16 + 1;
         }
-        flat
+        Self {
+            version: source.version(),
+            paragraphs,
+            index: Arc::new(index),
+            words,
+        }
     }
 
     /// Adds to `seen` the characters other than ASCII of the paragraphs whose text is not that
@@ -110,11 +111,17 @@ impl FlatText {
     /// the same text, so an edit reads only the paragraphs that it changed.
     pub fn add_new_characters(&self, earlier: Option<&Self>, seen: &mut HashSet<char>) -> bool {
         let mut added = false;
-        for paragraph in &self.paragraphs {
+        for (index, paragraph) in self.paragraphs.iter().enumerate() {
             let kept = earlier
                 .and_then(|earlier| {
-                    let at = earlier.index.get(&paragraph.key)?;
-                    earlier.paragraphs.get(*at)
+                    earlier
+                        .paragraphs
+                        .get(index)
+                        .filter(|before| before.key == paragraph.key)
+                        .or_else(|| {
+                            let at = earlier.index.get(&paragraph.key)?;
+                            earlier.paragraphs.get(*at)
+                        })
                 })
                 .is_some_and(|before| Arc::ptr_eq(&before.text, &paragraph.text));
             if kept {
@@ -146,6 +153,12 @@ impl FlatText {
     ) -> Option<Self> {
         if source.version() == self.version && changes.is_empty() {
             return None;
+        }
+        if self.version == before
+            && !changes.is_empty()
+            && let Some(updated) = self.followed_text_only(source, changes)
+        {
+            return Some(updated);
         }
         let keys = source.paragraphs();
         let stale = (self.version == before && !changes.is_empty())
@@ -205,6 +218,90 @@ impl FlatText {
             }
         }
         (holding.len() == elements.len()).then_some(stale)
+    }
+
+    /// Fast path for [`Self::followed`] when every body change only edits text inside paragraphs
+    /// already present in `self.index` (no blocks added, removed, or structurally altered).
+    /// Avoids walking all body XML nodes (`source.paragraphs()`) and rebuilding `self.index`.
+    fn followed_text_only(
+        &self,
+        source: &SourceDocument,
+        changes: &[Arc<ChangeSet>],
+    ) -> Option<Self> {
+        let mut touched: Vec<(usize, NodeKey)> = Vec::new();
+        for change in changes
+            .iter()
+            .filter(|change| change.story == StoryKey::Body)
+        {
+            if change.text.is_empty() && !change.blocks.is_empty() {
+                return None;
+            }
+            if !change
+                .blocks
+                .iter()
+                .all(|block| matches!(block, BlockChange::Changed { .. }))
+            {
+                return None;
+            }
+            for text in &change.text {
+                let &at = self.index.get(&text.paragraph)?;
+                touched.push((at, text.paragraph));
+            }
+        }
+        if touched.is_empty() {
+            return Some(Self {
+                version: source.version(),
+                paragraphs: self.paragraphs.clone(),
+                index: Arc::clone(&self.index),
+                words: self.words,
+            });
+        }
+        touched.sort_unstable_by_key(|&(at, _)| at);
+        touched.dedup_by_key(|entry| entry.0);
+        let mut updates = Vec::with_capacity(touched.len());
+        for (at, key) in touched {
+            let (text, len_utf16, para_words) = read(source, key)?;
+            updates.push((at, text, len_utf16, para_words));
+        }
+        let mut paragraphs = self.paragraphs.clone();
+        let mut words = self.words;
+        let first = updates.first().map_or(paragraphs.len(), |&(at, ..)| at);
+        for (at, text, len_utf16, para_words) in updates {
+            let slot = paragraphs.get_mut(at)?;
+            words.words = words.words.saturating_sub(slot.words.words) + para_words.words;
+            words.chars_no_spaces = words
+                .chars_no_spaces
+                .saturating_sub(slot.words.chars_no_spaces)
+                + para_words.chars_no_spaces;
+            words.chars_with_spaces = words
+                .chars_with_spaces
+                .saturating_sub(slot.words.chars_with_spaces)
+                + para_words.chars_with_spaces;
+            words.paragraphs =
+                words.paragraphs.saturating_sub(slot.words.paragraphs) + para_words.paragraphs;
+            words.lines = words.lines.saturating_sub(slot.words.lines) + para_words.lines;
+            slot.text = text;
+            slot.len_utf16 = len_utf16;
+            slot.words = para_words;
+        }
+        let (mut start, mut start_utf16) =
+            if let Some(prev) = first.checked_sub(1).and_then(|idx| paragraphs.get(idx)) {
+                (prev.end() + 1, prev.start_utf16 + prev.len_utf16 + 1)
+            } else {
+                (0, 0)
+            };
+        for paragraph in paragraphs.get_mut(first..).unwrap_or_default() {
+            paragraph.start = start;
+            paragraph.start_utf16 = start_utf16;
+            start += paragraph.text.len() + 1;
+            start_utf16 += paragraph.len_utf16 + 1;
+        }
+        Some(Self {
+            version: source.version(),
+            paragraphs,
+            index: Arc::clone(&self.index),
+            words,
+        })
     }
 
     /// The counts of the words, characters, paragraphs and lines of the body, as

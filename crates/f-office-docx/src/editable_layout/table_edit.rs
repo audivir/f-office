@@ -338,7 +338,24 @@ impl EditableLayoutEngine {
             return Err(bailout);
         }
         let (page, slot) = self.cell_slot_of(block_idx, (row, cell))?;
+        self.verify_cell_slot(block_idx, page, &slot, (fonts, art))?;
+        Ok(CellEdit { page, slot })
+    }
+
+    /// Checks that `slot` still stands for `page` as it is: already verified when an earlier
+    /// `lay_out_cell_alone` wrote its items and lines, otherwise verified by replaying the old
+    /// cell once against `page` and `text_map`.
+    fn verify_cell_slot(
+        &mut self,
+        block_idx: usize,
+        page: usize,
+        slot: &CellSlot,
+        (fonts, art): (&FontDb, &ArtPictures),
+    ) -> Result<(), FastPathBailout> {
         let places = slot.items.places().ok_or(FastPathBailout::MixedItems)?;
+        if slot.verified {
+            return Ok(());
+        }
         let (_, _, replay) = self.with_layout(
             (fonts, art),
             EarlierPass::default(),
@@ -347,7 +364,7 @@ impl EditableLayoutEngine {
                     return Err(FastPathBailout::NotParagraph);
                 };
                 let ckpt = ckpts.get(page).ok_or(FastPathBailout::NoCheckpoint)?;
-                let alone = layout.cell_alone((old, false), &slot, (ckpt, page))?;
+                let alone = layout.cell_alone((old, false), slot, (ckpt, page))?;
                 Ok((font_choice.draw_item_stand_ins(alone.items), alone.lines))
             },
         );
@@ -362,7 +379,7 @@ impl EditableLayoutEngine {
         if !items_held || !self.text_map.holds_lines(slot.lines.clone(), &lines) {
             return Err(FastPathBailout::PagePrefix);
         }
-        Ok(CellEdit { page, slot })
+        Ok(())
     }
 
     /// The page whose checkpoint keeps the cell slot of cell `cell` of row `row` of body table
@@ -420,10 +437,10 @@ impl EditableLayoutEngine {
                     return Err(bailout);
                 }
                 let items = font_choice.draw_item_stand_ins(alone.items);
-                Ok((alone.grouped, items, alone.lines))
+                Ok((alone.grouped, items, alone.lines, alone.updated_least))
             },
         );
-        let (grouped, items, mut lines) = laid?;
+        let (grouped, items, mut lines, updated_least) = laid?;
         for line in &mut lines {
             line.page += page;
         }
@@ -465,6 +482,9 @@ impl EditableLayoutEngine {
             self.shift_items_after_fast_splice(block_idx, page, items_delta);
         }
         self.shift_lines_after_fast_splice(block_idx, page, lines_delta);
+        if let Some(update) = updated_least {
+            slot.apply_least_update(update);
+        }
         Ok(self.fast_update(page, slot.row_band(), block_idx..block_idx + 1))
     }
 

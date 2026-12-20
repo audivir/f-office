@@ -846,6 +846,31 @@ fn an_idle_slice_builds_the_body_text_once_for_all_its_pages() {
     assert_eq!(crate::work::view_work().body_texts_built - before, 1);
 }
 
+/// Fast-path typing inside an existing paragraph does not rebuild `BodyText` across the whole
+/// document, while keeping `FlatText` text and word counts in exact sync.
+#[cfg(feature = "work-counters")]
+#[test]
+fn fast_path_typing_does_not_rebuild_body_text() {
+    let body = lines(SINGLE, 20);
+    let (mut doc, mut viewport) = open_parts_with(blank_parts(&body, Extra::None), None);
+    caret_at(&mut doc, &mut viewport, 0, 0);
+    let before = crate::work::view_work().body_texts_built;
+    let words_before = doc.flat_text().word_count().words;
+    doc.dispatch(EditorCommand::InsertText("hello ".to_owned()))
+        .expect("insert word");
+    assert!(
+        doc.last_update().is_some_and(|u| u.fast_path),
+        "single-line insert must take fast path"
+    );
+    assert_eq!(
+        crate::work::view_work().body_texts_built - before,
+        0,
+        "fast-path typing must not rebuild BodyText"
+    );
+    assert_eq!(doc.flat_text().word_count().words, words_before + 1);
+    assert!(doc.flat_text().get(0..6).as_deref() == Some("hello "));
+}
+
 /// The paragraphs of the cells of the body's first table, in their reading order.
 fn cell_paragraphs(doc: &DocSession) -> Vec<NodeKey> {
     let source = doc.source();

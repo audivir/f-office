@@ -11,11 +11,13 @@
 mod body_index;
 mod parts;
 mod states;
+mod table_cell;
 mod tree;
 
 use body_index::BodyIndex;
 pub(crate) use parts::PartsChange;
 use states::{ReadingStates, ScannedChildren};
+use table_cell::TableCellRead;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -259,6 +261,8 @@ enum Read {
     Nothing,
     /// The children of a window, read alone.
     Window(Window, WindowRead),
+    /// A single plain paragraph read again inside a cell of a body table.
+    TableCell(Window, TableCellRead),
     /// The whole body.
     Whole(Box<WholeRead>),
 }
@@ -537,6 +541,9 @@ impl EditableLayoutEngine {
             Reach::Window(window) => window,
             Reach::Whole => return Ok(Read::Whole(Box::new(self.read_whole()?))),
         };
+        if let Some(cell) = self.read_table_cell_paragraph(changes, &window)? {
+            return Ok(Read::TableCell(window, cell));
+        }
         let windows = self.projection.windows.as_ref();
         let tree = windows.is_some_and(|windows| windows.states.is_some());
         let read = if tree {
@@ -556,8 +563,35 @@ impl EditableLayoutEngine {
         match read {
             Read::Nothing => self.unchanged_update(),
             Read::Window(window, read) => self.put_window(&window, read, (fonts, art)),
+            Read::TableCell(window, cell) => self.put_table_cell(&window, cell, (fonts, art)),
             Read::Whole(whole) => self.put_whole(*whole, (fonts, art)),
         }
+    }
+
+    /// Replaces one plain paragraph inside an existing body table without re-reading every cell
+    /// of the table, then lays out the table edit as [`Self::replace_table`] does.
+    fn put_table_cell(
+        &mut self,
+        window: &Window,
+        cell: TableCellRead,
+        (fonts, art): (&FontDb, &ArtPictures),
+    ) -> IncrementalEditUpdate {
+        if let Some(windows) = &mut self.projection.windows {
+            windows.list = window.list.clone();
+        }
+        let Some(Block::Table(old)) = self.parsed.body.blocks.get(cell.block) else {
+            return self.unchanged_update();
+        };
+        let mut table = (**old).clone();
+        if let Some(slot) = table
+            .rows
+            .get_mut(cell.row)
+            .and_then(|row| row.cells.get_mut(cell.cell))
+            .and_then(|target| target.blocks.get_mut(cell.para))
+        {
+            *slot = Block::Paragraph(cell.paragraph);
+        }
+        self.replace_table(cell.block, table, (fonts, art))
     }
 
     /// What `changes` asks the engine to read again.
@@ -871,7 +905,7 @@ impl EditableLayoutEngine {
         if splice.removed == 0 && splice.blocks.is_empty() {
             return self.unchanged_update();
         }
-        let splice = splice.without_unchanged_start(&self.parsed.body.blocks);
+        let splice = splice.without_unchanged_ends(&self.parsed.body.blocks);
         let last_touched = splice.start + splice.removed.max(1) - 1;
         let settled = self.reflow_through_block(last_touched, (fonts, art));
         let update = self.splice_blocks_settled(splice, (fonts, art));

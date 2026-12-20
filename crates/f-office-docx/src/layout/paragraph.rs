@@ -85,6 +85,29 @@ fn drawn_edge(border: Border, inner: Length, drawn: Option<DrawnLine>) -> Option
 /// For each line of a paragraph, the piece that a drawing beside it leaves.
 type Narrowed = Vec<Option<floating::NarrowedPiece>>;
 
+/// Previous-paragraph spacing state carried across a standalone break or natural-overflow
+/// dropped-space checkpoint, distinguishing "not carried" from "carried with `previous = None`".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::layout) enum BreakPrevious {
+    #[default]
+    None,
+    Empty,
+    Some(Box<Previous>),
+}
+
+impl BreakPrevious {
+    pub(in crate::layout) fn from_previous(previous: Option<Previous>) -> Self {
+        match previous {
+            Some(prev) => Self::Some(Box::new(prev)),
+            None => Self::Empty,
+        }
+    }
+
+    pub(in crate::layout) fn take(&mut self) -> Self {
+        std::mem::take(self)
+    }
+}
+
 /// What the next paragraph needs to know about the one before it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Previous {
@@ -1218,7 +1241,7 @@ impl Layout<'_> {
         group: &Group,
     ) {
         let with_frame = std::mem::take(&mut state.with_frame);
-        self.moved_first_space = Length::ZERO;
+        self.moved_first_space = BreakPrevious::None;
         let Some(resolved_paragraph) = state.resolved.get(index) else {
             return;
         };
@@ -1843,19 +1866,37 @@ impl Layout<'_> {
             && !self.after_break
             && section_space == NewPageSpace::Goes;
         let overflow_previous = keep_display_space.then(|| self.previous.clone()).flatten();
-        let alone_break = self.alone_break.take().filter(|_| self.after_break);
+        let alone_break = self.alone_break.take();
+        let alone_break = if self.after_break {
+            alone_break
+        } else {
+            BreakPrevious::None
+        };
+        let prev_for_move = self.previous.clone();
         self.space_before(props);
         self.previous = None;
         // The paragraph starts below the space after the paragraph before it, so that its own
         // space before lies inside it.
         let own_before = (self.y - start - after).max(Length::ZERO);
         self.start_space_before(own_before);
-        self.moved_first_space = own_before;
+        self.moved_first_space = if own_before > Length::ZERO {
+            BreakPrevious::from_previous(prev_for_move)
+        } else {
+            BreakPrevious::None
+        };
         // After a page break in a paragraph without text, which keeps its space after on the
         // page before, the part of this paragraph's own space before that is larger than that
         // space after is a space that the new page dropped.
-        if let Some(alone) = alone_break.filter(|_| self.column.cell.is_none()) {
-            self.first_space_before = gap_parts(alone.as_ref(), props).own();
+        if self.column.cell.is_none() {
+            match alone_break {
+                BreakPrevious::None => {}
+                BreakPrevious::Empty => {
+                    self.first_space_before = gap_parts(None, props).own();
+                }
+                BreakPrevious::Some(ref alone) => {
+                    self.first_space_before = gap_parts(Some(alone), props).own();
+                }
+            }
         }
         self.new_page_space = if keep_display_space {
             NewPageSpace::Stays
@@ -2662,14 +2703,17 @@ impl Layout<'_> {
         if dropped_end {
             self.previous = None;
             self.section_previous = Some(Previous::of(props));
-            self.alone_break = None;
+            self.alone_break = BreakPrevious::None;
             return;
         }
         let broken =
             lines.last().is_some_and(Line::breaks_page_or_column) && self.column.cell.is_none();
         self.previous = (!broken).then(|| Previous::of(props));
-        self.alone_break =
-            (broken && breaks_page_alone(lines)).then(|| Some(Previous::of(props)));
+        self.alone_break = if broken && breaks_page_alone(lines) {
+            BreakPrevious::Some(Box::new(Previous::of(props)))
+        } else {
+            BreakPrevious::None
+        };
         if broken
             && self
                 .section_end_paragraph

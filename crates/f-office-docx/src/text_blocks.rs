@@ -564,6 +564,49 @@ pub(crate) fn text_blocks(
     out
 }
 
+/// The text blocks of the body's top-level block slice `range` (with exact document-wide
+/// 1-based paragraph and table ordinals and no page spans), avoiding scanning the whole body.
+#[must_use]
+pub(crate) fn text_blocks_in(
+    blocks: &[Block],
+    range: std::ops::Range<usize>,
+    (styles, toc): (&Styles, Option<&TableOfContents>),
+) -> Vec<TextBlock> {
+    let start = range.start.min(blocks.len());
+    let end = range.end.min(blocks.len());
+    if start >= end {
+        return Vec::new();
+    }
+    let (mut paragraphs, mut tables) = (0usize, 0usize);
+    for block in blocks.get(..start).unwrap_or_default() {
+        match block {
+            Block::Paragraph(_) => paragraphs += 1,
+            Block::Table(_) => tables += 1,
+        }
+    }
+    let levels = if toc.is_some() {
+        toc_levels::toc_levels(blocks, styles, toc)
+    } else {
+        HashMap::new()
+    };
+    let pages = HashMap::new();
+    let context = (&pages, styles, &levels);
+    let mut out = Vec::new();
+    for block in blocks.get(start..end).unwrap_or_default() {
+        match block {
+            Block::Paragraph(paragraph) => {
+                paragraphs += 1;
+                push_paragraph_block(paragraph, None, paragraphs, context, None, &mut out);
+            }
+            Block::Table(table) => {
+                tables += 1;
+                push_table_block(table, None, tables, context, None, &mut out);
+            }
+        }
+    }
+    out
+}
+
 /// The text blocks of `blocks`, the blocks of the story that `story` names, such as the first
 /// header part, in the order of the story, with no pages and with the outline levels that the
 /// paragraphs take from their properties and `styles`. A story other than the body has no

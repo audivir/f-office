@@ -248,6 +248,44 @@ pub(super) fn cell_styles_and_margins(
         .collect()
 }
 
+/// Computes the resolved [`CellMeasureStyle`] for a single cell `(row, cell)` of `table` before
+/// column widths are solved, without allocating styles for every other cell.
+pub(super) fn cell_style_and_margins(
+    table: &Table,
+    style: &TableStyle,
+    context: &Context,
+    row: usize,
+    cell: usize,
+) -> Option<CellMeasureStyle> {
+    let mut props = style.table.clone();
+    props.apply(&table.props);
+    let columns = table.region_columns();
+    let grid = TableGrid {
+        table,
+        props,
+        style: style.clone(),
+        lines: Vec::new(),
+        columns,
+        headers: 0,
+        rounding: None,
+        twip_rest: Length::ZERO,
+        halves_away_from: None,
+        text_start: TextStart::default(),
+        outer_place: None,
+        table_rules: context.table_rules,
+        device: context.device,
+        align_rows: false,
+        spans: table.rows.iter().map(row_spans).collect(),
+    };
+    let span = *grid.spans.get(row)?.get(cell)?;
+    let margins = grid.own_margins(row, span);
+    Some(CellMeasureStyle {
+        style: grid.region_style(row, span),
+        margin_left: margins.left,
+        margin_right: margins.right,
+    })
+}
+
 impl<'t> Shape<'t> {
     /// The shape of `table` in `column`, with the grid lines of [`TableGrid::new`] and a cell
     /// of kept slots for each row.

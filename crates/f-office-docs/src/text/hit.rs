@@ -25,7 +25,7 @@ impl Line {
     /// ties between overlapping lines that both hold `point`.
     fn mid_down(&self, point: (f64, f64)) -> f64 {
         let (_, y) = self.own_point(point);
-        ((self.top + self.bottom) * 0.5 - y).abs()
+        (f64::midpoint(self.top, self.bottom) - y).abs()
     }
 
     /// How far the page's point `point` lies left or right of its column: 0 inside it.
@@ -71,7 +71,11 @@ fn nearest_line<'a>(lines: &[&'a Line], point: (f64, f64)) -> Option<&'a Line> {
     })
     .or_else(|| {
         least(all(), |line| {
-            (line.down(point) + line.across(point), 0.0, line.mid_down(point))
+            (
+                line.down(point) + line.across(point),
+                0.0,
+                line.mid_down(point),
+            )
         })
     })
 }

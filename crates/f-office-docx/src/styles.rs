@@ -390,6 +390,19 @@ impl Default for Styles {
 }
 
 impl Styles {
+    /// Whether any default, paragraph, table, or table-region style defines a decimal tab stop.
+    #[must_use]
+    pub(crate) fn has_decimal_tab(&self) -> bool {
+        self.default_para.has_decimal_tab()
+            || self.by_id.values().any(|style| {
+                style.para.has_decimal_tab()
+                    || style
+                        .regions
+                        .iter()
+                        .any(|(_, region)| region.para.has_decimal_tab())
+            })
+    }
+
     /// Reads `word/styles.xml`.
     pub(crate) fn read(reader: &mut PartReader, root: NodeId) -> Self {
         let doc = reader.doc;
