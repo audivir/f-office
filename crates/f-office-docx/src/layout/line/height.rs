@@ -2994,6 +2994,24 @@ pub(in crate::layout) fn placed_object_baseline(
     }
 }
 
+/// The rounded `(top, bottom)` device dots of a line's box at cursor `top` with carried rests
+/// `(rest, twips)` and tie-breaking `ties`.
+pub(in crate::layout) fn line_box_dots(
+    device: &Device,
+    top: Length,
+    size: &LineBox,
+    ties: Ties,
+    (rest, twips): (i64, Option<i64>),
+) -> (Length, Length) {
+    let top_exact = ExactPlace::carried(top, rest + twips.unwrap_or(0));
+    let own = bottom_rest(size, twips);
+    let bottom_exact = ExactPlace::carried(top_exact.at + size.height, top_exact.rest + own);
+    (
+        place(device, top_exact, ties),
+        place(device, bottom_exact, ties),
+    )
+}
+
 /// Where the page puts the baseline of a line, as [`boxed_baseline_and_form`] says, except a
 /// centered line of multiple spacing whose box carries its face, which [`centered_baseline`]
 /// places. Gives the baseline and the form that placed it.

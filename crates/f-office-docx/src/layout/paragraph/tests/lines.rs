@@ -2267,6 +2267,60 @@ fn unifies_run_highlights_and_shading_to_line_band_while_keeping_strike_per_run(
 }
 
 #[test]
+fn anchors_run_highlight_band_to_line_box_across_spacing_rules() {
+    let hl = r#"<w:sz w:val="22"/><w:highlight w:val="yellow"/>"#;
+    let para = |spacing: &str, text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/></w:pPr>{}</w:p>"#,
+            styled_run(hl, text)
+        )
+    };
+    let rects = |body: &str| page_rect_items(&lay_out(body, NORMAL, None));
+
+    // Consecutive single-spaced lines tile seamlessly with zero gaps or overlaps.
+    let single_body = format!(
+        "{}{}{}",
+        para(r#"w:line="240" w:lineRule="auto""#, "line 1"),
+        para(r#"w:line="240" w:lineRule="auto""#, "line 2"),
+        para(r#"w:line="240" w:lineRule="auto""#, "line 3"),
+    );
+    let single = rects(&single_body);
+    assert_eq!(single.len(), 3);
+    assert_eq!(single[0].y + single[0].height, single[1].y);
+    assert_eq!(single[1].y + single[1].height, single[2].y);
+    let single_h = single[0].height;
+
+    // Exact spacing fills the exact line box whether taller (18 pt) or shorter (8 pt) than text.
+    let exact_tall = rects(&para(r#"w:line="360" w:lineRule="exact""#, "exact 18pt"));
+    assert_eq!(exact_tall[0].height, Length::from_points(18).unwrap());
+    let exact_short = rects(&para(r#"w:line="160" w:lineRule="exact""#, "exact 8pt"));
+    assert_eq!(exact_short[0].height, Length::from_points(8).unwrap());
+
+    // Short multiple spacing (< 1x) clamps to the compressed line box and tiles seamlessly.
+    let short_mult = rects(&format!(
+        "{}{}",
+        para(r#"w:line="180" w:lineRule="auto""#, "short 1"),
+        para(r#"w:line="180" w:lineRule="auto""#, "short 2"),
+    ));
+    assert!(short_mult[0].height < single_h);
+    assert_eq!(short_mult[0].y + short_mult[0].height, short_mult[1].y);
+
+    // Multiple > 1x keeps single-line height anchored at top; AtLeast > single anchors at bottom.
+    let mult = rects(&para(r#"w:line="360" w:lineRule="auto""#, "mult 1.5x"));
+    assert_eq!(mult[0].height, single_h);
+    assert_eq!(mult[0].y, single[0].y);
+    let at_least = rects(&para(
+        r#"w:line="360" w:lineRule="atLeast""#,
+        "atLeast 18pt",
+    ));
+    assert_eq!(at_least[0].height, single_h);
+    assert_eq!(
+        at_least[0].y + at_least[0].height,
+        single[0].y + Length::from_points(18).unwrap()
+    );
+}
+
+#[test]
 fn paints_explicit_underline_color_and_merges_by_underline_color() {
     let red = f_office_paint::Rgb { r: 255, g: 0, b: 0 };
     let blue = f_office_paint::Rgb { r: 0, g: 0, b: 255 };

@@ -1412,7 +1412,18 @@ impl Layout<'_> {
             drop: self.shape_drop(line, rule, &size),
             anchor_bottom: self.anchor_bottom(line, rule, &size),
             rule_bottom: self.rule_bottom(line, rule, &size, (base, self.y + unrounded_offset)),
-            highlight_band: Some(self.line_highlight_band(line, &size, self.y + unrounded_offset)),
+            highlight_band: Some(self.line_highlight_band(
+                line,
+                &size,
+                (
+                    rule,
+                    place.last
+                        && self.kept_after(props, true) + self.held_space_after(true)
+                            > Length::ZERO,
+                ),
+                base,
+                height::line_box_dots(&self.device, self.y, &size, rounding.0, rests),
+            )),
             text_from: self.text_from(line),
             mark: place.last,
             right_to_left: props.flags().bidi.then(|| self.right_to_left_shift(left)),
@@ -1521,7 +1532,7 @@ impl Layout<'_> {
             &self.context.quirks,
             (self.y, self.y + size.height),
             rule,
-            self.line_highlight_band(line, size, base),
+            self.line_text_band(line, size, base),
         );
         // A comment's bracket takes the line's heights in whole pixels, where the line holds a
         // part of a comment's range.
@@ -1568,18 +1579,9 @@ impl Layout<'_> {
         Some((self.device.dots(ascent), self.device.dots(descent)))
     }
 
-    /// The unified `(top, bottom)` vertical band for run highlights (`w:highlight`) and run
-    /// shading (`w:rPr/w:shd`) on `line`, in whole device dots around `baseline`: the line's
-    /// unrounded baseline for these, and the baseline that it draws on for a comment's fill.
-    /// Covers the line's full text ascent (including non-rule inline objects) and descent.
-    fn line_highlight_band(
-        &self,
-        line: &Line,
-        size: &height::LineBox,
-        baseline: Length,
-    ) -> (Length, Length) {
-        let object_ascent = line
-            .placed
+    /// The largest height above the baseline of non-rule inline objects on `line`.
+    fn line_object_ascent(&self, line: &Line) -> Length {
+        line.placed
             .iter()
             .filter_map(|placed| match placed.piece {
                 Piece::Object {
@@ -1595,12 +1597,64 @@ impl Layout<'_> {
                 _ => None,
             })
             .max()
-            .unwrap_or(Length::ZERO);
-        let ascent = size.ascent.max(object_ascent);
+            .unwrap_or(Length::ZERO)
+    }
+
+    /// The `(top, bottom)` vertical text band on `line` in whole device dots around `baseline`,
+    /// covering the line's full text ascent (including non-rule inline objects) and descent.
+    fn line_text_band(
+        &self,
+        line: &Line,
+        size: &height::LineBox,
+        baseline: Length,
+    ) -> (Length, Length) {
+        let ascent = size.ascent.max(self.line_object_ascent(line));
         (
             self.device.snap(baseline - ascent),
             self.device.snap(baseline + size.descent),
         )
+    }
+
+    /// The unified `(top, bottom)` vertical band for run highlights (`w:highlight`) and run
+    /// shading (`w:rPr/w:shd`) on `line`, in whole device dots anchored to the line box's exact
+    /// edges `(line_top, line_bottom)`:
+    ///
+    /// - Under `Exact` spacing or short multiple spacing (`Auto(n)` with `n < LINE`), fills the
+    ///   full line box `(line_top, line_bottom)`.
+    /// - Under `Auto` spacing above single (`n > LINE`), or single/effective-single spacing
+    ///   followed by paragraph space after (`spaced`), extra room lies below the text, so the
+    ///   band runs from `line_top` down by `snap(single)`.
+    /// - Under unspaced single/effective-single spacing (`!spaced`), fills `(line_top, line_bottom)`
+    ///   so consecutive highlighted lines tile with zero 1-dot gaps or overlaps.
+    /// - Under `AtLeast` spacing taller than `single`, extra room lies above the text, so the
+    ///   band runs from `line_bottom` up by `snap(single)` (clamped to `line_top`).
+    /// - On a document line grid, keeps the text band around the drawn baseline `base`.
+    fn line_highlight_band(
+        &self,
+        line: &Line,
+        size: &height::LineBox,
+        (rule, spaced): (LineSpacing, bool),
+        base: Length,
+        (line_top, line_bottom): (Length, Length),
+    ) -> (Length, Length) {
+        if self.grid_pitch.is_some() {
+            return self.line_text_band(line, size, base);
+        }
+        let single = size.ascent.max(self.line_object_ascent(line)) + size.descent;
+        match rule {
+            LineSpacing::Exact(_) => (line_top, line_bottom),
+            LineSpacing::Auto(n) if n < LINE => (line_top, line_bottom),
+            LineSpacing::Auto(n) if n > LINE || spaced => {
+                (line_top, line_top + self.device.snap(single))
+            }
+            LineSpacing::Auto(_) => (line_top, line_bottom),
+            LineSpacing::AtLeast(h) if h > single => {
+                let top = (line_bottom - self.device.snap(single)).max(line_top);
+                (top, line_bottom)
+            }
+            LineSpacing::AtLeast(_) if spaced => (line_top, line_top + self.device.snap(single)),
+            LineSpacing::AtLeast(_) => (line_top, line_bottom),
+        }
     }
 
     /// The change bar beside a line whose box is `height` high below the paragraph's own space
