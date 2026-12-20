@@ -8184,11 +8184,29 @@ mod tests {
         }
     }
 
+    fn iec_srgb_round_trip(u: u8) -> u8 {
+        if u == 0 || u == 255 {
+            return u;
+        }
+        let c = f32::from(u) / 255.0_f32;
+        let linear = if c <= 0.04045_f32 {
+            c / 12.92_f32
+        } else {
+            ((c + 0.055_f32) / 1.055_f32).powf(2.4_f32)
+        };
+        let srgb = if linear <= 0.003_130_8_f32 {
+            linear * 12.92_f32
+        } else {
+            1.055_f32 * linear.powf(1.0_f32 / 2.4_f32) - 0.055_f32
+        };
+        let floored = (srgb * 255.0_f32).floor();
+        if floored < f32::from(u) { u - 1 } else { u }
+    }
+
     #[test]
     fn outlined_text_srgb_matches_float32_srgb_round_trip() {
         use f_office_paint::Rgb;
 
-        // Check exact boundary transitions (drops vs non-drops) including isolated singularities.
         for (input, expected) in [
             (0_u8, 0_u8),
             (10, 10),
@@ -8240,31 +8258,11 @@ mod tests {
                 g: input,
                 b: input,
             });
-            assert_eq!(out.r, expected, "channel {input}");
-            assert_eq!(out.g, expected, "channel {input}");
-            assert_eq!(out.b, expected, "channel {input}");
+            assert_eq!((out.r, out.g, out.b), (expected, expected, expected));
         }
-        // Verify full 0..=255 table matches IEC 61966-2-1 float32 sRGB -> linear -> sRGB -> floor.
         for u in 0_u8..=255 {
-            let expected = if u == 0 || u == 255 {
-                u
-            } else {
-                let c = f32::from(u) / 255.0_f32;
-                let linear = if c <= 0.04045_f32 {
-                    c / 12.92_f32
-                } else {
-                    ((c + 0.055_f32) / 1.055_f32).powf(2.4_f32)
-                };
-                let srgb = if linear <= 0.003_130_8_f32 {
-                    linear * 12.92_f32
-                } else {
-                    1.055_f32 * linear.powf(1.0_f32 / 2.4_f32) - 0.055_f32
-                };
-                let floored = (srgb * 255.0_f32).floor();
-                if floored < f32::from(u) { u - 1 } else { u }
-            };
             let got = super::outlined_text_srgb(Rgb { r: u, g: u, b: u }).r;
-            assert_eq!(got, expected, "channel {u}");
+            assert_eq!(got, iec_srgb_round_trip(u), "channel {u}");
         }
     }
 
@@ -8291,7 +8289,7 @@ mod tests {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            (profile.device(), profile.quirks().clone()),
+            (profile.device(), profile.quirks()),
         )
         .list;
         profile.writer().finish(&mut list);
