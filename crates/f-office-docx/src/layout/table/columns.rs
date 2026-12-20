@@ -122,6 +122,22 @@ impl ColumnSpec {
     fn span_asked(&self) -> Length {
         self.asked.explicit().unwrap_or(self.max).max(self.min)
     }
+
+    /// Strips a column's cell-spacing share so autofit scaling applies only to the cell widths
+    /// themselves, matching how Word reserves spacing outside proportional widening.
+    fn without_spacing(&mut self, sp: Length) {
+        self.min = (self.min - sp).max(Length::ZERO);
+        self.max = (self.max - sp).max(Length::ZERO);
+        self.auto_max = (self.auto_max - sp).max(Length::ZERO);
+        self.pad = (self.pad - sp).max(Length::ZERO);
+        if let AskedWidth::Fixed { width, .. } | AskedWidth::Percent { width, .. } = &mut self.asked
+        {
+            *width = (*width - sp).max(Length::ZERO);
+        }
+        if let Some(floor) = &mut self.nowrap_floor {
+            *floor = (*floor - sp).max(Length::ZERO);
+        }
+    }
 }
 
 /// A multi-column cell or phantom (`gridBefore` / `gridAfter`) constraint over `first..end`.
@@ -2496,7 +2512,32 @@ impl TableGrid<'_> {
             .flatten()
             .filter(|w| *w > Length::ZERO);
 
+        let spacing = self.table_rules.cell_width_spacing(self.column_spacing());
         let mut specs = self.collect_autofit_columns(ncols, preferred, room, cells);
+        let parts: Vec<Length> = (0..ncols)
+            .map(|col| spacing_for_column(col, ncols, spacing))
+            .collect();
+        let total_spacing: Length = parts.iter().copied().sum();
+        if total_spacing > Length::ZERO
+            && room > total_spacing
+            && preferred.is_none_or(|p| p > total_spacing)
+        {
+            for (spec, &sp) in specs.iter_mut().zip(&parts) {
+                spec.without_spacing(sp);
+            }
+            let inner_preferred = preferred.map(|p| p - total_spacing);
+            return fit_autofit_columns(
+                &mut specs,
+                inner_preferred,
+                room - total_spacing,
+                column.cell.is_some(),
+                &self.table_rules,
+            )
+            .into_iter()
+            .zip(parts)
+            .map(|(w, sp)| w + sp)
+            .collect();
+        }
         fit_autofit_columns(
             &mut specs,
             preferred,

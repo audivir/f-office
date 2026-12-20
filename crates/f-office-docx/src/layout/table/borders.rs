@@ -524,7 +524,7 @@ impl Layout<'_> {
                 inward(bottom + width(b.bottom), false),
             ),
         );
-        if gaps.spacing == Length::ZERO && decisions::cell_box_inner_edges(&self.context.quirks) {
+        if decisions::cell_box_inner_edges(&self.context.quirks) {
             place.take_inner_edges(&inner_edges(
                 &device,
                 (b, &slot.margins),
@@ -576,9 +576,9 @@ impl Layout<'_> {
     /// Draws the own box of a cell in a table with cell spacing, for a row from `top` with its
     /// cells' content down to `bottom`. The lines lie inside the box, the bottom line below
     /// `bottom`, and each edge of the box goes to the device grid toward the inside of the box.
-    /// Where the spacing is zero and the target places such lines by their inner edges
-    /// ([`decisions::cell_box_inner_edges`]), each single line goes where [`inner_edges`] puts
-    /// it, and the box runs from the outer edge of one line to that of the other.
+    /// Where the target places such lines by their inner edges
+    /// ([`decisions::cell_box_inner_edges`]), each line goes where [`inner_edges`] puts it, and
+    /// the box runs from the outer edge of one line to that of the other.
     /// Where the target paints such a box in pieces with a square or nested corner at each corner
     /// ([`decisions::spaced_box_corner_squares`]), it paints them as [`Self::box_pieces`] says,
     /// handling solid, dashed, compound, and mixed sides alike. The box takes its place from the
@@ -595,7 +595,7 @@ impl Layout<'_> {
         let b = &self.shaded_box(&slot.box_lines, ShadedBox::Cell);
         if decisions::spaced_box_corner_squares(&self.context.quirks) {
             let snapped = place.snapped(&self.device);
-            let bands = self.cell_box_bands(slot, gaps, &place, &snapped, b, own_differs);
+            let bands = self.cell_box_bands(&snapped, b);
             self.box_pieces(&snapped, &bands);
             return;
         }
@@ -624,61 +624,23 @@ impl Layout<'_> {
         }
     }
 
-    /// The top, left, bottom and right [`Band`]s of a spaced cell's own box at `place` (snapped to
-    /// `snapped`). Single-line sides sit at `snapped`'s positions (unchanged from whole-line
-    /// placement); compound sides stack whole-dot parts outward from their snapped inner edge so
-    /// the inner edge of a multi-line band matches Word without double-rounding against `inward`.
+    /// The top, left, bottom and right [`Band`]s of a spaced cell's own box at `snapped`.
     fn cell_box_bands(
         &self,
-        slot: &Slot,
-        gaps: Gaps,
-        place: &BoxPlace,
         snapped: &BoxPlace,
         borders: &Sides<Option<Border>>,
-        own_differs: bool,
     ) -> [Option<Band>; 4] {
         let device = self.device;
-        let compound_inner = !own_differs && gaps.spacing > Length::ZERO;
-        let band = |border: Option<Border>,
-                    snapped_pos: Length,
-                    inner_target: Option<Length>,
-                    outer_first: bool| {
+        let band = |border: Option<Border>, snapped_pos: Length, outer_first: bool| {
             let border = border?;
             let parts = table_drawn_parts(&device, border);
-            if compound_inner
-                && border.lines().len() > 1
-                && let Some(inner) = inner_target
-            {
-                Some(Band::from_inner_parts(
-                    border,
-                    &parts,
-                    device.snap(inner),
-                    outer_first,
-                ))
-            } else {
-                Some(Band::from_parts(border, &parts, snapped_pos, outer_first))
-            }
+            Some(Band::from_parts(border, &parts, snapped_pos, outer_first))
         };
         [
-            band(
-                borders.top,
-                snapped.top,
-                borders.top.map(|b| place.top + b.width),
-                true,
-            ),
-            band(
-                borders.left,
-                snapped.left,
-                borders.left.map(|b| slot.left + gaps.left + b.width),
-                true,
-            ),
-            band(borders.bottom, snapped.bottom_line, None, false),
-            band(
-                borders.right,
-                snapped.right_line,
-                borders.right.map(|b| slot.right - gaps.right - b.width),
-                false,
-            ),
+            band(borders.top, snapped.top, true),
+            band(borders.left, snapped.left, true),
+            band(borders.bottom, snapped.bottom_line, false),
+            band(borders.right, snapped.right_line, false),
         ]
     }
 
@@ -2858,11 +2820,11 @@ impl BoxPlace {
     }
 }
 
-/// The inner edge of each single side line of a cell's own box, the edge toward the cell's
-/// content, with the line's thickness on `device`, in a table whose cell spacing is zero, for a
-/// box of the cell `margins` whose exact edges lie at `left` and `right` across, and whose row
-/// runs down from `top` to `bottom`, with the widths of the table's own lines above the box,
-/// `opening`, and below it, `closing` (zero where none).
+/// The inner edge of each side line of a cell's own box, the edge toward the cell's content, with
+/// the line's thickness on `device`, in a table with cell spacing (zero or positive), for a box of
+/// the cell `margins` whose exact edges lie at `left` and `right` across, and whose row runs down
+/// from `top` to `bottom`, with the gap above the box from the row's top (`opening`) and the gap
+/// below the box to the next row's top or the table's closing foot (`closing`).
 ///
 /// Each line's inner edge lies its side's margin, rounded to the nearest whole dots, outside the
 /// edge of the cell's text on the dots, but the line stays inside the box: its outer edge lies

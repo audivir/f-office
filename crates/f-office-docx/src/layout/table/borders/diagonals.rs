@@ -39,7 +39,7 @@ impl Layout<'_> {
             let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
             let (left, right) = if decisions::spaced_box_corner_squares(&self.context.quirks) {
                 let snapped = place.snapped(&self.device);
-                let bands = self.cell_box_bands(slot, gaps, &place, &snapped, &b, own_differs);
+                let bands = self.cell_box_bands(&snapped, &b);
                 (
                     bands[1].as_ref().map_or(snapped.left, Band::inner_edge),
                     bands[3].as_ref().map_or(snapped.right, Band::inner_edge),
@@ -104,7 +104,7 @@ impl Layout<'_> {
             let b = self.shaded_box(&slot.box_lines, ShadedBox::Cell);
             if decisions::spaced_box_corner_squares(&self.context.quirks) {
                 let snapped = place.snapped(&self.device);
-                let bands = self.cell_box_bands(slot, gaps, &place, &snapped, &b, own_differs);
+                let bands = self.cell_box_bands(&snapped, &b);
                 (
                     bands[0].as_ref().map_or(snapped.top, Band::inner_edge),
                     bands[2].as_ref().map_or(snapped.bottom, Band::inner_edge),

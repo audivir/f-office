@@ -1209,7 +1209,11 @@ impl<'t> TableGrid<'t> {
                         top: if row == 0 { s * 2 } else { s }
                             + width(self.opening_line(row, edges.above)),
                         bottom: s,
-                        closing: self.closing_width(row),
+                        closing: if row + 1 == self.table.rows.len() {
+                            s * 2 + self.closing_width(row)
+                        } else {
+                            s
+                        },
                         spacing: s,
                     }),
                     sides: SideLines::default(),

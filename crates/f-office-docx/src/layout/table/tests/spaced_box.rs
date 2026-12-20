@@ -250,3 +250,67 @@ fn runs_mixed_spaced_cell_box_horizontal_bands_across_over_sides() {
     assert_eq!(blues[0].y, top_inner);
     assert_eq!(blues[0].y + blues[0].height, bot_inner);
 }
+
+#[test]
+fn places_positive_spaced_cell_box_lines_by_their_inner_edges() {
+    // A 3-column table with 80-twip cell spacing, 0.75 pt (15-twip, half-twip centered) outer
+    // borders, 0.5 pt (10-twip, 4-dot) inside borders, and 108-twip (45-dot) side margins:
+    // under CellBoxLines::InnerEdges each vertical box edge rounds to whole twips before snapping
+    // the inner edge, so cell 2's right box border sits one dot right of where inward flooring
+    // places it.
+    let props = concat!(
+        r#"<w:tblW w:w="9000" w:type="dxa"/>"#,
+        r#"<w:tblLayout w:type="autofit"/>"#,
+        r#"<w:tblCellSpacing w:w="80" w:type="dxa"/>"#,
+        r#"<w:tblCellMar><w:left w:w="108" w:type="dxa"/><w:right w:w="108" w:type="dxa"/></w:tblCellMar>"#,
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="6" w:color="404040"/>"#,
+        r#"<w:left w:val="single" w:sz="6" w:color="404040"/>"#,
+        r#"<w:bottom w:val="single" w:sz="6" w:color="404040"/>"#,
+        r#"<w:right w:val="single" w:sz="6" w:color="404040"/>"#,
+        r#"<w:insideH w:val="single" w:sz="4" w:color="0000FF"/>"#,
+        r#"<w:insideV w:val="single" w:sz="4" w:color="0000FF"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let cell = format!(
+        r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/></w:tcPr>{}"#,
+        p("A")
+    );
+    let cells = [cell.as_str(), cell.as_str(), cell.as_str()];
+    let body = table(props, &[3000, 3000, 3000], &[("", &cells), ("", &cells)]);
+    let blue_xs = |variant: crate::quirks::CellBoxLines| {
+        let profile = crate::profile::Profile::of(crate::Target::default())
+            .unwrap()
+            .with_variant(variant);
+        let target = (profile.device(), profile.quirks());
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let mut xs: Vec<i64> = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) if r.color == BLUE && r.height > r.width => Some(r.x.units()),
+                _ => None,
+            })
+            .collect();
+        xs.sort_unstable();
+        xs.dedup();
+        xs
+    };
+    let win_dot = crate::profile::Profile::of(crate::Target::default())
+        .unwrap()
+        .device_dot()
+        .units();
+    let inward = blue_xs(crate::quirks::CellBoxLines::Inward);
+    let inner = blue_xs(crate::quirks::CellBoxLines::InnerEdges);
+    assert_eq!(inward.len(), 6);
+    assert_eq!(inner.len(), 6);
+    // Cell 2's right box border (index 3) sits 1 dot (0.12 pt) further right under InnerEdges.
+    assert_eq!(inner[3] - inward[3], win_dot);
+}

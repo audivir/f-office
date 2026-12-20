@@ -239,8 +239,9 @@ struct Gaps {
     right: Length,
     top: Length,
     bottom: Length,
-    /// The width of the table's own line that closes the table right below the box, in its
-    /// last row: zero in the other rows and where the table has no bottom line.
+    /// The distance below the box's outer bottom to the next row's top (one spacing) or, in the
+    /// last row, to the outer bottom of the table's closing border (twice the spacing plus that
+    /// border's width).
     closing: Length,
     /// The table's cell spacing.
     spacing: Length,

@@ -87,6 +87,41 @@ fn spaced_cells_keep_the_grid_columns_without_spacing_parts() {
     );
 }
 
+#[test]
+fn autofit_spaced_cells_widen_outside_spacing_parts() {
+    // An autofit table of 10,000 twips with spacing 200 reserves spacing parts 600, 400 and 600
+    // before widening the cells of 1,000, 4,000 and 1,000 into 8,400 (giving 1,400, 5,600 and
+    // 1,400, so columns 2,000, 6,000 and 2,000 and text starts 1,800 and 7,800 twips right of
+    // the first).
+    let row = [
+        cell(Some(1000), "a"),
+        cell(Some(4000), "b"),
+        cell(Some(1000), "c"),
+    ];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let props = format!(r#"<w:tblLayout w:type="autofit"/>{}"#, props(10_000, 200));
+    let body = table(&props, &[1000, 4000, 1000], &[("", &cells)]);
+    assert_near(
+        &starts(SpacedColumns::CellWidths, &body, &['a', 'b', 'c']),
+        &[0, 1800, 7800],
+    );
+}
+
+#[test]
+fn autofit_spaced_auto_cells_widen_outside_spacing_parts() {
+    // Three equal auto-width cells in a 9,000-twip autofit table with spacing 150 reserve 450,
+    // 300 and 450 twips of spacing (1,200 total) and split the remaining 7,800 evenly as 2,600
+    // each (columns 3,050, 2,900 and 3,050; text starts 2,900 and 5,800 twips right of the first).
+    let row = [cell(None, "a"), cell(None, "b"), cell(None, "c")];
+    let cells: [&str; 3] = [&row[0], &row[1], &row[2]];
+    let props = format!(r#"<w:tblLayout w:type="autofit"/>{}"#, props(9000, 150));
+    let body = table(&props, &[], &[("", &cells)]);
+    assert_near(
+        &starts(SpacedColumns::CellWidths, &body, &['a', 'b', 'c']),
+        &[0, 2900, 5800],
+    );
+}
+
 /// The x of the text of the second row of a table of two cells of 2,400 twips in a table of
 /// 4,800, with the table's properties `table_props` and its first row's own elements `first`
 /// (`w:tblPrEx` and `w:trPr`), in a pass in mode `mode` under the quirk `own`.
