@@ -591,8 +591,7 @@ pub(super) fn intrinsic_table_bounds(
     let min_total = explicit_tblw.map_or(min_sum, |w| w.max(min_sum));
     let largest = explicit_tblw.unwrap_or_else(|| {
         context.table_rules.nested_percent_width(asked_sum, || {
-            let scanned = scan_rows(&grid, ncols, cells);
-            implied_pct_width(&scanned, all_percent(&scanned))
+            implied_pct_width(&scan_rows(&grid, ncols, cells), FULL_PERCENT)
         })
     });
     let max_total = largest.max(min_total);
@@ -1017,35 +1016,42 @@ fn all_percent(scanned: &ScannedTable) -> bool {
         && scanned.phantom_dxa.iter().all(Option::is_none)
 }
 
-/// Under `tblW = auto` with `tcW pct`, computes the implied table width
-/// `max_j(asked_j * denom / pct_j)` capped at `room`.
+/// Under `tblW = auto` with `tcW pct`, computes the implied width of a table of the body
+/// `max_j(asked_j * whole / pct_j)` capped at `room`.
 fn implied_auto_pct_target(scanned: &ScannedTable, all_pct: bool, room: Length) -> Option<Length> {
     if room <= Length::ZERO {
         return None;
     }
-    implied_pct_width(scanned, all_pct).map(|implied| implied.min(room))
+    implied_pct_width(scanned, body_percent_whole(scanned, all_pct))
+        .map(|implied| implied.min(room))
+}
+
+/// The whole, in fiftieths of a percent, that the percents of a table of the body are of when
+/// it takes its implied width: their sum where every column asks for a percent and they sum to
+/// less than 100%, else 100%.
+fn body_percent_whole(scanned: &ScannedTable, all_pct: bool) -> i64 {
+    let sum_pct: i64 = scanned.raw_pct.iter().flatten().copied().sum();
+    if all_pct && sum_pct > 0 && sum_pct < FULL_PERCENT {
+        sum_pct
+    } else {
+        FULL_PERCENT
+    }
 }
 
 /// The implied width of a table whose cells ask for a percent, with no room to cap it: the
-/// largest of each percent column's largest width times the whole over its percent (where every
-/// column asks for a percent and they sum to less than 100%, their sum is the whole) and the
-/// other columns' widths times 100% over the percent that the percent columns leave. `None` for
-/// a table without percent cells.
-fn implied_pct_width(scanned: &ScannedTable, all_pct: bool) -> Option<Length> {
+/// largest of each percent column's largest width times `whole` (in fiftieths of a percent)
+/// over its percent and the other columns' widths times 100% over the percent that the percent
+/// columns leave. `None` for a table without percent cells.
+fn implied_pct_width(scanned: &ScannedTable, whole: i64) -> Option<Length> {
     if !scanned.raw_pct.iter().any(Option::is_some) {
         return None;
     }
     let sum_pct: i64 = scanned.raw_pct.iter().flatten().copied().sum();
-    let denom = if all_pct && sum_pct > 0 && sum_pct < FULL_PERCENT {
-        sum_pct
-    } else {
-        FULL_PERCENT
-    };
     let mut implied = Length::ZERO;
     for (spec, pct) in scanned.specs.iter().zip(&scanned.raw_pct) {
         if let Some(p) = *pct
             && p > 0
-            && let Some(len) = ceil_ratio_twips(spec.max.max(spec.min), denom, p)
+            && let Some(len) = ceil_ratio_twips(spec.max.max(spec.min), whole, p)
         {
             implied = implied.max(len);
         }

@@ -2718,8 +2718,9 @@ pub enum NestedPercentWidth {
     #[default]
     AskedWidths,
     /// Its implied width with no room to cap it: the largest of each percent column's largest
-    /// width over its percent and the other columns' widths over the percent that the percent
-    /// columns leave, as a table without a width takes it ([`ImpliedTableWidth::Implied`]).
+    /// width over its percent of 100%, also where every column asks for a percent and the
+    /// percents sum to less, and the other columns' widths over the percent that the percent
+    /// columns leave.
     ///
     /// - class: undocumented
     /// - status: unknown
