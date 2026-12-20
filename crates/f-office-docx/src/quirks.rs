@@ -2612,47 +2612,26 @@ pub enum PercentRest {
 }
 quirk!(PercentRest: ByAsked, AsWithoutPercent);
 
-/// How the columns of a table of automatic layout that narrows, each kept at its least width,
-/// round their shares of the room above their least widths, shared in proportion to their slack
-/// (largest width less least width), to whole twips (`layout/table/columns.rs`).
+/// How a table of automatic layout takes in whole twips the width to which it fits its columns,
+/// its preferred width or its room, where that width holds a fraction of a twip, such as the room
+/// of a table from mode 15 less half an outer line that is no whole number of twips
+/// (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum NarrowingShares {
-    /// What each column gives up of its slack is rounded to the nearest twip, a half up, and the
-    /// twips that the rounded sum has too many or too few are taken from or given back to the
-    /// columns one each, from the first. This keeps F-Office's existing pages rather than
+pub enum ColumnFitTwips {
+    /// Rounded to the nearest twip, a half up. This keeps F-Office's existing pages rather than
     /// asserting a behavior of the targets that choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
-    TakesHalfUpFromLeft,
-    /// As `TakesHalfUpFromLeft` where the rounded sum has too few twips; the twips that it has
-    /// too many are given back to the columns one each, from the last.
+    Nearest,
+    /// Cut down to whole twips.
     ///
     /// - class: undocumented
     /// - status: unknown
-    TakesHalfUpGivesBackFromRight,
-    /// Each column in turn, from the first, gives up its part of what is still to be given up in
-    /// proportion to its slack among the slacks of the columns not yet done, rounded to the
-    /// nearest twip, a half up; the last column gives up the rest.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TakesHalfUpInTurn,
-    /// Each column in turn, from the first, takes its part of the room still left in proportion
-    /// to its slack among the slacks of the columns not yet done, rounded to the nearest twip, a
-    /// half up; the last column takes the rest.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    SharesHalfUpInTurn,
+    CutDown,
 }
-quirk!(
-    NarrowingShares: TakesHalfUpFromLeft,
-    TakesHalfUpGivesBackFromRight,
-    TakesHalfUpInTurn,
-    SharesHalfUpInTurn
-);
+quirk!(ColumnFitTwips: Nearest, CutDown);
 
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
@@ -10758,8 +10737,8 @@ pub struct Quirks {
     pub(crate) percent_cell_rounding: PercentCellRounding,
     /// See [`PercentRest`].
     pub(crate) percent_rest: PercentRest,
-    /// See [`NarrowingShares`].
-    pub(crate) narrowing_shares: NarrowingShares,
+    /// See [`ColumnFitTwips`].
+    pub(crate) column_fit_twips: ColumnFitTwips,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11644,7 +11623,7 @@ pub const NAMES: &[&str] = &[
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
     PercentRest::NAME,
-    NarrowingShares::NAME,
+    ColumnFitTwips::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12135,7 +12114,7 @@ impl Quirks {
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
-            narrowing_shares: one(variant)?,
+            column_fit_twips: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12594,7 +12573,7 @@ impl Quirks {
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
-            |quirks| chosen(quirks.narrowing_shares),
+            |quirks| chosen(quirks.column_fit_twips),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

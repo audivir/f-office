@@ -281,6 +281,58 @@ fn allocate_remainder(
     }
 }
 
+/// Distributes `total_twips` across `caps` (`0 <= take_i <= cap_i`) using half-up rounding per
+/// column followed by left-to-right `+/- 1` adjustment so the sum equals `total_twips` exactly.
+fn distribute_capped_round_lr(total_twips: i64, caps: &[i64]) -> Vec<i64> {
+    let total_cap: i64 = caps.iter().copied().sum();
+    if total_cap <= 0 {
+        return vec![0_i64; caps.len()];
+    }
+    let den = i128::from(total_cap);
+    let mut takes: Vec<i64> = caps
+        .iter()
+        .map(|&cap| {
+            let num = i128::from(total_twips) * i128::from(cap);
+            i64::try_from((num + den / 2) / den).unwrap_or(0).min(cap)
+        })
+        .collect();
+    let rem = total_twips - takes.iter().copied().sum::<i64>();
+    adjust_capped_remainder(&mut takes, caps, rem);
+    takes
+}
+
+fn adjust_capped_remainder(takes: &mut [i64], caps: &[i64], rem: i64) {
+    if rem > 0 {
+        add_capped_remainder(takes, caps, rem);
+    } else if rem < 0 {
+        sub_capped_remainder(takes, -rem);
+    }
+}
+
+fn add_capped_remainder(takes: &mut [i64], caps: &[i64], mut rem: i64) {
+    for (take, &cap) in takes.iter_mut().zip(caps) {
+        if rem == 0 {
+            break;
+        }
+        if *take < cap {
+            *take += 1;
+            rem -= 1;
+        }
+    }
+}
+
+fn sub_capped_remainder(takes: &mut [i64], mut rem: i64) {
+    for take in takes {
+        if rem == 0 {
+            break;
+        }
+        if *take > 0 {
+            *take -= 1;
+            rem -= 1;
+        }
+    }
+}
+
 /// Extra width that `w:tblCellSpacing` adds to column `col` of `ncols`.
 fn spacing_for_column(col: usize, ncols: usize, spacing: Option<Length>) -> Length {
     let Some(s) = spacing else {
@@ -323,10 +375,9 @@ fn cut_widest(widths: &[Length], total: Length) -> Vec<Length> {
         .collect()
 }
 
-/// Fits `(min_w, asked)` to `target` in whole twips:
+/// Fits `(min_w, asked)` to `target`, taken in whole twips as `rules` says:
 /// - widens proportionally when `target >= sum(asked)`,
-/// - when `sum(min_w) < target < sum(asked)`, keeps `min_w` and shares the rest in proportion
-///   to `asked - min_w`, rounded to whole twips as `rules` says,
+/// - shrinks `asked - min_w` proportionally when `sum(min_w) < target < sum(asked)`,
 /// - keeps `min_w` (when `allow_exceed_for_min`) or cuts widest columns when `target <= sum(min_w)`.
 fn fit_columns_to_target(
     min_w: &[Length],
@@ -338,7 +389,7 @@ fn fit_columns_to_target(
     if asked.is_empty() {
         return Vec::new();
     }
-    let target_t = round_twip(target).max(0);
+    let target_t = rules.column_fit_twips(target).max(0);
     let min_t: Vec<i64> = min_w.iter().map(|&w| round_twip(w).max(0)).collect();
     let asked_t: Vec<i64> = asked
         .iter()
@@ -367,8 +418,8 @@ fn fit_columns_to_target(
     if slacks.iter().copied().sum::<i64>() <= 0 {
         return twips_to_lengths(asked_t);
     }
-    let shares = rules.narrowing_shares(target_t - min_total, &slacks);
-    twips_to_lengths(min_t.into_iter().zip(shares).map(|(m, s)| m + s).collect())
+    let takes = distribute_capped_round_lr(asked_total - target_t, &slacks);
+    twips_to_lengths(asked_t.into_iter().zip(takes).map(|(a, t)| a - t).collect())
 }
 
 /// Scales `min_w` down to `target` when `sum(min_w) > target`.
@@ -2872,7 +2923,7 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::{NarrowingShares, PercentRest, Quirk};
+    use crate::quirks::{ColumnFitTwips, PercentRest, Quirk};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3011,50 +3062,35 @@ mod tests {
     }
 
     #[test]
-    fn narrowing_shares_round_as_each_form_says() {
-        // Five columns of a least width of 929 twips narrowed to 12,945: the room of 8,300 twips
-        // in proportion to the slacks 3,126 to 5,167 gives shares of 1,251.365, 1,455.923,
-        // 1,660.080, 1,864.237 and 2,068.395 twips.
-        let least = [tw(929); 5];
-        let asked = [tw(4055), tw(4566), tw(5076), tw(5586), tw(6096)];
-        let fit =
-            |variant| fit_columns_to_target(&least, &asked, tw(12_945), false, &rules(variant));
-        let widths = |twips: [i64; 5]| twips.map(tw).to_vec();
-        // The give-ups round to 1,875, 2,181, 2,487, 2,793 and 3,099 twips, one too many.
-        assert_eq!(
-            fit(NarrowingShares::TakesHalfUpFromLeft),
-            widths([2181, 2385, 2589, 2793, 2997])
-        );
-        for variant in [
-            NarrowingShares::TakesHalfUpGivesBackFromRight,
-            NarrowingShares::TakesHalfUpInTurn,
-            NarrowingShares::SharesHalfUpInTurn,
-        ] {
-            assert_eq!(fit(variant), widths([2180, 2385, 2589, 2793, 2998]));
+    fn capped_round_lr_respects_caps_and_exact_sum() {
+        let caps = [10, 20, 30];
+        let takes = distribute_capped_round_lr(25, &caps);
+        assert_eq!(takes.iter().sum::<i64>(), 25);
+        for (t, c) in takes.iter().zip(&caps) {
+            assert!(*t >= 0 && *t <= *c);
         }
     }
 
     #[test]
-    fn narrowing_shares_give_equal_fractions_out_by_form() {
-        // Three equal slacks of one twip and a room of two: each share is two thirds of a twip,
-        // and each give-up a third.
-        let least = [tw(100); 3];
-        let asked = [tw(101); 3];
-        let fit = |variant| fit_columns_to_target(&least, &asked, tw(302), false, &rules(variant));
-        let widths = |twips: [i64; 3]| twips.map(tw).to_vec();
-        for variant in [
-            NarrowingShares::TakesHalfUpFromLeft,
-            NarrowingShares::TakesHalfUpGivesBackFromRight,
-        ] {
-            assert_eq!(fit(variant), widths([100, 101, 101]));
-        }
+    fn column_fit_takes_a_room_with_half_a_twip_as_each_form_says() {
+        // Five columns of a least width of 929 twips that ask for 4,055 to 6,096 twips, in a
+        // room of 12,944.5 twips: half an outer line of 7.5 twips on the left and 8 on the right
+        // of a text column of 12,960.
+        let least = [tw(929); 5];
+        let asked = [tw(4055), tw(4566), tw(5076), tw(5586), tw(6096)];
+        let room = tw(12_944) + Length::from_units(Length::UNITS_PER_TWIP / 2);
+        let fit = |variant| fit_columns_to_target(&least, &asked, room, false, &rules(variant));
+        let widths = |twips: [i64; 5]| twips.map(tw).to_vec();
+        // Of 12,945 twips the columns give up 12,434; the rounded parts add up to one too many,
+        // which the first column takes back.
         assert_eq!(
-            fit(NarrowingShares::TakesHalfUpInTurn),
-            widths([101, 100, 101])
+            fit(ColumnFitTwips::Nearest),
+            widths([2181, 2385, 2589, 2793, 2997])
         );
+        // Of 12,944 they give up 12,435, and the rounded parts add up to it.
         assert_eq!(
-            fit(NarrowingShares::SharesHalfUpInTurn),
-            widths([101, 101, 100])
+            fit(ColumnFitTwips::CutDown),
+            widths([2180, 2385, 2589, 2793, 2997])
         );
     }
 

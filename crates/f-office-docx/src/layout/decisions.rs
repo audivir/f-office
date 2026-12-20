@@ -51,6 +51,7 @@ use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
 use crate::quirks::CheckBoxStrokes;
 use crate::quirks::CheckBoxTop;
+use crate::quirks::ColumnFitTwips;
 use crate::quirks::DepthShades;
 use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
@@ -61,7 +62,6 @@ use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::NarrowBaseText;
-use crate::quirks::NarrowingShares;
 use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
@@ -1792,29 +1792,14 @@ impl TableRules {
         }
     }
 
-    /// The shares in whole twips of `room` twips that the columns of a table of automatic layout
-    /// that narrows take above their least widths, in their order, each in proportion to its
-    /// slack in `slacks` (its largest width less its least width, in twips), rounded as the
-    /// target rounds them (`NarrowingShares`). The shares add up to `room`.
-    pub(in crate::layout) fn narrowing_shares(self, room: i64, slacks: &[i64]) -> Vec<i64> {
-        let whole: i64 = slacks.iter().map(|&slack| slack.max(0)).sum();
-        if whole <= 0 {
-            return vec![0; slacks.len()];
-        }
-        match self.0.narrowing_shares {
-            NarrowingShares::TakesHalfUpFromLeft => {
-                given_up_half_up(whole - room, slacks, whole, Order::FromFirst)
-            }
-            NarrowingShares::TakesHalfUpGivesBackFromRight => {
-                given_up_half_up(whole - room, slacks, whole, Order::BackFromLast)
-            }
-            // quirk: NarrowingShares::TakesHalfUpInTurn (src/quirks.rs)
-            NarrowingShares::TakesHalfUpInTurn => in_turn_half_up(whole - room, slacks, whole)
-                .into_iter()
-                .zip(slacks)
-                .map(|(take, &slack)| slack.max(0) - take)
-                .collect(),
-            NarrowingShares::SharesHalfUpInTurn => in_turn_half_up(room, slacks, whole),
+    /// The width `width` to which a table of automatic layout fits its columns, in whole twips:
+    /// rounded to the nearest twip, a half up, or cut down where the target cuts it down
+    /// (`ColumnFitTwips::CutDown`).
+    pub(in crate::layout) fn column_fit_twips(self, width: Length) -> i64 {
+        match self.0.column_fit_twips {
+            ColumnFitTwips::Nearest => div_round(width.units(), Length::UNITS_PER_TWIP),
+            // quirk: ColumnFitTwips::CutDown (src/quirks.rs)
+            ColumnFitTwips::CutDown => width.units().div_euclid(Length::UNITS_PER_TWIP),
         }
     }
 
@@ -1924,71 +1909,6 @@ impl TableRules {
             BorderWidthUnit::WholeTwips => border.in_whole_twips(),
         }
     }
-}
-
-/// The columns from which a rounding gives its twips out one each.
-#[derive(Clone, Copy)]
-enum Order {
-    /// From the first column on.
-    FromFirst,
-    /// Twips too few from the first column on, twips too many back from the last column.
-    BackFromLast,
-}
-
-/// The shares of the columns of a narrowing table whose slacks `slacks` add up to `whole` and
-/// give up `given_up` twips together: what each column gives up of its slack is its part of
-/// `given_up` in proportion to its slack, rounded to the nearest twip, a half up, and at most its
-/// slack; the twips that these have too many or too few are taken back from or given to the
-/// columns one each in `order`, within their slacks. Each share is the slack less what the
-/// column gives up.
-fn given_up_half_up(given_up: i64, slacks: &[i64], whole: i64, order: Order) -> Vec<i64> {
-    let mut takes: Vec<i64> = slacks
-        .iter()
-        .map(|&slack| div_round(given_up.saturating_mul(slack.max(0)), whole).min(slack.max(0)))
-        .collect();
-    let mut residual = given_up - takes.iter().sum::<i64>();
-    let mut columns: Vec<(&mut i64, &i64)> = takes.iter_mut().zip(slacks).collect();
-    if matches!(order, Order::BackFromLast) && residual < 0 {
-        columns.reverse();
-    }
-    for (take, &slack) in columns {
-        if residual > 0 && *take < slack {
-            *take += 1;
-            residual -= 1;
-        } else if residual < 0 && *take > 0 {
-            *take -= 1;
-            residual += 1;
-        }
-    }
-    slacks
-        .iter()
-        .zip(takes)
-        .map(|(&slack, take)| slack.max(0) - take)
-        .collect()
-}
-
-/// The parts of `total` twips that the columns with the slacks `slacks`, which add up to
-/// `whole`, take in turn from the first: each its part of what is still left in proportion to
-/// its slack among the slacks of the columns not yet done, rounded to the nearest twip, a half
-/// up. The last column with a slack takes the rest, and no part exceeds its slack where `total`
-/// is at most `whole`.
-fn in_turn_half_up(total: i64, slacks: &[i64], whole: i64) -> Vec<i64> {
-    let mut left = total;
-    let mut rest = whole;
-    slacks
-        .iter()
-        .map(|&slack| {
-            let slack = slack.max(0);
-            let part = if rest > 0 {
-                div_round(left.saturating_mul(slack), rest)
-            } else {
-                0
-            };
-            left -= part;
-            rest -= slack;
-            part
-        })
-        .collect()
 }
 
 /// The content `merges` of the merged cells that a row ends or keeps open, which the target
