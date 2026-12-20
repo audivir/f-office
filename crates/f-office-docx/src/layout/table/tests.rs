@@ -4382,6 +4382,60 @@ fn table_shading_handles_styles_patterns_vmerge_and_grid_before() {
     assert_eq!(count_rect_color(&list, mixed_pct25), 7);
     assert_eq!(count_rect_color(&list, green), 7);
 
+    // Stripe/cross patterns paint page-anchored 0.96 pt 8x8 tiling items in cells, vMerge
+    // continuations, gutters, paragraphs, and runs, while keeping dark-fill auto text black and
+    // letting run highlights cover run pattern shading.
+    let step = crate::params::SHADING_PATTERN_CELL * 8;
+    let dark_stripe_body = format!(
+        concat!(
+            r#"<w:tbl><w:tblPr><w:tblCellSpacing w:w="60" w:type="dxa"/><w:shd w:val="diagStripe" w:color="2F5597" w:fill="D9E1F2"/></w:tblPr>"#,
+            r#"<w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/><w:shd w:val="thinHorzCross" w:color="000000" w:fill="1F3864"/></w:tcPr>{m1}</w:tc><w:tc>{r1}</w:tc></w:tr>"#,
+            r#"<w:tr><w:tc><w:tcPr><w:vMerge/></w:tcPr>{m2}</w:tc><w:tc>{r2}</w:tc></w:tr></w:tbl>"#,
+            r#"<w:p><w:pPr><w:shd w:val="horzStripe" w:color="C55A11" w:fill="FFF2CC"/></w:pPr><w:r><w:t>P1</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:shd w:val="horzStripe" w:color="C55A11" w:fill="FFF2CC"/></w:pPr><w:r><w:t>P2</w:t></w:r></w:p>"#,
+            r#"<w:p><w:r><w:rPr><w:shd w:val="vertStripe" w:color="2F5597" w:fill="D9E1F2"/></w:rPr><w:t>R1</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:highlight w:val="yellow"/><w:shd w:val="vertStripe" w:color="2F5597" w:fill="D9E1F2"/></w:rPr><w:t>R2</w:t></w:r></w:p>"#,
+        ),
+        m1 = p("Dark"),
+        r1 = p("A"),
+        m2 = p(""),
+        r2 = p("B"),
+    );
+    let striped_list = lay_out(&dark_stripe_body, NORMAL, Some(15));
+    let page_items = striped_list.pages()[0].items();
+    let tilings: Vec<_> = page_items
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Tiling(t) => Some(t),
+            _ => None,
+        })
+        .collect();
+    // Gutters (7 around 2x2 with vMerge) + cell fills (restart + continue) + 2 paragraphs + 1 run
+    // (the highlighted run emits a solid yellow rect instead of a tiling item).
+    assert!(
+        tilings.len() >= 12,
+        "expected >= 12 tiling items, got {}",
+        tilings.len()
+    );
+    for t in &tilings {
+        assert_eq!(t.x, Length::ZERO);
+        assert_eq!(t.y, Length::ZERO);
+        assert_eq!(t.width, step);
+        assert_eq!(t.height, step);
+    }
+    // Automatic text inside the dark thinHorzCross cell stays black.
+    assert!(page_items.iter().any(|item| matches!(
+        item,
+        f_office_paint::Item::Glyphs(g) if g.color == Rgb::BLACK
+    )));
+    assert!(!page_items.iter().any(|item| matches!(
+        item,
+        f_office_paint::Item::Glyphs(g) if g.color == Rgb::WHITE
+    )));
+    // Highlighted run paints yellow over its pattern shading.
+    assert!(count_rect_color(&striped_list, Rgb::from_hex("FFFF00").unwrap()) >= 1);
+
     // gridBefore empty slots get no gutter shading.
     let grid_before = spaced_two_col_table(
         r#"<w:shd w:val="clear" w:color="auto" w:fill="FFE0B2"/>"#,

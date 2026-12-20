@@ -12,10 +12,11 @@ use crate::layout::floating::Size;
 use crate::grid::{Device, LineRounding, Rounding};
 use crate::layout::decisions::SingleUnderline;
 use crate::layout::measure::bar_edges;
+use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{Layout, decisions};
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
-use crate::props::{Strike, Underline};
+use crate::props::{ShadingFill, Strike, Underline};
 use crate::text::{Face, FaceIndex};
 
 impl Layout<'_> {
@@ -371,7 +372,7 @@ impl Layout<'_> {
         }
         let span = (x, x + width);
         let fill_band = band.unwrap_or((baseline - face.ascent(), baseline + face.descent()));
-        marks.push_background(face.background, span, fill_band);
+        marks.push_background(face.background_fill(), span, fill_band);
         // A tab has no word under it, so an underline of words leaves it out and breaks spans.
         if matches!(face.lines.under, Underline::None | Underline::Words) {
             marks.break_underline();
@@ -420,7 +421,7 @@ enum UnderlineItem {
 struct BgSpan {
     span: (Length, Length),
     band: (Length, Length),
-    color: Rgb,
+    fill: ShadingFill,
 }
 
 #[derive(Clone, Copy)]
@@ -497,16 +498,16 @@ impl LineMarks {
     }
     pub(super) fn push_background(
         &mut self,
-        color: Option<Rgb>,
+        fill: Option<ShadingFill>,
         span: (Length, Length),
         band: (Length, Length),
     ) {
-        if let Some(color) = color
+        if let Some(fill) = fill
             && span.1 > span.0
             && band.1 > band.0
         {
             self.backgrounds
-                .push(BackgroundItem::Span(BgSpan { span, band, color }));
+                .push(BackgroundItem::Span(BgSpan { span, band, fill }));
         } else {
             self.backgrounds.push(BackgroundItem::Break);
         }
@@ -547,7 +548,7 @@ impl LineMarks {
         for item in self.backgrounds.drain(..) {
             match item {
                 BackgroundItem::Span(next) => match &mut current {
-                    Some(cur) if cur.band == next.band && cur.color == next.color => {
+                    Some(cur) if cur.band == next.band && cur.fill == next.fill => {
                         cur.span.0 = cur.span.0.min(next.span.0);
                         cur.span.1 = cur.span.1.max(next.span.1);
                     }
@@ -647,20 +648,17 @@ fn push_bg_rect(out: &mut Vec<Item>, device: &Device, pending: Option<BgSpan>) {
     let Some(BgSpan {
         span: (start, end),
         band: (top, bottom),
-        color,
+        fill,
     }) = pending
     else {
         return;
     };
     let (left, right) = (device.snap(start), device.snap(end));
     if right > left && bottom > top {
-        out.push(Item::Rect(Rect {
-            x: left,
-            y: top,
-            width: right - left,
-            height: bottom - top,
-            color,
-        }));
+        out.push(shading_fill_item(
+            (left, top, right - left, bottom - top),
+            fill,
+        ));
     }
 }
 

@@ -367,9 +367,23 @@ fn reads_shading_with_its_pattern() {
         shading(r#"w:val="pct50" w:color="FF0000""#),
         fill(255, 127, 127)
     );
+    // A stripe/cross pattern carries no single solid color (`Color::Auto`), preserving black
+    // automatic text, while returning its resolved foreground/background tiling pattern.
     assert_eq!(
         shading(r#"w:val="horzStripe" w:fill="00FF00""#),
-        fill(0, 255, 0)
+        Some(Color::Auto)
+    );
+    let doc = parse(r#"<w:shd w:val="horzStripe" w:fill="00FF00"/>"#);
+    let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
+    let (color, pattern) = super::read_shading_full(&mut PartReader::new(&doc), shd);
+    assert_eq!(color, Some(Color::Auto));
+    assert_eq!(
+        pattern,
+        Some(super::ShadingPattern {
+            kind: super::color::StripeKind::HorzStripe,
+            foreground: f_office_paint::Rgb::BLACK,
+            background: f_office_paint::Rgb { r: 0, g: 255, b: 0 },
+        })
     );
 }
 
@@ -468,6 +482,74 @@ fn reads_highlights_and_paragraph_shading() {
     let doc = parse(r#"<w:shd w:val="clear" w:fill="00FF00"/>"#);
     let para = ParaProps::read(&mut PartReader::new(&doc), doc.root().unwrap());
     assert_eq!(para.shading, Some(Color::Rgb([0, 255, 0])));
+}
+
+#[test]
+fn reads_all_twelve_stripe_patterns_and_overlays_atomically() {
+    use super::color::StripeKind;
+    let cases = [
+        ("horzStripe", StripeKind::HorzStripe),
+        ("vertStripe", StripeKind::VertStripe),
+        ("reverseDiagStripe", StripeKind::ReverseDiagStripe),
+        ("diagStripe", StripeKind::DiagStripe),
+        ("horzCross", StripeKind::HorzCross),
+        ("diagCross", StripeKind::DiagCross),
+        ("thinHorzStripe", StripeKind::ThinHorzStripe),
+        ("thinVertStripe", StripeKind::ThinVertStripe),
+        ("thinReverseDiagStripe", StripeKind::ThinReverseDiagStripe),
+        ("thinDiagStripe", StripeKind::ThinDiagStripe),
+        ("thinHorzCross", StripeKind::ThinHorzCross),
+        ("thinDiagCross", StripeKind::ThinDiagCross),
+    ];
+    for (name, kind) in cases {
+        let xml = format!(r#"<w:shd w:val="{name}" w:color="auto" w:fill="auto"/>"#);
+        let doc = parse(&xml);
+        let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
+        let (color, pattern) = super::read_shading_full(&mut PartReader::new(&doc), shd);
+        assert_eq!(color, Some(Color::Auto), "{name}");
+        assert_eq!(
+            pattern,
+            Some(super::ShadingPattern {
+                kind,
+                foreground: f_office_paint::Rgb::BLACK,
+                background: f_office_paint::Rgb::WHITE,
+            }),
+            "{name}"
+        );
+    }
+
+    // Overlaying an explicit clear/auto shading clears an inherited stripe pattern, while nil
+    // leaves the inherited stripe pattern intact.
+    let read_para = |xml: &str| {
+        let doc = parse(xml);
+        let mut reader = PartReader::new(&doc).with_own_shadings(OwnShadings::with(
+            crate::quirks::ShadingOverride::AnyShading,
+        ));
+        ParaProps::read(&mut reader, doc.root().unwrap())
+    };
+    let base = read_para(r#"<w:shd w:val="diagStripe" w:color="112233" w:fill="DDEEFF"/>"#);
+    let mut cleared = base.clone();
+    cleared.apply(&read_para(
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#,
+    ));
+    assert!(cleared.shading_fill().is_none());
+
+    let mut kept = base.clone();
+    kept.apply(&read_para(r#"<w:shd w:val="nil" w:fill="FF0000"/>"#));
+    assert_eq!(kept.shading_fill(), base.shading_fill());
+
+    let mut solid = base.clone();
+    solid.apply(&read_para(
+        r#"<w:shd w:val="clear" w:color="auto" w:fill="AABBCC"/>"#,
+    ));
+    assert_eq!(
+        solid.shading_fill(),
+        Some(super::ShadingFill::Solid(f_office_paint::Rgb {
+            r: 0xAA,
+            g: 0xBB,
+            b: 0xCC,
+        }))
+    );
 }
 
 /// The shading that a paragraph's and a run's properties read from `shd` under the variant

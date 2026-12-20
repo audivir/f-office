@@ -9,7 +9,7 @@ use f_office_xml::enumeration::{Case, Values, another, own};
 
 use super::border::{BORDER_LINE, Border, LineStyle};
 use super::color::{HIGHLIGHT, Highlight, parse_color, read_text_color, read_underline_color};
-use super::{Color, SetIn, overlay, read_own_shading};
+use super::{Color, SetIn, ShadingPattern, overlay, read_own_shading_full};
 use crate::ns::{W, W14};
 use crate::on_off::{self, off_also_for_none};
 use crate::reader::{PartReader, attribute};
@@ -94,6 +94,9 @@ pub struct RunProps {
     pub changed: Option<bool>,
     /// The fill behind the text (`w:shd`).
     pub shading: Option<Color>,
+    /// The stripe or cross shading pattern behind the text (`w:shd`), paired with
+    /// [`Self::shading`].
+    pub(crate) shading_pattern: Option<ShadingPattern>,
     /// The highlight behind the text (`w:highlight`), which covers the shading.
     pub highlight: Option<Highlight>,
     /// Show all letters as capitals.
@@ -1458,8 +1461,12 @@ impl RunProps {
     pub fn apply(&mut self, other: &Self) {
         macro_rules! apply_all {
             ($($field:ident),+ $(,)?) => {{
-                let Self { $($field,)+ unsupported, open_type_flags } = other;
+                let Self { $($field,)+ shading, shading_pattern, unsupported, open_type_flags } = other;
                 $(overlay(&mut self.$field, $field.as_ref());)+
+                if shading.is_some() {
+                    self.shading = *shading;
+                    self.shading_pattern = *shading_pattern;
+                }
                 self.unsupported.apply(unsupported);
                 self.open_type_flags.apply(*open_type_flags);
             }};
@@ -1476,7 +1483,6 @@ impl RunProps {
             underline_color,
             strike,
             changed,
-            shading,
             highlight,
             caps,
             small_caps,
@@ -1727,6 +1733,7 @@ impl RunProps {
             underline_color: theirs.underline_color,
             strike: theirs.strike,
             shading: theirs.shading,
+            shading_pattern: theirs.shading_pattern,
             highlight: theirs.highlight,
             ..mine
         };
@@ -1834,7 +1841,7 @@ impl RunProps {
             // A tracked change of the formatting, and in a paragraph mark's properties an
             // inserted mark, mark the line in the margin.
             "rPrChange" | "ins" | "moveTo" => self.changed = Some(true),
-            "shd" => self.shading = read_own_shading(reader, child),
+            "shd" => (self.shading, self.shading_pattern) = read_own_shading_full(reader, child),
             "highlight" => self.highlight = reader.enumeration(child, "val", HIGHLIGHT),
             "vertAlign" => self.vertical = reader.enumeration(child, "val", RUN_V_ALIGN),
             "position" => {

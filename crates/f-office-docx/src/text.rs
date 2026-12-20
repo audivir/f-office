@@ -3088,6 +3088,7 @@ impl<'a> Shaper<'a> {
                 props.changed.unwrap_or(false),
             ),
             background: background(props, &self.settings),
+            background_pattern: None,
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
@@ -3169,11 +3170,13 @@ impl<'a> Shaper<'a> {
             }
         }
         face.color = color;
-        face.background_source = if props.highlight.and_then(Highlight::color).is_some() {
+        let has_highlight = props.highlight.and_then(Highlight::color).is_some();
+        face.background_source = if has_highlight {
             face::BackgroundSource::Highlight
         } else {
             face::BackgroundSource::Shading
         };
+        face.background_pattern = (!has_highlight).then_some(props.shading_pattern).flatten();
         let (border, border_room, border_spec) = self.face_run_border(props);
         face.border = border;
         face.border_room = border_room;

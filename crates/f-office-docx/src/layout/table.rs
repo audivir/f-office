@@ -30,7 +30,7 @@ use super::decisions::{
 use super::floating::SquareKind;
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
 use crate::body::Block;
-use crate::props::{Anchor, Border, Color};
+use crate::props::{Anchor, Border, ShadingFill};
 use crate::quirks::Quirks;
 use crate::styles::TableStyle;
 use crate::table::{Cell, HeightRule, Row, Table, TableAlignment, TablePlacement, VerticalAlign};
@@ -116,7 +116,7 @@ struct Slot<'t> {
     /// What the table style gives the paragraphs of the cell.
     style: TableStyle,
     /// The shading that the cell's fill draws (see `TableGrid::fill_shading`).
-    shading: Option<Color>,
+    shading: Option<ShadingFill>,
     /// The first grid column that the cell covers.
     first: usize,
     /// The index of its row in the table.
@@ -345,6 +345,11 @@ impl Slot<'_> {
             // stands on.
             cell: Some(Rc::new(TableStyle {
                 shading: self.cell.shading.or(self.style.shading),
+                shading_pattern: if self.cell.shading.is_some() {
+                    self.cell.shading_pattern
+                } else {
+                    self.style.shading_pattern
+                },
                 ..self.style.clone()
             })),
             cell_box,

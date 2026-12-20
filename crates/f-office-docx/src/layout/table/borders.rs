@@ -10,8 +10,9 @@ use crate::grid::{Device, Rounding};
 use crate::layout::dashes::{Direction, along, drawn_piece, span};
 use crate::layout::line::height::{BoxTop, SpaceBefore, row_line_dot};
 use crate::layout::page_items::{LineMark, PageItems, painted};
+use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{Layout, decisions};
-use crate::props::{Border, DashStyle};
+use crate::props::{Border, DashStyle, ShadingFill};
 
 mod joints;
 
@@ -419,11 +420,12 @@ impl Layout<'_> {
         lines_from: usize,
     ) {
         for slot in slots {
-            let Some(band) = self.top_band(slot, (top, inner)) else {
+            let Some((x, y, width, height, fill)) = self.top_band(slot, (top, inner)) else {
                 continue;
             };
-            let rows = (band.y, band.y + band.height);
-            self.items.push(Item::Rect(band));
+            let rows = (y, y + height);
+            self.items
+                .push(shading_fill_item((x, y, width, height), fill));
             let right = slot.sides.parts(CellSide::Right);
             let lifted = lift(&mut self.items, lines_from, right, rows);
             self.items.extend_lines(lifted);
@@ -431,13 +433,17 @@ impl Layout<'_> {
     }
 
     /// The band of a filled cell's top margin, below its top border and between the inner
-    /// edges of its side borders, in the cell's fill color, which Word paints again after the
+    /// edges of its side borders, in the cell's fill, which Word paints again after the
     /// borders of the row: down from the content's top `inner` by the margin, or from the drawn
     /// lower edge of the cell's top line below `top`, also for a cell that continues a merged
     /// region at the top of a page ([`decisions::top_band_rows`]). A cell with cell spacing has
     /// none.
-    fn top_band(&self, slot: &Slot, (top, inner): (RowTop, Length)) -> Option<Rect> {
-        let color = super::rows::cell_fill_color(slot)?;
+    fn top_band(
+        &self,
+        slot: &Slot,
+        (top, inner): (RowTop, Length),
+    ) -> Option<(Length, Length, Length, Length, ShadingFill)> {
+        let fill = super::rows::cell_fill(slot)?;
         if slot.gaps.is_some() {
             return None;
         }
@@ -474,13 +480,7 @@ impl Layout<'_> {
                 .edge(CellSide::Right, LineEdge::Inner)
                 .unwrap_or(slot.right),
         );
-        Some(Rect {
-            x: x0,
-            y: y0,
-            width: x1 - x0,
-            height: y1 - y0,
-            color,
-        })
+        Some((x0, y0, x1 - x0, y1 - y0, fill))
     }
 
     /// The left and right ends of the horizontal lines of a cell: the outer edges of the
@@ -1308,7 +1308,7 @@ impl Layout<'_> {
             OutlineEnd,
         ),
     ) {
-        let Some(color) = (spacing > Length::ZERO && bottom > top)
+        let Some(fill) = (spacing > Length::ZERO && bottom > top)
             .then(|| shape.grid.table_shading(index))
             .flatten()
         else {
@@ -1341,7 +1341,7 @@ impl Layout<'_> {
             outer_left,
             outer_right,
             row_continues: matches!(end, OutlineEnd::Row),
-            color,
+            fill,
         };
         for slot in slots {
             self.cell_gutters(slot, band);
@@ -1395,13 +1395,8 @@ impl Layout<'_> {
         ];
         for (x0, y0, x1, y1) in rects.into_iter().flatten() {
             if x1 > x0 && y1 > y0 {
-                self.items.push(Item::Rect(Rect {
-                    x: x0,
-                    y: y0,
-                    width: x1 - x0,
-                    height: y1 - y0,
-                    color: band.color,
-                }));
+                self.items
+                    .push(shading_fill_item((x0, y0, x1 - x0, y1 - y0), band.fill));
             }
         }
     }
@@ -2425,7 +2420,7 @@ struct GutterBand {
     outer_left: Length,
     outer_right: Length,
     row_continues: bool,
-    color: Rgb,
+    fill: ShadingFill,
 }
 
 /// Where a side line of a table with cell spacing is cut for the part of it that one call of

@@ -9,8 +9,8 @@ use f_office_xml::enumeration::{Values, another, own};
 
 use super::border::read_borders;
 use super::{
-    Borders, Color, FrameMark, FramePr, NamedSides, RunProps, SetIn, overlay, read_own_shading,
-    value_of,
+    Borders, Color, FrameMark, FramePr, NamedSides, RunProps, SetIn, ShadingFill, ShadingPattern,
+    overlay, read_own_shading_full, value_of,
 };
 use crate::ns::W;
 use crate::numbers;
@@ -731,6 +731,9 @@ pub struct ParaProps {
     pub named_sides: Option<Box<NamedSides>>,
     /// The fill behind the paragraph (`w:shd`).
     pub shading: Option<Color>,
+    /// The stripe or cross shading pattern behind the paragraph (`w:shd`), paired with
+    /// [`Self::shading`].
+    pub(crate) shading_pattern: Option<ShadingPattern>,
     /// The list reference (`w:numId`): the list of the paragraph, or the removal of its
     /// styles' list.
     pub numbering: Option<ListRef>,
@@ -925,6 +928,7 @@ impl ParaProps {
             borders,
             named_sides,
             shading,
+            shading_pattern,
             numbering,
             numbering_level,
             frame,
@@ -946,7 +950,10 @@ impl ParaProps {
         overlay(&mut self.outline_level, outline_level.as_ref());
         overlay(&mut self.borders, borders.as_ref());
         NamedSides::overlay(&mut self.named_sides, named_sides.as_deref());
-        overlay(&mut self.shading, shading.as_ref());
+        if shading.is_some() {
+            self.shading = *shading;
+            self.shading_pattern = *shading_pattern;
+        }
         overlay(&mut self.numbering, numbering.as_ref());
         overlay(&mut self.numbering_level, numbering_level.as_ref());
         FramePr::overlay(&mut self.frame, frame.as_deref());
@@ -954,6 +961,11 @@ impl ParaProps {
         self.mark.apply(mark);
         overlay(&mut self.mark_style, mark_style.as_ref());
         overlay(&mut self.mark_change, mark_change.as_ref());
+    }
+
+    /// The drawn shading fill behind the paragraph, if any.
+    pub(crate) const fn shading_fill(&self) -> Option<ShadingFill> {
+        ShadingFill::of(self.shading, self.shading_pattern)
     }
 
     /// Overlays alignment, kashida, distribute, text-alignment, and text-direction fields.
@@ -1238,7 +1250,7 @@ impl ParaProps {
                 self.borders = Some(Box::new(borders));
                 self.named_sides = Some(Box::new(sides));
             }
-            "shd" => self.shading = read_own_shading(reader, child),
+            "shd" => (self.shading, self.shading_pattern) = read_own_shading_full(reader, child),
             "numPr" => {
                 let (list, level) = read_numbering(reader, child);
                 self.numbering = list.or(self.numbering.take());

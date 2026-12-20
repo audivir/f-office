@@ -3,7 +3,7 @@
 use f_office_drawingml::color::{LightnessStep, SchemeSlot};
 use f_office_paint::Rgb;
 use f_office_units::scale::THOUSANDTHS;
-use f_office_xml::enumeration::{Values, another, own};
+use f_office_xml::enumeration::{Values, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::ns::W;
@@ -41,18 +41,96 @@ impl Color {
 /// White, as the red, green and blue of a [`Color::Rgb`].
 pub const WHITE: [u8; 3] = [u8::MAX; 3];
 
-/// A pattern of shading: none, or the share in thousandths of the foreground color over the
-/// fill.
+/// One of the 12 WordprocessingML stripe and cross shading patterns (`ST_Shd`, ECMA-376 Part 1,
+/// 17.18.78), in schema order matching [`crate::params::SHADING_PATTERN_BITMAPS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum StripeKind {
+    /// `horzStripe` — horizontal stripes.
+    HorzStripe,
+    /// `vertStripe` — vertical stripes.
+    VertStripe,
+    /// `reverseDiagStripe` — reverse diagonal stripes.
+    ReverseDiagStripe,
+    /// `diagStripe` — diagonal stripes.
+    DiagStripe,
+    /// `horzCross` — horizontal cross (4×4 checkerboard in Word for Windows).
+    HorzCross,
+    /// `diagCross` — diagonal cross.
+    DiagCross,
+    /// `thinHorzStripe` — thin horizontal stripes.
+    ThinHorzStripe,
+    /// `thinVertStripe` — thin vertical stripes.
+    ThinVertStripe,
+    /// `thinReverseDiagStripe` — thin reverse diagonal stripes.
+    ThinReverseDiagStripe,
+    /// `thinDiagStripe` — thin diagonal stripes.
+    ThinDiagStripe,
+    /// `thinHorzCross` — thin horizontal cross.
+    ThinHorzCross,
+    /// `thinDiagCross` — thin diagonal cross.
+    ThinDiagCross,
+}
+
+impl StripeKind {
+    /// Zero-based index into [`crate::params::SHADING_PATTERN_BITMAPS`].
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// A resolved stripe or cross shading pattern (`w:shd`) with its foreground (`w:color`, black when
+/// automatic) and background (`w:fill`, white when automatic) colors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct ShadingPattern {
+    /// Which of the 12 stripe/cross bitmaps to tile.
+    pub(crate) kind: StripeKind,
+    /// Foreground color (`w:color`), black when omitted or `auto`.
+    pub(crate) foreground: Rgb,
+    /// Background color (`w:fill`), white when omitted or `auto`.
+    pub(crate) background: Rgb,
+}
+
+/// A drawn shading fill: either a solid color (`clear`, `solid`, or a `pct*` foreground/background
+/// mix) or a tiled 8×8 stripe/cross pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum ShadingFill {
+    /// Solid fill color.
+    Solid(Rgb),
+    /// Tiled 8×8 stripe or cross pattern.
+    Pattern(ShadingPattern),
+}
+
+impl ShadingFill {
+    /// Resolves a `(color, pattern)` shading pair into a drawn fill, or `None` when unset or
+    /// explicitly cleared.
+    pub(crate) const fn of(color: Option<Color>, pattern: Option<ShadingPattern>) -> Option<Self> {
+        if let Some(pattern) = pattern {
+            Some(Self::Pattern(pattern))
+        } else if let Some(color) = color {
+            match color.rgb() {
+                Some(rgb) => Some(Self::Solid(rgb)),
+                None => None,
+            }
+        } else {
+            None
+        }
+    }
+}
+
+/// A pattern of shading: none, a foreground share in thousandths over the fill, or a tiled
+/// stripe/cross pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Pattern {
     /// No shading (`nil`).
     Nil,
     /// The share of the foreground color.
     Share(i64),
+    /// One of the 12 tiled stripe or cross patterns.
+    Stripe(StripeKind),
 }
 
-/// `ST_Shd`: the percent patterns as their share in [`SHADING_SHARES`], and the stripes and
-/// crosses as the fill alone. A missing pattern is `clear`.
+/// `ST_Shd`: the percent patterns as their share in [`SHADING_SHARES`], and the 12 stripe and
+/// cross patterns as their [`StripeKind`]. A missing pattern is `clear`.
 pub(super) const SHADING: &Values<Pattern> = &Values::new(&[
     own("nil", Pattern::Nil),
     own("clear", Pattern::Share(0)),
@@ -80,54 +158,105 @@ pub(super) const SHADING: &Values<Pattern> = &Values::new(&[
     own(SHADING_SHARES[20].0, Pattern::Share(SHADING_SHARES[20].1)),
     own(SHADING_SHARES[21].0, Pattern::Share(SHADING_SHARES[21].1)),
     own(SHADING_SHARES[22].0, Pattern::Share(SHADING_SHARES[22].1)),
-    another("horzStripe", Pattern::Share(0)),
-    another("vertStripe", Pattern::Share(0)),
-    another("reverseDiagStripe", Pattern::Share(0)),
-    another("diagStripe", Pattern::Share(0)),
-    another("horzCross", Pattern::Share(0)),
-    another("diagCross", Pattern::Share(0)),
-    another("thinHorzStripe", Pattern::Share(0)),
-    another("thinVertStripe", Pattern::Share(0)),
-    another("thinReverseDiagStripe", Pattern::Share(0)),
-    another("thinDiagStripe", Pattern::Share(0)),
-    another("thinHorzCross", Pattern::Share(0)),
-    another("thinDiagCross", Pattern::Share(0)),
+    own("horzStripe", Pattern::Stripe(StripeKind::HorzStripe)),
+    own("vertStripe", Pattern::Stripe(StripeKind::VertStripe)),
+    own(
+        "reverseDiagStripe",
+        Pattern::Stripe(StripeKind::ReverseDiagStripe),
+    ),
+    own("diagStripe", Pattern::Stripe(StripeKind::DiagStripe)),
+    own("horzCross", Pattern::Stripe(StripeKind::HorzCross)),
+    own("diagCross", Pattern::Stripe(StripeKind::DiagCross)),
+    own(
+        "thinHorzStripe",
+        Pattern::Stripe(StripeKind::ThinHorzStripe),
+    ),
+    own(
+        "thinVertStripe",
+        Pattern::Stripe(StripeKind::ThinVertStripe),
+    ),
+    own(
+        "thinReverseDiagStripe",
+        Pattern::Stripe(StripeKind::ThinReverseDiagStripe),
+    ),
+    own(
+        "thinDiagStripe",
+        Pattern::Stripe(StripeKind::ThinDiagStripe),
+    ),
+    own("thinHorzCross", Pattern::Stripe(StripeKind::ThinHorzCross)),
+    own("thinDiagCross", Pattern::Stripe(StripeKind::ThinDiagCross)),
 ]);
 
-/// Reads the fill of a shading element (`w:shd`): its background `w:fill`, with the share of
-/// its foreground `w:color` that the pattern `w:val` gives, such as 20% for `pct20`, 12.5% for
-/// `pct12` and all of it for `solid`. No fill, or a clear one, gives `None`, and so does
-/// `w:val="nil"`.
+/// Reads the solid fill color of a shading element (`w:shd`), returning [`Color::Auto`] for a
+/// stripe/cross pattern (which carries no single solid color) and `None` for no fill or `nil`.
+#[cfg(test)]
 pub(crate) fn read_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
+    read_shading_full(reader, node).0
+}
+
+/// Reads the full fill of a shading element (`w:shd`): a solid color (from `clear`, `solid`, or a
+/// `pct*` mix), or `(Some(Color::Auto), Some(pattern))` for any of the 12 stripe/cross patterns,
+/// or `(None, None)` for no fill or `w:val="nil"`.
+pub(crate) fn read_shading_full(
+    reader: &mut PartReader,
+    node: NodeId,
+) -> (Option<Color>, Option<ShadingPattern>) {
     let pattern = reader.enumeration(node, "val", SHADING);
-    shading_fill(reader.doc, node, pattern)
+    shading_fill_full(reader.doc, node, pattern)
 }
 
 /// The fill of a shading element with the pattern `pattern` (`None` for a missing pattern or a
-/// value outside the type, read as `clear`), as [`read_shading`] says.
-fn shading_fill(doc: &Document, node: NodeId, pattern: Option<Pattern>) -> Option<Color> {
-    let share = match pattern {
-        Some(Pattern::Nil) => return None,
-        Some(Pattern::Share(share)) => share,
-        None => 0,
-    };
+/// value outside the type, read as `clear`), as [`read_shading_full`] says.
+fn shading_fill_full(
+    doc: &Document,
+    node: NodeId,
+    pattern: Option<Pattern>,
+) -> (Option<Color>, Option<ShadingPattern>) {
     let color = |name| match doc.attribute(node, Some(W), name).map(parse_color) {
         Some(Color::Rgb(rgb)) => Some(rgb),
         _ => None,
     };
     let fill = color("fill");
+    let share = match pattern {
+        Some(Pattern::Nil) => return (None, None),
+        Some(Pattern::Stripe(kind)) => {
+            let [fr, fg, fb] = color("color").unwrap_or([0; 3]);
+            let [br, bg, bb] = fill.unwrap_or(WHITE);
+            return (
+                Some(Color::Auto),
+                Some(ShadingPattern {
+                    kind,
+                    foreground: Rgb {
+                        r: fr,
+                        g: fg,
+                        b: fb,
+                    },
+                    background: Rgb {
+                        r: br,
+                        g: bg,
+                        b: bb,
+                    },
+                }),
+            );
+        }
+        Some(Pattern::Share(share)) => share,
+        None => 0,
+    };
     if share == 0 {
-        return fill.map(Color::Rgb);
+        return (fill.map(Color::Rgb), None);
     }
     // An automatic foreground is black, also over a dark background, and an automatic
     // background white.
     let front = color("color").unwrap_or([0; 3]);
     let back = fill.unwrap_or(WHITE);
-    Some(Color::Rgb([
-        mix(front[0], back[0], share),
-        mix(front[1], back[1], share),
-        mix(front[2], back[2], share),
-    ]))
+    (
+        Some(Color::Rgb([
+            mix(front[0], back[0], share),
+            mix(front[1], back[1], share),
+            mix(front[2], back[2], share),
+        ])),
+        None,
+    )
 }
 
 /// One channel of a shading's fill: the background `back` moved toward the foreground `front`
@@ -142,18 +271,23 @@ fn mix(front: u8, back: u8, share: i64) -> u8 {
 
 /// Reads a shading element (`w:shd`) that can replace the fill that its element would inherit:
 /// a paragraph's, a run's or a table cell's own, a style's over the style that it is based on, or
-/// a table style region's over the style's fill of the whole table. It gives the fill of
-/// [`read_shading`]; else nothing for a `nil` pattern, which leaves the inherited fill; else what
-/// the part's target reads a shading without a fill of its own as, by whether its foreground
-/// `w:color` is a color of its own ([`crate::reader::settings::OwnShadings::without_fill`]). An
-/// automatic fill there replaces the inherited fill and draws none.
-pub(crate) fn read_own_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
+/// a table style region's over the style's fill of the whole table. It gives the fill and optional
+/// stripe/cross pattern of [`read_shading_full`]; else nothing for a `nil` pattern, which leaves
+/// the inherited fill; else what the part's target reads a shading without a fill of its own as,
+/// by whether its foreground `w:color` is a color of its own
+/// ([`crate::reader::settings::OwnShadings::without_fill`]). An automatic fill without a pattern
+/// replaces the inherited fill and draws none.
+pub(crate) fn read_own_shading_full(
+    reader: &mut PartReader,
+    node: NodeId,
+) -> (Option<Color>, Option<ShadingPattern>) {
     let pattern = reader.enumeration(node, "val", SHADING);
-    if let Some(fill) = shading_fill(reader.doc, node, pattern) {
-        return Some(fill);
+    let (fill, stripe) = shading_fill_full(reader.doc, node, pattern);
+    if fill.is_some() || stripe.is_some() {
+        return (fill, stripe);
     }
     if pattern == Some(Pattern::Nil) {
-        return None;
+        return (None, None);
     }
     let own_color = matches!(
         reader
@@ -162,7 +296,7 @@ pub(crate) fn read_own_shading(reader: &mut PartReader, node: NodeId) -> Option<
             .map(parse_color),
         Some(Color::Rgb(_))
     );
-    reader.own_shadings().without_fill(own_color)
+    (reader.own_shadings().without_fill(own_color), None)
 }
 
 /// The 16 colors that a highlight names (`ST_HighlightColor`), in one fixed order: a table of

@@ -13,8 +13,8 @@ use crate::numbers;
 use crate::on_off;
 use crate::params::{MAX_GRID_COLUMNS, TABLE_LOOK_BITS};
 use crate::props::{
-    ANCHOR, Align, Anchor, Border, Color, X_ALIGN, XAlign, Y_ALIGN, YAlign, overlay,
-    read_own_shading, read_shading, read_table_border,
+    ANCHOR, Align, Anchor, Border, Color, ShadingPattern, X_ALIGN, XAlign, Y_ALIGN, YAlign,
+    overlay, read_own_shading_full, read_shading_full, read_table_border,
 };
 use crate::reader::{PartReader, val};
 use crate::source_span::SourceSpan;
@@ -497,6 +497,8 @@ pub struct TableProps {
     /// The shading of the whole table (`w:shd`), drawn in the cell-spacing gutters when
     /// `w:tblCellSpacing` is positive.
     pub shading: Option<TableShading>,
+    /// The stripe or cross shading pattern of `w:shd`, paired with [`Self::shading`].
+    pub(crate) shading_pattern: Option<ShadingPattern>,
 }
 
 /// A resolved whole-table shading entry (`w:tblPr/w:shd` or `w:tblPrEx/w:shd`).
@@ -576,6 +578,7 @@ impl TableProps {
             cell_spacing,
             right_to_left,
             shading,
+            shading_pattern,
         } = other;
         overlay(&mut self.placement, placement.as_ref());
         overlay(&mut self.width, width.as_ref());
@@ -590,7 +593,10 @@ impl TableProps {
         overlay(&mut self.column_band, column_band.as_ref());
         overlay(&mut self.cell_spacing, cell_spacing.as_ref());
         overlay(&mut self.right_to_left, right_to_left.as_ref());
-        overlay(&mut self.shading, shading.as_ref());
+        if shading.is_some() {
+            self.shading = *shading;
+            self.shading_pattern = *shading_pattern;
+        }
     }
 
     /// Whether a table of these properties is laid out as a table of the properties `other`:
@@ -598,11 +604,12 @@ impl TableProps {
     /// cell-spacing gutter fills and not geometry.
     #[must_use]
     pub fn lays_out_as(&self, other: &Self) -> bool {
-        if self.shading == other.shading {
+        if self.shading == other.shading && self.shading_pattern == other.shading_pattern {
             return self == other;
         }
         let same_shading = Self {
             shading: self.shading,
+            shading_pattern: self.shading_pattern,
             ..other.clone()
         };
         *self == same_shading
@@ -630,7 +637,11 @@ impl TableProps {
                 "tblpPr" => props.placement = Some(TablePlacement::read(reader, child)),
                 "bidiVisual" => props.right_to_left = Some(on_off::element(doc, child, W)),
                 "tblCellSpacing" => props.cell_spacing = cell_spacing(reader, child),
-                "shd" => props.shading = Some(TableShading::of(read_shading(reader, child))),
+                "shd" => {
+                    let (color, pattern) = read_shading_full(reader, child);
+                    props.shading = Some(TableShading::of(color));
+                    props.shading_pattern = pattern;
+                }
                 _ => {}
             }
         }
@@ -859,6 +870,8 @@ pub struct Cell {
     /// own always, and a shading without a fill as the target reads it, an automatic fill
     /// drawing none.
     pub shading: Option<Color>,
+    /// The cell's own stripe or cross shading pattern (`w:shd`), paired with [`Self::shading`].
+    pub(crate) shading_pattern: Option<ShadingPattern>,
     /// The tracked deletion of the cell (`w:cellDel`), which shows a balloon.
     pub deletion: Option<CellDeletion>,
     /// Whether the cell's end-of-cell mark takes no room in the row (`w:hideMark`).
@@ -914,6 +927,7 @@ impl Default for Cell {
             align: None,
             direction: TextDirection::Upright,
             shading: None,
+            shading_pattern: None,
             deletion: None,
             hide_mark: false,
             fit_text: false,
@@ -968,7 +982,9 @@ impl Cell {
                         .enumeration(child, "val", TEXT_DIRECTION)
                         .unwrap_or_default();
                 }
-                "shd" => self.shading = read_own_shading(reader, child),
+                "shd" => {
+                    (self.shading, self.shading_pattern) = read_own_shading_full(reader, child)
+                }
                 "hideMark" => {
                     self.hide_mark = on_off::element(doc, child, W);
                 }

@@ -2425,7 +2425,7 @@ fn warned_once(part: &str, feature: crate::warnings::Feature) -> (Warning, u32) 
 }
 
 #[test]
-fn table_shading_gives_no_feature_warning_and_warns_only_of_unsupported_patterns() {
+fn table_shading_gives_no_feature_or_value_warnings_for_solid_percent_or_stripe_patterns() {
     let table = |shading: &str, row_shading: &str| {
         format!(
             r#"<w:tbl><w:tblPr><w:tblStyle w:val="Shaded"/>{shading}</w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tblPrEx>{row_shading}</w:tblPrEx><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{TEXT}</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p/>"#
@@ -2437,12 +2437,9 @@ fn table_shading_gives_no_feature_warning_and_warns_only_of_unsupported_patterns
     assert_eq!(feature_and_value_warnings(&table(fill, ""), ""), vec![]);
     assert_eq!(feature_and_value_warnings(&table("", pattern), ""), vec![]);
     assert_eq!(feature_and_value_warnings(&table("", ""), fill), vec![]);
-    // A pattern of stripes warns of its value, just like cell shading.
-    assert!(
-        feature_and_value_warnings(&table(stripes, ""), "")
-            .iter()
-            .any(|(w, _)| matches!(w, Warning::ValueNotSupported { .. }))
-    );
+    assert_eq!(feature_and_value_warnings(&table(stripes, ""), ""), vec![]);
+    assert_eq!(feature_and_value_warnings(&table("", stripes), ""), vec![]);
+    assert_eq!(feature_and_value_warnings(&table("", ""), stripes), vec![]);
     // No fill and no pattern give no warning.
     for none in [
         r#"<w:shd w:val="clear" w:color="auto" w:fill="auto"/>"#,

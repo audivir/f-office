@@ -12,15 +12,18 @@ use f_office_drawingml::shape::ShapeItems;
 use f_office_effects::{Picture, Pixels, Scene};
 use f_office_paint::{
     FillRule, Image, ImageColor, ImageFormat, InkConversion, Item, Opacity, PathCommand, Point,
-    Rgb, TilingItem, divided_by_alpha,
+    Rect, Rgb, TilingItem, divided_by_alpha,
 };
+use f_office_units::Length;
 use f_office_units::scale::DRAWING_WHOLE;
 
 use crate::params::{
     PATTERN_BITMAPS, PATTERN_CELL, PATTERN_CELL_PIXELS, PATTERN_CELLS,
     PATTERN_OPACITY_INVERSE_BITS, PATTERN_OPACITY_ROUND_TRIPS, PATTERN_THIRD_COLOR_BESIDE_SHARE,
-    PATTERN_THIRD_COLOR_PRESETS, PATTERN_THIRD_COLOR_SET_SHARE,
+    PATTERN_THIRD_COLOR_PRESETS, PATTERN_THIRD_COLOR_SET_SHARE, SHADING_PATTERN_BITMAPS,
+    SHADING_PATTERN_CELL,
 };
+use crate::props::{ShadingFill, ShadingPattern};
 
 /// The largest value of a channel or an alpha, the largest value of a byte.
 const FULL: i64 = (1 << u8::BITS) - 1;
@@ -200,6 +203,90 @@ pub(crate) fn tiling(commands: Vec<PathCommand>, fill_rule: FillRule, image: Ima
         None,
         image,
     ))
+}
+
+/// The picture of one WordprocessingML stripe or cross shading pattern (`ST_Shd`): eight by eight
+/// pixels, one pixel per cell, set bits in the foreground color and clear bits in the background
+/// color.
+fn shading_picture(pattern: ShadingPattern) -> Image {
+    let rows = SHADING_PATTERN_BITMAPS[pattern.kind.index()];
+    let fg = [
+        pattern.foreground.r,
+        pattern.foreground.g,
+        pattern.foreground.b,
+        u8::MAX,
+    ];
+    let bg = [
+        pattern.background.r,
+        pattern.background.g,
+        pattern.background.b,
+        u8::MAX,
+    ];
+    let mut rgba = Vec::with_capacity(PATTERN_CELLS * PATTERN_CELLS);
+    for row in rows {
+        for cell in 0..PATTERN_CELLS {
+            let bit = LEFT_CELL >> cell;
+            rgba.push(if row & bit != 0 { fg } else { bg });
+        }
+    }
+    let side = u32::try_from(PATTERN_CELLS).unwrap_or(u32::MAX);
+    let picture = Picture {
+        width: side,
+        height: side,
+        scene: Scene::Pixels(Pixels::new(rgba)),
+    };
+    Image {
+        format: ImageFormat::EffectPicture,
+        data: picture.encode().into(),
+        opacity: Opacity::FULL,
+        color: ImageColor::Original,
+        inks: InkConversion::EmbeddedProfile,
+    }
+}
+
+/// The closed rectangle path for `(x, y, width, height)`.
+pub(crate) fn rect_path(
+    (x, y, width, height): (Length, Length, Length, Length),
+) -> Vec<PathCommand> {
+    vec![
+        PathCommand::MoveTo(Point { x, y }),
+        PathCommand::LineTo(Point { x: x + width, y }),
+        PathCommand::LineTo(Point {
+            x: x + width,
+            y: y + height,
+        }),
+        PathCommand::LineTo(Point { x, y: y + height }),
+        PathCommand::Close,
+    ]
+}
+
+/// A paint item filling the rectangle `(x, y, width, height)` with `fill`: a solid [`Item::Rect`]
+/// or a page-anchored [`Item::Tiling`] repeating the 8×8 WordprocessingML shading bitmap every
+/// eight [`SHADING_PATTERN_CELL`] dots (`0.96 pt`).
+pub(crate) fn shading_fill_item(
+    (x, y, width, height): (Length, Length, Length, Length),
+    fill: ShadingFill,
+) -> Item {
+    match fill {
+        ShadingFill::Solid(color) => Item::Rect(Rect {
+            x,
+            y,
+            width,
+            height,
+            color,
+        }),
+        ShadingFill::Pattern(pattern) => {
+            let step = SHADING_PATTERN_CELL * i64::from(u8::BITS);
+            Item::Tiling(TilingItem::new(
+                rect_path((x, y, width, height)),
+                FillRule::NonZero,
+                Point::default(),
+                (step, step),
+                None,
+                shading_picture(pattern),
+            ))
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1132,12 +1132,41 @@ pub const CHART_LINES_CATEGORY_TOP_PARTS: i64 = 2;
 /// - status: measured
 pub const CHART_MULTI_LEVEL_PAD: Length = point_parts(75, PERCENT);
 /// The side of one cell of a preset pattern's eight by eight cells (`a:pattFill`) on the page,
+/// The side of one cell of a DrawingML preset pattern (`a:pattFill`) on Word for Windows, 0.75 pt,
 /// so that the pattern repeats every 8 cells, 6 pt, across and down from the page's top left
 /// corner, on shapes and charts alike.
 ///
 /// - unit: hundredths of a point
 /// - status: measured
 pub const PATTERN_CELL: Length = point_parts(75, PERCENT);
+/// The side of one cell of a WordprocessingML stripe or cross shading pattern (`w:shd`), 0.12 pt
+/// (one 600 DPI device dot), so that the 8×8 tile repeats every 0.96 pt across and down from the
+/// page's top left corner on cells, gutters, paragraphs and runs alike.
+///
+/// - unit: hundredths of a point
+/// - status: measured
+pub const SHADING_PATTERN_CELL: Length = point_parts(12, PERCENT);
+/// The cells of each of the 12 WordprocessingML stripe and cross shading patterns (`ST_Shd`,
+/// ECMA-376 Part 1, 17.18.78), in schema order: eight rows from the top, the highest bit the left
+/// cell, a set bit a cell of the foreground color (`w:color`) and a clear bit one of the
+/// background color (`w:fill`).
+///
+/// - unit: 8x8 bit masks
+/// - status: measured
+pub const SHADING_PATTERN_BITMAPS: [[u8; PATTERN_CELLS]; 12] = [
+    [0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00], // horzStripe
+    [0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0, 0xF0], // vertStripe
+    [0xF0, 0x78, 0x3C, 0x1E, 0x0F, 0x87, 0xC3, 0xE1], // reverseDiagStripe
+    [0x0F, 0x1E, 0x3C, 0x78, 0xF0, 0xE1, 0xC3, 0x87], // diagStripe
+    [0xF0, 0xF0, 0xF0, 0xF0, 0x0F, 0x0F, 0x0F, 0x0F], // horzCross
+    [0xFF, 0x7E, 0x3C, 0x7E, 0xFF, 0xE7, 0xC3, 0xE7], // diagCross
+    [0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00], // thinHorzStripe
+    [0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0], // thinVertStripe
+    [0xC0, 0x60, 0x30, 0x18, 0x0C, 0x06, 0x03, 0x81], // thinReverseDiagStripe
+    [0x03, 0x06, 0x0C, 0x18, 0x30, 0x60, 0xC0, 0x81], // thinDiagStripe
+    [0xFF, 0xFF, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0, 0xC0], // thinHorzCross
+    [0xD8, 0x70, 0x70, 0xD8, 0x8D, 0x07, 0x07, 0x8D], // thinDiagCross
+];
 /// The cells on each side of a preset pattern, each row one byte with a bit for each cell, so
 /// that the picture of a preset has eight by eight cells.
 ///

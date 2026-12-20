@@ -12,7 +12,7 @@ use crate::body::{Content, Paragraph};
 use crate::grid::LineRounding;
 use crate::lines::{Frame, Line, LineEnd, Piece, break_lines};
 use crate::props::{
-    Border, Borders, Color, DashStyle, FrameMark, HtmlAutoSpacing, LineSpacing, ListRef, ParaProps,
+    Border, Borders, DashStyle, FrameMark, HtmlAutoSpacing, LineSpacing, ListRef, ParaProps,
     RunProps,
 };
 use crate::quirks::Quirks;
@@ -530,10 +530,10 @@ fn paragraph_at<'a>(
     paragraphs.get(index).copied().zip(resolved.get(index))
 }
 
-/// The color of a shaded paragraph's fill. A white fill is a fill like any other: it covers
+/// The drawn fill of a shaded paragraph. A white fill is a fill like any other: it covers
 /// the drawings behind the text under it.
-fn paragraph_fill(props: &ParaProps) -> Option<Rgb> {
-    props.shading.and_then(Color::rgb)
+fn paragraph_fill(props: &ParaProps) -> Option<crate::props::ShadingFill> {
+    props.shading_fill()
 }
 
 /// Whether a paragraph has a border line of its own on some side, or a fill.
@@ -4335,7 +4335,7 @@ impl Layout<'_> {
         props: &ParaProps,
     ) -> Option<FillAbove> {
         self.drawings_under_fill = None;
-        let color = paragraph_fill(props)?;
+        let fill = paragraph_fill(props)?;
         let part_top = entry
             .filter(|entry| !self.items.holds_fills(*entry))
             .and_then(|_| self.part_top());
@@ -4378,7 +4378,10 @@ impl Layout<'_> {
             y,
             width: right - left,
             height: bottom - y,
-            color,
+            color: match fill {
+                crate::props::ShadingFill::Solid(color) => color,
+                crate::props::ShadingFill::Pattern(pattern) => pattern.background,
+            },
         };
         let at = (self.output.pages.len(), self.column_index);
         let group = border_group(props);
@@ -4391,9 +4394,11 @@ impl Layout<'_> {
         // from starting on that page no more than its line number does.
         let only_empty = self.page_from_break == Some(self.output.pages.len())
             && self.items.count() == self.break_numbers.0;
-        let place = self
-            .items
-            .put_paragraph_fill(entry, Item::Rect(rect.clone()));
+        let item = super::pattern_fills::shading_fill_item(
+            (rect.x, rect.y, rect.width, rect.height),
+            fill,
+        );
+        let place = self.items.put_paragraph_fill(entry, item);
         if only_empty {
             self.break_numbers.0 = self.items.count();
         }
@@ -4432,9 +4437,10 @@ impl Layout<'_> {
         );
         if let Some(end) =
             super::decisions::next_fill_reach(&self.context.quirks, &meet.above.rect, space_end)
-            && let Some(reached) = self.items.fill_at_mut(meet.above.place, &meet.above.rect)
+            && self
+                .items
+                .extend_fill_to(meet.above.place, &meet.above.rect, end)
         {
-            reached.height = end - reached.y;
             if next_top < next.y {
                 next.height += next.y - next_top;
                 next.y = next_top;

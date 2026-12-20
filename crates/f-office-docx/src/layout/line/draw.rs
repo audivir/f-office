@@ -1720,7 +1720,7 @@ impl Layout<'_> {
         };
         let span = (x, x + width);
         let band = self.run_background_band(origin, origin.baseline, &face);
-        marks.push_background(face.background, span, band);
+        marks.push_background(face.background_fill(), span, band);
         if face.lines.under == crate::props::Underline::None {
             marks.break_underline();
         } else {
@@ -1748,7 +1748,7 @@ impl Layout<'_> {
                 _ => None,
             };
             face.and_then(|i| faces.get(i))
-                .is_some_and(|f| f.background.is_some())
+                .is_some_and(|f| f.background_fill().is_some())
         })
     }
 
@@ -2232,7 +2232,7 @@ impl Layout<'_> {
             return;
         };
         let band = self.run_background_band(origin, baseline, face);
-        marks.push_background(face.background, span, band);
+        marks.push_background(face.background_fill(), span, band);
         if let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {

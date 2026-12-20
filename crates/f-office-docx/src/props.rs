@@ -19,8 +19,13 @@ pub use border::{
 pub(crate) use border::{
     BORDER_NAMES, dash_of, read_border, read_border_as, read_line_style, read_table_border,
 };
+#[cfg(test)]
+pub(crate) use color::read_shading;
 pub use color::{Color, HighlightColor, WHITE};
-pub(crate) use color::{Highlight, parse_color, read_own_shading, read_page_color, read_shading};
+pub(crate) use color::{
+    Highlight, ShadingFill, ShadingPattern, parse_color, read_own_shading_full, read_page_color,
+    read_shading_full,
+};
 pub use frame::{FrameMark, FramePr, FrameWrap};
 pub(crate) use paragraph::TabMark;
 pub use paragraph::{

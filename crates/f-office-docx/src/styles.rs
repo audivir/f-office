@@ -18,8 +18,8 @@ use crate::on_off;
 use crate::params;
 use crate::props::{
     Alignment, BidiFallback, Color, EastAsianScript, FontRef, HtmlAutoSpacing, LineSpacing,
-    ListRef, ParaProps, RunProps, ThemeBidiScript, UNDERLINE, Underline, read_own_shading,
-    theme_latin_script,
+    ListRef, ParaProps, RunProps, ShadingPattern, ThemeBidiScript, UNDERLINE, Underline,
+    read_own_shading_full, theme_latin_script,
 };
 use crate::reader::PartReader;
 use crate::table::{
@@ -78,6 +78,8 @@ struct Style {
     table: TableProps,
     /// The fill of a table style's cells.
     shading: Option<Color>,
+    /// The stripe or cross shading pattern of a table style's cells.
+    shading_pattern: Option<ShadingPattern>,
     /// The vertical alignment of a table style's cells.
     align: Option<VerticalAlign>,
     /// The cell margins of a table style's `w:tcPr/w:tcMar`.
@@ -96,6 +98,8 @@ pub struct RegionStyle {
     pub borders: TableBorders,
     /// The fill of the region's cells.
     pub shading: Option<Color>,
+    /// The stripe or cross shading pattern of the region's cells.
+    pub(crate) shading_pattern: Option<ShadingPattern>,
     /// The vertical alignment of the region's cells.
     pub align: Option<VerticalAlign>,
     /// The cell margins of the region's `w:tcPr/w:tcMar`.
@@ -110,13 +114,14 @@ fn cell_margins(reader: &mut PartReader, node: NodeId) -> Margins {
         .map_or_default(|m| Margins::read(reader, m))
 }
 
-/// The fill of the cells of a `w:tcPr` element, which replaces the fill of the style that the
-/// style is based on, or, in a region, the style's fill of the whole table.
-fn cell_shading(reader: &mut PartReader, node: NodeId) -> Option<Color> {
+/// The fill and optional stripe/cross pattern of the cells of a `w:tcPr` element, which replaces
+/// the fill of the style that the style is based on, or, in a region, the style's fill of the
+/// whole table.
+fn cell_shading(reader: &mut PartReader, node: NodeId) -> (Option<Color>, Option<ShadingPattern>) {
     let doc = reader.doc;
     doc.child(node, W, "tcPr")
         .and_then(|t| doc.child(t, W, "shd"))
-        .and_then(|s| read_own_shading(reader, s))
+        .map_or((None, None), |s| read_own_shading_full(reader, s))
 }
 
 /// The vertical alignment of the cells of a `w:tcPr` element, which a cell without its own
@@ -136,6 +141,7 @@ impl RegionStyle {
         self.borders.apply(&other.borders);
         if other.shading.is_some() {
             self.shading = other.shading;
+            self.shading_pattern = other.shading_pattern;
         }
         if other.align.is_some() {
             self.align = other.align;
@@ -145,6 +151,7 @@ impl RegionStyle {
 
     fn read(reader: &mut PartReader, node: NodeId) -> Self {
         let doc = reader.doc;
+        let (shading, shading_pattern) = cell_shading(reader, node);
         Self {
             para: doc
                 .child(node, W, "pPr")
@@ -156,7 +163,8 @@ impl RegionStyle {
                 .child(node, W, "tcPr")
                 .and_then(|t| doc.child(t, W, "tcBorders"))
                 .map_or_default(|b| TableBorders::read(reader, b)),
-            shading: cell_shading(reader, node),
+            shading,
+            shading_pattern,
             align: cell_align(reader, node),
             margins: cell_margins(reader, node),
         }
@@ -175,6 +183,8 @@ pub struct TableStyle {
     pub run: RunProps,
     /// The fill of the table's cells.
     pub shading: Option<Color>,
+    /// The stripe or cross shading pattern of the table's cells.
+    pub(crate) shading_pattern: Option<ShadingPattern>,
     /// The vertical alignment of the table's cells.
     pub align: Option<VerticalAlign>,
     /// The cell margins set on the table style's `w:tcPr/w:tcMar` (and its active regions).
@@ -205,6 +215,7 @@ impl TableStyle {
             para: self.para.clone(),
             run: self.run.clone(),
             shading: self.shading,
+            shading_pattern: self.shading_pattern,
             align: self.align,
             cell_margins: self.cell_margins,
             ..Self::default()
@@ -218,6 +229,7 @@ impl TableStyle {
                 }
                 if region.shading.is_some() {
                     style.shading = region.shading;
+                    style.shading_pattern = region.shading_pattern;
                 }
                 if region.align.is_some() {
                     style.align = region.align;
@@ -483,6 +495,7 @@ impl Styles {
             table.margins.right = side;
             table.indent.get_or_insert(Length::ZERO);
         }
+        let (shading, shading_pattern) = cell_shading(reader, node);
         let style = Style {
             kind,
             name: name.map(Box::from),
@@ -508,7 +521,8 @@ impl Styles {
                 .child(node, W, "rPr")
                 .map_or_default(|r| RunProps::read(reader, r)),
             table,
-            shading: cell_shading(reader, node),
+            shading,
+            shading_pattern,
             align: cell_align(reader, node),
             cell_margins: cell_margins(reader, node),
             regions: doc
@@ -561,6 +575,7 @@ impl Styles {
             out.run.apply(&style.run);
             if style.shading.is_some() {
                 out.shading = style.shading;
+                out.shading_pattern = style.shading_pattern;
             }
             if style.align.is_some() {
                 out.align = style.align;

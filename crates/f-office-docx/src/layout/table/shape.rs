@@ -15,9 +15,11 @@ use super::{
 use crate::layout::Column;
 use crate::layout::decisions::{RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
-use crate::props::{Border, Color};
+use crate::props::{Border, ShadingFill};
 use crate::styles::TableStyle;
-use crate::table::{Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps};
+use crate::table::{
+    Cell, Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps, TableShading,
+};
 
 /// Where a row stands at a page break. A row that starts a page, below no row of its table,
 /// takes the line of the table's top edge; a row below the header rows that repeat at the top
@@ -1153,18 +1155,22 @@ impl<'t> TableGrid<'t> {
         span: Span<'t>,
         style: &TableStyle,
         merged_above: bool,
-    ) -> Option<Color> {
+    ) -> Option<ShadingFill> {
+        let own_or_style = |cell: &Cell, style: &TableStyle| {
+            cell.shading
+                .map(|color| (color, cell.shading_pattern))
+                .or_else(|| style.shading.map(|color| (color, style.shading_pattern)))
+        };
         let first_fill = || {
             let (start, first) = self.region_start(row, span);
-            first
-                .cell
-                .shading
-                .or(self.region_style(start, first).shading)
+            own_or_style(first.cell, &self.region_style(start, first))
         };
-        merged_above
+        let (color, pattern) = merged_above
             .then(|| self.table_rules.first_cell_fill(first_fill))
             .flatten()
-            .unwrap_or_else(|| span.cell.shading.or(style.shading))
+            .unwrap_or_else(|| own_or_style(span.cell, style))
+            .map_or((None, None), |(color, pattern)| (Some(color), pattern));
+        ShadingFill::of(color, pattern)
     }
 
     /// The row and the cell that start the merged cell that the cell `span` of `row` goes on
@@ -1749,14 +1755,17 @@ impl<'t> TableGrid<'t> {
         }
     }
 
-    /// The fill color of the table's cell-spacing gutters on `row`, from `w:tblPrEx/w:shd` over
+    /// The fill of the table's cell-spacing gutters on `row`, from `w:tblPrEx/w:shd` over
     /// the resolved table `w:tblPr/w:shd` (direct over table style).
-    pub(super) fn table_shading(&self, row: usize) -> Option<f_office_paint::Rgb> {
-        let row_shading = self
+    pub(super) fn table_shading(&self, row: usize) -> Option<ShadingFill> {
+        let (shading, pattern) = self
             .table
             .rows
             .get(row)
-            .and_then(|row| row.exceptions.shading);
-        row_shading.or(self.props.shading)?.color()?.rgb()
+            .filter(|row| row.exceptions.shading.is_some())
+            .map_or((self.props.shading, self.props.shading_pattern), |row| {
+                (row.exceptions.shading, row.exceptions.shading_pattern)
+            });
+        ShadingFill::of(shading.and_then(TableShading::color), pattern)
     }
 }

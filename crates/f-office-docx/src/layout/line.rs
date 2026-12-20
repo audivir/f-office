@@ -8,7 +8,7 @@ use f_office_units::scale::LINE;
 
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
-use crate::props::{Alignment, Color, EastAsianScript, LineSpacing, ParaProps};
+use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
 use crate::text::{FaceIndex, LineSizing};
 
 use super::Layout;
@@ -486,7 +486,7 @@ impl Layout<'_> {
     /// shading that draws a fill (`w:shd`) or a non-zero paragraph border descriptor (`w:pBdr`)
     /// omit piece splits.
     pub(super) fn piece_length(&self, props: &ParaProps) -> Option<usize> {
-        let filled = props.shading.and_then(Color::rgb).is_some();
+        let filled = props.shading_fill().is_some();
         let shaded_or_bordered = filled || props.has_border_descriptor();
         self.settings
             .mode_rules

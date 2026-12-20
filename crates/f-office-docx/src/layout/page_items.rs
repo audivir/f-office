@@ -544,26 +544,42 @@ impl PageItems {
         Some(FillPlace::Entry(entry, at))
     }
 
-    /// The rectangle of the fill at `place`, to change in place, while it is still `was`: not
-    /// when a row laid out again or a cut took it away.
-    pub(in crate::layout) fn fill_at_mut(
+    /// Extends the bottom edge of the paragraph fill at `place` (solid rect or tiled shading rect)
+    /// down to `end`, while it still matches `was`: not when a row laid out again or a cut took it
+    /// away.
+    pub(in crate::layout) fn extend_fill_to(
         &mut self,
         place: FillPlace,
         was: &f_office_paint::Rect,
-    ) -> Option<&mut f_office_paint::Rect> {
-        let item = match place {
-            FillPlace::Entry(entry, at) => self.fills_of(entry)?.get_mut(at)?,
-            FillPlace::Page(after) => {
-                let at = self.page_fills.len().checked_sub(after + 1)?;
-                self.page_fills.get_mut(at)?
-            }
+        end: f_office_units::Length,
+    ) -> bool {
+        let Some(item) = (match place {
+            FillPlace::Entry(entry, at) => self.fills_of(entry).and_then(|f| f.get_mut(at)),
+            FillPlace::Page(after) => self
+                .page_fills
+                .len()
+                .checked_sub(after + 1)
+                .and_then(|at| self.page_fills.get_mut(at)),
+        }) else {
+            return false;
         };
-        if let Item::Rect(rect) = item
-            && &*rect == was
-        {
-            Some(rect)
-        } else {
-            None
+        match item {
+            Item::Rect(rect) if &*rect == was => {
+                rect.height = end - rect.y;
+                true
+            }
+            Item::Tiling(tiling) => {
+                let expected =
+                    super::pattern_fills::rect_path((was.x, was.y, was.width, was.height));
+                if tiling.commands == expected {
+                    tiling.commands =
+                        super::pattern_fills::rect_path((was.x, was.y, was.width, end - was.y));
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
         }
     }
 

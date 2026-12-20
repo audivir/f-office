@@ -8,7 +8,10 @@ use f_office_units::Length;
 
 use super::SingleLine;
 use crate::FaceMetrics;
-use crate::props::{BidiLanguageClass, EastAsianLanguage, EastAsianScript, Strike, Underline};
+use crate::props::{
+    BidiLanguageClass, EastAsianLanguage, EastAsianScript, ShadingFill, ShadingPattern, Strike,
+    Underline,
+};
 use f_office_units::div_round;
 
 /// One font face at one size with the run settings that painting needs.
@@ -31,6 +34,9 @@ pub struct Face {
     pub lines: RunLines,
     /// The fill behind the run's text: its highlight, or else its shading.
     pub background: Option<Rgb>,
+    /// The tiled stripe or cross shading pattern behind the run's text (`w:rPr/w:shd`), when no
+    /// highlight covers it.
+    pub(crate) background_pattern: Option<ShadingPattern>,
     /// Whether [`Self::background`] came from `w:highlight` or `w:rPr/w:shd`: shading insets
     /// vertically inside an inline character border, while highlight keeps the full line band.
     pub(crate) background_source: BackgroundSource,
@@ -113,6 +119,19 @@ pub(crate) enum BackgroundSource {
     Shading,
     /// Run highlight (`w:highlight`).
     Highlight,
+}
+
+impl Face {
+    /// The drawn fill behind the run's text: solid highlight/shading or tiled shading pattern.
+    pub(crate) const fn background_fill(&self) -> Option<ShadingFill> {
+        if let Some(color) = self.background {
+            Some(ShadingFill::Solid(color))
+        } else if let Some(pattern) = self.background_pattern {
+            Some(ShadingFill::Pattern(pattern))
+        } else {
+            None
+        }
+    }
 }
 
 /// Which width unit balanced spaces and East Asian auto-space use for a [`Face`].
@@ -1653,6 +1672,7 @@ impl Face {
             color: Rgb::BLACK,
             lines: RunLines::default(),
             background: None,
+            background_pattern: None,
             background_source: BackgroundSource::Shading,
             rise: Length::ZERO,
             raised: Length::ZERO,

@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use f_office_paint::{Item, Rect, Rgb};
+use f_office_paint::Item;
 use f_office_units::{Edges, Length};
 
 use super::borders::{OutlineEnd, OutlinePart, RowTop};
@@ -19,10 +19,12 @@ use crate::layout::decisions;
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
+use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{
     CellRests, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TableTwips, TwipsRest,
 };
 use crate::numbering::ListCounters;
+use crate::props::ShadingFill;
 use crate::quirks::Quirks;
 use crate::styles::Styles;
 use crate::table::{HeightRule, VerticalAlign};
@@ -1713,7 +1715,7 @@ impl Layout<'_> {
         from: usize,
         keep: impl Fn(usize, &PlacedLine) -> bool,
     ) -> Vec<Item> {
-        let Some(color) = cell_fill_color(slot) else {
+        let Some(fill) = cell_fill(slot) else {
             return Vec::new();
         };
         let device = self.device;
@@ -1736,13 +1738,7 @@ impl Layout<'_> {
                 .map(|(_, line)| {
                     let top = device.snap(line.top - line.before);
                     let bottom = device.snap(line.top + line.height + line.after);
-                    Item::Rect(Rect {
-                        x: left,
-                        y: top,
-                        width,
-                        height: bottom - top,
-                        color,
-                    })
+                    shading_fill_item((left, top, width, bottom - top), fill)
                 })
                 .collect()
         })
@@ -1799,19 +1795,13 @@ pub(super) fn cell_fills(
     let edge = |place| decisions::fill_row_edge(quirks, place, &snap);
     for (index, slot) in slots.iter().enumerate() {
         let mut own = Vec::new();
-        let Some(rgb) = cell_fill_color(slot) else {
+        let Some(shading) = cell_fill(slot) else {
             fills.push(own);
             continue;
         };
         let from = edge(if slot.merged_above() { top } else { inner });
         let (left, right) = slot.fill(quirks);
-        let fill = Item::Rect(Rect {
-            x: left,
-            y: from,
-            width: right - left,
-            height: edge(bottom) - from,
-            color: rgb,
-        });
+        let fill = shading_fill_item((left, from, right - left, edge(bottom) - from), shading);
         if slot.merged_above() {
             under.push((slot.first, fill));
         } else {
@@ -1823,12 +1813,12 @@ pub(super) fn cell_fills(
     (fills, under)
 }
 
-/// The color of a cell's fill, or `None` for no fill. A white fill is drawn too: it covers
+/// The drawn fill of a cell, or `None` for no fill. A white fill is drawn too: it covers
 /// what lies under the cell, such as a drawing behind the text, and the bands that Word paints
-/// again after a cell's lines take the same color, since a white band still lightens the edge
+/// again after a cell's lines take the same fill, since a white band still lightens the edge
 /// of a line it touches.
-pub(super) fn cell_fill_color(slot: &Slot) -> Option<Rgb> {
-    slot.shading?.rgb()
+pub(super) fn cell_fill(slot: &Slot) -> Option<ShadingFill> {
+    slot.shading
 }
 
 /// The height rest that a cell's text top takes where the cell moves down by `shift` for its
