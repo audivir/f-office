@@ -952,6 +952,11 @@ impl Numbering {
         self.counters.earlier_tab = true;
     }
 
+    /// Sets whether the flow has laid out an earlier tab.
+    pub(crate) const fn set_earlier_tab(&mut self, value: bool) {
+        self.counters.earlier_tab = value;
+    }
+
     /// The same list definitions with the list counters `counters`.
     #[must_use]
     pub fn with_counters(&self, counters: ListCounters) -> Self {

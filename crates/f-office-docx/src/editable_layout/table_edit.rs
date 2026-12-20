@@ -346,9 +346,8 @@ impl EditableLayoutEngine {
                 let Some(Block::Table(old)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
                 };
-                let ckpt =
-                    (ckpts.get(page).map(Moved::stored)).ok_or(FastPathBailout::NoCheckpoint)?;
-                let alone = layout.cell_alone((old, false), &slot, ckpt)?;
+                let ckpt = ckpts.get(page).ok_or(FastPathBailout::NoCheckpoint)?;
+                let alone = layout.cell_alone((old, false), &slot, (ckpt, page))?;
                 Ok((font_choice.draw_item_stand_ins(alone.items), alone.lines))
             },
         );
@@ -415,9 +414,8 @@ impl EditableLayoutEngine {
                 let Some(Block::Table(table)) = parsed.body.blocks.get(block_idx) else {
                     return Err(FastPathBailout::NotParagraph);
                 };
-                let ckpt =
-                    (ckpts.get(page).map(Moved::stored)).ok_or(FastPathBailout::NoCheckpoint)?;
-                let alone = layout.cell_alone((table, true), &slot, ckpt)?;
+                let ckpt = ckpts.get(page).ok_or(FastPathBailout::NoCheckpoint)?;
+                let alone = layout.cell_alone((table, true), &slot, (ckpt, page))?;
                 if let Some(bailout) = alone.kept_by(&slot) {
                     return Err(bailout);
                 }

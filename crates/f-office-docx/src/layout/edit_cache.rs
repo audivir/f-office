@@ -7,7 +7,9 @@ use std::rc::Rc;
 use f_office_paint::{Item, Page};
 use f_office_units::Length;
 
-use crate::body::{Block, Body, Content, LineNumberRestart, PageAlign, Paragraph, Section};
+use crate::body::{
+    Block, Body, Content, LineNumberRestart, PageAlign, Paragraph, ParagraphId, Section,
+};
 use crate::lines::{Line, Piece, Placed};
 use crate::note_setup::NoteRestart;
 use crate::numbering::{ListCounters, Numbering};
@@ -22,13 +24,13 @@ use super::line::{LinePlace, first_text_place};
 use super::notes::{NoteNumbers, NumberedNote, PageNotes};
 use super::output::BodyArea;
 use super::page_items::BodyPlaces;
-use super::paragraph::{HeldBorders, NewPageSpace, ParagraphChunkState, Previous};
+use super::paragraph::{HeldBorders, NewPageSpace, ParagraphChunkState, Previous, drops_after};
 use super::sections::SectionIndex;
 use super::shift_list::{Moved, Shift, ShiftList};
 use super::table::{CellAlone, CellItems, CellSlot, RowStart};
 use super::{
     BodyEastAsian, BodyTop, HeaderStyles, Layout, LineStory, Pass, PlacedLine, Resolved, Rest,
-    StoryPart, TableChain, TwipsRest,
+    SectionOrigin, StoryPart, TableChain, TwipsRest,
 };
 
 /// Where a page starts in the flow of the body, or how far an edit changed the layout (**flow
@@ -99,9 +101,11 @@ struct SlotFlowState {
     y_rest: i64,
     y_twips: Option<TwipsRest>,
     previous: Option<Previous>,
+    alone_break: Option<Option<Previous>>,
     after_break: bool,
     new_page_space: NewPageSpace,
     started: bool,
+    earlier_tab: bool,
     /// The count of the section's numbered lines that the paragraph's first line goes on from,
     /// where it enters; where it leaves, the count after its last line.
     line_count: i64,
@@ -218,6 +222,10 @@ pub(crate) struct ParagraphSlot {
     /// break across pages, which a layout of it alone must keep; `None` when the layout did
     /// not resolve the paragraph's properties, so that it lays out alone never.
     keeps: Option<PageKeeps>,
+    /// Whether the next paragraph drops this paragraph's space after (contextual spacing or
+    /// automatic spacing in the same list), so the fast path uses `Length::ZERO` for
+    /// `following_after`.
+    drops_after: bool,
 }
 
 impl ParagraphSlot {
@@ -457,6 +465,8 @@ pub(crate) struct PageCheckpoint {
     /// Count of leading endnotes already flushed at earlier section ends.
     flushed_endnotes: usize,
     after_break: bool,
+    alone_break: Option<Option<Previous>>,
+    page_from_break: bool,
     new_page_space: NewPageSpace,
     started: bool,
     section_first_page: usize,
@@ -544,6 +554,8 @@ impl PageCheckpoint {
             && live.section_previous == self.section_previous
             && live.counters == self.counters
             && live.after_break == self.after_break
+            && live.alone_break == self.alone_break
+            && live.page_from_break == self.page_from_break
             && live.new_page_space == self.new_page_space
             && live.started == self.started
             && live.body_area == self.body_area
@@ -733,6 +745,13 @@ impl Moved<'_, PageCheckpoint> {
             .wrapping_add_signed(self.by().section_pages)
     }
 
+    /// The title page of the page's section, if any.
+    pub(crate) fn section_title_page(self) -> Option<usize> {
+        self.stored()
+            .section_title_page
+            .map(|page| page.wrapping_add_signed(self.by().section_pages))
+    }
+
     /// Where the page starts in the flow of the body.
     pub(crate) fn place(self) -> FlowPlace {
         self.stored().place().shifted(self.by().blocks)
@@ -860,6 +879,11 @@ pub(crate) struct ReflowResult {
     /// not lay out: the wraps of drawings placed from a page or its margins, and the drawings
     /// anchored after their page. Empty when it found neither.
     pub(crate) needs_pass: CheckpointDisabled,
+    /// The later anchors found during this reflow pass.
+    pub(crate) found_later: Vec<(ParagraphId, usize)>,
+    /// Whether any earlier later anchor belonging to a paragraph laid out in this reflow was no
+    /// longer found on a later page.
+    pub(crate) dropped_later_anchors: bool,
 }
 
 /// Internal pre-block snapshot captured before stepping one body paragraph.
@@ -886,12 +910,14 @@ struct PreParagraphSnap {
     /// Vertical height occupied by `page_notes_before` on the starting page.
     notes_height_before: Length,
     after_break_before: bool,
+    alone_break_before: Option<Option<Previous>>,
     new_page_space_before: NewPageSpace,
     started_before: bool,
     section_before: Section,
     section_first_page: usize,
     section_title_page: Option<usize>,
     number_start: i64,
+    section_origin: Option<SectionOrigin>,
     line_count: (i64, usize),
     chapter_number: Option<i64>,
     tables: usize,
@@ -1098,9 +1124,10 @@ impl BodyObserver for Recorder<'_> {
         (_, index): (&[&Paragraph], usize),
         (block, section): (usize, usize),
     ) -> bool {
-        let Some(numbering) = state.numbering_before(index).cloned() else {
+        let Some(mut numbering) = state.numbering_before(index).cloned() else {
             return true;
         };
+        numbering.set_earlier_tab(layout.numbering.has_earlier_tab());
         if layout.record_clean_page_start(block, (section, &numbering), self) {
             return false;
         }
@@ -1405,6 +1432,11 @@ impl Layout<'_> {
         self.end_body();
         let ended_line_count = self.output.placed.len();
         let cells = std::mem::take(&mut self.output.cell_slots);
+        let new_later_anchors = self
+            .output
+            .found_later
+            .iter()
+            .any(|entry| !self.context.earlier.later_anchors.contains(entry));
         let (pass, header_prefixes, body_places, footnotes, endnotes) =
             self.finish_ended_pass_with_meta();
         let final_pages = pass.list.pages();
@@ -1427,10 +1459,7 @@ impl Layout<'_> {
         // Wraps leave the checkpoints of the pages before their last page only: the engine asks
         // the earlier pass whether a reflow can start on a page.
         let checkpoint_disabled = CheckpointDisabled::NONE
-            .with(
-                CheckpointDisabled::LATER_ANCHORS,
-                !pass.later_anchors.is_empty(),
-            )
+            .with(CheckpointDisabled::LATER_ANCHORS, new_later_anchors)
             .with(
                 CheckpointDisabled::NOTE_PLACES,
                 !pass.note_places.is_empty(),
@@ -1473,13 +1502,12 @@ impl Layout<'_> {
         if let Some(bailout) = slot.fast_bailout {
             return Err(bailout);
         }
-        // The fast layout reads only what no move of the checkpoints changes.
-        let (Some(ckpt_start), Some(ckpt_end)) = (
-            ckpts.get(slot.start_page).map(Moved::stored),
-            ckpts.get(slot.page).map(Moved::stored),
-        ) else {
+        let (Some(ckpt_start), Some(ckpt_end)) = (ckpts.get(slot.start_page), ckpts.get(slot.page))
+        else {
             return Err(FastPathBailout::NoCheckpoint);
         };
+        let start_body_end = ckpt_start.stored().body_area.end;
+        let end_body_top = ckpt_end.stored().body_top.at();
         self.init_fast_paragraph(slot, ckpt_start, ckpt_end, recorded_notes)?;
 
         let group = [para];
@@ -1502,21 +1530,22 @@ impl Layout<'_> {
         if self.story_styles().show(para) {
             return Err(FastPathBailout::StoryText);
         }
-        if !self.fast_numbering_ok(slot, &pstate, para) {
-            return Err(FastPathBailout::NumberingChanged);
-        }
+        self.following_after = slot.drops_after.then_some(Length::ZERO);
         let (done, _) = self.flow_step(&group, Rest(&[]), &mut pstate, None, 1);
         if !done {
             return Err(FastPathBailout::HeightChanged);
         }
-        self.fast_post_state(slot, ckpt_start.body_area.end, recorded_notes)?;
+        if !self.fast_numbering_ok(slot, &pstate, para) {
+            return Err(FastPathBailout::NumberingChanged);
+        }
+        self.fast_post_state(slot, start_body_end, recorded_notes)?;
 
         let mut lines = std::mem::take(&mut self.output.placed);
         for line in &mut lines {
             line.page += slot.start_page;
         }
         let fallback_top = if slot.placement.breaks_before_items {
-            ckpt_end.body_top.at()
+            end_body_top
         } else {
             slot.before.y
         };
@@ -1557,6 +1586,9 @@ impl Layout<'_> {
         self.set_body_grid_pitch(&props);
         let (lines, mark_face, _, dropped_lead) =
             self.prepare_with(para, resolved, self.drops_leading_break_space());
+        if !self.fast_numbering_ok(slot, &pstate, para) {
+            return Err(FastPathBailout::NumberingChanged);
+        }
         if dropped_lead || lines.is_empty() || self.has_non_plain_multipage_line(&lines) {
             return Err(FastPathBailout::HeightChanged);
         }
@@ -1582,21 +1614,23 @@ impl Layout<'_> {
         if slot.fast_bailout.is_some() || slot.notes.is_some() || mp.spans.len() < 2 {
             return Err(slot.fast_bailout.unwrap_or(FastPathBailout::MultiPage));
         }
-        let Some(ckpt_start) = ckpts.get(slot.start_page).map(Moved::stored) else {
+        let Some(ckpt_start) = ckpts.get(slot.start_page) else {
             return Err(FastPathBailout::NoCheckpoint);
         };
-        if slot.section_index != ckpt_start.section_index
-            || ckpt_start.section.columns.count > 1
-            || ckpt_start.section.vertical != PageAlign::Top
-            || ckpt_start.section.line_numbers.is_some()
+        let stored = ckpt_start.stored();
+        if slot.section_index != stored.section_index
+            || stored.section.columns.count > 1
+            || stored.section.vertical != PageAlign::Top
+            || stored.section.line_numbers.is_some()
             || self.settings.side_margins != crate::styles::SideMargins::Section
         {
             return Err(FastPathBailout::SectionChanged);
         }
-        self.enter_page_section(ckpt_start);
+        self.enter_page_section(ckpt_start, slot.start_page);
         if let Some(nums) = &slot.numbering {
             self.numbering.restore_counters(&nums.0);
         }
+        self.numbering.set_earlier_tab(slot.before.earlier_tab);
         Ok(mp)
     }
 
@@ -1628,9 +1662,6 @@ impl Layout<'_> {
         }
         if self.story_styles().show(para) {
             return Err(FastPathBailout::StoryText);
-        }
-        if !self.fast_numbering_ok(slot, pstate, para) {
-            return Err(FastPathBailout::NumberingChanged);
         }
         Ok(resolved)
     }
@@ -1984,23 +2015,25 @@ impl Layout<'_> {
     fn init_fast_paragraph(
         &mut self,
         slot: &ParagraphSlot,
-        ckpt_start: &PageCheckpoint,
-        ckpt_end: &PageCheckpoint,
+        ckpt_start: Moved<'_, PageCheckpoint>,
+        ckpt_end: Moved<'_, PageCheckpoint>,
         recorded_notes: &RecordedNotes,
     ) -> Result<(), FastPathBailout> {
+        let start = ckpt_start.stored();
+        let end = ckpt_end.stored();
         // The layout of the paragraph alone takes the geometry of the section in which its page
         // starts, which a section that starts on the page after it does not have.
-        if slot.section_index != ckpt_end.section_index {
+        if slot.section_index != end.section_index {
             return Err(FastPathBailout::SectionChanged);
         }
         if slot.placement.breaks_before_items
-            && (ckpt_start.section_index != ckpt_end.section_index
-                || ckpt_start.body_top != ckpt_end.body_top
-                || ckpt_start.body_area.end != ckpt_end.body_area.end)
+            && (start.section_index != end.section_index
+                || start.body_top != end.body_top
+                || start.body_area.end != end.body_area.end)
         {
             return Err(FastPathBailout::SectionChanged);
         }
-        self.enter_page_section(ckpt_end);
+        self.enter_page_section(ckpt_end, slot.page);
         if slot.placement.at_page_top {
             self.move_to_body_top(0);
             self.first_column();
@@ -2010,6 +2043,7 @@ impl Layout<'_> {
             self.y_twips = slot.before.y_twips;
         }
         self.previous.clone_from(&slot.before.previous);
+        self.alone_break.clone_from(&slot.before.alone_break);
         self.after_break = slot.before.after_break;
         self.new_page_space = slot.before.new_page_space;
         self.started = slot.before.started;
@@ -2022,25 +2056,33 @@ impl Layout<'_> {
         if let Some(nums) = &slot.numbering {
             self.numbering.restore_counters(&nums.0);
         }
+        self.numbering.set_earlier_tab(slot.before.earlier_tab);
         self.seed_fast_notes(slot, recorded_notes);
         Ok(())
     }
 
-    /// Stands in the section of the page of `ckpt`, as the page holds it after its start: its
-    /// geometry, device and columns, the tops and bottoms of the body, and whether East Asian
-    /// text came before.
-    fn enter_page_section(&mut self, ckpt: &PageCheckpoint) {
-        self.section = ckpt.section;
-        self.section_index = SectionIndex::from_raw(ckpt.section_index);
+    /// Stands in the section of the page `page` of `ckpt`, as the page holds it after its start:
+    /// its geometry, device, section page origin and columns, the tops and bottoms of the body,
+    /// and whether East Asian text came before.
+    fn enter_page_section(&mut self, ckpt: Moved<'_, PageCheckpoint>, page: usize) {
+        let stored = ckpt.stored();
+        self.section = stored.section;
+        self.section_index = SectionIndex::from_raw(stored.section_index);
         self.take_section_device();
+        let pages_into_section = page.saturating_sub(ckpt.section_first_page());
+        self.section_first_page = 0;
+        self.section_title_page = ckpt.section_title_page().and_then(|tp| tp.checked_sub(page));
+        self.number_start = stored
+            .number_start
+            .saturating_add(f_office_units::count_factor(pages_into_section));
         self.set_columns();
-        self.tops = ckpt.tops;
-        self.bottoms = ckpt.bottoms;
-        self.column_top = ckpt.body_area.top;
-        self.east_asian_text = ckpt.east_asian_text;
+        self.tops = stored.tops;
+        self.bottoms = stored.bottoms;
+        self.column_top = stored.body_area.top;
+        self.east_asian_text = stored.east_asian_text;
     }
 
-    /// Lays out the content of the cell of `slot` in `table` alone, on the page of `ckpt`, as
+    /// Lays out the content of the cell of `slot` in `table` alone, on page `page` of `ckpt`, as
     /// [`Self::lay_out_cell_alone`] does, after `columns` asked whether `table` keeps the
     /// widths of the columns of the slot's table; else why it does not: a header or footer can
     /// show the text of one of the cell's paragraphs, the table takes other columns, has no such
@@ -2049,7 +2091,7 @@ impl Layout<'_> {
         mut self,
         (table, columns): (&Table, bool),
         slot: &CellSlot,
-        ckpt: &PageCheckpoint,
+        (ckpt, page): (Moved<'_, PageCheckpoint>, usize),
     ) -> Result<CellAlone, FastPathBailout> {
         let cell = (table.rows.get(slot.row()))
             .and_then(|row| row.cells.get(slot.cell()))
@@ -2062,7 +2104,7 @@ impl Layout<'_> {
         if shown {
             return Err(FastPathBailout::StoryText);
         }
-        self.enter_page_section(ckpt);
+        self.enter_page_section(ckpt, page);
         if columns && !self.keeps_cell_columns(table, slot) {
             return Err(FastPathBailout::TableGridChanged);
         }
@@ -2104,6 +2146,9 @@ impl Layout<'_> {
         pstate: &ParagraphChunkState,
         para: &Paragraph,
     ) -> bool {
+        if self.numbering.has_earlier_tab() != slot.after.earlier_tab {
+            return false;
+        }
         match &slot.numbering {
             Some(nums) => *self.numbering.counters() == nums.1,
             None => !pstate.has_label(0) && para.props.numbering.is_none(),
@@ -2126,6 +2171,7 @@ impl Layout<'_> {
             && self.y_rest == slot.after.y_rest
             && self.y_twips == slot.after.y_twips;
         let state_kept = self.previous == slot.after.previous
+            && self.alone_break == slot.after.alone_break
             && self.after_break == slot.after.after_break
             && self.new_page_space == slot.after.new_page_space
             && self.started == slot.after.started
@@ -2303,12 +2349,25 @@ impl Layout<'_> {
             (&header_prefixes, &body_places),
             &stamped_pages,
         );
+        let found_later = std::mem::take(&mut self.output.found_later);
+        let new_later_anchors = found_later
+            .iter()
+            .any(|entry| !self.context.earlier.later_anchors.contains(entry));
+        let dropped_later_anchors = !self.context.earlier.later_anchors.is_empty()
+            && touched_slots.iter().any(|&(block_idx, _)| {
+                let Some(Block::Paragraph(para)) = body.blocks.get(block_idx) else {
+                    return false;
+                };
+                self.context
+                    .earlier
+                    .later_anchors
+                    .of(para.id)
+                    .into_iter()
+                    .any(|drawing| !found_later.contains(&(para.id, drawing)))
+            });
         let needs_pass = CheckpointDisabled::NONE
             .with(CheckpointDisabled::WRAPS, !self.output.found.is_empty())
-            .with(
-                CheckpointDisabled::LATER_ANCHORS,
-                !self.output.found_later.is_empty(),
-            )
+            .with(CheckpointDisabled::LATER_ANCHORS, new_later_anchors)
             .with(CheckpointDisabled::HEADER_STYLES, !styles_kept);
         ReflowResult {
             pages: stamped_pages,
@@ -2322,6 +2381,8 @@ impl Layout<'_> {
             recorded_notes,
             paused,
             needs_pass,
+            found_later,
+            dropped_later_anchors,
         }
     }
 
@@ -2363,6 +2424,12 @@ impl Layout<'_> {
         self.section_index = SectionIndex::from_raw(ckpt.section_index);
         self.take_section_device();
         let pages_into_section = start_page.saturating_sub(ckpt.section_first_page);
+        self.section_origin = (pages_into_section > 0).then_some(SectionOrigin {
+            section: self.section_index,
+            first_page: ckpt.section_first_page,
+            title_page: ckpt.section_title_page,
+            number_start: ckpt.number_start,
+        });
         self.section_first_page = 0;
         self.section_title_page = ckpt
             .section_title_page
@@ -2387,6 +2454,13 @@ impl Layout<'_> {
         self.previous.clone_from(&ckpt.previous);
         self.section_previous.clone_from(&ckpt.section_previous);
         self.after_break = ckpt.after_break;
+        self.alone_break.clone_from(&ckpt.alone_break);
+        self.page_from_break = ckpt.page_from_break.then_some(0);
+        self.break_numbers = if ckpt.page_from_break {
+            (0, ckpt.line_count)
+        } else {
+            (0, (0, 0))
+        };
         self.new_page_space = ckpt.new_page_space;
         self.started = ckpt.started;
         self.output.line_count = ckpt.line_count;
@@ -2470,6 +2544,13 @@ impl Layout<'_> {
         let body_area = self.current_body_area(local_page);
         let body_top = self.body_top_of(local_page);
         let resumable = self.items.is_empty() && self.is_resumable_context();
+        let (section_first_page, section_title_page, number_start) = resolved_section_origin(
+            self.section_origin,
+            rec.page_offset,
+            self.section_first_page,
+            self.section_title_page,
+            self.number_start,
+        );
         PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
@@ -2481,11 +2562,13 @@ impl Layout<'_> {
             endnotes_count: self.output.endnotes.len(),
             flushed_endnotes: self.output.flushed_endnotes,
             after_break: self.after_break,
+            alone_break: self.alone_break.clone(),
+            page_from_break: self.page_from_break == Some(local_page),
             new_page_space: self.new_page_space,
             started: self.started,
-            section_first_page: rec.page_offset + self.section_first_page,
-            section_title_page: self.section_title_page.map(|tp| rec.page_offset + tp),
-            number_start: self.number_start,
+            section_first_page,
+            section_title_page,
+            number_start,
             line_count: self.output.line_count,
             chapter_number: self.output.chapter_number,
             tables: self.output.tables,
@@ -2580,6 +2663,15 @@ impl Layout<'_> {
         let page_start_resumable = self.page_start_resumable(snap, pages_after);
         let body_area = self.current_body_area(pages_after);
         let body_top = self.body_top_of(pages_after);
+        let (section_first_page, section_title_page, number_start) = resolved_section_origin(
+            snap.section_origin,
+            rec.page_offset,
+            snap.section_first_page,
+            snap.section_title_page,
+            snap.number_start,
+        );
+        let dropped_space = (after_break && self.moved_first_space > Length::ZERO)
+            .then(|| snap.previous_before.clone());
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
@@ -2591,11 +2683,13 @@ impl Layout<'_> {
             endnotes_count: snap.endnotes_before,
             flushed_endnotes: snap.flushed_endnotes_before,
             after_break,
+            alone_break: dropped_space,
+            page_from_break: false,
             new_page_space: NewPageSpace::Goes,
             started: true,
-            section_first_page: rec.page_offset + snap.section_first_page,
-            section_title_page: snap.section_title_page.map(|tp| rec.page_offset + tp),
-            number_start: snap.number_start,
+            section_first_page,
+            section_title_page,
+            number_start,
             line_count: snap.line_count,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
@@ -2727,12 +2821,14 @@ impl Layout<'_> {
             page_notes_before: self.page_notes.clone(),
             notes_height_before: self.notes_height(),
             after_break_before: self.after_break,
+            alone_break_before: self.alone_break.clone(),
             new_page_space_before: self.new_page_space,
             started_before: self.started,
             section_before: self.section,
             section_first_page: self.section_first_page,
             section_title_page: self.section_title_page,
             number_start: self.number_start,
+            section_origin: self.section_origin,
             line_count: self.output.line_count,
             chapter_number: self.output.chapter_number,
             tables: self.output.tables,
@@ -2896,7 +2992,13 @@ impl Layout<'_> {
             lines_vertical_bounds_on_page(para_lines, slot_local_page, fallback_top, self.y);
         let lines_start = snap.lines_start;
         let line_count = self.line_count_on(snap.line_count, slot_local_page);
-        let before = build_before_state(moved_wholly, (y_start, line_count), snap);
+        let moved_dropped_space = self.moved_first_space > Length::ZERO;
+        let before = build_before_state(
+            moved_wholly,
+            moved_dropped_space,
+            (y_start, line_count),
+            snap,
+        );
         let after = self.capture_after_state();
         let placement = SlotPlacement {
             at_page_top,
@@ -2906,6 +3008,10 @@ impl Layout<'_> {
                 .is_some_and(|r| r.props.flags().page_break_before),
         };
         let keeps = pstate.resolved_at(local_i).map(|r| PageKeeps::of(&r.props));
+        let drops_after = pstate
+            .resolved_at(local_i)
+            .zip(pstate.resolved_at(local_i + 1))
+            .is_some_and(|(cur, next)| drops_after(&Previous::of(&cur.props), &next.props));
         let slot = ParagraphSlot {
             start_page: rec.page_offset + start_local_page,
             page: rec.page_offset + slot_local_page,
@@ -2922,6 +3028,7 @@ impl Layout<'_> {
             visual_bottom,
             fast_bailout,
             keeps,
+            drops_after,
         };
         rec.slots.put(block_idx, slot);
     }
@@ -3187,10 +3294,11 @@ impl Layout<'_> {
         pstate: &ParagraphChunkState,
         numbering_before: &Numbering,
     ) -> Option<Box<(ListCounters, ListCounters)>> {
-        let numbering_after = pstate.numbering_after(local_i, &self.numbering);
+        let mut numbering_after = pstate.numbering_after(local_i, &self.numbering).clone();
+        numbering_after.set_earlier_tab(self.numbering.has_earlier_tab());
         let needs = pstate.has_label(local_i)
             || para.props.numbering.is_some()
-            || !numbering_before.counters_eq(numbering_after);
+            || !numbering_before.counters_eq(&numbering_after);
         needs.then(|| {
             Box::new((
                 numbering_before.counters().clone(),
@@ -3220,9 +3328,11 @@ impl Layout<'_> {
             y_rest: self.y_rest,
             y_twips: self.y_twips,
             previous: self.previous.clone(),
+            alone_break: self.alone_break.clone(),
             after_break: self.after_break,
             new_page_space: self.new_page_space,
             started: self.started,
+            earlier_tab: self.numbering.has_earlier_tab(),
             line_count: self.output.line_count.0,
         }
     }
@@ -3236,6 +3346,13 @@ impl Layout<'_> {
         snap: &PreParagraphSnap,
         rec: &mut Recorder<'_>,
     ) {
+        let (section_first_page, section_title_page, number_start) = resolved_section_origin(
+            self.section_origin,
+            rec.page_offset,
+            self.section_first_page,
+            self.section_title_page,
+            self.number_start,
+        );
         let ckpt = PageCheckpoint {
             first_block_idx: block_idx,
             section_index,
@@ -3247,11 +3364,13 @@ impl Layout<'_> {
             endnotes_count: snap.endnotes_before,
             flushed_endnotes: snap.flushed_endnotes_before,
             after_break: true,
+            alone_break: self.alone_break.clone(),
+            page_from_break: self.page_from_break == Some(page_after),
             new_page_space: NewPageSpace::Goes,
             started: true,
-            section_first_page: rec.page_offset + self.section_first_page,
-            section_title_page: self.section_title_page.map(|tp| rec.page_offset + tp),
-            number_start: self.number_start,
+            section_first_page,
+            section_title_page,
+            number_start,
             line_count: snap.line_count,
             chapter_number: snap.chapter_number,
             tables: snap.tables,
@@ -3316,20 +3435,42 @@ impl Layout<'_> {
     }
 }
 
+fn resolved_section_origin(
+    origin: Option<SectionOrigin>,
+    page_offset: usize,
+    section_first_page: usize,
+    section_title_page: Option<usize>,
+    number_start: i64,
+) -> (usize, Option<usize>, i64) {
+    if let Some(origin) = origin {
+        (origin.first_page, origin.title_page, origin.number_start)
+    } else {
+        (
+            page_offset + section_first_page,
+            section_title_page.map(|tp| page_offset + tp),
+            number_start,
+        )
+    }
+}
+
 fn build_before_state(
     moved_wholly: bool,
+    moved_dropped_space: bool,
     (y_start, line_count): (Length, i64),
     snap: PreParagraphSnap,
 ) -> SlotFlowState {
+    let earlier_tab = snap.numbering_before.has_earlier_tab();
     if moved_wholly {
         SlotFlowState {
             y: y_start,
             y_rest: 0,
             y_twips: None,
             previous: None,
+            alone_break: moved_dropped_space.then_some(snap.previous_before),
             after_break: true,
             new_page_space: NewPageSpace::Goes,
             started: true,
+            earlier_tab,
             line_count,
         }
     } else {
@@ -3338,9 +3479,11 @@ fn build_before_state(
             y_rest: snap.y_rest_start,
             y_twips: snap.y_twips_start,
             previous: snap.previous_before,
+            alone_break: snap.alone_break_before,
             after_break: snap.after_break_before,
             new_page_space: snap.new_page_space_before,
             started: snap.started_before,
+            earlier_tab,
             line_count,
         }
     }

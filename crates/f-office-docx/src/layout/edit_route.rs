@@ -49,7 +49,20 @@ impl ContentKind {
             | Content::PageBreak
             | Content::FootnoteReference(..)
             | Content::EndnoteReference(..)
-            | Content::HyperlinkEdge => None,
+            | Content::HyperlinkEdge
+            | Content::Stack(_)
+            | Content::Grown(_)
+            | Content::Radical(_)
+            | Content::Accent(_)
+            | Content::Matrix(_)
+            | Content::MathBar(_)
+            | Content::MathSlash(_)
+            | Content::MathLimit(_)
+            | Content::MathNary(_)
+            | Content::GroupChr(_)
+            | Content::MathBox(_)
+            | Content::MathPhantom(_)
+            | Content::Scripts(_) => None,
             Content::Bookmark(_) => Some(Self::Bookmark),
             Content::CheckBox(_) | Content::DropDown(_) | Content::DropDownMark(_) => {
                 Some(Self::FormField)
@@ -67,19 +80,6 @@ impl ContentKind {
             | Content::ContinuationSeparator => Some(Self::NoteMark),
             Content::Floating(_) => Some(Self::Floating),
             Content::Object { .. } | Content::Drawing(_) => Some(Self::Inline),
-            Content::Stack(_)
-            | Content::Grown(_)
-            | Content::Radical(_)
-            | Content::Accent(_)
-            | Content::Matrix(_)
-            | Content::MathBar(_)
-            | Content::MathSlash(_)
-            | Content::MathLimit(_)
-            | Content::MathNary(_)
-            | Content::GroupChr(_)
-            | Content::MathBox(_)
-            | Content::MathPhantom(_)
-            | Content::Scripts(_) => Some(Self::Math),
             Content::FieldBegin
             | Content::FieldLock
             | Content::FieldCode(_)

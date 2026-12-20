@@ -407,3 +407,181 @@ fn a_reflow_from_a_title_page_starts_the_later_pages_below_their_own_header() {
         &art,
     );
 }
+
+/// Editing the first paragraph in a document whose list label introduces the flow's first tab
+/// stays on the fast path instead of bailing out with `NumberingChanged` before `flow_step`
+/// records `earlier_tab`.
+#[test]
+fn fast_path_succeeds_on_first_list_item_with_label_tab() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let numbering = concat!(
+        r#"<w:abstractNum w:abstractNumId="0">"#,
+        r#"<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/>"#,
+        r#"<w:lvlText w:val="%1."/><w:lvlJc w:val="left"/>"#,
+        r#"<w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr></w:lvl>"#,
+        r#"</w:abstractNum>"#,
+        r#"<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>"#,
+    );
+    let item = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let build = |first: &str| {
+        docx(&format!("{}{}", item(first), item("Second item")))
+            .plain_styles()
+            .word_part("num", "numbering", "numbering.xml", "numbering", numbering)
+            .zip()
+            .unwrap()
+    };
+    let before = build("First item");
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    let edited = item("First itemx");
+    let update = engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+    assert!(
+        update.fast_path,
+        "first list item edit must take fast path: {update:?}"
+    );
+    assert_matches_layout_of(&engine, &build("First itemx"), &fonts, &art);
+}
+
+/// A checkpoint on a page started by an explicit page break preserves `page_from_break` and
+/// continuous page numbering when a continuous section immediately adopts that page.
+#[test]
+fn a_reflow_preserves_continuous_section_on_page_from_break() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let sect1 = concat!(
+        r#"<w:sectPr>"#,
+        r#"<w:headerReference w:type="default" r:id="h1"/>"#,
+        r#"<w:footerReference w:type="default" r:id="f1"/>"#,
+        r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"</w:sectPr>"#,
+    );
+    let sect2 = concat!(
+        r#"<w:sectPr>"#,
+        r#"<w:headerReference w:type="default" r:id="h2"/>"#,
+        r#"<w:footerReference w:type="default" r:id="f1"/>"#,
+        r#"<w:type w:val="continuous"/>"#,
+        r#"<w:pgSz w:w="11906" w:h="16838"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/>"#,
+        r#"</w:sectPr>"#,
+    );
+    let page_field_footer = concat!(
+        r#"<w:p><w:r><w:t>Page </w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r>"#,
+        r#"<w:r><w:instrText> PAGE </w:instrText></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#,
+        r#"<w:r><w:t>1</w:t></w:r>"#,
+        r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let build = |tail: &str| {
+        let body = format!(
+            concat!(
+                r#"<w:p><w:r><w:t>Page one text</w:t></w:r></w:p>"#,
+                r#"<w:p><w:r><w:br w:type="page"/></w:r></w:p>"#,
+                r#"<w:p><w:pPr>{}</w:pPr></w:p>"#,
+                r#"{}{}"#,
+            ),
+            sect1, tail, sect2,
+        );
+        docx(&body)
+            .plain_styles()
+            .word_part("h1", "header", "header1.xml", "hdr", &para("Section One"))
+            .word_part("h2", "header", "header2.xml", "hdr", &para("Section Two"))
+            .word_part("f1", "footer", "footer1.xml", "ftr", page_field_footer)
+            .zip()
+            .unwrap()
+    };
+    let before = build(&para("Short body"));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert_eq!(engine.pages().len(), 2);
+    let grown = long_paragraph(4);
+    let update = engine.update_paragraph(3, &grown, (&fonts, &art)).unwrap();
+    assert!(!update.fast_path);
+    assert_matches_layout_of(&engine, &build(&grown), &fonts, &art);
+}
+
+/// A paragraph with `w:spacing w:before` that overflows naturally onto a new page retains its
+/// dropped `first_space_before` on checkpoint resume so exact-line baselines stay cold-identical.
+#[test]
+fn a_reflow_preserves_dropped_space_before_on_natural_overflow() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let exact_spaced = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="22" w:after="0" w:line="300" w:lineRule="exact"/></w:pPr></w:p>"#
+    );
+    let short_page = concat!(
+        r#"<w:sectPr><w:pgSz w:w="11906" w:h="3800"/>"#,
+        r#"<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#,
+    );
+    let fill = 4usize;
+    let build = |last: &str| {
+        let body = format!("{}{exact_spaced}{last}{short_page}", lines(0, fill));
+        docx(&body).plain_styles().zip().unwrap()
+    };
+    let before = build(&para("Tail line"));
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    assert!(
+        engine.pages().len() >= 2,
+        "document must span at least 2 pages"
+    );
+    assert_eq!(
+        engine.text_map().page(1).first().map(|l| l.paragraph),
+        Some(fill),
+        "exact-spaced paragraph must overflow naturally onto page 2"
+    );
+    let last_idx = fill + 1;
+    let grown = long_paragraph(4);
+    let update = engine
+        .update_paragraph(last_idx, &grown, (&fonts, &art))
+        .unwrap();
+    assert!(!update.fast_path);
+    assert_matches_layout_of(&engine, &build(&grown), &fonts, &art);
+}
+
+/// A fast-path edit of a paragraph whose following sibling drops its space after via
+/// `w:contextualSpacing` keeps `following_after = 0` so the last line's baseline matches cold layout.
+#[test]
+fn fast_path_preserves_contextual_spacing_drops_after() {
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let styles = concat!(
+        r#"<w:style w:type="paragraph" w:default="1" w:styleId="Normal">"#,
+        r#"<w:name w:val="Normal"/></w:style>"#,
+        r#"<w:style w:type="paragraph" w:styleId="ListParagraph">"#,
+        r#"<w:name w:val="List Paragraph"/>"#,
+        r#"<w:pPr><w:spacing w:after="200" w:line="276" w:lineRule="auto"/><w:contextualSpacing/></w:pPr>"#,
+        r#"</w:style>"#,
+    );
+    let styled = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let build = |first: &str| {
+        docx(&format!("{}{}", styled(first), styled("Second line")))
+            .word_part("styles", "styles", "styles.xml", "styles", styles)
+            .zip()
+            .unwrap()
+    };
+    let before = build("First line");
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&before, Options::default(), (&fonts, &art), None)
+            .unwrap();
+    let edited = styled("First linex");
+    let update = engine.update_paragraph(0, &edited, (&fonts, &art)).unwrap();
+    assert!(
+        update.fast_path,
+        "contextualSpacing edit must stay on fast path: {update:?}"
+    );
+    assert_matches_layout_of(&engine, &build("First linex"), &fonts, &art);
+}

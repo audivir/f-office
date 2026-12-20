@@ -1145,12 +1145,40 @@ impl<'a> Layout<'a> {
         section: super::sections::SectionIndex,
         kind: Kind,
     ) -> i64 {
+        if let Some(origin) = self.section_origin
+            && origin.section == section
+            && let Some(number) = self.earlier_section_fit_page(origin, kind)
+        {
+            return number;
+        }
         (0..=index)
             .find(|&page| self.page_info(page).section == section && self.kind(page) == kind)
             .map_or_else(
                 || self.page_number(index),
                 |page| self.page_info(page).number,
             )
+    }
+
+    /// Page number of the first page before `self.first_page` in `origin.section` that uses
+    /// header/footer slot `kind`, or `None` when none before `self.first_page` did.
+    fn earlier_section_fit_page(&self, origin: super::SectionOrigin, kind: Kind) -> Option<i64> {
+        let title_page = self.section_of(origin.section).title_page;
+        (origin.first_page..self.first_page)
+            .take(3)
+            .find_map(|page| {
+                let offset = page - origin.first_page;
+                let number = origin
+                    .number_start
+                    .saturating_add(f_office_units::count_factor(offset));
+                let page_kind = if origin.title_page == Some(page) && title_page {
+                    Kind::First
+                } else if self.settings.even_and_odd_headers && Parity::of(number) == Parity::Even {
+                    Kind::Even
+                } else {
+                    Kind::Default
+                };
+                (page_kind == kind).then_some(number)
+            })
     }
 
     /// Computes the floating-drawing bands and square wraps present on page `index` (from its

@@ -1766,10 +1766,14 @@ pub struct Layout<'a> {
     /// Whether the last line ended with a page break, so that the next paragraph starts the
     /// new page.
     after_break: bool,
-    /// The paragraph without text whose page break ended the last page, until the next
-    /// paragraph starts the new page: the part of that paragraph's space before that is larger
-    /// than this one's space after is a space that the new page dropped.
-    alone_break: Option<Previous>,
+    /// The paragraph without text whose page break ended the last page (or the paragraph before
+    /// one that overflowed naturally onto a new page), until the next paragraph starts the new
+    /// page: the part of that paragraph's space before that is larger than this one's space after
+    /// is a space that the new page dropped.
+    alone_break: Option<Option<Previous>>,
+    /// The own space before computed when the most recent paragraph started, before any of its
+    /// lines moved onto a new page by natural overflow.
+    moved_first_space: Length,
     /// The last paragraph of the previous section, while a section that starts on a new page
     /// has no block yet. Its space after stays on its page.
     section_previous: Option<Previous>,
@@ -1855,6 +1859,9 @@ pub struct Layout<'a> {
     section_title_page: Option<usize>,
     /// The number of that page.
     number_start: i64,
+    /// Global origin of the active section when this layout resumed from a checkpoint past the
+    /// section's first page; `None` when the section was adopted within this layout pass.
+    section_origin: Option<SectionOrigin>,
     /// A section that started on this page and takes over its size from the next page on.
     pending: Option<usize>,
     /// The number of the table whose rows the layout places, or 0 outside tables.
@@ -1869,6 +1876,16 @@ pub struct Layout<'a> {
     /// East Asian font, used when `w:docDefaults` names a literal East Asian family under
     /// `w:balanceSingleByteDoubleByteWidth`.
     east_asian_text: BodyEastAsian,
+}
+
+/// Global origin of a section whose first page lies before a checkpoint-resumed layout's
+/// `first_page`.
+#[derive(Clone, Copy, Debug)]
+struct SectionOrigin {
+    section: SectionIndex,
+    first_page: usize,
+    title_page: Option<usize>,
+    number_start: i64,
 }
 
 /// The layout device configured for `section`'s page size and orientation.
@@ -2117,6 +2134,7 @@ impl<'a> Layout<'a> {
             started: false,
             after_break: false,
             alone_break: None,
+            moved_first_space: Length::ZERO,
             section_previous: None,
             table_chain: TableChain::Ends,
             page_from_break: None,
@@ -2143,6 +2161,7 @@ impl<'a> Layout<'a> {
             section_first_page: 0,
             section_title_page: Some(0),
             number_start: section.first_page_number,
+            section_origin: None,
             pending: None,
             table_number: 0,
             row_starts: table::RowStarts::default(),

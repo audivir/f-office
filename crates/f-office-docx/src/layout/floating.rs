@@ -2559,7 +2559,7 @@ impl LaterAnchors {
     }
 
     /// The indexes of the drawings of the paragraph `paragraph` among them, in order.
-    pub(super) fn of(&self, paragraph: ParagraphId) -> Vec<usize> {
+    pub(crate) fn of(&self, paragraph: ParagraphId) -> Vec<usize> {
         let mut drawings: Vec<usize> = self
             .0
             .iter()
@@ -2574,6 +2574,21 @@ impl LaterAnchors {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// Whether `entry` is already recorded.
+    pub(crate) fn contains(&self, entry: &(ParagraphId, usize)) -> bool {
+        self.0.contains(entry)
+    }
+
+    /// Inserts `(paragraph, drawing)` if not already present, returning whether it was added.
+    pub(crate) fn insert(&mut self, entry: (ParagraphId, usize)) -> bool {
+        self.0.insert(entry)
+    }
+
+    /// Removes `(paragraph, drawing)` if present, returning whether it was removed.
+    pub(crate) fn remove(&mut self, entry: &(ParagraphId, usize)) -> bool {
+        self.0.remove(entry)
     }
 
     /// Adds the later anchors of `other`, and says whether it added any. The passes keep each

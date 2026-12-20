@@ -104,7 +104,7 @@ pub(super) struct Mark {
     y_twips: Option<super::TwipsRest>,
     started: bool,
     after_break: bool,
-    alone_break: Option<super::Previous>,
+    alone_break: Option<Option<super::Previous>>,
     column: super::Column,
     column_index: usize,
     column_top: Length,
@@ -1088,6 +1088,7 @@ impl Layout<'_> {
             section_first_page: _,
             section_title_page: _,
             number_start: _,
+            section_origin: _,
             pending: _,
             // Set and given back around their own use, so a trial ends with the value that it
             // found: around the measure of a paragraph (`number_context`, `hyphen_runs`), a table
@@ -1152,6 +1153,7 @@ impl Layout<'_> {
             glyph_places: _,
             own_space_before: _,
             first_space_before: _,
+            moved_first_space: _,
             held_borders: _,
             new_page_space: _,
             text_part: _,

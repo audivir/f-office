@@ -1589,7 +1589,7 @@ impl EditableLayoutEngine {
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> IncrementalEditUpdate {
         // The reflow lays out its first page as page 0, and sees the kept earlier pass from it.
-        let earlier = match self
+        let mut earlier = match self
             .kept_earlier
             .as_ref()
             .map(|kept| kept.seen_from_page(start_page))
@@ -1608,42 +1608,80 @@ impl EditableLayoutEngine {
         let old_total_pages = self.pages.len();
         let has_bookmark_refs = self.doc_flags.bookmark_refs;
         let old_styles = self.shown_styles.clone();
-        let (effective, _, (drawn_pages, reflow)) = self.with_layout(
-            (fonts, art),
-            earlier,
-            |parsed, ckpts, recorded_notes, font_choice, layout| {
-                let convergence = ConvergenceTarget {
-                    old_checkpoints: ckpts,
-                    old_notes: recorded_notes,
-                    last_dirty: dirty.last_dirty,
-                    same_paragraphs_from: dirty.same_paragraphs_from,
-                    waiting_blocks: &waiting_blocks,
-                    block_delta: dirty.block_delta,
-                    start_page,
-                    old_total_pages,
-                    has_bookmark_refs,
-                    old_styles,
-                    pause_after_page,
-                    unlaid_tail_end,
-                };
-                let mut reflow = layout.reflow_from(&parsed.body, start, convergence);
-                let drawn_pages = font_choice
-                    .draw_symbol_stand_ins(DisplayList::new(std::mem::take(&mut reflow.pages)))
-                    .into_pages();
-                (drawn_pages, reflow)
-            },
-        );
-        // A wrap or a later anchor that the reflow found asks for a pass after it, which only a
-        // whole layout runs, as does an edit that changes what a header or footer shows of the
-        // styled text of the pages. Turned text keeps its lines apart in the text map, which only
-        // a whole layout orders, and a whole layout of such a document keeps no checkpoint: the
-        // first reflow of a document that opened in steps meets it there.
-        let whole = reflow.needs_pass.with(
-            CheckpointDisabled::TURNED_TEXT,
-            reflow.lines.iter().any(|line| !line.upright()),
-        );
-        if !whole.is_empty() {
-            return self.run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
+        let mut later_anchors_updated = false;
+        let mut attempt = 0u8;
+        let (effective, drawn_pages, reflow) = loop {
+            let (effective, _, (drawn_pages, reflow)) = self.with_layout(
+                (fonts, art),
+                earlier.clone(),
+                |parsed, ckpts, recorded_notes, font_choice, layout| {
+                    let convergence = ConvergenceTarget {
+                        old_checkpoints: ckpts,
+                        old_notes: recorded_notes,
+                        last_dirty: dirty.last_dirty,
+                        same_paragraphs_from: dirty.same_paragraphs_from,
+                        waiting_blocks: &waiting_blocks,
+                        block_delta: dirty.block_delta,
+                        start_page,
+                        old_total_pages,
+                        has_bookmark_refs,
+                        old_styles: old_styles.clone(),
+                        pause_after_page,
+                        unlaid_tail_end,
+                    };
+                    let mut reflow = layout.reflow_from(&parsed.body, start, convergence);
+                    let drawn_pages = font_choice
+                        .draw_symbol_stand_ins(DisplayList::new(std::mem::take(&mut reflow.pages)))
+                        .into_pages();
+                    (drawn_pages, reflow)
+                },
+            );
+            // A wrap or a styled-header change asks for a whole-document pass, and turned text
+            // keeps its lines apart in the text map. Later anchors are local to the paragraphs
+            // laid out from `start_page` onward, so re-running from `start_page` with updated
+            // later anchors matches a cold multi-pass layout without a whole-document rebuild.
+            let whole = reflow.needs_pass.with(
+                CheckpointDisabled::TURNED_TEXT,
+                reflow.lines.iter().any(|line| !line.upright()),
+            );
+            let only_later = whole == CheckpointDisabled::LATER_ANCHORS
+                || (whole.is_empty() && attempt == 0 && reflow.dropped_later_anchors);
+            if only_later && attempt < 2 {
+                let mut changed = false;
+                if attempt == 0 && reflow.dropped_later_anchors {
+                    for &(block_idx, _) in &reflow.slots {
+                        if let Some(Block::Paragraph(para)) = self.parsed.body.blocks.get(block_idx)
+                        {
+                            for drawing in earlier.later_anchors.of(para.id) {
+                                if !reflow.found_later.contains(&(para.id, drawing)) {
+                                    changed |= earlier.later_anchors.remove(&(para.id, drawing));
+                                }
+                            }
+                        }
+                    }
+                }
+                for &entry in &reflow.found_later {
+                    changed |= earlier.later_anchors.insert(entry);
+                }
+                if changed {
+                    later_anchors_updated = true;
+                    attempt += 1;
+                    continue;
+                }
+            }
+            if !whole.is_empty() {
+                return self.run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
+            }
+            break (effective, drawn_pages, reflow);
+        };
+        if later_anchors_updated {
+            if let Some(kept) = &mut self.kept_earlier {
+                kept.later_anchors = earlier.later_anchors;
+            } else if !earlier.later_anchors.is_empty() {
+                let mut kept = EarlierPass::default();
+                kept.later_anchors = earlier.later_anchors;
+                self.kept_earlier = Some(kept);
+            }
         }
         let reflowed_pages = drawn_pages.len();
         let converged_early = reflow.converged_old_page.is_some() && reflow.paused.is_none();

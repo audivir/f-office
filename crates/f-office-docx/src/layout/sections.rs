@@ -319,11 +319,16 @@ impl Layout<'_> {
         else {
             return;
         };
-        let next = self
-            .output
-            .page_infos
-            .last()
-            .map_or(section.first_page_number, |p| p.number.saturating_add(1));
+        let next = self.output.page_infos.last().map_or_else(
+            || {
+                if self.first_page > 0 {
+                    self.number_start
+                } else {
+                    section.first_page_number
+                }
+            },
+            |p| p.number.saturating_add(1),
+        );
         self.number_start = if restarts {
             section.first_page_number
         } else {
@@ -339,6 +344,7 @@ impl Layout<'_> {
         self.take_section_device();
         self.section_first_page = self.output.pages.len();
         self.section_title_page = Some(self.output.pages.len());
+        self.section_origin = None;
         self.take_side_margins(&section);
         self.set_columns();
         self.measure_body();

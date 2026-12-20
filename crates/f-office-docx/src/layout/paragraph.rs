@@ -1218,6 +1218,7 @@ impl Layout<'_> {
         group: &Group,
     ) {
         let with_frame = std::mem::take(&mut state.with_frame);
+        self.moved_first_space = Length::ZERO;
         let Some(resolved_paragraph) = state.resolved.get(index) else {
             return;
         };
@@ -1247,13 +1248,13 @@ impl Layout<'_> {
             }
         }
         let previous = Previous::of(&resolved_paragraph.props);
-        self.following_after = state.resolved.get(index + 1).map(|next| {
-            if drops_after(&previous, &next.props) {
+        if let Some(next) = state.resolved.get(index + 1) {
+            self.following_after = Some(if drops_after(&previous, &next.props) {
                 Length::ZERO
             } else {
                 previous.after
-            }
-        });
+            });
+        }
         self.kept_tail = self.kept_tail(paragraphs, &state.resolved, index, rest);
         self.begin_align_block();
         self.before_frame_band((paragraphs, &state.resolved), index, |layout| {
@@ -1847,12 +1848,14 @@ impl Layout<'_> {
         self.previous = None;
         // The paragraph starts below the space after the paragraph before it, so that its own
         // space before lies inside it.
-        self.start_space_before((self.y - start - after).max(Length::ZERO));
+        let own_before = (self.y - start - after).max(Length::ZERO);
+        self.start_space_before(own_before);
+        self.moved_first_space = own_before;
         // After a page break in a paragraph without text, which keeps its space after on the
         // page before, the part of this paragraph's own space before that is larger than that
         // space after is a space that the new page dropped.
         if let Some(alone) = alone_break.filter(|_| self.column.cell.is_none()) {
-            self.first_space_before = gap_parts(Some(&alone), props).own();
+            self.first_space_before = gap_parts(alone.as_ref(), props).own();
         }
         self.new_page_space = if keep_display_space {
             NewPageSpace::Stays
@@ -2665,7 +2668,8 @@ impl Layout<'_> {
         let broken =
             lines.last().is_some_and(Line::breaks_page_or_column) && self.column.cell.is_none();
         self.previous = (!broken).then(|| Previous::of(props));
-        self.alone_break = (broken && breaks_page_alone(lines)).then(|| Previous::of(props));
+        self.alone_break =
+            (broken && breaks_page_alone(lines)).then(|| Some(Previous::of(props)));
         if broken
             && self
                 .section_end_paragraph
@@ -4779,7 +4783,7 @@ pub(super) fn gap(previous: Option<&Previous>, props: &ParaProps) -> Length {
 /// Whether a paragraph of the properties `props` removes the space after of the `previous`
 /// one: contextual spacing between paragraphs of one style, or automatic spacing between
 /// paragraphs of the same list where the reading drops it.
-fn drops_after(previous: &Previous, props: &ParaProps) -> bool {
+pub(super) fn drops_after(previous: &Previous, props: &ParaProps) -> bool {
     let same_list = previous.list.is_some() && previous.list == list_of(props);
     let dropped = previous.after_auto && previous.reading.drops_automatic_spacing();
     previous.drops_after_before(props.style.as_deref()) || (same_list && dropped)
