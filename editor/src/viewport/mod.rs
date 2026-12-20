@@ -507,6 +507,12 @@ impl Viewport {
         self.frame.as_ref()
     }
 
+    /// The height of the viewport in CSS pixels.
+    #[must_use]
+    pub const fn viewport_height(&self) -> f64 {
+        self.size.1
+    }
+
     /// The left and the top edge of the viewport in the scroll area, in CSS pixels.
     #[must_use]
     pub fn scroll(&self) -> (f64, f64) {

@@ -801,12 +801,15 @@ const fn reopen_command(dialog: UiDialog) -> Option<EditorCommand> {
     }
 }
 
-/// The page that holds the selection's focus, or else the page in the middle of the viewport.
+/// The page that holds the selection's focus when that focus is visible in the viewport, or else
+/// the page in the middle of the viewport.
 fn ruler_page(viewport: &Viewport) -> Option<usize> {
     let frame = viewport.frame()?;
+    let height = viewport.viewport_height();
     let focus = viewport
         .focus_box()
-        .map(|rect| rect.top + rect.height / 2.0);
+        .map(|rect| rect.top + rect.height / 2.0)
+        .filter(|&middle| middle >= 0.0 && middle <= height);
     focus
         .and_then(|middle| {
             frame.pages.iter().map(|shown| shown.index).find(|&page| {
@@ -1401,6 +1404,62 @@ mod tests {
                 },
                 HostAction::Share
             ]
+        );
+    }
+
+    #[gpui::test]
+    fn rulers_follow_visible_page_when_caret_page_scrolls_off_screen(cx: &mut TestAppContext) {
+        let sample = open_sample(cx, RecordingHost::default());
+        let view = cx.read(|cx| sample.hosted.read(cx).view().clone());
+        let page0_selection = cx.read(|cx| view.read(cx).session().selection());
+        run(cx, &sample, EditorCommand::InsertPageBreak);
+        run(cx, &sample, EditorCommand::SetSelection(page0_selection));
+        let scroll_delta = cx.read(|cx| {
+            let vp = view.read(cx).viewport();
+            assert!(
+                vp.page_count() >= 2,
+                "expected at least 2 pages after page break"
+            );
+            assert_eq!(super::ruler_page(vp), Some(0));
+            let p0 = vp.page_box(0).expect("page 0 box");
+            let p1 = vp.page_box(1).expect("page 1 box");
+            (p1.top - p0.top) as f32
+        });
+
+        // Scroll page 2 into the viewport while the caret remains on page 1 (which is still in
+        // the near-viewport buffer, above the top edge).
+        view.update(cx, |view, cx| view.scroll_by(scroll_delta, cx));
+        cx.run_until_parked();
+
+        let (selected_page, focus_top, current_page, ruler, page1, origin) = cx.read(|cx| {
+            let hosted = sample.hosted.read(cx);
+            let vp = hosted.view().read(cx).viewport();
+            (
+                super::ruler_page(vp),
+                vp.focus_box().map(|r| r.top + r.height / 2.0),
+                vp.current_page(),
+                hosted.chrome_state(cx).ruler,
+                hosted.view().read(cx).page_window_bounds(1),
+                hosted.origin.get(),
+            )
+        });
+
+        assert_eq!(current_page, 1, "page 2 should now cover the viewport");
+        assert!(
+            focus_top.is_some_and(|top| top < 0.0),
+            "expected page 1 caret still in near buffer above top edge, got {focus_top:?}"
+        );
+        assert_eq!(
+            selected_page,
+            Some(1),
+            "ruler must switch to the visible page when the caret page scrolls off-screen"
+        );
+        let page1 = page1.expect("page 2 bounds");
+        let expected_top = f32::from(page1.origin.y - origin.y);
+        assert!(
+            (ruler.page_top - expected_top).abs() < 0.5,
+            "ruler.page_top={} should align with visible page 2 top={expected_top}",
+            ruler.page_top
         );
     }
 
