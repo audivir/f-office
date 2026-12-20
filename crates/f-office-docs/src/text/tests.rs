@@ -277,6 +277,32 @@ fn goes_to_the_nearest_line_at_the_height_or_else_in_the_column() {
 }
 
 #[test]
+fn overlapping_lines_pick_closer_vertical_center() {
+    let mut texts = Texts::new(1);
+    texts.set_story(BODY, vec![paragraph("upper"), paragraph("lower")]);
+    // Both lines have height 10 (from `line`), placed at y=100..110 (mid 105) and y=104..114 (mid 109).
+    let upper = line(
+        (BODY, 0),
+        &chars("upper", 0, 5),
+        (72, 100),
+        LineTextEnd::Paragraph,
+    );
+    let lower = line(
+        (BODY, 1),
+        &chars("lower", 0, 5),
+        (72, 104),
+        LineTextEnd::Paragraph,
+    );
+    texts.set_page(0, &[upper, lower]);
+    // Point at y=109 lies inside both lines (down=0, across=0) and at lower's exact vertical center.
+    let hit = texts.hit(0, (80.0, 109.0), Some(BODY)).unwrap();
+    assert_eq!(hit.at.paragraph, 1);
+    // Point at y=105 lies inside both lines and at upper's exact vertical center.
+    let hit = texts.hit(0, (80.0, 105.0), Some(BODY)).unwrap();
+    assert_eq!(hit.at.paragraph, 0);
+}
+
+#[test]
 fn stops_a_drag_at_the_edge_of_its_story_on_a_page_without_it() {
     let mut texts = columns();
     texts.pages.push(None);

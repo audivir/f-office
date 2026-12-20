@@ -358,3 +358,31 @@ fn a_split_tracked_change_takes_a_number_above_those_of_every_part() {
     assert!(body.contains(r#"<w:ins w:id="1" w:author="a">"#), "{body}");
     assert!(body.contains(r#"<w:ins w:id="10" w:author="a">"#), "{body}");
 }
+
+/// Splitting a paragraph whose source `<w:pPr>` had out-of-order children (`w:jc` before
+/// `w:spacing`) emits the newly created paragraph's `<w:pPr>` in ECMA-376 child order so the edit
+/// does not duplicate schema defects.
+#[test]
+fn split_paragraph_orders_out_of_order_ppr_children() {
+    let original = testing::docx(
+        r#"<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="120"/></w:pPr><w:r><w:t>Hello world</w:t></w:r></w:p>"#,
+    )
+    .zip()
+    .unwrap();
+    let mut source = open(&original);
+    let paragraph = super::paragraphs(source.main())[0];
+    source
+        .apply(
+            &[Edit::SplitParagraph {
+                at: EditPosition::new(paragraph, 5, Affinity::After),
+            }],
+            None,
+            HistoryMode::New,
+        )
+        .unwrap();
+    let body = super::body(&source);
+    assert!(
+        body.contains(r#"<w:pPr><w:spacing w:after="120"/><w:jc w:val="center"/></w:pPr>"#),
+        "{body}"
+    );
+}

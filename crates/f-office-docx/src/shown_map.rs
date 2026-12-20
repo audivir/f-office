@@ -345,6 +345,9 @@ impl Join<'_> {
             } else if let Some(capital) = self.capital(source, shown) {
                 self.push((shown, shown + capital), (at, at + source_len), false);
                 (shown, from) = (shown + capital, at + source_len);
+            } else if crate::text::shows_as_transcoded(source, ch) {
+                self.push((shown, shown + len), (at, at + source_len), false);
+                (shown, from) = (shown + len, at + source_len);
             } else if vanishes(source) {
                 from = at + source_len;
             } else {

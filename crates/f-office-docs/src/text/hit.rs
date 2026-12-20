@@ -21,6 +21,13 @@ impl Line {
         (self.top - y).max(y - self.bottom).max(0.0)
     }
 
+    /// How far the page's point `point` lies from the vertical middle of its line box, breaking
+    /// ties between overlapping lines that both hold `point`.
+    fn mid_down(&self, point: (f64, f64)) -> f64 {
+        let (_, y) = self.own_point(point);
+        ((self.top + self.bottom) * 0.5 - y).abs()
+    }
+
     /// How far the page's point `point` lies left or right of its column: 0 inside it.
     fn beside(&self, point: (f64, f64)) -> f64 {
         let (x, _) = self.own_point(point);
@@ -39,7 +46,8 @@ impl Line {
 /// The line of `lines` that the page's point `point` goes to:
 ///
 /// - of the lines whose column and band hold the point, such as the lines of the table cell
-///   that it lies in, the nearest to it, and of equal ones the nearest sideways;
+///   that it lies in, the nearest to it, and of equal ones the nearest sideways, and of
+///   overlapping lines the one whose vertical middle is nearest;
 /// - else of the lines whose band holds its height, the one whose column is nearest sideways;
 /// - else of the lines over or under it in their column, the nearest;
 /// - else the nearest line.
@@ -49,29 +57,35 @@ fn nearest_line<'a>(lines: &[&'a Line], point: (f64, f64)) -> Option<&'a Line> {
     let all = || lines.iter().copied();
     let inside = |line: &&Line| line.beside(point) <= 0.0 && line.off_band(point) <= 0.0;
     least(all().filter(inside), |line| {
-        (line.down(point), line.across(point))
+        (line.down(point), line.across(point), line.mid_down(point))
     })
     .or_else(|| {
         least(all().filter(|line| line.off_band(point) <= 0.0), |line| {
-            (line.beside(point), line.across(point))
+            (line.beside(point), line.across(point), line.mid_down(point))
         })
     })
     .or_else(|| {
         least(all().filter(|line| line.beside(point) <= 0.0), |line| {
-            (line.down(point), line.across(point))
+            (line.down(point), line.across(point), line.mid_down(point))
         })
     })
-    .or_else(|| least(all(), |line| (line.down(point) + line.across(point), 0.0)))
+    .or_else(|| {
+        least(all(), |line| {
+            (line.down(point) + line.across(point), 0.0, line.mid_down(point))
+        })
+    })
 }
 
 /// The line of `lines` with the least `key`, its first part first, the first of equal ones.
 fn least<'a>(
     lines: impl Iterator<Item = &'a Line>,
-    key: impl Fn(&Line) -> (f64, f64),
+    key: impl Fn(&Line) -> (f64, f64, f64),
 ) -> Option<&'a Line> {
     lines.min_by(|a, b| {
         let (a, b) = (key(a), key(b));
-        a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
+        a.0.total_cmp(&b.0)
+            .then(a.1.total_cmp(&b.1))
+            .then(a.2.total_cmp(&b.2))
     })
 }
 

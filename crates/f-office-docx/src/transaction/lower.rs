@@ -1294,6 +1294,7 @@ impl<'d> Work<'d> {
             Some(properties) => {
                 let copy = self.part.copy_node(properties, true, new, 0)?;
                 self.remove_children(copy, &["pPrChange"])?;
+                self.order_children(copy, order::PARAGRAPH)?;
                 self.remove_children(properties, &["sectPr"])?;
                 copy
             }
@@ -1326,7 +1327,35 @@ impl<'d> Work<'d> {
             })
             .unwrap_or(children.len());
         let copy = self.part.copy_node(run, true, properties, index)?;
-        self.remove_children(copy, &MARK_ONLY)
+        self.remove_children(copy, &MARK_ONLY)?;
+        self.order_children(copy, order::RUN)
+    }
+
+    /// Stably reorders the children of a newly copied properties element `parent` into ECMA-376
+    /// schema `order` when the copied source had out-of-order children.
+    fn order_children(&mut self, parent: NodeKey, order: &[&str]) -> Result<(), Refusal> {
+        let children: Vec<NodeKey> = self.part.children(parent).collect();
+        let rank = |node: NodeKey| {
+            order
+                .iter()
+                .position(|&item| self.part.is(node, W, item))
+                .unwrap_or(order.len())
+        };
+        if children.windows(2).all(|pair| rank(pair[0]) <= rank(pair[1])) {
+            return Ok(());
+        }
+        let mut desired: Vec<(usize, usize, NodeKey)> = children
+            .into_iter()
+            .enumerate()
+            .map(|(idx, node)| (rank(node), idx, node))
+            .collect();
+        desired.sort_by_key(|&(r, idx, _)| (r, idx));
+        for (target, (_, _, node)) in desired.into_iter().enumerate() {
+            if self.part.children(parent).nth(target) != Some(node) {
+                self.part.move_node(node, parent, target)?;
+            }
+        }
+        Ok(())
     }
 
     /// Gives the paragraph properties `properties` the style that follows their style, when

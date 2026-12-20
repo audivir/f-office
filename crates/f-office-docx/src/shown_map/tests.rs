@@ -428,3 +428,42 @@ fn maps_the_break_after_a_picture_to_its_line_end() {
     }
     round_trips(&map, &text, 0);
 }
+
+/// A Symbol-font run whose PUA character (`\u{F0B7}`) layout transcodes to a Unicode bullet
+/// (`\u{2022}`) maps its shown byte to the source character's byte span and round-trips cleanly.
+#[test]
+fn maps_symbol_font_transcoded_glyph_to_source_offset() {
+    let (engine, _, _) = open(concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:ascii="Symbol" w:hAnsi="Symbol"/></w:rPr>"#,
+        "<w:t>\u{F0B7}</w:t></w:r>",
+        r#"<w:r><w:t xml:space="preserve"> Item</w:t></w:r></w:p>"#,
+    ));
+    let body = paragraphs(engine.source().main());
+    let p = body[0];
+    let (mut head, _) = shown(&engine, 0);
+    // Simulate a target with Symbol font installed where layout transcodes U+F0B7 -> U+2022.
+    head.run_spans = vec![
+        crate::layout::RunSpan {
+            start: 0,
+            end: 3,
+            run: Some(0),
+        },
+        crate::layout::RunSpan {
+            start: 3,
+            end: 8,
+            run: Some(1),
+        },
+    ];
+    let text = "\u{2022} Item";
+    let map = engine.source().shown_map(&head, text).unwrap();
+    assert_eq!(
+        map.edit_position(0, Affinity::After),
+        at(p, 0, Affinity::After)
+    );
+    assert_eq!(map.shown_offset(at(p, 0, Affinity::After)), Some(0));
+    assert_eq!(
+        map.edit_position(3, Affinity::After),
+        at(p, 3, Affinity::After)
+    );
+    round_trips(&map, text, 0);
+}

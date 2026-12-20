@@ -861,6 +861,41 @@ pub(crate) fn is_selector(glyph: &Glyph) -> bool {
         Some(script::InvisibleKind::Selector)
     )
 }
+
+/// Whether layout may show `shown` in line text for the single source character `source`
+/// (symbol-font transcoding in U+F020..=U+F0FF or RTL bracket mirroring).
+pub(crate) fn shows_as_transcoded(source: char, shown: char) -> bool {
+    if script::mirror(source) == shown && source != shown {
+        return true;
+    }
+    if script::symbol_stand_in(source) == Some(shown) {
+        return true;
+    }
+    let start = 0xF020u32;
+    let end = 0xF0FFu32;
+    let code = u32::from(source);
+    let symbol_code = if (start..=end).contains(&code) {
+        Some(code)
+    } else if (' '..='\u{FF}').contains(&source) {
+        Some(0xF000 + code)
+    } else {
+        None
+    };
+    let Some(symbol) = symbol_code.and_then(char::from_u32) else {
+        return false;
+    };
+    if shown == symbol {
+        return true;
+    }
+    if (start..=end).contains(&code)
+        && (shown == char::REPLACEMENT_CHARACTER || char::from_u32(code - 0xF000) == Some(shown))
+    {
+        return true;
+    }
+    [SymbolFont::Symbol, SymbolFont::Wingdings]
+        .into_iter()
+        .any(|font| symbol_table::text(font, symbol) == Some(shown))
+}
 pub use face::{
     DrawnGlow, DrawnReflection, DrawnShadow, DrawnTextFill, Face, FaceIndex, Faces, FontSide,
     Glyph, LeftOutBefore, LineSizing, MathFace, MathRoom, MirroredGlyph, OperatorRank,
