@@ -952,7 +952,7 @@ pub(in crate::layout) fn pattern_fills<T>(
     }
 }
 
-/// Whether the target draws the outer shadows of a chart's columns, bars and slices
+/// Whether the target draws a chart's effect pictures — outer shadows and 2-D shape bevels —
 /// (`ChartShadows::Picture`); where it does not, they are left out.
 pub(in crate::layout) const fn chart_shadows(quirks: &Quirks) -> bool {
     match quirks.chart_shadows {

@@ -1079,14 +1079,15 @@ fn collect_bar_shadow_casts<'a>(
     theme_shadow: Option<&'a OuterShadow>,
     casts: &mut Vec<(&'a OuterShadow, std::ops::Range<usize>)>,
 ) {
-    let explicit = chart.series_shadows.get(slot);
-    if let Some(shadow) = explicit.and_then(|s| s.series.as_ref()) {
-        casts.push((shadow, series_range));
-    } else if !explicit.is_some_and(|s| s.effect_written)
-        && let Some(shadow) = theme_shadow
-    {
-        for &(item_idx, _, _) in bar_bevels {
-            casts.push((shadow, item_idx..item_idx + 1));
+    match chart.series_shadows.get(slot).map(|s| &s.series) {
+        Some(crate::chart::PointEffect::Own(Some(shadow))) => casts.push((shadow, series_range)),
+        Some(crate::chart::PointEffect::Own(None)) => {}
+        Some(crate::chart::PointEffect::Theme | crate::chart::PointEffect::Series) | None => {
+            if let Some(shadow) = theme_shadow {
+                for &(item_idx, _, _) in bar_bevels {
+                    casts.push((shadow, item_idx..item_idx + 1));
+                }
+            }
         }
     }
 }
@@ -4076,12 +4077,7 @@ impl Layout<'_> {
         ) else {
             return Vec::new();
         };
-        let theme_shadow = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_shadow(idx, None));
-        let theme_bevel = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_bevel(idx));
+        let style = chart.style_effects(theme);
         let mut items = Vec::new();
         let mut any_outlined = false;
         let mut casts = Vec::new();
@@ -4107,7 +4103,7 @@ impl Layout<'_> {
                     chart,
                     (slot, first..items.len()),
                     bevels.get(first_bevel..).unwrap_or_default(),
-                    theme_shadow.as_ref(),
+                    style.shadow.as_ref(),
                     &mut casts,
                 );
             }
@@ -4118,7 +4114,7 @@ impl Layout<'_> {
             plot,
             &casts,
             &bevels,
-            theme_bevel,
+            style.bevel,
             (&mut items, &mut drawn),
         );
         if any_outlined || clusters.mid_cat {
@@ -4254,8 +4250,12 @@ impl Layout<'_> {
             }));
         }
         for &(item_idx, slot, cat_idx) in bevels {
-            if let Some(bevel) = chart.resolved_point_bevel(slot, cat_idx, theme_bevel)
-                && let Some(item) = items.get_mut(item_idx)
+            if let Some(&bevel) = crate::chart::SeriesEffects::resolve_point(
+                &chart.series_bevels,
+                slot,
+                cat_idx,
+                theme_bevel.as_ref(),
+            ) && let Some(item) = items.get_mut(item_idx)
                 && let Some(beveled) = shadow::bevel_item_for(item, bevel)
             {
                 *item = beveled;

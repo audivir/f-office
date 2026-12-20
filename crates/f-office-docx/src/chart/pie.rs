@@ -15,11 +15,11 @@ use f_office_xml::{Document, NodeId};
 use super::{
     AxisTitles, BarPointFill, ChartGroup, ChartModel, ChartReason, ChartSeries, Columns,
     DataLabelPosition, DrawingMlWarning, DrawnLines, ElementLook, FILLS, Flag, Group, LabelMarkup,
-    LeaderLines, LineJoin, Look, Part, PatternFill, PieLabelPlace, PlotRules, PointBevel, Series,
-    SeriesAutoFills, SeriesBevels, SeriesDash, SeriesFill, SetScale, SliceFill, SliceOutline,
-    StyleLineMode, StylePalette, StyleRow, apply_dark_text_defaults, categories_of, category_names,
-    chart_style_modes, drawn_legend, drawn_title, plot_place, read_value, style_color_for,
-    style_outline_color,
+    LeaderLines, LineJoin, Look, Part, PatternFill, PieLabelPlace, PlotRules, PointEffect, Series,
+    SeriesAutoFills, SeriesBevels, SeriesDash, SeriesEffects, SeriesFill, SetScale, SliceFill,
+    SliceOutline, StyleLineMode, StylePalette, StyleRow, apply_dark_text_defaults, categories_of,
+    category_names, chart_style_modes, drawn_legend, drawn_title, plot_place, read_value,
+    style_color_for, style_outline_color,
 };
 use crate::ns::{A, C};
 use crate::params::{
@@ -228,45 +228,9 @@ pub(super) struct PointFill {
     /// Whether its properties explicitly set `a:noFill`.
     no_fill: bool,
     /// The outer shadow that its properties give it.
-    shadow: PointShadow,
+    pub(super) shadow: PointEffect<OuterShadow>,
     /// The 2-D shape bevel override that its properties give it.
-    bevel: PointBevel,
-}
-
-/// The outer shadow that a point's properties (`c:dPt/c:spPr`) give it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum PointShadow {
-    /// The point writes no `<c:spPr>`: the point casts its series' shadow.
-    Series,
-    /// The point writes `<c:spPr>` without `<a:effectLst>`: it falls back to the chart style's
-    /// theme shadow instead of inheriting `<c:ser><c:spPr>`'s explicit shadow.
-    Theme,
-    /// The properties write an effect list: its outer shadow that is not skewed, or `None` for a
-    /// list without one.
-    Own(Option<OuterShadow>),
-}
-
-impl PointFill {
-    /// The point's index and its own shadow, when its properties write an effect list.
-    pub(super) fn own_shadow(&self) -> Option<(usize, Option<OuterShadow>)> {
-        match &self.shadow {
-            PointShadow::Series | PointShadow::Theme => None,
-            PointShadow::Own(own) => Some((self.index, own.clone())),
-        }
-    }
-
-    /// The point's index when `<c:dPt><c:spPr>` was written without `<a:effectLst>`.
-    pub(super) fn theme_shadow_index(&self) -> Option<usize> {
-        matches!(self.shadow, PointShadow::Theme).then_some(self.index)
-    }
-
-    /// The point's index and its own bevel override, when its properties write `<c:spPr>`.
-    pub(super) fn own_bevel(&self) -> Option<(usize, PointBevel)> {
-        match self.bevel {
-            PointBevel::Series => None,
-            other => Some((self.index, other)),
-        }
-    }
+    pub(super) bevel: PointEffect<ShapeBevel>,
 }
 
 /// The largest first slice angle in degrees (`ST_FirstSliceAng`, ECMA-376 Part 1, 21.2.3.15):
@@ -409,12 +373,18 @@ impl PieGroup {
         let label_place = label_place(&first.labels, self.label_position)?;
         let values = first.values.drawn((true, false, blanks), rules)?;
         let slice_count = values.len();
-        let shadows = super::series_shadows(vec![super::SeriesShadows::of(
+        let shadows = super::series_effects(vec![SeriesEffects::from_points(
             first.shadow.clone(),
-            first.effect_written,
             &self.point_fills,
+            |p| p.index,
+            |p| &p.shadow,
         )]);
-        let bevels = super::series_bevels(vec![SeriesBevels::of(first.bevel, &self.point_fills)]);
+        let bevels = super::series_effects(vec![SeriesEffects::from_points(
+            first.bevel.clone(),
+            &self.point_fills,
+            |p| p.index,
+            |p| &p.bevel,
+        )]);
         let auto_fills = vec![SeriesAutoFills::of(
             first.fill_written,
             first.no_fill,
@@ -688,18 +658,18 @@ fn point_fill(doc: &f_office_xml::Document, point: NodeId, index: usize) -> Poin
         .and_then(|patt| PatternFill::read(doc, patt, &mut warnings));
     let no_fill = props.is_some_and(|props| doc.child(props, A, "noFill").is_some());
     let shadow = match props {
-        None => PointShadow::Series,
-        Some(props) if doc.child(props, A, "effectLst").is_some() => PointShadow::Own(
+        None => PointEffect::Series,
+        Some(props) if doc.child(props, A, "effectLst").is_some() => PointEffect::Own(
             f_office_drawingml::effect::effects(doc, props, &mut Warnings::new()),
         ),
-        Some(_) => PointShadow::Theme,
+        Some(_) => PointEffect::Theme,
     };
     let bevel = match props {
-        None => PointBevel::Series,
+        None => PointEffect::Series,
         Some(props) if doc.child(props, A, "sp3d").is_some() => {
-            PointBevel::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
+            PointEffect::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
         }
-        Some(_) => PointBevel::Theme,
+        Some(_) => PointEffect::Theme,
     };
     PointFill {
         index,
@@ -888,7 +858,7 @@ struct DoughnutRings {
 }
 
 /// Resolves every ring series of `doughnut` into drawn [`Series`] with per-point fills, returning
-/// the first ring's per-slice outlines, the shadows of the rings ([`super::series_shadows`]), and
+/// the first ring's per-slice outlines, the shadows of the rings ([`super::series_effects`]), and
 /// the first series' category names alongside them.
 fn doughnut_series(
     doughnut: DoughnutGroup,
@@ -923,12 +893,18 @@ fn doughnut_series(
         let values = ring.series.values.drawn((true, false, blanks), rules)?;
         let slice_count = values.len();
         let style = doughnut_slice_style(palette, ring.series.fill_written, uniform, index, count);
-        shadows.push(super::SeriesShadows::of(
+        shadows.push(SeriesEffects::from_points(
             ring.series.shadow.clone(),
-            ring.series.effect_written,
             &ring.points.fills,
+            |p| p.index,
+            |p| &p.shadow,
         ));
-        bevels.push(SeriesBevels::of(ring.series.bevel, &ring.points.fills));
+        bevels.push(SeriesEffects::from_points(
+            ring.series.bevel.clone(),
+            &ring.points.fills,
+            |p| p.index,
+            |p| &p.bevel,
+        ));
         auto_fills.push(SeriesAutoFills::of(
             ring.series.fill_written,
             ring.series.no_fill,
@@ -973,8 +949,8 @@ fn doughnut_series(
     Ok(DoughnutRings {
         series: drawn,
         outlines: first_outlines,
-        shadows: super::series_shadows(shadows),
-        bevels: super::series_bevels(bevels),
+        shadows: super::series_effects(shadows),
+        bevels: super::series_effects(bevels),
         auto_fills,
         first_categories,
     })

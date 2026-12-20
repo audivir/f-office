@@ -8,11 +8,12 @@ use f_office_paint::{ColorEffect, Opacity, Rgb};
 use f_office_units::scale::{FULL_TURN, QUARTER_TURN};
 use f_office_units::{Length, fixed};
 use f_office_warnings::Warnings;
+use f_office_xml::enumeration::{Values, another, own};
 use f_office_xml::{Document, NodeId};
 
 use crate::color::{DrawColor, PlaceholderModifiers, SchemeColors, percentage};
 use crate::theme::ShapeTheme;
-use crate::{A, Feature, Warning, attribute_of, emus_of, integer_of};
+use crate::{A, Angle, Feature, Warning, attribute_of, emus_of, enumeration, integer_of};
 
 /// The units of a whole in a shadow's scale (`sx`, `sy`, `ST_Percentage`): 100,000.
 const WHOLE_SCALE: i64 = 100_000;
@@ -652,7 +653,6 @@ const DEFAULT_BEVEL_EMUS: i64 = 76_200;
 
 /// Bevel cross-section preset (`ST_BevelPresetType`, ECMA-376 Part 1, 20.1.10.9).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum BevelPreset {
     /// Quarter-ellipse rounded bevel (`circle`, default).
     Circle,
@@ -664,22 +664,25 @@ pub enum BevelPreset {
     SoftRound,
 }
 
-impl BevelPreset {
-    /// Maps an `ST_BevelPresetType` attribute value to a [`BevelPreset`].
-    #[must_use]
-    pub fn of(value: &str) -> Self {
-        match value {
-            "relaxedInset" => Self::RelaxedInset,
-            "slope" => Self::Slope,
-            "softRound" => Self::SoftRound,
-            _ => Self::Circle,
-        }
-    }
-}
+/// The names of `ST_BevelPresetType` (ECMA-376 Part 1, 20.1.10.9), with undrawn presets falling
+/// back to [`BevelPreset::Circle`] with a `value-not-supported` warning.
+const BEVEL_PRESETS: &Values<BevelPreset> = &Values::new(&[
+    own("circle", BevelPreset::Circle),
+    own("relaxedInset", BevelPreset::RelaxedInset),
+    own("slope", BevelPreset::Slope),
+    own("softRound", BevelPreset::SoftRound),
+    another("angle", BevelPreset::Circle),
+    another("artDeco", BevelPreset::Circle),
+    another("convex", BevelPreset::Circle),
+    another("coolSlant", BevelPreset::Circle),
+    another("cross", BevelPreset::Circle),
+    another("divot", BevelPreset::Circle),
+    another("hardEdge", BevelPreset::Circle),
+    another("riblet", BevelPreset::Circle),
+]);
 
 /// Directional lighting rig preset (`ST_LightRigType`, ECMA-376 Part 1, 20.1.10.31).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
 pub enum LightRigKind {
     /// Three-point studio rig (`threePt`).
     ThreePt,
@@ -689,17 +692,37 @@ pub enum LightRigKind {
     Balanced,
 }
 
-impl LightRigKind {
-    /// Maps an `ST_LightRigType` attribute value to a [`LightRigKind`].
-    #[must_use]
-    pub fn of(value: &str) -> Self {
-        match value {
-            "flat" => Self::Flat,
-            "balanced" => Self::Balanced,
-            _ => Self::ThreePt,
-        }
-    }
-}
+/// The names of `ST_LightRigType` (ECMA-376 Part 1, 20.1.10.31), with undrawn rigs falling back
+/// to [`LightRigKind::ThreePt`] with a `value-not-supported` warning.
+const LIGHT_RIGS: &Values<LightRigKind> = &Values::new(&[
+    own("threePt", LightRigKind::ThreePt),
+    own("flat", LightRigKind::Flat),
+    own("balanced", LightRigKind::Balanced),
+    another("legacyFlat1", LightRigKind::ThreePt),
+    another("legacyFlat2", LightRigKind::ThreePt),
+    another("legacyFlat3", LightRigKind::ThreePt),
+    another("legacyFlat4", LightRigKind::ThreePt),
+    another("legacyNormal1", LightRigKind::ThreePt),
+    another("legacyNormal2", LightRigKind::ThreePt),
+    another("legacyNormal3", LightRigKind::ThreePt),
+    another("legacyNormal4", LightRigKind::ThreePt),
+    another("legacyHarsh1", LightRigKind::ThreePt),
+    another("legacyHarsh2", LightRigKind::ThreePt),
+    another("legacyHarsh3", LightRigKind::ThreePt),
+    another("legacyHarsh4", LightRigKind::ThreePt),
+    another("soft", LightRigKind::ThreePt),
+    another("harsh", LightRigKind::ThreePt),
+    another("flood", LightRigKind::ThreePt),
+    another("contrasting", LightRigKind::ThreePt),
+    another("morning", LightRigKind::ThreePt),
+    another("sunrise", LightRigKind::ThreePt),
+    another("sunset", LightRigKind::ThreePt),
+    another("chilly", LightRigKind::ThreePt),
+    another("freezing", LightRigKind::ThreePt),
+    another("twoPt", LightRigKind::ThreePt),
+    another("glow", LightRigKind::ThreePt),
+    another("brightRoom", LightRigKind::ThreePt),
+]);
 
 /// Top bevel and lighting rig read from `<a:sp3d>/<a:bevelT>` and `<a:scene3d>/<a:lightRig>`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -713,8 +736,8 @@ pub struct ShapeBevel {
     pub preset: BevelPreset,
     /// Directional lighting rig (`rig`).
     pub light_rig: LightRigKind,
-    /// Rotation of the light rig around the viewer axis, in 60,000ths of a degree.
-    pub light_angle_60k: i64,
+    /// Rotation of the light rig around the viewer axis.
+    pub light_angle: Angle,
 }
 
 impl ShapeBevel {
@@ -739,16 +762,15 @@ impl ShapeBevel {
         if width <= Length::ZERO || height <= Length::ZERO {
             return None;
         }
-        let preset = doc
-            .attribute(bevel, None, "prst")
-            .map_or(BevelPreset::Circle, BevelPreset::of);
-        let (light_rig, light_angle_60k) = read_light_rig(doc, props, warnings);
+        let preset = enumeration(doc, bevel, "prst", (BEVEL_PRESETS, warnings))
+            .unwrap_or(BevelPreset::Circle);
+        let (light_rig, light_angle) = read_light_rig(doc, props, warnings);
         Some(Self {
             width,
             height,
             preset,
             light_rig,
-            light_angle_60k,
+            light_angle,
         })
     }
 }
@@ -758,16 +780,15 @@ fn read_light_rig(
     doc: &Document,
     props: NodeId,
     warnings: &mut Warnings<Warning>,
-) -> (LightRigKind, i64) {
+) -> (LightRigKind, Angle) {
     let Some(rig_node) = doc
         .child(props, A, "scene3d")
         .and_then(|scene| doc.child(scene, A, "lightRig"))
     else {
-        return (LightRigKind::ThreePt, 0);
+        return (LightRigKind::ThreePt, Angle::ZERO);
     };
-    let kind = doc
-        .attribute(rig_node, None, "rig")
-        .map_or(LightRigKind::ThreePt, LightRigKind::of);
+    let kind =
+        enumeration(doc, rig_node, "rig", (LIGHT_RIGS, warnings)).unwrap_or(LightRigKind::ThreePt);
     let dir_angle = match doc.attribute(rig_node, None, "dir") {
         Some("tr") => -2_700_000,
         Some("r") => -5_400_000,
@@ -788,7 +809,10 @@ fn read_light_rig(
     } else {
         0
     };
-    (kind, dir_angle + rev - base_rev)
+    (
+        kind,
+        Angle::from_sixty_thousandths(dir_angle + rev - base_rev),
+    )
 }
 
 /// The outer shadow of `node` (`a:outerShdw`), or `None` when it is skewed or gives no color. A

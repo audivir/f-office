@@ -391,6 +391,7 @@ fn warns_on_invalid_inner_shadow() {
 
 #[test]
 fn reads_shape_bevel_defaults_and_presets() {
+    use crate::Angle;
     use crate::effect::{BevelPreset, LightRigKind, ShapeBevel};
 
     let xml = format!(
@@ -405,17 +406,51 @@ fn reads_shape_bevel_defaults_and_presets() {
             bevel.height,
             bevel.preset,
             bevel.light_rig,
-            bevel.light_angle_60k
+            bevel.light_angle
         ),
         (
             Length::from_emus(76_200).unwrap(),
             Length::from_emus(76_200).unwrap(),
             BevelPreset::RelaxedInset,
             LightRigKind::Flat,
-            2_700_000,
+            Angle::from_sixty_thousandths(2_700_000),
         )
     );
     assert!(warnings.is_empty());
+}
+
+#[test]
+fn warns_on_unsupported_bevel_preset_and_light_rig() {
+    use f_office_warnings::Name;
+
+    use crate::Warning;
+    use crate::effect::{BevelPreset, LightRigKind, ShapeBevel};
+
+    let xml = format!(
+        r#"<a:spPr xmlns:a="{A}"><a:scene3d><a:lightRig rig="harsh" dir="t"/></a:scene3d><a:sp3d><a:bevelT prst="angle"/></a:sp3d></a:spPr>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut warnings = Warnings::new();
+    let bevel = ShapeBevel::read(&doc, doc.root().unwrap(), &mut warnings).unwrap();
+    assert_eq!(bevel.preset, BevelPreset::Circle);
+    assert_eq!(bevel.light_rig, LightRigKind::ThreePt);
+    assert_eq!(warnings.len(), 2);
+    assert_eq!(
+        warnings.count(&Warning::ValueNotSupported {
+            element: Name::new("bevelT"),
+            attribute: Name::new("prst"),
+            value: Name::new("angle"),
+        }),
+        1
+    );
+    assert_eq!(
+        warnings.count(&Warning::ValueNotSupported {
+            element: Name::new("lightRig"),
+            attribute: Name::new("rig"),
+            value: Name::new("harsh"),
+        }),
+        1
+    );
 }
 
 #[test]
@@ -444,19 +479,13 @@ fn reads_theme_fill_gradient_shadow_and_bevel() {
     );
     let b3 = theme.effect_style_bevel(3).unwrap();
     assert_eq!(
-        (
-            b3.width,
-            b3.height,
-            b3.preset,
-            b3.light_rig,
-            b3.light_angle_60k
-        ),
+        (b3.width, b3.height, b3.preset, b3.light_rig, b3.light_angle),
         (
             Length::from_emus(63_500).unwrap(),
             Length::from_emus(25_400).unwrap(),
             BevelPreset::Circle,
             LightRigKind::ThreePt,
-            0,
+            crate::Angle::ZERO,
         )
     );
 }

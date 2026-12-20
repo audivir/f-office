@@ -1434,14 +1434,16 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
         stroke: PixelLength::ZERO,
     };
     let solid = BevelFill::Solid([0x4F, 0x81, 0xBD, 0xFF]);
-    let linear = BevelFill::Linear {
-        start: Place {
-            x: px(30),
-            y: px(2),
-        },
-        end: Place {
-            x: px(30),
-            y: px(58),
+    let linear = BevelFill::Gradient {
+        kind: GradientKind::Linear {
+            start: Place {
+                x: px(30),
+                y: px(2),
+            },
+            end: Place {
+                x: px(30),
+                y: px(58),
+            },
         },
         stops: vec![
             GradientStop {
@@ -1475,7 +1477,7 @@ fn round_trips_and_draws_2d_shape_bevel_solid_and_linear_gradient() {
                 (px(12), px(5)),
                 preset,
                 rig,
-                0,
+                Angle::from_sixty_thousandths(0),
             )),
         };
         let encoded = pic.encode();

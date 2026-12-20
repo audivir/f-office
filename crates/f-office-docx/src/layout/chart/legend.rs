@@ -1307,14 +1307,21 @@ fn styled_key_item(
     if decisions::chart_shadows(quirks)
         && let Some((series_idx, point_idx)) = slot
     {
-        let theme_bevel = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_bevel(idx));
+        let style = chart.style_effects(theme);
         let bevel = match point_idx {
-            Some(pt) => chart.resolved_point_bevel(series_idx, pt, theme_bevel),
-            None => chart.resolved_series_bevel(series_idx, theme_bevel),
+            Some(pt) => crate::chart::SeriesEffects::resolve_point(
+                &chart.series_bevels,
+                series_idx,
+                pt,
+                style.bevel.as_ref(),
+            ),
+            None => crate::chart::SeriesEffects::resolve_series(
+                &chart.series_bevels,
+                series_idx,
+                style.bevel.as_ref(),
+            ),
         };
-        if let Some(bevel) = bevel
+        if let Some(&bevel) = bevel
             && let Some(beveled) = crate::layout::shadow::bevel_item_for(&item, bevel)
         {
             item = beveled;

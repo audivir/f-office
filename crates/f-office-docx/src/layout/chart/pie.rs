@@ -174,7 +174,7 @@ impl Layout<'_> {
     /// The outer shadows that the slices `slices` of a series of shadows `shadows` cast, in
     /// the order of the slices, on a target that draws the shadows of a chart's shapes
     /// ([`decisions::chart_shadows`]): each slice casts the shadow of its point
-    /// ([`Columns::resolved_point_shadow`]). The pictures lie inside the chart's frame `frame` drawn
+    /// ([`crate::chart::SeriesEffects::resolve_point`]). The pictures lie inside the chart's frame `frame` drawn
     /// inward to the layout device's dots, and the paths of opaque shadows without a blur are
     /// not clipped. Empty on another target or for a series without shadows.
     fn slice_shadows(
@@ -187,11 +187,8 @@ impl Layout<'_> {
         if !decisions::chart_shadows(&self.context.quirks) {
             return Vec::new();
         }
-        let theme = &self.shaper.theme().shapes;
-        let theme_shadow = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_shadow(idx, None));
-        if theme_shadow.is_none() && chart.series_shadows.get(series_idx).is_none() {
+        let style = chart.style_effects(&self.shaper.theme().shapes);
+        if style.shadow.is_none() && chart.series_shadows.get(series_idx).is_none() {
             return Vec::new();
         }
         let clip = self.frame_shadow_clip(frame);
@@ -213,9 +210,12 @@ impl Layout<'_> {
             }
         };
         for (index, items) in slices {
-            let Some(shadow) =
-                chart.resolved_point_shadow(series_idx, *index, theme_shadow.as_ref())
-            else {
+            let Some(shadow) = crate::chart::SeriesEffects::resolve_point(
+                &chart.series_shadows,
+                series_idx,
+                *index,
+                style.shadow.as_ref(),
+            ) else {
                 continue;
             };
             match self.chart_shadow(shadow, clip, items) {
@@ -242,15 +242,17 @@ impl Layout<'_> {
         if !decisions::chart_shadows(&self.context.quirks) {
             return;
         }
-        let theme = &self.shaper.theme().shapes;
-        let theme_bevel = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_bevel(idx));
-        if theme_bevel.is_none() && chart.series_bevels.get(series_idx).is_none() {
+        let style = chart.style_effects(&self.shaper.theme().shapes);
+        if style.bevel.is_none() && chart.series_bevels.get(series_idx).is_none() {
             return;
         }
         for (index, drawn) in slices {
-            let Some(bevel) = chart.resolved_point_bevel(series_idx, *index, theme_bevel) else {
+            let Some(&bevel) = crate::chart::SeriesEffects::resolve_point(
+                &chart.series_bevels,
+                series_idx,
+                *index,
+                style.bevel.as_ref(),
+            ) else {
                 continue;
             };
             if let Some(fill_item) = drawn.first_mut()

@@ -11,12 +11,13 @@ use f_office_drawingml::effect::{
 };
 use f_office_drawingml::gradient::{ResolvedEffectGradient, ResolvedEffectGradientKind};
 use f_office_effects::{
-    Bevel as EffectBevel, BevelFill as EffectBevelFill, BevelPreset as EffectBevelPreset,
-    ColoredLayer, FillRule as ShadowRule, Gradient as EffectGradient,
-    GradientKind as EffectGradientKind, GradientStop as EffectGradientStop,
-    InnerShadow as EffectInnerShadow, LightRig as EffectLightRig, MaskFormat, MaskSource, Outline,
-    Picture, PictureMask, PixelLength, Place, Reflection as EffectReflection, ReflectionContent,
-    Scene, SceneKind, Segment, Shadow, Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
+    Angle as EffectAngle, Bevel as EffectBevel, BevelFill as EffectBevelFill,
+    BevelPreset as EffectBevelPreset, ColoredLayer, FillRule as ShadowRule,
+    Gradient as EffectGradient, GradientKind as EffectGradientKind,
+    GradientStop as EffectGradientStop, InnerShadow as EffectInnerShadow,
+    LightRig as EffectLightRig, MaskFormat, MaskSource, Outline, Picture, PictureMask, PixelLength,
+    Place, Reflection as EffectReflection, ReflectionContent, Scene, SceneKind, Segment, Shadow,
+    Share, SoftEdge, SoftEdgeBorder, SurfaceReflection,
 };
 use f_office_paint::{
     FillRule, GradientItem, GroupPlaces, Image, ImageColor, ImageFormat, ImageItem, InkConversion,
@@ -532,18 +533,18 @@ pub(super) enum BevelSourceFill<'a> {
 
 fn map_bevel_preset(preset: DrawingMlBevelPreset) -> EffectBevelPreset {
     match preset {
+        DrawingMlBevelPreset::Circle => EffectBevelPreset::Circle,
         DrawingMlBevelPreset::RelaxedInset => EffectBevelPreset::RelaxedInset,
         DrawingMlBevelPreset::Slope => EffectBevelPreset::Slope,
         DrawingMlBevelPreset::SoftRound => EffectBevelPreset::SoftRound,
-        _ => EffectBevelPreset::Circle,
     }
 }
 
 fn map_light_rig(rig: DrawingMlLightRig) -> EffectLightRig {
     match rig {
+        DrawingMlLightRig::ThreePt => EffectLightRig::ThreePt,
         DrawingMlLightRig::Flat => EffectLightRig::Flat,
         DrawingMlLightRig::Balanced => EffectLightRig::Balanced,
-        _ => EffectLightRig::ThreePt,
     }
 }
 
@@ -568,9 +569,11 @@ pub(super) fn bevel_item(
     };
     let bevel_fill = match fill {
         BevelSourceFill::Solid(rgba) => EffectBevelFill::Solid(rgba),
-        BevelSourceFill::Linear(grad) => EffectBevelFill::Linear {
-            start: place(grad.start)?,
-            end: place(grad.end)?,
+        BevelSourceFill::Linear(grad) => EffectBevelFill::Gradient {
+            kind: EffectGradientKind::Linear {
+                start: place(grad.start)?,
+                end: place(grad.end)?,
+            },
             stops: grad
                 .stops
                 .iter()
@@ -598,7 +601,7 @@ pub(super) fn bevel_item(
             (bevel_w, bevel_h),
             map_bevel_preset(bevel.preset),
             map_light_rig(bevel.light_rig),
-            bevel.light_angle_60k,
+            EffectAngle::from_sixty_thousandths(bevel.light_angle.sixty_thousandths()),
         )),
     };
     Some(Item::Image(ImageItem {

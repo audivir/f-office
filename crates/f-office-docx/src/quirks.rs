@@ -7767,21 +7767,22 @@ pub enum PatternFills {
 }
 quirk!(PatternFills: LeftOut, Tiled);
 
-/// The **outer shadows of a chart's shapes**: whether the outer shadows (`a:outerShdw`) that a
-/// chart's series give their columns and bars, and its points give their slices, are drawn, and
-/// how.
+/// The **effect pictures of a chart's shapes**: whether the outer shadows (`a:outerShdw`) and
+/// 2-D shape bevels (`a:sp3d/a:bevelT`) from a chart's series, points, and style theme
+/// (`a:effectStyleLst`) are drawn as effect pictures, and how.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChartShadows {
-    /// Not known: the shadows are left out.
+    /// Not known: chart effect pictures (shadows and 2-D bevels) are left out.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
     Unknown,
-    /// Each shape that the chart draws as one path casts one shadow: all the columns or bars of
-    /// a series, or one slice. All shadows of a chart group come before all its shapes, inside
-    /// the plot area's clip of the lines for columns and bars and inside the chart's frame for
-    /// slices. A shadow with a blur or an alpha below 100% is one picture by the rule of a
+    /// Draws a chart's effect pictures: outer shadows cast by columns, bars, areas, slices, and
+    /// data-label boxes, plus 2-D beveled shape fills (`a:sp3d/a:bevelT`) for columns, bars,
+    /// areas, slices, and legend keys. All shadows of a chart group come before all its shapes,
+    /// inside the plot area's clip of the lines for columns and bars and inside the chart's frame
+    /// for slices. A shadow with a blur or an alpha below 100% is one picture by the rule of a
     /// shape's shadow, of the outline's exact bounds scaled about its alignment point, each
     /// rounded edge held one step inside the clip, and drawn with its right and bottom edges
     /// half a pixel in; an opaque one without a blur is the paths moved.

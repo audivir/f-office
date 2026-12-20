@@ -28,6 +28,27 @@ mod warning;
 
 pub use warning::{Feature, Warning};
 
+/// An angle in sixty-thousandths of a degree, the unit of DrawingML (`ST_Angle`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Angle(i64);
+
+impl Angle {
+    /// Zero degrees.
+    pub const ZERO: Self = Self(0);
+
+    /// An angle of `units` sixty-thousandths of a degree.
+    #[must_use]
+    pub const fn from_sixty_thousandths(units: i64) -> Self {
+        Self(units)
+    }
+
+    /// This angle in sixty-thousandths of a degree.
+    #[must_use]
+    pub const fn sixty_thousandths(self) -> i64 {
+        self.0
+    }
+}
+
 /// Reads an `xsd:boolean` of DrawingML, such as `flipH` or `behindDoc`: `1` and `true` are
 /// true, and every other value is false. DrawingML does not use `ST_OnOff`, so `on` is
 /// false here.

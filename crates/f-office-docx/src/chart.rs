@@ -3506,143 +3506,134 @@ pub(crate) struct TitleRun {
     pub(crate) kern: i64,
 }
 
-/// The outer shadows that a series' shapes cast (`a:outerShdw` of the effect list of its
-/// `c:spPr`, and of its points' `c:dPt/c:spPr`), when they are not skewed.
+/// Effect override on a chart series or point (`a:outerShdw` or `a:sp3d/a:bevelT`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SeriesShadows {
-    /// The series' own shadow.
-    pub series: Option<OuterShadow>,
-    /// Whether `<c:ser><c:spPr>` explicitly wrote `<a:effectLst>` (suppressing any theme
-    /// `effectStyleLst` shadow even when `series` is `None`).
-    pub(crate) effect_written: bool,
-    /// The shadow of each point whose properties write an effect list, by the point's index:
-    /// its own, or `None` for a list without one.
-    pub points: Vec<(usize, Option<OuterShadow>)>,
-    /// Point indices whose `<c:dPt><c:spPr>` omitted `<a:effectLst>` (falling back to the chart
-    /// style's theme shadow rather than inheriting `<c:ser><c:spPr>`'s explicit shadow).
-    pub(crate) theme_points: Vec<usize>,
+pub enum PointEffect<T> {
+    /// Point has no `<c:spPr>`: inherit the series' effect.
+    Series,
+    /// Inherit the chart style's theme effect from `a:effectStyleLst`.
+    #[default]
+    Theme,
+    /// Explicit effect element on `<c:ser>` or `<c:dPt>`: its effect, or `None` when empty.
+    Own(Option<T>),
 }
 
-impl SeriesShadows {
-    /// The shadows of a series whose own shadow is `series`, whose `<c:spPr>` wrote
-    /// `effect_written`, and whose points set `points`, or `None` when none are set.
-    fn of(
-        series: Option<OuterShadow>,
-        effect_written: bool,
-        points: &[pie::PointFill],
+/// Explicit effect overrides for one series and its points.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeriesEffects<T> {
+    /// Series-level override (`Theme` when `<c:ser><c:spPr>` omits the effect element).
+    pub series: PointEffect<T>,
+    /// Point-level overrides keyed by point index (only points that write `<c:spPr>`).
+    pub points: Vec<(usize, PointEffect<T>)>,
+}
+
+impl<T> Default for SeriesEffects<T> {
+    fn default() -> Self {
+        Self {
+            series: PointEffect::Theme,
+            points: Vec::new(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq> SeriesEffects<T> {
+    /// Builds overrides for a series whose own override is `series` and whose point overrides come
+    /// from `points`, or `None` when both inherit from the chart style's theme.
+    fn from_points<P>(
+        series: PointEffect<T>,
+        points: &[P],
+        index: impl Fn(&P) -> usize,
+        get: impl Fn(&P) -> &PointEffect<T>,
     ) -> Option<Self> {
-        let own_points: Vec<(usize, Option<OuterShadow>)> = points
+        let points: Vec<(usize, PointEffect<T>)> = points
             .iter()
-            .filter_map(pie::PointFill::own_shadow)
-            .collect();
-        let theme_points: Vec<usize> = points
-            .iter()
-            .filter_map(pie::PointFill::theme_shadow_index)
-            .collect();
-        (series.is_some() || effect_written || !own_points.is_empty() || !theme_points.is_empty())
-            .then_some(Self {
-                series,
-                effect_written,
-                points: own_points,
-                theme_points,
+            .filter_map(|p| match get(p) {
+                PointEffect::Series => None,
+                other => Some((index(p), other.clone())),
             })
+            .collect();
+        (series != PointEffect::Theme || !points.is_empty()).then_some(Self { series, points })
     }
+}
 
-    /// The shadow of the point `index`: its own where its properties write an effect list, else
-    /// the series'.
-    #[cfg(test)]
-    #[must_use]
-    pub fn of_point(&self, index: usize) -> Option<&OuterShadow> {
-        match self.points.iter().find(|(at, _)| *at == index) {
-            Some((_, own)) => own.as_ref(),
-            None => self.series.as_ref(),
+impl<T> SeriesEffects<T> {
+    /// Effective series-level effect falling back to `theme` unless the series wrote an explicit
+    /// override.
+    pub(crate) fn resolved_series<'a>(&'a self, theme: Option<&'a T>) -> Option<&'a T> {
+        match &self.series {
+            PointEffect::Own(own) => own.as_ref(),
+            PointEffect::Theme | PointEffect::Series => theme,
         }
     }
 
-    /// Effective series-level shadow falling back to `theme` unless `<a:effectLst>` was explicitly
-    /// written on `<c:ser><c:spPr>`.
-    pub(crate) fn resolved_series<'a>(
-        &'a self,
-        theme: Option<&'a OuterShadow>,
-    ) -> Option<&'a OuterShadow> {
-        if self.series.is_some() {
-            self.series.as_ref()
-        } else if self.effect_written {
-            None
-        } else {
-            theme
-        }
-    }
-
-    /// Effective shadow of point `index`, falling back to [`Self::resolved_series`] when the point
-    /// wrote no `<a:effectLst>`.
+    /// Effective effect of point `index`, falling back to [`Self::resolved_series`] when the point
+    /// wrote no `<c:spPr>`.
     pub(crate) fn resolved_point<'a>(
         &'a self,
         index: usize,
-        theme: Option<&'a OuterShadow>,
-    ) -> Option<&'a OuterShadow> {
+        theme: Option<&'a T>,
+    ) -> Option<&'a T> {
         match self.points.iter().find(|(at, _)| *at == index) {
-            Some((_, own)) => own.as_ref(),
-            None if self.theme_points.contains(&index) => theme,
-            None => self.resolved_series(theme),
-        }
-    }
-}
-
-/// 2-D shape bevel source (`<a:sp3d><a:bevelT>`) on a series or point.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum PointBevel {
-    /// Point has no `<c:spPr>`: inherit the series' bevel.
-    Series,
-    /// Inherit the chart style's theme bevel from `a:effectStyleLst`.
-    #[default]
-    Theme,
-    /// Explicit `<a:sp3d>` on `<c:ser>` or `<c:dPt>`: its bevel, or `None` for flat.
-    Own(Option<ShapeBevel>),
-}
-
-/// Explicit `<a:sp3d>` bevel overrides for one series and its points.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SeriesBevels {
-    pub(crate) series: PointBevel,
-    pub(crate) points: Vec<(usize, PointBevel)>,
-}
-
-impl SeriesBevels {
-    fn of(series: PointBevel, points: &[pie::PointFill]) -> Option<Self> {
-        let points: Vec<(usize, PointBevel)> = points
-            .iter()
-            .filter_map(pie::PointFill::own_bevel)
-            .collect();
-        (series != PointBevel::Theme || !points.is_empty()).then_some(Self { series, points })
-    }
-
-    pub(crate) fn resolved_series(&self, theme: Option<ShapeBevel>) -> Option<ShapeBevel> {
-        match self.series {
-            PointBevel::Own(own) => own,
-            PointBevel::Theme | PointBevel::Series => theme,
+            Some((_, PointEffect::Own(own))) => own.as_ref(),
+            Some((_, PointEffect::Theme)) => theme,
+            Some((_, PointEffect::Series)) | None => self.resolved_series(theme),
         }
     }
 
-    pub(crate) fn resolved_point(
-        &self,
-        index: usize,
-        theme: Option<ShapeBevel>,
-    ) -> Option<ShapeBevel> {
-        match self.points.iter().find(|(at, _)| *at == index) {
-            Some((_, PointBevel::Own(own))) => *own,
-            Some((_, PointBevel::Theme)) => theme,
-            Some((_, PointBevel::Series)) | None => self.resolved_series(theme),
+    /// Effective series-level effect for slot `series` of `list`, falling back to `theme`.
+    pub(crate) fn resolve_series<'a>(
+        list: &'a [Self],
+        series: usize,
+        theme: Option<&'a T>,
+    ) -> Option<&'a T> {
+        match list.get(series) {
+            Some(item) => item.resolved_series(theme),
+            None => theme,
         }
+    }
+
+    /// Effective point-level effect for `(series, point)` of `list`, falling back to `theme`.
+    pub(crate) fn resolve_point<'a>(
+        list: &'a [Self],
+        series: usize,
+        point: usize,
+        theme: Option<&'a T>,
+    ) -> Option<&'a T> {
+        match list.get(series) {
+            Some(item) => item.resolved_point(point, theme),
+            None => theme,
+        }
+    }
+
+    /// The effect of point `index` without a theme fallback: its own when explicitly written, else
+    /// the series' own.
+    #[cfg(test)]
+    #[must_use]
+    pub fn of_point(&self, index: usize) -> Option<&T> {
+        self.resolved_point(index, None)
     }
 }
 
-/// Collects per-series bevel overrides, keeping the list empty when every series inherits theme.
-fn series_bevels(bevels: Vec<Option<SeriesBevels>>) -> Vec<SeriesBevels> {
-    if bevels.iter().all(Option::is_none) {
+/// Outer shadow overrides (`a:outerShdw`) for one series and its points.
+pub type SeriesShadows = SeriesEffects<OuterShadow>;
+
+/// 2-D shape bevel overrides (`a:sp3d/a:bevelT`) for one series and its points.
+pub(crate) type SeriesBevels = SeriesEffects<ShapeBevel>;
+
+/// Collects per-series effect overrides, keeping the list empty when every series inherits theme.
+fn series_effects<T>(items: Vec<Option<SeriesEffects<T>>>) -> Vec<SeriesEffects<T>> {
+    if items.iter().all(Option::is_none) {
         return Vec::new();
     }
-    bevels.into_iter().map(Option::unwrap_or_default).collect()
+    items.into_iter().map(Option::unwrap_or_default).collect()
+}
+
+/// Resolved chart-style outer shadow and 2-D shape bevel from a theme's `a:effectStyleLst`.
+pub(crate) struct StyleEffects {
+    /// Theme outer shadow for the chart's style row, if any.
+    pub(crate) shadow: Option<OuterShadow>,
+    /// Theme 2-D shape bevel for the chart's style row, if any.
+    pub(crate) bevel: Option<ShapeBevel>,
 }
 
 /// Tracks whether a series and its points received automatic style fills (no explicit XML fill).
@@ -3677,53 +3668,19 @@ impl SeriesAutoFills {
 }
 
 impl Columns {
-    /// Effective series-level shadow combining explicit `series_shadows` with `theme`.
-    pub(crate) fn resolved_series_shadow<'a>(
-        &'a self,
-        series: usize,
-        theme: Option<&'a OuterShadow>,
-    ) -> Option<&'a OuterShadow> {
-        match self.series_shadows.get(series) {
-            Some(s) => s.resolved_series(theme),
-            None => theme,
-        }
-    }
-
-    /// Effective point-level shadow combining explicit `series_shadows` with `theme`.
-    pub(crate) fn resolved_point_shadow<'a>(
-        &'a self,
-        series: usize,
-        point: usize,
-        theme: Option<&'a OuterShadow>,
-    ) -> Option<&'a OuterShadow> {
-        match self.series_shadows.get(series) {
-            Some(s) => s.resolved_point(point, theme),
-            None => theme,
-        }
-    }
-
-    /// Effective series-level 2-D shape bevel combining explicit `series_bevels` with `theme`.
-    pub(crate) fn resolved_series_bevel(
+    /// Chart-style outer shadow and 2-D shape bevel from `theme`'s `a:effectStyleLst` for this
+    /// chart's style row.
+    pub(crate) fn style_effects(
         &self,
-        series: usize,
-        theme: Option<ShapeBevel>,
-    ) -> Option<ShapeBevel> {
-        match self.series_bevels.get(series) {
-            Some(b) => b.resolved_series(theme),
-            None => theme,
-        }
-    }
-
-    /// Effective point-level 2-D shape bevel combining explicit `series_bevels` with `theme`.
-    pub(crate) fn resolved_point_bevel(
-        &self,
-        series: usize,
-        point: usize,
-        theme: Option<ShapeBevel>,
-    ) -> Option<ShapeBevel> {
-        match self.series_bevels.get(series) {
-            Some(b) => b.resolved_point(point, theme),
-            None => theme,
+        theme: &f_office_drawingml::theme::ShapeTheme,
+    ) -> StyleEffects {
+        StyleEffects {
+            shadow: self
+                .style_effect_index
+                .and_then(|idx| theme.effect_style_shadow(idx, None)),
+            bevel: self
+                .style_effect_index
+                .and_then(|idx| theme.effect_style_bevel(idx)),
         }
     }
 
@@ -3740,15 +3697,6 @@ impl Columns {
             .get(series)
             .is_some_and(|fills| fills.is_point_auto(point))
     }
-}
-
-/// The shadows `shadows` of each series of a chart, those of a series that casts none empty, or
-/// an empty list when none casts one.
-fn series_shadows(shadows: Vec<Option<SeriesShadows>>) -> Vec<SeriesShadows> {
-    if shadows.iter().all(Option::is_none) {
-        return Vec::new();
-    }
-    shadows.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 /// A series of a column or line chart (`c:ser`).
@@ -5620,13 +5568,10 @@ struct ChartSeries {
     sppr: Option<NodeId>,
     /// Optional explicit `<c:spPr><a:ln>` outline for bar/column series.
     outline: Option<ShapeLook>,
-    /// The outer shadow of its properties (`a:outerShdw` of the effect list of its `c:spPr`),
-    /// when it is not skewed.
-    shadow: Option<OuterShadow>,
-    /// Whether `<c:ser><c:spPr>` explicitly wrote `<a:effectLst>`.
-    effect_written: bool,
+    /// Outer shadow override from `<c:ser><c:spPr><a:effectLst>`.
+    shadow: PointEffect<OuterShadow>,
     /// 2-D shape bevel override from `<c:ser><c:spPr><a:sp3d>`.
-    bevel: PointBevel,
+    bevel: PointEffect<ShapeBevel>,
     /// Unresolved `<c:errBars>` children on this series.
     error_bars: Vec<error_bars::ErrorBarsMarkup>,
     /// Unresolved `<c:trendline>` children on this series.
@@ -6999,14 +6944,19 @@ impl ChartSeries {
                     .is_some_and(|ln| doc.child(ln, A, "noFill").is_none())
             })
             .map(|props| ShapeLook::read_line(doc, Some(props), &mut Warnings::new()));
-        let shadow = sppr.and_then(|props| {
-            f_office_drawingml::effect::effects(doc, props, &mut Warnings::new())
-        });
-        let effect_written = sppr.is_some_and(|props| doc.child(props, A, "effectLst").is_some());
+        let shadow = sppr
+            .filter(|&props| doc.child(props, A, "effectLst").is_some())
+            .map_or(PointEffect::Theme, |props| {
+                PointEffect::Own(f_office_drawingml::effect::effects(
+                    doc,
+                    props,
+                    &mut Warnings::new(),
+                ))
+            });
         let bevel = sppr
             .filter(|&props| doc.child(props, A, "sp3d").is_some())
-            .map_or(PointBevel::Theme, |props| {
-                PointBevel::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
+            .map_or(PointEffect::Theme, |props| {
+                PointEffect::Own(ShapeBevel::read(doc, props, &mut Warnings::new()))
             });
         Self {
             index,
@@ -7019,7 +6969,6 @@ impl ChartSeries {
             sppr,
             outline,
             shadow,
-            effect_written,
             bevel,
             error_bars: error_bars::ErrorBarsMarkup::read_all(reader, ser),
             trendlines: trendlines::TrendlineMarkup::read_all(reader, ser),
@@ -8152,16 +8101,30 @@ struct ResolvedSeries {
 fn series_effects_of(
     drawn_series: &[ChartSeries],
 ) -> (Vec<SeriesShadows>, Vec<SeriesBevels>, Vec<SeriesAutoFills>) {
-    let shadows = series_shadows(
+    let shadows = series_effects(
         drawn_series
             .iter()
-            .map(|s| SeriesShadows::of(s.shadow.clone(), s.effect_written, &s.point_fills))
+            .map(|s| {
+                SeriesEffects::from_points(
+                    s.shadow.clone(),
+                    &s.point_fills,
+                    |p| p.index,
+                    |p| &p.shadow,
+                )
+            })
             .collect(),
     );
-    let bevels = series_bevels(
+    let bevels = series_effects(
         drawn_series
             .iter()
-            .map(|s| SeriesBevels::of(s.bevel, &s.point_fills))
+            .map(|s| {
+                SeriesEffects::from_points(
+                    s.bevel.clone(),
+                    &s.point_fills,
+                    |p| p.index,
+                    |p| &p.bevel,
+                )
+            })
             .collect(),
     );
     let auto_fills = drawn_series

@@ -187,12 +187,10 @@ pub enum LightRig {
 pub enum BevelFill {
     /// Uniform straight RGBA fill.
     Solid([u8; 4]),
-    /// Linear gradient in picture pixel coordinates.
-    Linear {
-        /// Gradient start point in picture pixel coordinates.
-        start: Place,
-        /// Gradient end point in picture pixel coordinates.
-        end: Place,
+    /// Gradient fill evaluated with [`GradientKind`] in picture pixel coordinates.
+    Gradient {
+        /// Spatial mapping of the gradient in picture pixel coordinates.
+        kind: GradientKind,
         /// Sorted gradient stops in `0..=1_000_000`.
         stops: Vec<GradientStop>,
     },
@@ -204,7 +202,7 @@ pub enum BevelFill {
 pub struct Bevel {
     /// The closed outline of the shape in picture pixel coordinates.
     pub outline: Outline,
-    /// The solid or linear gradient fill evaluated beneath the bevel lighting.
+    /// The solid or gradient fill evaluated beneath the bevel lighting.
     pub fill: BevelFill,
     /// Horizontal inward width of the bevel in picture pixels.
     pub width: PixelLength,
@@ -214,8 +212,8 @@ pub struct Bevel {
     pub preset: BevelPreset,
     /// Directional lighting rig.
     pub light_rig: LightRig,
-    /// Rotation angle of the light rig around the viewer axis, in 60,000ths of a degree.
-    pub light_angle_60k: i64,
+    /// Rotation angle of the light rig around the viewer axis.
+    pub light_angle: Angle,
 }
 
 impl Bevel {
@@ -227,7 +225,7 @@ impl Bevel {
         (width, height): (PixelLength, PixelLength),
         preset: BevelPreset,
         light_rig: LightRig,
-        light_angle_60k: i64,
+        light_angle: Angle,
     ) -> Self {
         Self {
             outline,
@@ -236,7 +234,7 @@ impl Bevel {
             height,
             preset,
             light_rig,
-            light_angle_60k,
+            light_angle,
         }
     }
 }
@@ -1047,40 +1045,20 @@ impl Picture {
         reach: Share,
         explosion: u32,
     ) -> Option<PicturePoint> {
-        match &self.scene {
-            Scene::Pie(pie) => {
-                pie::top_point((self.width, self.height), pie, angle, reach, explosion)
-            }
-            Scene::Shadow(_)
-            | Scene::InnerShadow(_)
-            | Scene::SoftEdge(_)
-            | Scene::Gradient(_)
-            | Scene::Reflection(_)
-            | Scene::SurfaceReflection(_)
-            | Scene::Columns(_)
-            | Scene::Stencil(_)
-            | Scene::Pixels(_)
-            | Scene::Bevel(_) => None,
-        }
+        let Scene::Pie(pie) = &self.scene else {
+            return None;
+        };
+        pie::top_point((self.width, self.height), pie, angle, reach, explosion)
     }
 
     /// Where the outer silhouette rim of a slice pulled out by `explosion` percent of its radius
     /// along `angle` lands in the picture (bottom rim on the front half, top rim on the back half).
     #[must_use]
     pub fn slice_rim_point(&self, angle: Angle, explosion: u32) -> Option<PicturePoint> {
-        match &self.scene {
-            Scene::Pie(pie) => pie::rim_point((self.width, self.height), pie, angle, explosion),
-            Scene::Shadow(_)
-            | Scene::InnerShadow(_)
-            | Scene::SoftEdge(_)
-            | Scene::Gradient(_)
-            | Scene::Reflection(_)
-            | Scene::SurfaceReflection(_)
-            | Scene::Columns(_)
-            | Scene::Stencil(_)
-            | Scene::Pixels(_)
-            | Scene::Bevel(_) => None,
-        }
+        let Scene::Pie(pie) = &self.scene else {
+            return None;
+        };
+        pie::rim_point((self.width, self.height), pie, angle, explosion)
     }
 
     /// Where the point of a column chart's front, `across` from the floor's front left corner
@@ -1101,21 +1079,10 @@ impl Picture {
         up: PixelLength,
         depth: PixelLength,
     ) -> Option<PicturePoint> {
-        match &self.scene {
-            Scene::Columns(chart) => {
-                columns::column_point((self.width, self.height), chart, (across, up, depth))
-            }
-            Scene::Pie(_)
-            | Scene::Shadow(_)
-            | Scene::InnerShadow(_)
-            | Scene::SoftEdge(_)
-            | Scene::Gradient(_)
-            | Scene::Reflection(_)
-            | Scene::SurfaceReflection(_)
-            | Scene::Stencil(_)
-            | Scene::Pixels(_)
-            | Scene::Bevel(_) => None,
-        }
+        let Scene::Columns(chart) = &self.scene else {
+            return None;
+        };
+        columns::column_point((self.width, self.height), chart, (across, up, depth))
     }
 }
 

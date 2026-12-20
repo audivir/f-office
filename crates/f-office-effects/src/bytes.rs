@@ -52,7 +52,7 @@ const PIXELS: u8 = 10;
 const BEVEL: u8 = 11;
 /// Bevel fill tags.
 const BEVEL_FILL_SOLID: u8 = 0;
-const BEVEL_FILL_LINEAR: u8 = 1;
+const BEVEL_FILL_GRADIENT: u8 = 1;
 /// Bevel preset tags.
 const BEVEL_PRESETS: [(u8, BevelPreset); 4] = [
     (0, BevelPreset::Circle),
@@ -456,11 +456,9 @@ fn write_soft_edge(soft_edge: &SoftEdge, out: &mut Vec<u8>) {
     out.extend(&soft_edge.data);
 }
 
-/// The kind and the values of `gradient`, added to `out`.
-fn write_gradient(gradient: &Gradient, out: &mut Vec<u8>) {
-    out.push(GRADIENT);
-    write_outline(&gradient.outline, out);
-    match gradient.kind {
+/// The spatial mapping kind of a gradient fill, added to `out`.
+fn write_gradient_kind(kind: GradientKind, out: &mut Vec<u8>) {
+    match kind {
         GradientKind::Linear { start, end } => {
             out.push(GRADIENT_LINEAR);
             for place in [start, end] {
@@ -495,6 +493,13 @@ fn write_gradient(gradient: &Gradient, out: &mut Vec<u8>) {
             out.extend(center.y.0.to_le_bytes());
         }
     }
+}
+
+/// The kind and the values of `gradient`, added to `out`.
+fn write_gradient(gradient: &Gradient, out: &mut Vec<u8>) {
+    out.push(GRADIENT);
+    write_outline(&gradient.outline, out);
+    write_gradient_kind(gradient.kind, out);
     write_gradient_stops(&gradient.stops, out);
 }
 
@@ -507,12 +512,9 @@ fn write_bevel(bevel: &Bevel, out: &mut Vec<u8>) {
             out.push(BEVEL_FILL_SOLID);
             out.extend(rgba);
         }
-        BevelFill::Linear { start, end, stops } => {
-            out.push(BEVEL_FILL_LINEAR);
-            out.extend(start.x.0.to_le_bytes());
-            out.extend(start.y.0.to_le_bytes());
-            out.extend(end.x.0.to_le_bytes());
-            out.extend(end.y.0.to_le_bytes());
+        BevelFill::Gradient { kind, stops } => {
+            out.push(BEVEL_FILL_GRADIENT);
+            write_gradient_kind(*kind, out);
             write_gradient_stops(stops, out);
         }
     }
@@ -528,7 +530,7 @@ fn write_bevel(bevel: &Bevel, out: &mut Vec<u8>) {
         .map_or(0, |(code, _)| *code);
     out.push(preset_code);
     out.push(rig_code);
-    out.extend(bevel.light_angle_60k.to_le_bytes());
+    out.extend(bevel.light_angle.0.to_le_bytes());
 }
 
 /// The kind and the values of `reflection`, added to `out`.
@@ -1168,9 +1170,8 @@ fn read_bevel(input: &mut Input) -> Option<Bevel> {
     let outline = read_outline(input)?;
     let fill = match input.take::<1>()? {
         [BEVEL_FILL_SOLID] => BevelFill::Solid(input.take::<4>()?),
-        [BEVEL_FILL_LINEAR] => BevelFill::Linear {
-            start: read_place(input)?,
-            end: read_place(input)?,
+        [BEVEL_FILL_GRADIENT] => BevelFill::Gradient {
+            kind: read_gradient_kind(input)?,
             stops: read_gradient_stops(input)?,
         },
         _ => return None,
@@ -1187,14 +1188,14 @@ fn read_bevel(input: &mut Input) -> Option<Bevel> {
         .iter()
         .find(|(code, _)| *code == rig_code)?
         .1;
-    let light_angle_60k = input.i64()?;
+    let light_angle = Angle::from_sixty_thousandths(input.i64()?);
     Some(Bevel::new(
         outline,
         fill,
         (width, height),
         preset,
         light_rig,
-        light_angle_60k,
+        light_angle,
     ))
 }
 

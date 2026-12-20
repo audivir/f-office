@@ -8003,7 +8003,7 @@ fn reads_the_outer_shadows_of_bar_series_and_of_pie_points() {
         .unwrap()
         .columns
         .series_shadows;
-    let first = shadows[0].series.as_ref().unwrap();
+    let first = shadows[0].resolved_series(None).unwrap();
     assert_eq!(
         (first.blur, first.scale),
         (
@@ -9850,7 +9850,9 @@ fn resolves_bevel_and_shadow_overrides_on_pie_points() {
         r#"<c:dPt><c:idx val="0"/><c:spPr><a:solidFill><a:srgbClr val="FF0000"/></a:solidFill></c:spPr></c:dPt>"#,
     );
     let cols = pie_for_style_test(2, extra);
-    let b1 = cols.resolved_point_bevel(0, 1, None).unwrap();
+    let b1 = super::SeriesEffects::resolve_point(&cols.series_bevels, 0, 1, None)
+        .copied()
+        .unwrap();
     let theme_doc = parse(
         r#"<a:spPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:sp3d><a:bevelT w="63500" h="25400"/></a:sp3d></a:spPr>"#,
     );
@@ -9862,10 +9864,11 @@ fn resolves_bevel_and_shadow_overrides_on_pie_points() {
     assert_eq!(
         (
             cols.is_point_auto_fill(0, 0),
-            cols.resolved_point_shadow(0, 0, None).is_some(),
-            cols.resolved_point_shadow(0, 1, None).is_some(),
-            cols.resolved_point_bevel(0, 0, None),
-            cols.resolved_point_bevel(0, 0, theme_bevel),
+            super::SeriesEffects::resolve_point(&cols.series_shadows, 0, 0, None).is_some(),
+            super::SeriesEffects::resolve_point(&cols.series_shadows, 0, 1, None).is_some(),
+            super::SeriesEffects::resolve_point(&cols.series_bevels, 0, 0, None).copied(),
+            super::SeriesEffects::resolve_point(&cols.series_bevels, 0, 0, theme_bevel.as_ref())
+                .copied(),
             b1.preset,
             b1.light_rig,
             b1.width,

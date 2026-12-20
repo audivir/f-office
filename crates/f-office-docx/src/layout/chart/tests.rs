@@ -11225,7 +11225,7 @@ fn is_picture(item: &Item) -> bool {
 
 #[test]
 fn casts_the_shadows_of_bar_series_before_every_bar_inside_the_plot_area_s_clip() {
-    use crate::chart::SeriesShadows;
+    use crate::chart::{PointEffect, SeriesShadows};
     use crate::quirks::ChartShadows;
     let frame = Edges {
         left: Length::ZERO,
@@ -11236,10 +11236,8 @@ fn casts_the_shadows_of_bar_series_before_every_bar_inside_the_plot_area_s_clip(
     let mut chart = drawn_text_columns();
     chart.series_shadows = vec![
         SeriesShadows {
-            series: Some(outer_shadow(WORD_2007_SHADOW)),
-            effect_written: false,
+            series: PointEffect::Own(Some(outer_shadow(WORD_2007_SHADOW))),
             points: Vec::new(),
-            theme_points: Vec::new(),
         },
         SeriesShadows::default(),
     ];
@@ -11274,7 +11272,7 @@ fn casts_the_shadows_of_bar_series_before_every_bar_inside_the_plot_area_s_clip(
 
 #[test]
 fn casts_the_shadow_of_each_slice_before_the_first_slice() {
-    use crate::chart::{PieLabelPlace, SeriesLabels, SeriesShadows};
+    use crate::chart::{PieLabelPlace, PointEffect, SeriesLabels, SeriesShadows};
     use crate::quirks::ChartShadows;
     let frame = Edges {
         left: Length::ZERO,
@@ -11291,10 +11289,11 @@ fn casts_the_shadow_of_each_slice_before_the_first_slice() {
     chart.series[0].labels = SeriesLabels::Hidden;
     // The second point writes an effect list without a shadow, and the third its own shadow.
     chart.series_shadows = vec![SeriesShadows {
-        series: Some(outer_shadow(WORD_2007_SHADOW)),
-        effect_written: false,
-        points: vec![(1, None), (2, Some(outer_shadow(SHARP_RED_SHADOW)))],
-        theme_points: Vec::new(),
+        series: PointEffect::Own(Some(outer_shadow(WORD_2007_SHADOW))),
+        points: vec![
+            (1, PointEffect::Own(None)),
+            (2, PointEffect::Own(Some(outer_shadow(SHARP_RED_SHADOW)))),
+        ],
     }];
     let lay_out = |shadows: ChartShadows| {
         let mut painted = None;
@@ -13772,7 +13771,7 @@ fn count_effect_picture_kinds(items: &[Item]) -> (usize, usize) {
 
 #[test]
 fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns() {
-    use crate::chart::{PieLabelPlace, SeriesAutoFills, SeriesLabels, SeriesShadows};
+    use crate::chart::{PieLabelPlace, PointEffect, SeriesAutoFills, SeriesLabels, SeriesShadows};
     use crate::layout::testing::Fake;
     use crate::quirks::ChartShadows;
 
@@ -13829,10 +13828,8 @@ fn paints_office_2007_style_row_gradients_shadows_and_bevels_on_pies_and_columns
     ];
     cols.series_shadows = vec![
         SeriesShadows {
-            series: None,
-            effect_written: true,
+            series: PointEffect::Own(None),
             points: Vec::new(),
-            theme_points: Vec::new(),
         },
         SeriesShadows::default(),
     ];

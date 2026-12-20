@@ -267,23 +267,25 @@ impl Layout<'_> {
         if !decisions::chart_shadows(&self.context.quirks) {
             return shadows;
         }
-        let theme_shadow = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_shadow(idx, None));
-        let theme_bevel = chart
-            .style_effect_index
-            .and_then(|idx| theme.effect_style_bevel(idx));
+        let style = chart.style_effects(theme);
         let clip = self.lines_clip_edges(plot);
         for (slot, range) in series_ranges {
-            if let Some(shadow) = chart.resolved_series_shadow(*slot, theme_shadow.as_ref())
-                && let Some(slice) = items.get(range.clone())
+            if let Some(shadow) = crate::chart::SeriesEffects::resolve_series(
+                &chart.series_shadows,
+                *slot,
+                style.shadow.as_ref(),
+            ) && let Some(slice) = items.get(range.clone())
                 && let Some(cast) = self.chart_shadow(shadow, clip, slice)
             {
                 shadows.extend(cast.into_items());
             }
         }
         for (slot, range) in series_ranges {
-            let Some(bevel) = chart.resolved_series_bevel(*slot, theme_bevel) else {
+            let Some(&bevel) = crate::chart::SeriesEffects::resolve_series(
+                &chart.series_bevels,
+                *slot,
+                style.bevel.as_ref(),
+            ) else {
                 continue;
             };
             if let Some(slice) = items.get_mut(range.clone()) {

@@ -45,12 +45,12 @@ pub(crate) fn draw((width, height): (u32, u32), gradient: &Gradient) -> Result<V
     clippy::cast_precision_loss,
     reason = "picture dimensions are bounded well below 2^52 pixels"
 )]
-fn pixel_center(index: usize) -> f64 {
+pub(crate) fn pixel_center(index: usize) -> f64 {
     index as f64 + 0.5
 }
 
 /// Evaluates the gradient parameter `t` in `0.0..=1.0` at picture pixel coordinate `(px, py)`.
-fn parameter(kind: &GradientKind, (px, py): (f64, f64), boundary: &[Edge]) -> f64 {
+pub(crate) fn parameter(kind: &GradientKind, (px, py): (f64, f64), boundary: &[Edge]) -> f64 {
     match *kind {
         GradientKind::Linear { start, end } => {
             let (x0, y0) = (pixels(start.x.0), pixels(start.y.0));
