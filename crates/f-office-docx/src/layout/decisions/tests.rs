@@ -1301,28 +1301,39 @@ fn keeps_the_text_beside_a_floating_table_from_its_grid_line_or_from_its_outer_l
     );
 }
 
-#[test]
-fn wraps_the_lines_before_a_floating_table_below_zero_or_below_its_top_distance() {
+/// Whether a floating table at each of the offsets down -20, 0, 1, 119 and 120 twips, with a top
+/// distance of 120 twips, wraps the lines before it, in the edge-aligned mode (`edge_mode`) or
+/// before it.
+fn upward_wraps(quirks: &crate::quirks::Quirks, edge_mode: bool) -> [bool; 5] {
     let twips = |twips: i64| Length::from_units(twips * Length::UNITS_PER_TWIP);
-    let base = Profile::base();
-    let zero = base.with_variant(FloatingTableUpward::BelowZero).quirks();
-    for edge_mode in [false, true] {
-        assert!(wraps_upward(&zero, twips(-20), twips(120), edge_mode));
-        assert!(!wraps_upward(&zero, Length::ZERO, twips(120), edge_mode));
-        assert!(!wraps_upward(&zero, twips(60), twips(120), edge_mode));
-    }
-    let top = base
+    [-20, 0, 1, 119, 120].map(|down| wraps_upward(quirks, twips(down), twips(120), edge_mode))
+}
+
+#[test]
+fn wraps_the_lines_before_a_floating_table_only_below_zero_where_the_target_does() {
+    let zero = Profile::base()
+        .with_variant(FloatingTableUpward::BelowZero)
+        .quirks();
+    assert_eq!(
+        upward_wraps(&zero, true),
+        [true, false, false, false, false]
+    );
+    assert_eq!(
+        upward_wraps(&zero, false),
+        [true, false, false, false, false]
+    );
+}
+
+#[test]
+fn wraps_the_lines_before_a_floating_table_below_its_top_distance_where_the_target_does() {
+    let top = Profile::base()
         .with_variant(FloatingTableUpward::BelowTopDistance)
         .quirks();
-    for edge_mode in [false, true] {
-        assert!(wraps_upward(&top, twips(-20), twips(120), edge_mode));
-        assert!(wraps_upward(&top, twips(1), twips(120), edge_mode));
-        assert!(wraps_upward(&top, twips(119), twips(120), edge_mode));
-        assert!(!wraps_upward(&top, twips(120), twips(120), edge_mode));
-        assert!(wraps_upward(&top, twips(-20), Length::ZERO, edge_mode));
-        assert!(!wraps_upward(&top, Length::ZERO, Length::ZERO, edge_mode));
-    }
     // An offset of 0 wraps only in the edge-aligned mode.
-    assert!(wraps_upward(&top, Length::ZERO, twips(120), true));
-    assert!(!wraps_upward(&top, Length::ZERO, twips(120), false));
+    assert_eq!(upward_wraps(&top, true), [true, true, true, true, false]);
+    assert_eq!(upward_wraps(&top, false), [true, false, true, true, false]);
+    // Without a top distance, only an offset below 0 wraps.
+    let below = Length::from_units(-20 * Length::UNITS_PER_TWIP);
+    assert!(wraps_upward(&top, below, Length::ZERO, true));
+    assert!(!wraps_upward(&top, Length::ZERO, Length::ZERO, true));
 }
