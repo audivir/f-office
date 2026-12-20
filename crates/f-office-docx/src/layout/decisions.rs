@@ -4351,9 +4351,9 @@ pub(in crate::layout) fn upright_across(
 /// vertical origin scaled to the size is `top`, a synthetic bold face moves it `bold` further
 /// along, its place on the device's dots is `place` and the frame's dots lie `shift` before the
 /// page's along the line ([`super::TurnedGlyphs::EastAsianUpright`]): `top` and `bold` past it,
-/// or with `UprightAlong::DrawnDots` the vertical origin at the drawn size, rounded to the
-/// nearest dot with a half up, past the pen, which lies on the page's dot of the glyph's place
-/// on the device, for a glyph of a synthetic bold face as for its regular glyph.
+/// or with `UprightAlong::DrawnDots` the vertical origin at the drawn size and `bold` together,
+/// rounded to the nearest dot with a half up, past the pen, which lies on the page's dot of the
+/// glyph's place on the device.
 pub(in crate::layout) fn upright_along(
     quirks: &Quirks,
     device: &Device,
@@ -4364,9 +4364,8 @@ pub(in crate::layout) fn upright_along(
         UprightAlong::Exact => top + bold,
         // quirk: UprightAlong::DrawnDots (src/quirks.rs)
         UprightAlong::DrawnDots => {
-            let drawn =
-                device.dots(device.count(drawn_axis(device, (size, top)), Rounding::HalfUp));
-            place + shift - x + drawn
+            let offset = drawn_axis(device, (size, top)) + bold;
+            place + shift - x + device.dots(device.count(offset, Rounding::HalfUp))
         }
     }
 }

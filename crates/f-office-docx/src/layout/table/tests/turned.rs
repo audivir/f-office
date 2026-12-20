@@ -793,9 +793,9 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
     assert!(w0 - v0 > 2 * 25_400 && w0 - v0 < 3 * 25_400);
     assert_eq!(w1 - w0, v1 - v0);
 
-    // 2. Turned synthetic bold leaves the first upright glyph where the regular one lies, since
-    //    the default profile puts the origins on the page's dots past one pen, and shrinks the
-    //    per-glyph step from 12.00 pt to 12 * (257/256) * (50/51) (~11.81 pt).
-    assert_eq!(b0, v0);
+    // 2. Turned synthetic bold moves the upright glyph down by about size/51 (~0.235 pt), whole
+    //    dots on the default profile's dots, and shrinks the per-glyph step from 12.00 pt to
+    //    12 * (257/256) * (50/51) (~11.81 pt).
+    assert!(b0 > v0 && b0 - v0 < 25_400 / 2);
     assert!(b1 - b0 < v1 - v0);
 }
