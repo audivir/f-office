@@ -1209,11 +1209,7 @@ impl<'t> TableGrid<'t> {
                         top: if row == 0 { s * 2 } else { s }
                             + width(self.opening_line(row, edges.above)),
                         bottom: s,
-                        closing: if row + 1 == self.table.rows.len() {
-                            s * 2 + self.closing_width(row)
-                        } else {
-                            s
-                        },
+                        closing: self.closing_gap(row, s),
                         spacing: s,
                     }),
                     sides: SideLines::default(),
@@ -1912,13 +1908,13 @@ impl<'t> TableGrid<'t> {
         }
     }
 
-    /// The width of the table's own line that closes the table below row `row`: that of its
-    /// bottom line in the last row, and zero in the other rows.
-    fn closing_width(&self, row: usize) -> Length {
+    /// The distance below a spaced cell box's outer bottom in row `row` with cell spacing `s`:
+    /// twice `s` plus the table's bottom border in the last row, and `s` in other rows.
+    fn closing_gap(&self, row: usize, s: Length) -> Length {
         if row + 1 == self.table.rows.len() {
-            width(self.outline(row).bottom)
+            s * 2 + width(self.outline(row).bottom)
         } else {
-            Length::ZERO
+            s
         }
     }
 
