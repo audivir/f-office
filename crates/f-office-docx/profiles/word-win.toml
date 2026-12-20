@@ -1458,10 +1458,10 @@ value = "SpreadFromFirst"
 [quirks.PercentRest]
 value = "AsWithoutPercent"
 
-# A table of automatic layout that narrows cuts each column's share of the room above the least
-# widths down to whole twips and gives the twips left one each to the largest fractions.
+# A table of automatic layout that narrows lets each column in turn, from the first, give up its
+# part of what is still to be given up, rounded half up.
 [quirks.NarrowingShares]
-value = "LargestRemainder"
+value = "TakesHalfUpInTurn"
 
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them

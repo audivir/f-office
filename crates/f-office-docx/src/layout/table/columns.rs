@@ -3020,43 +3020,42 @@ mod tests {
         let fit =
             |variant| fit_columns_to_target(&least, &asked, tw(12_945), false, &rules(variant));
         let widths = |twips: [i64; 5]| twips.map(tw).to_vec();
+        // The give-ups round to 1,875, 2,181, 2,487, 2,793 and 3,099 twips, one too many.
         assert_eq!(
             fit(NarrowingShares::TakesHalfUpFromLeft),
             widths([2181, 2385, 2589, 2793, 2997])
         );
         for variant in [
-            NarrowingShares::LargestRemainder,
-            NarrowingShares::SharesHalfUpToLast,
-            NarrowingShares::TakesHalfUpFromRight,
+            NarrowingShares::TakesHalfUpGivesBackFromRight,
+            NarrowingShares::TakesHalfUpInTurn,
+            NarrowingShares::SharesHalfUpInTurn,
         ] {
             assert_eq!(fit(variant), widths([2180, 2385, 2589, 2793, 2998]));
         }
-        assert_eq!(
-            fit(NarrowingShares::SharesDownFromLast),
-            widths([2180, 2384, 2589, 2794, 2998])
-        );
     }
 
     #[test]
     fn narrowing_shares_give_equal_fractions_out_by_form() {
-        // Three equal slacks of one twip and a room of two: each share is two thirds of a twip.
+        // Three equal slacks of one twip and a room of two: each share is two thirds of a twip,
+        // and each give-up a third.
         let least = [tw(100); 3];
         let asked = [tw(101); 3];
         let fit = |variant| fit_columns_to_target(&least, &asked, tw(302), false, &rules(variant));
         let widths = |twips: [i64; 3]| twips.map(tw).to_vec();
         for variant in [
-            NarrowingShares::LargestRemainder,
-            NarrowingShares::SharesHalfUpToLast,
-            NarrowingShares::TakesHalfUpFromRight,
-        ] {
-            assert_eq!(fit(variant), widths([101, 101, 100]));
-        }
-        for variant in [
             NarrowingShares::TakesHalfUpFromLeft,
-            NarrowingShares::SharesDownFromLast,
+            NarrowingShares::TakesHalfUpGivesBackFromRight,
         ] {
             assert_eq!(fit(variant), widths([100, 101, 101]));
         }
+        assert_eq!(
+            fit(NarrowingShares::TakesHalfUpInTurn),
+            widths([101, 100, 101])
+        );
+        assert_eq!(
+            fit(NarrowingShares::SharesHalfUpInTurn),
+            widths([101, 101, 100])
+        );
     }
 
     #[test]

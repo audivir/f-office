@@ -1801,57 +1801,20 @@ impl TableRules {
         if whole <= 0 {
             return vec![0; slacks.len()];
         }
-        let exact = |slack: i64| room.saturating_mul(slack.max(0));
-        let down = || -> Vec<i64> { slacks.iter().map(|&slack| exact(slack) / whole).collect() };
         match self.0.narrowing_shares {
             NarrowingShares::TakesHalfUpFromLeft => {
                 given_up_half_up(whole - room, slacks, whole, Order::FromFirst)
             }
-            // quirk: NarrowingShares::LargestRemainder (src/quirks.rs)
-            NarrowingShares::LargestRemainder => {
-                let mut shares = down();
-                let mut order: Vec<(i64, usize)> = slacks
-                    .iter()
-                    .enumerate()
-                    .map(|(column, &slack)| (exact(slack) % whole, column))
-                    .collect();
-                order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-                let left = room - shares.iter().sum::<i64>();
-                for &(_, column) in order.iter().take(usize::try_from(left).unwrap_or(0)) {
-                    if let Some(share) = shares.get_mut(column) {
-                        *share += 1;
-                    }
-                }
-                shares
+            NarrowingShares::TakesHalfUpGivesBackFromRight => {
+                given_up_half_up(whole - room, slacks, whole, Order::BackFromLast)
             }
-            NarrowingShares::SharesHalfUpToLast => {
-                let mut shares: Vec<i64> = slacks
-                    .iter()
-                    .map(|&slack| div_round(exact(slack), whole))
-                    .collect();
-                let residual = room - shares.iter().sum::<i64>();
-                if let Some(last) = shares.last_mut() {
-                    *last += residual;
-                }
-                shares
-            }
-            NarrowingShares::TakesHalfUpFromRight => {
-                given_up_half_up(whole - room, slacks, whole, Order::FromLast)
-            }
-            NarrowingShares::SharesDownFromLast => {
-                let mut shares = down();
-                let mut left = room - shares.iter().sum::<i64>();
-                for (share, &slack) in shares.iter_mut().zip(slacks).rev() {
-                    if left <= 0 {
-                        break;
-                    }
-                    if slack > 0 {
-                        *share += 1;
-                        left -= 1;
-                    }
-                }
-                shares
-            }
+            // quirk: NarrowingShares::TakesHalfUpInTurn (src/quirks.rs)
+            NarrowingShares::TakesHalfUpInTurn => in_turn_half_up(whole - room, slacks, whole)
+                .into_iter()
+                .zip(slacks)
+                .map(|(take, &slack)| slack.max(0) - take)
+                .collect(),
+            NarrowingShares::SharesHalfUpInTurn => in_turn_half_up(room, slacks, whole),
         }
     }
 
@@ -1968,8 +1931,8 @@ impl TableRules {
 enum Order {
     /// From the first column on.
     FromFirst,
-    /// From the last column back.
-    FromLast,
+    /// Twips too few from the first column on, twips too many back from the last column.
+    BackFromLast,
 }
 
 /// The shares of the columns of a narrowing table whose slacks `slacks` add up to `whole` and
@@ -1985,7 +1948,7 @@ fn given_up_half_up(given_up: i64, slacks: &[i64], whole: i64, order: Order) -> 
         .collect();
     let mut residual = given_up - takes.iter().sum::<i64>();
     let mut columns: Vec<(&mut i64, &i64)> = takes.iter_mut().zip(slacks).collect();
-    if matches!(order, Order::FromLast) {
+    if matches!(order, Order::BackFromLast) && residual < 0 {
         columns.reverse();
     }
     for (take, &slack) in columns {
@@ -2001,6 +1964,30 @@ fn given_up_half_up(given_up: i64, slacks: &[i64], whole: i64, order: Order) -> 
         .iter()
         .zip(takes)
         .map(|(&slack, take)| slack.max(0) - take)
+        .collect()
+}
+
+/// The parts of `total` twips that the columns with the slacks `slacks`, which add up to
+/// `whole`, take in turn from the first: each its part of what is still left in proportion to
+/// its slack among the slacks of the columns not yet done, rounded to the nearest twip, a half
+/// up. The last column with a slack takes the rest, and no part exceeds its slack where `total`
+/// is at most `whole`.
+fn in_turn_half_up(total: i64, slacks: &[i64], whole: i64) -> Vec<i64> {
+    let mut left = total;
+    let mut rest = whole;
+    slacks
+        .iter()
+        .map(|&slack| {
+            let slack = slack.max(0);
+            let part = if rest > 0 {
+                div_round(left.saturating_mul(slack), rest)
+            } else {
+                0
+            };
+            left -= part;
+            rest -= slack;
+            part
+        })
         .collect()
 }
 

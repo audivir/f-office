@@ -2626,36 +2626,32 @@ pub enum NarrowingShares {
     /// - status: derived
     #[default]
     TakesHalfUpFromLeft,
-    /// Each share is cut down to whole twips, and the twips left go one each to the columns with
-    /// the largest fractions; of two equal fractions the first column's comes first.
+    /// As `TakesHalfUpFromLeft` where the rounded sum has too few twips; the twips that it has
+    /// too many are given back to the columns one each, from the last.
     ///
     /// - class: undocumented
     /// - status: unknown
-    LargestRemainder,
-    /// Each share is rounded to the nearest twip, a half up, and the last column takes what the
-    /// rounded sum has too many or too few.
+    TakesHalfUpGivesBackFromRight,
+    /// Each column in turn, from the first, gives up its part of what is still to be given up in
+    /// proportion to its slack among the slacks of the columns not yet done, rounded to the
+    /// nearest twip, a half up; the last column gives up the rest.
     ///
     /// - class: undocumented
     /// - status: unknown
-    SharesHalfUpToLast,
-    /// As `TakesHalfUpFromLeft`, with the twips taken or given back from the last column.
+    TakesHalfUpInTurn,
+    /// Each column in turn, from the first, takes its part of the room still left in proportion
+    /// to its slack among the slacks of the columns not yet done, rounded to the nearest twip, a
+    /// half up; the last column takes the rest.
     ///
     /// - class: undocumented
     /// - status: unknown
-    TakesHalfUpFromRight,
-    /// Each share is cut down to whole twips, and the twips left go one each to the columns from
-    /// the last.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    SharesDownFromLast,
+    SharesHalfUpInTurn,
 }
 quirk!(
     NarrowingShares: TakesHalfUpFromLeft,
-    LargestRemainder,
-    SharesHalfUpToLast,
-    TakesHalfUpFromRight,
-    SharesDownFromLast
+    TakesHalfUpGivesBackFromRight,
+    TakesHalfUpInTurn,
+    SharesHalfUpInTurn
 );
 
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
