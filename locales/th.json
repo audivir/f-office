@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "ค้นหาทั้งคำเท่านั้น",
   "editor.header.agentCount": "{count, plural, =0 {เชื่อมต่อเอเจนต์} other {เอเจนต์ # ตัว}}",
   "editor.header.agents": "เอเจนต์ของคุณ",
+  "editor.header.autoSave": "บันทึกอัตโนมัติ",
+  "editor.header.autoSaveTooltip": "บันทึกการเปลี่ยนแปลงลงในไฟล์นี้โดยอัตโนมัติ",
   "editor.header.connectAgentTooltip": "เชื่อมต่อเอเจนต์ของคุณ",
   "editor.header.documents": "เอกสาร",
   "editor.header.drive": "ไดรฟ์",

@@ -708,10 +708,12 @@ impl EditorShell {
         if group == ToolbarGroup::Table && !self.toolbar.in_table {
             return Vec::new();
         }
+        let unified = self.config().unified_titlebar;
         Control::ALL
             .into_iter()
             .filter(|control| {
                 control.group() == group
+                    && !(unified && *control == Control::Print)
                     && control
                         .commands()
                         .iter()
@@ -1547,11 +1549,7 @@ impl EditorShell {
         .items_center()
         .h(px(size::TOOLBAR))
         .mx(px(MARGIN))
-        .mt(px(if self.draws_header_area(state) {
-            0.0
-        } else {
-            SPACE_ABOVE_ALONE
-        }))
+        .mt(px(self.toolbar_top_margin(state)))
         .mb(px(SPACE_BELOW))
         .px(px(PADDING))
         .rounded(px(size::RADIUS * 2.0))

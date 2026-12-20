@@ -105,6 +105,55 @@ pub trait AppHost: DocHost + 'static {
         let _ = revision;
     }
 
+    /// Called right after [`Self::document_changed`] with access to `view` and `cx` so a host with
+    /// local AutoSave can schedule or reset its debounced write timer.
+    fn on_document_edited(
+        &mut self,
+        revision: DocumentRevision,
+        view: &Entity<EditorView>,
+        cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+        let _ = (revision, view, cx);
+    }
+
+    /// Whether the host supports local AutoSave (`Some(enabled)`) or does not (`None`, e.g. web
+    /// and [`NullHost`]).
+    fn auto_save_enabled(&self) -> Option<bool> {
+        None
+    }
+
+    /// Toggles local AutoSave for this window. Hosts that do not support local AutoSave ignore
+    /// this call.
+    fn set_auto_save(
+        &mut self,
+        enabled: bool,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+        let _ = (enabled, view, window, cx);
+    }
+
+    /// Evaluates a close request initiated from chrome controls (such as a Linux client-side
+    /// title bar close button). Returns `true` when the window may close immediately, or `false`
+    /// when the host intercepted the close (for example to prompt about unsaved edits).
+    fn request_close(
+        &mut self,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> bool
+    where
+        Self: Sized,
+    {
+        let _ = (view, window, cx);
+        true
+    }
+
     /// Stores `file`, the DOCX file of one committed revision, as Save asks of a host that does
     /// not save on its own ([`AppHost::save_document`]); by default through
     /// [`DocHost::save_docx`].
@@ -338,7 +387,8 @@ impl<H: AppHost> HostedView<H> {
         let edits = cx.observe(&view, |this: &mut Self, view, cx| {
             let view = view.read(cx);
             let revision = view.session().revision();
-            if revision != this.revision {
+            let edited = revision != this.revision;
+            if edited {
                 this.revision = revision;
                 this.host.document_changed(DocumentRevision(revision));
             }
@@ -388,6 +438,11 @@ impl<H: AppHost> HostedView<H> {
             }
             if new_characters {
                 this.request_document_missing_fonts(cx);
+            }
+            if edited {
+                let view_entity = this.view.clone();
+                this.host
+                    .on_document_edited(DocumentRevision(revision), &view_entity, cx);
             }
             // Forward view updates across the HostedView boundary so EditorShell re-syncs
             // dialogs, toolbar state, zoom, and toasts on EditorView-direct mutations (page menu,
@@ -864,6 +919,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
         ChromeState {
             title: SharedString::from(self.host.document_title().to_owned()),
             sync: self.host.sync_status(),
+            auto_save: self.host.auto_save_enabled(),
             agents: self.host.connected_agent_count(),
             drawing_font: format
                 .font_family
@@ -982,6 +1038,21 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
         self.view
             .update(cx, |view, cx| view.paste(kind, window, cx));
         cx.notify();
+    }
+
+    fn auto_save_enabled(&self) -> Option<bool> {
+        self.host.auto_save_enabled()
+    }
+
+    fn set_auto_save(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.view.clone();
+        self.host.set_auto_save(enabled, &view, window, cx);
+        cx.notify();
+    }
+
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let view = self.view.clone();
+        self.host.request_close(&view, window, cx)
     }
 }
 

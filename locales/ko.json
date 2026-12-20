@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "단어 단위로만 찾기",
   "editor.header.agentCount": "{count, plural, =0 {에이전트 연결} other {에이전트 #개}}",
   "editor.header.agents": "내 에이전트",
+  "editor.header.autoSave": "자동 저장",
+  "editor.header.autoSaveTooltip": "이 파일의 변경 사항을 자동으로 저장",
   "editor.header.connectAgentTooltip": "에이전트 연결",
   "editor.header.documents": "문서",
   "editor.header.drive": "드라이브",

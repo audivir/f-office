@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "كلمات كاملة فقط",
   "editor.header.agentCount": "{count, plural, =0 {ربط وكيل} one {وكيل واحد} two {وكيلان} few {# وكلاء} many {# وكيلاً} other {# وكيل}}",
   "editor.header.agents": "وكلاؤك",
+  "editor.header.autoSave": "حفظ تلقائي",
+  "editor.header.autoSaveTooltip": "حفظ التغييرات في هذا الملف تلقائيًا",
   "editor.header.connectAgentTooltip": "ربط وكيلك",
   "editor.header.documents": "المستندات",
   "editor.header.drive": "Drive",

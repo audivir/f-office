@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Znajdź tylko całe wyrazy",
   "editor.header.agentCount": "{count, plural, =0 {Połącz agenta} one {# agent} few {# agentów} many {# agentów} other {# agenta}}",
   "editor.header.agents": "Twoi agenci",
+  "editor.header.autoSave": "Autozapis",
+  "editor.header.autoSaveTooltip": "Automatycznie zapisuj zmiany w tym pliku",
   "editor.header.connectAgentTooltip": "Połącz swojego agenta",
   "editor.header.documents": "Dokumenty",
   "editor.header.drive": "Dysk",

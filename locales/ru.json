@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Только слово целиком",
   "editor.header.agentCount": "{count, plural, =0 {Подключить агента} one {# агент} few {# агента} many {# агентов} other {# агента}}",
   "editor.header.agents": "Ваши агенты",
+  "editor.header.autoSave": "Автосохранение",
+  "editor.header.autoSaveTooltip": "Автоматически сохранять изменения в этот файл",
   "editor.header.connectAgentTooltip": "Подключить вашего агента",
   "editor.header.documents": "Документы",
   "editor.header.drive": "Диск",

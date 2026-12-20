@@ -100,6 +100,197 @@ use crate::view::EditorView;
 /// by a local AI agent or CLI tool running side-by-side).
 const DISK_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Debounce delay before local AutoSave writes edits atomically to disk.
+const AUTOSAVE_DEBOUNCE: Duration = Duration::from_millis(1500);
+
+/// Decision returned when the user toggles local AutoSave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSaveToggleAction {
+    /// Already in the requested state; nothing to do.
+    NoOp,
+    /// AutoSave is now ON for a file with an existing path; flush immediately if `flush_now`.
+    Enabled { flush_now: bool },
+    /// AutoSave was requested ON for an untitled document; run Save As first and enable only if
+    /// Save As succeeds.
+    PromptSaveAs,
+    /// AutoSave is now OFF; cancel any pending debounce timer without aborting in-flight writes.
+    Disabled,
+}
+
+/// Decision returned when a document edit arrives under AutoSave.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSaveEditAction {
+    /// AutoSave is off, paused for a disk conflict, or the document has no path yet.
+    Ignore,
+    /// Start or reset the debounced autosave timer.
+    ScheduleDebounce,
+}
+
+/// Decision returned when the debounced autosave timer fires.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSaveTimerAction {
+    /// Do not write (disabled, conflict-paused, clean, or no path).
+    Skip,
+    /// A save is already in flight on `file_lane`; schedule a follow-up write when it finishes.
+    DeferUntilSaveFinishes,
+    /// Capture the latest revision and write atomically now.
+    StartSaveNow,
+}
+
+/// Pure per-window state machine for opt-in local AutoSave.
+///
+/// Local files always open with AutoSave OFF so opening a file never mutates it unexpectedly.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AutoSaveState {
+    enabled: bool,
+    conflict_paused: bool,
+    follow_up_save: bool,
+}
+
+impl AutoSaveState {
+    /// Whether AutoSave is currently enabled for this window.
+    #[must_use]
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Whether AutoSave is temporarily paused because an external-edit conflict prompt is open.
+    #[must_use]
+    pub const fn is_conflict_paused(&self) -> bool {
+        self.conflict_paused
+    }
+
+    /// Handles a user toggle of the AutoSave switch.
+    pub fn request_toggle(
+        &mut self,
+        want_enabled: bool,
+        has_path: bool,
+        is_dirty: bool,
+        save_in_flight: bool,
+    ) -> AutoSaveToggleAction {
+        if !want_enabled {
+            if !self.enabled {
+                return AutoSaveToggleAction::NoOp;
+            }
+            self.enabled = false;
+            self.conflict_paused = false;
+            self.follow_up_save = false;
+            return AutoSaveToggleAction::Disabled;
+        }
+        if self.enabled {
+            return AutoSaveToggleAction::NoOp;
+        }
+        if !has_path {
+            return AutoSaveToggleAction::PromptSaveAs;
+        }
+        self.enabled = true;
+        self.conflict_paused = false;
+        if is_dirty {
+            if save_in_flight {
+                self.follow_up_save = true;
+                AutoSaveToggleAction::Enabled { flush_now: false }
+            } else {
+                self.follow_up_save = false;
+                AutoSaveToggleAction::Enabled { flush_now: true }
+            }
+        } else {
+            self.follow_up_save = false;
+            AutoSaveToggleAction::Enabled { flush_now: false }
+        }
+    }
+
+    /// Records the result of a Save As dialog triggered by enabling AutoSave on an untitled doc.
+    pub fn on_save_as_finished(&mut self, succeeded: bool) {
+        if succeeded {
+            self.enabled = true;
+            self.conflict_paused = false;
+            self.follow_up_save = false;
+        } else {
+            self.enabled = false;
+            self.follow_up_save = false;
+        }
+    }
+
+    /// Decides whether a document edit should start/reset the debounce timer.
+    pub fn on_edit(&mut self, has_path: bool) -> AutoSaveEditAction {
+        if !self.enabled || self.conflict_paused || !has_path {
+            return AutoSaveEditAction::Ignore;
+        }
+        AutoSaveEditAction::ScheduleDebounce
+    }
+
+    /// Decides what to do when the debounce timer elapses.
+    pub fn on_debounce_fired(
+        &mut self,
+        has_path: bool,
+        is_dirty: bool,
+        save_in_flight: bool,
+    ) -> AutoSaveTimerAction {
+        if !self.enabled || self.conflict_paused || !has_path || !is_dirty {
+            return AutoSaveTimerAction::Skip;
+        }
+        if save_in_flight {
+            self.follow_up_save = true;
+            AutoSaveTimerAction::DeferUntilSaveFinishes
+        } else {
+            self.follow_up_save = false;
+            AutoSaveTimerAction::StartSaveNow
+        }
+    }
+
+    /// Clears pending follow-up state when the user triggers an immediate manual save.
+    pub fn on_manual_save(&mut self) {
+        self.follow_up_save = false;
+    }
+
+    /// Pauses AutoSave while an external disk-conflict prompt is open so AutoSave never silently
+    /// overwrites an external agent edit.
+    pub fn on_conflict_prompt_opened(&mut self) {
+        self.conflict_paused = true;
+        self.follow_up_save = false;
+    }
+
+    /// Resumes AutoSave after the user resolves the external disk-conflict prompt.
+    pub fn on_conflict_resolved(
+        &mut self,
+        kept_local: bool,
+        has_path: bool,
+        is_dirty: bool,
+    ) -> AutoSaveEditAction {
+        self.conflict_paused = false;
+        if kept_local && self.enabled && has_path && is_dirty {
+            AutoSaveEditAction::ScheduleDebounce
+        } else {
+            AutoSaveEditAction::Ignore
+        }
+    }
+
+    /// Called when an atomic save completes on `file_lane`; returns `true` when a trailing edit
+    /// arrived during the in-flight save and must be persisted immediately.
+    pub fn on_save_finished(
+        &mut self,
+        has_path: bool,
+        still_dirty: bool,
+        save_ok: bool,
+        save_in_flight: bool,
+    ) -> bool {
+        if !still_dirty || !save_ok {
+            self.follow_up_save = false;
+            return false;
+        }
+        if self.follow_up_save
+            && self.enabled
+            && !self.conflict_paused
+            && has_path
+            && !save_in_flight
+        {
+            self.follow_up_save = false;
+            return true;
+        }
+        false
+    }
+}
+
 /// The number of the last new document of this run, which names it as Word does: Document1,
 /// Document2 and so on.
 static NEW_DOCUMENTS: AtomicUsize = AtomicUsize::new(0);
@@ -206,6 +397,11 @@ pub struct DesktopHost {
     config: DesktopConfigStore,
     /// Guard preventing silent data loss when closing a dirty window.
     close_guard: CloseGuard,
+    /// Opt-in per-window local AutoSave state machine (always OFF by default on open).
+    autosave: AutoSaveState,
+    /// Pending debounced AutoSave timer; dropped to cancel on new edits, manual save, toggle OFF,
+    /// or external-edit conflict prompts.
+    autosave_task: Option<Task<()>>,
     /// Tracks on-disk content fingerprint for live external edit detection.
     disk_watch: DiskWatchState,
     /// Prevents overlapping background disk probes.
@@ -214,14 +410,17 @@ pub struct DesktopHost {
     window_subscriptions: Vec<Subscription>,
     /// Periodic disk poll task; dropped automatically when the window closes.
     poll_task: Option<Task<()>>,
-    /// Desktop chrome configuration (adds desktop-only items such as `Tools -> Compare documents…`).
+    /// Desktop chrome configuration (unified title bar + desktop-only items such as
+    /// `Tools -> Compare documents…`).
     chrome_config: ChromeConfig,
 }
 
-/// Builds the desktop app's [`ChromeConfig`] with desktop-only menu commands.
+/// Builds the desktop app's [`ChromeConfig`] with the unified title bar and desktop-only menu
+/// commands.
 #[must_use]
 fn desktop_chrome_config() -> ChromeConfig {
     let mut config = ChromeConfig::full();
+    config.unified_titlebar = true;
     if DesktopOs::current() == DesktopOs::MacOs {
         config.menu_bar = false;
     }
@@ -276,6 +475,8 @@ impl DesktopHost {
             pdf_lane: ExportLane::new("pdf-lane"),
             config,
             close_guard: CloseGuard::default(),
+            autosave: AutoSaveState::default(),
+            autosave_task: None,
             disk_watch: DiskWatchState::new(fingerprint),
             disk_check_in_flight: false,
             window_subscriptions: Vec::new(),
@@ -471,9 +672,12 @@ fn open_window_with_bytes(
         window_bounds: saved.window_bounds.and_then(SavedWindowBounds::to_gpui),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(host.title.clone())),
-            ..TitlebarOptions::default()
+            appears_transparent: true,
+            traffic_light_position: Some(gpui::point(gpui::px(12.0), gpui::px(12.0))),
         }),
-        ..WindowOptions::default()
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(gpui::WindowDecorations::Client),
+        ..gpui_component::TitleBar::window_options()
     };
     open_editor_window(doc, viewport, host, font_families(fonts), options, cx)
         .detach_and_log_err(cx);
@@ -571,7 +775,8 @@ impl DesktopHost {
     }
 
     /// Saves the document's committed revision atomically to `path` on the file lane, and marks
-    /// the revision saved when the file is stored.
+    /// the revision saved when the file is stored. If a trailing edit arrived while this write was
+    /// in flight under AutoSave, triggers one follow-up save cleanly.
     fn save_to(
         &mut self,
         view: &Entity<EditorView>,
@@ -583,15 +788,86 @@ impl DesktopHost {
             Err(error) => return log_error(&format!("the document was not saved: {error}")),
         };
         let saved = self.start_save(file, path);
+        let view = view.clone();
         cx.spawn(async move |this, cx| {
             let (outcome, fingerprint) = saved.await;
             this.update(cx, |hosted, cx| {
-                hosted.host_mut().finish_save(&outcome, fingerprint);
+                let follow_up_path = {
+                    let host = hosted.host_mut();
+                    host.finish_save(&outcome, fingerprint);
+                    host.take_autosave_follow_up(outcome.result.is_ok())
+                };
+                if let Some(path) = follow_up_path {
+                    hosted.host_mut().save_to(&view, path, cx);
+                }
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Returns the target path when a deferred AutoSave follow-up should start right now.
+    fn take_autosave_follow_up(&mut self, save_ok: bool) -> Option<PathBuf> {
+        let should_run = self.autosave.on_save_finished(
+            self.path.is_some(),
+            self.saves.is_dirty(),
+            save_ok,
+            self.saves.saving().is_some(),
+        );
+        if should_run { self.path.clone() } else { None }
+    }
+
+    /// Cancels any pending debounced AutoSave timer.
+    fn cancel_autosave_timer(&mut self) {
+        self.autosave_task = None;
+    }
+
+    /// Starts or resets the debounced AutoSave timer for this window.
+    fn schedule_autosave(&mut self, view: &Entity<EditorView>, cx: &mut Context<HostedView<Self>>) {
+        let view = view.clone();
+        self.autosave_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AUTOSAVE_DEBOUNCE).await;
+            let _ = this.update(cx, |hosted, cx| {
+                let action = {
+                    let host = hosted.host_mut();
+                    host.autosave.on_debounce_fired(
+                        host.path.is_some(),
+                        host.saves.is_dirty(),
+                        host.saves.saving().is_some(),
+                    )
+                };
+                if action == AutoSaveTimerAction::StartSaveNow
+                    && let Some(path) = hosted.host().path.clone()
+                {
+                    hosted.host_mut().save_to(&view, path, cx);
+                }
+            });
+        }));
+    }
+
+    /// Pauses AutoSave and cancels any pending debounce timer when an external disk-conflict
+    /// prompt opens so AutoSave never clobbers an external agent edit.
+    fn pause_autosave_for_conflict(&mut self) {
+        self.cancel_autosave_timer();
+        self.autosave.on_conflict_prompt_opened();
+    }
+
+    /// Resumes AutoSave once the user answers Reload from Disk or Keep Local.
+    fn resume_autosave_after_conflict(
+        &mut self,
+        kept_local: bool,
+        view: &Entity<EditorView>,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        let action = self.autosave.on_conflict_resolved(
+            kept_local,
+            self.path.is_some(),
+            self.saves.is_dirty(),
+        );
+        if action == AutoSaveEditAction::ScheduleDebounce {
+            self.schedule_autosave(view, cx);
+        }
     }
 
     /// Prompts for a target `.docx` path and saves the document's committed revision of the
@@ -602,16 +878,47 @@ impl DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) {
-        let file = DocxExportJob::capture(view.read(cx).session());
+        self.save_as_inner(false, view, window, cx);
+    }
+
+    /// Prompts for a target `.docx` path and saves atomically. When `enable_auto_save` is `true`,
+    /// enables AutoSave only if Save As succeeds; cancelling or a write failure leaves it OFF.
+    fn save_as_inner(
+        &self,
+        enable_auto_save: bool,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        let view = view.clone();
         let suggested = self.suggested_file_name("docx");
         let target = cx.prompt_for_new_path(&self.folder(), Some(&suggested));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = target.await else {
+                if enable_auto_save {
+                    let _ = this.update(cx, |hosted, cx| {
+                        hosted.host_mut().autosave.on_save_as_finished(false);
+                        cx.notify();
+                    });
+                }
+                return;
+            };
+            let Ok(file) = this.update(cx, |_, cx| DocxExportJob::capture(view.read(cx).session()))
+            else {
                 return;
             };
             let file = match file {
                 Ok(file) => file,
-                Err(error) => return log_error(&format!("cannot save the file: {error}")),
+                Err(error) => {
+                    log_error(&format!("cannot save the file: {error}"));
+                    if enable_auto_save {
+                        let _ = this.update(cx, |hosted, cx| {
+                            hosted.host_mut().autosave.on_save_as_finished(false);
+                            cx.notify();
+                        });
+                    }
+                    return;
+                }
             };
             let target = path.clone();
             let Ok(saved) = this.update(cx, |hosted, _| hosted.host_mut().start_save(file, target))
@@ -620,15 +927,25 @@ impl DesktopHost {
             };
             let (outcome, fingerprint) = saved.await;
             this.update_in(cx, |hosted, window, cx| {
-                let host = hosted.host_mut();
-                if outcome.result.is_ok() {
-                    // Word's Save As goes on in the new file.
-                    host.title = title_of(&path);
-                    host.config.update(|cfg| cfg.record_recent(&path));
-                    host.path = Some(path);
-                    window.set_window_title(&host.title);
+                let ok = outcome.result.is_ok();
+                let should_schedule_trailing = {
+                    let host = hosted.host_mut();
+                    if ok {
+                        // Word's Save As goes on in the new file.
+                        host.title = title_of(&path);
+                        host.config.update(|cfg| cfg.record_recent(&path));
+                        host.path = Some(path);
+                        window.set_window_title(&host.title);
+                    }
+                    host.finish_save(&outcome, fingerprint);
+                    if enable_auto_save {
+                        host.autosave.on_save_as_finished(ok);
+                    }
+                    enable_auto_save && ok && host.saves.is_dirty()
+                };
+                if should_schedule_trailing {
+                    hosted.host_mut().schedule_autosave(&view, cx);
                 }
-                host.finish_save(&outcome, fingerprint);
                 cx.notify();
             })
             .ok();
@@ -1141,7 +1458,9 @@ fn handle_external_modification(
             reload_from_bytes(hosted, &bytes, fingerprint, cx);
         }
         ExternalChangeAction::PromptConflict => {
+            hosted.host_mut().pause_autosave_for_conflict();
             let title = hosted.host().title.clone();
+            let view = hosted.view().clone();
             let answer = window.prompt(
                 PromptLevel::Warning,
                 &format!("\"{title}\" changed on disk"),
@@ -1158,9 +1477,16 @@ fn handle_external_modification(
                 let _ = this.update(cx, |hosted, cx| {
                     if choice == Some(0) {
                         reload_from_bytes(hosted, &bytes, fingerprint, cx);
+                        hosted
+                            .host_mut()
+                            .resume_autosave_after_conflict(false, &view, cx);
                     } else {
                         hosted.host_mut().disk_watch.keep_local(fingerprint);
+                        hosted
+                            .host_mut()
+                            .resume_autosave_after_conflict(true, &view, cx);
                     }
+                    cx.notify();
                 });
             })
             .detach();
@@ -1272,6 +1598,60 @@ impl AppHost for DesktopHost {
         self.saves.edited(revision);
     }
 
+    fn on_document_edited(
+        &mut self,
+        _revision: DocumentRevision,
+        view: &Entity<EditorView>,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        if self.autosave.on_edit(self.path.is_some()) == AutoSaveEditAction::ScheduleDebounce {
+            self.schedule_autosave(view, cx);
+        }
+    }
+
+    fn auto_save_enabled(&self) -> Option<bool> {
+        Some(self.autosave.is_enabled())
+    }
+
+    fn set_auto_save(
+        &mut self,
+        enabled: bool,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        match self.autosave.request_toggle(
+            enabled,
+            self.path.is_some(),
+            self.saves.is_dirty(),
+            self.saves.saving().is_some(),
+        ) {
+            AutoSaveToggleAction::NoOp => {}
+            AutoSaveToggleAction::Disabled => {
+                self.cancel_autosave_timer();
+            }
+            AutoSaveToggleAction::PromptSaveAs => {
+                self.cancel_autosave_timer();
+                self.save_as_inner(true, view, window, cx);
+            }
+            AutoSaveToggleAction::Enabled { flush_now } => {
+                self.cancel_autosave_timer();
+                if flush_now && let Some(path) = self.path.clone() {
+                    self.save_to(view, path, cx);
+                }
+            }
+        }
+    }
+
+    fn request_close(
+        &mut self,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) -> bool {
+        DesktopHost::request_close(self, view, window, cx)
+    }
+
     fn unit_changed(&mut self, unit: MeasurementUnit) {
         self.config
             .update(|cfg| cfg.unit = Some(ConfigUnit::from(unit)));
@@ -1293,6 +1673,8 @@ impl AppHost for DesktopHost {
         window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
+        self.cancel_autosave_timer();
+        self.autosave.on_manual_save();
         match self.path.clone() {
             Some(path) => self.save_to(view, path, cx),
             None => self.save_as(view, window, cx),
@@ -1990,5 +2372,247 @@ mod tests {
                 .to_owned()
         });
         assert_eq!(title, "Compare - Original vs Revised");
+    }
+
+    #[test]
+    fn autosave_state_machine_covers_defaults_flushes_untitled_trailing_and_conflicts() {
+        use super::{
+            AutoSaveEditAction, AutoSaveState, AutoSaveTimerAction, AutoSaveToggleAction,
+            desktop_chrome_config,
+        };
+        use crate::chrome::ChromeConfig;
+
+        // Default ChromeConfig (web/embedded) keeps unified_titlebar off; desktop enables it.
+        assert!(!ChromeConfig::full().unified_titlebar);
+        assert!(desktop_chrome_config().unified_titlebar);
+
+        // Local files default to AutoSave OFF.
+        let mut state = AutoSaveState::default();
+        assert!(!state.is_enabled());
+        assert_eq!(state.on_edit(true), AutoSaveEditAction::Ignore);
+        assert_eq!(
+            state.on_debounce_fired(true, true, false),
+            AutoSaveTimerAction::Skip
+        );
+
+        // Untitled doc toggle ON prompts Save As; cancelling or failure keeps AutoSave OFF.
+        assert_eq!(
+            state.request_toggle(true, false, true, false),
+            AutoSaveToggleAction::PromptSaveAs
+        );
+        assert!(!state.is_enabled());
+        state.on_save_as_finished(false);
+        assert!(!state.is_enabled());
+
+        // Untitled Save As succeeding enables AutoSave.
+        assert_eq!(
+            state.request_toggle(true, false, true, false),
+            AutoSaveToggleAction::PromptSaveAs
+        );
+        state.on_save_as_finished(true);
+        assert!(state.is_enabled());
+
+        // Toggle OFF disables AutoSave cleanly.
+        assert_eq!(
+            state.request_toggle(false, true, false, false),
+            AutoSaveToggleAction::Disabled
+        );
+        assert!(!state.is_enabled());
+
+        // Toggle ON on an existing dirty file flushes immediately.
+        assert_eq!(
+            state.request_toggle(true, true, true, false),
+            AutoSaveToggleAction::Enabled { flush_now: true }
+        );
+        assert!(state.is_enabled());
+
+        // Edits schedule debounce; timer fires StartSaveNow when idle.
+        assert_eq!(state.on_edit(true), AutoSaveEditAction::ScheduleDebounce);
+        assert_eq!(
+            state.on_debounce_fired(true, true, false),
+            AutoSaveTimerAction::StartSaveNow
+        );
+
+        // If debounce fires while a save is already in flight, defer until save finishes.
+        assert_eq!(
+            state.on_debounce_fired(true, true, true),
+            AutoSaveTimerAction::DeferUntilSaveFinishes
+        );
+        // When the in-flight save completes and doc is still dirty, trigger one follow-up save.
+        assert!(state.on_save_finished(true, true, true, false));
+        // Second completion without another deferred edit does not loop.
+        assert!(!state.on_save_finished(true, false, true, false));
+
+        // Failed saves clear pending follow-up so we never spin on a read-only disk.
+        assert_eq!(
+            state.on_debounce_fired(true, true, true),
+            AutoSaveTimerAction::DeferUntilSaveFinishes
+        );
+        assert!(!state.on_save_finished(true, true, false, false));
+
+        // Manual save clears pending follow-up.
+        assert_eq!(
+            state.on_debounce_fired(true, true, true),
+            AutoSaveTimerAction::DeferUntilSaveFinishes
+        );
+        state.on_manual_save();
+        assert!(!state.on_save_finished(true, true, true, false));
+
+        // External disk conflict pauses AutoSave until resolved.
+        state.on_conflict_prompt_opened();
+        assert!(state.is_conflict_paused());
+        assert_eq!(state.on_edit(true), AutoSaveEditAction::Ignore);
+        assert_eq!(
+            state.on_debounce_fired(true, true, false),
+            AutoSaveTimerAction::Skip
+        );
+        // Reload from disk resumes with clean document (no save needed).
+        assert_eq!(
+            state.on_conflict_resolved(false, true, false),
+            AutoSaveEditAction::Ignore
+        );
+        assert!(!state.is_conflict_paused());
+        // Keep local resumes and schedules debounced save if still dirty.
+        state.on_conflict_prompt_opened();
+        assert_eq!(
+            state.on_conflict_resolved(true, true, true),
+            AutoSaveEditAction::ScheduleDebounce
+        );
+    }
+
+    #[gpui::test]
+    fn desktop_autosave_defaults_off_flushes_on_enable_and_guards_linux_close(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::config::DesktopConfigStore;
+        use super::{DesktopWindows, open_window_with_config};
+        use crate::chrome::ChromeTarget as _;
+        use crate::contract::EditorCommand;
+
+        cx.executor().allow_parking();
+        cx.executor().forbid_parking();
+        cx.update(gpui_component::init);
+
+        let dir = std::env::temp_dir().join(format!(
+            "f-office-editor-autosave-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let path = dir.join("notes.docx");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let initial_doc =
+            DocSession::new(fonts.clone(), 0, vec!["Original line".to_owned()]).expect("doc");
+        let initial_bytes = DocxExportJob::capture(initial_doc.session())
+            .expect("capture")
+            .bytes;
+        std::fs::write(&path, &initial_bytes).expect("write initial docx");
+
+        cx.update(|cx| {
+            open_window_with_config(
+                &fonts,
+                0,
+                Some(path.clone()),
+                DesktopConfigStore::ephemeral(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let (window_handle, hosted) = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window registered");
+            (entry.window, entry.hosted.upgrade().expect("hosted alive"))
+        });
+
+        // AutoSave starts OFF on opened local files.
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).auto_save_enabled()),
+            Some(false)
+        );
+
+        // Editing while AutoSave is OFF marks the doc dirty without mutating disk.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    let _ = hosted.dispatch(
+                        EditorCommand::InsertText(" updated".to_owned()),
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("edit window");
+        cx.run_until_parked();
+        assert!(cx.read(|cx| hosted.read(cx).host().is_dirty()));
+        assert_eq!(
+            std::fs::read(&path).expect("read disk"),
+            initial_bytes,
+            "file on disk must not change while AutoSave is OFF"
+        );
+
+        // Linux CSD close guard intercepts a dirty window and prompts Save / Don't Save / Cancel.
+        let allowed_close = window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| hosted.request_close(window, cx))
+            })
+            .expect("close request");
+        assert!(!allowed_close, "dirty window close must be intercepted");
+        cx.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+
+        // Toggling AutoSave ON immediately flushes the dirty revision atomically to disk and keeps
+        // disk_watch in sync so the watcher does not treat our own write as an external edit.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| hosted.set_auto_save(true, window, cx));
+            })
+            .expect("enable autosave");
+        // Deterministically wait for the queued atomic save on file_lane to finish, then drain
+        // the foreground continuation that calls `finish_save`.
+        let flush = hosted.update(cx, |hosted, _| hosted.host_mut().file_lane.run(|| ()));
+        let _ = block_on(flush);
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).auto_save_enabled()),
+            Some(true)
+        );
+        assert!(
+            !cx.read(|cx| hosted.read(cx).host().is_dirty()),
+            "toggling AutoSave ON must flush dirty local edits"
+        );
+        let saved_bytes = std::fs::read(&path).expect("read saved docx");
+        assert_ne!(
+            saved_bytes, initial_bytes,
+            "atomic AutoSave flush must update the file on disk"
+        );
+        let last_known = cx
+            .read(|cx| hosted.read(cx).host().disk_watch.last_known())
+            .expect("fingerprint recorded");
+        assert_eq!(
+            check_disk_change(&path, &last_known),
+            ExternalChange::Unchanged,
+            "disk_watch must stay synced with our own AutoSave write"
+        );
+
+        // Turning AutoSave OFF keeps the file clean and stops future autosaves.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| hosted.set_auto_save(false, window, cx));
+            })
+            .expect("disable autosave");
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).auto_save_enabled()),
+            Some(false)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

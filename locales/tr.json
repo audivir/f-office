@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Yalnızca tam sözcükleri bul",
   "editor.header.agentCount": "{count, plural, =0 {Ajan bağla} one {# ajan} other {# ajan}}",
   "editor.header.agents": "Ajanlarınız",
+  "editor.header.autoSave": "Otomatik kaydet",
+  "editor.header.autoSaveTooltip": "Bu dosyadaki değişiklikleri otomatik olarak kaydet",
   "editor.header.connectAgentTooltip": "Ajanınızı bağlayın",
   "editor.header.documents": "Belgeler",
   "editor.header.drive": "Drive",

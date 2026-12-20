@@ -22,6 +22,8 @@ pub enum Icon {
     Redo,
     /// Print.
     Print,
+    /// Save: a floppy disk.
+    Save,
     /// Paint format: a paint roller.
     PaintFormat,
     /// Highlight color: a marker pen.
@@ -96,6 +98,10 @@ pub enum Icon {
     ChevronRight,
     /// A chevron that points left: a submenu that opens to the left.
     ChevronLeft,
+    /// Window maximize: a single square frame.
+    WindowMaximize,
+    /// Window restore: two overlapping square frames.
+    WindowRestore,
 }
 
 /// One segment of a path on the 24-unit grid.
@@ -219,6 +225,47 @@ const PRINT: &[Shape] = &[stroke(&[
     L(17.0, 20.0),
     L(7.0, 20.0),
     Z,
+])];
+
+const SAVE: &[Shape] = &[round(&[
+    M(4.0, 5.0),
+    A(1.0, false, true, 5.0, 4.0),
+    L(16.0, 4.0),
+    L(20.0, 8.0),
+    L(20.0, 19.0),
+    A(1.0, false, true, 19.0, 20.0),
+    L(5.0, 20.0),
+    A(1.0, false, true, 4.0, 19.0),
+    Z,
+    M(8.0, 4.0),
+    L(8.0, 9.0),
+    L(15.0, 9.0),
+    L(15.0, 4.0),
+    M(7.0, 20.0),
+    L(7.0, 13.5),
+    L(17.0, 13.5),
+    L(17.0, 20.0),
+])];
+
+const WINDOW_MAXIMIZE: &[Shape] = &[stroke(&[
+    M(5.5, 5.5),
+    L(18.5, 5.5),
+    L(18.5, 18.5),
+    L(5.5, 18.5),
+    Z,
+])];
+
+const WINDOW_RESTORE: &[Shape] = &[stroke(&[
+    M(5.0, 8.5),
+    L(15.5, 8.5),
+    L(15.5, 19.0),
+    L(5.0, 19.0),
+    Z,
+    M(8.5, 8.5),
+    L(8.5, 5.0),
+    L(19.0, 5.0),
+    L(19.0, 15.5),
+    L(15.5, 15.5),
 ])];
 
 const PAINT_FORMAT: &[Shape] = &[stroke(&[
@@ -636,10 +683,11 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 40] = [
+    pub const ALL: [Icon; 43] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
+        Icon::Save,
         Icon::PaintFormat,
         Icon::Highlight,
         Icon::Link,
@@ -677,6 +725,8 @@ impl Icon {
         Icon::Check,
         Icon::ChevronRight,
         Icon::ChevronLeft,
+        Icon::WindowMaximize,
+        Icon::WindowRestore,
     ];
 
     fn shapes(self) -> &'static [Shape] {
@@ -684,6 +734,7 @@ impl Icon {
             Icon::Undo => UNDO,
             Icon::Redo => REDO,
             Icon::Print => PRINT,
+            Icon::Save => SAVE,
             Icon::PaintFormat => PAINT_FORMAT,
             Icon::Highlight => HIGHLIGHT,
             Icon::Link => LINK,
@@ -721,6 +772,8 @@ impl Icon {
             Icon::Check => CHECK,
             Icon::ChevronRight => CHEVRON_RIGHT,
             Icon::ChevronLeft => CHEVRON_LEFT,
+            Icon::WindowMaximize => WINDOW_MAXIMIZE,
+            Icon::WindowRestore => WINDOW_RESTORE,
         }
     }
 
@@ -784,7 +837,7 @@ impl Icon {
 
 /// The icon files that the component library's parts ask for, and the chrome's icon that answers
 /// each.
-pub const ASKED_ICONS: [(&str, Icon); 11] = [
+pub const ASKED_ICONS: [(&str, Icon); 15] = [
     ("icons/check.svg", Icon::Check),
     ("icons/minus.svg", Icon::Minus),
     ("icons/plus.svg", Icon::Plus),
@@ -796,6 +849,10 @@ pub const ASKED_ICONS: [(&str, Icon); 11] = [
     ("icons/search.svg", Icon::Search),
     ("icons/copy.svg", Icon::Copy),
     ("icons/external-link.svg", Icon::OpenLink),
+    ("icons/window-minimize.svg", Icon::Minus),
+    ("icons/window-maximize.svg", Icon::WindowMaximize),
+    ("icons/window-restore.svg", Icon::WindowRestore),
+    ("icons/window-close.svg", Icon::Close),
 ];
 
 /// The asset source of an app that shows the chrome: it answers the icon files of
@@ -887,6 +944,20 @@ mod tests {
         assert_eq!(IconAssets.load("icons/eye.svg").expect("it answers"), None);
         let listed = IconAssets.list("icons/").expect("it lists");
         assert_eq!(listed.len(), ASKED_ICONS.len());
+        for window_icon in [
+            "icons/window-minimize.svg",
+            "icons/window-maximize.svg",
+            "icons/window-restore.svg",
+            "icons/window-close.svg",
+        ] {
+            let svg = IconAssets
+                .load(window_icon)
+                .expect("asset source answers")
+                .expect("window control icon present");
+            let text = String::from_utf8(svg.into_owned()).expect("utf8 svg");
+            assert!(text.starts_with("<svg "), "{window_icon}: {text}");
+        }
+        assert!(Icon::Save.svg().starts_with("<svg "));
     }
 
     #[test]

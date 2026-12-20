@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Mots entiers uniquement",
   "editor.header.agentCount": "{count, plural, =0 {Connecter un agent} one {# agent} other {# agents}}",
   "editor.header.agents": "Vos agents",
+  "editor.header.autoSave": "Enregistrement auto",
+  "editor.header.autoSaveTooltip": "Enregistrer automatiquement les modifications dans ce fichier",
   "editor.header.connectAgentTooltip": "Connecter votre agent",
   "editor.header.documents": "Documents",
   "editor.header.drive": "Drive",

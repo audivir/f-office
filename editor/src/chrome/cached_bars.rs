@@ -74,6 +74,7 @@ impl Render for CachedBar {
 struct HeaderKey {
     title: SharedString,
     sync: SyncStatus,
+    auto_save: Option<bool>,
     agents: usize,
     in_table: bool,
     has_selection: bool,
@@ -88,6 +89,7 @@ impl HeaderKey {
         Self {
             title: state.title.clone(),
             sync: state.sync.clone(),
+            auto_save: state.auto_save,
             agents: state.agents,
             in_table: state.in_table,
             has_selection: state.has_selection,
@@ -112,11 +114,11 @@ struct ToolbarKey {
     view: EditorViewState,
     theme_colors: ThemeColors,
     fonts: FontChoices,
-    draws_header_area: bool,
+    toolbar_top_margin: f32,
 }
 
 impl ToolbarKey {
-    fn of(state: &ChromeState, draws_header_area: bool) -> Self {
+    fn of(state: &ChromeState, toolbar_top_margin: f32) -> Self {
         Self {
             format: state.format.clone(),
             drawing_font: state.drawing_font.clone(),
@@ -128,7 +130,7 @@ impl ToolbarKey {
             view: state.view.clone(),
             theme_colors: state.theme_colors,
             fonts: state.fonts.clone(),
-            draws_header_area,
+            toolbar_top_margin,
         }
     }
 }
@@ -165,7 +167,7 @@ impl CachedBars {
     pub(super) fn new(
         shell: WeakEntity<EditorShell>,
         state: &ChromeState,
-        draws_header_area: bool,
+        toolbar_top_margin: f32,
         cx: &mut App,
     ) -> Self {
         let bar = |kind, cx: &mut App| {
@@ -178,7 +180,7 @@ impl CachedBars {
             h_ruler: bar(BarKind::HorizontalRuler, cx),
             v_ruler: bar(BarKind::VerticalRuler, cx),
             header_key: HeaderKey::of(state),
-            toolbar_key: ToolbarKey::of(state, draws_header_area),
+            toolbar_key: ToolbarKey::of(state, toolbar_top_margin),
             ruler_key: RulerKey::of(state),
         }
     }
@@ -188,7 +190,7 @@ impl CachedBars {
     pub(super) fn sync(
         &mut self,
         state: &ChromeState,
-        draws_header_area: bool,
+        toolbar_top_margin: f32,
         (header_active, toolbar_active, ruler_active): (bool, bool, bool),
         cx: &mut App,
     ) {
@@ -197,7 +199,7 @@ impl CachedBars {
             self.header_key = header_key;
             self.notify_header(cx);
         }
-        let toolbar_key = ToolbarKey::of(state, draws_header_area);
+        let toolbar_key = ToolbarKey::of(state, toolbar_top_margin);
         if toolbar_active || toolbar_key != self.toolbar_key {
             self.toolbar_key = toolbar_key;
             self.notify_toolbar(cx);
@@ -229,22 +231,17 @@ impl CachedBars {
     }
 
     /// Cached header bar element with its fixed outer height.
-    pub(super) fn header_element(&self) -> impl IntoElement {
+    pub(super) fn header_element(&self, height: f32) -> impl IntoElement {
         let mut style = StyleRefinement::default();
         style.size.width = Some(relative(1.0).into());
-        style.size.height = Some(Length::Definite(px(size::HEADER).into()));
+        style.size.height = Some(Length::Definite(px(height).into()));
         style.flex_shrink = Some(0.0);
         self.header.clone().cached(style)
     }
 
     /// Cached toolbar element with its fixed outer height (including vertical margins).
-    pub(super) fn toolbar_element(&self, draws_header_area: bool) -> impl IntoElement {
-        let top = if draws_header_area {
-            0.0
-        } else {
-            toolbar::SPACE_ABOVE_ALONE
-        };
-        let height = size::TOOLBAR + top + toolbar::SPACE_BELOW;
+    pub(super) fn toolbar_element(&self, top_margin: f32) -> impl IntoElement {
+        let height = size::TOOLBAR + top_margin + toolbar::SPACE_BELOW;
         let mut style = StyleRefinement::default();
         style.size.width = Some(relative(1.0).into());
         style.size.height = Some(Length::Definite(px(height).into()));

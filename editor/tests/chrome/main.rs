@@ -58,6 +58,12 @@ struct TestDoc {
     log: Vec<Command>,
     /// The renames that the host started in its own title field, which takes the keyboard.
     renames: usize,
+    /// Recorded AutoSave toggle calls (`set_auto_save`).
+    auto_save_toggles: Vec<bool>,
+    /// Recorded client-side close requests (`request_close`).
+    close_requests: usize,
+    /// Whether `request_close` permits immediate window close.
+    allow_close: bool,
 }
 
 /// A host that carries out every host action, as the web host does.
@@ -88,6 +94,7 @@ fn sample_state() -> ChromeState {
     ChromeState {
         title: "Quarterly plan".into(),
         sync: SyncStatus::Saved,
+        auto_save: None,
         agents: 1,
         drawing_font: Some("Intos CF".into()),
         format: sample_format(),
@@ -170,6 +177,9 @@ impl TestDoc {
             config: ChromeConfig::full(),
             log: Vec::new(),
             renames: 0,
+            auto_save_toggles: Vec::new(),
+            close_requests: 0,
+            allow_close: true,
         }
     }
 }
@@ -318,6 +328,22 @@ impl ChromeTarget for TestDoc {
         self.renames += 1;
         window.blur(cx);
         cx.notify();
+    }
+
+    fn auto_save_enabled(&self) -> Option<bool> {
+        self.state.auto_save
+    }
+
+    fn set_auto_save(&mut self, enabled: bool, _: &mut Window, cx: &mut Context<Self>) {
+        self.auto_save_toggles.push(enabled);
+        self.state.auto_save = Some(enabled);
+        cx.notify();
+    }
+
+    fn request_close(&mut self, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.close_requests += 1;
+        cx.notify();
+        self.allow_close
     }
 }
 
@@ -2066,4 +2092,270 @@ mod pictures {
             .save(folder().join("icons.png"))
             .expect("the picture saves");
     }
+
+    /// Unified desktop title bar in macOS-style (single title row + formatting row) and Linux-style
+    /// (title row + slim menu bar row + formatting row) in both Light and Dark themes.
+    #[test]
+    fn layer3_unified_titlebar_light_and_dark() {
+        let folder = folder();
+        let mut cx = app();
+        for (variant, menu_bar) in [("macos", false), ("linux", true)] {
+            for mode in [ThemeMode::Light, ThemeMode::Dark] {
+                let mut config = ChromeConfig::full();
+                config.unified_titlebar = true;
+                config.menu_bar = menu_bar;
+                let window = cx
+                    .open_window(size(px(1280.0), px(720.0)), move |window, cx| {
+                        let doc = cx.new(|cx| {
+                            let mut doc = TestDoc::new(
+                                super::HostCapabilities {
+                                    share: false,
+                                    connect_agent: false,
+                                    open_document_list: true,
+                                    print: true,
+                                    move_to_trash: false,
+                                },
+                                Vec::new(),
+                                cx,
+                            );
+                            doc.state.title = "foffice-test".into();
+                            doc.state.sync = super::SyncStatus::Local {
+                                path: Some("/tmp/foffice-test.docx".to_owned()),
+                                modified: true,
+                            };
+                            doc.state.auto_save = Some(false);
+                            doc.state.view.theme = mode;
+                            doc.config = config;
+                            doc
+                        });
+                        bind_keys(&doc, cx).expect("the table's keys parse");
+                        cx.new(|cx| EditorShell::new(doc, window, cx))
+                    })
+                    .expect("unified window opens");
+                let image = capture(&mut cx, window.into());
+                let name = format!(
+                    "unified-titlebar-{variant}-{}.png",
+                    format!("{mode:?}").to_lowercase()
+                );
+                image.save(folder.join(name)).expect("the picture saves");
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    let desktop_caps = HostCapabilities {
+        share: false,
+        connect_agent: false,
+        open_document_list: true,
+        print: true,
+        move_to_trash: false,
+    };
+
+    // 1. macOS-style unified titlebar (unified_titlebar=true, menu_bar=false).
+    let mut mac_config = ChromeConfig::full();
+    mac_config.unified_titlebar = true;
+    mac_config.menu_bar = false;
+
+    let doc_slot: std::rc::Rc<std::cell::RefCell<Option<Entity<TestDoc>>>> = std::rc::Rc::default();
+    let doc_slot_init = doc_slot.clone();
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(desktop_caps, Vec::new(), cx);
+            doc.state.title = "foffice-test".into();
+            doc.state.sync = SyncStatus::Local {
+                path: Some("/tmp/foffice-test.docx".to_owned()),
+                modified: true,
+            };
+            doc.state.auto_save = Some(false);
+            doc.config = mac_config;
+            doc
+        });
+        *doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+    let doc = doc_slot.borrow().clone().expect("doc");
+
+    // Verify all expected titlebar controls are rendered in strict left-to-right order.
+    let ordered = [
+        "mark",
+        "title",
+        "titlebar-save",
+        "titlebar-print",
+        "titlebar-drag-spacer",
+        "header-autosave",
+        "sync",
+        "header-files",
+        "header-theme",
+    ];
+    let mut prev_left = f32::NEG_INFINITY;
+    for sel in ordered {
+        let bounds = vcx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("missing unified titlebar element {sel:?}"));
+        let left = f32::from(bounds.origin.x);
+        assert!(
+            left >= prev_left,
+            "expected {sel} (x={left}) to appear to the right of previous control (x={prev_left})"
+        );
+        prev_left = left;
+    }
+
+    // No menu bar row and no collapse chevron on macOS (menu_bar == false).
+    assert!(vcx.debug_bounds("unified-menu-bar").is_none());
+    assert!(vcx.debug_bounds("toolbar-right-end").is_none());
+
+    // Toolbar must NOT duplicate Print in Output, and keeps Undo/Redo in History.
+    let output_width = shell.read_with(vcx, |shell, cx| {
+        shell
+            .toolbar_groups(cx)
+            .into_iter()
+            .find(|(group, _)| *group == ToolbarGroup::Output)
+            .map(|(_, w)| w)
+            .expect("Output group present")
+    });
+    let expected_no_print =
+        f_office_editor::chrome::toolbar::group_width(&[Control::PaintFormat, Control::Zoom]);
+    assert!(
+        (output_width - expected_no_print).abs() < 0.01,
+        "Output group must omit duplicate Print when unified_titlebar is true (got {output_width}, expected {expected_no_print})"
+    );
+    assert!(vcx.debug_bounds("toolbar-history").is_some());
+
+    // Clicking Save and Print in the unified titlebar dispatches the right commands.
+    let save_center = vcx.debug_bounds("titlebar-save").expect("save").center();
+    vcx.simulate_click(save_center, Modifiers::none());
+    vcx.run_until_parked();
+    let print_center = vcx.debug_bounds("titlebar-print").expect("print").center();
+    vcx.simulate_click(print_center, Modifiers::none());
+    vcx.run_until_parked();
+    let log = doc.read_with(vcx, |doc, _| doc.log.clone());
+    assert!(log.contains(&Command::Editor(EditorCommand::SaveNow)));
+    assert!(log.contains(&Command::Host(HostAction::Print)));
+
+    // AutoSave toggle is HIDDEN for all remote Drive sync states.
+    for remote_sync in [
+        SyncStatus::Saved,
+        SyncStatus::Saving,
+        SyncStatus::NotSaved { reason: None },
+        SyncStatus::AgentUpdated {
+            agent_name: "Agent".to_owned(),
+        },
+    ] {
+        doc.update(vcx, |doc, cx| {
+            doc.state.sync = remote_sync;
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(
+            vcx.debug_bounds("header-autosave").is_none(),
+            "AutoSave toggle must stay hidden for non-local sync status"
+        );
+    }
+
+    // Restoring Local sync shows AutoSave again; auto_save=None hides it.
+    doc.update(vcx, |doc, cx| {
+        doc.state.sync = SyncStatus::Local {
+            path: Some("/tmp/foffice-test.docx".to_owned()),
+            modified: false,
+        };
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("header-autosave").is_some());
+
+    doc.update(vcx, |doc, cx| {
+        doc.state.auto_save = None;
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("header-autosave").is_none());
+}
+
+#[gpui::test]
+fn unified_titlebar_linux_menu_bar_collapses_without_hiding_titlebar(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    let mut linux_config = ChromeConfig::full();
+    linux_config.unified_titlebar = true;
+    linux_config.menu_bar = true;
+
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(ALL_HOST, Vec::new(), cx);
+            doc.state.sync = SyncStatus::Local {
+                path: Some("/tmp/doc.docx".to_owned()),
+                modified: false,
+            };
+            doc.state.auto_save = Some(false);
+            doc.config = linux_config;
+            doc
+        });
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+
+    assert!(vcx.debug_bounds("unified-titlebar").is_some());
+    assert!(vcx.debug_bounds("unified-menu-bar").is_some());
+    assert!(
+        vcx.debug_bounds("toolbar-right-end").is_some(),
+        "Linux keeps collapse chevron to hide/show the slim menu row"
+    );
+
+    // ToggleCompactChrome hides ONLY the slim menu row; the unified title bar stays visible.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.run(
+            Command::Editor(EditorCommand::ToggleCompactChrome),
+            window,
+            cx,
+        );
+    });
+    vcx.run_until_parked();
+    assert!(
+        vcx.debug_bounds("unified-titlebar").is_some(),
+        "collapsing compact chrome must never hide the window title bar"
+    );
+    assert!(
+        vcx.debug_bounds("unified-menu-bar").is_none(),
+        "collapsing compact chrome must hide the slim Linux menu row"
+    );
+}
+
+#[gpui::test]
+fn classic_web_chrome_unchanged_without_unified_titlebar(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| TestDoc::new(ALL_HOST, Vec::new(), cx));
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.run_until_parked();
+
+    assert!(vcx.debug_bounds("unified-titlebar").is_none());
+    assert!(vcx.debug_bounds("titlebar-save").is_none());
+    assert!(vcx.debug_bounds("titlebar-print").is_none());
+    assert!(vcx.debug_bounds("header-autosave").is_none());
+    assert!(vcx.debug_bounds("toolbar-right-end").is_some());
+
+    let output_width = shell.read_with(vcx, |shell, cx| {
+        shell
+            .toolbar_groups(cx)
+            .into_iter()
+            .find(|(group, _)| *group == ToolbarGroup::Output)
+            .map(|(_, w)| w)
+            .expect("Output group present")
+    });
+    let expected_with_print = f_office_editor::chrome::toolbar::group_width(&[
+        Control::Print,
+        Control::PaintFormat,
+        Control::Zoom,
+    ]);
+    assert!(
+        (output_width - expected_with_print).abs() < 0.01,
+        "classic web toolbar must keep Print inside Output"
+    );
 }

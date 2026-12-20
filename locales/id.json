@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Hanya cari kata utuh",
   "editor.header.agentCount": "{count, plural, =0 {Hubungkan agen} other {# agen}}",
   "editor.header.agents": "Agen Anda",
+  "editor.header.autoSave": "Simpan otomatis",
+  "editor.header.autoSaveTooltip": "Simpan perubahan secara otomatis ke file ini",
   "editor.header.connectAgentTooltip": "Hubungkan agen Anda",
   "editor.header.documents": "Dokumen",
   "editor.header.drive": "Drive",

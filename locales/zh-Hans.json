@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "全字匹配",
   "editor.header.agentCount": "{count, plural, =0 {连接智能体} other {# 个智能体}}",
   "editor.header.agents": "你的智能体",
+  "editor.header.autoSave": "自动保存",
+  "editor.header.autoSaveTooltip": "自动保存对此文件的更改",
   "editor.header.connectAgentTooltip": "连接你的智能体",
   "editor.header.documents": "文档",
   "editor.header.drive": "云盘",

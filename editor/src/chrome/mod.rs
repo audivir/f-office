@@ -75,6 +75,11 @@ pub struct ChromeConfig {
     /// Frameless paper-only mode: hides every chrome row and floating pill and locks page 0 to fill
     /// the host container edge-to-edge with no desk padding, border, or inner scroll.
     pub paper_only: bool,
+    /// Desktop unified title bar: replaces the classic 58 px header with a single 40 px
+    /// `gpui_component::TitleBar` holding window controls, compact mark, editable filename,
+    /// Save & Print buttons, open drag area, local AutoSave switch, status pill, Files, and Theme.
+    /// Always `false` for web / embedded builds.
+    pub unified_titlebar: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -116,6 +121,7 @@ impl ChromeConfig {
             toolbar: true,
             ruler: true,
             paper_only: false,
+            unified_titlebar: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -241,6 +247,8 @@ pub struct ChromeState {
     pub title: SharedString,
     /// The save state.
     pub sync: SyncStatus,
+    /// Local AutoSave toggle state when supported by the host (`Some(enabled)`), else `None`.
+    pub auto_save: Option<bool>,
     /// The number of agents connected to the document.
     pub agents: usize,
     /// The family whose face draws the selection's font family: the family itself, or the
@@ -383,6 +391,23 @@ pub trait ChromeTarget: Render + Focusable {
     fn paste(&mut self, kind: PasteKind, window: &mut Window, cx: &mut Context<Self>) {
         let _ = (kind, window, cx);
     }
+
+    /// Whether the host supports local AutoSave (`Some(enabled)`) or does not (`None`).
+    fn auto_save_enabled(&self) -> Option<bool> {
+        None
+    }
+
+    /// Toggles local AutoSave on the host.
+    fn set_auto_save(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = (enabled, window, cx);
+    }
+
+    /// Evaluates a close request initiated from a client-side window close button. Returns `true`
+    /// when the window may close immediately, or `false` when the host intercepted the close.
+    fn request_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let _ = (window, cx);
+        true
+    }
 }
 
 /// Reads the view's state for the chrome.
@@ -395,6 +420,10 @@ type CommandRunner = Rc<dyn Fn(Command, &mut Window, &mut App) -> Option<Command
 type RefusalClearer = Rc<dyn Fn(&mut Window, &mut App)>;
 /// Asks the host to start a rename in its own title field.
 type RenameStarter = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Toggles local AutoSave on the host.
+type AutoSaveSetter = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+/// Evaluates a window close request initiated from chrome controls.
+type CloseRequester = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -406,6 +435,8 @@ struct Target {
     run: CommandRunner,
     clear_refusal: RefusalClearer,
     start_rename: RenameStarter,
+    set_auto_save: AutoSaveSetter,
+    request_close: CloseRequester,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -469,6 +500,18 @@ impl Target {
                 entity.update(cx, |target, cx| target.start_rename(window, cx));
             })
         };
+        let set_auto_save = {
+            let entity = entity.clone();
+            Rc::new(move |enabled: bool, window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| target.set_auto_save(enabled, window, cx));
+            })
+        };
+        let request_close = {
+            let entity = entity.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| target.request_close(window, cx))
+            })
+        };
         Target {
             view: entity.into(),
             focus,
@@ -477,6 +520,8 @@ impl Target {
             run,
             clear_refusal,
             start_rename,
+            set_auto_save,
+            request_close,
             config,
         }
     }
@@ -568,9 +613,8 @@ impl EditorShell {
         let shell_weak = cx.entity().downgrade();
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
-        let draws_header_area = !state.view.compact_chrome
-            && (target_handle.config.header || target_handle.config.menu_bar);
-        let bars = cached_bars::CachedBars::new(shell_weak, &state, draws_header_area, cx);
+        let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
+        let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
             target: target_handle,
             theme: state.view.theme,
@@ -624,11 +668,33 @@ impl EditorShell {
         &self.target.config
     }
 
-    /// Whether the chrome draws the header's area above the toolbar: the header or the menu bar
-    /// is drawn, and the menus are not hidden.
+    /// Whether the chrome draws the header's area above the toolbar: always `true` for the
+    /// unified desktop title bar (which never collapses), otherwise when the classic header or
+    /// menu bar is drawn and compact chrome is off.
     fn draws_header_area(&self, state: &ChromeState) -> bool {
-        let config = &self.target.config;
-        !state.view.compact_chrome && (config.header || config.menu_bar)
+        draws_header_area_for(&self.target.config, state)
+    }
+
+    /// Total outer height of the header bar area in logical pixels.
+    fn header_height(&self, state: &ChromeState) -> f32 {
+        header_height_for(&self.target.config, state)
+    }
+
+    /// Top margin above the toolbar pill in logical pixels.
+    pub(super) fn toolbar_top_margin(&self, state: &ChromeState) -> f32 {
+        toolbar_top_margin_for(&self.target.config, state)
+    }
+
+    /// Toggles local AutoSave via the host target.
+    pub(super) fn set_auto_save(
+        &mut self,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        (self.target.set_auto_save)(enabled, window, cx);
+        self.bars.notify_header(cx);
+        cx.notify();
     }
 
     /// The command whose id is `id`: a row of the command table, or the page's own menu item.
@@ -675,7 +741,10 @@ impl EditorShell {
         match command {
             Command::Editor(EditorCommand::FocusTitle) => {
                 let show = Command::Editor(EditorCommand::ToggleCompactChrome);
-                if self.state(cx).view.compact_chrome && self.available(&show, cx) {
+                if !self.target.config.unified_titlebar
+                    && self.state(cx).view.compact_chrome
+                    && self.available(&show, cx)
+                {
                     (self.target.run)(show, window, cx);
                 }
                 self.rename(window, cx);
@@ -720,7 +789,7 @@ impl EditorShell {
         if state.view.compact_chrome {
             self.menu_bar.close();
         }
-        let draws_header_area = self.draws_header_area(&state);
+        let toolbar_top_margin = self.toolbar_top_margin(&state);
         let header_active = self.menu_bar.open().is_some() || self.header.has_focus(window, cx);
         let toolbar_active = self.toolbar_popover_open()
             || self.overflow_open()
@@ -728,7 +797,7 @@ impl EditorShell {
         let ruler_active = self.tab_menu_open() || self.hovered_ruler_handle().is_some();
         self.bars.sync(
             &state,
-            draws_header_area,
+            toolbar_top_margin,
             (header_active, toolbar_active, ruler_active),
             cx,
         );
@@ -843,10 +912,10 @@ impl Render for EditorShell {
             .text_size(gpui::px(theme::size::TEXT));
         root.text_style().font_fallbacks = Some(theme::ui_font_fallbacks_for(cx));
         if !config.paper_only && draws_header {
-            root = root.child(self.bars.header_element());
+            root = root.child(self.bars.header_element(self.header_height(&state)));
         }
         if !config.paper_only && config.toolbar {
-            root = root.child(self.bars.toolbar_element(draws_header));
+            root = root.child(self.bars.toolbar_element(self.toolbar_top_margin(&state)));
         }
         let rulers = !config.paper_only && config.ruler && state.view.show_ruler;
         if rulers {
@@ -890,6 +959,44 @@ impl Render for EditorShell {
             root = root.child(self.render_dialog(dialog, &state, window, cx));
         }
         root
+    }
+}
+
+/// Whether the chrome draws the header area above the toolbar for `config` and `state`.
+fn draws_header_area_for(config: &ChromeConfig, state: &ChromeState) -> bool {
+    if config.unified_titlebar {
+        true
+    } else {
+        !state.view.compact_chrome && (config.header || config.menu_bar)
+    }
+}
+
+/// Outer height of the header area in logical pixels for `config` and `state`.
+fn header_height_for(config: &ChromeConfig, state: &ChromeState) -> f32 {
+    if config.unified_titlebar {
+        let menu = if config.menu_bar && !state.view.compact_chrome {
+            theme::size::MENU_ROW
+        } else {
+            0.0
+        };
+        theme::size::UNIFIED_TITLEBAR + menu
+    } else {
+        theme::size::HEADER
+    }
+}
+
+/// Top margin above the toolbar pill in logical pixels for `config` and `state`.
+fn toolbar_top_margin_for(config: &ChromeConfig, state: &ChromeState) -> f32 {
+    if config.unified_titlebar {
+        if config.menu_bar && !state.view.compact_chrome {
+            theme::size::UNIFIED_MENU_GAP
+        } else {
+            toolbar::SPACE_ABOVE_ALONE
+        }
+    } else if draws_header_area_for(config, state) {
+        0.0
+    } else {
+        toolbar::SPACE_ABOVE_ALONE
     }
 }
 
@@ -956,9 +1063,16 @@ fn available(target: &Target, command: &Command, cx: &App) -> bool {
         Command::Editor(EditorCommand::ToggleRuler) => {
             config.ruler && (target.supports)(command, cx)
         }
-        // Hide the menus hides the header and the menu bar.
+        // Hide the menus hides the header and menu bar in classic mode, or only the slim menu bar
+        // row in unified desktop title bar mode (unavailable on macOS where native menus live in
+        // the global OS bar and `menu_bar` is false).
         Command::Editor(EditorCommand::ToggleCompactChrome) => {
-            (config.header || config.menu_bar) && (target.supports)(command, cx)
+            let collapsible = if config.unified_titlebar {
+                config.menu_bar
+            } else {
+                config.header || config.menu_bar
+            };
+            collapsible && (target.supports)(command, cx)
         }
         Command::Custom(id) => config.custom_item(id).is_some(),
         Command::Quit => {

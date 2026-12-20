@@ -227,6 +227,21 @@ pub mod size {
     /// with 2 pixels under the menu bar's row, so that the toolbar's pill starts 8 pixels under
     /// the menu bar's text. The 40-pixel mark and buttons lie in its middle, from 9 to 49 pixels.
     pub const HEADER: f32 = 58.0;
+    /// The height of the unified desktop title bar row (traffic lights / window controls, compact
+    /// mark, document title, Save/Print, local AutoSave toggle, Local pill, Files, Theme).
+    pub const UNIFIED_TITLEBAR: f32 = 40.0;
+    /// The side of the compact F-Office mark inside the unified desktop title bar.
+    pub const UNIFIED_MARK: f32 = 22.0;
+    /// The text size of the document title inside the unified desktop title bar.
+    pub const UNIFIED_TITLE: f32 = 14.0;
+    /// The height of the document title field inside the unified desktop title bar.
+    pub const UNIFIED_TITLE_ROW: f32 = 26.0;
+    /// The side of action icons inside the unified desktop title bar.
+    pub const UNIFIED_ICON: f32 = 18.0;
+    /// The side of the sync status icon inside the unified desktop title bar.
+    pub const UNIFIED_SYNC_ICON: f32 = 16.0;
+    /// The space between the slim Linux menu bar row and the toolbar pill below it.
+    pub const UNIFIED_MENU_GAP: f32 = 4.0;
     /// The space at each end of the header and between its controls: that of f-office.org's
     /// header on a window wider than 640 pixels (`px-4`, `gap-3`).
     pub const HEADER_GAP: f32 = 12.0;

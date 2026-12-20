@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "単語単位で検索",
   "editor.header.agentCount": "{count, plural, =0 {エージェントを接続} other {# 件のエージェント}}",
   "editor.header.agents": "エージェント一覧",
+  "editor.header.autoSave": "自動保存",
+  "editor.header.autoSaveTooltip": "このファイルへの変更を自動的に保存",
   "editor.header.connectAgentTooltip": "エージェントを接続",
   "editor.header.documents": "ドキュメント",
   "editor.header.drive": "ドライブ",

@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "Chỉ tìm toàn bộ từ",
   "editor.header.agentCount": "{count, plural, =0 {Kết nối tác tử} other {# tác tử}}",
   "editor.header.agents": "Tác tử của bạn",
+  "editor.header.autoSave": "Tự động lưu",
+  "editor.header.autoSaveTooltip": "Tự động lưu các thay đổi vào tệp này",
   "editor.header.connectAgentTooltip": "Kết nối tác tử của bạn",
   "editor.header.documents": "Tài liệu",
   "editor.header.drive": "Drive",

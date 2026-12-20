@@ -331,6 +331,8 @@
   "editor.find.wholeWords": "全字拼寫須相符",
   "editor.header.agentCount": "{count, plural, =0 {連線代理程式} other {# 個代理程式}}",
   "editor.header.agents": "您的代理程式",
+  "editor.header.autoSave": "自動儲存",
+  "editor.header.autoSaveTooltip": "自動儲存對此檔案的變更",
   "editor.header.connectAgentTooltip": "連線您的代理程式",
   "editor.header.documents": "文件",
   "editor.header.drive": "雲端硬碟",
