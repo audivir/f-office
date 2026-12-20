@@ -524,15 +524,13 @@ impl Layout<'_> {
             .unwrap_or(Length::ZERO);
         let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room;
         let excess = self.object_excess(line, rule, ascent, descent);
-        let box_parts = (ascent, descent, rise);
-        let held_room = self.device.held_box_room(below_text(rule, excess, drop));
-        let (mut height, mut baseline) =
-            line_box(&self.device, box_parts, rule, (excess, spaced, held_room));
+        let parts = (ascent, descent, rise);
+        let room = self.device.held_box_room(below_text(rule, excess, drop));
+        let (mut height, baseline) = line_box(&self.device, parts, rule, (excess, spaced, room));
         // A line of SmartArt text with automatic spacing below or above single spacing places its
         // baseline by SmartArt's rule rather than Word's body-paragraph rule.
-        let (smartart_base, smartart_tall) =
+        let (mut baseline, smartart_tall) =
             self.smartart_baseline(rule, (ascent, descent, height, excess), baseline);
-        baseline = smartart_base;
         // A line of automatic spacing at or above single spacing whose faces are of 2,048 units
         // per em takes its height in whole 1/4096 pt, and the rest past its half-EMUs goes
         // down the page with it ([`Layout::whole_box`]).
@@ -541,7 +539,6 @@ impl Layout<'_> {
             (whole_single, whole_face_room, whole_rise),
             height,
         );
-        let whole_parts = whole.is_some();
         let rest = whole.map_or(0, |(_, rest)| rest);
         height = whole.map_or(height, |(whole, _)| whole);
         let mut text_height = height;
@@ -584,7 +581,7 @@ impl Layout<'_> {
             descent,
             height,
             text_height,
-            held_room,
+            held_room: room,
             baseline,
             dots_baseline,
             text_bottom,
@@ -599,7 +596,7 @@ impl Layout<'_> {
             // A line whose height is whole 1/4096 pt, which nothing below its text grows, adds
             // that height without an error of its own, so the twips rest of the lengths above
             // it goes on below it.
-            twips: self.line_twips(rule, (height, text_height, rest), whole_parts),
+            twips: self.line_twips(rule, (height, text_height, rest), whole.is_some()),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
             centered: self.centered_face(line, props, excess),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
