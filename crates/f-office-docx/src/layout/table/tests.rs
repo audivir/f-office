@@ -516,7 +516,7 @@ fn nested_right_to_left_table_shifts_by_leading_border_without_inside_v() {
         let cell_body = format!("{inner}{}", p(""));
         let outer = table(
             &format!(
-                r#"<w:tblBorders><w:top {SINGLE}/><w:left {SINGLE}/><w:bottom {SINGLE}/><w:right {SINGLE}/></w:tblBorders>"#
+                r"<w:tblBorders><w:top {SINGLE}/><w:left {SINGLE}/><w:bottom {SINGLE}/><w:right {SINGLE}/></w:tblBorders>"
             ),
             &[6000],
             &[("", &[&cell_body])],
@@ -585,10 +585,11 @@ fn spaced_right_to_left_table_draws_mirrored_outer_outline_across_visual_span() 
     let outer_red_x = red_from_left.iter().map(|&(x, _)| x).max().unwrap();
     let outer_blue_x = blue_from_right.iter().map(|&(x, _)| x).min().unwrap();
     let outer_green_w = top_green.iter().map(|&(_, w)| w).max().unwrap();
+    let outer_orange_w = bottom_orange.iter().map(|&(_, w)| w).max().unwrap();
     let min_span = Length::from_twips(7000).unwrap().units();
     // Top and bottom outer lines are drawn with positive width across the table.
     assert!(outer_green_w > min_span);
-    assert!(!bottom_orange.is_empty());
+    assert!(outer_orange_w > min_span);
     // w:left (red) mirrors to the visual right edge; w:right (blue) mirrors to the visual left.
     assert!(outer_red_x > outer_blue_x + min_span);
 }
