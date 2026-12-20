@@ -415,7 +415,7 @@ impl Layout<'_> {
             let end = (cells.iter().map(|cell| cell.end).max())
                 .unwrap_or(top)
                 .max(min_end);
-            self.align_first_part(slots, &cells, &merges.open, end);
+            self.align_first_part(slots, &cells, merges, end);
             // The row above's vertical lines run on into the part on this page.
             let part = &shape.grid.table.part;
             let foot = (above, PartEnd::PageFoot);
@@ -833,13 +833,13 @@ impl Layout<'_> {
     /// cell that is not merged below takes its vertical alignment there, whether it finishes on
     /// this page or continues onto the next. On a target that aligns a merged cell in its part on
     /// the page, so does a merged cell that starts in the row, and a merged cell open over the row
-    /// (`open`) aligns its content in its part here, from its first row's top down to the row's
-    /// part.
+    /// (among `merges`) aligns its content in its part here, from its first row's top down to the
+    /// row's part, when that content was laid out on this page.
     fn align_first_part(
         &mut self,
         slots: &[Slot],
         cells: &[SplitCell],
-        open: &[Open],
+        merges: &Merges,
         end: Length,
     ) {
         let page_part = decisions::page_part_merges(&self.context.quirks, ()).is_some();
@@ -851,20 +851,23 @@ impl Layout<'_> {
                 self.shift(range, self.device.snap(shift));
             }
         }
-        if let Some(open) = decisions::page_part_merges(&self.context.quirks, open) {
-            self.align_open_parts(slots, open, end);
+        if let Some(open) = decisions::page_part_merges(&self.context.quirks, &merges.open[..]) {
+            self.align_open_parts(slots, (open, self.area_index(merges)), end);
         }
     }
 
     /// Moves the content of each merged region of `open` that a cell of `slots`, a row that
-    /// splits, goes on with, and whose content lies whole on this page, for its vertical
-    /// alignment in the region's part on this page, which ends at the row's part's end `end`
-    /// with the bottom margin of that cell.
-    fn align_open_parts(&mut self, slots: &[Slot], open: &[Open], end: Length) {
-        for open in open
-            .iter()
-            .filter(|open| open.carried.is_none() && !open.items.is_empty())
-        {
+    /// splits, goes on with, and whose content lies whole on this page, where it was laid out
+    /// (page `area`), for its vertical alignment in the region's part on this page, which ends
+    /// at the row's part's end `end` with the bottom margin of that cell. The content that a
+    /// region carries on from an earlier page stays at the top of its part.
+    fn align_open_parts(&mut self, slots: &[Slot], (open, area): (&[Open], usize), end: Length) {
+        let laid_here = |open: &&Open| {
+            (open.start.as_ref()).is_some_and(|start| start.pages == area)
+                && open.carried.is_none()
+                && !open.items.is_empty()
+        };
+        for open in open.iter().filter(laid_here) {
             let Some(slot) = slots
                 .iter()
                 .find(|slot| slot.merged_above() && slot.first == open.first)

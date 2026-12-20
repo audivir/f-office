@@ -261,3 +261,35 @@ fn paints_the_band_and_the_fill_of_a_merged_cell_at_the_top_of_a_page_as_its_own
         assert_eq!(top > twips(1440), below_line, "{band:?}: {fills:?}");
     }
 }
+
+#[test]
+fn keeps_at_its_top_the_content_that_a_merged_cell_carries_onto_a_page_where_a_row_splits() {
+    // A centered merged cell of 80 lines starts in a row beside 70 lines, which splits at the
+    // first page's foot, so that 16 of its lines go on at the top of the second page. There,
+    // 10 rows of one line and a row of 100 lines that splits at that page's foot go on with
+    // it. With `PagePart`, a merged cell aligns its content in its part beside a row that
+    // splits only where that content was laid out: the 16 lines stay at the page's top at
+    // 1440 twips, where centering them in the part would move them 4800 twips down.
+    let start = format!(
+        r#"<w:tcPr><w:vMerge w:val="restart"/><w:vAlign w:val="center"/></w:tcPr>{}"#,
+        p("a").repeat(80)
+    );
+    let (beside, one, lines, ending) = (p("e").repeat(70), p("f"), p("q").repeat(100), p("h"));
+    let mut rows: Vec<(&str, Vec<&str>)> = vec![("", vec![&start, &beside])];
+    rows.extend((0..10).map(|_| ("", vec![MERGE_ON, one.as_str()])));
+    rows.extend([("", vec![MERGE_ON, &lines]), ("", vec![MERGE_ON, &ending])]);
+    let rows: Vec<(&str, &[&str])> = rows.iter().map(|(pr, cells)| (*pr, &cells[..])).collect();
+    let body = table("", &[2000, 2000], &rows);
+    let target = on_base_with(|p| {
+        p.with_variant(SplitMergeAlign::PagePart)
+            .with_variant(MergedContentPages::EachPage)
+    });
+    let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+    assert_eq!(lines_per_page(&list, 'a'), [64, 16]);
+    assert_eq!(lines_per_page(&list, 'q'), [0, 48, 52]);
+    let top = (find_all(&list, 'a').into_iter())
+        .filter(|(page, _, _)| *page == 1)
+        .map(|(_, _, baseline)| baseline)
+        .min();
+    assert_eq!(top, Some(base(1440)));
+}
