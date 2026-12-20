@@ -27,7 +27,7 @@ impl UnlaidDocument {
     /// Returns an error when the file is not a readable DOCX package, or when the configuration
     /// or the target's profile does not read.
     pub fn open(docx: &[u8], options: &Options) -> Result<Warned<Self>, Error> {
-        let package = Package::open(docx, &options.limits).map_err(Error::Package)?;
+        let package = crate::open_package_bytes(docx, &options.limits)?;
         Self::of_package(&package, options)
     }
 
@@ -41,7 +41,7 @@ impl UnlaidDocument {
         source: Arc<dyn RandomAccessRead>,
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
-        let package = Package::open_source(source, &options.limits).map_err(Error::Package)?;
+        let package = crate::open_package_source(source, &options.limits)?;
         Self::of_package(&package, options)
     }
 

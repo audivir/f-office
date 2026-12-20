@@ -2030,6 +2030,7 @@ dependencies = [
 name = "f-office"
 version = "0.12.3"
 dependencies = [
+ "f-office-doc",
  "f-office-docx",
  "f-office-fonts",
  "f-office-jpeg",
@@ -2044,6 +2045,14 @@ dependencies = [
  "flate2",
  "icu_casemap",
  "image",
+]
+
+[[package]]
+name = "f-office-doc"
+version = "0.12.3"
+dependencies = [
+ "f-office-xml",
+ "zip",
 ]
 
 [[package]]

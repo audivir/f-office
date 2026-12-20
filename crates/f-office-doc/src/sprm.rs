@@ -1,0 +1,438 @@
+//! `[MS-DOC]` Single Property Modifier (`SPRM`, section 2.6) decoder and property models.
+
+use crate::bytes::{read_i16, read_u8, read_u16, read_u32};
+
+/// Legacy 16-color `Ico` palette (`[MS-DOC]` section 2.9.115).
+const ICO_PALETTE: [Option<&str>; 17] = [
+    None,           // 0: Auto
+    Some("000000"), // 1: Black
+    Some("0000FF"), // 2: Blue
+    Some("00FFFF"), // 3: Cyan
+    Some("00FF00"), // 4: Green
+    Some("FF00FF"), // 5: Magenta
+    Some("FF0000"), // 6: Red
+    Some("FFFF00"), // 7: Yellow
+    Some("FFFFFF"), // 8: White
+    Some("000080"), // 9: DarkBlue
+    Some("008080"), // 10: DarkCyan
+    Some("008000"), // 11: DarkGreen
+    Some("800080"), // 12: DarkMagenta
+    Some("800000"), // 13: DarkRed
+    Some("808000"), // 14: DarkYellow
+    Some("808080"), // 15: DarkGray
+    Some("C0C0C0"), // 16: LightGray
+];
+
+/// Highlight color names corresponding to `Ico` (`[MS-DOC]` `sprmCHighlight`).
+const ICO_HIGHLIGHT: [Option<&str>; 17] = [
+    None,
+    Some("black"),
+    Some("blue"),
+    Some("cyan"),
+    Some("green"),
+    Some("magenta"),
+    Some("red"),
+    Some("yellow"),
+    Some("white"),
+    Some("darkBlue"),
+    Some("darkCyan"),
+    Some("darkGreen"),
+    Some("darkMagenta"),
+    Some("darkRed"),
+    Some("darkYellow"),
+    Some("darkGray"),
+    Some("lightGray"),
+];
+
+/// Decoded character run properties (`CHPX`, `[MS-DOC]` section 2.6.2).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CharProps {
+    pub(crate) istd: Option<u16>,
+    pub(crate) bold: Option<bool>,
+    pub(crate) italic: Option<bool>,
+    pub(crate) strike: Option<bool>,
+    pub(crate) dstrike: Option<bool>,
+    pub(crate) small_caps: Option<bool>,
+    pub(crate) caps: Option<bool>,
+    pub(crate) vanish: Option<bool>,
+    pub(crate) rtl: Option<bool>,
+    /// Underline style (`Kul`, `[MS-DOC]` section 2.9.126).
+    pub(crate) kul: Option<u8>,
+    /// Font size in half-points (`sprmCHps`).
+    pub(crate) hps: Option<u16>,
+    /// Complex-script font size in half-points (`sprmCHpsBi`).
+    pub(crate) hps_bi: Option<u16>,
+    /// Superscript/subscript code (`Iss`: 0=normal, 1=super, 2=sub).
+    pub(crate) iss: Option<u8>,
+    /// RGB hex string (`RRGGBB`) from `sprmCCv` or `sprmCIco`.
+    pub(crate) color_rgb: Option<String>,
+    /// Highlight color name from `sprmCHighlight`.
+    pub(crate) highlight: Option<&'static str>,
+    /// Font indices (`ftc`) into `SttbfFfn`.
+    pub(crate) ftc_ascii: Option<u16>,
+    pub(crate) ftc_fe: Option<u16>,
+    pub(crate) ftc_other: Option<u16>,
+    pub(crate) ftc_bi: Option<u16>,
+    /// Character spacing adjustment in twips (`sprmCDxaSpace`).
+    pub(crate) dxa_space: Option<i16>,
+}
+
+/// Paragraph line spacing (`LSPD`, `[MS-DOC]` section 2.9.131).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct LineSpacing {
+    pub(crate) dya_line: i16,
+    pub(crate) mult_linespace: bool,
+}
+
+/// Decoded paragraph properties (`PAPX`, `[MS-DOC]` section 2.6.3).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ParaProps {
+    pub(crate) istd: u16,
+    /// Paragraph justification (`0=left`, `1=center`, `2=right`, `3=both`, `4=distribute`).
+    pub(crate) jc: Option<u8>,
+    pub(crate) dxa_left: Option<i16>,
+    pub(crate) dxa_right: Option<i16>,
+    pub(crate) dxa_left1: Option<i16>,
+    pub(crate) dya_before: Option<u16>,
+    pub(crate) dya_after: Option<u16>,
+    pub(crate) line_spacing: Option<LineSpacing>,
+    pub(crate) keep_lines: Option<bool>,
+    pub(crate) keep_next: Option<bool>,
+    pub(crate) page_break_before: Option<bool>,
+    pub(crate) widow_control: Option<bool>,
+    pub(crate) bidi: Option<bool>,
+    pub(crate) outline_lvl: Option<u8>,
+}
+
+/// Decoded section properties (`SEPX`, `[MS-DOC]` section 2.6.4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SectProps {
+    pub(crate) xa_page: u16,
+    pub(crate) ya_page: u16,
+    /// `1` = portrait, `2` = landscape (`sprmSBOrientation`).
+    pub(crate) orientation: u8,
+    pub(crate) dxa_left: u16,
+    pub(crate) dxa_right: u16,
+    pub(crate) dya_top: i16,
+    pub(crate) dya_bottom: i16,
+    pub(crate) dza_gutter: u16,
+    pub(crate) dya_hdr_top: u16,
+    pub(crate) dya_hdr_bottom: u16,
+    pub(crate) col_count: u16,
+    pub(crate) col_space: u16,
+    /// Section break code (`sprmSBkc`: 0=continuous, 1=nextColumn, 2=nextPage, 3=evenPage, 4=oddPage).
+    pub(crate) break_code: u8,
+}
+
+impl Default for SectProps {
+    fn default() -> Self {
+        // [MS-DOC] default US Letter page with Word 97-2003 default margins (1.25 in L/R, 1 in T/B).
+        Self {
+            xa_page: 12_240,
+            ya_page: 15_840,
+            orientation: 1,
+            dxa_left: 1_800,
+            dxa_right: 1_800,
+            dya_top: 1_440,
+            dya_bottom: 1_440,
+            dza_gutter: 0,
+            dya_hdr_top: 720,
+            dya_hdr_bottom: 720,
+            col_count: 1,
+            col_space: 720,
+            break_code: 2,
+        }
+    }
+}
+
+/// One decoded `SPRM` opcode and its raw operand slice.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sprm<'a> {
+    pub(crate) opcode: u16,
+    pub(crate) operand: &'a [u8],
+}
+
+/// Iterates over `SPRM`s inside a `grpprl` byte slice per `[MS-DOC]` section 2.6.1.
+pub(crate) fn iter_sprms(grpprl: &[u8]) -> Vec<Sprm<'_>> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while pos + 2 <= grpprl.len() {
+        let Ok(opcode) = read_u16(grpprl, pos, "sprm opcode") else {
+            break;
+        };
+        pos += 2;
+        let spra = (opcode >> 13) & 0x07;
+        let Some((op_start, op_len)) = sprm_operand_span(grpprl, pos, opcode, spra) else {
+            break;
+        };
+        let Some(end) = op_start.checked_add(op_len) else {
+            break;
+        };
+        let Some(operand) = grpprl.get(op_start..end) else {
+            break;
+        };
+        out.push(Sprm { opcode, operand });
+        pos = end;
+    }
+    out
+}
+
+fn sprm_operand_span(grpprl: &[u8], pos: usize, opcode: u16, spra: u16) -> Option<(usize, usize)> {
+    match spra {
+        0 | 1 => Some((pos, 1)),
+        2 | 4 | 5 => Some((pos, 2)),
+        3 => Some((pos, 4)),
+        7 => Some((pos, 3)),
+        6 => variable_sprm_span(grpprl, pos, opcode),
+        _ => None,
+    }
+}
+
+fn variable_sprm_span(grpprl: &[u8], pos: usize, opcode: u16) -> Option<(usize, usize)> {
+    // sprmTDefTable (0xD608) carries a 2-byte length word (operand length = cb + 1).
+    if opcode == 0xD608 {
+        let cb = usize::from(read_u16(grpprl, pos, "sprmTDefTable cb").ok()?);
+        return Some((pos + 2, cb.checked_add(1)?));
+    }
+    let cb = usize::from(read_u8(grpprl, pos, "sprm var cb").ok()?);
+    if opcode == 0xC615 && cb == 255 {
+        return chg_tabs_extended_span(grpprl, pos);
+    }
+    Some((pos + 1, cb))
+}
+
+fn chg_tabs_extended_span(grpprl: &[u8], pos: usize) -> Option<(usize, usize)> {
+    let c_del = usize::from(read_u8(grpprl, pos + 1, "sprmPChgTabs cDel").ok()?);
+    let del_bytes = c_del.checked_mul(4)?;
+    let add_off = pos.checked_add(2)?.checked_add(del_bytes)?;
+    let c_add = usize::from(read_u8(grpprl, add_off, "sprmPChgTabs cAdd").ok()?);
+    let add_bytes = c_add.checked_mul(3)?;
+    let total = 2usize.checked_add(del_bytes)?.checked_add(add_bytes)?;
+    Some((pos + 1, total))
+}
+
+/// Decodes a `[MS-DOC]` `ToggleOperand` byte (`0` = false, `1` = true, `128`/`129` = inherit/toggle).
+fn apply_toggle(slot: &mut Option<bool>, byte: u8) {
+    match byte {
+        0 => *slot = Some(false),
+        1 => *slot = Some(true),
+        129 => *slot = Some(!slot.unwrap_or(false)),
+        _ => {}
+    }
+}
+
+/// Shared `grpprl` application across character, paragraph, and section properties.
+pub(crate) trait ApplySprm {
+    /// Applies a single decoded [`Sprm`].
+    fn apply_sprm(&mut self, sprm: Sprm<'_>);
+
+    /// Applies every `SPRM` in `grpprl` in order.
+    fn apply_grpprl(&mut self, grpprl: &[u8]) {
+        for sprm in iter_sprms(grpprl) {
+            self.apply_sprm(sprm);
+        }
+    }
+}
+
+impl ApplySprm for CharProps {
+    fn apply_sprm(&mut self, sprm: Sprm<'_>) {
+        if self.apply_toggle_sprm(sprm) {
+            return;
+        }
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x4A30 => self.istd = read_u16(op, 0, "sprmCIstd").ok(),
+            0x2A3E => self.kul = read_u8(op, 0, "sprmCKul").ok(),
+            0x4A43 => self.hps = read_u16(op, 0, "sprmCHps").ok(),
+            0x4A61 => self.hps_bi = read_u16(op, 0, "sprmCHpsBi").ok(),
+            0x2A48 => self.iss = read_u8(op, 0, "sprmCIss").ok(),
+            0x2A42 => self.apply_ico(op),
+            0x6870 => self.apply_cv(op),
+            0x2A0C => self.apply_highlight(op),
+            0x4A4F => self.ftc_ascii = read_u16(op, 0, "sprmCRgFtc0").ok(),
+            0x4A50 => self.ftc_fe = read_u16(op, 0, "sprmCRgFtc1").ok(),
+            0x4A51 => self.ftc_other = read_u16(op, 0, "sprmCRgFtc2").ok(),
+            0x4A5E => self.ftc_bi = read_u16(op, 0, "sprmCFtcBi").ok(),
+            0x8840 => self.dxa_space = read_i16(op, 0, "sprmCDxaSpace").ok(),
+            _ => {}
+        }
+    }
+}
+
+impl CharProps {
+    fn apply_toggle_sprm(&mut self, sprm: Sprm<'_>) -> bool {
+        let slot = match sprm.opcode {
+            0x0835 => &mut self.bold,
+            0x0836 => &mut self.italic,
+            0x0837 => &mut self.strike,
+            0x2A53 => &mut self.dstrike,
+            0x083A => &mut self.small_caps,
+            0x083B => &mut self.caps,
+            0x083C => &mut self.vanish,
+            0x085A => &mut self.rtl,
+            _ => return false,
+        };
+        if let Ok(b) = read_u8(sprm.operand, 0, "sprm toggle") {
+            apply_toggle(slot, b);
+        }
+        true
+    }
+
+    fn apply_ico(&mut self, op: &[u8]) {
+        if let Ok(ico) = read_u8(op, 0, "sprmCIco") {
+            self.color_rgb = ICO_PALETTE
+                .get(usize::from(ico))
+                .copied()
+                .flatten()
+                .map(str::to_owned);
+        }
+    }
+
+    fn apply_cv(&mut self, op: &[u8]) {
+        // COLORREF: byte 0 = R, byte 1 = G, byte 2 = B, byte 3 = 0x00 (or 0xFF for auto).
+        if let Ok(cv) = read_u32(op, 0, "sprmCCv") {
+            let f_auto = (cv >> 24) & 0xFF;
+            if f_auto == 0xFF {
+                self.color_rgb = None;
+            } else {
+                let r = cv & 0xFF;
+                let g = (cv >> 8) & 0xFF;
+                let b = (cv >> 16) & 0xFF;
+                self.color_rgb = Some(format!("{r:02X}{g:02X}{b:02X}"));
+            }
+        }
+    }
+
+    fn apply_highlight(&mut self, op: &[u8]) {
+        if let Ok(ico) = read_u8(op, 0, "sprmCHighlight") {
+            self.highlight = ICO_HIGHLIGHT.get(usize::from(ico)).copied().flatten();
+        }
+    }
+}
+
+impl ApplySprm for ParaProps {
+    fn apply_sprm(&mut self, sprm: Sprm<'_>) {
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x4600 => {
+                if let Ok(istd) = read_u16(op, 0, "sprmPIstd") {
+                    self.istd = istd;
+                }
+            }
+            0x2403 | 0x2461 => self.jc = read_u8(op, 0, "sprmPJc").ok(),
+            0x840F | 0x845E => self.dxa_left = read_i16(op, 0, "sprmPDxaLeft").ok(),
+            0x840E | 0x845D => self.dxa_right = read_i16(op, 0, "sprmPDxaRight").ok(),
+            0x8411 | 0x8460 => self.dxa_left1 = read_i16(op, 0, "sprmPDxaLeft1").ok(),
+            0xA413 => self.dya_before = read_u16(op, 0, "sprmPDyaBefore").ok(),
+            0xA414 => self.dya_after = read_u16(op, 0, "sprmPDyaAfter").ok(),
+            0x6412 => {
+                if let (Ok(dya_line), Ok(f_mult)) = (
+                    read_i16(op, 0, "LSPD dyaLine"),
+                    read_u16(op, 2, "LSPD fMult"),
+                ) {
+                    self.line_spacing = Some(LineSpacing {
+                        dya_line,
+                        mult_linespace: f_mult != 0,
+                    });
+                }
+            }
+            0x2405 => self.keep_lines = read_u8(op, 0, "sprmPFKeep").ok().map(|b| b != 0),
+            0x2406 => self.keep_next = read_u8(op, 0, "sprmPFKeepFollow").ok().map(|b| b != 0),
+            0x2407 => {
+                self.page_break_before =
+                    read_u8(op, 0, "sprmPFPageBreakBefore").ok().map(|b| b != 0);
+            }
+            0x2431 => {
+                self.widow_control = read_u8(op, 0, "sprmPFWidowControl").ok().map(|b| b != 0);
+            }
+            0x2441 => self.bidi = read_u8(op, 0, "sprmPFBiDi").ok().map(|b| b != 0),
+            0x2640 => self.outline_lvl = read_u8(op, 0, "sprmPOutlineLvl").ok(),
+            _ => {}
+        }
+    }
+}
+
+impl ApplySprm for SectProps {
+    fn apply_sprm(&mut self, sprm: Sprm<'_>) {
+        if self.apply_u16_sprm(sprm) {
+            return;
+        }
+        let op = sprm.operand;
+        match sprm.opcode {
+            0x301D => {
+                self.orientation = read_u8(op, 0, "sprmSBOrientation").unwrap_or(self.orientation);
+            }
+            0x3009 => self.break_code = read_u8(op, 0, "sprmSBkc").unwrap_or(self.break_code),
+            0x9023 => self.dya_top = read_i16(op, 0, "sprmSDyaTop").unwrap_or(self.dya_top),
+            0x9024 => {
+                self.dya_bottom = read_i16(op, 0, "sprmSDyaBottom").unwrap_or(self.dya_bottom);
+            }
+            0x500B => {
+                if let Ok(v) = read_u16(op, 0, "sprmSCcolumns") {
+                    self.col_count = v.saturating_add(1);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl SectProps {
+    fn apply_u16_sprm(&mut self, sprm: Sprm<'_>) -> bool {
+        let slot = match sprm.opcode {
+            0xB01F => &mut self.xa_page,
+            0xB020 => &mut self.ya_page,
+            0xB021 => &mut self.dxa_left,
+            0xB022 => &mut self.dxa_right,
+            0xB025 => &mut self.dza_gutter,
+            0xB017 => &mut self.dya_hdr_top,
+            0xB018 => &mut self.dya_hdr_bottom,
+            0x900C => &mut self.col_space,
+            _ => return false,
+        };
+        if let Ok(v) = read_u16(sprm.operand, 0, "sepx u16") {
+            *slot = v;
+        }
+        true
+    }
+}
+
+/// Maps `[MS-DOC]` `Kul` underline code to an OOXML `w:u/@w:val`.
+pub(crate) const fn ooxml_underline(kul: u8) -> Option<&'static str> {
+    match kul {
+        0 => Some("none"),
+        1 => Some("single"),
+        2 => Some("words"),
+        3 => Some("double"),
+        4 => Some("dotted"),
+        6 => Some("thick"),
+        7 => Some("dash"),
+        9 => Some("dotDash"),
+        10 => Some("dotDotDash"),
+        11 => Some("wave"),
+        _ => None,
+    }
+}
+
+/// Maps `[MS-DOC]` paragraph justification `jc` to an OOXML `w:jc/@w:val`.
+pub(crate) const fn ooxml_jc(jc: u8) -> Option<&'static str> {
+    match jc {
+        0 => Some("left"),
+        1 => Some("center"),
+        2 => Some("right"),
+        3 => Some("both"),
+        4 => Some("distribute"),
+        _ => None,
+    }
+}
+
+/// Maps `[MS-DOC]` `sprmSBkc` section break code to an OOXML `w:type/@w:val`.
+pub(crate) const fn ooxml_sect_type(bkc: u8) -> &'static str {
+    match bkc {
+        0 => "continuous",
+        1 => "nextColumn",
+        3 => "evenPage",
+        4 => "oddPage",
+        _ => "nextPage",
+    }
+}

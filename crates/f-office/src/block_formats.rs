@@ -2,8 +2,6 @@
 //! without fonts: what Word's formatting panes report of each paragraph and table of the body
 //! and of the header and footer parts, with the part and the path of its element.
 
-use f_office_opc::Package;
-
 use crate::{BlockFormats, Error, Options};
 
 /// The formatting of the text blocks of the DOCX file `docx` for the target of `options`
@@ -20,7 +18,7 @@ use crate::{BlockFormats, Error, Options};
 /// When the file is not a readable DOCX package or breaks a limit of `options`, a part does
 /// not read, or the configuration or the target's profile does not read.
 pub fn block_formats(docx: &[u8], options: &Options) -> Result<BlockFormats, Error> {
-    let package = Package::open(docx, &options.limits).map_err(Error::Package)?;
+    let package = crate::open_package_bytes(docx, &options.limits)?;
     f_office_docx::read_block_formats(&package, &options.layout()).map_err(|error| match error {
         f_office_docx::Error::Configuration(error) => Error::Configuration(error),
         error => Error::Docx(error),

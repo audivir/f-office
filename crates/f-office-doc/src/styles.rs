@@ -1,0 +1,221 @@
+//! `[MS-DOC]` Style Sheet (`STSH`, section 2.9.271, and `STD`, section 2.9.262).
+
+use crate::Error;
+use crate::bytes::{read_u16, slice};
+use crate::sprm::{ApplySprm, CharProps, ParaProps};
+
+const ISTD_NIL: u16 = 0x0FFF;
+const STK_PARAGRAPH: u8 = 1;
+const STK_CHARACTER: u8 = 2;
+
+/// Style kind (`STD.stdf.stk`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StyleKind {
+    Paragraph,
+    Character,
+}
+
+/// One parsed `[MS-DOC]` style definition (`STD`).
+#[derive(Clone, Debug)]
+pub(crate) struct StyleDef {
+    pub(crate) istd: u16,
+    pub(crate) kind: StyleKind,
+    pub(crate) name: String,
+    pub(crate) based_on: Option<u16>,
+    pub(crate) next: Option<u16>,
+    pub(crate) para: ParaProps,
+    pub(crate) char_props: CharProps,
+}
+
+/// Parsed `[MS-DOC]` style sheet (`STSH`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct StyleSheet {
+    /// Default ASCII font index (`STSHI.rgftcStandardChpStsh[0]`).
+    pub(crate) default_ftc_ascii: Option<u16>,
+    /// Default East Asian font index (`STSHI.rgftcStandardChpStsh[1]`).
+    pub(crate) default_ftc_fe: Option<u16>,
+    /// Default other font index (`STSHI.rgftcStandardChpStsh[2]`).
+    pub(crate) default_ftc_other: Option<u16>,
+    /// Styles indexed by `istd` (`None` for empty slots or non-para/char styles).
+    styles: Vec<Option<StyleDef>>,
+}
+
+impl StyleSheet {
+    /// Parses `STSH` bytes from the table stream.
+    pub(crate) fn parse(data: &[u8]) -> Result<Self, Error> {
+        if data.is_empty() {
+            return Ok(Self::default());
+        }
+        let cb_stshi = usize::from(read_u16(data, 0, "STSH cbStshi")?);
+        let stshi = slice(data, 2, cb_stshi, "STSHI out of bounds")?;
+        if stshi.len() < 4 {
+            return Err(Error::Corrupt("STSHI shorter than 4 bytes"));
+        }
+        let cstd = usize::from(read_u16(stshi, 0, "STSHI cstd")?);
+        let cb_std_base = usize::from(read_u16(stshi, 2, "STSHI cbSTDBaseInFile")?);
+        if cb_std_base < 6 {
+            return Err(Error::Corrupt("STSHI cbSTDBaseInFile too small"));
+        }
+        let (default_ftc_ascii, default_ftc_fe, default_ftc_other) = if stshi.len() >= 18 {
+            (
+                Some(read_u16(stshi, 12, "STSHI ftcAsci")?),
+                Some(read_u16(stshi, 14, "STSHI ftcFE")?),
+                Some(read_u16(stshi, 16, "STSHI ftcOther")?),
+            )
+        } else {
+            (None, None, None)
+        };
+
+        let mut pos = 2 + cb_stshi;
+        let mut styles = Vec::with_capacity(cstd);
+
+        for idx in 0..cstd {
+            if pos + 2 > data.len() {
+                break;
+            }
+            let cb_std = usize::from(read_u16(data, pos, "LPStd cbStd")?);
+            pos += 2;
+            if cb_std == 0 {
+                styles.push(None);
+                continue;
+            }
+            let std_bytes = slice(data, pos, cb_std, "LPStd body out of bounds")?;
+            pos += cb_std;
+            let istd = u16::try_from(idx).map_err(|_| Error::Corrupt("istd overflow"))?;
+            styles.push(parse_std(istd, std_bytes, cb_std_base)?);
+        }
+
+        Ok(Self {
+            default_ftc_ascii,
+            default_ftc_fe,
+            default_ftc_other,
+            styles,
+        })
+    }
+
+    /// Looks up a parsed style by its `istd`.
+    pub(crate) fn get(&self, istd: u16) -> Option<&StyleDef> {
+        self.styles.get(usize::from(istd)).and_then(Option::as_ref)
+    }
+
+    /// Iterates over all defined styles in `istd` order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &StyleDef> {
+        self.styles.iter().filter_map(Option::as_ref)
+    }
+
+    /// Returns the OOXML `w:styleId` for `istd`, if that style exists.
+    pub(crate) fn style_id(&self, istd: u16) -> Option<String> {
+        self.get(istd).map(|s| make_style_id(s.istd, &s.name))
+    }
+}
+
+fn parse_std(istd: u16, bytes: &[u8], cb_base: usize) -> Result<Option<StyleDef>, Error> {
+    if bytes.len() < cb_base {
+        return Ok(None);
+    }
+    let w1 = read_u16(bytes, 2, "StdfBase word1")?;
+    let w2 = read_u16(bytes, 4, "StdfBase word2")?;
+    let stk = u8::try_from(w1 & 0x000F).unwrap_or(0);
+    let kind = match stk {
+        STK_PARAGRAPH => StyleKind::Paragraph,
+        STK_CHARACTER => StyleKind::Character,
+        _ => return Ok(None),
+    };
+    let based_on_raw = (w1 >> 4) & 0x0FFF;
+    let based_on = (based_on_raw != ISTD_NIL && based_on_raw != istd).then_some(based_on_raw);
+    let cupx = usize::from(w2 & 0x000F);
+    let next_raw = (w2 >> 4) & 0x0FFF;
+    let next = (next_raw != ISTD_NIL).then_some(next_raw);
+
+    let (name, mut pos) = parse_xstz_name(bytes, cb_base)?;
+    let (para, char_props) = parse_upx_list(bytes, &mut pos, kind, cupx)?;
+
+    let display_name = if name.is_empty() {
+        if istd == 0 {
+            "Normal".to_owned()
+        } else {
+            format!("Style{istd}")
+        }
+    } else {
+        name
+    };
+
+    Ok(Some(StyleDef {
+        istd,
+        kind,
+        name: display_name,
+        based_on,
+        next,
+        para,
+        char_props,
+    }))
+}
+
+fn parse_xstz_name(bytes: &[u8], start: usize) -> Result<(String, usize), Error> {
+    if start + 2 > bytes.len() {
+        return Ok((String::new(), bytes.len()));
+    }
+    let cch = usize::from(read_u16(bytes, start, "STD xstzName cch")?);
+    let str_start = start + 2;
+    let byte_len = cch.saturating_mul(2);
+    let raw = slice(bytes, str_start, byte_len, "STD xstzName chars")?;
+    let mut units = Vec::with_capacity(cch);
+    for i in 0..cch {
+        units.push(read_u16(raw, i * 2, "STD name char")?);
+    }
+    let name = String::from_utf16_lossy(&units);
+    // Advance past chars + 2-byte null terminator.
+    let next_pos = (str_start + byte_len + 2).min(bytes.len());
+    Ok((name, next_pos))
+}
+
+fn parse_upx_list(
+    bytes: &[u8],
+    pos: &mut usize,
+    kind: StyleKind,
+    cupx: usize,
+) -> Result<(ParaProps, CharProps), Error> {
+    let mut para = ParaProps::default();
+    let mut char_props = CharProps::default();
+
+    for idx in 0..cupx {
+        if *pos + 2 > bytes.len() {
+            break;
+        }
+        let cb_upx = usize::from(read_u16(bytes, *pos, "UPX cbUpx")?);
+        *pos += 2;
+        let upx = slice(bytes, *pos, cb_upx, "UPX body out of bounds")?;
+        // Each UPX is padded to an even byte boundary inside STD.
+        let padded = (cb_upx + 1) & !1;
+        *pos = (*pos + padded).min(bytes.len());
+
+        match (kind, idx) {
+            (StyleKind::Paragraph, 0) => {
+                if upx.len() >= 2 {
+                    para.istd = read_u16(upx, 0, "UpxPapx istd")?;
+                    if let Some(grpprl) = upx.get(2..) {
+                        para.apply_grpprl(grpprl);
+                    }
+                }
+            }
+            (StyleKind::Paragraph, 1) | (StyleKind::Character, 0) => {
+                char_props.apply_grpprl(upx);
+            }
+            _ => {}
+        }
+    }
+    Ok((para, char_props))
+}
+
+/// Builds a deterministic, XML-safe OOXML `w:styleId` from `istd` and style name.
+pub(crate) fn make_style_id(istd: u16, name: &str) -> String {
+    if istd == 0 || name.eq_ignore_ascii_case("Normal") {
+        return "Normal".to_owned();
+    }
+    let cleaned: String = name.chars().filter(char::is_ascii_alphanumeric).collect();
+    if cleaned.is_empty() {
+        format!("Style{istd}")
+    } else {
+        cleaned
+    }
+}

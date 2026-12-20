@@ -1,0 +1,398 @@
+//! Pure-Rust legacy Word 97-2003 (`.doc`) reader and converter to OOXML (`.docx`).
+//!
+//! Implemented strictly from the Microsoft public Open Specifications (`[MS-CFB]` and `[MS-DOC]`).
+//! Translates OLE2 Compound File Binary Word documents (`WordDocument` + `0Table`/`1Table`) into
+//! an in-memory `.docx` package so downstream F-Office layout, PDF, raster, redline, and editor
+//! pipelines operate through one unified OOXML code path.
+
+mod bytes;
+mod cfb;
+mod emit;
+mod fib;
+mod fkp;
+mod fonts;
+mod piece;
+mod sprm;
+mod styles;
+
+#[cfg(any(test, feature = "testing"))]
+pub mod testing {
+    //! Synthetic `[MS-CFB]` and `[MS-DOC]` binary builders for integration and unit tests.
+    pub use crate::builder::{
+        CfbVersion, ChpxSpec, DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec,
+        StyleSpec, TableStream, build_cfb,
+    };
+}
+#[cfg(any(test, feature = "testing"))]
+mod builder;
+
+mod error;
+
+pub use cfb::OLE_SIGNATURE;
+pub use error::Error;
+
+use cfb::CompoundFile;
+use emit::{DocModel, emit_docx};
+use fib::Fib;
+use fkp::{ChpxTable, PapxTable, parse_sections};
+use fonts::FontTable;
+use piece::PieceTable;
+use styles::StyleSheet;
+
+/// Returns `true` when `bytes` begins with the 8-byte OLE2 Compound File Binary signature
+/// (`D0 CF 11 E0 A1 B1 1A E1`).
+#[must_use]
+pub fn is_ole_compound_file(bytes: &[u8]) -> bool {
+    bytes.get(..OLE_SIGNATURE.len()) == Some(&OLE_SIGNATURE)
+}
+
+/// Converts a legacy Word 97-2003 `.doc` binary into an in-memory OOXML `.docx` ZIP package.
+///
+/// # Errors
+///
+/// Returns an [`Error`] when:
+/// - `bytes` is not an OLE2 compound file ([`Error::NotCompoundFile`]),
+/// - the container is a non-Word OLE2 file such as `.xls` or `.ppt` ([`Error::NotWordDocument`]),
+/// - the document is password-encrypted ([`Error::Encrypted`]),
+/// - the binary predates Word 97 (`nFib < 0x00C1`, [`Error::UnsupportedVersion`]),
+/// - required streams (`0Table`/`1Table`) are missing or malformed ([`Error::MissingStream`],
+///   [`Error::Corrupt`]).
+pub fn to_docx(bytes: &[u8]) -> Result<Vec<u8>, Error> {
+    let container = CompoundFile::parse(bytes)?;
+    if container.has_stream("EncryptionInfo") && container.has_stream("EncryptedPackage") {
+        return Err(Error::Encrypted);
+    }
+    let Some(word_doc) = container.read_stream("WordDocument")? else {
+        return Err(Error::NotWordDocument);
+    };
+    let fib = Fib::parse(&word_doc)?;
+    let Some(table_stm) = container.read_stream(fib.table_stream_name)? else {
+        return Err(Error::MissingStream(fib.table_stream_name));
+    };
+    let model = parse_doc_model(&word_doc, &table_stm, &fib)?;
+    emit_docx(&model)
+}
+
+fn parse_doc_model(word_doc: &[u8], table_stm: &[u8], fib: &Fib) -> Result<DocModel, Error> {
+    let _ = fib.version;
+    let pieces = PieceTable::parse(fib.clx.slice(table_stm, "FIB Clx range")?)?;
+    let chars = pieces.extract_main_text(word_doc, fib.ccp_text)?;
+    let fonts = FontTable::parse(fib.sttbf_ffn.slice(table_stm, "FIB SttbfFfn range")?)?;
+    let styles = StyleSheet::parse(fib.stshf.slice(table_stm, "FIB Stshf range")?)?;
+    let (chpx, papx, sections) = parse_formatting(word_doc, table_stm, fib)?;
+    Ok(DocModel {
+        chars,
+        pieces,
+        fonts,
+        styles,
+        chpx,
+        papx,
+        sections,
+    })
+}
+
+fn parse_formatting(
+    word_doc: &[u8],
+    table_stm: &[u8],
+    fib: &Fib,
+) -> Result<(ChpxTable, PapxTable, Vec<fkp::SectionRange>), Error> {
+    let bte_chpx = fib.plcf_bte_chpx.slice(table_stm, "FIB PlcBteChpx range")?;
+    let bte_papx = fib.plcf_bte_papx.slice(table_stm, "FIB PlcBtePapx range")?;
+    let sed_bytes = fib.plcf_sed.slice(table_stm, "FIB PlcfSed range")?;
+    let chpx = ChpxTable::parse(word_doc, bte_chpx)?;
+    let papx = PapxTable::parse(word_doc, bte_papx)?;
+    let sections = parse_sections(word_doc, sed_bytes)?;
+    Ok((chpx, papx, sections))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builder::{
+        CfbVersion, ChpxSpec, DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec,
+        StyleSpec, TableStream, build_cfb,
+    };
+    use f_office_opc::{Limits, Package};
+
+    fn read_part(docx: &[u8], name: &str) -> Result<String, String> {
+        let pkg = Package::open(docx, &Limits::default()).map_err(|e| e.to_string())?;
+        let bytes = pkg
+            .read_part(name)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("missing part {name}"))?;
+        String::from_utf8(bytes).map_err(|e| e.to_string())
+    }
+
+    fn sprm_u8(op: u16, v: u8) -> Vec<u8> {
+        let mut out = op.to_le_bytes().to_vec();
+        out.push(v);
+        out
+    }
+
+    fn sprm_u16(op: u16, v: u16) -> Vec<u8> {
+        let mut out = op.to_le_bytes().to_vec();
+        out.extend_from_slice(&v.to_le_bytes());
+        out
+    }
+
+    fn sprm_i16(op: u16, v: i16) -> Vec<u8> {
+        sprm_u16(op, v.cast_unsigned())
+    }
+
+    fn sprm_u32(op: u16, v: u32) -> Vec<u8> {
+        let mut out = op.to_le_bytes().to_vec();
+        out.extend_from_slice(&v.to_le_bytes());
+        out
+    }
+
+    #[test]
+    fn rejects_non_ole2_input() {
+        assert!(!is_ole_compound_file(b"PK\x03\x04not-ole"));
+        assert_eq!(to_docx(b"PK\x03\x04not-ole"), Err(Error::NotCompoundFile));
+    }
+
+    #[test]
+    fn rejects_non_word_ole2_xls_and_ppt() {
+        let xls = build_cfb(&[("Workbook", &[1, 2, 3, 4])], false, true);
+        assert!(is_ole_compound_file(&xls));
+        assert_eq!(to_docx(&xls), Err(Error::NotWordDocument));
+
+        let ppt = build_cfb(&[("PowerPoint Document", &[0u8; 64])], false, true);
+        assert_eq!(to_docx(&ppt), Err(Error::NotWordDocument));
+    }
+
+    #[test]
+    fn rejects_encrypted_ole2_and_encrypted_word_binary() {
+        let enc_ooxml = build_cfb(
+            &[("EncryptionInfo", &[1, 2]), ("EncryptedPackage", &[3, 4])],
+            false,
+            true,
+        );
+        assert_eq!(to_docx(&enc_ooxml), Err(Error::Encrypted));
+
+        let b = DocBuilder {
+            encrypted: true,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Secret\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(to_docx(&b.build()), Err(Error::Encrypted));
+    }
+
+    #[test]
+    fn rejects_pre_word_97_nfib() {
+        let b = DocBuilder {
+            n_fib: 0x0065,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Old\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            to_docx(&b.build()),
+            Err(Error::UnsupportedVersion { n_fib: 0x0065 })
+        );
+    }
+
+    #[test]
+    fn converts_compressed_cp1252_and_minifat_and_v4() -> Result<(), String> {
+        let text = b"Price: \x8050 \x93quoted\x94 \x97 ok\rSecond\x0Bline\r".to_vec();
+        let cases = [
+            (CfbVersion::V3, true, TableStream::Table1),
+            (CfbVersion::V3, false, TableStream::Table0),
+            (CfbVersion::V4, false, TableStream::Table1),
+        ];
+        for (ver, mini, tbl) in cases {
+            let b = DocBuilder {
+                cfb_version: ver,
+                use_mini_fat: mini,
+                table_stream: tbl,
+                pieces: vec![PieceSpec {
+                    encoding: PieceEncoding::CompressedCp1252(text.clone()),
+                    prc_grpprl: None,
+                }],
+                ..Default::default()
+            };
+            let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+            let doc_xml = read_part(&docx, "word/document.xml")?;
+            assert!(doc_xml.contains("Price: \u{20AC}50 \u{201C}quoted\u{201D} \u{2014} ok"));
+            assert!(doc_xml.contains("<w:br/>"));
+            assert!(doc_xml.contains("Second"));
+            assert!(doc_xml.contains("line"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn converts_utf16_and_multi_piece_fast_save_with_prc() -> Result<(), String> {
+        let mut bold_grp = sprm_u8(0x0835, 1);
+        bold_grp.extend_from_slice(&sprm_u16(0x4A43, 28));
+
+        let mut b = DocBuilder::default();
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hello ".to_vec()),
+            prc_grpprl: None,
+        });
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::Utf16("世界 🌍\r".to_owned()),
+            prc_grpprl: Some(bold_grp),
+        });
+
+        let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+        let doc_xml = read_part(&docx, "word/document.xml")?;
+        assert!(doc_xml.contains("Hello "));
+        assert!(doc_xml.contains("世界 🌍"));
+        assert!(doc_xml.contains("<w:b/>"));
+        assert!(doc_xml.contains("<w:sz w:val=\"28\"/>"));
+        Ok(())
+    }
+
+    fn build_rich_test_doc() -> Vec<u8> {
+        let mut h1_papx = sprm_u8(0x2461, 1);
+        h1_papx.extend_from_slice(&sprm_u16(0xA413, 240));
+        h1_papx.extend_from_slice(&sprm_u16(0xA414, 120));
+        h1_papx.extend_from_slice(&sprm_u8(0x2406, 1));
+
+        let mut h1_chpx = sprm_u8(0x0835, 1);
+        h1_chpx.extend_from_slice(&sprm_u16(0x4A43, 32));
+        h1_chpx.extend_from_slice(&sprm_u16(0x4A4F, 1));
+
+        let mut run2_chpx = sprm_u8(0x0836, 1);
+        run2_chpx.extend_from_slice(&sprm_u8(0x2A3E, 1));
+        run2_chpx.extend_from_slice(&sprm_u32(0x6870, 0x00C0_4010));
+        run2_chpx.extend_from_slice(&sprm_u8(0x2A48, 1));
+
+        let mut body_papx = sprm_i16(0x845E, 720);
+        body_papx.extend_from_slice(&sprm_i16(0x8460, -360));
+        body_papx.extend_from_slice(&0x6412u16.to_le_bytes());
+        body_papx.extend_from_slice(&360i16.to_le_bytes());
+        body_papx.extend_from_slice(&1u16.to_le_bytes());
+
+        let mut sepx = sprm_u16(0xB01F, 15_840);
+        sepx.extend_from_slice(&sprm_u16(0xB020, 12_240));
+        sepx.extend_from_slice(&sprm_u8(0x301D, 2));
+        sepx.extend_from_slice(&sprm_u16(0xB021, 1440));
+        sepx.extend_from_slice(&sprm_u16(0xB022, 1440));
+
+        DocBuilder {
+            fonts: vec!["Times New Roman".to_owned(), "Arial".to_owned()],
+            styles: vec![
+                StyleSpec {
+                    name: "Normal".to_owned(),
+                    is_paragraph: true,
+                    based_on: None,
+                    next: Some(0),
+                    papx: Vec::new(),
+                    chpx: Vec::new(),
+                },
+                StyleSpec {
+                    name: "Heading 1".to_owned(),
+                    is_paragraph: true,
+                    based_on: Some(0),
+                    next: Some(0),
+                    papx: h1_papx,
+                    chpx: h1_chpx,
+                },
+            ],
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Title\rBody\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            papx_runs: vec![
+                PapxSpec {
+                    rel_start: 0,
+                    rel_end: 6,
+                    istd: 1,
+                    grpprl: Vec::new(),
+                },
+                PapxSpec {
+                    rel_start: 6,
+                    rel_end: 11,
+                    istd: 0,
+                    grpprl: body_papx,
+                },
+            ],
+            chpx_runs: vec![
+                ChpxSpec {
+                    rel_start: 0,
+                    rel_end: 6,
+                    grpprl: Vec::new(),
+                },
+                ChpxSpec {
+                    rel_start: 6,
+                    rel_end: 11,
+                    grpprl: run2_chpx,
+                },
+            ],
+            sections: vec![SectionSpec {
+                cp_end: 11,
+                grpprl: sepx,
+            }],
+            ..Default::default()
+        }
+        .build()
+    }
+
+    #[test]
+    fn converts_chpx_papx_stsh_fonts_and_landscape_sections() -> Result<(), String> {
+        let docx = to_docx(&build_rich_test_doc()).map_err(|e| e.to_string())?;
+        let doc_xml = read_part(&docx, "word/document.xml")?;
+        let styles_xml = read_part(&docx, "word/styles.xml")?;
+        let fonts_xml = read_part(&docx, "word/fontTable.xml")?;
+
+        for needle in [
+            "<w:pStyle w:val=\"Heading1\"/>",
+            "<w:ind w:left=\"720\" w:hanging=\"360\"/>",
+            "w:line=\"360\" w:lineRule=\"auto\"",
+            "<w:i/>",
+            "<w:u w:val=\"single\"/>",
+            "<w:color w:val=\"1040C0\"/>",
+            "<w:vertAlign w:val=\"superscript\"/>",
+            "w:w=\"15840\" w:h=\"12240\" w:orient=\"landscape\"",
+        ] {
+            assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+        }
+        assert!(styles_xml.contains("w:styleId=\"Heading1\""));
+        assert!(styles_xml.contains("w:ascii=\"Arial\""));
+        assert!(fonts_xml.contains("w:name=\"Times New Roman\""));
+        assert!(fonts_xml.contains("w:name=\"Arial\""));
+        Ok(())
+    }
+
+    #[test]
+    fn converts_multi_section_page_break_and_tabs() -> Result<(), String> {
+        let mut s1 = sprm_u16(0xB01F, 12_240);
+        s1.extend_from_slice(&sprm_u16(0xB020, 15_840));
+        let mut s2 = sprm_u16(0xB01F, 15_840);
+        s2.extend_from_slice(&sprm_u16(0xB020, 12_240));
+        s2.extend_from_slice(&sprm_u8(0x301D, 2));
+
+        // "A\tB\x0CC\x0CD\r" where first \x0C (cp=3) ends section 1 (cp_end=4) and second \x0C (cp=5) is a page break!
+        let mut b = DocBuilder::default();
+        b.pieces.push(PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"A\tB\x0CC\x0CD\r".to_vec()),
+            prc_grpprl: None,
+        });
+        b.sections = vec![
+            SectionSpec {
+                cp_end: 4,
+                grpprl: s1,
+            },
+            SectionSpec {
+                cp_end: 8,
+                grpprl: s2,
+            },
+        ];
+
+        let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+        let doc_xml = read_part(&docx, "word/document.xml")?;
+        assert!(doc_xml.contains("<w:tab/>"));
+        assert!(doc_xml.contains("<w:pPr><w:sectPr><w:type w:val=\"nextPage\"/>"));
+        assert!(doc_xml.contains("<w:br w:type=\"page\"/>"));
+        assert!(doc_xml.contains("w:orient=\"landscape\""));
+        Ok(())
+    }
+}

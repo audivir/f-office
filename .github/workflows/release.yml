@@ -96,7 +96,7 @@ jobs:
           VERSION="${{ needs.validate.outputs.version }}"
           LAYERS=(
             "f-office-effects f-office-hyphenate f-office-jpeg f-office-truetype f-office-units f-office-warnings f-office-xml"
-            "f-office-fonts f-office-opc f-office-schema"
+            "f-office-doc f-office-fonts f-office-opc f-office-schema"
             "f-office-paint"
             "f-office-drawingml f-office-emf f-office-pdf f-office-raster f-office-svg f-office-vml"
             "f-office-docx"

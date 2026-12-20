@@ -46,8 +46,9 @@ impl PreparedDocument {
     ///
     /// Returns an error when the package, XML, or configuration cannot be read.
     pub fn open(docx: &[u8], options: &Options) -> Result<Self, Error> {
-        let package = f_office_docx::timing::span("open", || Package::open(docx, &options.limits))
-            .map_err(Error::Package)?;
+        let package = f_office_docx::timing::span("open", || {
+            crate::open_package_bytes(docx, &options.limits)
+        })?;
         Self::from_package(package, options)
     }
 
@@ -60,9 +61,9 @@ impl PreparedDocument {
         source: Arc<dyn RandomAccessRead>,
         options: &Options,
     ) -> Result<Self, Error> {
-        let package =
-            f_office_docx::timing::span("open", || Package::open_source(source, &options.limits))
-                .map_err(Error::Package)?;
+        let package = f_office_docx::timing::span("open", || {
+            crate::open_package_source(source, &options.limits)
+        })?;
         Self::from_package(package, options)
     }
 

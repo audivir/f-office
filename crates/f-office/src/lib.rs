@@ -47,6 +47,7 @@ use f_office_opc::Package;
 
 /// The configuration: the setup of Word's machine and the user's choice of fonts, and the types
 /// of its keys.
+pub use f_office_doc::{Error as DocError, is_ole_compound_file, to_docx as doc_to_docx};
 pub use f_office_docx::configuration;
 /// Why a target's ID names no target, or the configuration or the target's profile does not
 /// read: the error of `Target::from_str` and of [`Error::Configuration`].
@@ -118,6 +119,8 @@ pub mod timing {
 pub enum Error {
     /// The package could not be read.
     Package(f_office_opc::Error),
+    /// A legacy Word 97-2003 (`.doc`) binary could not be converted to `.docx`.
+    Doc(f_office_doc::Error),
     /// The DOCX content could not be laid out.
     Docx(f_office_docx::Error),
     /// The pages could not be written as PDF.
@@ -130,6 +133,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Package(_) => "the package could not be read",
+            Self::Doc(_) => "the legacy Word (.doc) file could not be converted to DOCX",
             Self::Docx(_) => "the DOCX content could not be laid out",
             Self::Pdf(_) => "the pages could not be written as PDF",
             Self::Configuration(_) => "the configuration or the target's profile does not read",
@@ -141,6 +145,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         Some(match self {
             Self::Package(error) => error,
+            Self::Doc(error) => error,
             Self::Docx(error) => error,
             Self::Pdf(error) => error,
             Self::Configuration(error) => error,
@@ -397,8 +402,7 @@ impl Document {
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
         let package =
-            f_office_docx::timing::span("open", || Package::open_file(path, &options.limits))
-                .map_err(Error::Package)?;
+            f_office_docx::timing::span("open", || open_package_file(path, &options.limits))?;
         Self::open_package((&package, fonts, art), &options.layout())
     }
 
@@ -429,20 +433,19 @@ impl Document {
         options: &Options,
     ) -> Result<Warned<Self>, Error> {
         let package =
-            f_office_docx::timing::span("open", || Package::open_source(source, &options.limits))
-                .map_err(Error::Package)?;
+            f_office_docx::timing::span("open", || open_package_source(source, &options.limits))?;
         Self::open_package((&package, fonts, art), &options.layout())
     }
 
-    /// Opens a DOCX file within `limits` with its fonts and art pictures, and lays it out with
-    /// the layout's own options, as [`Document::open_with_art`] does.
+    /// Opens a DOCX or legacy Word 97-2003 `.doc` file within `limits` with its fonts and art
+    /// pictures, and lays it out with the layout's own options, as [`Document::open_with_art`]
+    /// does.
     fn open_with(
         (docx, fonts, art): (&[u8], &FontDb, &ArtPictures),
         limits: &Limits,
         layout: &f_office_docx::Options,
     ) -> Result<Warned<Self>, Error> {
-        let package = f_office_docx::timing::span("open", || Package::open(docx, limits))
-            .map_err(Error::Package)?;
+        let package = f_office_docx::timing::span("open", || open_package_bytes(docx, limits))?;
         Self::open_package((&package, fonts, art), layout)
     }
 
@@ -627,6 +630,84 @@ impl Document {
     }
 }
 
+/// Cap legacy `.doc` byte reads from random-access sources to 128 MiB.
+const MAX_LEGACY_DOC_BYTES: u64 = 128 * 1024 * 1024;
+
+/// Opens a DOCX package from `bytes`, transparently converting legacy Word 97-2003 `.doc`
+/// binaries (`CompoundFile::WordBinary`) to in-memory `.docx` first.
+pub(crate) fn open_package_bytes(bytes: &[u8], limits: &Limits) -> Result<Package, Error> {
+    match Package::open(bytes, limits) {
+        Ok(pkg) => Ok(pkg),
+        Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
+            let docx = f_office_doc::to_docx(bytes).map_err(Error::Doc)?;
+            Package::open(&docx, limits).map_err(Error::Package)
+        }
+        Err(err) => Err(Error::Package(err)),
+    }
+}
+
+/// Opens a DOCX or legacy `.doc` file from disk within `limits`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn open_package_file(path: &std::path::Path, limits: &Limits) -> Result<Package, Error> {
+    match Package::open_file(path, limits) {
+        Ok(pkg) => Ok(pkg),
+        Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
+            let bytes = std::fs::read(path).map_err(|_| {
+                Error::Doc(DocError::Corrupt(
+                    "failed to read legacy Word file from disk",
+                ))
+            })?;
+            let docx = f_office_doc::to_docx(&bytes).map_err(Error::Doc)?;
+            Package::open(&docx, limits).map_err(Error::Package)
+        }
+        Err(err) => Err(Error::Package(err)),
+    }
+}
+
+/// Opens a DOCX or legacy `.doc` from a random-access byte `source` within `limits`.
+pub(crate) fn open_package_source(
+    source: std::sync::Arc<dyn RandomAccessRead>,
+    limits: &Limits,
+) -> Result<Package, Error> {
+    let fallback = std::sync::Arc::clone(&source);
+    match Package::open_source(source, limits) {
+        Ok(pkg) => Ok(pkg),
+        Err(PackageError::CompoundFile(CompoundFile::WordBinary)) => {
+            let bytes = read_source_bytes(fallback.as_ref())?;
+            let docx = f_office_doc::to_docx(&bytes).map_err(Error::Doc)?;
+            Package::open(&docx, limits).map_err(Error::Package)
+        }
+        Err(err) => Err(Error::Package(err)),
+    }
+}
+
+fn read_source_bytes(source: &dyn RandomAccessRead) -> Result<Vec<u8>, Error> {
+    let total = source.len();
+    if total > MAX_LEGACY_DOC_BYTES {
+        return Err(Error::Doc(DocError::Corrupt(
+            "legacy Word source exceeds size limit",
+        )));
+    }
+    let len = usize::try_from(total)
+        .map_err(|_| Error::Doc(DocError::Corrupt("legacy Word source length overflow")))?;
+    let mut out = vec![0u8; len];
+    let mut offset = 0usize;
+    while offset < len {
+        let Some(slice) = out.get_mut(offset..) else {
+            break;
+        };
+        let read = source
+            .read_at(offset as u64, slice)
+            .map_err(|_| Error::Doc(DocError::Corrupt("failed to read legacy Word source")))?;
+        if read == 0 {
+            break;
+        }
+        offset += read;
+    }
+    out.truncate(offset);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Document, Error, FontDb, Options, error_chain};
@@ -695,6 +776,163 @@ mod tests {
         );
         let leaf = f_office_pdf::Error::NoPages;
         assert_eq!(error_chain(&leaf), "the display list has no page");
+    }
+
+    fn sample_legacy_doc_bytes() -> Vec<u8> {
+        use f_office_doc::testing::{
+            ChpxSpec, DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec, StyleSpec,
+        };
+
+        let mut h1_papx = vec![0x61, 0x24, 0x01]; // sprmPJc = center
+        h1_papx.extend_from_slice(&[0x13, 0xA4, 240, 0]); // sprmPDyaBefore = 240
+        h1_papx.extend_from_slice(&[0x14, 0xA4, 120, 0]); // sprmPDyaAfter = 120
+        let mut h1_chpx = vec![0x35, 0x08, 0x01]; // sprmCFBold = true
+        h1_chpx.extend_from_slice(&[0x43, 0x4A, 32, 0]); // sprmCHps = 32 (16pt)
+        h1_chpx.extend_from_slice(&[0x4F, 0x4A, 1, 0]); // sprmCRgFtc0 = Arial
+
+        let mut body_chpx = vec![0x36, 0x08, 0x01]; // sprmCFItalic = true
+        body_chpx.extend_from_slice(&[0x3E, 0x2A, 0x01]); // sprmCKul = single
+        body_chpx.extend_from_slice(&[0x70, 0x68, 0x1F, 0x4E, 0x79, 0x00]); // RGB 1F4E79
+
+        let mut body_papx = vec![0x5E, 0x84, 0xD0, 0x02]; // left indent 720 dxa
+        body_papx.extend_from_slice(&[0x12, 0x64, 0x68, 0x01, 0x01, 0x00]); // 1.5x line spacing
+
+        DocBuilder {
+            fonts: vec!["Times New Roman".to_owned(), "Arial".to_owned()],
+            styles: vec![
+                StyleSpec {
+                    name: "Normal".to_owned(),
+                    is_paragraph: true,
+                    based_on: None,
+                    next: Some(0),
+                    papx: Vec::new(),
+                    chpx: Vec::new(),
+                },
+                StyleSpec {
+                    name: "Heading 1".to_owned(),
+                    is_paragraph: true,
+                    based_on: Some(0),
+                    next: Some(0),
+                    papx: h1_papx,
+                    chpx: h1_chpx,
+                },
+            ],
+            pieces: vec![
+                PieceSpec {
+                    encoding: PieceEncoding::CompressedCp1252(
+                        b"Legacy Word 97 \x93Heading\x94\r".to_vec(),
+                    ),
+                    prc_grpprl: None,
+                },
+                PieceSpec {
+                    encoding: PieceEncoding::Utf16(
+                        "Body paragraph rendered through f-office.\r".to_owned(),
+                    ),
+                    prc_grpprl: None,
+                },
+            ],
+            papx_runs: vec![
+                PapxSpec {
+                    rel_start: 0,
+                    rel_end: 25,
+                    istd: 1,
+                    grpprl: Vec::new(),
+                },
+                PapxSpec {
+                    rel_start: 25,
+                    rel_end: 110,
+                    istd: 0,
+                    grpprl: body_papx,
+                },
+            ],
+            chpx_runs: vec![
+                ChpxSpec {
+                    rel_start: 0,
+                    rel_end: 25,
+                    grpprl: Vec::new(),
+                },
+                ChpxSpec {
+                    rel_start: 25,
+                    rel_end: 110,
+                    grpprl: body_chpx,
+                },
+            ],
+            sections: vec![SectionSpec {
+                cp_end: 67,
+                grpprl: Vec::new(),
+            }],
+            ..Default::default()
+        }
+        .build()
+    }
+
+    #[test]
+    fn opens_and_renders_legacy_word_97_doc_end_to_end() -> Result<(), String> {
+        let doc_bytes = sample_legacy_doc_bytes();
+        assert!(super::is_ole_compound_file(&doc_bytes));
+
+        let converted = super::doc_to_docx(&doc_bytes).map_err(|e| e.to_string())?;
+        let findings = super::package_check::check(
+            &converted,
+            super::Target::default(),
+            &super::Limits::default(),
+        )
+        .map_err(|e| e.to_string())?;
+        assert!(
+            findings.is_empty(),
+            "converted .docx must pass 3-layer package_check cleanly: {findings:?}"
+        );
+
+        let unlaid = super::UnlaidDocument::open(&doc_bytes, &Options::default())
+            .map_err(|e| e.to_string())?
+            .value;
+        assert_eq!(unlaid.text_blocks().len(), 2);
+        super::PreparedDocument::open(&doc_bytes, &Options::default())
+            .map_err(|e| e.to_string())?;
+        super::block_formats(&doc_bytes, &Options::default()).map_err(|e| e.to_string())?;
+
+        let fonts = super::test_fonts::carlito();
+        let doc = Document::open(&doc_bytes, &fonts, &Options::base())
+            .map_err(|e| e.to_string())?
+            .value;
+        assert_eq!(doc.page_count(), 1);
+        let pdf = doc.write_pdf().map_err(|e| e.to_string())?.value;
+        assert!(pdf.starts_with(b"%PDF-1.7"));
+        Ok(())
+    }
+
+    #[test]
+    fn surfaces_typed_doc_errors_for_encrypted_and_pre_word_97_doc() {
+        use f_office_doc::testing::{DocBuilder, PieceEncoding, PieceSpec};
+
+        let encrypted = DocBuilder {
+            encrypted: true,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Secret\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            ..Default::default()
+        }
+        .build();
+        let err = Document::open(&encrypted, &FontDb::new(), &Options::default());
+        assert!(matches!(err, Err(Error::Doc(super::DocError::Encrypted))));
+
+        let old = DocBuilder {
+            n_fib: 0x0065,
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Old\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            ..Default::default()
+        }
+        .build();
+        let err_old = Document::open(&old, &FontDb::new(), &Options::default());
+        assert!(matches!(
+            err_old,
+            Err(Error::Doc(super::DocError::UnsupportedVersion {
+                n_fib: 0x0065
+            }))
+        ));
     }
 }
 

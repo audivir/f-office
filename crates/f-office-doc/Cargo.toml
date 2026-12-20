@@ -1,0 +1,24 @@
+[package]
+name = "f-office-doc"
+description = "Pure-Rust legacy Word 97-2003 (.doc) reader and converter to OOXML (.docx)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Exposes a synthetic [MS-CFB]/[MS-DOC] binary builder for integration tests.
+testing = []
+
+[dependencies]
+f-office-xml = { version = "0.12.3", path = "../f-office-xml" }
+zip = { version = "9.3", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+f-office-opc = { path = "../f-office-opc" }
