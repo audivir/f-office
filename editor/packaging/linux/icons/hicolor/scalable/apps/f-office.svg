@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>F-Office icon</title>
+  <defs>
+    <!-- Tile: a squircle with continuous corners -->
+    <path id="tile-shape" d="M360 100 H664 C716 100 786 100 855 169 C924 238 924 308 924 360 V664 C924 716 924 786 855 855 C786 924 716 924 664 924 H360 C308 924 238 924 169 855 C100 786 100 716 100 664 V360 C100 308 100 238 169 169 C238 100 308 100 360 100 Z"/>
+    <clipPath id="tile-clip"><use xlink:href="#tile-shape"/></clipPath>
+    <linearGradient id="tile-fill" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FBFBFE"/>
+      <stop offset="0.55" stop-color="#F2F3F9"/>
+      <stop offset="1" stop-color="#E6E9F3"/>
+    </linearGradient>
+    <linearGradient id="tile-rim" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="1"/>
+      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.6"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.9"/>
+    </linearGradient>
+    <filter id="tile-shadow" x="-10%" y="-10%" width="120%" height="125%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14" result="far"/>
+      <feOffset in="far" dy="14" result="far-off"/>
+      <feFlood flood-color="#1E2340" flood-opacity="0.16"/>
+      <feComposite in2="far-off" operator="in" result="far-shadow"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2" result="near"/>
+      <feOffset in="near" dy="2" result="near-off"/>
+      <feFlood flood-color="#1E2340" flood-opacity="0.14"/>
+      <feComposite in2="near-off" operator="in" result="near-shadow"/>
+      <feMerge><feMergeNode in="far-shadow"/><feMergeNode in="near-shadow"/></feMerge>
+    </filter>
+
+    <!-- One puzzle piece (the top-left one), origin at the puzzle center.
+         The other three pieces are this outline rotated by 90, 180, 270. -->
+    <path id="piece" d="M-134 -256 H-3 A2.5 2.5 0 0 1 -0.5 -253.5 V-185.97 A17.5 17.5 0 0 0 22.45 -169.34 A43.5 43.5 0 1 1 22.45 -86.66 A17.5 17.5 0 0 0 -0.5 -70.03 V-0.5 H-70.03 A16.5 16.5 0 0 1 -85.71 -22.14 A44.5 44.5 0 1 0 -170.29 -22.14 A16.5 16.5 0 0 1 -185.97 -0.5 H-253.5 A2.5 2.5 0 0 1 -256 -3 V-134 C-256 -158 -256 -194 -225 -225 C-194 -256 -158 -256 -134 -256 Z"/>
+    <!-- The whole puzzle square: drawn in the seam color under the pieces,
+         and used to keep the edge shading inside the puzzle. -->
+    <path id="plate" d="M-134 -256 H134 C158 -256 194 -256 225 -225 C256 -194 256 -158 256 -134 V134 C256 158 256 194 225 225 C194 256 158 256 134 256 H-134 C-158 256 -194 256 -225 225 C-256 194 -256 158 -256 134 V-134 C-256 -158 -256 -194 -225 -225 C-194 -256 -158 -256 -134 -256 Z"/>
+    <clipPath id="plate-clip"><use xlink:href="#plate"/></clipPath>
+    <path id="outside" fill-rule="evenodd" d="M-320 -320 H320 V320 H-320 Z M-134 -256 H134 C158 -256 194 -256 225 -225 C256 -194 256 -158 256 -134 V134 C256 158 256 194 225 225 C194 256 158 256 134 256 H-134 C-158 256 -194 256 -225 225 C-256 194 -256 158 -256 134 V-134 C-256 -158 -256 -194 -225 -225 C-194 -256 -158 -256 -134 -256 Z"/>
+
+    <!-- Piece fills: light at the top left of every piece, so each
+         gradient is turned back by the rotation of its piece. -->
+    <linearGradient id="fill-purple" x1="-170.31" y1="-254.74" x2="-1.36" y2="5.42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#D697FF"/>
+      <stop offset="0.5" stop-color="#7E5AF4"/>
+      <stop offset="1" stop-color="#4137C8"/>
+    </linearGradient>
+    <linearGradient id="fill-pink" x1="40.82" y1="-222.24" x2="219.77" y2="53.31" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-90)">
+      <stop offset="0" stop-color="#FFB0D8"/>
+      <stop offset="0.5" stop-color="#FB5D99"/>
+      <stop offset="1" stop-color="#C71878"/>
+    </linearGradient>
+    <linearGradient id="fill-cyan" x1="5.69" y1="1.26" x2="174.64" y2="261.42" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-180)">
+      <stop offset="0" stop-color="#8EF1FC"/>
+      <stop offset="0.5" stop-color="#00CEE7"/>
+      <stop offset="1" stop-color="#009DB7"/>
+    </linearGradient>
+    <linearGradient id="fill-orange" x1="-215.18" y1="-46.24" x2="-36.23" y2="229.31" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-270)">
+      <stop offset="0" stop-color="#FCDD64"/>
+      <stop offset="0.5" stop-color="#FF9525"/>
+      <stop offset="1" stop-color="#F57B20"/>
+    </linearGradient>
+
+    <!-- Edge shading of the pieces. "shade": a crisp dark rim inside the
+         edges that face down and right, a soft band behind it, and a tight
+         shadow cast onto the neighbors. "light": a crisp light rim inside the
+         edges that face up and left, and a soft band behind it; the outside
+         of the puzzle counts as filled there, so only the seams get it. -->
+    <filter id="shade" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="-1" dy="-1" result="up"/>
+      <feComposite in="SourceAlpha" in2="up" operator="out" result="dark-line"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2" result="soft"/>
+      <feOffset in="soft" dx="-5" dy="-5" result="soft-up"/>
+      <feComposite in="SourceAlpha" in2="soft-up" operator="out" result="dark-band"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="0.7" result="tight"/>
+      <feOffset in="tight" dx="0.8" dy="1.2" result="tight-off"/>
+      <feComposite in="tight-off" in2="SourceAlpha" operator="out" result="cast"/>
+      <feFlood flood-color="#120C3A" flood-opacity="0.15"/>
+      <feComposite in2="cast" operator="in" result="cast-shadow"/>
+      <feFlood flood-color="#140A50" flood-opacity="0.1"/>
+      <feComposite in2="dark-band" operator="in" result="band"/>
+      <feFlood flood-color="#140A50" flood-opacity="0.4"/>
+      <feComposite in2="dark-line" operator="in" result="line"/>
+      <feMerge><feMergeNode in="cast-shadow"/><feMergeNode in="band"/><feMergeNode in="line"/></feMerge>
+    </filter>
+    <filter id="light" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="1" dy="1" result="down"/>
+      <feComposite in="SourceAlpha" in2="down" operator="out" result="light-line"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="soft"/>
+      <feOffset in="soft" dx="4" dy="4" result="soft-down"/>
+      <feComposite in="SourceAlpha" in2="soft-down" operator="out" result="light-band"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.38"/>
+      <feComposite in2="light-band" operator="in" result="band"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.45"/>
+      <feComposite in2="light-line" operator="in" result="line"/>
+      <feMerge><feMergeNode in="band"/><feMergeNode in="line"/></feMerge>
+    </filter>
+    <!-- Colored glow and contact shadow under the pieces -->
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="34" result="wide"/>
+      <feOffset in="wide" dy="16" result="wide-off"/>
+      <feComponentTransfer in="wide-off" result="color-glow">
+        <feFuncA type="linear" slope="0.5"/>
+      </feComponentTransfer>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="9" result="tight"/>
+      <feOffset in="tight" dy="10" result="tight-off"/>
+      <feFlood flood-color="#202848" flood-opacity="0.07"/>
+      <feComposite in2="tight-off" operator="in" result="contact"/>
+      <feMerge><feMergeNode in="color-glow"/><feMergeNode in="contact"/></feMerge>
+    </filter>
+  </defs>
+  <g id="tile">
+    <use xlink:href="#tile-shape" fill="#FFFFFF" filter="url(#tile-shadow)"/>
+    <use xlink:href="#tile-shape" fill="url(#tile-fill)"/>
+    <use xlink:href="#tile-shape" fill="none" stroke="url(#tile-rim)" stroke-width="7" clip-path="url(#tile-clip)"/>
+    <use xlink:href="#tile-shape" fill="none" stroke="#1E2340" stroke-opacity="0.05" stroke-width="1.5"/>
+  </g>
+  <g id="puzzle" transform="translate(512 502)">
+    <g id="puzzle-glow" filter="url(#glow)">
+      <use xlink:href="#piece" fill="url(#fill-purple)"/>
+      <use xlink:href="#piece" fill="url(#fill-pink)" transform="rotate(90)"/>
+      <use xlink:href="#piece" fill="url(#fill-cyan)" transform="rotate(180)"/>
+      <use xlink:href="#piece" fill="url(#fill-orange)" transform="rotate(270)"/>
+    </g>
+    <use id="seams" xlink:href="#plate" fill="#F5F6FB" stroke="#FFFFFF" stroke-opacity="0.8" stroke-width="2.4"/>
+    <g id="pieces">
+      <use xlink:href="#piece" fill="url(#fill-purple)"/>
+      <use xlink:href="#piece" fill="url(#fill-pink)" transform="rotate(90)"/>
+      <use xlink:href="#piece" fill="url(#fill-cyan)" transform="rotate(180)"/>
+      <use xlink:href="#piece" fill="url(#fill-orange)" transform="rotate(270)"/>
+    </g>
+    <g id="edge-shade" clip-path="url(#plate-clip)">
+      <g filter="url(#shade)"><use xlink:href="#piece"/></g>
+      <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(90)"/></g>
+      <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(180)"/></g>
+      <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(270)"/></g>
+    </g>
+    <g id="edge-light" clip-path="url(#plate-clip)">
+      <g filter="url(#light)"><use xlink:href="#piece"/><use xlink:href="#outside"/></g>
+      <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(90)"/><use xlink:href="#outside"/></g>
+      <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(180)"/><use xlink:href="#outside"/></g>
+      <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(270)"/><use xlink:href="#outside"/></g>
+    </g>
+  </g>
+</svg>

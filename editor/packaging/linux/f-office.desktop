@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.5
+Type=Application
+Name=F-Office
+GenericName=Word Processor
+Comment=Edit and review Microsoft Word (.docx) documents with Word-accurate layout
+Exec=/usr/bin/f-office %U
+Icon=f-office
+Terminal=false
+Categories=Office;WordProcessor;
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;
+StartupNotify=true
+StartupWMClass=f-office
+Keywords=docx;word;document;office;redline;editor;

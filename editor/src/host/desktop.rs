@@ -463,6 +463,7 @@ fn open_window_with_bytes(
         host.title = title;
     }
     let options = WindowOptions {
+        app_id: Some("f-office".to_owned()),
         window_bounds: saved.window_bounds.and_then(SavedWindowBounds::to_gpui),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(host.title.clone())),
