@@ -39,6 +39,8 @@ pub enum Command {
     /// The page's own menu item with this id ([`super::CustomItem`]), which the host carries
     /// out.
     Custom(SharedString),
+    /// Quits the desktop application; omitted in the browser.
+    Quit,
 }
 
 /// The families of commands that differ only in a value, such as the alignments; a page hides a

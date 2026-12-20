@@ -4,3 +4,8 @@ allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
+disallowed-methods = [
+    { path = "gpui::KeyBinding::new", reason = "Register every key in editor/src/chrome/command_table.rs and load it via KeyBinding::load in chrome::bind_keys." },
+    { path = "gpui::App::bind_keys", reason = "Register every key in editor/src/chrome/command_table.rs; only chrome::bind_keys may call App::bind_keys." },
+    { path = "gpui::App::set_menus", reason = "Build native menus from editor/src/chrome/command_table.rs; only chrome::bind_keys may call App::set_menus." },
+]

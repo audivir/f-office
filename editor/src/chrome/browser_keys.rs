@@ -130,6 +130,13 @@ impl KeyHost {
     pub fn editor_takes(self, key: &str) -> bool {
         self.keystrokes(key).is_some()
     }
+
+    /// Whether this host offers a command row: desktop-only rows (such as Quit) are omitted in
+    /// the browser.
+    #[must_use]
+    pub const fn offers_row(self, desktop_only: bool) -> bool {
+        !desktop_only || !self.browser
+    }
 }
 
 #[cfg(test)]
@@ -246,6 +253,7 @@ mod tests {
             let desktop = KeyHost { os, browser: false };
             let keys = rows()
                 .iter()
+                .filter(|row| web.offers_row(row.desktop_only))
                 .flat_map(|row| row.keys.iter().copied())
                 .chain(TopMenu::ALL.iter().map(|menu| menu.key()));
             let mut dropped = Vec::new();
@@ -261,6 +269,13 @@ mod tests {
                         }
                     }
                     None => dropped.push(key),
+                }
+            }
+            for row in rows().iter().filter(|row| row.desktop_only) {
+                assert!(desktop.offers_row(row.desktop_only));
+                assert!(!web.offers_row(row.desktop_only));
+                for key in row.keys {
+                    assert!(desktop.editor_takes(key), "desktop binds {key}");
                 }
             }
             dropped.sort_unstable();

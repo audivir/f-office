@@ -262,13 +262,12 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
         let (header, menu_bar) = (self.config().header, self.config().menu_bar);
-        let mut column = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .pt(px(TITLE_TOP));
+        let mut column = div().flex().flex_col().flex_1().min_w_0().h_full();
+        column = if header && !menu_bar {
+            column.justify_center()
+        } else {
+            column.pt(px(TITLE_TOP))
+        };
         if rtl {
             column = column.items_end();
         }

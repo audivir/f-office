@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use f_office_editor::chrome::browser_keys::KeyHost;
 use f_office_editor::chrome::command::Command;
-use f_office_editor::chrome::command_table::{TopMenu, key_bindings, row_with_id, rows};
+use f_office_editor::chrome::command_table::{Quit, TopMenu, key_bindings, row_with_id, rows};
 use f_office_editor::chrome::dialogs::{menu_matches, shortcut_sections};
 use f_office_editor::chrome::rulers::Handle;
 use f_office_editor::chrome::toolbar::ToolbarGroup;
@@ -116,6 +116,7 @@ struct RecordedShell {
     actions: Rc<RefCell<Vec<HostAction>>>,
     saved: Rc<Cell<usize>>,
     picked_image: Rc<Cell<usize>>,
+    quits: Rc<Cell<usize>>,
 }
 
 fn open_recorded_shell<'a>(
@@ -124,7 +125,14 @@ fn open_recorded_shell<'a>(
     fonts: &FontDb,
     face_count: usize,
 ) -> (RecordedShell, &'a mut VisualTestContext) {
-    cx.update(gpui_component::init);
+    let quits = Rc::new(Cell::new(0));
+    let quits_action = Rc::clone(&quits);
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.on_action(move |_: &Quit, _| {
+            quits_action.set(quits_action.get() + 1);
+        });
+    });
     let families = font_families(fonts);
     let (doc, viewport) = open_document(docx, fonts.clone(), face_count).expect("document opens");
     let (host, handles) = RecordingHost::new();
@@ -157,6 +165,7 @@ fn open_recorded_shell<'a>(
             actions,
             saved,
             picked_image,
+            quits,
         },
         cx,
     )
@@ -305,6 +314,7 @@ struct ShellSnapshot {
     host_actions: usize,
     saved: usize,
     picked_image: usize,
+    quits: usize,
     clipboard: Option<String>,
     doc_focused: bool,
 }
@@ -326,6 +336,7 @@ fn snapshot(rig: &RecordedShell, cx: &mut VisualTestContext) -> ShellSnapshot {
         host_actions: rig.actions.borrow().len(),
         saved: rig.saved.get(),
         picked_image: rig.picked_image.get(),
+        quits: rig.quits.get(),
         clipboard: cx.read_from_clipboard().and_then(|item| item.text()),
         doc_focused: cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window)),
     }
@@ -539,13 +550,14 @@ fn google_docs_win_and_mac_shortcut_contract(cx: &mut TestAppContext) {
     });
     let cmd_v = Keystroke::parse("cmd-v").expect("cmd-v");
     let cmd_shift_v = Keystroke::parse("cmd-shift-v").expect("cmd-shift-v");
+    let cmd_q = Keystroke::parse("cmd-q").expect("cmd-q");
     assert!(
         web_bindings.iter().all(|b| {
             b.keystrokes()
                 .iter()
-                .all(|k| k.inner() != &cmd_v && k.inner() != &cmd_shift_v)
+                .all(|k| k.inner() != &cmd_v && k.inner() != &cmd_shift_v && k.inner() != &cmd_q)
         }),
-        "Command::Paste must not register GPUI keymap bindings"
+        "Command::Paste and Command::Quit must not register GPUI keymap bindings in the browser"
     );
 
     // Both Win/Linux and macOS shortcut dialogs include Navigation + Editing input shortcuts.

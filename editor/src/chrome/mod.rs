@@ -25,6 +25,7 @@ mod link_chip;
 pub mod link_popover;
 pub mod measure;
 pub mod menus;
+pub mod native_menus;
 mod page_zoom_pill;
 pub mod palette;
 pub mod rulers;
@@ -41,7 +42,6 @@ use gpui::{
     InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, Render,
     SharedString, Styled as _, Window, div, px,
 };
-use gpui_base::actions::{Cancel, Confirm};
 use gpui_component::{
     ActiveTheme as _, Disableable as _,
     button::{Button, ButtonVariants as _},
@@ -54,7 +54,7 @@ use crate::contract::{
 };
 use crate::theme::{self, ChromeTheme};
 use command::Command;
-use command_table::{CONTEXT, OpenMenu, RunCommand, TopMenu};
+use command_table::{CONTEXT, OpenMenu, Quit, RunCommand, TopMenu};
 
 /// What the chrome draws and offers around the document view. The desktop app draws all of it; a
 /// page that embeds the editor turns off the rows that it draws itself, hides the commands that
@@ -428,12 +428,17 @@ impl Target {
                     Command::Host(action) => target.host_capabilities().supports(action.kind()),
                     // The page's items are the page's own; the configuration lists them.
                     Command::Custom(_) => true,
+                    Command::Quit => !browser_keys::KeyHost::current(cx).browser,
                 }
             })
         };
         let run = {
             let entity = entity.clone();
             Rc::new(move |command: Command, window: &mut Window, cx: &mut App| {
+                if command == Command::Quit {
+                    cx.dispatch_action(&Quit);
+                    return None;
+                }
                 entity.update(cx, |target, cx| match command {
                     Command::Editor(command) => target.dispatch(command, window, cx).ok(),
                     Command::Paste(kind) => {
@@ -448,6 +453,7 @@ impl Target {
                         target.run_custom(id, window, cx);
                         None
                     }
+                    Command::Quit => unreachable!("handled before entity update"),
                 })
             })
         };
@@ -480,7 +486,7 @@ impl Target {
 /// edits of the document, which the field's own keys must not reach.
 fn runs_from_a_field(command: &Command) -> bool {
     match command {
-        Command::Host(_) | Command::Custom(_) => true,
+        Command::Host(_) | Command::Custom(_) | Command::Quit => true,
         Command::Paste(_) => false,
         Command::Editor(command) => matches!(
             command,
@@ -955,53 +961,54 @@ fn available(target: &Target, command: &Command, cx: &App) -> bool {
             (config.header || config.menu_bar) && (target.supports)(command, cx)
         }
         Command::Custom(id) => config.custom_item(id).is_some(),
+        Command::Quit => {
+            !browser_keys::KeyHost::current(cx).browser && (target.supports)(command, cx)
+        }
         Command::Editor(_) | Command::Paste(_) | Command::Host(_) => (target.supports)(command, cx),
     }
 }
 
-/// Binds the keys of the commands that the chrome offers for a document view, once for each app:
-/// a key whose command the view or its host does not support is not bound.
+/// The single place in the crate allowed to call `App::bind_keys` and `App::set_menus`: every
+/// key binding and native menu item comes from [`command_table`] and [`native_menus`].
+#[allow(clippy::disallowed_methods)]
+fn install_keys_and_menus(
+    bindings: Vec<KeyBinding>,
+    native_menus: Option<Vec<gpui::Menu>>,
+    cx: &mut App,
+) {
+    if !bindings.is_empty() {
+        cx.bind_keys(bindings);
+    }
+    if let Some(menus) = native_menus {
+        cx.set_menus(menus);
+    }
+}
+
+/// Binds the keys of the commands that the chrome offers for a document view (plus dialog/overlay
+/// navigation keys via `KeyBinding::load`) once for each app, and installs the native macOS menu
+/// bar from the command table on macOS desktop.
 pub fn bind_keys<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) -> anyhow::Result<()> {
     if cx.has_global::<KeysBound>() {
         return Ok(());
     }
     let handle = Target::new(target.clone(), cx);
-    let bindings = command_table::key_bindings(
+    let host = browser_keys::KeyHost::current(cx);
+    let mut bindings = command_table::key_bindings(
         &|command| available(&handle, command, cx),
         &handle.config,
-        browser_keys::KeyHost::current(cx),
+        host,
         cx,
     )?;
-    cx.bind_keys(bindings);
-    cx.bind_keys([
-        KeyBinding::new("escape", Cancel, Some(dialogs::CONTEXT)),
-        KeyBinding::new(
-            "enter",
-            Confirm { secondary: false },
-            Some(dialogs::CONTEXT),
-        ),
-        KeyBinding::new("up", table_picker::GridUp, Some(table_picker::CONTEXT)),
-        KeyBinding::new("down", table_picker::GridDown, Some(table_picker::CONTEXT)),
-        KeyBinding::new("left", table_picker::GridLeft, Some(table_picker::CONTEXT)),
-        KeyBinding::new(
-            "right",
-            table_picker::GridRight,
-            Some(table_picker::CONTEXT),
-        ),
-        KeyBinding::new(
-            "enter",
-            Confirm { secondary: false },
-            Some(table_picker::CONTEXT),
-        ),
-        KeyBinding::new("escape", Cancel, Some(table_picker::CONTEXT)),
-        KeyBinding::new("escape", Cancel, Some(find_bar::CONTEXT)),
-        KeyBinding::new("enter", find_bar::NextMatch, Some(find_bar::CONTEXT)),
-        KeyBinding::new(
-            "shift-enter",
-            find_bar::PreviousMatch,
-            Some(find_bar::CONTEXT),
-        ),
-    ]);
+    bindings.extend(command_table::context_key_bindings(cx)?);
+    let macos_menus = (host.is_mac() && !host.browser).then(|| {
+        native_menus::build_macos_menus(
+            &|command| available(&handle, command, cx),
+            &handle.config,
+            host,
+            cx,
+        )
+    });
+    install_keys_and_menus(bindings, macos_menus, cx);
     cx.set_global(KeysBound);
     Ok(())
 }

@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 use gpui::{
     Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, OperatingSystem, SharedString,
 };
+use gpui_base::actions::{Cancel, Confirm};
 
 use super::ChromeConfig;
 use super::browser_keys::KeyHost;
@@ -23,6 +24,7 @@ use super::command::{
 };
 use super::measure::{UNITS, unit_label, unit_label_for, unit_name};
 use super::palette::STANDARD_COLORS;
+use super::{dialogs, find_bar, table_picker};
 use crate::clipboard::PasteKind;
 use crate::contract::{
     Alignment, BuiltInStyle, EditorCommand, HostAction, TableEdit, ThemeMode, ZoomLevel,
@@ -42,6 +44,8 @@ pub struct RunCommand(pub Command);
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = editor, no_json, no_register)]
 pub struct OpenMenu(pub TopMenu);
+
+gpui::actions!(editor, [Quit]);
 
 /// A menu of the menu bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -170,6 +174,8 @@ pub struct CommandRow {
     pub keys: &'static [&'static str],
     /// Its place in the menus, if it has one.
     pub place: Option<MenuPlace>,
+    /// Whether this command exists only in the desktop application (omitted in the browser).
+    pub desktop_only: bool,
 }
 
 /// Every row of the table, in the order of the menus.
@@ -272,7 +278,7 @@ pub fn localized_command_label(
         }
         Command::Paste(PasteKind::Formatted) => t(cx, MessageKey::CommonPaste),
         Command::Paste(PasteKind::TextOnly) => t(cx, MessageKey::EditorCmdPasteWithoutFormatting),
-        Command::Custom(_) => canonical.clone(),
+        Command::Custom(_) | Command::Quit => canonical.clone(),
         Command::Editor(cmd) => match cmd {
             E::FocusTitle => t(cx, MessageKey::CommonRename),
             E::OpenPageSetup => t(cx, MessageKey::EditorCmdPageSetup),
@@ -482,6 +488,24 @@ impl Rows {
             label: label.into(),
             keys,
             place: self.place,
+            desktop_only: false,
+        });
+    }
+
+    fn desktop_only(
+        &mut self,
+        id: impl Into<SharedString>,
+        command: Command,
+        label: impl Into<SharedString>,
+        keys: &'static [&'static str],
+    ) {
+        self.rows.push(CommandRow {
+            id: id.into(),
+            command,
+            label: label.into(),
+            keys,
+            place: self.place,
+            desktop_only: true,
         });
     }
 
@@ -957,6 +981,7 @@ fn build_rows() -> Vec<CommandRow> {
         "Line break",
         &["shift-enter"],
     );
+    r.desktop_only("quit", Command::Quit, "Quit F-Office", &["secondary-q"]);
 
     r.rows
 }
@@ -980,9 +1005,99 @@ pub fn parse_key(key: &str) -> Result<Vec<Keystroke>, String> {
     Ok(keystrokes)
 }
 
+/// A navigation or dismissal key binding scoped to a specific chrome dialog or overlay context.
+pub struct ContextKeySpec {
+    /// Key string in GPUI notation (loaded through [`KeyBinding::load`]).
+    pub key: &'static str,
+    /// GPUI key context name (such as [`dialogs::CONTEXT`]).
+    pub context: &'static str,
+    action: fn() -> Box<dyn Action>,
+}
+
+/// Every dialog, popover, and overlay navigation key binding loaded alongside the command table.
+#[must_use]
+pub fn context_key_specs() -> &'static [ContextKeySpec] {
+    static SPECS: &[ContextKeySpec] = &[
+        ContextKeySpec {
+            key: "escape",
+            context: dialogs::CONTEXT,
+            action: || Cancel.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "enter",
+            context: dialogs::CONTEXT,
+            action: || Confirm { secondary: false }.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "up",
+            context: table_picker::CONTEXT,
+            action: || table_picker::GridUp.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "down",
+            context: table_picker::CONTEXT,
+            action: || table_picker::GridDown.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "left",
+            context: table_picker::CONTEXT,
+            action: || table_picker::GridLeft.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "right",
+            context: table_picker::CONTEXT,
+            action: || table_picker::GridRight.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "enter",
+            context: table_picker::CONTEXT,
+            action: || Confirm { secondary: false }.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "escape",
+            context: table_picker::CONTEXT,
+            action: || Cancel.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "escape",
+            context: find_bar::CONTEXT,
+            action: || Cancel.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "enter",
+            context: find_bar::CONTEXT,
+            action: || find_bar::NextMatch.boxed_clone(),
+        },
+        ContextKeySpec {
+            key: "shift-enter",
+            context: find_bar::CONTEXT,
+            action: || find_bar::PreviousMatch.boxed_clone(),
+        },
+    ];
+    SPECS
+}
+
+/// Loads the dialog, popover, and overlay navigation key bindings through [`KeyBinding::load`].
+pub fn context_key_bindings(cx: &App) -> anyhow::Result<Vec<KeyBinding>> {
+    let mut bindings = Vec::with_capacity(context_key_specs().len());
+    for spec in context_key_specs() {
+        let predicate = Rc::new(KeyBindingContextPredicate::parse(spec.context)?);
+        bindings.push(KeyBinding::load(
+            spec.key,
+            (spec.action)(),
+            Some(predicate),
+            false,
+            None,
+            cx,
+        )?);
+    }
+    Ok(bindings)
+}
+
 /// The key bindings of the rows whose command `available` accepts, of the page's own menu items,
-/// and, with the menu bar, the keys that open the menus, in the editor's key context; in a
-/// browser, none of the keys that the browser keeps for itself ([`KeyHost`]).
+/// and, with the menu bar, the keys that open the menus, in the editor's key context (and global
+/// context for desktop-only application commands such as Quit); in a browser, none of the
+/// desktop-only commands or keys that the browser keeps for itself ([`KeyHost`]).
 pub fn key_bindings(
     available: &dyn Fn(&Command) -> bool,
     config: &ChromeConfig,
@@ -990,22 +1105,36 @@ pub fn key_bindings(
     cx: &App,
 ) -> anyhow::Result<Vec<KeyBinding>> {
     let predicate = Rc::new(KeyBindingContextPredicate::parse(CONTEXT)?);
-    let bind = |key: &str, action: Box<dyn Action>| {
-        KeyBinding::load(key, action, Some(predicate.clone()), false, None, cx)
-    };
+    let bind =
+        |key: &str, action: Box<dyn Action>, context: Option<Rc<KeyBindingContextPredicate>>| {
+            KeyBinding::load(key, action, context, false, None, cx)
+        };
     let mut bindings = Vec::new();
-    for row in rows()
-        .iter()
-        .filter(|row| available(&row.command) && !matches!(row.command, Command::Paste(_)))
-    {
+    for row in rows().iter().filter(|row| {
+        host.offers_row(row.desktop_only)
+            && available(&row.command)
+            && (!host.browser || !matches!(row.command, Command::Paste(_)))
+    }) {
         for key in row.keys.iter().filter(|key| host.editor_takes(key)) {
-            bindings.push(bind(key, RunCommand(row.command.clone()).boxed_clone())?);
+            if row.command == Command::Quit {
+                bindings.push(bind(key, Quit.boxed_clone(), None)?);
+            } else {
+                bindings.push(bind(
+                    key,
+                    RunCommand(row.command.clone()).boxed_clone(),
+                    Some(predicate.clone()),
+                )?);
+            }
         }
     }
     for item in config.custom_items() {
         if let Some(key) = item.key.as_deref().filter(|key| host.editor_takes(key)) {
             let command = Command::Custom(item.id.clone());
-            bindings.push(bind(key, RunCommand(command).boxed_clone())?);
+            bindings.push(bind(
+                key,
+                RunCommand(command).boxed_clone(),
+                Some(predicate.clone()),
+            )?);
         }
     }
     if config.menu_bar {
@@ -1013,7 +1142,11 @@ pub fn key_bindings(
             .into_iter()
             .filter(|menu| host.editor_takes(menu.key()))
         {
-            bindings.push(bind(menu.key(), OpenMenu(menu).boxed_clone())?);
+            bindings.push(bind(
+                menu.key(),
+                OpenMenu(menu).boxed_clone(),
+                Some(predicate.clone()),
+            )?);
         }
     }
     Ok(bindings)
@@ -1099,6 +1232,77 @@ mod tests {
         }
         for menu in TopMenu::ALL {
             assert!(seen.insert(menu.key()), "key {} has two rows", menu.key());
+        }
+    }
+
+    #[test]
+    fn every_command_and_context_key_parses_and_is_unique_per_platform() {
+        use std::collections::HashMap;
+
+        use gpui::{Keystroke, OperatingSystem};
+
+        use super::{CONTEXT, context_key_specs};
+
+        let parse_for = |key: &str, os: OperatingSystem| -> Vec<Keystroke> {
+            let strokes = key
+                .split_whitespace()
+                .map(|part| Keystroke::parse_with_os(part, os))
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap_or_else(|err| panic!("key {key:?} failed to parse on {os:?}: {err}"));
+            assert!(!strokes.is_empty(), "empty key on {os:?}");
+            strokes
+        };
+
+        for os in [
+            OperatingSystem::Mac,
+            OperatingSystem::Windows,
+            OperatingSystem::Linux,
+        ] {
+            let mut by_context: HashMap<Option<&'static str>, HashMap<Vec<Keystroke>, String>> =
+                HashMap::new();
+            let mut register = |context: Option<&'static str>, key: &str, owner: String| {
+                let strokes = parse_for(key, os);
+                let bucket = by_context.entry(context).or_default();
+                if let Some(prev) = bucket.insert(strokes, owner.clone()) {
+                    panic!(
+                        "duplicate key {key:?} on {os:?} in context {context:?}: {prev} vs {owner}"
+                    );
+                }
+            };
+
+            for row in rows() {
+                let context = (row.command != Command::Quit).then_some(CONTEXT);
+                for key in row.keys {
+                    register(context, key, format!("row:{}", row.id));
+                }
+            }
+            for menu in TopMenu::ALL {
+                register(Some(CONTEXT), menu.key(), format!("menu:{}", menu.name()));
+            }
+            for spec in context_key_specs() {
+                register(
+                    Some(spec.context),
+                    spec.key,
+                    format!("context:{}:{}", spec.context, spec.key),
+                );
+            }
+
+            // Global (None-context) bindings must not collide with any scoped context binding.
+            if let Some(global) = by_context.get(&None) {
+                for (context, bucket) in &by_context {
+                    if context.is_none() {
+                        continue;
+                    }
+                    for (strokes, global_owner) in global {
+                        if let Some(scoped_owner) = bucket.get(strokes) {
+                            panic!(
+                                "global key {strokes:?} ({global_owner}) collides with \
+                                 {context:?} ({scoped_owner}) on {os:?}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 

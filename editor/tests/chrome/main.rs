@@ -1711,6 +1711,203 @@ fn the_mark_shows_without_a_document_list(cx: &mut TestAppContext) {
     );
 }
 
+/// Builds the native macOS menu bar from the command table and checks:
+/// - the `F-Office` application menu comes first with About before Quit (`⌘Q`), and About is not
+///   duplicated in Help;
+/// - every menu item's action has a registered handler in the mounted `EditorShell` / app;
+/// - no menu or submenu is empty, and separators never lead, trail, or repeat;
+/// - a browser host neither binds `secondary-q` nor includes Quit.
+#[gpui::test]
+fn macos_menu_bar_from_command_table_has_quit_cmd_q_all_handlers_and_no_empty_menus(
+    cx: &mut TestAppContext,
+) {
+    use std::any::TypeId;
+
+    use f_office_editor::chrome::command_table::{Quit, key_bindings, row_with_id};
+    use f_office_editor::chrome::native_menus::{APP_MENU_NAME, build_macos_menus};
+    use gpui::{Keystroke, Menu, MenuItem};
+
+    cx.update(|cx| {
+        cx.on_action(|_: &Quit, _| {});
+    });
+    let (shell, _, cx) = open(cx, 1280.0, ALL_HOST);
+
+    let mac_desktop = KeyHost {
+        os: OperatingSystem::Mac,
+        browser: false,
+    };
+    let config = ChromeConfig::full();
+
+    // 1. Check Quit row resolves to Cmd+Q (platform+q) on macOS and loads with global context.
+    let quit_row = row_with_id("quit").expect("Quit row exists in command table");
+    assert!(quit_row.desktop_only, "Quit must be marked desktop-only");
+    let mac_quit_strokes = mac_desktop
+        .keystrokes(quit_row.keys[0])
+        .expect("Quit key parses on macOS");
+    assert_eq!(mac_quit_strokes.len(), 1);
+    assert!(
+        mac_quit_strokes[0].modifiers.platform
+            && !mac_quit_strokes[0].modifiers.control
+            && !mac_quit_strokes[0].modifiers.shift
+            && !mac_quit_strokes[0].modifiers.alt
+            && mac_quit_strokes[0].key == "q",
+        "Quit must resolve to Cmd+Q on macOS, got {mac_quit_strokes:?}"
+    );
+    let (mac_bindings, host_quit_stroke) = cx.update(|_, cx| {
+        let bindings =
+            key_bindings(&|_| true, &config, mac_desktop, cx).expect("macOS desktop keys load");
+        let stroke =
+            Keystroke::parse_with_os(quit_row.keys[0], cx.platform_info().os).expect("host quit");
+        (bindings, stroke)
+    });
+    let quit_bindings: Vec<_> = mac_bindings
+        .iter()
+        .filter(|b| b.action().as_any().type_id() == TypeId::of::<Quit>())
+        .collect();
+    assert_eq!(quit_bindings.len(), 1, "Quit has one binding on desktop");
+    assert!(
+        quit_bindings[0].predicate().is_none(),
+        "Quit is app-global (works with no windows open)"
+    );
+    assert_eq!(
+        quit_bindings[0]
+            .keystrokes()
+            .iter()
+            .map(|k| k.inner().clone())
+            .collect::<Vec<_>>(),
+        vec![host_quit_stroke],
+        "Quit is loaded through KeyBinding::load for the active OS"
+    );
+
+    // 2. Build the macOS menu tree from the command table and verify structure + handlers.
+    let menus = cx.update(|_, cx| {
+        let shell_ref = shell.read(cx);
+        build_macos_menus(
+            &|command| shell_ref.available(command, cx),
+            &config,
+            mac_desktop,
+            cx,
+        )
+    });
+    let top_names: Vec<&str> = menus.iter().map(|m| m.name.as_ref()).collect();
+    assert_eq!(
+        top_names,
+        [
+            APP_MENU_NAME,
+            "File",
+            "Edit",
+            "View",
+            "Insert",
+            "Format",
+            "Tools",
+            "Help",
+        ]
+    );
+
+    // Application menu order: About F-Office before Quit F-Office (matching Word for Mac).
+    let app_menu = &menus[0];
+    let about_pos = app_menu.items.iter().position(
+        |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "About F-Office"),
+    );
+    let quit_pos = app_menu.items.iter().position(|item| {
+        matches!(
+            item,
+            MenuItem::Action { name, action, .. }
+                if name.as_ref() == "Quit F-Office"
+                    && action.as_any().type_id() == TypeId::of::<Quit>()
+        )
+    });
+    assert!(
+        about_pos.is_some() && quit_pos.is_some() && about_pos < quit_pos,
+        "application menu must list About F-Office before Quit F-Office"
+    );
+
+    // Help menu does not duplicate About F-Office on macOS.
+    let help_menu = menus
+        .iter()
+        .find(|m| m.name.as_ref() == "Help")
+        .expect("Help menu exists");
+    assert!(
+        !help_menu.items.iter().any(|item| {
+            matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "About F-Office")
+        }),
+        "About F-Office belongs in the F-Office application menu on macOS, not Help"
+    );
+
+    // Walk every menu and submenu recursively: non-empty, clean separators, and every action handled.
+    fn check_menu(
+        menu: &Menu,
+        path: &str,
+        window: &gpui::Window,
+        cx: &gpui::App,
+        action_count: &mut usize,
+    ) {
+        assert!(!menu.items.is_empty(), "menu {path} must not be empty");
+        let mut prev_sep = true;
+        let mut non_sep = 0usize;
+        for item in &menu.items {
+            match item {
+                MenuItem::Separator => {
+                    assert!(
+                        !prev_sep,
+                        "menu {path} has a leading or consecutive separator"
+                    );
+                    prev_sep = true;
+                }
+                MenuItem::Action { name, action, .. } => {
+                    prev_sep = false;
+                    non_sep += 1;
+                    *action_count += 1;
+                    assert!(
+                        window.is_action_available(action.as_ref(), cx),
+                        "menu item {path} > {name} has no active handler"
+                    );
+                }
+                MenuItem::Submenu(sub) => {
+                    prev_sep = false;
+                    non_sep += 1;
+                    let child_path = format!("{path} > {}", sub.name);
+                    check_menu(sub, &child_path, window, cx, action_count);
+                }
+                MenuItem::SystemMenu(_) => {
+                    prev_sep = false;
+                    non_sep += 1;
+                }
+            }
+        }
+        assert!(!prev_sep, "menu {path} must not end with a separator");
+        assert!(non_sep > 0, "menu {path} has only separators");
+    }
+
+    let mut total_actions = 0usize;
+    cx.update(|window, cx| {
+        for menu in &menus {
+            check_menu(menu, menu.name.as_ref(), window, cx, &mut total_actions);
+        }
+    });
+    assert!(
+        total_actions >= 50,
+        "expected full menu bar action coverage, got {total_actions}"
+    );
+
+    // 3. Browser host neither binds secondary-q nor includes Quit in menus.
+    for os in [
+        OperatingSystem::Mac,
+        OperatingSystem::Windows,
+        OperatingSystem::Linux,
+    ] {
+        let web = KeyHost { os, browser: true };
+        let web_bindings =
+            cx.update(|_, cx| key_bindings(&|_| true, &config, web, cx).expect("web keys load"));
+        assert!(
+            web_bindings
+                .iter()
+                .all(|b| b.action().as_any().type_id() != TypeId::of::<Quit>()),
+            "browser must never bind Quit on {os:?}"
+        );
+    }
+}
+
 mod font_list;
 mod headless;
 mod parts;

@@ -58,7 +58,8 @@ pub fn shortcut_sections(
         None => sections.push((heading, vec![line])),
     };
     for row in rows() {
-        let bound = row.keys.iter().any(|key| host.editor_takes(key));
+        let bound =
+            host.offers_row(row.desktop_only) && row.keys.iter().any(|key| host.editor_takes(key));
         if !bound || !offered(row) || !matches_words(&row.label, search) {
             continue;
         }
@@ -105,7 +106,8 @@ pub fn shortcut_sections_for(
         None => sections.push((heading, vec![line])),
     };
     for row in rows() {
-        let bound = row.keys.iter().any(|key| host.editor_takes(key));
+        let bound =
+            host.offers_row(row.desktop_only) && row.keys.iter().any(|key| host.editor_takes(key));
         if !bound || !offered(row) {
             continue;
         }

@@ -88,15 +88,6 @@ fn main() -> anyhow::Result<()> {
         cx.on_action(|_: &f_office_editor::host::desktop::Quit, cx| {
             f_office_editor::host::desktop::request_quit(cx);
         });
-        cx.bind_keys([gpui::KeyBinding::new(
-            "secondary-q",
-            f_office_editor::host::desktop::Quit,
-            None,
-        )]);
-        cx.set_menus([gpui::Menu::new("F-Office").items([gpui::MenuItem::action(
-            "Quit F-Office",
-            f_office_editor::host::desktop::Quit,
-        )])]);
 
         // Drain any files delivered by macOS `on_open_urls` during cold launch before deciding
         // whether to open a default blank Document1.

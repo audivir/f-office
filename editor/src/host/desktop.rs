@@ -39,7 +39,7 @@ use gpui::{
     Subscription, Task, TaskExt as _, TitlebarOptions, WeakEntity, Window, WindowOptions,
 };
 
-gpui::actions!(f_office_desktop, [Quit]);
+pub use crate::chrome::command_table::Quit;
 
 /// Desktop operating system family used to select platform conventions (config paths, print
 /// commands) from a single classification helper.
@@ -222,6 +222,9 @@ pub struct DesktopHost {
 #[must_use]
 fn desktop_chrome_config() -> ChromeConfig {
     let mut config = ChromeConfig::full();
+    if DesktopOs::current() == DesktopOs::MacOs {
+        config.menu_bar = false;
+    }
     if let Err(error) = config.add_item(compare_documents_item()) {
         log_error(&format!(
             "could not register desktop Compare documents menu item: {error}"
