@@ -910,7 +910,7 @@ fn applies_the_regions_of_the_table_style() {
         <w:tblStylePr w:type="band1Horz"><w:tcPr><w:tcBorders><w:top w:val="single" w:sz="8"/></w:tcBorders></w:tcPr></w:tblStylePr>
         <w:tblStylePr w:type="lastCol"><w:rPr><w:i/></w:rPr></w:tblStylePr></w:style>"#
     );
-    let look = r#"<w:tblStyle w:val="Fancy"/><w:tblLook w:firstRow="1" w:firstColumn="1" w:lastColumn="0" w:noVBand="1"/>"#;
+    let look = r#"<w:tblStyle w:val="Fancy"/><w:tblLook w:firstRow="1" w:lastRow="0" w:firstColumn="1" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/>"#;
     let rows: &[(&str, &[&str])] = &[
         ("", &[&p("a"), &p("b")]),
         ("", &[&p("c"), &p("d")]),

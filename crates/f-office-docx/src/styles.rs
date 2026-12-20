@@ -219,6 +219,16 @@ impl TableStyle {
             .map(|(_, style)| style)
     }
 
+    /// The non-empty conditional regions defined on this table style.
+    pub(crate) fn defined_regions(&self) -> crate::table::DefinedRegions {
+        crate::table::DefinedRegions::from_regions(
+            self.regions
+                .iter()
+                .filter(|(_, style)| *style != RegionStyle::default())
+                .map(|(region, _)| *region),
+        )
+    }
+
     /// The paragraph and run properties, the fill, the vertical alignment and the cell margins
     /// that the style gives a cell in `regions`, the regions that format the cell in the order in
     /// which they apply ([`crate::table::style_regions`]): the style's own, then each region's.
@@ -260,6 +270,7 @@ impl TableStyle {
     pub(crate) fn cell_styles<'t>(&self, table: &'t Table) -> Vec<(usize, usize, &'t Cell, Self)> {
         let mut props = self.table.clone();
         props.apply(&table.props);
+        let defined = self.defined_regions();
         let size = (table.rows.len(), table.region_columns());
         let mut styles = Vec::new();
         for (row_index, row) in table.rows.iter().enumerate() {
@@ -267,8 +278,14 @@ impl TableStyle {
             for (cell_index, cell) in row.cells.iter().enumerate() {
                 let first = end;
                 end += cell.span.get();
-                let regions =
-                    crate::table::style_regions(&props, size, row_index, cell_index, (first, end));
+                let regions = crate::table::style_regions(
+                    &props,
+                    defined,
+                    size,
+                    row_index,
+                    cell_index,
+                    (first, end),
+                );
                 styles.push((row_index, cell_index, cell, self.for_regions(&regions)));
             }
         }
@@ -4060,5 +4077,54 @@ mod tests {
             super::CompatFlag::Off
         );
         assert_eq!(read("<w:alignTablesRowByRow/>"), super::CompatFlag::On);
+    }
+
+    #[test]
+    fn based_on_table_style_replaces_non_empty_tbl_borders_whole_and_merges_margins() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}">
+            <w:style w:type="table" w:styleId="Base">
+                <w:tblPr>
+                    <w:tblCellMar><w:top w:w="120" w:type="dxa"/><w:left w:w="180" w:type="dxa"/></w:tblCellMar>
+                    <w:tblBorders>
+                        <w:top w:val="single" w:sz="12" w:color="1F4E79"/>
+                        <w:insideH w:val="dashed" w:sz="6" w:color="4472C4"/>
+                    </w:tblBorders>
+                </w:tblPr>
+            </w:style>
+            <w:style w:type="table" w:styleId="ChildBdr">
+                <w:basedOn w:val="Base"/>
+                <w:tblPr>
+                    <w:tblBorders><w:bottom w:val="double" w:sz="8" w:color="C00000"/></w:tblBorders>
+                </w:tblPr>
+            </w:style>
+            <w:style w:type="table" w:styleId="ChildEmptyBdr">
+                <w:basedOn w:val="Base"/>
+                <w:tblPr><w:tblBorders/></w:tblPr>
+            </w:style>
+            <w:style w:type="table" w:styleId="ChildMar">
+                <w:basedOn w:val="Base"/>
+                <w:tblPr><w:tblCellMar><w:top w:w="240" w:type="dxa"/></w:tblCellMar></w:tblPr>
+            </w:style>
+            </w:styles>"#
+        );
+        let doc = parse(&xml);
+        let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
+
+        let child_bdr = styles.table(Some("ChildBdr"));
+        assert!(child_bdr.table.borders.top.is_none());
+        assert!(child_bdr.table.borders.inside_h.is_none());
+        assert!(child_bdr.table.borders.bottom.is_some());
+        assert_eq!(child_bdr.table.margins.top, Length::from_twips(120));
+        assert_eq!(child_bdr.table.margins.left, Length::from_twips(180));
+
+        let child_empty = styles.table(Some("ChildEmptyBdr"));
+        assert!(child_empty.table.borders.top.is_some());
+        assert!(child_empty.table.borders.inside_h.is_some());
+
+        let child_mar = styles.table(Some("ChildMar"));
+        assert!(child_mar.table.borders.top.is_some());
+        assert_eq!(child_mar.table.margins.top, Length::from_twips(240));
+        assert_eq!(child_mar.table.margins.left, Length::from_twips(180));
     }
 }

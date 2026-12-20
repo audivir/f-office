@@ -1274,6 +1274,7 @@ impl<'t> TableGrid<'t> {
         let size = (self.table.rows.len(), self.columns);
         crate::table::style_regions(
             &self.props,
+            self.style.defined_regions(),
             size,
             row,
             span.cell_index,

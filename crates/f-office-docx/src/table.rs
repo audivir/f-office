@@ -354,34 +354,74 @@ pub enum Region {
     SeCell,
 }
 
+/// Bitset of non-empty conditional `w:tblStylePr` regions defined on a table style.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DefinedRegions(u16);
+
+impl DefinedRegions {
+    /// Every conditional region defined (used when testing `style_regions` without a style).
+    #[cfg(test)]
+    pub(crate) const ALL: Self = Self((1 << 13) - 1);
+
+    pub(crate) fn from_regions(regions: impl IntoIterator<Item = Region>) -> Self {
+        let mut bits = 0u16;
+        for region in regions {
+            bits |= 1u16 << (region as u8);
+        }
+        Self(bits)
+    }
+
+    pub(crate) const fn has(self, region: Region) -> bool {
+        self.0 & (1u16 << (region as u8)) != 0
+    }
+}
+
 /// The regions of a table style that format a cell of a table of `rows` rows and `columns` grid
 /// columns whose properties after the cascade are `props`: the cell at logical index `cell_index`
 /// in row `row` (both from 0) that covers the grid columns from `first` to before `end`. They come
 /// in the order in which they apply: the whole table, the row bands, the column bands, the first
 /// and last column, the first and last row, and the corner cells. The table's look turns regions
 /// on and off. Bands require a non-zero band size (`w:tblStyleRowBandSize`,
-/// `w:tblStyleColBandSize`) and leave out the first and last rows and columns that have their own
-/// formatting. On a one-row or one-column table, `firstRow` suppresses `lastRow` and `firstCol`
-/// suppresses `lastCol`.
+/// `w:tblStyleColBandSize`) and leave out the first and last rows and columns only when the table
+/// style actually defines non-empty formatting for that edge (or an active corner on that edge).
+/// On a one-row or one-column table, `firstRow` suppresses `lastRow` and `firstCol` suppresses
+/// `lastCol`.
 pub(crate) fn style_regions(
     props: &TableProps,
+    defined: DefinedRegions,
     (rows, columns): (usize, usize),
     row: usize,
     cell_index: usize,
     (_first, end): (usize, usize),
 ) -> Vec<Region> {
     let look = props.look.unwrap_or(Look::DEFAULT_OMITTED);
-    let first_row = look.has(Look::FIRST_ROW) && row == 0;
-    let last_row = look.has(Look::LAST_ROW) && row + 1 == rows && !first_row;
-    let first_col = look.has(Look::FIRST_COLUMN) && cell_index == 0;
-    let last_col = look.has(Look::LAST_COLUMN) && end >= columns && !first_col;
+    let first_row_on = look.has(Look::FIRST_ROW)
+        && (defined.has(Region::FirstRow)
+            || (look.has(Look::FIRST_COLUMN) && defined.has(Region::NwCell))
+            || (look.has(Look::LAST_COLUMN) && defined.has(Region::NeCell)));
+    let last_row_on = look.has(Look::LAST_ROW)
+        && (defined.has(Region::LastRow)
+            || (look.has(Look::FIRST_COLUMN) && defined.has(Region::SwCell))
+            || (look.has(Look::LAST_COLUMN) && defined.has(Region::SeCell)));
+    let first_col_on = look.has(Look::FIRST_COLUMN)
+        && (defined.has(Region::FirstCol)
+            || (look.has(Look::FIRST_ROW) && defined.has(Region::NwCell))
+            || (look.has(Look::LAST_ROW) && defined.has(Region::SwCell)));
+    let last_col_on = look.has(Look::LAST_COLUMN)
+        && (defined.has(Region::LastCol)
+            || (look.has(Look::FIRST_ROW) && defined.has(Region::NeCell))
+            || (look.has(Look::LAST_ROW) && defined.has(Region::SeCell)));
+    let first_row = first_row_on && row == 0;
+    let last_row = last_row_on && row + 1 == rows && !first_row;
+    let first_col = first_col_on && cell_index == 0;
+    let last_col = last_col_on && end >= columns && !first_col;
     let mut out = vec![Region::WholeTable];
     if !look.has(Look::NO_ROW_BANDS)
         && !first_row
         && !last_row
         && let Some(size) = props.row_band.and_then(NonZeroUsize::new)
     {
-        let index = row.saturating_sub(usize::from(look.has(Look::FIRST_ROW))) / size;
+        let index = row.saturating_sub(usize::from(first_row_on)) / size;
         out.push(band_region(index, Region::Band1Horz, Region::Band2Horz));
     }
     if !look.has(Look::NO_COLUMN_BANDS)
@@ -389,7 +429,7 @@ pub(crate) fn style_regions(
         && !last_col
         && let Some(size) = props.column_band.and_then(NonZeroUsize::new)
     {
-        let skip = usize::from(look.has(Look::FIRST_COLUMN));
+        let skip = usize::from(first_col_on);
         let index = cell_index.saturating_sub(skip) / size;
         out.push(band_region(index, Region::Band1Vert, Region::Band2Vert));
     }
@@ -1889,25 +1929,26 @@ mod tests {
 
     #[test]
     fn style_regions_require_nonzero_band_size_and_order_vert_after_horz() {
-        let mut props =
-            table(r#"<w:tblPr><w:tblLook w:val="0000" w:noHBand="0" w:noVBand="0"/></w:tblPr>"#)
-                .props;
+        let mut props = table(
+            r#"<w:tblPr><w:tblLook w:val="0000" w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="0"/></w:tblPr>"#,
+        )
+        .props;
         assert_eq!(
-            super::style_regions(&props, (4, 4), 1, 1, (1, 2)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (4, 4), 1, 1, (1, 2)),
             vec![Region::WholeTable]
         );
 
         props.row_band = Some(1);
         props.column_band = Some(1);
         assert_eq!(
-            super::style_regions(&props, (4, 4), 0, 0, (0, 1)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (4, 4), 0, 0, (0, 1)),
             vec![Region::WholeTable, Region::Band1Horz, Region::Band1Vert]
         );
 
         let override_zero = table(r#"<w:tblPr><w:tblStyleRowBandSize w:val="0"/></w:tblPr>"#).props;
         props.apply(&override_zero);
         assert_eq!(
-            super::style_regions(&props, (4, 4), 0, 0, (0, 1)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (4, 4), 0, 0, (0, 1)),
             vec![Region::WholeTable, Region::Band1Vert]
         );
     }
@@ -1915,17 +1956,17 @@ mod tests {
     #[test]
     fn style_regions_index_column_bands_by_cell_index_and_suppress_short_table_last() {
         let mut props = table(
-            r#"<w:tblPr><w:tblStyleColBandSize w:val="2"/><w:tblLook w:val="0000" w:noHBand="1" w:noVBand="0"/></w:tblPr>"#,
+            r#"<w:tblPr><w:tblStyleColBandSize w:val="2"/><w:tblLook w:val="0000" w:firstRow="0" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="1" w:noVBand="0"/></w:tblPr>"#,
         )
         .props;
         // Cell index 1 spanning grid column 2..3 belongs to band1Vert (1 / 2 == 0).
         assert_eq!(
-            super::style_regions(&props, (2, 5), 0, 1, (2, 3)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (2, 5), 0, 1, (2, 3)),
             vec![Region::WholeTable, Region::Band1Vert]
         );
         // Cell index 2 spanning grid columns 3..5 belongs to band2Vert (2 / 2 == 1).
         assert_eq!(
-            super::style_regions(&props, (2, 5), 0, 2, (3, 5)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (2, 5), 0, 2, (3, 5)),
             vec![Region::WholeTable, Region::Band2Vert]
         );
 
@@ -1936,7 +1977,7 @@ mod tests {
         .look;
         // 1-row table: firstRow suppresses lastRow / swCell / seCell.
         assert_eq!(
-            super::style_regions(&props, (1, 3), 0, 0, (0, 1)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (1, 3), 0, 0, (0, 1)),
             vec![
                 Region::WholeTable,
                 Region::FirstCol,
@@ -1945,7 +1986,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            super::style_regions(&props, (1, 3), 0, 2, (2, 3)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (1, 3), 0, 2, (2, 3)),
             vec![
                 Region::WholeTable,
                 Region::LastCol,
@@ -1955,7 +1996,7 @@ mod tests {
         );
         // 1-column table: firstCol suppresses lastCol / neCell / seCell.
         assert_eq!(
-            super::style_regions(&props, (3, 1), 2, 0, (0, 1)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (3, 1), 2, 0, (0, 1)),
             vec![
                 Region::WholeTable,
                 Region::FirstCol,
@@ -1965,8 +2006,93 @@ mod tests {
         );
         // Row with gridBefore > 0 still gives firstCol to its first cell (cell_index == 0).
         assert_eq!(
-            super::style_regions(&props, (3, 6), 1, 0, (2, 3)),
+            super::style_regions(&props, super::DefinedRegions::ALL, (3, 6), 1, 0, (2, 3)),
             vec![Region::WholeTable, Region::FirstCol]
+        );
+    }
+
+    #[test]
+    fn tbl_look_named_attributes_ignore_val_and_default_omitted_to_one() {
+        let look = |attrs: &str| {
+            table(&format!(r#"<w:tblPr><w:tblLook {attrs}/></w:tblPr>"#))
+                .props
+                .look
+                .unwrap()
+        };
+        // Any named attribute ignores w:val and defaults omitted named flags to 1.
+        let l1 = look(r#"w:val="0000" w:noHBand="1" w:noVBand="1""#);
+        assert!(l1.has(Look::FIRST_ROW));
+        assert!(l1.has(Look::LAST_ROW));
+        assert!(l1.has(Look::FIRST_COLUMN));
+        assert!(l1.has(Look::LAST_COLUMN));
+        assert!(l1.has(Look::NO_ROW_BANDS));
+        assert!(l1.has(Look::NO_COLUMN_BANDS));
+
+        let l2 = look(r#"w:val="0000" w:firstRow="0""#);
+        assert!(!l2.has(Look::FIRST_ROW));
+        assert!(l2.has(Look::LAST_ROW));
+        assert!(l2.has(Look::FIRST_COLUMN));
+        assert!(l2.has(Look::LAST_COLUMN));
+        assert!(l2.has(Look::NO_ROW_BANDS));
+        assert!(l2.has(Look::NO_COLUMN_BANDS));
+
+        // w:val alone uses its hex bitmask verbatim.
+        let l3 = look(r#"w:val="0000""#);
+        assert!(!l3.has(Look::FIRST_ROW));
+        assert!(!l3.has(Look::NO_ROW_BANDS));
+        assert!(!l3.has(Look::NO_COLUMN_BANDS));
+        let l4 = look(r#"w:val="01E0""#);
+        assert!(l4.has(Look::FIRST_ROW));
+        assert!(l4.has(Look::LAST_ROW));
+        assert!(l4.has(Look::FIRST_COLUMN));
+        assert!(l4.has(Look::LAST_COLUMN));
+        assert!(!l4.has(Look::NO_ROW_BANDS));
+        assert!(!l4.has(Look::NO_COLUMN_BANDS));
+    }
+
+    #[test]
+    fn style_regions_only_exclude_bands_for_defined_edges_or_corners() {
+        let props = table(
+            r#"<w:tblPr><w:tblStyleRowBandSize w:val="1"/><w:tblStyleColBandSize w:val="1"/><w:tblLook w:val="0000" w:noHBand="0" w:noVBand="0"/></w:tblPr>"#,
+        )
+        .props;
+        // Band-only style: undefined first/last edges do not exclude or shift bands.
+        let band_only = super::DefinedRegions::from_regions([
+            Region::Band1Horz,
+            Region::Band2Horz,
+            Region::Band1Vert,
+            Region::Band2Vert,
+        ]);
+        assert_eq!(
+            super::style_regions(&props, band_only, (4, 4), 0, 0, (0, 1)),
+            vec![Region::WholeTable, Region::Band1Horz, Region::Band1Vert]
+        );
+        assert_eq!(
+            super::style_regions(&props, band_only, (4, 4), 3, 3, (3, 4)),
+            vec![Region::WholeTable, Region::Band2Horz, Region::Band2Vert]
+        );
+        // Corner-only nwCell activates firstRow and firstCol band exclusion, but not lastRow/lastCol.
+        let corner_only = super::DefinedRegions::from_regions([
+            Region::Band1Horz,
+            Region::Band1Vert,
+            Region::NwCell,
+        ]);
+        assert_eq!(
+            super::style_regions(&props, corner_only, (4, 4), 0, 0, (0, 1)),
+            vec![
+                Region::WholeTable,
+                Region::FirstCol,
+                Region::FirstRow,
+                Region::NwCell
+            ]
+        );
+        assert_eq!(
+            super::style_regions(&props, corner_only, (4, 4), 0, 1, (1, 2)),
+            vec![Region::WholeTable, Region::Band1Vert, Region::FirstRow]
+        );
+        assert_eq!(
+            super::style_regions(&props, corner_only, (4, 4), 3, 3, (3, 4)),
+            vec![Region::WholeTable, Region::Band1Horz, Region::Band1Vert]
         );
     }
 }

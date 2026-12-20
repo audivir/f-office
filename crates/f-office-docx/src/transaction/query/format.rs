@@ -536,6 +536,7 @@ impl FormatContext {
             props.apply(&tbl_props);
             let regions = crate::table::style_regions(
                 &props,
+                style.defined_regions(),
                 place.table_size,
                 place.row,
                 place.cell_index,

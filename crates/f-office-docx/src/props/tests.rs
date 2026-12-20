@@ -131,6 +131,26 @@ fn reads_a_theme_color_stepped_by_its_tint_or_shade_over_the_value() {
 }
 
 #[test]
+fn reads_border_theme_color_with_tint_and_shade() {
+    let scheme = test_scheme();
+    let doc = parse(
+        r#"<w:pBdr>
+            <w:top w:val="single" w:sz="12" w:color="FF0000" w:themeColor="accent1" w:themeTint="99"/>
+            <w:bottom w:val="single" w:sz="12" w:themeColor="accent1" w:themeShade="BF"/>
+            <w:left w:val="single" w:sz="12" w:themeColor="text2"/>
+        </w:pBdr>"#,
+    );
+    let mut reader = PartReader::new(&doc).with_scheme(scheme);
+    let (borders, _) = super::border::read_borders(
+        &mut reader,
+        doc.child(doc.root().unwrap(), W, "pBdr").unwrap(),
+    );
+    assert_eq!(borders.top.unwrap().color, parse_color("8EAADB"));
+    assert_eq!(borders.bottom.unwrap().color, parse_color("2F5496"));
+    assert_eq!(borders.left.unwrap().color, parse_color("44546A"));
+}
+
+#[test]
 fn keeps_the_saved_value_one_step_from_the_theme_color_and_reads_long_steps() {
     let rgb = |hex| Some(parse_color(hex));
     assert_eq!(
