@@ -597,7 +597,11 @@ impl Styles {
             ..TableStyle::default()
         };
         for style in self.chain(id) {
+            let replaces_borders = style.table.borders != TableBorders::default();
             out.table.apply(&style.table);
+            if replaces_borders {
+                out.table.borders = style.table.borders;
+            }
             out.para.apply(&style.para);
             out.run.apply(&style.run);
             if style.shading.is_some() {

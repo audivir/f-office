@@ -370,7 +370,7 @@ pub(crate) fn style_regions(
     cell_index: usize,
     (_first, end): (usize, usize),
 ) -> Vec<Region> {
-    let look = props.look.unwrap_or_default();
+    let look = props.look.unwrap_or(Look::DEFAULT_OMITTED);
     let first_row = look.has(Look::FIRST_ROW) && row == 0;
     let last_row = look.has(Look::LAST_ROW) && row + 1 == rows && !first_row;
     let first_col = look.has(Look::FIRST_COLUMN) && cell_index == 0;
@@ -452,17 +452,32 @@ impl Look {
     /// Columns are not banded.
     pub const NO_COLUMN_BANDS: u32 = TABLE_LOOK_BITS[5];
 
+    /// All six conditional-formatting flags set (`0x07E0`), the baseline when any named
+    /// attribute is present on `w:tblLook`.
+    const ALL_NAMED: u32 = Self::FIRST_ROW
+        | Self::LAST_ROW
+        | Self::FIRST_COLUMN
+        | Self::LAST_COLUMN
+        | Self::NO_ROW_BANDS
+        | Self::NO_COLUMN_BANDS;
+
+    /// The default flags when a table omits `w:tblLook` altogether (`0x04A0`: first row, first
+    /// column, and row bands on; last row, last column, and column bands off).
+    pub(crate) const DEFAULT_OMITTED: Self =
+        Self(Self::FIRST_ROW | Self::FIRST_COLUMN | Self::NO_COLUMN_BANDS);
+
     /// Whether a bit is on.
     #[must_use]
     pub fn has(self, bit: u32) -> bool {
         self.0 & bit != 0
     }
 
-    /// Reads `w:tblLook`: the bits of its `w:val`, a number of two octets, which the named
-    /// attributes override.
+    /// Reads `w:tblLook`: when any of the six named attributes (`firstRow`, `lastRow`,
+    /// `firstColumn`, `lastColumn`, `noHBand`, `noVBand`) is present, Word ignores `w:val`,
+    /// starts with all six bits set, and clears only attributes explicitly set to false. When no
+    /// named attribute is present, Word reads the two-octet hex bitmask of `w:val`.
     fn read(reader: &mut PartReader, node: NodeId) -> Self {
         let doc = reader.doc;
-        let mut bits = reader.hex(node, "val", numbers::SHORT_HEX).unwrap_or(0);
         let names = [
             ("firstRow", Self::FIRST_ROW),
             ("lastRow", Self::LAST_ROW),
@@ -471,14 +486,21 @@ impl Look {
             ("noHBand", Self::NO_ROW_BANDS),
             ("noVBand", Self::NO_COLUMN_BANDS),
         ];
-        for (name, bit) in names {
-            match doc.attribute(node, Some(W), name) {
-                Some(value) if on_off::read(value) == Some(true) => bits |= bit,
-                Some(_) => bits &= !bit,
-                None => {}
+        let any_named = names
+            .iter()
+            .any(|&(name, _)| doc.attribute(node, Some(W), name).is_some());
+        if any_named {
+            let mut bits = Self::ALL_NAMED;
+            for (name, bit) in names {
+                if let Some(value) = doc.attribute(node, Some(W), name)
+                    && on_off::read(value) != Some(true)
+                {
+                    bits &= !bit;
+                }
             }
+            return Self(bits);
         }
-        Self(bits)
+        Self(reader.hex(node, "val", numbers::SHORT_HEX).unwrap_or(0))
     }
 }
 

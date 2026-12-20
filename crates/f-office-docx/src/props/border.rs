@@ -6,7 +6,7 @@ use f_office_xml::enumeration::{Case, Values, own};
 use f_office_xml::{Document, NodeId};
 
 use super::Color;
-use super::color::parse_color;
+use super::color::read_underline_color;
 use crate::ns::W;
 use crate::params;
 use crate::reader::{PartReader, attribute};
@@ -1227,14 +1227,12 @@ pub(crate) fn read_border_as(
     if style == LineStyle::None {
         return None;
     }
-    let doc = reader.doc;
     let line = Length::from_eighth_points(reader.whole_number(side, "sz").unwrap_or(0))?;
     let space = Length::from_points(reader.whole_number(side, "space").unwrap_or(0))?;
     Some(Border::new(
         border_parts(style, line),
         space,
-        doc.attribute(side, Some(W), "color")
-            .map_or(Color::Auto, parse_color),
+        read_underline_color(reader, side).unwrap_or(Color::Auto),
     ))
 }
 
