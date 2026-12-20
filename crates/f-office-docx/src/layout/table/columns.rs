@@ -2087,7 +2087,10 @@ fn fit_explicit_auto_tier(
         .filter_map(|&j| specs.get(j).map(|c| c.min))
         .collect();
     if exp_sum + auto_min.iter().copied().sum::<Length>() > target {
-        return rules.narrowed_asked_columns(|| narrow_asked_columns(specs, target));
+        return rules.narrowed_asked_columns(
+            || narrow_asked_columns(specs, target, ColumnSpec::effective_asked),
+            || narrow_asked_columns(specs, target, |c| c.asked.explicit().unwrap_or(c.min)),
+        );
     }
     if !has_auto {
         return None;
@@ -2112,15 +2115,19 @@ fn fit_explicit_auto_tier(
 /// The widths of `specs` in whole twips where its columns that ask for a width, each at the
 /// larger of its width and its least width, and the least widths of its columns that ask for
 /// nothing add up to more than `target`: the columns that ask for nothing keep their least
-/// widths, and the others narrow to what is left in proportion to their slack
-/// ([`narrow_by_slack`]). `None` where what is left does not hold their least widths, or holds
-/// their widths.
-fn narrow_asked_columns(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
+/// widths, and the others narrow from what `width` says that they ask for, at least their least
+/// widths, to what is left in proportion to their slack ([`narrow_by_slack`]). `None` where what
+/// is left does not hold their least widths, or holds what they ask for.
+fn narrow_asked_columns(
+    specs: &[ColumnSpec],
+    target: Length,
+    width: impl Fn(&ColumnSpec) -> Length,
+) -> Option<Vec<Length>> {
     let least: Vec<i64> = specs.iter().map(|c| round_twip(c.min).max(0)).collect();
     let asked: Vec<Option<i64>> = specs
         .iter()
         .zip(&least)
-        .map(|(c, &m)| c.asked.explicit().map(|w| round_twip(w).max(m)))
+        .map(|(c, &m)| c.asked.explicit().map(|_| round_twip(width(c)).max(m)))
         .collect();
     let (widths, floors): (Vec<i64>, Vec<i64>) = asked
         .iter()
@@ -3313,6 +3320,57 @@ mod tests {
         assert_eq!(
             narrow_by_slack(&[2000, 2000], &[1000, 1000], 2999),
             vec![1500, 1499]
+        );
+    }
+
+    #[test]
+    fn columns_in_twips_narrow_from_the_widths_that_the_fit_takes() {
+        // Columns of 3,000 and 6,500 twips over a room of 9,350, the second with cells that ask
+        // for nothing as wide as 20,000 twips, and no column that asks for nothing.
+        let specs = [
+            ColumnSpec {
+                min: tw(1200),
+                max: tw(2000),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(3000),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+            ColumnSpec {
+                min: tw(1300),
+                max: tw(20000),
+                auto_max: tw(20000),
+                pad: tw(216),
+                asked: AskedWidth::Fixed {
+                    width: tw(6500),
+                    from_span: false,
+                },
+                ..ColumnSpec::default()
+            },
+        ];
+        let fit = |over: TwipsOverWidth| {
+            let quirks = Profile::base().with_variant(over).quirks();
+            fit_autofit_columns(
+                &mut specs.clone(),
+                None,
+                tw(9350),
+                false,
+                &TableRules::of(&quirks),
+            )
+        };
+        // The 13,650 twips that 3,000 and 20,000 ask for over the room, from the slacks 1,800
+        // and 18,700: 1,199 and 12,451, as every column narrows by its slack.
+        assert_eq!(fit(TwipsOverWidth::TwipsBySlack), vec![tw(1801), tw(7549)]);
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsBySlack),
+            fit(TwipsOverWidth::AllBySlack)
+        );
+        // From the cells' widths alone, 150 twips from the slacks 1,800 and 5,200: 39 and 111.
+        assert_eq!(
+            fit(TwipsOverWidth::TwipsByCellWidth),
+            vec![tw(2961), tw(6389)]
         );
     }
 

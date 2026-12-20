@@ -2652,13 +2652,21 @@ pub enum TwipsOverWidth {
     #[default]
     AllBySlack,
     /// The columns that ask for nothing keep their least widths, and the columns that ask for a
-    /// width give up the rest in proportion to their slack, their width less their least width.
+    /// width give up the rest in proportion to their slack: each column's width as the fit takes
+    /// it (the larger of its width, the largest width of its cells that ask for nothing and its
+    /// least width) less its least width.
     ///
     /// - class: undocumented
     /// - status: measured
     TwipsBySlack,
+    /// As `TwipsBySlack`, but each column that asks for a width narrows from the larger of its
+    /// width and its least width alone, also where its cells that ask for nothing are wider.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TwipsByCellWidth,
 }
-quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack);
+quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack, TwipsByCellWidth);
 
 /// How wide a table of automatic layout without a preferred width (`w:tblW` absent or `auto`)
 /// whose cells ask for a percent (`w:tcW` of type `pct`) is. Its implied width is the largest of
