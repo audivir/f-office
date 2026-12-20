@@ -18,11 +18,7 @@ const GREEN: Rgb = Rgb {
     g: 176,
     b: 80,
 };
-const RED: Rgb = Rgb {
-    r: 192,
-    g: 0,
-    b: 0,
-};
+const RED: Rgb = Rgb { r: 192, g: 0, b: 0 };
 const BLUE: Rgb = Rgb {
     r: 46,
     g: 117,
@@ -198,16 +194,28 @@ fn vmerge_restart_spans_merged_region_and_continuation_is_ignored() {
            <w:tcBorders><w:tl2br w:val="single" w:sz="12" w:color="C00000"/></w:tcBorders></w:tcPr>{}"#,
         p("top")
     );
-    let r1c2 = format!(r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{}"#, p("r1c2"));
+    let r1c2 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{}"#,
+        p("r1c2")
+    );
     let r2c1 = r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:vMerge/>
            <w:tcBorders><w:tr2bl w:val="single" w:sz="12" w:color="00B050"/></w:tcBorders></w:tcPr><w:p/>"#;
-    let r2c2 = format!(r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{}"#, p("r2c2"));
+    let r2c2 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{}"#,
+        p("r2c2")
+    );
     let xml = table(
         r#"<w:tblW w:w="3600" w:type="dxa"/>"#,
         &[1800, 1800],
         &[
-            (r#"<w:trHeight w:val="400" w:hRule="exact"/>"#, &[&r1c1, &r1c2]),
-            (r#"<w:trHeight w:val="400" w:hRule="exact"/>"#, &[r2c1, &r2c2]),
+            (
+                r#"<w:trHeight w:val="400" w:hRule="exact"/>"#,
+                &[&r1c1, &r1c2],
+            ),
+            (
+                r#"<w:trHeight w:val="400" w:hRule="exact"/>"#,
+                &[r2c1, &r2c2],
+            ),
         ],
     );
     let items = layout_items(&xml, NORMAL);
