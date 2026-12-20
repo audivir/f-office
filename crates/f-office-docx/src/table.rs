@@ -368,12 +368,12 @@ pub(crate) fn style_regions(
     (rows, columns): (usize, usize),
     row: usize,
     cell_index: usize,
-    (first, end): (usize, usize),
+    (_first, end): (usize, usize),
 ) -> Vec<Region> {
     let look = props.look.unwrap_or_default();
     let first_row = look.has(Look::FIRST_ROW) && row == 0;
     let last_row = look.has(Look::LAST_ROW) && row + 1 == rows && !first_row;
-    let first_col = look.has(Look::FIRST_COLUMN) && first == 0;
+    let first_col = look.has(Look::FIRST_COLUMN) && cell_index == 0;
     let last_col = look.has(Look::LAST_COLUMN) && end >= columns && !first_col;
     let mut out = vec![Region::WholeTable];
     if !look.has(Look::NO_ROW_BANDS)
@@ -1940,6 +1940,11 @@ mod tests {
                 Region::LastRow,
                 Region::SwCell
             ]
+        );
+        // Row with gridBefore > 0 still gives firstCol to its first cell (cell_index == 0).
+        assert_eq!(
+            super::style_regions(&props, (3, 6), 1, 0, (2, 3)),
+            vec![Region::WholeTable, Region::FirstCol]
         );
     }
 }
