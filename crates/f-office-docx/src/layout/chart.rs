@@ -28,7 +28,8 @@ use crate::chart::{
 use crate::grid::{Device, Rounding};
 use crate::params::{
     CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_STEP_LIMIT,
-    CHART_AXIS_STEPS, CHART_AXIS_UNITS, CHART_BOTTOM, CHART_BOTTOM_PER_SIZE,
+    CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS, CHART_BOTTOM,
+    CHART_BOTTOM_PER_SIZE,
     CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT, CHART_DATA_TABLE_MANUAL_LEFT,
     CHART_DELETED_AXIS_LINES, CHART_LINES_BAND_ASCENT_PARTS, CHART_LINES_BOTTOM,
     CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE, CHART_LINES_LABEL_START,
@@ -468,7 +469,7 @@ impl ValueAxis {
             low: needs.decimal(low)?,
             high: needs.decimal(high)?,
             unit: needs.decimal(unit)?,
-            steps: i64::try_from(high.checked_sub(low)?.div_euclid(unit)).ok()?,
+            steps: axis_step_count(high.checked_sub(low)?, unit, needs.exponent)?,
             crossing: needs.decimal(0_i128.clamp(low, high))?,
             log_base: None,
             reversed,
@@ -1526,11 +1527,39 @@ fn exceeds_nonzero_ratio(inner: i128, outer: i128) -> Option<bool> {
     Some(inner > 0 && outer > inner && inner.checked_mul(den)? > outer.checked_mul(num)?)
 }
 
+/// Whole major-unit steps across `span` at `unit` (both counted in `10^exponent`), including a
+/// final tick whose overshoot beyond `span` lies within [`CHART_AXIS_STEP_TOLERANCE`] (`2e-14`),
+/// matching Word when explicit `c:max` and `c:majorUnit` carry IEEE-754 double rounding noise.
+fn axis_step_count(span: i128, unit: i128, exponent: i32) -> Option<i64> {
+    let base = span.div_euclid(unit);
+    let rem = span.rem_euclid(unit);
+    if rem == 0 {
+        return i64::try_from(base).ok();
+    }
+    let deficit = unit.checked_sub(rem)?;
+    let (tol_digits, tol_exp) = CHART_AXIS_STEP_TOLERANCE;
+    let within_tolerance = if exponent <= tol_exp {
+        ten_power(tol_exp, exponent)
+            .and_then(|scale| i128::from(tol_digits).checked_mul(scale))
+            .is_some_and(|tol| deficit <= tol)
+    } else {
+        ten_power(exponent, tol_exp)
+            .and_then(|scale| deficit.checked_mul(scale))
+            .is_some_and(|scaled| scaled <= i128::from(tol_digits))
+    };
+    let steps = if within_tolerance {
+        base.checked_add(1)?
+    } else {
+        base
+    };
+    i64::try_from(steps).ok()
+}
+
 /// Computes positive non-zero `(low_need, high_need)` when `least / eff_most > 5/6`:
-/// `least - (eff_most - least) / 2` and `most + headroom(most - least)`.
+/// `low = least - (eff_most - least) / 2` and `high = most + headroom(most - low)`.
 fn nonzero_positive_bounds((least, most): (i128, i128), eff_most: i128) -> Option<(i128, i128)> {
     let low = least.checked_sub(eff_most.checked_sub(least)?.div_euclid(2))?;
-    let high = most.checked_add(headroom(most.checked_sub(least)?)?)?;
+    let high = most.checked_add(headroom(most.checked_sub(low)?)?)?;
     Some((low, high))
 }
 

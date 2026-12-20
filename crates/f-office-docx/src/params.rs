@@ -494,6 +494,14 @@ pub const CHART_AXIS_HEADROOM: i64 = 1_050;
 /// - status: measured
 pub const CHART_AXIS_NONZERO_RATIO: [i64; 2] = [5, 6];
 
+/// Absolute tolerance `(digits, power of ten)` (`2 × 10^-14`) by which a value axis's next whole
+/// major-unit tick may exceed an explicit `c:max` and still be emitted as the top tick, matching
+/// Word when explicit `c:max` and `c:majorUnit` carry IEEE-754 double rounding noise.
+///
+/// - unit: decimal `(digits, power of ten)`
+/// - status: measured
+pub const CHART_AXIS_STEP_TOLERANCE: (i64, i32) = (2, -14);
+
 /// The most major units from zero to the top of a value axis' automatic scale.
 ///
 /// - unit: major units
