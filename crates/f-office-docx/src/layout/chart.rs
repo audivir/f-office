@@ -29,18 +29,17 @@ use crate::grid::{Device, Rounding};
 use crate::params::{
     CHART_AXIS_HEADROOM, CHART_AXIS_LABEL_ROOM, CHART_AXIS_NONZERO_RATIO, CHART_AXIS_STEP_LIMIT,
     CHART_AXIS_STEP_TOLERANCE, CHART_AXIS_STEPS, CHART_AXIS_UNITS, CHART_BOTTOM,
-    CHART_BOTTOM_PER_SIZE,
-    CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT, CHART_DATA_TABLE_MANUAL_LEFT,
-    CHART_DELETED_AXIS_LINES, CHART_LINES_BAND_ASCENT_PARTS, CHART_LINES_BOTTOM,
-    CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE, CHART_LINES_LABEL_START,
-    CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM, CHART_LINES_OUTER_GAP,
-    CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP, CHART_LINES_UNTITLED_TOP,
-    CHART_LINES_VALUE_BASELINE_DESCENTS, CHART_LINES_VALUE_BASELINE_PARTS,
-    CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT, CHART_SCATTER_CROSS_BETWEEN_TENTHS,
-    CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE, CHART_STYLE_MARKER_LINES,
-    CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT, CHART_UP_DOWN_ZERO_HEIGHT,
-    CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT, MAX_CHART_LINE_DASHES,
-    MAX_CHART_MINOR_GRIDLINES,
+    CHART_BOTTOM_PER_SIZE, CHART_DATA_TABLE_BOTTOM, CHART_DATA_TABLE_LEFT,
+    CHART_DATA_TABLE_MANUAL_LEFT, CHART_DELETED_AXIS_LINES, CHART_LINES_BAND_ASCENT_PARTS,
+    CHART_LINES_BOTTOM, CHART_LINES_CATEGORY_TOP_PARTS, CHART_LINES_LABEL_GAP_LINE,
+    CHART_LINES_LABEL_START, CHART_LINES_LEGEND_PAD, CHART_LINES_LEGEND_ROOM,
+    CHART_LINES_OUTER_GAP, CHART_LINES_TITLE_LABEL_TOP, CHART_LINES_UNTITLED_LABEL_TOP,
+    CHART_LINES_UNTITLED_TOP, CHART_LINES_VALUE_BASELINE_DESCENTS,
+    CHART_LINES_VALUE_BASELINE_PARTS, CHART_MINOR_GRID_SUBDIVISIONS, CHART_PLOT_RIGHT,
+    CHART_SCATTER_CROSS_BETWEEN_TENTHS, CHART_STYLE_LINE_STYLES, CHART_STYLE_MARKER_BASE,
+    CHART_STYLE_MARKER_LINES, CHART_TITLE_LABEL_TOP, CHART_TITLE_TOP, CHART_TURNED_LABEL_LEFT,
+    CHART_UP_DOWN_ZERO_HEIGHT, CHART_VALUE_LABEL_GAP, CHART_VALUE_LABEL_LEFT,
+    MAX_CHART_LINE_DASHES, MAX_CHART_MINOR_GRIDLINES,
 };
 use crate::props::RunProps;
 use crate::quirks::Quirks;
@@ -506,7 +505,12 @@ impl ValueAxis {
             digits: self.unit.digits.checked_mul(step)?,
             exponent: self.unit.exponent,
         };
-        sum(self.low, rise)
+        let value = sum(self.low, rise)?;
+        if value != ZERO && within_step_tolerance(value, self.unit) {
+            Some(ZERO)
+        } else {
+            Some(value)
+        }
     }
 
     /// The labels' values, from the lowest.
@@ -1525,6 +1529,24 @@ fn headroom(span: i128) -> Option<i128> {
 fn exceeds_nonzero_ratio(inner: i128, outer: i128) -> Option<bool> {
     let [num, den] = CHART_AXIS_NONZERO_RATIO.map(i128::from);
     Some(inner > 0 && outer > inner && inner.checked_mul(den)? > outer.checked_mul(num)?)
+}
+
+/// Whether a non-zero decimal `value` is strictly smaller than `unit` and its magnitude lies
+/// within [`CHART_AXIS_STEP_TOLERANCE`] (`2e-14`), so floating-point residue near zero (such as
+/// `-0.12000000000000001 + 6 * 0.020000000000000004 = 1.4e-17`) snaps to exact `0`.
+fn within_step_tolerance(value: Decimal, unit: Decimal) -> bool {
+    let abs = Decimal {
+        digits: value.digits.saturating_abs(),
+        exponent: value.exponent,
+    };
+    if abs >= unit {
+        return false;
+    }
+    let (tol_digits, tol_exp) = CHART_AXIS_STEP_TOLERANCE;
+    abs <= Decimal {
+        digits: tol_digits,
+        exponent: tol_exp,
+    }
 }
 
 /// Whole major-unit steps across `span` at `unit` (both counted in `10^exponent`), including a

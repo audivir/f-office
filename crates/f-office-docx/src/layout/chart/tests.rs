@@ -9075,8 +9075,16 @@ fn scales_nonzero_auto_upper_headroom_from_inner_bound() {
             ["380000", "460000", "10000", "380000"],
         ),
         // Negative symmetry.
-        (&["-447", "-425", "-407"], auto, ["-450", "-380", "10", "-380"]),
-        (&["-447", "-425", "-400"], auto, ["-460", "-370", "10", "-370"]),
+        (
+            &["-447", "-425", "-407"],
+            auto,
+            ["-450", "-380", "10", "-380"],
+        ),
+        (
+            &["-447", "-425", "-400"],
+            auto,
+            ["-460", "-370", "10", "-370"],
+        ),
         // Independent scale 85..98.9 vs 85..99.0 (unit=5, threshold at 98.93).
         (&["85", "91", "98.9"], auto, ["75", "100", "5", "75"]),
         (&["85", "91", "99"], auto, ["75", "105", "5", "75"]),
@@ -9106,20 +9114,61 @@ fn explicit_value_axis_step_count_includes_top_tick_within_tolerance() {
         ValueAxis::of(&chart).unwrap().steps
     };
     assert_eq!(
-        steps_for(&["0.02", "0.11"], "0", "0.12000000000000001", "0.020000000000000004"),
+        steps_for(
+            &["0.02", "0.11"],
+            "0",
+            "0.12000000000000001",
+            "0.020000000000000004"
+        ),
         6
     );
-    assert_eq!(steps_for(&["0.02", "0.11"], "0", "0.11999999999998", "0.02"), 6);
-    assert_eq!(steps_for(&["0.02", "0.11"], "0", "0.119999999999979", "0.02"), 5);
+    assert_eq!(
+        steps_for(&["0.02", "0.11"], "0", "0.11999999999998", "0.02"),
+        6
+    );
+    assert_eq!(
+        steps_for(&["0.02", "0.11"], "0", "0.119999999999979", "0.02"),
+        5
+    );
     assert_eq!(steps_for(&["0.02", "0.11"], "0", "0.119", "0.02"), 5);
     assert_eq!(steps_for(&["2", "9"], "0", "9.99999999999999", "2"), 5);
     assert_eq!(steps_for(&["2", "9"], "0", "9.99999999999995", "2"), 4);
-    assert_eq!(steps_for(&["200", "900"], "0", "999.9999999999995", "200"), 4);
-    assert_eq!(steps_for(&["0.0000002", "0.0000011"], "0", "0.00000119999999", "0.0000002"), 6);
     assert_eq!(
-        steps_for(&["0.12", "0.21"], "0.1", "0.22000000000000001", "0.020000000000000004"),
+        steps_for(&["200", "900"], "0", "999.9999999999995", "200"),
+        4
+    );
+    assert_eq!(
+        steps_for(
+            &["0.0000002", "0.0000011"],
+            "0",
+            "0.00000119999999",
+            "0.0000002"
+        ),
         6
     );
+    assert_eq!(
+        steps_for(
+            &["0.12", "0.21"],
+            "0.1",
+            "0.22000000000000001",
+            "0.020000000000000004"
+        ),
+        6
+    );
+    // Negative-to-zero axis with IEEE-754 noise snaps the final tick residue (+1.4e-17) to exact 0.
+    let mut neg_chart = three_reds(ChartGroup::Columns {
+        gap: 150,
+        overlap: 0,
+        stacking: crate::chart::BarStacking::Clustered,
+    });
+    neg_chart.categories = 2;
+    neg_chart.series[0].values = vec![Some(decimal("-0.11")), Some(decimal("-0.02"))];
+    neg_chart.scale.min = Some(decimal("-0.12000000000000001"));
+    neg_chart.scale.max = Some(decimal("0"));
+    neg_chart.scale.major_unit = Some(decimal("0.020000000000000004"));
+    let neg_axis = ValueAxis::of(&neg_chart).unwrap();
+    assert_eq!(neg_axis.steps, 6);
+    assert_eq!(neg_axis.label(6), Some(ZERO));
 }
 
 /// Fixture chart with plot area `spPr`, legend box `spPr`, and series 0 bar outline.
