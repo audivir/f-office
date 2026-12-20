@@ -7,7 +7,7 @@ use std::ops::Range;
 use f_office_units::Length;
 use f_office_units::scale::PERCENT;
 
-use super::gap_minimums;
+use super::gap_minimums::{self, Place, with_radical_boxes};
 use super::structures::last_italic_correction;
 use crate::body::{ROOT_SIGN, RadicalMark};
 use crate::grid::Device;
@@ -115,8 +115,8 @@ fn end(
     let element = pieces.get(bar + 1..).unwrap_or(&[]);
     let bars = decisions::radical_bar_structures(quirks);
     let measured = RadicalElement {
-        extent: gap_minimums::with_radical_boxes(shaper, &device, element, bars),
-        box_dots: gap_minimums::with_radical_box_dots(shaper, &device, element, bars),
+        extent: with_radical_boxes(shaper, Place::Drawn(&device), element, bars),
+        box_dots: with_radical_boxes(shaper, Place::DrawnDots(&device), element, bars),
     };
     let correction = last_italic_correction(shaper, element);
     let width = element.iter().map(advance).sum::<Length>() + correction;

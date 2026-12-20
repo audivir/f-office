@@ -241,7 +241,7 @@ fn face_mut(piece: &mut Piece) -> Option<&mut FaceIndex> {
 /// ([`Shaper::bar_ink`]) and each bar at its drawn place; or at its exact shift, the drawn
 /// baseline with its shift rest.
 #[derive(Clone, Copy)]
-enum Place<'a> {
+pub(super) enum Place<'a> {
     Drawn(&'a Device),
     DrawnDots(&'a Device),
     BarBase(&'a Device),
@@ -299,12 +299,15 @@ pub(super) fn boxed(
 }
 
 /// The lowest and the highest point of `pieces` above the line's baseline as a radical around
-/// them measures its element: their ink ([`ink`]), with the white space that the box of each
-/// radical among them holds above its bar, and the bar of each bar structure by what `bars`
-/// says, at its place in the layout; none when nothing among them has ink.
+/// them measures its element, each piece taken at `place`: their ink ([`ink`]), with the white
+/// space that the box of each radical among them holds above its bar, and the bar of each bar
+/// structure by what `bars` says, at its place in the layout; none when nothing among them has
+/// ink. [`Place::DrawnDots`] takes each glyph's ink on the nearest dot of its exact place
+/// ([`Shaper::ink_dots`]), as the device places a radical's root sign in whole dots from its
+/// element's box.
 pub(super) fn with_radical_boxes(
     shaper: &Shaper,
-    device: &Device,
+    place: Place<'_>,
     pieces: &[Piece],
     bars: BarExtent,
 ) -> Option<(Length, Length)> {
@@ -312,24 +315,7 @@ pub(super) fn with_radical_boxes(
         BarExtent::Ink => Clear::RadicalBoxes,
         BarExtent::Box => Clear::RadicalAndBarBoxes,
     };
-    extent(shaper, Place::Drawn(device), pieces, clear)
-}
-
-/// The lowest and the highest point of `pieces` above the line's baseline as
-/// [`with_radical_boxes`] measures them, with each glyph's ink on the nearest dot of its exact
-/// place at its drawn baseline ([`Shaper::ink_dots`]), as the device places a radical's root
-/// sign in whole dots from its element's box.
-pub(super) fn with_radical_box_dots(
-    shaper: &Shaper,
-    device: &Device,
-    pieces: &[Piece],
-    bars: BarExtent,
-) -> Option<(Length, Length)> {
-    let clear = match bars {
-        BarExtent::Ink => Clear::RadicalBoxes,
-        BarExtent::Box => Clear::RadicalAndBarBoxes,
-    };
-    extent(shaper, Place::DrawnDots(device), pieces, clear)
+    extent(shaper, place, pieces, clear)
 }
 
 /// The box of `pieces` as [`boxed`] measures it, where only the bars whose runs lie in a part
@@ -477,16 +463,9 @@ pub(super) fn lift_part_with_leading(
     by: Length,
     leading: Length,
 ) {
-    let by = device.snap(by);
-    if by == Length::ZERO {
-        return;
-    }
-    let mut faces = HashMap::new();
-    for face in pieces.iter_mut().filter_map(face_mut) {
-        *face = *faces
-            .entry(*face)
-            .or_insert_with(|| shaper.lifted_with_leading(*face, by, leading));
-    }
+    move_faces((shaper, device), pieces, by, |shaper, face, by| {
+        shaper.lifted_with_leading(face, by, leading)
+    });
 }
 
 /// Raises `pieces` by `by` whole dots, or lowers them when it is negative, where their exact
@@ -592,7 +571,7 @@ fn move_faces<'a>(
     (shaper, device): (&mut Shaper<'a>, Device),
     pieces: &mut [Piece],
     by: Length,
-    mover: fn(&mut Shaper<'a>, FaceIndex, Length) -> FaceIndex,
+    mut mover: impl FnMut(&mut Shaper<'a>, FaceIndex, Length) -> FaceIndex,
 ) {
     let by = device.snap(by);
     if by == Length::ZERO {
