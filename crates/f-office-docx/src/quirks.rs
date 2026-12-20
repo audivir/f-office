@@ -10038,7 +10038,7 @@ pub enum HeldBoxRoom {
     /// below the descent, less the rounded descent with the room.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     RoomBelow,
 }
 quirk!(HeldBoxRoom: Text, RoomBelow);
