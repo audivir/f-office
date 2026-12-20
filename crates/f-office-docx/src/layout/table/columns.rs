@@ -281,58 +281,6 @@ fn allocate_remainder(
     }
 }
 
-/// Distributes `total_twips` across `caps` (`0 <= take_i <= cap_i`) using half-up rounding per
-/// column followed by left-to-right `+/- 1` adjustment so the sum equals `total_twips` exactly.
-fn distribute_capped_round_lr(total_twips: i64, caps: &[i64]) -> Vec<i64> {
-    let total_cap: i64 = caps.iter().copied().sum();
-    if total_cap <= 0 {
-        return vec![0_i64; caps.len()];
-    }
-    let den = i128::from(total_cap);
-    let mut takes: Vec<i64> = caps
-        .iter()
-        .map(|&cap| {
-            let num = i128::from(total_twips) * i128::from(cap);
-            i64::try_from((num + den / 2) / den).unwrap_or(0).min(cap)
-        })
-        .collect();
-    let rem = total_twips - takes.iter().copied().sum::<i64>();
-    adjust_capped_remainder(&mut takes, caps, rem);
-    takes
-}
-
-fn adjust_capped_remainder(takes: &mut [i64], caps: &[i64], rem: i64) {
-    if rem > 0 {
-        add_capped_remainder(takes, caps, rem);
-    } else if rem < 0 {
-        sub_capped_remainder(takes, -rem);
-    }
-}
-
-fn add_capped_remainder(takes: &mut [i64], caps: &[i64], mut rem: i64) {
-    for (take, &cap) in takes.iter_mut().zip(caps) {
-        if rem == 0 {
-            break;
-        }
-        if *take < cap {
-            *take += 1;
-            rem -= 1;
-        }
-    }
-}
-
-fn sub_capped_remainder(takes: &mut [i64], mut rem: i64) {
-    for take in takes {
-        if rem == 0 {
-            break;
-        }
-        if *take > 0 {
-            *take -= 1;
-            rem -= 1;
-        }
-    }
-}
-
 /// Extra width that `w:tblCellSpacing` adds to column `col` of `ncols`.
 fn spacing_for_column(col: usize, ncols: usize, spacing: Option<Length>) -> Length {
     let Some(s) = spacing else {
@@ -377,13 +325,15 @@ fn cut_widest(widths: &[Length], total: Length) -> Vec<Length> {
 
 /// Fits `(min_w, asked)` to `target` in whole twips:
 /// - widens proportionally when `target >= sum(asked)`,
-/// - shrinks `asked - min_w` proportionally when `sum(min_w) < target < sum(asked)`,
+/// - when `sum(min_w) < target < sum(asked)`, keeps `min_w` and shares the rest in proportion
+///   to `asked - min_w`, rounded to whole twips as `rules` says,
 /// - keeps `min_w` (when `allow_exceed_for_min`) or cuts widest columns when `target <= sum(min_w)`.
 fn fit_columns_to_target(
     min_w: &[Length],
     asked: &[Length],
     target: Length,
     allow_exceed_for_min: bool,
+    rules: &TableRules,
 ) -> Vec<Length> {
     if asked.is_empty() {
         return Vec::new();
@@ -417,8 +367,8 @@ fn fit_columns_to_target(
     if slacks.iter().copied().sum::<i64>() <= 0 {
         return twips_to_lengths(asked_t);
     }
-    let takes = distribute_capped_round_lr(asked_total - target_t, &slacks);
-    twips_to_lengths(asked_t.into_iter().zip(takes).map(|(a, t)| a - t).collect())
+    let shares = rules.narrowing_shares(target_t - min_total, &slacks);
+    twips_to_lengths(min_t.into_iter().zip(shares).map(|(m, s)| m + s).collect())
 }
 
 /// Scales `min_w` down to `target` when `sum(min_w) > target`.
@@ -1844,11 +1794,11 @@ fn fit_autofit_columns(
     {
         return widths;
     }
-    if let Some(widths) = fit_explicit_auto_tier(specs, target) {
+    if let Some(widths) = fit_explicit_auto_tier(specs, target, rules) {
         return widths;
     }
     let asked: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
-    fit_columns_to_target(&min_w, &asked, target, preferred.is_some())
+    fit_columns_to_target(&min_w, &asked, target, preferred.is_some(), rules)
 }
 
 fn fit_percent_tier(
@@ -1964,11 +1914,12 @@ fn fit_other_columns_around_pct(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let without_percent = rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem));
+    let without_percent =
+        rules.rest_without_percent(|| fit_explicit_auto_tier(&other_specs, rem, rules));
     let fitted_other = without_percent.unwrap_or_else(|| {
         let other_min: Vec<Length> = other_specs.iter().map(|c| c.min).collect();
         let other_asked: Vec<Length> = other_specs.iter().map(ColumnSpec::span_asked).collect();
-        fit_columns_to_target(&other_min, &other_asked, rem, true)
+        fit_columns_to_target(&other_min, &other_asked, rem, true, rules)
     });
     let mut out = vec![Length::ZERO; specs.len()];
     for &j in pct_indices {
@@ -2034,7 +1985,11 @@ fn scale_pct_around_other_min(
     Some(out)
 }
 
-fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Length>> {
+fn fit_explicit_auto_tier(
+    specs: &[ColumnSpec],
+    target: Length,
+    rules: &TableRules,
+) -> Option<Vec<Length>> {
     let has_explicit = specs.iter().any(|c| !c.asked.is_auto());
     let has_auto = specs.iter().any(|c| c.asked.is_auto());
     if !has_explicit || !has_auto {
@@ -2060,7 +2015,7 @@ fn fit_explicit_auto_tier(specs: &[ColumnSpec], target: Length) -> Option<Vec<Le
         .iter()
         .filter_map(|&j| specs.get(j).map(|c| c.max.max(c.min)))
         .collect();
-    let fitted_auto = fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true);
+    let fitted_auto = fit_columns_to_target(&auto_min, &auto_asked, target - exp_sum, true, rules);
     let mut out: Vec<Length> = specs
         .iter()
         .map(|c| c.asked.explicit().map_or(Length::ZERO, |w| w.max(c.min)))
@@ -2917,15 +2872,20 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::PercentRest;
+    use crate::quirks::{NarrowingShares, PercentRest, Quirk};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
     }
 
-    /// The table rules of the base profile with the columns beside percent columns as `rest`.
-    fn rules(rest: PercentRest) -> TableRules {
-        TableRules::of(&Profile::base().with_variant(rest).quirks())
+    /// The table rules of the base profile with the quirk variant `variant`.
+    fn rules<Q: Quirk + PartialEq>(variant: Q) -> TableRules {
+        TableRules::of(&Profile::base().with_variant(variant).quirks())
+    }
+
+    /// The table rules of the base profile.
+    fn base_rules() -> TableRules {
+        TableRules::of(&Profile::base().quirks())
     }
 
     #[test]
@@ -3051,25 +3011,69 @@ mod tests {
     }
 
     #[test]
-    fn capped_round_lr_respects_caps_and_exact_sum() {
-        let caps = [10, 20, 30];
-        let takes = distribute_capped_round_lr(25, &caps);
-        assert_eq!(takes.iter().sum::<i64>(), 25);
-        for (t, c) in takes.iter().zip(&caps) {
-            assert!(*t >= 0 && *t <= *c);
+    fn narrowing_shares_round_as_each_form_says() {
+        // Five columns of a least width of 929 twips narrowed to 12,945: the room of 8,300 twips
+        // in proportion to the slacks 3,126 to 5,167 gives shares of 1,251.365, 1,455.923,
+        // 1,660.080, 1,864.237 and 2,068.395 twips.
+        let least = [tw(929); 5];
+        let asked = [tw(4055), tw(4566), tw(5076), tw(5586), tw(6096)];
+        let fit =
+            |variant| fit_columns_to_target(&least, &asked, tw(12_945), false, &rules(variant));
+        let widths = |twips: [i64; 5]| twips.map(tw).to_vec();
+        assert_eq!(
+            fit(NarrowingShares::TakesHalfUpFromLeft),
+            widths([2181, 2385, 2589, 2793, 2997])
+        );
+        for variant in [
+            NarrowingShares::LargestRemainder,
+            NarrowingShares::SharesHalfUpToLast,
+            NarrowingShares::TakesHalfUpFromRight,
+        ] {
+            assert_eq!(fit(variant), widths([2180, 2385, 2589, 2793, 2998]));
+        }
+        assert_eq!(
+            fit(NarrowingShares::SharesDownFromLast),
+            widths([2180, 2384, 2589, 2794, 2998])
+        );
+    }
+
+    #[test]
+    fn narrowing_shares_give_equal_fractions_out_by_form() {
+        // Three equal slacks of one twip and a room of two: each share is two thirds of a twip.
+        let least = [tw(100); 3];
+        let asked = [tw(101); 3];
+        let fit = |variant| fit_columns_to_target(&least, &asked, tw(302), false, &rules(variant));
+        let widths = |twips: [i64; 3]| twips.map(tw).to_vec();
+        for variant in [
+            NarrowingShares::LargestRemainder,
+            NarrowingShares::SharesHalfUpToLast,
+            NarrowingShares::TakesHalfUpFromRight,
+        ] {
+            assert_eq!(fit(variant), widths([101, 101, 100]));
+        }
+        for variant in [
+            NarrowingShares::TakesHalfUpFromLeft,
+            NarrowingShares::SharesDownFromLast,
+        ] {
+            assert_eq!(fit(variant), widths([100, 101, 101]));
         }
     }
 
     #[test]
     fn fit_columns_widens_shrinks_and_clamps_to_min() {
-        let wide = fit_columns_to_target(&[tw(100), tw(100)], &[tw(200), tw(600)], tw(1600), true);
-        assert_eq!(wide, vec![tw(400), tw(1200)]);
-        let shrunk =
-            fit_columns_to_target(&[tw(1000), tw(1000)], &[tw(5000), tw(3000)], tw(5000), true);
-        assert_eq!(shrunk, vec![tw(3000), tw(2000)]);
-        let floor =
-            fit_columns_to_target(&[tw(3000), tw(3000)], &[tw(4000), tw(4000)], tw(4000), true);
-        assert_eq!(floor, vec![tw(3000), tw(3000)]);
+        let rules = base_rules();
+        let fit = |least: [i64; 2], asked: [i64; 2], target| {
+            fit_columns_to_target(&least.map(tw), &asked.map(tw), tw(target), true, &rules)
+        };
+        assert_eq!(fit([100, 100], [200, 600], 1600), vec![tw(400), tw(1200)]);
+        assert_eq!(
+            fit([1000, 1000], [5000, 3000], 5000),
+            vec![tw(3000), tw(2000)]
+        );
+        assert_eq!(
+            fit([3000, 3000], [4000, 4000], 4000),
+            vec![tw(3000), tw(3000)]
+        );
     }
 
     #[test]

@@ -1358,6 +1358,11 @@ value = "EachCell"
 [quirks.PercentRest]
 value = "ByAsked"
 
+# A table of automatic layout that narrows rounds what each column gives up half up, from the
+# first column.
+[quirks.NarrowingShares]
+value = "TakesHalfUpFromLeft"
+
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.
 [quirks.FixedTableColumns]

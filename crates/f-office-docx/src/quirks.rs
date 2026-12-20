@@ -2612,6 +2612,52 @@ pub enum PercentRest {
 }
 quirk!(PercentRest: ByAsked, AsWithoutPercent);
 
+/// How the columns of a table of automatic layout that narrows, each kept at its least width,
+/// round their shares of the room above their least widths, shared in proportion to their slack
+/// (largest width less least width), to whole twips (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NarrowingShares {
+    /// What each column gives up of its slack is rounded to the nearest twip, a half up, and the
+    /// twips that the rounded sum has too many or too few are taken from or given back to the
+    /// columns one each, from the first. This keeps F-Office's existing pages rather than
+    /// asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    TakesHalfUpFromLeft,
+    /// Each share is cut down to whole twips, and the twips left go one each to the columns with
+    /// the largest fractions; of two equal fractions the first column's comes first.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    LargestRemainder,
+    /// Each share is rounded to the nearest twip, a half up, and the last column takes what the
+    /// rounded sum has too many or too few.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    SharesHalfUpToLast,
+    /// As `TakesHalfUpFromLeft`, with the twips taken or given back from the last column.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    TakesHalfUpFromRight,
+    /// Each share is cut down to whole twips, and the twips left go one each to the columns from
+    /// the last.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    SharesDownFromLast,
+}
+quirk!(
+    NarrowingShares: TakesHalfUpFromLeft,
+    LargestRemainder,
+    SharesHalfUpToLast,
+    TakesHalfUpFromRight,
+    SharesDownFromLast
+);
+
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10716,6 +10762,8 @@ pub struct Quirks {
     pub(crate) percent_cell_rounding: PercentCellRounding,
     /// See [`PercentRest`].
     pub(crate) percent_rest: PercentRest,
+    /// See [`NarrowingShares`].
+    pub(crate) narrowing_shares: NarrowingShares,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11600,6 +11648,7 @@ pub const NAMES: &[&str] = &[
     IndentLineRoom::NAME,
     PercentCellRounding::NAME,
     PercentRest::NAME,
+    NarrowingShares::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12090,6 +12139,7 @@ impl Quirks {
             indent_line_room: one(variant)?,
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
+            narrowing_shares: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12548,6 +12598,7 @@ impl Quirks {
             |quirks| chosen(quirks.indent_line_room),
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
+            |quirks| chosen(quirks.narrowing_shares),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),
