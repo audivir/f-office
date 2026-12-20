@@ -92,7 +92,7 @@ impl Layout<'_> {
         let (left, across) = (upright.left, upright.width);
         let row_top = top + slot.margins.top;
         let glyphs = if stands {
-            TurnedGlyphs::EastAsianUpright(upright_shift(self.device, row_top, left))
+            TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, left))
         } else {
             TurnedGlyphs::WithLine
         };
@@ -294,7 +294,7 @@ impl Layout<'_> {
 /// the cell's place across the page, so that its left side `left` turns onto the cell's text top
 /// `top` and its lines start on the frame's dot of `left`; the length takes that dot onto the
 /// page's dot of `top`, where a line's top goes to its dot (`Device::top_dot`).
-fn upright_shift(device: Device, top: Length, left: Length) -> Length {
+fn upright_shift(device: &Device, top: Length, left: Length) -> Length {
     let start = device.snap(device.line_start(left));
     device.top_dot(top) - top - (start - left)
 }

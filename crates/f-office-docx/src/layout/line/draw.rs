@@ -2293,38 +2293,7 @@ impl Layout<'_> {
                 items.push(Item::Glyphs(stood));
             }
             (Some(axis), Within::TurnedFrame(_, turn, kind)) => {
-                let bold_shift = if face.standing.synthetic_bold {
-                    self.shaper.upright_bold_shift(face.size)
-                } else {
-                    Length::ZERO
-                };
-                let fonts = self.shaper.fonts();
-                let across = decisions::upright_across(
-                    &self.context.quirks,
-                    &self.device,
-                    (glyphs.size, axis),
-                );
-                let quirks = &self.context.quirks;
-                let device = &self.device;
-                let shift = kind.shift();
-                items.extend(
-                    upright_east_asian(glyphs, across, turn, |glyph, index| {
-                        let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
-                        let top = fonts
-                            .vertical_origin_y(face.font, drawn)
-                            .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
-                        let place = upright_places.get(index).copied().unwrap_or(glyph.x);
-                        let top = decisions::upright_along(
-                            quirks,
-                            device,
-                            (face.size, top),
-                            (glyph.x, place, shift),
-                        );
-                        (drawn, top + bold_shift)
-                    })
-                    .into_iter()
-                    .map(Item::Glyphs),
-                );
+                items.extend(self.stand_upright(glyphs, face, (axis, turn, kind), upright_places));
             }
             _ => items.extend(super::color_emoji::expand_color_glyph_run(
                 self.shaper.fonts(),
@@ -2342,6 +2311,43 @@ impl Layout<'_> {
         } else {
             self.items.extend(items);
         }
+    }
+
+    /// The items that draw `glyphs`, a run of `face` in a line of a turned frame whose axis lies
+    /// `axis` above the baseline, turned onto the page by `turn` and with the frame's glyphs of
+    /// the kind `kind`: each glyph of the East Asian font side stands upright
+    /// ([`upright_east_asian`]), its origin where [`decisions::upright_along`] puts it from its
+    /// place on the device's dots in `places`.
+    fn stand_upright(
+        &self,
+        glyphs: GlyphRun,
+        face: &Face,
+        (axis, turn, kind): (Length, Turn, TurnedGlyphs),
+        places: &[Length],
+    ) -> Vec<Item> {
+        let bold_shift = if face.standing.synthetic_bold {
+            self.shaper.upright_bold_shift(face.size)
+        } else {
+            Length::ZERO
+        };
+        let fonts = self.shaper.fonts();
+        let quirks = &self.context.quirks;
+        let device = &self.device;
+        let across = decisions::upright_across(quirks, device, (glyphs.size, axis));
+        let shift = kind.shift();
+        upright_east_asian(glyphs, across, turn, |glyph, index| {
+            let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
+            let top = fonts
+                .vertical_origin_y(face.font, drawn)
+                .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
+            let place = places.get(index).copied().unwrap_or(glyph.x);
+            let top =
+                decisions::upright_along(quirks, device, (face.size, top), (glyph.x, place, shift));
+            (drawn, top + bold_shift)
+        })
+        .into_iter()
+        .map(Item::Glyphs)
+        .collect()
     }
 
     /// The places on the device's dots of the glyphs of `run`, with the moves of the font's
