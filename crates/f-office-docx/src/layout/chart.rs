@@ -293,7 +293,6 @@ impl ValueAxis {
             ChartGroup::Bubble(b) => {
                 Self::over_bubble(all.into_iter(), chart.scale, most, b.bubble_scale)
             }
-            ChartGroup::Scatter { .. } => Self::over_xy(all.into_iter(), chart.scale, most),
             ChartGroup::Radar(_) => Self::over_radar(all.into_iter(), chart.scale, most),
             _ => Self::over(all.into_iter(), chart.scale, most),
         }
@@ -356,20 +355,6 @@ impl ValueAxis {
         Self::over_with(values, set, most, (false, true))
     }
 
-    /// The value axis of a scatter chart (`valAx × valAx`), allowing zero-straddling automatic
-    /// axes whose needed span fits in `most` units to snap outward to `most + 1` whole steps.
-    pub(super) fn over_xy(
-        values: impl Iterator<Item = Decimal> + Clone,
-        set: SetScale,
-        most: i64,
-    ) -> Option<Self> {
-        if let Some(base) = set.log_base {
-            return Self::of_log(values, set, base);
-        }
-        let needs = AxisNeeds::of(values, set, (false, true, true))?;
-        Self::of_needs_with(&needs, most, true, set.reversed)
-    }
-
     /// The value axis of a bubble chart whose values are padded outward by half the bubble
     /// diameter share (`(3 / 20) * (bubble_scale / 100) * (max(0, max) - min(0, min))`) without
     /// extra percentage headroom, choosing the smallest unit whose needed span fits in `most`.
@@ -387,7 +372,7 @@ impl ValueAxis {
             Some(bounds) => AxisNeeds::of(bounds.into_iter(), set, (false, false, false))?,
             None => AxisNeeds::of(values, set, (false, false, false))?,
         };
-        Self::of_needs_with(&needs, most, true, set.reversed)
+        Self::of_needs(&needs, most, set.reversed)
     }
 
     /// The axis of [`Self::over`], clamping automatic headroom to `[-1, 1]` when `clamp_unit`
@@ -451,16 +436,11 @@ impl ValueAxis {
         Self::of_needs(&needs, most, chart.scale.reversed)
     }
 
-    /// The axis that `needs` ask for, whose automatic major unit takes at most `most` units.
+    /// The axis that `needs` ask for, choosing the smallest automatic major unit whose needed
+    /// span fits in `most` units (allowing outward snapping of two non-zero automatic ends to
+    /// yield `most + 1` intervals).
     fn of_needs(needs: &AxisNeeds, most: i64, reversed: bool) -> Option<Self> {
-        Self::of_needs_with(needs, most, false, reversed)
-    }
-
-    /// The axis that `needs` ask for; when `span_fit` holds and an automatic axis straddles zero,
-    /// accepts a unit whenever the needed span fits in `most` units even if snapping both ends
-    /// outward adds one interval.
-    fn of_needs_with(needs: &AxisNeeds, most: i64, span_fit: bool, reversed: bool) -> Option<Self> {
-        let (unit, (low, high, units)) = needs.unit_and_ends(most, span_fit)?;
+        let (unit, (low, high, units)) = needs.unit_and_ends(most)?;
         if units > i128::from(CHART_AXIS_STEP_LIMIT) {
             return None;
         }
@@ -1429,18 +1409,19 @@ impl AxisNeeds {
     }
 
     /// The major unit, and the axis' lowest and highest values and the units between them at
-    /// it: the set unit, or the smallest automatic one at which the axis takes at most `most`
-    /// units.
-    fn unit_and_ends(&self, most: i64, span_fit: bool) -> Option<(i128, (i128, i128, i128))> {
+    /// it: the set unit, or the smallest automatic one for which the needed span
+    /// `eff_high - eff_low` fits in at most `most` units.
+    fn unit_and_ends(&self, most: i64) -> Option<(i128, (i128, i128, i128))> {
         if let [_, _, Some(unit)] = self.set {
             return Some((unit, self.ends(unit)?));
         }
-        let straddles_zero = span_fit
-            && self.set[0].is_none()
-            && self.set[1].is_none()
-            && self.low < 0
-            && self.high > 0;
-        let need_span = self.high.checked_sub(self.low)?;
+        let eff_low = self.set[0].unwrap_or(self.low);
+        let eff_high = self.set[1].unwrap_or(self.high);
+        let need_span = eff_high.checked_sub(eff_low)?;
+        if need_span <= 0 {
+            return None;
+        }
+        let most = i128::from(most);
         (0_u32..)
             .map_while(|power| i128::from(TENTHS).checked_pow(power))
             .flat_map(|power| {
@@ -1448,26 +1429,37 @@ impl AxisNeeds {
             })
             .map_while(std::convert::identity)
             .find_map(|unit| {
-                let ends = self.ends(unit)?;
-                let fits = if straddles_zero {
-                    need_span <= unit.checked_mul(i128::from(most))?
-                } else {
-                    ends.2 <= i128::from(most)
-                };
-                fits.then_some((unit, ends))
+                let fits = need_span <= unit.checked_mul(most)?;
+                fits.then(|| Some((unit, self.ends(unit)?)))?
             })
     }
 
-    /// The axis' lowest and highest values at `unit`, each the set one or the needed one
-    /// rounded out to whole units from the lowest, and the units between them, rounded up;
-    /// `None` when the highest does not lie above the lowest.
+    /// The axis' lowest and highest values at `unit`, and the units between them, rounded up;
+    /// `None` when the highest does not lie above the lowest. When one bound is explicit and the
+    /// other is automatic, ticks anchor at the explicit bound and step outward by whole `unit`
+    /// multiples to cover the automatic bound (`low = set_high - ceil((set_high - low) / unit) *
+    /// unit`, mirroring `high = set_low + ceil((high - set_low) / unit) * unit`).
     fn ends(&self, unit: i128) -> Option<(i128, i128, i128)> {
         let [set_low, set_high, _] = self.set;
-        let low = set_low.map_or_else(|| self.low.div_euclid(unit).checked_mul(unit), Some)?;
-        let high = set_high.map_or_else(
-            || low.checked_add(units_up(self.high.checked_sub(low)?, unit)?.checked_mul(unit)?),
-            Some,
-        )?;
+        let (low, high) = match (set_low, set_high) {
+            (Some(low), Some(high)) => (low, high),
+            (Some(low), None) => {
+                let span = self.high.checked_sub(low)?;
+                let high = low.checked_add(units_up(span, unit)?.checked_mul(unit)?)?;
+                (low, high)
+            }
+            (None, Some(high)) => {
+                let span = high.checked_sub(self.low)?;
+                let low = high.checked_sub(units_up(span, unit)?.checked_mul(unit)?)?;
+                (low, high)
+            }
+            (None, None) => {
+                let low = self.low.div_euclid(unit).checked_mul(unit)?;
+                let span = self.high.checked_sub(low)?;
+                let high = low.checked_add(units_up(span, unit)?.checked_mul(unit)?)?;
+                (low, high)
+            }
+        };
         let units = units_up(high.checked_sub(low)?, unit)?;
         (high > low).then_some((low, high, units))
     }
@@ -3424,7 +3416,9 @@ impl Layout<'_> {
         let labels_below = below != BelowLines::Absent
             && !chart.axis_forms.category_hidden
             && !labels_above
-            && (axis.crossing_at_start() || chart.axis_forms.low_labels);
+            && (below == BelowLines::One
+                || axis.crossing_at_start()
+                || chart.axis_forms.low_labels);
         let mut plot = self.label_plot(
             chart,
             (left_widest, right_room),

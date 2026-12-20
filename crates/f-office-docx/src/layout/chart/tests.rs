@@ -4871,7 +4871,82 @@ fn stacks_positive_and_negative_segments_for_axis_bounds() {
     assert_eq!(segs.get(1, 1), Some((decimal("0"), decimal("5"))));
     assert_eq!(segs.get(2, 1), None);
     let axis = ValueAxis::of(&stacked).unwrap();
-    assert_eq!((axis.low, axis.high), (decimal("-4"), decimal("8")));
+    assert_eq!(
+        (axis.low, axis.high, axis.unit, axis.steps),
+        (decimal("-4"), decimal("7"), decimal("1"), 11)
+    );
+}
+
+#[test]
+fn fits_automatic_unit_by_needed_span_and_anchors_explicit_max_downward() {
+    use crate::chart::SetScale;
+
+    // Universal span-fit: need_span <= most * unit allows outward snapping of two non-zero
+    // automatic ends to yield `most + 1` intervals across straddling-zero and non-zero axes.
+    let auto = SetScale::default();
+    let cases = [
+        // Straddling zero at most = 10: need_span = 9.90 <= 10 -> unit = 1 (-1..10, 11 steps).
+        (&["-0.4", "4", "8.6"][..], auto, 10, ("-1", "10", "1", 11)),
+        // Just over most = 10: need_span = 10.12 > 10 -> unit = 2 (-2..10, 6 steps).
+        (&["-0.6", "4", "8.6"][..], auto, 10, ("-2", "10", "2", 6)),
+        // Non-zero positive at most = 10: need_span = 92.925 <= 100 -> unit = 10 (860..970, 11).
+        (&["898", "930", "957"][..], auto, 10, ("860", "970", "10", 11)),
+        // Non-zero positive at most = 7: need_span = 63.7875 <= 70 -> unit = 10 (380..460, 8).
+        (&["407", "425", "447.5"][..], auto, 7, ("380", "460", "10", 8)),
+        // Non-zero positive just over most = 7: need_span = 70.0875 > 70 -> unit = 20 (380..460, 4).
+        (&["403", "425", "447.5"][..], auto, 7, ("380", "460", "20", 4)),
+        // Non-zero negative mirror at most = 7 -> unit = 10 (-460..-380, 8).
+        (&["-447.5", "-425", "-407"][..], auto, 7, ("-460", "-380", "10", 8)),
+        // Straddling zero at most = 5: need_span = 4.95 <= 5 -> unit = 1 (-1..5, 6).
+        (&["-0.5", "2", "4"][..], auto, 5, ("-1", "5", "1", 6)),
+        // Straddling zero at most = 8: need_span = 15.95 <= 16 -> unit = 2 (-4..14, 9).
+        (&["-1.5", "6", "13"][..], auto, 8, ("-4", "14", "2", 9)),
+        // Explicit c:max + auto c:min steps downward from c:max by whole major units.
+        (
+            &["1", "2", "4"][..],
+            SetScale {
+                max: Some(decimal("4.3")),
+                ..auto
+            },
+            10,
+            ("-0.2", "4.3", "0.5", 9),
+        ),
+        (
+            &["1", "5", "9"][..],
+            SetScale {
+                max: Some(decimal("10.5")),
+                ..auto
+            },
+            10,
+            ("-1.5", "10.5", "2", 6),
+        ),
+        (
+            &["-0.3", "2", "4"][..],
+            SetScale {
+                max: Some(decimal("4.3")),
+                ..auto
+            },
+            7,
+            ("-0.7", "4.3", "1", 5),
+        ),
+        (
+            &["407", "425", "447"][..],
+            SetScale {
+                max: Some(decimal("453")),
+                ..auto
+            },
+            8,
+            ("383", "453", "10", 7),
+        ),
+    ];
+    for (vals, scale, most, (lo, hi, unit, steps)) in cases {
+        let axis = ValueAxis::over(vals.iter().map(|s| decimal(s)), scale, most).unwrap();
+        assert_eq!(
+            (axis.low, axis.high, axis.unit, axis.steps),
+            (decimal(lo), decimal(hi), decimal(unit), steps),
+            "vals={vals:?} scale={scale:?} most={most}"
+        );
+    }
 }
 
 #[test]
@@ -13053,9 +13128,9 @@ fn lays_out_negative_x_scatter_charts() {
     };
     use crate::quirks::{ChartDataLabels, ChartScatter};
 
-    // Zero-straddling scatter axes accept a unit whose needed span fits in `most`
+    // Zero-straddling axes accept a unit whose needed span fits in `most`
     // even when snapping both ends outward yields `most + 1` steps.
-    let xy_axis = ValueAxis::over_xy(
+    let xy_axis = ValueAxis::over(
         [decimal("-4"), decimal("5")].into_iter(),
         SetScale::default(),
         10,

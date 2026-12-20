@@ -45,7 +45,7 @@ impl Layout<'_> {
             Some(scale) => {
                 ValueAxis::over_bubble(x_values.iter().flatten().copied(), x_scale, most, scale)?
             }
-            None => ValueAxis::over_xy(x_values.iter().flatten().copied(), x_scale, most)?,
+            None => ValueAxis::over(x_values.iter().flatten().copied(), x_scale, most)?,
         };
         axis.apply_cross_between(chart.scatter_cross_between.y_between);
         let right = self.scatter_plot_right(chart, &props, &axis, (frame, plot), manual_inner)?;
