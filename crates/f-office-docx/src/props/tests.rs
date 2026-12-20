@@ -375,13 +375,7 @@ fn reads_shading_with_its_pattern() {
     );
 }
 
-#[test]
-fn resolves_theme_colors_tints_and_shades_on_shading() {
-    use crate::quirks::ShadingOverride;
-    use crate::reader::settings::OwnShadings;
-    use f_office_drawingml::color::SchemeColors;
-    use f_office_paint::Rgb;
-
+fn shading_test_scheme() -> f_office_drawingml::color::SchemeColors {
     let theme = Document::parse(
         format!(
             r#"<a:clrScheme xmlns:a="{}"><a:accent1><a:srgbClr val="4472C4"/></a:accent1><a:accent2><a:srgbClr val="ED7D31"/></a:accent2><a:accent3><a:srgbClr val="A5A5A5"/></a:accent3><a:accent6><a:srgbClr val="70AD47"/></a:accent6></a:clrScheme>"#,
@@ -391,19 +385,99 @@ fn resolves_theme_colors_tints_and_shades_on_shading() {
         &Limits::default(),
     )
     .unwrap();
-    let scheme = SchemeColors::read(
+    f_office_drawingml::color::SchemeColors::read(
         &theme,
         theme.root().unwrap(),
         &mut f_office_warnings::Warnings::new(),
-    );
+    )
+}
 
+#[test]
+fn resolves_theme_colors_tints_and_shades_on_shading() {
+    let scheme = shading_test_scheme();
     let shading_full = |attributes: &str| {
         let doc = parse(&format!("<w:shd {attributes}/>"));
         let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
         let mut reader = PartReader::new(&doc).with_scheme(scheme);
         super::read_shading_full(&mut reader, shd)
     };
-    let own_shading = |attributes: &str| {
+    let cases = [
+        (
+            r#"w:val="clear" w:color="auto" w:fill="auto" w:themeFill="accent1""#,
+            Some(Color::Rgb([0x44, 0x72, 0xC4])),
+        ),
+        (
+            r#"w:val="clear" w:fill="FF0000" w:themeFill="accent2""#,
+            Some(Color::Rgb([0xED, 0x7D, 0x31])),
+        ),
+        (
+            r#"w:val="clear" w:themeFill="accent2" w:themeFillTint="40""#,
+            Some(Color::Rgb([250, 222, 203])),
+        ),
+        (
+            r#"w:val="clear" w:themeFill="accent1" w:themeFillShade="80""#,
+            Some(Color::Rgb([31, 56, 100])),
+        ),
+        (
+            r#"w:val="clear" w:fill="FBE4D5" w:themeFill="accent2" w:themeFillTint="33""#,
+            Some(Color::Rgb([251, 228, 213])),
+        ),
+        (
+            r#"w:val="clear" w:fill="FF0000" w:themeFill="accent4""#,
+            Some(Color::Rgb([255, 0, 0])),
+        ),
+        (r#"w:val="clear" w:fill="FF0000" w:themeFill="none""#, None),
+        (
+            r#"w:val="solid" w:color="auto" w:themeColor="accent3" w:themeTint="80" w:fill="FFFFFF""#,
+            Some(Color::Rgb([209, 209, 209])),
+        ),
+        (
+            r#"w:val="pct25" w:color="1F4E79" w:fill="auto" w:themeFill="accent2" w:themeFillTint="40""#,
+            Some(Color::Rgb([195, 186, 182])),
+        ),
+        (
+            r#"w:val="solid" w:color="FF0000" w:themeColor="none" w:fill="FFFFFF""#,
+            Some(Color::Rgb([0, 0, 0])),
+        ),
+    ];
+    for (attributes, expected) in cases {
+        assert_eq!(shading_full(attributes), (expected, None), "{attributes}");
+    }
+}
+
+#[test]
+fn resolves_theme_colors_on_pattern_and_override_shading() {
+    use crate::quirks::ShadingOverride;
+    use crate::reader::settings::OwnShadings;
+    use f_office_paint::Rgb;
+
+    let scheme = shading_test_scheme();
+    let doc = parse(
+        r#"<w:shd w:val="horzCross" w:color="auto" w:themeColor="accent1" w:fill="auto" w:themeFill="accent1" w:themeFillShade="80"/>"#,
+    );
+    let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
+    let (pat_color, pat) =
+        super::read_shading_full(&mut PartReader::new(&doc).with_scheme(scheme), shd);
+    assert_eq!(pat_color, Some(Color::Auto));
+    let pat = pat.expect("expected stripe/cross pattern");
+    assert_eq!(
+        pat.foreground,
+        Rgb {
+            r: 68,
+            g: 114,
+            b: 196
+        }
+    );
+    assert_eq!(
+        pat.background,
+        Rgb {
+            r: 31,
+            g: 56,
+            b: 100
+        }
+    );
+
+    let own = |attributes: &str| {
         let doc = parse(&format!("<w:shd {attributes}/>"));
         let shd = doc.child_elements(doc.root().unwrap()).next().unwrap();
         let mut reader = PartReader::new(&doc)
@@ -411,73 +485,11 @@ fn resolves_theme_colors_tints_and_shades_on_shading() {
             .with_own_shadings(OwnShadings::with(ShadingOverride::AnyShading));
         super::read_own_shading_full(&mut reader, shd)
     };
-    let fill = |r, g, b| (Some(Color::Rgb([r, g, b])), None);
-
-    // Theme fill overrides auto, omitted, and disagreeing literal hex values.
     assert_eq!(
-        shading_full(r#"w:val="clear" w:color="auto" w:fill="auto" w:themeFill="accent1""#),
-        fill(0x44, 0x72, 0xC4)
+        own(r#"w:val="clear" w:color="auto" w:themeColor="accent6" w:fill="auto""#),
+        (Some(Color::Rgb([255, 255, 255])), None)
     );
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:fill="FF0000" w:themeFill="accent2""#),
-        fill(0xED, 0x7D, 0x31)
-    );
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:themeFill="accent2" w:themeFillTint="40""#),
-        fill(250, 222, 203)
-    );
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:themeFill="accent1" w:themeFillShade="80""#),
-        fill(31, 56, 100)
-    );
-    // Saved literal hex within 1 step of computed theme color is preserved.
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:fill="FBE4D5" w:themeFill="accent2" w:themeFillTint="33""#),
-        fill(251, 228, 213)
-    );
-    // Missing scheme slot falls back to literal hex; explicit `none` clears to automatic.
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:fill="FF0000" w:themeFill="accent4""#),
-        fill(255, 0, 0)
-    );
-    assert_eq!(
-        shading_full(r#"w:val="clear" w:fill="FF0000" w:themeFill="none""#),
-        (None, None)
-    );
-    // Solid and percent patterns resolve theme foreground and background colors.
-    assert_eq!(
-        shading_full(
-            r#"w:val="solid" w:color="auto" w:themeColor="accent3" w:themeTint="80" w:fill="FFFFFF""#
-        ),
-        fill(209, 209, 209)
-    );
-    assert_eq!(
-        shading_full(
-            r#"w:val="pct25" w:color="1F4E79" w:fill="auto" w:themeFill="accent2" w:themeFillTint="40""#
-        ),
-        fill(195, 186, 182)
-    );
-    assert_eq!(
-        shading_full(
-            r#"w:val="solid" w:color="FF0000" w:themeColor="none" w:fill="FFFFFF""#
-        ),
-        fill(0, 0, 0)
-    );
-    // Stripe/cross patterns resolve both theme foreground and theme background.
-    let (pat_color, pat) = shading_full(
-        r#"w:val="horzCross" w:color="auto" w:themeColor="accent1" w:fill="auto" w:themeFill="accent1" w:themeFillShade="80""#,
-    );
-    assert_eq!(pat_color, Some(Color::Auto));
-    let pat = pat.expect("expected stripe/cross pattern");
-    assert_eq!(pat.foreground, Rgb { r: 68, g: 114, b: 196 });
-    assert_eq!(pat.background, Rgb { r: 31, g: 56, b: 100 });
-    // Clear shading with automatic fill and a theme foreground counts as an own foreground
-    // color under AnyShading (white override), while `nil` leaves inherited shading alone.
-    assert_eq!(
-        own_shading(r#"w:val="clear" w:color="auto" w:themeColor="accent6" w:fill="auto""#),
-        fill(255, 255, 255)
-    );
-    assert_eq!(own_shading(r#"w:val="nil" w:themeFill="accent1""#), (None, None));
+    assert_eq!(own(r#"w:val="nil" w:themeFill="accent1""#), (None, None));
 }
 
 #[test]
