@@ -2614,7 +2614,7 @@ impl TableGrid<'_> {
             return Some(column.width + end.margins.left - indent - self.edge_shift(rules));
         }
         let (left, right) = outer_room_edges(first, end, rules);
-        let shift = self.indent_shift(rules);
+        let shift = self.indent_shift(rules, column.cell.is_some());
         if !rules.aligns_table_edge() {
             if self.props.alignment == Some(TableAlignment::Center) {
                 return Some(column.width + left + right - indent);

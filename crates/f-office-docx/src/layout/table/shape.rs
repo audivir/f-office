@@ -637,7 +637,7 @@ impl<'t> TableGrid<'t> {
                 if column.cell.is_some() {
                     indent = indent.max(Length::ZERO);
                 }
-                left + indent + self.indent_shift(rules)
+                left + indent + self.indent_shift(rules, column.cell.is_some())
             }
         }
     }
@@ -767,7 +767,7 @@ impl<'t> TableGrid<'t> {
         if !floating {
             return match align {
                 Align::Center => self
-                    .leading_shift(rules)
+                    .leading_shift(rules, false)
                     .map_or(Length::ZERO, |shift| shift.div_toward_zero(2)),
                 _ => Length::ZERO,
             };
@@ -858,30 +858,35 @@ impl<'t> TableGrid<'t> {
     /// How far the first grid line of a table in the text at its leading edge lies in from its
     /// indent (`rules`): [`Self::leading_shift`] for a right-to-left table where the target
     /// takes it, else [`Self::edge_shift`].
-    pub(super) fn indent_shift(&self, rules: ModeRules) -> Length {
-        self.leading_shift(rules)
+    pub(super) fn indent_shift(&self, rules: ModeRules, nested: bool) -> Length {
+        self.leading_shift(rules, nested)
             .unwrap_or_else(|| self.edge_shift(rules))
     }
 
     /// How far the leading grid line of a right-to-left table at its leading edge lies in from
     /// the indent from mode 15 (`rules`), where the target places it by the lines of its first
     /// row's first and last cell: half the first cell's line at the leading edge, its own or
-    /// else the table's, plus half the last cell's line that the file calls left, its own or
-    /// else the table's vertical line between cells, which in a row of one cell is the line at
-    /// the leading edge again. `None` for another table, before mode 15 and where the target
-    /// takes the rule of a table from the left ([`Self::edge_shift`]).
+    /// else the table's, plus — for a top-level (non-`nested`) table — half the last cell's line
+    /// that the file calls left, its own or else the table's vertical line between cells, which
+    /// in a row of one cell is the line at the leading edge again. `None` for another table,
+    /// before mode 15 and where the target takes the rule of a table from the left
+    /// ([`Self::edge_shift`]).
     ///
     /// The slots of a right-to-left table are mirrored: a cell's line that the file calls left
     /// is on its slot's right.
-    fn leading_shift(&self, rules: ModeRules) -> Option<Length> {
+    fn leading_shift(&self, rules: ModeRules, nested: bool) -> Option<Length> {
         if !self.right_to_left() || !rules.aligns_table_edge() {
             return None;
         }
         let slots = self.build_slots(0, PageEdges::default());
         let (first, last) = (slots.first()?, slots.last()?);
         self.table_rules.leading_and_inside(|| {
-            width(first.borders.right).div_toward_zero(2)
-                + width(last.own_borders.right).div_toward_zero(2)
+            let leading = width(first.borders.right).div_toward_zero(2);
+            if nested {
+                leading
+            } else {
+                leading + width(last.own_borders.right).div_toward_zero(2)
+            }
         })
     }
 
@@ -1918,14 +1923,21 @@ impl<'t> TableGrid<'t> {
         }
     }
 
-    /// The lines of the table's own outline in a row, for a table with cell spacing.
+    /// The lines of the table's own outline in a row, for a table with cell spacing. In a
+    /// right-to-left (`w:bidiVisual`) table, `left` and `right` mirror onto the visual right and
+    /// left edges respectively.
     pub(super) fn outline(&self, row: usize) -> Sides<Option<Border>> {
         let borders = self.row_borders(row);
+        let (left, right) = if self.right_to_left() {
+            (borders.right, borders.left)
+        } else {
+            (borders.left, borders.right)
+        };
         Sides {
             top: self.side_border(borders.top),
-            left: self.side_border(borders.left),
+            left: self.side_border(left),
             bottom: self.side_border(borders.bottom),
-            right: self.side_border(borders.right),
+            right: self.side_border(right),
         }
     }
 

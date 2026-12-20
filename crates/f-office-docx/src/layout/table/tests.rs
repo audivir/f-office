@@ -504,6 +504,96 @@ fn moves_a_right_to_left_table_in_by_the_lines_of_its_first_and_last_cell_where_
 }
 
 #[test]
+fn nested_right_to_left_table_shifts_by_leading_border_without_inside_v() {
+    let inner_bdr = r#"<w:tblBorders><w:top w:val="single" w:sz="24"/><w:left w:val="single" w:sz="24"/><w:bottom w:val="single" w:sz="24"/><w:right w:val="single" w:sz="24"/><w:insideH w:val="single" w:sz="12"/><w:insideV w:val="single" w:sz="12"/></w:tblBorders>"#;
+    let inner_nil_inside = r#"<w:tblBorders><w:top w:val="single" w:sz="24"/><w:left w:val="single" w:sz="24"/><w:bottom w:val="single" w:sz="24"/><w:right w:val="single" w:sz="24"/><w:insideH w:val="single" w:sz="12"/><w:insideV w:val="nil"/></w:tblBorders>"#;
+    let x_nested = |bdr: &str| {
+        let inner = table(
+            &format!(r#"<w:bidiVisual/><w:tblInd w:w="360" w:type="dxa"/>{bdr}"#),
+            &[2000, 2000],
+            &[("", &[&p("a"), &p("b")])],
+        );
+        let cell_body = format!("{inner}{}", p(""));
+        let outer = table(
+            &format!(
+                r#"<w:tblBorders><w:top {SINGLE}/><w:left {SINGLE}/><w:bottom {SINGLE}/><w:right {SINGLE}/></w:tblBorders>"#
+            ),
+            &[6000],
+            &[("", &[&cell_body])],
+        );
+        let target = crate::layout::testing::target_at(600, |configuration| {
+            configuration.with_variant(RightToLeftEdge::LeadingAndInside)
+        });
+        let pass = pass_with(
+            &outer,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        );
+        x_du(find(&pass.list, 'b').1)
+    };
+    // Inside a table cell, a nested RTL table shifts by half its leading border alone; changing
+    // insideV from 1.5 pt (sz=12) to nil does not move the nested table.
+    assert_eq!(x_nested(inner_bdr), x_nested(inner_nil_inside));
+}
+
+#[test]
+fn spaced_right_to_left_table_draws_mirrored_outer_outline_across_visual_span() {
+    let props = concat!(
+        r#"<w:bidiVisual/><w:tblCellSpacing w:w="80" w:type="dxa"/>"#,
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:color="00B050"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:color="C00000"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:color="ED7D31"/>"#,
+        r#"<w:right w:val="single" w:sz="18" w:color="1F4E79"/>"#,
+        r#"<w:insideH w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"<w:insideV w:val="single" w:sz="4" w:color="808080"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let body = table(
+        props,
+        &[2400, 2400, 2400],
+        &[("", &[&p("a"), &p("b"), &p("c")])],
+    );
+    let target = crate::layout::testing::target_at(600, |configuration| {
+        configuration.with_variant(RightToLeftEdge::LeadingAndInside)
+    });
+    let pass = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    let rects = |rgb: [u8; 3]| -> Vec<(i64, i64)> {
+        pass.list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) if [r.color.r, r.color.g, r.color.b] == rgb => {
+                    Some((r.x.units(), r.width.units()))
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    let top_green = rects([0x00, 0xB0, 0x50]);
+    let bottom_orange = rects([0xED, 0x7D, 0x31]);
+    let red_from_left = rects([0xC0, 0x00, 0x00]);
+    let blue_from_right = rects([0x1F, 0x4E, 0x79]);
+    let outer_red_x = red_from_left.iter().map(|&(x, _)| x).max().unwrap();
+    let outer_blue_x = blue_from_right.iter().map(|&(x, _)| x).min().unwrap();
+    let outer_green_w = top_green.iter().map(|&(_, w)| w).max().unwrap();
+    let min_span = Length::from_twips(7000).unwrap().units();
+    // Top and bottom outer lines are drawn with positive width across the table.
+    assert!(outer_green_w > min_span);
+    assert!(!bottom_orange.is_empty());
+    // w:left (red) mirrors to the visual right edge; w:right (blue) mirrors to the visual left.
+    assert!(outer_red_x > outer_blue_x + min_span);
+}
+
+#[test]
 fn moves_a_floating_right_to_left_table_left_by_the_line_of_its_last_cell_where_the_quirk_says() {
     let line = |side: &str, eighths: u32| {
         if eighths == 0 {

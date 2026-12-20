@@ -988,7 +988,11 @@ impl Layout<'_> {
         (opening, end): (Option<Border>, OutlineEnd),
         spacing: Length,
     ) -> Option<OutlineFrame> {
-        let (first, last) = (slots.first()?, slots.last()?);
+        let (left_slot, right_slot) = if shape.grid.right_to_left() {
+            (slots.last()?, slots.first()?)
+        } else {
+            (slots.first()?, slots.last()?)
+        };
         let (lines, order) = self.outline_lines(shape, index, (opening, end));
         // Each side line is cut at the text top of the cell beside it, within the row.
         let device = self.device;
@@ -997,9 +1001,9 @@ impl Layout<'_> {
             self.box_text_top(slot, top)
                 .clamp(device.snap(top), row_end)
         };
-        let cuts = [at(first), at(last)];
-        let mut x0 = first.left - width(lines.left).div_toward_zero(2);
-        let mut x1 = last.right + width(lines.right).div_toward_zero(2);
+        let cuts = [at(left_slot), at(right_slot)];
+        let mut x0 = left_slot.left - width(lines.left).div_toward_zero(2);
+        let mut x1 = right_slot.right + width(lines.right).div_toward_zero(2);
         // Where the cells' boxes touch and the target places their lines by their inner edges,
         // the table's top, the row's bottom and the outer edge of the line below the table lie
         // on their nearest dots, the line below is drawn up from that edge, and the lines across
@@ -1009,7 +1013,7 @@ impl Layout<'_> {
         let top = if on_dots {
             x0 = device.snap(x0);
             if let Some(right) = lines.right.filter(|border| border.lines().len() == 1) {
-                x1 = device.snap(last.right - right.width.div_toward_zero(2))
+                x1 = device.snap(right_slot.right - right.width.div_toward_zero(2))
                     + device.table_line_thickness(right.width);
             }
             device.snap(top)
@@ -1024,7 +1028,7 @@ impl Layout<'_> {
             lines,
             order,
             across: (x0, x1),
-            centers: (first.left, last.right),
+            centers: (left_slot.left, right_slot.right),
             top,
             bottom,
             closing_top,
@@ -1154,11 +1158,21 @@ impl Layout<'_> {
         part: OutlinePart,
     ) {
         let device = self.device;
-        let cuts: Vec<Length> = slots
-            .iter()
-            .take(slots.len().saturating_sub(1))
-            .map(|slot| device.snap(slot.right))
-            .collect();
+        let interior = slots.len().saturating_sub(1);
+        let cuts: Vec<Length> = if shape.grid.right_to_left() {
+            slots
+                .iter()
+                .rev()
+                .take(interior)
+                .map(|slot| device.snap(slot.right))
+                .collect()
+        } else {
+            slots
+                .iter()
+                .take(interior)
+                .map(|slot| device.snap(slot.right))
+                .collect()
+        };
         if part == OutlinePart::Head {
             let place = frame.place(&device, frame.bottom - frame.top, frame.bottom);
             let bands = self.outline_bands(frame, &place, part);
