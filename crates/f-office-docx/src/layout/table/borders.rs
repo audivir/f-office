@@ -1935,27 +1935,7 @@ impl Layout<'_> {
                 limit: crate::warnings::Limit::DashedItems,
             });
         }
-        // The junction squares, and the square of each cut at a cell, which has no sides and
-        // keeps its line's color.
-        for square in squares
-            .iter()
-            .chain(cell_cuts.iter().map(|cell_cut| &cell_cut.square))
-        {
-            if let Some(color) = joints::square_color(&joints, square) {
-                let b = square.edges;
-                let rect = Item::Rect(Rect {
-                    x: b.left,
-                    y: b.top,
-                    width: b.width(),
-                    height: b.height(),
-                    color,
-                });
-                placed.extend(std::iter::repeat_n(
-                    (b, Direction::Across, rect),
-                    square.count,
-                ));
-            }
-        }
+        placed.extend(placed_squares(&squares, &cell_cuts, &joints));
         if owned {
             in_drawing_order(&mut placed);
         }
@@ -2544,6 +2524,35 @@ fn junctions(
         }
     }
     squares
+}
+
+/// The junction squares `squares`, and the square of each cut at a cell of `cell_cuts`, which
+/// has no sides and keeps its line's color, each with its edges as often as it is drawn, but
+/// none that the joints `joints` of a nested table leave out ([`joints::square_color`]).
+fn placed_squares<'a>(
+    squares: &'a [Junction],
+    cell_cuts: &'a [CellCut],
+    joints: &'a [joints::Joint],
+) -> impl Iterator<Item = (Edges<Length>, Direction, Item)> + 'a {
+    squares
+        .iter()
+        .chain(cell_cuts.iter().map(|cell_cut| &cell_cut.square))
+        .filter_map(|square| {
+            let color = joints::square_color(joints, square)?;
+            let b = square.edges;
+            let rect = Item::Rect(Rect {
+                x: b.left,
+                y: b.top,
+                width: b.width(),
+                height: b.height(),
+                color,
+            });
+            Some(std::iter::repeat_n(
+                (b, Direction::Across, rect),
+                square.count,
+            ))
+        })
+        .flatten()
 }
 
 /// Puts the pieces and the junction squares of a row's lines `placed`, each with its edges and
