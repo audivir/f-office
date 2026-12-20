@@ -1732,6 +1732,12 @@ impl<'t> TableGrid<'t> {
         own
     }
 
+    /// The drawn border of a border side, applying this table's target border rules.
+    fn side_border(&self, side: Option<Side>) -> Option<Border> {
+        side.and_then(Side::line)
+            .map(|border| self.table_rules.table_border(border))
+    }
+
     /// The resolved diagonal borders (`w:tl2br` and `w:tr2bl`) of the cell of `span` in row
     /// `row`, cascading from the table style's base `w:tcPr/w:tcBorders`, through any active
     /// `w:tblStylePr` regions, down to the cell's own `w:tcBorders`.
@@ -1742,13 +1748,9 @@ impl<'t> TableGrid<'t> {
             ..TableBorders::default()
         };
         diag.apply(&self.own_sides(row, span));
-        let resolve = |side: Option<Side>| {
-            side.and_then(Side::line)
-                .map(|border| self.table_rules.table_border(border))
-        };
         Diagonals {
-            tl2br: resolve(diag.tl2br),
-            tr2bl: resolve(diag.tr2bl),
+            tl2br: self.side_border(diag.tl2br),
+            tr2bl: self.side_border(diag.tr2bl),
         }
     }
 
@@ -1881,15 +1883,11 @@ impl<'t> TableGrid<'t> {
     /// The lines of the table's own outline in a row, for a table with cell spacing.
     pub(super) fn outline(&self, row: usize) -> Sides<Option<Border>> {
         let borders = self.row_borders(row);
-        let line = |side: Option<Side>| {
-            side.and_then(Side::line)
-                .map(|border| self.table_rules.table_border(border))
-        };
         Sides {
-            top: line(borders.top),
-            left: line(borders.left),
-            bottom: line(borders.bottom),
-            right: line(borders.right),
+            top: self.side_border(borders.top),
+            left: self.side_border(borders.left),
+            bottom: self.side_border(borders.bottom),
+            right: self.side_border(borders.right),
         }
     }
 
