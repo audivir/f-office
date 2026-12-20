@@ -1814,7 +1814,7 @@ fn fit_autofit_columns(
     preferred: Option<Length>,
     room: Length,
     is_nested: bool,
-    rules: TableRules,
+    rules: &TableRules,
 ) -> Vec<Length> {
     let asked_raw: Vec<Length> = specs.iter().map(ColumnSpec::effective_asked).collect();
     let target = if let Some(w) = preferred {
@@ -1856,7 +1856,7 @@ fn fit_percent_tier(
     min_w: &[Length],
     min_total: Length,
     target: Length,
-    rules: TableRules,
+    rules: &TableRules,
 ) -> Option<Vec<Length>> {
     let has_pct = specs.iter().any(|c| c.asked.is_pct());
     let has_non_pct = specs.iter().any(|c| !c.asked.is_pct());
@@ -1905,7 +1905,7 @@ fn fit_mixed_percent_tier(
     min_w: &[Length],
     min_total: Length,
     target: Length,
-    rules: TableRules,
+    rules: &TableRules,
 ) -> Option<Vec<Length>> {
     let pct_indices: Vec<usize> = specs
         .iter()
@@ -1958,7 +1958,7 @@ fn fit_other_columns_around_pct(
     (pct_indices, other_indices): (&[usize], &[usize]),
     target: Length,
     rem: Length,
-    rules: TableRules,
+    rules: &TableRules,
 ) -> Vec<Length> {
     let other_specs: Vec<ColumnSpec> = other_indices
         .iter()
@@ -2502,7 +2502,7 @@ impl TableGrid<'_> {
             preferred,
             room,
             column.cell.is_some(),
-            self.table_rules,
+            &self.table_rules,
         )
     }
 
@@ -3114,7 +3114,7 @@ mod tests {
             Some(tw(8000)),
             tw(9360),
             false,
-            rules(PercentRest::ByAsked),
+            &rules(PercentRest::ByAsked),
         );
         assert_eq!(out, vec![tw(2000), tw(6000)]);
     }
@@ -3158,7 +3158,7 @@ mod tests {
                 Some(tw(9344)),
                 tw(9360),
                 false,
-                rules(rest),
+                &rules(rest),
             )
         };
         assert_eq!(
