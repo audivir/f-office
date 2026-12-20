@@ -74,7 +74,6 @@ use crate::quirks::SpacedBoxSides;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
-use crate::quirks::TwipsOverWidth;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
@@ -1803,28 +1802,6 @@ impl TableRules {
             LeftLineRoom::Exact => exact,
             // quirk: LeftLineRoom::UpToTwip (src/quirks.rs)
             LeftLineRoom::UpToTwip => whole,
-        }
-    }
-
-    /// The widths that the columns of a table of automatic layout take where its columns that
-    /// ask for a width and the least widths of its columns that ask for nothing do not fit the
-    /// width that they share, and the target keeps the columns that ask for nothing at their
-    /// least widths and narrows the others to the rest in proportion to their slack: as
-    /// `by_fit` gives them, from each column's width as the fit takes it
-    /// (`TwipsOverWidth::TwipsBySlack`), or as `by_cells` gives them, from the widths of its
-    /// cells alone (`TwipsByCellWidth`). `None` where every column narrows in proportion to its
-    /// slack.
-    pub(in crate::layout) fn narrowed_asked_columns<T>(
-        self,
-        by_fit: impl FnOnce() -> Option<T>,
-        by_cells: impl FnOnce() -> Option<T>,
-    ) -> Option<T> {
-        match self.0.twips_over_width {
-            TwipsOverWidth::AllBySlack => None,
-            // quirk: TwipsOverWidth::TwipsBySlack (src/quirks.rs)
-            TwipsOverWidth::TwipsBySlack => by_fit(),
-            // quirk: TwipsOverWidth::TwipsByCellWidth (src/quirks.rs)
-            TwipsOverWidth::TwipsByCellWidth => by_cells(),
         }
     }
 

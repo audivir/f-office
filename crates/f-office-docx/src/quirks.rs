@@ -2604,8 +2604,7 @@ pub enum PercentRest {
     /// As the columns of a table without percent columns share the table's width: a column that
     /// asks for twips keeps the larger of its width and its least width, and the columns that
     /// ask for nothing share what is left, where the columns in twips and the least widths of
-    /// the others fit the rest; where they do not, as `TwipsOverWidth` says, or else as
-    /// `ByAsked`.
+    /// the others fit the rest; else as `ByAsked`.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -2634,39 +2633,6 @@ pub enum LeftLineRoom {
     UpToTwip,
 }
 quirk!(LeftLineRoom: Exact, UpToTwip);
-
-/// How the columns that ask for a width (`w:tcW` of type `dxa`) of a table of automatic layout
-/// narrow where they, each at the larger of its width and its least width, and the least widths
-/// of the columns that ask for nothing do not fit the width that they share, while every
-/// column's least width fits: the rest beside its percent columns, the table's preferred width,
-/// or its room (`layout/table/columns.rs`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum TwipsOverWidth {
-    /// Every column keeps its least width, and the columns give up what they ask for above the
-    /// width in proportion to their slack, the columns that ask for a width with the columns
-    /// that ask for nothing. This keeps F-Office's existing pages rather than asserting a
-    /// behavior of the targets that choose it.
-    ///
-    /// - class: undocumented
-    /// - status: derived
-    #[default]
-    AllBySlack,
-    /// The columns that ask for nothing keep their least widths, and the columns that ask for a
-    /// width give up the rest in proportion to their slack: each column's width as the fit takes
-    /// it (the larger of its width, the largest width of its cells that ask for nothing and its
-    /// least width) less its least width.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    TwipsBySlack,
-    /// As `TwipsBySlack`, but each column that asks for a width narrows from the larger of its
-    /// width and its least width alone, also where its cells that ask for nothing are wider.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    TwipsByCellWidth,
-}
-quirk!(TwipsOverWidth: AllBySlack, TwipsBySlack, TwipsByCellWidth);
 
 /// How wide a table of automatic layout without a preferred width (`w:tblW` absent or `auto`)
 /// whose cells ask for a percent (`w:tcW` of type `pct`) is. Its implied width is the largest of
@@ -10799,8 +10765,6 @@ pub struct Quirks {
     pub(crate) percent_rest: PercentRest,
     /// See [`LeftLineRoom`].
     pub(crate) left_line_room: LeftLineRoom,
-    /// See [`TwipsOverWidth`].
-    pub(crate) twips_over_width: TwipsOverWidth,
     /// See [`ImpliedTableWidth`].
     pub(crate) implied_table_width: ImpliedTableWidth,
     /// See [`FixedTableColumns`].
@@ -11688,7 +11652,6 @@ pub const NAMES: &[&str] = &[
     PercentCellRounding::NAME,
     PercentRest::NAME,
     LeftLineRoom::NAME,
-    TwipsOverWidth::NAME,
     ImpliedTableWidth::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
@@ -12181,7 +12144,6 @@ impl Quirks {
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
             left_line_room: one(variant)?,
-            twips_over_width: one(variant)?,
             implied_table_width: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
@@ -12642,7 +12604,6 @@ impl Quirks {
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
             |quirks| chosen(quirks.left_line_room),
-            |quirks| chosen(quirks.twips_over_width),
             |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),

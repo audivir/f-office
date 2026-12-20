@@ -1464,13 +1464,6 @@ value = "AsWithoutPercent"
 [quirks.LeftLineRoom]
 value = "UpToTwip"
 
-# Where the columns that ask for a width of a table of automatic layout and the least widths of
-# the columns that ask for nothing do not fit the width that they share, the columns that ask
-# for nothing keep their least widths and the others narrow to the rest in proportion to their
-# slack.
-[quirks.TwipsOverWidth]
-value = "TwipsBySlack"
-
 # A table of automatic layout without a preferred width whose cells ask for a percent is as wide
 # as its percent columns and the other columns imply, at most the room, and its columns fit that
 # width as a preferred width.
