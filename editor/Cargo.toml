@@ -91,6 +91,8 @@ web-time = "1.1"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "headless-renderer"] }
 gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "wayland", "x11", "text-system", "headless-renderer"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # The engine's builders of small DOCX packages, for the interaction tests' documents.

@@ -37,6 +37,7 @@ use crate::clipboard::PasteKind;
 use crate::contract::{
     CommandOutcome, DocHost, EditRefusal, EditorCommand, EditorViewState, HostAction,
     HostCapabilities, MeasurementUnit, NullHost, PageSetup, SelectionFormat, ThemeMode, UiDialog,
+    ZoomLevel,
 };
 use crate::doc::DocSession;
 use crate::export::{DocumentRevision, DocxExportJob};
@@ -155,6 +156,31 @@ pub trait AppHost: DocHost + 'static {
         let _ = unit;
     }
 
+    /// Hears that the person chose another theme mode, once for each change, so the host can
+    /// persist it for the next launch.
+    fn theme_changed(&mut self, theme: ThemeMode) {
+        let _ = theme;
+    }
+
+    /// Hears that the person chose another zoom level, once for each change, so the host can
+    /// persist it for the next launch.
+    fn zoom_changed(&mut self, zoom: ZoomLevel) {
+        let _ = zoom;
+    }
+
+    /// Called once right after the [`HostedView`] is created inside its window so the host can
+    /// register window lifecycle observers (close/quit guards, bounds persistence, disk watch).
+    fn on_attached(
+        &mut self,
+        view: &Entity<EditorView>,
+        window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+        let _ = (view, window, cx);
+    }
+
     /// Starts a rename in the host's own title field: File > Rename of a chrome without its
     /// header ([`ChromeConfig::header`]), whose page draws the title.
     fn start_rename(&mut self) {}
@@ -240,6 +266,10 @@ pub struct HostedView<H: AppHost> {
     compact: bool,
     /// The unit that the host last heard of or set, or that the view opened with.
     unit: MeasurementUnit,
+    /// The theme that the host last heard of or set, or that the view opened with.
+    theme: ThemeMode,
+    /// The zoom that the host last heard of or set, or that the view opened with.
+    zoom: ZoomLevel,
     /// The font family that the font box last asked about, with the family that draws it.
     drawing_font: RefCell<Option<(String, Option<SharedString>)>>,
     /// Lowercased font families already requested from the host during this session so repeated
@@ -314,6 +344,16 @@ impl<H: AppHost> HostedView<H> {
                 this.unit = unit;
                 this.host.unit_changed(unit);
             }
+            let theme = view.session().view_state().theme;
+            if theme != this.theme {
+                this.theme = theme;
+                this.host.theme_changed(theme);
+            }
+            let zoom = view.session().view_state().zoom;
+            if zoom != this.zoom {
+                this.zoom = zoom;
+                this.host.zoom_changed(zoom);
+            }
             // Forward view updates across the HostedView boundary so EditorShell re-syncs
             // dialogs, toolbar state, zoom, and toasts on EditorView-direct mutations (page menu,
             // pointer selection, Ctrl+wheel zoom, Escape, paste).
@@ -325,6 +365,8 @@ impl<H: AppHost> HostedView<H> {
         let revision = view.read(cx).session().revision();
         let compact = view.read(cx).session().view_state().compact_chrome;
         let unit = view.read(cx).session().view_state().unit;
+        let theme = view.read(cx).session().view_state().theme;
+        let zoom = view.read(cx).session().view_state().zoom;
         let faces = list_faces(view.read(cx).doc(), &fonts);
         let stand_ins = list_stand_ins(view.read(cx), &fonts);
         let text = Arc::clone(view.read(cx).doc().flat_text());
@@ -348,6 +390,8 @@ impl<H: AppHost> HostedView<H> {
             format: None,
             compact,
             unit,
+            theme,
+            zoom,
             drawing_font: RefCell::default(),
             requested_fonts: BTreeSet::new(),
             text: Some(text),
@@ -484,8 +528,9 @@ impl<H: AppHost> HostedView<H> {
         let outcome = self.view.update(cx, |view, cx| {
             view.dispatch(EditorCommand::SetTheme(theme), cx)
         });
-        if let Err(refusal) = outcome {
-            log_error(&format!("the view refused the page's theme: {refusal:?}"));
+        match outcome {
+            Ok(_) => self.theme = theme,
+            Err(refusal) => log_error(&format!("the view refused the page's theme: {refusal:?}")),
         }
         cx.notify();
     }
@@ -987,7 +1032,8 @@ pub fn hosted_view<H: AppHost>(
     cx: &mut App,
 ) -> Entity<HostedView<H>> {
     let view = cx.new(|cx| EditorView::new(doc, viewport, cx));
-    let hosted = cx.new(|cx| HostedView::new(view, host, fonts, window, cx));
+    let hosted = cx.new(|cx| HostedView::new(view.clone(), host, fonts, window, cx));
+    hosted.update(cx, |this, cx| this.host.on_attached(&view, window, cx));
     if let Err(error) = bind_keys(&hosted, cx) {
         log_error(&format!("the command table's keys: {error:#}"));
     }

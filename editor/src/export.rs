@@ -186,13 +186,13 @@ impl DocxExportJob {
         })
     }
 
-    /// Stores the file at `path`, in place of what the path held.
+    /// Stores the file atomically at `path`, in place of what the path held.
     #[cfg(not(target_family = "wasm"))]
     #[must_use]
     pub fn write_file(self, path: &Path) -> ExportOutcome<()> {
         ExportOutcome {
             revision: self.revision,
-            result: std::fs::write(path, &self.bytes)
+            result: crate::host::desktop::atomic::write_atomic(path, &self.bytes)
                 .map_err(|error| ExportError::Store(error.to_string())),
         }
     }

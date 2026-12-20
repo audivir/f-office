@@ -1877,6 +1877,8 @@ dependencies = [
  "image",
  "image-compare",
  "js-sys",
+ "serde",
+ "serde_json",
  "smallvec",
  "stats_alloc",
  "wasm-bindgen",
