@@ -25,6 +25,7 @@ pub mod config;
 pub mod ipc;
 pub mod print;
 pub mod redline;
+pub mod updater;
 pub mod watcher;
 
 use std::future::{Future, ready};

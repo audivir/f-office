@@ -16,6 +16,14 @@ fn main() -> anyhow::Result<()> {
     use futures::StreamExt as _;
 
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--version" || a == "-V") {
+        println!("f-office {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--self-check") {
+        println!("ok {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {
         return screenshot(args.get(pos + 1));
     }
