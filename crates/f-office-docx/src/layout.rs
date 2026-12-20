@@ -704,14 +704,6 @@ pub enum BaselineForm {
     Baseline,
 }
 
-/// Whether the block `next` is a table that goes on the floating table `table` as more rows
-/// of it: Word joins floating tables with the same properties and grid that follow each
-/// other directly.
-fn goes_on(table: &Table, next: Option<&Block>) -> bool {
-    let floats = table.props.placement.is_some();
-    matches!(next, Some(Block::Table(next)) if floats && next.props.lays_out_as(&table.props) && next.grid == table.grid)
-}
-
 /// The blocks of a story after a point, as the chunks of [`Layout::blocks`]: runs of
 /// paragraphs, and tables, each a chunk of its own. A chain of kept paragraphs or table rows
 /// looks into them.

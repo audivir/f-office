@@ -10,7 +10,7 @@ use crate::table::Table;
 use super::paragraph::ParagraphChunkState;
 use super::sections::SectionFlow;
 use super::table::RowStart;
-use super::{Layout, Rest, columns, goes_on, paragraph_chunks, paragraphs_in_chunk};
+use super::{Layout, Rest, columns, paragraph_chunks, paragraphs_in_chunk};
 
 /// Where a layout of a body stands between two of its steps: the section, the block at which
 /// the section's blocks start, how far the section started, and where its blocks stand.
@@ -457,7 +457,7 @@ impl Layout<'_> {
             budget.spend(1);
             Some(start)
         } else {
-            let alone = walk.joined_table.is_none() && !goes_on(table, next);
+            let alone = walk.joined_table.is_none() && !self.goes_on(table, next);
             if alone && !observer.before_table(self, place) {
                 return false;
             }
@@ -500,8 +500,10 @@ impl Layout<'_> {
         }
     }
 
-    /// Lays out one table chunk, carrying any floating table that continues into the following
-    /// table via `joined` across chunks. Returns the number of table blocks stepped.
+    /// Lays out one table chunk, carrying a table that the following table goes on
+    /// ([`Layout::goes_on`]) via `joined` across chunks. A joined table's rows come from several
+    /// blocks, so none of them starts a page from which a later layout goes on. Returns the
+    /// number of table blocks stepped.
     fn step_table_chunk(
         &mut self,
         chunk: &[Block],
@@ -512,9 +514,9 @@ impl Layout<'_> {
         let mut count = 0usize;
         for block in chunk {
             if let Block::Table(table) = block {
-                let more = goes_on(table, next);
+                let more = self.goes_on(table, next);
                 match joined.as_mut() {
-                    Some(whole) => whole.rows.extend(table.rows.iter().cloned()),
+                    Some(whole) => self.join_table(whole, table),
                     None if more => *joined = Some(Table::clone(table)),
                     None => {
                         self.begin_align_block();
@@ -524,7 +526,9 @@ impl Layout<'_> {
                 }
                 if let Some(whole) = joined.take_if(|_| !more) {
                     self.begin_align_block();
+                    let on = self.row_starts.set_on(false);
                     self.table(&whole, rest);
+                    self.row_starts.set_on(on);
                     self.finish_align_block(false);
                 }
                 count += 1;

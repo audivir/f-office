@@ -1267,6 +1267,13 @@ value = "EachPart"
 [quirks.SplitPartFoot]
 value = "PageFoot"
 
+# Two tables in the flow whose second follows the first with no paragraph between them lay out as
+# one table where they take the same table style: each row keeps its own table's lines, margins
+# and indent in a grid of the columns of both, and the first table's properties hold for the
+# whole. Tables in two styles stay apart.
+[quirks.TouchingTables]
+value = "OneStyleJoined"
+
 # Each part of a row that splits paints the bands of a whole row, and a cell that goes on with a
 # merged cell at the top of a page fills from below its top line and paints its band in its own
 # fill.

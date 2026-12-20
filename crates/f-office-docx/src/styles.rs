@@ -802,6 +802,12 @@ impl Styles {
             .or(self.default_table_style.as_deref())
     }
 
+    /// Whether tables whose `w:tblStyle` name `one` and `other` take the same table style, as
+    /// [`Self::table`] chooses it: a missing or unknown ID takes the default table style.
+    pub(crate) fn same_table_style(&self, one: Option<&str>, other: Option<&str>) -> bool {
+        self.table_style_id(one) == self.table_style_id(other)
+    }
+
     /// The name, as the part writes it, of the table style that a table whose `w:tblStyle`
     /// names `id` takes, as [`Self::table`] chooses it.
     pub(crate) fn table_style_name(&self, id: Option<&str>) -> Option<&str> {

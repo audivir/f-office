@@ -1307,6 +1307,11 @@ value = "Unfilled"
 [quirks.SplitPartFoot]
 value = "RowBottom"
 
+# Two tables in the flow whose second follows the first with no paragraph between them lay out as
+# two tables, each with its own lines at its top and bottom.
+[quirks.TouchingTables]
+value = "Apart"
+
 # A part of a row that splits paints no band, and a cell that goes on with a merged cell takes the
 # merged cell's fill from the row's top.
 [quirks.PartTopBand]

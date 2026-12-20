@@ -15,6 +15,7 @@ mod row_starts;
 mod rows;
 mod shape;
 mod split;
+mod touching;
 mod turned;
 
 use std::borrow::Cow;
@@ -755,6 +756,40 @@ impl Layout<'_> {
             Some(crate::body::Block::Table(nested)) => self.breaks_before_table(nested),
             _ => false,
         }
+    }
+
+    /// Whether the block `next` is a table that goes on the table `table` as more rows of it:
+    /// Word joins floating tables with the same properties and grid that follow each other
+    /// directly, and, on a target that joins touching tables
+    /// ([`TableRules::joins_touching_tables`]), tables in the flow that follow each other
+    /// directly and take the same table style.
+    pub(super) fn goes_on(&self, table: &Table, next: Option<&crate::body::Block>) -> bool {
+        let Some(crate::body::Block::Table(next)) = next else {
+            return false;
+        };
+        if table.props.placement.is_some() {
+            return next.props.lays_out_as(&table.props) && next.grid == table.grid;
+        }
+        next.props.placement.is_none()
+            && TableRules::of(&self.context.quirks).joins_touching_tables()
+            && self
+                .styles
+                .same_table_style(table.props.style.as_deref(), next.props.style.as_deref())
+    }
+
+    /// Adds the rows of `next`, a table that goes on `whole` ([`Self::goes_on`]), to `whole`:
+    /// those of a floating table as they are, and those of a table in the flow with the rows'
+    /// own properties in the grid of both tables ([`touching::join`]).
+    pub(super) fn join_table(&self, whole: &mut Table, next: &Table) {
+        if whole.props.placement.is_some() {
+            whole.rows.extend(next.rows.iter().cloned());
+            return;
+        }
+        let style = self.styles.table(whole.props.style.as_deref());
+        let unset_side = (!style.resolved)
+            .then(|| TableRules::of(&self.context.quirks).unset_side_margin())
+            .flatten();
+        touching::join(whole, next, &style.table, unset_side);
     }
 
     /// Lays out a table at the current position, with `rest` the blocks after it.

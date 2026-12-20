@@ -52,6 +52,7 @@ mod spanning_widths;
 mod split_merged;
 mod top_dots;
 mod top_room;
+mod touching;
 mod trials;
 mod turned;
 mod turned_wraps;

@@ -3243,6 +3243,28 @@ pub enum SplitPartFoot {
 }
 quirk!(SplitPartFoot: RowBottom, PageFoot);
 
+/// What two tables in the flow lay out as where the second follows the first with no paragraph
+/// between them (`layout/cursor.rs`, `layout/table/touching.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchingTables {
+    /// Two tables, each with its own lines at its top and bottom.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Apart,
+    /// One table where both take the same table style, a table without one or with an unknown
+    /// one taking the default table style: the first table's rows, then the second table's,
+    /// each row with its own table's lines, cell margins and alignment, in a grid of the column
+    /// lines of both tables placed by their indents. The first table's properties hold for the
+    /// table, with its width, its header rows and the look of its first row. Tables in two
+    /// styles stay apart.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    OneStyleJoined,
+}
+quirk!(TouchingTables: Apart, OneStyleJoined);
+
 /// How a filled cell's part at the top of a page or below a row on it, in a row that splits
 /// between pages or in a cell that goes on with a merged cell (`w:vMerge`) where a page starts,
 /// paints its fill and the band of its top margin (`layout/table/borders.rs`).
@@ -10929,6 +10951,8 @@ pub struct Quirks {
     pub(crate) split_row_fills: SplitRowFills,
     /// See [`SplitPartFoot`].
     pub(crate) split_part_foot: SplitPartFoot,
+    /// See [`TouchingTables`].
+    pub(crate) touching_tables: TouchingTables,
     /// See [`PartTopBand`].
     pub(crate) part_top_band: PartTopBand,
     /// See [`CellPaintOrder`].
@@ -11760,6 +11784,7 @@ pub const NAMES: &[&str] = &[
     MergedContentPages::NAME,
     SplitRowFills::NAME,
     SplitPartFoot::NAME,
+    TouchingTables::NAME,
     PartTopBand::NAME,
     CellPaintOrder::NAME,
     PagePartJunctions::NAME,
@@ -12257,6 +12282,7 @@ impl Quirks {
             merged_content_pages: one(variant)?,
             split_row_fills: one(variant)?,
             split_part_foot: one(variant)?,
+            touching_tables: one(variant)?,
             part_top_band: one(variant)?,
             cell_paint_order: one(variant)?,
             page_part_junctions: one(variant)?,
@@ -12722,6 +12748,7 @@ impl Quirks {
             |quirks| chosen(quirks.merged_content_pages),
             |quirks| chosen(quirks.split_row_fills),
             |quirks| chosen(quirks.split_part_foot),
+            |quirks| chosen(quirks.touching_tables),
             |quirks| chosen(quirks.part_top_band),
             |quirks| chosen(quirks.cell_paint_order),
             |quirks| chosen(quirks.page_part_junctions),

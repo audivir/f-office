@@ -114,9 +114,9 @@ use crate::quirks::{
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
     ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
     SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
-    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TranslucentPaint, TurnedLineRoom,
-    TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize,
-    VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
+    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
+    VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -1743,6 +1743,17 @@ impl TableRules {
             SplitPartFoot::RowBottom => false,
             // quirk: SplitPartFoot::PageFoot (src/quirks.rs)
             SplitPartFoot::PageFoot => true,
+        }
+    }
+
+    /// Whether two tables in the flow whose second follows the first with no paragraph between
+    /// them lay out as one table where they take the same table style
+    /// (`TouchingTables::OneStyleJoined`), rather than as two tables.
+    pub(in crate::layout) fn joins_touching_tables(self) -> bool {
+        match self.0.touching_tables {
+            TouchingTables::Apart => false,
+            // quirk: TouchingTables::OneStyleJoined (src/quirks.rs)
+            TouchingTables::OneStyleJoined => true,
         }
     }
 
