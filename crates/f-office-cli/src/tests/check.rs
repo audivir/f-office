@@ -20,7 +20,7 @@ fn finds_nothing_in_a_valid_file_and_suggests_reading_it() {
 }
 
 #[test]
-fn finds_nothing_in_google_docs_style_docx_with_comments_decimal_twips_and_no_gutter() {
+fn gives_each_finding_of_a_file_like_a_google_docs_export_the_severity_of_word() {
     use f_office_docx::testing::{self, WordParts as _};
 
     let dir = tempfile::tempdir().unwrap();
@@ -60,11 +60,66 @@ fn finds_nothing_in_google_docs_style_docx_with_comments_decimal_twips_and_no_gu
     std::fs::write(&file, bytes).unwrap();
 
     let ran = foffice(&["check", text(&file), "--format", "json"]);
-    assert_eq!(ran.code, 0, "{}", ran.stderr);
     let reply: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
-    assert_eq!(reply["error_count"], 0, "{}", ran.stdout);
-    assert_eq!(reply["warning_count"], 0, "{}", ran.stdout);
-    assert_eq!(reply["findings"].as_array().unwrap().len(), 0);
+    let found: Vec<(&str, &str, &str)> = (reply["findings"].as_array().unwrap().iter())
+        .map(|finding| {
+            (
+                finding["severity"].as_str().unwrap(),
+                finding["kind"].as_str().unwrap(),
+                finding["at"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    // Each number with a fraction is a value that its type lacks, the margins lack the gutter,
+    // and the styles part defines none of the three styles that the parts name. The findings of
+    // one element come in the order of its attributes.
+    let body = "w:document/w:body";
+    let at = |rest: &str| format!("{body}/{rest}");
+    let (spacing, indents) = (at("w:p/w:pPr/w:spacing"), at("w:p/w:pPr/w:ind"));
+    let (size, complex_size) = (at("w:p/w:r[1]/w:rPr/w:sz"), at("w:p/w:r[1]/w:rPr/w:szCs"));
+    let width = at("w:tbl/w:tblPr/w:tblW");
+    let (cell, other_cell) = (
+        at("w:tbl/w:tr/w:tc[1]/w:tcPr/w:tcW"),
+        at("w:tbl/w:tr/w:tc[2]/w:tcPr/w:tcW"),
+    );
+    let (first_column, second_column) = (
+        at("w:tbl/w:tblGrid/w:gridCol[1]"),
+        at("w:tbl/w:tblGrid/w:gridCol[2]"),
+    );
+    let (page, margins) = (at("w:sectPr/w:pgSz"), at("w:sectPr/w:pgMar"));
+    let (style, run_style) = (at("w:p/w:pPr/w:pStyle"), at("w:p/w:r[2]/w:rPr/w:rStyle"));
+    let comment_style = "w:comments/w:comment/w:p/w:pPr/w:pStyle";
+    let (warning, error, invalid) = ("warning", "error", "value-invalid");
+    let expected: [(&str, &str, &str); 24] = [
+        (warning, invalid, &spacing),
+        (error, invalid, &spacing),
+        (warning, invalid, &spacing),
+        (warning, invalid, &indents),
+        (warning, invalid, &indents),
+        (warning, invalid, &size),
+        (warning, invalid, &complex_size),
+        (warning, invalid, &width),
+        (error, invalid, &first_column),
+        (error, invalid, &second_column),
+        (warning, invalid, &cell),
+        (warning, invalid, &other_cell),
+        (warning, invalid, &page),
+        (warning, invalid, &page),
+        (warning, invalid, &margins),
+        (error, invalid, &margins),
+        (warning, invalid, &margins),
+        (error, invalid, &margins),
+        (error, invalid, &margins),
+        (warning, invalid, &margins),
+        (warning, "attribute-missing", &margins),
+        (warning, "no-such-style", &style),
+        (warning, "no-such-style", &run_style),
+        (warning, "no-such-style", comment_style),
+    ];
+    assert_eq!(found, expected, "{}", ran.stdout);
+    assert_eq!(reply["error_count"], 6, "{}", ran.stdout);
+    assert_eq!(reply["warning_count"], 18, "{}", ran.stdout);
+    assert_eq!(ran.code, FILE_HAS_ERRORS, "{}", ran.stderr);
 }
 
 #[test]

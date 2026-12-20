@@ -790,9 +790,6 @@ impl Checker {
         let Some(id) = value else {
             return;
         };
-        if is_implicit_builtin_style(element, id) {
-            return;
-        }
         let Some(lack) = self.styles.lacks(id) else {
             return;
         };
@@ -928,32 +925,6 @@ fn fitting_types(
             *uri == namespace && *name == element.name.local && *attribute == local
         })
         .map(|(_, _, _, types)| *types)
-}
-
-/// Whether `id` is a Word built-in default, annotation, note, or header/footer style that Word
-/// resolves implicitly even when `word/styles.xml` omits its `<w:style>` definition (for example,
-/// Google Docs exports comments referencing `CommentText` and `CommentReference` without defining
-/// them in `word/styles.xml`).
-fn is_implicit_builtin_style(element: &str, id: &str) -> bool {
-    match element {
-        "w:pStyle" => matches!(
-            id,
-            "Normal"
-                | "CommentText"
-                | "CommentSubject"
-                | "BalloonText"
-                | "FootnoteText"
-                | "EndnoteText"
-                | "Header"
-                | "Footer"
-        ),
-        "w:rStyle" => matches!(
-            id,
-            "CommentReference" | "FootnoteReference" | "EndnoteReference" | "DefaultParagraphFont"
-        ),
-        "w:tblStyle" => matches!(id, "TableNormal"),
-        _ => false,
-    }
 }
 
 #[cfg(test)]

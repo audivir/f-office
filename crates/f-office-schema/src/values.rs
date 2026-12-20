@@ -31,82 +31,13 @@ pub(crate) fn allows(id: SimpleId, value: &str) -> bool {
     } else {
         value
     };
-    let strict = match &simple.form {
+    match &simple.form {
         SimpleForm::Builtin(builtin) => lexical(*builtin, value),
         SimpleForm::Restriction { base, facets } => {
             allows(*base, value) && facets.iter().all(|facet| holds(facet, *base, value))
         }
         SimpleForm::Union(members) => members.iter().any(|member| allows(*member, value)),
         SimpleForm::List(item) => value.split_whitespace().all(|part| allows(*item, part)),
-    };
-    strict || allows_decimal_measure(simple.name, value)
-}
-
-/// Whether `value` is a decimal measure (such as `80.0` or `-120.5`) accepted by Microsoft Word
-/// and `f-office-docx` for WordprocessingML twip, half-point, and table-width types even though
-/// the strict ECMA-376 XSD restricts unqualified numbers to integers (Google Docs routinely emits
-/// decimal twips like `80.0` and `120.0`).
-fn allows_decimal_measure(type_name: &str, value: &str) -> bool {
-    match type_name {
-        "ST_TwipsMeasure" | "ST_HpsMeasure" => is_decimal_measure(value, false),
-        "ST_SignedTwipsMeasure" | "ST_SignedHpsMeasure" | "ST_MeasurementOrPercent" => {
-            is_decimal_measure(value, true)
-        }
-        _ => false,
-    }
-}
-
-/// Whether `value` is a decimal number `<digits>.<digits>` (with optional `+`, and `-` when
-/// `signed`) whose integer part fits in `u64` (unsigned) or `i64` (signed).
-fn is_decimal_measure(value: &str, signed: bool) -> bool {
-    let (negative, unsigned) = if let Some(rest) = value.strip_prefix('-') {
-        if !signed {
-            return false;
-        }
-        (true, rest)
-    } else {
-        (false, value.strip_prefix('+').unwrap_or(value))
-    };
-    let Some((whole, fraction)) = unsigned.split_once('.') else {
-        return false;
-    };
-    if whole.is_empty()
-        || fraction.is_empty()
-        || !whole.bytes().all(|b| b.is_ascii_digit())
-        || !fraction.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    if signed {
-        whole.parse::<u64>().is_ok_and(|n| {
-            if negative {
-                n <= i64::MIN.unsigned_abs()
-            } else {
-                n <= i64::MAX.unsigned_abs()
-            }
-        })
-    } else {
-        whole.parse::<u64>().is_ok()
-    }
-}
-
-/// Parses the whole-twip part of an unsigned integer or decimal twip value (such as `"12240"` or
-/// `"31681.0"`), dropping any fractional digits toward zero. Returns `None` for non-numeric text
-/// or values with units.
-pub(crate) fn unsigned_whole_twips(value: &str) -> Option<u64> {
-    let value = value.trim();
-    let unsigned = value.strip_prefix('+').unwrap_or(value);
-    if let Some((whole, fraction)) = unsigned.split_once('.') {
-        if whole.is_empty()
-            || fraction.is_empty()
-            || !whole.bytes().all(|b| b.is_ascii_digit())
-            || !fraction.bytes().all(|b| b.is_ascii_digit())
-        {
-            return None;
-        }
-        whole.parse::<u64>().ok()
-    } else {
-        unsigned.parse::<u64>().ok()
     }
 }
 

@@ -414,8 +414,14 @@ fn enforces_tracked_deletion_text_element_context() {
 }
 
 #[test]
-fn accepts_decimal_twip_measures_and_pgmar_without_gutter() {
-    let valid = concat!(
+fn finds_each_measure_with_a_fraction_and_a_page_margin_without_its_gutter() {
+    fn invalid<'a>(path: &'a str, subject: &'a str) -> (SchemaFindingKind, &'a str, &'a str) {
+        (SchemaFindingKind::ValueInvalid, path, subject)
+    }
+    // Twips and half points with a fraction, as Google Docs writes them, where the schemas take
+    // whole numbers, and a page margin without the gutter that the schemas require. The package
+    // check gives each finding the severity of the target Word's open outcome.
+    let fractions = concat!(
         r#"<w:p><w:pPr><w:spacing w:before="120.0" w:after="80.0" w:line="276.0" w:lineRule="auto"/>"#,
         r#"<w:ind w:left="720.0" w:right="-120.5" w:firstLine="360.0"/></w:pPr>"#,
         r#"<w:r><w:rPr><w:sz w:val="22.0"/><w:szCs w:val="22.0"/></w:rPr><w:t>ok</w:t></w:r></w:p>"#,
@@ -425,36 +431,45 @@ fn accepts_decimal_twip_measures_and_pgmar_without_gutter() {
         r#"<w:sectPr><w:pgSz w:w="12240.0" w:h="15840.0"/>"#,
         r#"<w:pgMar w:top="1440.0" w:right="1440.0" w:bottom="1440.0" w:left="1440.0" w:header="720.0" w:footer="720.0"/></w:sectPr>"#,
     );
-    assert_eq!(body(valid), []);
-
-    // Negative value on unsigned ST_TwipsMeasure and malformed decimals still fail.
-    let bad_values = concat!(
-        r#"<w:p><w:pPr><w:spacing w:before="-10.0" w:after="80."/></w:pPr></w:p>"#,
-        r#"<w:sectPr><w:pgSz w:w="31681.0" w:h="15840.0"/>"#,
-        r#"<w:pgMar w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/></w:sectPr>"#,
-    );
+    let paragraph = "w:document/w:body/w:p/w:pPr";
+    let spacing = format!("{paragraph}/w:spacing");
+    let indents = format!("{paragraph}/w:ind");
+    let run = "w:document/w:body/w:p/w:r/w:rPr";
+    let (size, complex_size) = (format!("{run}/w:sz"), format!("{run}/w:szCs"));
+    let section = "w:document/w:body/w:sectPr";
+    let (page, margins) = (format!("{section}/w:pgSz"), format!("{section}/w:pgMar"));
     assert_eq!(
-        summary(&body(bad_values)),
+        summary(&body(fractions)),
         [
-            (
-                SchemaFindingKind::ValueInvalid,
-                "w:document/w:body/w:p/w:pPr/w:spacing",
-                "w:spacing/@w:before",
+            invalid(&spacing, "w:spacing/@w:before"),
+            invalid(&spacing, "w:spacing/@w:after"),
+            invalid(&spacing, "w:spacing/@w:line"),
+            invalid(&indents, "w:ind/@w:left"),
+            invalid(&indents, "w:ind/@w:right"),
+            invalid(&indents, "w:ind/@w:firstLine"),
+            invalid(&size, "w:sz/@w:val"),
+            invalid(&complex_size, "w:szCs/@w:val"),
+            invalid("w:document/w:body/w:tbl/w:tblPr/w:tblW", "w:tblW/@w:w"),
+            invalid(
+                "w:document/w:body/w:tbl/w:tblGrid/w:gridCol",
+                "w:gridCol/@w:w"
             ),
-            (
-                SchemaFindingKind::ValueInvalid,
-                "w:document/w:body/w:p/w:pPr/w:spacing",
-                "w:spacing/@w:after",
+            invalid(
+                "w:document/w:body/w:tbl/w:tr/w:tc/w:tcPr/w:tcW",
+                "w:tcW/@w:w"
             ),
-            (
-                SchemaFindingKind::ValueInvalid,
-                "w:document/w:body/w:sectPr/w:pgSz",
-                "w:pgSz/@w:w",
-            ),
+            invalid(&page, "w:pgSz/@w:w"),
+            invalid(&page, "w:pgSz/@w:h"),
+            invalid(&margins, "w:pgMar/@w:top"),
+            invalid(&margins, "w:pgMar/@w:right"),
+            invalid(&margins, "w:pgMar/@w:bottom"),
+            invalid(&margins, "w:pgMar/@w:left"),
+            invalid(&margins, "w:pgMar/@w:header"),
+            invalid(&margins, "w:pgMar/@w:footer"),
             (
                 SchemaFindingKind::AttributeMissing,
-                "w:document/w:body/w:sectPr/w:pgMar",
-                "w:pgMar/@w:top",
+                margins.as_str(),
+                "w:pgMar/@w:gutter"
             ),
         ]
     );

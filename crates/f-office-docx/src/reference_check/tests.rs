@@ -221,7 +221,9 @@ fn finds_a_style_that_the_styles_part_does_not_define() {
 }
 
 #[test]
-fn allows_implicit_word_builtin_styles_when_omitted_from_styles_xml() {
+fn finds_the_ids_of_built_in_styles_that_the_styles_part_does_not_define() {
+    // The IDs that Word gives its built-in styles in English, as Google Docs names them without
+    // defining them: each is a style that the styles part lacks, as any other ID.
     let doc_body = concat!(
         r#"<w:body>"#,
         r#"<w:p><w:pPr><w:pStyle w:val="Normal"/></w:pPr>"#,
@@ -230,6 +232,9 @@ fn allows_implicit_word_builtin_styles_when_omitted_from_styles_xml() {
         r#"<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteReference w:id="1"/></w:r>"#,
         r#"<w:r><w:rPr><w:rStyle w:val="EndnoteReference"/></w:rPr><w:endnoteReference w:id="1"/></w:r>"#,
         r#"</w:p>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="CommentSubject"/></w:pPr></w:p>"#,
+        r#"<w:p><w:pPr><w:pStyle w:val="BalloonText"/></w:pPr>"#,
+        r#"<w:r><w:rPr><w:rStyle w:val="DefaultParagraphFont"/></w:rPr><w:t>b</w:t></w:r></w:p>"#,
         r#"<w:tbl><w:tblPr><w:tblStyle w:val="TableNormal"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p/></w:tc></w:tr></w:tbl>"#,
         r#"<w:sectPr><w:headerReference w:type="default" r:id="head"/><w:footerReference w:type="default" r:id="foot"/></w:sectPr>"#,
         r#"</w:body>"#,
@@ -277,16 +282,62 @@ fn allows_implicit_word_builtin_styles_when_omitted_from_styles_xml() {
             "ftr",
             r#"<w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr></w:p>"#,
         );
-    assert_eq!(found_in(builder), []);
-
-    // A built-in character style referenced via w:pStyle still warns.
-    assert_eq!(
-        found_with(
-            r#"<w:pStyle w:val="Heading1"/>"#,
-            r#"<w:pStyle w:val="CommentReference"/>"#
+    let by_place = |found: &Found| (found.0.clone(), found.1.clone());
+    let mut found = found_in(builder);
+    found.sort_by_key(by_place);
+    let body = "w:document/w:body";
+    let mut expected = vec![
+        in_document(&format!("{body}/w:p[1]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
+        in_document(
+            &format!("{body}/w:p[1]/w:r[2]/w:rPr/w:rStyle"),
+            Kind::NoSuchStyle,
         ),
-        [in_document(&first("w:pPr/w:pStyle"), Kind::NoSuchStyle)]
-    );
+        in_document(
+            &format!("{body}/w:p[1]/w:r[3]/w:rPr/w:rStyle"),
+            Kind::NoSuchStyle,
+        ),
+        in_document(
+            &format!("{body}/w:p[1]/w:r[4]/w:rPr/w:rStyle"),
+            Kind::NoSuchStyle,
+        ),
+        in_document(&format!("{body}/w:p[2]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
+        in_document(&format!("{body}/w:p[3]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
+        in_document(
+            &format!("{body}/w:p[3]/w:r/w:rPr/w:rStyle"),
+            Kind::NoSuchStyle,
+        ),
+        in_document(
+            &format!("{body}/w:tbl/w:tblPr/w:tblStyle"),
+            Kind::NoSuchStyle,
+        ),
+        at(
+            "word/comments.xml",
+            "w:comments/w:comment/w:p/w:pPr/w:pStyle",
+            Kind::NoSuchStyle,
+        ),
+        at(
+            "word/footnotes.xml",
+            "w:footnotes/w:footnote/w:p/w:pPr/w:pStyle",
+            Kind::NoSuchStyle,
+        ),
+        at(
+            "word/endnotes.xml",
+            "w:endnotes/w:endnote/w:p/w:pPr/w:pStyle",
+            Kind::NoSuchStyle,
+        ),
+        at(
+            "word/header1.xml",
+            "w:hdr/w:p/w:pPr/w:pStyle",
+            Kind::NoSuchStyle,
+        ),
+        at(
+            "word/footer1.xml",
+            "w:ftr/w:p/w:pPr/w:pStyle",
+            Kind::NoSuchStyle,
+        ),
+    ];
+    expected.sort_by_key(by_place);
+    assert_eq!(found, expected);
 }
 
 #[test]
