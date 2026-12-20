@@ -634,6 +634,12 @@ value = "PageDots"
 [quirks.UprightAcross]
 value = "DrawnDots"
 
+# An upright East Asian glyph of a turned frame lies on the page's dots along its line: the line
+# starts on the dot of a turned cell's text top as a line's top goes to its dot, and the origin
+# lies the vertical origin at the drawn size, rounded to the nearest dot, past the glyph's pen.
+[quirks.UprightAlong]
+value = "DrawnDots"
+
 # An East Asian glyph that a turned frame stands upright draws the face's vertical alternate, the
 # glyph that its vert feature puts in place of the character map's, where it gives one.
 [quirks.UprightForms]

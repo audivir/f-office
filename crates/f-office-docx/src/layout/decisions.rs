@@ -88,8 +88,8 @@ use crate::quirks::{
     RightToLeftSectionColumns, SeenKashidas, SeparatorSpaceAfter, ShareSize, SmartArtLowSpacing,
     SpaceAfterFill, StepEnd, StyleRefNoBreakSpace, StyleRefTrailingSpaces, TabPastEndBefore15,
     TableJoints, TableJunctionSquares, TextBoxClip, TextBoxColumns, TextEquationBreaks,
-    TurnedAcrossDots, UnsetCellMargins, UprightAcross, UprightForms, VmlAlignedBox, VmlBoxOutline,
-    WidowForecast, WordPerfectJustification, WrapEdgeMove,
+    TurnedAcrossDots, UnsetCellMargins, UprightAcross, UprightAlong, UprightForms, VmlAlignedBox,
+    VmlBoxOutline, WidowForecast, WordPerfectJustification, WrapEdgeMove,
 };
 use crate::quirks::{
     AlignedTabOverrun, AlignmentWithNotes, AutomaticHyphenation, BookmarkText, BorderDashes,
@@ -4348,6 +4348,30 @@ pub(in crate::layout) fn upright_across(
 
 /// The axis `axis` of a line, above its baseline, at the drawn size of a run of `size`: scaled
 /// by the size in whole dots over the size.
+/// How far along its line the origin of an East Asian glyph of a run of `size` that a turned
+/// frame stands upright lies past `x`, the glyph's place on the line, where the glyph's
+/// vertical origin scaled to the size is `top`, its place on the device's dots is `place` and
+/// the frame's dots lie `shift` before the page's along the line
+/// ([`super::TurnedGlyphs::EastAsianUpright`]): `top` past it, or with `UprightAlong::DrawnDots`
+/// the vertical origin at the drawn size, rounded to the nearest dot with a half up, past the
+/// pen, which lies on the page's dot of the glyph's place on the device.
+pub(in crate::layout) fn upright_along(
+    quirks: &Quirks,
+    device: &Device,
+    (size, top): (Length, Length),
+    (x, place, shift): (Length, Length, Length),
+) -> Length {
+    match quirks.upright_along {
+        UprightAlong::Exact => top,
+        // quirk: UprightAlong::DrawnDots (src/quirks.rs)
+        UprightAlong::DrawnDots => {
+            let drawn =
+                device.dots(device.count(drawn_axis(device, (size, top)), Rounding::HalfUp));
+            place + shift - x + drawn
+        }
+    }
+}
+
 fn drawn_axis(device: &Device, (size, axis): (Length, Length)) -> Length {
     let drawn = device.snap(size);
     axis.checked_mul(drawn.units())

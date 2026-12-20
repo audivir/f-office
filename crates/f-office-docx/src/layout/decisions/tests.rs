@@ -8,8 +8,8 @@ use super::{
     justifies_east_asian, kept_end_spaces, kept_start_moves, lowered_picture_ascent,
     opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
     share_size, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, upright_across, upright_form, vinculum_rounding, vml_metafile_shift,
-    wraps_upward,
+    translucent_paint, upright_across, upright_along, upright_form, vinculum_rounding,
+    vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -27,7 +27,8 @@ use crate::quirks::{
     FloatingTableWrap, GridSingleLine, GridStepsTop, InlinePictureClip, LoweredPictureAscent,
     MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
     RightToLeftEndSpace, ShareSize, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
-    UprightAcross, UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -390,6 +391,31 @@ fn stands_an_upright_glyph_whole_dots_across_its_line_where_the_target_does() {
     assert_eq!(
         upright_across(&exact, &device, (size, axis)),
         size.div_toward_zero(2) - axis
+    );
+}
+
+#[test]
+fn puts_an_upright_glyph_on_whole_dots_along_its_line_where_the_target_does() {
+    let base = Profile::base();
+    let drawn = base.with_variant(UprightAlong::DrawnDots).quirks();
+    let exact = base.with_variant(UprightAlong::Exact).quirks();
+    let device = Device::per_inch(600).unwrap();
+    // SimSun at 11 pt, 91.67 dots drawn at 92: a vertical origin of 220 of its 256 units is
+    // 78.77 dots at the size and 79.06 at the drawn size, which rounds to 79.
+    let size = Length::from_half_points(22).unwrap();
+    let top = size.checked_mul(220).unwrap().div_toward_zero(256);
+    // The glyph lies on dot 1815 of the frame, and the writer's place one twip past it; the
+    // frame's dots lie a third of a dot before the page's.
+    let place = device.dots(1815);
+    let x = place + Length::from_twips(1).unwrap();
+    let shift = device.dots(1).div_toward_zero(3);
+    assert_eq!(
+        upright_along(&drawn, &device, (size, top), (x, place, shift)),
+        place + shift + device.dots(79) - x
+    );
+    assert_eq!(
+        upright_along(&exact, &device, (size, top), (x, place, shift)),
+        top
     );
 }
 

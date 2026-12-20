@@ -82,15 +82,20 @@ impl Layout<'_> {
     /// records of the turned lines keep the places of the frame, with the frame's turn onto the
     /// page.
     pub(super) fn turned_content(&mut self, slot: &Slot, (top, bottom): (Length, Length)) {
-        let (turn, glyphs) = match slot.cell.direction {
+        let (turn, stands) = match slot.cell.direction {
             TextDirection::Upright => return,
-            TextDirection::BottomToTop => (UP, TurnedGlyphs::WithLine),
-            TextDirection::TopToBottom => (DOWN, TurnedGlyphs::WithLine),
-            TextDirection::EastAsianTopToBottom => (DOWN, TurnedGlyphs::EastAsianUpright),
+            TextDirection::BottomToTop => (UP, false),
+            TextDirection::TopToBottom => (DOWN, false),
+            TextDirection::EastAsianTopToBottom => (DOWN, true),
         };
         let upright = slot.column(&self.context.quirks);
         let (left, across) = (upright.left, upright.width);
         let row_top = top + slot.margins.top;
+        let glyphs = if stands {
+            TurnedGlyphs::EastAsianUpright(upright_shift(self.device, row_top, left))
+        } else {
+            TurnedGlyphs::WithLine
+        };
         let along = (bottom - slot.margins.bottom - row_top).max(Length::ZERO);
         let dots = self.turned_dots(turn, slot.align());
         let tie = self.turned_side_rest(&upright, true);
@@ -282,6 +287,16 @@ impl Layout<'_> {
             row_top
         }
     }
+}
+
+/// How far the dots of the frame of a turned cell whose East Asian glyphs stand upright lie
+/// before the page's dots along its lines ([`TurnedGlyphs::EastAsianUpright`]). The frame keeps
+/// the cell's place across the page, so that its left side `left` turns onto the cell's text top
+/// `top` and its lines start on the frame's dot of `left`; the length takes that dot onto the
+/// page's dot of `top`, where a line's top goes to its dot (`Device::top_dot`).
+fn upright_shift(device: Device, top: Length, left: Length) -> Length {
+    let start = device.snap(device.line_start(left));
+    device.top_dot(top) - top - (start - left)
 }
 
 /// The exact geometry of a turned cell's upright frame, from which each of its lines takes its

@@ -3862,7 +3862,7 @@ impl Layout<'_> {
         props.horizontal == Some(true)
             && matches!(
                 self.column.within,
-                Within::TurnedFrame(_, _, super::TurnedGlyphs::EastAsianUpright)
+                Within::TurnedFrame(_, _, super::TurnedGlyphs::EastAsianUpright(_))
             )
             && decisions::stands_horizontal_runs(&self.context.quirks)
     }

@@ -319,6 +319,11 @@ value = "FrameDots"
 [quirks.UprightAcross]
 value = "Exact"
 
+# An upright East Asian glyph of a turned frame has its origin its exact vertical origin, scaled
+# to the size, past its place on the line.
+[quirks.UprightAlong]
+value = "Exact"
+
 # An East Asian glyph that a turned frame stands upright draws the glyph of the face's character
 # map.
 [quirks.UprightForms]

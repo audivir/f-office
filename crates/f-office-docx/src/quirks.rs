@@ -2148,6 +2148,28 @@ pub enum UprightAcross {
 }
 quirk!(UprightAcross: Exact, DrawnDots);
 
+/// Where the origin of an East Asian glyph that a turned frame stands upright lies along its
+/// line (`layout::line::draw`): the glyph's em box starts at its pen, and its origin lies the
+/// glyph's vertical origin, scaled to the size, further along the line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UprightAlong {
+    /// At that exact distance past the glyph's place on the line.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// On the page's dots: the line starts on the dot of the frame's start, which in a turned
+    /// table cell is the dot of the cell's text top as a line's top goes to its dot; the pen
+    /// lies the glyph's whole dots on the line past that; and the origin lies the vertical
+    /// origin at the drawn size (the size in whole dots), rounded to the nearest dot with a half
+    /// up, past the pen.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DrawnDots,
+}
+quirk!(UprightAlong: Exact, DrawnDots);
+
 /// Which glyph an East Asian glyph that a turned frame stands upright draws
 /// (`layout::line::draw`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10758,6 +10780,8 @@ pub struct Quirks {
     pub(crate) turned_across_dots: TurnedAcrossDots,
     /// See [`UprightAcross`].
     pub(crate) upright_across: UprightAcross,
+    /// See [`UprightAlong`].
+    pub(crate) upright_along: UprightAlong,
     /// See [`UprightForms`].
     pub(crate) upright_forms: UprightForms,
     /// See [`HorizontalRuns`].
@@ -11634,6 +11658,7 @@ pub const NAMES: &[&str] = &[
     TurnedLineRoom::NAME,
     TurnedAcrossDots::NAME,
     UprightAcross::NAME,
+    UprightAlong::NAME,
     UprightForms::NAME,
     HorizontalRuns::NAME,
     NarrowBaseText::NAME,
@@ -12127,6 +12152,7 @@ impl Quirks {
             turned_line_room: one(variant)?,
             turned_across_dots: one(variant)?,
             upright_across: one(variant)?,
+            upright_along: one(variant)?,
             upright_forms: one(variant)?,
             horizontal_runs: one(variant)?,
             narrow_base_text: one(variant)?,
@@ -12588,6 +12614,7 @@ impl Quirks {
             |quirks| chosen(quirks.turned_line_room),
             |quirks| chosen(quirks.turned_across_dots),
             |quirks| chosen(quirks.upright_across),
+            |quirks| chosen(quirks.upright_along),
             |quirks| chosen(quirks.upright_forms),
             |quirks| chosen(quirks.horizontal_runs),
             |quirks| chosen(quirks.narrow_base_text),

@@ -3596,7 +3596,9 @@ const fn body_turn(turn: TextTurn) -> Option<(Turn, TurnedGlyphs)> {
     match turn {
         TextTurn::Down { .. } => Some((DOWN, TurnedGlyphs::WithLine)),
         TextTurn::Up { .. } => Some((UP, TurnedGlyphs::WithLine)),
-        TextTurn::EastAsianDown { .. } => Some((DOWN, TurnedGlyphs::EastAsianUpright)),
+        TextTurn::EastAsianDown { .. } => {
+            Some((DOWN, TurnedGlyphs::EastAsianUpright(Length::ZERO)))
+        }
         TextTurn::Upright | TextTurn::UprightSwapped(_) | TextTurn::WithShape => None,
     }
 }

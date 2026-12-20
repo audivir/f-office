@@ -1940,8 +1940,23 @@ enum TurnedGlyphs {
     /// A glyph of a character of the East Asian font side stands upright: it is turned back
     /// about the centre of its em box in the line, half an em along the line from its origin
     /// and half the face's ascent less its descent above the baseline. The other glyphs turn
-    /// with their line.
-    EastAsianUpright,
+    /// with their line. The length is how far the frame's dots lie before the page's dots along
+    /// its lines: zero where the frame's lines start on its place down the page, as in a text
+    /// box and on a turned page, and in a turned table cell, whose frame keeps the cell's place
+    /// across the page, the length that takes the frame's dot of its left side onto the page's
+    /// dot of the cell's text top.
+    EastAsianUpright(Length),
+}
+
+impl TurnedGlyphs {
+    /// How far the frame's dots lie before the page's dots along its lines: zero where every
+    /// glyph turns with its line.
+    const fn shift(self) -> Length {
+        match self {
+            Self::WithLine => Length::ZERO,
+            Self::EastAsianUpright(shift) => shift,
+        }
+    }
 }
 
 impl Within {
@@ -1951,7 +1966,11 @@ impl Within {
     /// upright.
     const fn of_body(section: &Section) -> Self {
         if section.turned_page {
-            Self::TurnedFrame(true, table::DOWN, TurnedGlyphs::EastAsianUpright)
+            Self::TurnedFrame(
+                true,
+                table::DOWN,
+                TurnedGlyphs::EastAsianUpright(Length::ZERO),
+            )
         } else {
             Self::Page
         }

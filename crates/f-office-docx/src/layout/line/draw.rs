@@ -2251,24 +2251,27 @@ impl Layout<'_> {
         let pieces = std::mem::take(&mut run.pieces);
         let horizontal = std::mem::take(&mut run.horizontal);
         let pushed = run.device_xs.first().copied().unwrap_or(Length::ZERO);
+        let upright_places = self.upright_places(&run);
         let mut glyphs = run.finish(&self.device, &face, baseline, filled);
         let places = pieces.into_iter().zip(&glyphs.glyphs);
         self.glyph_places
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            self.emit_glyph_run(&face, glyphs, &horizontal, pushed);
+            self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
         }
     }
 
     /// Emits a finished glyph run onto the page, handling turned frames, color emoji expansion,
     /// and vector-path outlined text placement/sRGB round-trip when `face.outline_path_fill` is
-    /// `Some`.
+    /// `Some`. `upright_places` holds the places of the glyphs that a turned frame stands upright
+    /// ([`Self::upright_places`]).
     fn emit_glyph_run(
         &mut self,
         face: &Face,
         mut glyphs: GlyphRun,
         horizontal: &[HorizontalPlace],
+        upright_places: &[Length],
         pushed: Length,
     ) {
         if let Some(fill) = face.outline_path_fill {
@@ -2289,7 +2292,7 @@ impl Layout<'_> {
                 let stood = stand_horizontal(glyphs, horizontal, (along, across), turn);
                 items.push(Item::Glyphs(stood));
             }
-            (Some(axis), Within::TurnedFrame(_, turn, _)) => {
+            (Some(axis), Within::TurnedFrame(_, turn, kind)) => {
                 let bold_shift = if face.standing.synthetic_bold {
                     self.shaper.upright_bold_shift(face.size)
                 } else {
@@ -2302,12 +2305,21 @@ impl Layout<'_> {
                     (glyphs.size, axis),
                 );
                 let quirks = &self.context.quirks;
+                let device = &self.device;
+                let shift = kind.shift();
                 items.extend(
-                    upright_east_asian(glyphs, across, turn, |gid| {
-                        let drawn = decisions::upright_form(quirks, fonts, (face.font, gid));
+                    upright_east_asian(glyphs, across, turn, |glyph, index| {
+                        let drawn = decisions::upright_form(quirks, fonts, (face.font, glyph.id));
                         let top = fonts
                             .vertical_origin_y(face.font, drawn)
                             .map_or_else(|| face.win_top(), |v| face.scale(i64::from(v)));
+                        let place = upright_places.get(index).copied().unwrap_or(glyph.x);
+                        let top = decisions::upright_along(
+                            quirks,
+                            device,
+                            (face.size, top),
+                            (glyph.x, place, shift),
+                        );
                         (drawn, top + bold_shift)
                     })
                     .into_iter()
@@ -2330,6 +2342,22 @@ impl Layout<'_> {
         } else {
             self.items.extend(items);
         }
+    }
+
+    /// The places on the device's dots of the glyphs of `run`, with the moves of the font's
+    /// layout tables, in a turned frame that stands East Asian glyphs upright
+    /// ([`TurnedGlyphs::EastAsianUpright`]), from which [`decisions::upright_along`] puts their
+    /// pens on the page's dots; none elsewhere.
+    fn upright_places(&self, run: &RunBuilder) -> Vec<Length> {
+        if !matches!(
+            self.column.within,
+            Within::TurnedFrame(_, _, TurnedGlyphs::EastAsianUpright(_))
+        ) {
+            return Vec::new();
+        }
+        (run.device_xs.iter().zip(&run.rights))
+            .map(|(&x, &right)| x + right)
+            .collect()
     }
 
     /// Records `run`'s background fill and underline segments into `marks`.
@@ -2561,7 +2589,8 @@ impl Layout<'_> {
     /// win descent of its faces above its baseline. The faces of horizontal runs that stand
     /// upright do not count.
     pub(super) fn east_asian_axis(&self, line: &Line) -> Option<Length> {
-        let Within::TurnedFrame(_, _, TurnedGlyphs::EastAsianUpright) = self.column.within else {
+        let Within::TurnedFrame(_, _, TurnedGlyphs::EastAsianUpright(_)) = self.column.within
+        else {
             return None;
         };
         let faces = line.placed.iter().filter_map(|placed| match placed.piece {
@@ -2598,15 +2627,16 @@ fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
 /// `turn`, with each row of
 /// its glyphs of the East Asian font side in a run of its own that stands upright on the page
 /// ([`TurnedGlyphs::EastAsianUpright`]): each of those glyphs is turned back and drawn as the
-/// glyph that `stand(glyph)` gives ([`decisions::upright_form`]), its em box starting at its
-/// origin along the line, where the vertical origin that `stand(glyph)` gives above the baseline
-/// lies, and centred across the line on its axis, so that its side toward the descent lies
-/// `across` from the baseline ([`decisions::upright_across`]).
+/// glyph that `stand(glyph, index)` gives for the glyph and its index in `run`
+/// ([`decisions::upright_form`]), with its origin the length that `stand` gives past its place
+/// along the line ([`decisions::upright_along`]), and centred across the line on its axis, so
+/// that its side toward the descent lies `across` from the baseline
+/// ([`decisions::upright_across`]).
 fn upright_east_asian(
     run: GlyphRun,
     across: Length,
     turn: Turn,
-    stand: impl Fn(u32) -> (u32, Length),
+    stand: impl Fn(&PaintGlyph, usize) -> (u32, Length),
 ) -> Vec<GlyphRun> {
     let upright = |glyph: &PaintGlyph| {
         run.glyph_text(glyph)
@@ -2625,9 +2655,12 @@ fn upright_east_asian(
         glyphs: Vec::new(),
         ..run.clone()
     };
+    let mut first = 0;
     run.glyphs
         .chunk_by(|a, b| upright(a) == upright(b))
         .map(|row| {
+            let row_first = first;
+            first += row.len();
             let start = row.iter().map(|g| g.text_start).min().unwrap_or(0);
             let end = row.iter().map(|g| g.text_end).max().unwrap_or(start);
             let text = usize::try_from(start)
@@ -2639,9 +2672,10 @@ fn upright_east_asian(
             let stands = row.first().is_some_and(upright);
             let glyphs = row
                 .iter()
-                .map(|glyph| {
+                .enumerate()
+                .map(|(index, glyph)| {
                     let (id, top) = if stands {
-                        stand(glyph.id)
+                        stand(glyph, row_first + index)
                     } else {
                         (glyph.id, Length::ZERO)
                     };
