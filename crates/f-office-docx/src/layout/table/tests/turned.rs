@@ -795,7 +795,7 @@ fn upright_east_asian_uses_vertical_origin_y_and_turned_synthetic_bold_rules() {
 
     // 2. Turned synthetic bold moves the upright glyph down by about size/51 (~0.235 pt), whole
     //    dots on the default profile's dots, and shrinks the per-glyph step from 12.00 pt to
-    //    12 * (257/256) * (50/51) (~11.81 pt).
+    //    12 * 50/51 (~11.76 pt).
     assert!(b0 > v0 && b0 - v0 < 25_400 / 2);
     assert!(b1 - b0 < v1 - v0);
 }

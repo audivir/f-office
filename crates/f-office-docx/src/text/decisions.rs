@@ -808,17 +808,14 @@ impl ShaperSettings {
             .then_some((size, units_per_em))
     }
 
-    /// Scaled advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
-    /// when `bold_counted_unit` is active, or `None` elsewhere.
-    pub(crate) fn turned_bold_advance(self, base: Length, units_per_em: u16) -> Option<Length> {
-        let (base_u, upm) = self.bold_counted_unit(base.units(), i64::from(units_per_em.max(1)))?;
-        let parts = i128::from(crate::params::SYNTHETIC_BOLD_PARTS);
-        let upm = i128::from(upm);
-        let num = i128::from(base_u) * (upm + 1) * parts;
-        let den = upm * (parts + 1);
-        Some(Length::from_units(
-            i64::try_from(f_office_units::div_round_i128(num, den)).unwrap_or(base_u),
-        ))
+    /// The advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`)
+    /// whose regular advance is `base`, under `SyntheticBoldWidth::CountsAFontUnit`: the regular
+    /// advance less a fifty-first of it. The edge check counts one font unit of the face beside
+    /// it, as on a horizontal line (`bold_counted_unit`). `None` under the other variants.
+    pub(crate) fn turned_bold_advance(self, base: Length) -> Option<Length> {
+        self.bold_counted_unit(base.units(), 1)?;
+        let parts = crate::params::SYNTHETIC_BOLD_PARTS;
+        Some((base * parts).div_round(parts + 1))
     }
 
     /// Downward vertical-origin shift for an upright East Asian glyph of a synthetic bold face

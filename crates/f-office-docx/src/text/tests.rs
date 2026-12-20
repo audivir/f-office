@@ -8999,6 +8999,30 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
 }
 
 #[test]
+fn shrinks_a_turned_synthetic_bold_glyph_by_a_fifty_first_of_its_advance() {
+    use crate::quirks::SyntheticBoldWidth;
+    // A glyph of 12 pt, 304,800 half-EMUs, keeps 50/51 of its advance in a turned frame,
+    // 298,824 half-EMUs (about 11.76 pt), and takes no font unit of its face into it: the edge
+    // check counts that unit beside the advance, as on a horizontal line.
+    let settings = |width: SyntheticBoldWidth| {
+        super::ShaperSettings::of(
+            &crate::Settings::default(),
+            &crate::profile::Profile::base().with_variant(width).quirks(),
+            crate::grid::Device::per_inch(600).unwrap().dot_size(),
+        )
+    };
+    let base = Length::from_half_points(24).unwrap();
+    assert_eq!(
+        settings(SyntheticBoldWidth::CountsAFontUnit).turned_bold_advance(base),
+        Some(Length::from_units(298_824))
+    );
+    assert_eq!(
+        settings(SyntheticBoldWidth::KeepsWidths).turned_bold_advance(base),
+        None
+    );
+}
+
+#[test]
 fn charset_80_overrides_family_substitute_for_latin_while_ansi_uses_family_substitute() {
     use super::Script::{Complex, ComplexOthers, EastAsian, Latin};
     use crate::ns::W;

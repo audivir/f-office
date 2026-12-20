@@ -4638,8 +4638,8 @@ impl<'a> Shaper<'a> {
 
     /// Scaled advance of a synthetic bold glyph inside a turned frame (`tbRlV`, `tbRl`, `btLr`),
     /// or `None` when the target keeps regular turned advances.
-    pub(crate) fn turned_bold_advance(&self, base: Length, upm: u16) -> Option<Length> {
-        self.settings.turned_bold_advance(base, upm)
+    pub(crate) fn turned_bold_advance(&self, base: Length) -> Option<Length> {
+        self.settings.turned_bold_advance(base)
     }
 
     /// Downward vertical-origin shift for an upright East Asian glyph of a synthetic bold face

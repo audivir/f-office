@@ -730,13 +730,9 @@ impl Layout<'_> {
         };
         // quirk: SyntheticBoldWidth (src/quirks.rs): a synthetic bold glyph's extra, which the
         // edge check and the segment rule count, and the ease of one dot by which its edge
-        // check moves it right sooner. Turned frames already fold synthetic bold scaling into the
-        // glyph advance.
-        let turned = matches!(self.column.within, Within::TurnedFrame(..));
-        let counted_extra = (!turned)
-            .then(|| self.shaper.bold_counted_extra(glyph))
-            .flatten();
-        let synthetic_bold = !turned && self.shaper.is_synthetic_bold_glyph(glyph);
+        // check moves it right sooner, in a turned frame as on a horizontal line.
+        let counted_extra = self.shaper.bold_counted_extra(glyph);
+        let synthetic_bold = self.shaper.is_synthetic_bold_glyph(glyph);
         DeviceStep {
             size,
             measured,
