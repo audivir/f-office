@@ -600,7 +600,7 @@ fn nested_outer_extra(grid: &TableGrid<'_>, rules: ModeRules) -> Length {
 /// (`min`, `max`, `auto_max`, `pad`, `raw_dxa`, `raw_pct`, `nowrap_floor`) and multi-column
 /// `SpanConstraint`s.
 fn scan_rows(grid: &TableGrid<'_>, ncols: usize, cells: &[Vec<CellContent>]) -> ScannedTable {
-    let spacing = grid.table_rules.cell_width_spacing(grid.spacing());
+    let spacing = grid.table_rules.cell_width_spacing(grid.table_spacing());
     let mut scanned = ScannedTable {
         specs: vec![ColumnSpec::default(); ncols],
         raw_dxa: vec![None; ncols],
@@ -789,7 +789,7 @@ fn cell_padding(grid: &TableGrid<'_>, row_idx: usize, span: Span<'_>) -> Length 
         width(borders.left).units(),
         width(borders.right).units(),
     ));
-    if grid.spacing().is_some() {
+    if grid.row_spacing(row_idx).is_some() {
         margins.left + margins.right + width(borders.left) + width(borders.right)
     } else {
         (margins.left + margins.right).max(border_pad)
@@ -2095,7 +2095,7 @@ impl TableGrid<'_> {
     /// out the table's width less each column's spacing part, and the other columns are the
     /// widths of their cells with their spacing parts (`with_spacing_parts`).
     fn solve_fixed(&mut self, room: Length, rules: ModeRules) -> Vec<Length> {
-        let spacing = self.table_rules.cell_width_spacing(self.spacing());
+        let spacing = self.table_rules.cell_width_spacing(self.table_spacing());
         if !self.has_explicit_table_width() {
             let widths = self.solve_fixed_unbounded(room, rules);
             return self.with_spacing_parts(widths, spacing);

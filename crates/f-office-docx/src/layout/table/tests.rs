@@ -36,6 +36,7 @@ mod line_fills;
 mod nested_foot;
 mod nested_top;
 mod outside_cell;
+mod own_row_spacing;
 mod own_shading;
 mod pages;
 mod spaced_box;

@@ -6613,6 +6613,30 @@ pub enum OwnRowAlignment {
 }
 quirk!(OwnRowAlignment: Ignored, ByMode);
 
+/// What a row's own cell spacing (`w:tblCellSpacing` of `w:trPr`, or of the row's table property
+/// exceptions `w:tblPrEx`) does to the row (`layout/table/shape.rs`, the slots of a row).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OwnRowSpacing {
+    /// Nothing: every row takes its table's spacing, and the layout warns of a row whose own
+    /// spacing differs. This keeps F-Office's existing pages rather than asserting a behavior of
+    /// the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    Ignored,
+    /// Each row takes its own spacing, from `w:trPr`, else from `w:tblPrEx`, else its table's,
+    /// and lies as the same row of a table with that spacing on every row: its cells' boxes
+    /// inside its spacing, its spacing above them and below them. The line above a row with
+    /// spacing after a row without lies in the room of that spacing, and a row without spacing
+    /// after a row with spacing keeps the room of its own top line.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    EachRow,
+}
+quirk!(OwnRowSpacing: Ignored, EachRow);
+
 /// Where a table with cell spacing that goes on to a later page draws its own outline
 /// (`layout/table`, the rows at a page's top and foot).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10805,6 +10829,8 @@ pub struct Quirks {
     pub(crate) spaced_columns: SpacedColumns,
     /// See [`OwnRowAlignment`].
     pub(crate) own_row_alignment: OwnRowAlignment,
+    /// See [`OwnRowSpacing`].
+    pub(crate) own_row_spacing: OwnRowSpacing,
     /// See [`SpacedTableBreaks`].
     pub(crate) spaced_table_breaks: SpacedTableBreaks,
     /// See [`CharGridRightIndent`].
@@ -11542,6 +11568,7 @@ pub const NAMES: &[&str] = &[
     SpacedCellText::NAME,
     SpacedColumns::NAME,
     OwnRowAlignment::NAME,
+    OwnRowSpacing::NAME,
     SpacedTableBreaks::NAME,
     CharGridRightIndent::NAME,
     StyleRegionBorders::NAME,
@@ -12027,6 +12054,7 @@ impl Quirks {
             spaced_cell_text: one(variant)?,
             spaced_columns: one(variant)?,
             own_row_alignment: one(variant)?,
+            own_row_spacing: one(variant)?,
             spaced_table_breaks: one(variant)?,
             char_grid_right_indent: one(variant)?,
             style_region_borders: one(variant)?,
@@ -12480,6 +12508,7 @@ impl Quirks {
             |quirks| chosen(quirks.spaced_cell_text),
             |quirks| chosen(quirks.spaced_columns),
             |quirks| chosen(quirks.own_row_alignment),
+            |quirks| chosen(quirks.own_row_spacing),
             |quirks| chosen(quirks.spaced_table_breaks),
             |quirks| chosen(quirks.char_grid_right_indent),
             |quirks| chosen(quirks.style_region_borders),

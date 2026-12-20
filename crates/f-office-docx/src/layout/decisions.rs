@@ -102,14 +102,15 @@ use crate::quirks::{
     LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
     MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
     NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
-    ObjectLineMultiple, OwnRowAlignment, PageBorderCorners, PageBorderDashes, PageBorderGaps,
-    PageBorderSurround, PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames,
-    PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects,
-    RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine, SpacedColumns,
-    SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills, StretchedSpaceShare,
-    StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TranslucentPaint,
-    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
-    VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
+    PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
+    ParagraphPartFrames, PatternFills, PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing,
+    RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom, ShapeShadows, SoftBreakLine,
+    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitRowFills,
+    StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots,
+    TranslucentPaint, TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize,
+    UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot,
+    ZeroRevision,
 };
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
@@ -1674,6 +1675,17 @@ impl TableRules {
                 RowAlignmentSource::FirstRow
             }
             OwnRowAlignment::ByMode => RowAlignmentSource::EachRow,
+        }
+    }
+
+    /// The cell spacing of a row whose own spacing is `own` (from `w:trPr`, else `w:tblPrEx`) in
+    /// a table whose spacing is `table`: the table's (`OwnRowSpacing::Ignored`), or the row's own
+    /// where it has one (`OwnRowSpacing::EachRow`).
+    pub(in crate::layout) fn row_spacing<T>(self, own: Option<T>, table: Option<T>) -> Option<T> {
+        match self.0.own_row_spacing {
+            OwnRowSpacing::Ignored => table,
+            // quirk: OwnRowSpacing::EachRow (src/quirks.rs)
+            OwnRowSpacing::EachRow => own.or(table),
         }
     }
 

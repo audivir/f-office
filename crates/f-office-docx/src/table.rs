@@ -697,8 +697,9 @@ pub struct Row {
     /// table narrower than its column.
     pub alignment: Option<TableAlignment>,
     /// The row's own cell spacing (`w:tblCellSpacing` of `w:trPr`, 17.4.44); one below zero
-    /// is no spacing. F-Office keeps the table's spacing in each row, and the layout warns of a
-    /// row whose spacing differs.
+    /// is no spacing. On a target that lays out each row with its own spacing, the row takes
+    /// it, else that of its `w:tblPrEx`, else its table's; on another target every row takes
+    /// its table's, and the layout warns of a row whose own spacing differs.
     pub cell_spacing: Option<Length>,
     /// The table properties that this row sets for itself (`w:tblPrEx`), over the table's.
     /// F-Office uses their borders and cell margins.
@@ -713,6 +714,11 @@ impl Row {
     /// The row's own alignment: that of `w:trPr`, else that of `w:tblPrEx`.
     pub(crate) fn own_alignment(&self) -> Option<TableAlignment> {
         self.alignment.or(self.exceptions.alignment)
+    }
+
+    /// The row's own cell spacing: that of `w:trPr`, else that of `w:tblPrEx`.
+    pub(crate) fn own_spacing(&self) -> Option<Length> {
+        self.cell_spacing.or(self.exceptions.cell_spacing)
     }
 
     fn read(reader: &mut PartReader, node: NodeId) -> Self {

@@ -699,6 +699,10 @@ value = "Grid"
 [quirks.OwnRowAlignment]
 value = "Ignored"
 
+# A row's own cell spacing changes nothing: every row takes its table's spacing.
+[quirks.OwnRowSpacing]
+value = "Ignored"
+
 # A table with cell spacing draws its own outline around the whole table only, also where it
 # goes on to a later page.
 [quirks.SpacedTableBreaks]

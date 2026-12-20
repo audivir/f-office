@@ -485,27 +485,26 @@ impl Layout<'_> {
     /// a table narrower than its column, where each row lies at its own
     /// (`RowAlignmentSource::EachRow`, from `w:jc` of `w:trPr`, else of `w:tblPrEx`) or where the
     /// target keeps every row at the table's (`RowAlignmentSource::Table`, from `w:trPr` only),
-    /// and a cell spacing (`w:tblCellSpacing` of `w:trPr` or of `w:tblPrEx`) other than the
-    /// table's, which Word applies to the row. F-Office lays out each row with the table's. The
-    /// warnings name the part that holds the table, which sets its rows' own properties.
+    /// and an own cell spacing (`w:tblCellSpacing` of `w:trPr`, else of `w:tblPrEx`) other than
+    /// the one that the row takes, on a target that lays out every row with its table's
+    /// (`TableRules::row_spacing`). The warnings name the part that holds the table, which sets
+    /// its rows' own properties.
     fn warn_of_row_features(&mut self, grid: &TableGrid) {
         let alignment = grid.props.alignment.unwrap_or(TableAlignment::Start);
         let narrower = grid.width() < self.column.width;
-        let spacing = grid.spacing();
         let source = grid
             .table_rules
             .row_alignment_source(self.settings.mode_rules);
-        for row in &grid.table.rows {
+        for (index, row) in grid.table.rows.iter().enumerate() {
             let own = match source {
                 RowAlignmentSource::Table => row.alignment,
                 RowAlignmentSource::FirstRow => None,
                 RowAlignmentSource::EachRow => row.own_alignment(),
             };
             let aligns = own.is_some_and(|own| own != alignment);
-            let spaces = [row.cell_spacing, row.exceptions.cell_spacing]
-                .into_iter()
-                .flatten()
-                .any(|own| Some(own) != spacing);
+            let spaces = row
+                .own_spacing()
+                .is_some_and(|own| grid.row_spacing(index) != Some(own));
             let features = [
                 (aligns && narrower, crate::Feature::RowAlignment),
                 (spaces, crate::Feature::RowCellSpacing),

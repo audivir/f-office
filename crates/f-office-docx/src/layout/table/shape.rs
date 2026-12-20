@@ -360,7 +360,7 @@ impl<'t> Shape<'t> {
     pub(super) fn bottom_border(&self, row: usize) -> Length {
         // With cell spacing, a row holds its cells' bottom lines and the spacing below them,
         // and the table's bottom line follows the spacing again below the last row.
-        if let Some(spacing) = self.grid.spacing() {
+        if let Some(spacing) = self.grid.row_spacing(row) {
             return spacing + width(self.grid.outline(row).bottom);
         }
         self.slots(row)
@@ -373,7 +373,7 @@ impl<'t> Shape<'t> {
     /// The room of the line below a row that ends a page: the line of the row's outer edge,
     /// the cell's own bottom line or the table's, as below the table's last row.
     pub(super) fn foot_border(&self, row: usize) -> Length {
-        if self.grid.spacing().is_some() {
+        if self.grid.row_spacing(row).is_some() {
             // Below a row other than the table's last, a part of the table that the page's
             // foot ends takes the line that closes it there, where the target draws one.
             let last = row + 1 >= self.grid.table.rows.len();
@@ -997,7 +997,7 @@ impl<'t> TableGrid<'t> {
             .iter()
             .map(|span| self.own_borders(row, *span, edges))
             .collect();
-        let spacing = self.spacing();
+        let spacing = self.row_spacing(row);
         let edge = spans.len().saturating_sub(1);
         let largest = self.largest_margins(row, spans, &own);
         let closing_start = self.closing_start(row, spans);
@@ -1276,7 +1276,7 @@ impl<'t> TableGrid<'t> {
     /// The room that the bottom side of the cell of `span` in row `row` takes below a row at the
     /// bottom of the table or page.
     fn bottom_room(&self, row: usize, span: Span, bottom: Option<Border>) -> Length {
-        if self.spacing().is_some() {
+        if self.row_spacing(row).is_some() {
             width(bottom)
         } else {
             line_room(bottom).max(self.own_spaces(row, span).1)
@@ -1324,7 +1324,7 @@ impl<'t> TableGrid<'t> {
         joined_above: bool,
     ) -> (Sides<Option<Border>>, Sides<Option<Border>>) {
         let mine = own.get(i).copied().unwrap_or_default();
-        let (kept, lines) = if self.spacing().is_some() {
+        let (kept, lines) = if self.row_spacing(row).is_some() {
             let lines = self
                 .table_rules
                 .inside_box_sides(|| self.inside_box_sides(row, span))
@@ -1375,7 +1375,7 @@ impl<'t> TableGrid<'t> {
         own: Option<Border>,
         (joined_above, edges): (bool, PageEdges),
     ) -> Vec<TopPart> {
-        if self.spacing().is_some() || joined_above || edges.above != Above::Row {
+        if self.row_spacing(row).is_some() || joined_above || edges.above != Above::Row {
             return Vec::new();
         }
         self.table_rules
@@ -1508,7 +1508,7 @@ impl<'t> TableGrid<'t> {
         spans: &[Span<'t>],
         own_borders: &[Sides<Option<Border>>],
     ) -> (Length, Length) {
-        let spacing = self.spacing().is_some();
+        let spacing = self.row_spacing(row).is_some();
         let table_bottom = self.row_borders(row).bottom;
         let border_room = |side: Option<Border>, space: Length| {
             if spacing {
@@ -1701,17 +1701,35 @@ impl<'t> TableGrid<'t> {
         self.headers > 0 && row >= self.headers
     }
 
-    /// The table's cell spacing, when it has one.
-    pub(super) const fn spacing(&self) -> Option<Length> {
+    /// The table's cell spacing, when it has one, which its columns take
+    /// ([`TableRules::cell_width_spacing`]).
+    pub(super) const fn table_spacing(&self) -> Option<Length> {
         self.props.cell_spacing
+    }
+
+    /// The cell spacing of row `row`, when it has one: the row's own, from `w:trPr`, else from
+    /// `w:tblPrEx`, where the target lays out each row with its own, else the table's
+    /// ([`TableRules::row_spacing`]).
+    pub(super) fn row_spacing(&self, row: usize) -> Option<Length> {
+        let own = self.table.rows.get(row).and_then(Row::own_spacing);
+        self.table_rules.row_spacing(own, self.props.cell_spacing)
+    }
+
+    /// Whether row `row`, without cell spacing, stands above a row with cell spacing, whose
+    /// spacing holds the line between them: the bottom lines of `row`'s cells, drawn from its
+    /// bottom down.
+    pub(super) fn spaced_below(&self, row: usize) -> bool {
+        row + 1 < self.table.rows.len()
+            && self.row_spacing(row).is_none()
+            && self.row_spacing(row + 1).is_some()
     }
 
     /// The table's own top and bottom lines with which each page's part of a table with cell
     /// spacing opens and closes at a page break, where the target draws them there
-    /// (`TableRules::page_part_lines`), for row `row`. `None` for a table without cell spacing
+    /// (`TableRules::page_part_lines`), for row `row`. `None` for a row without cell spacing
     /// and where the target draws the table's outline around the whole table only.
     pub(super) fn page_part_lines(&self, row: usize) -> Option<(Option<Border>, Option<Border>)> {
-        self.spacing()?;
+        self.row_spacing(row)?;
         let outline = self.outline(row);
         self.table_rules
             .page_part_lines((outline.top, outline.bottom))

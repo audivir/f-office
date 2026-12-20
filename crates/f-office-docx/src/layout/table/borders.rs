@@ -839,8 +839,9 @@ impl Layout<'_> {
         self.items.push_line(square, mark);
     }
 
-    /// Draws the table's own lines beside row `index` of a table with cell spacing, whose slots
-    /// on its page are `slots`, from `top` down to `bottom`, the spacing below the cells' boxes:
+    /// Draws the table's own lines beside row `index` with cell spacing, whose slots on its
+    /// page are `slots`, from `top` down to `bottom`, the spacing below the cells' boxes (none
+    /// beside a row without cell spacing):
     /// the left and the right line, the line `opening` above the row, and the line below it
     /// where `end` closes the table or its part on the page; of those, the ones that `part`
     /// names, each side line cut at the text top of the cell beside it ([`Self::box_text_top`]).
@@ -856,7 +857,7 @@ impl Layout<'_> {
         (opening, end): (Option<Border>, OutlineEnd),
         part: OutlinePart,
     ) {
-        let Some(spacing) = shape.grid.spacing() else {
+        let Some(spacing) = shape.grid.row_spacing(index) else {
             return;
         };
         let Some(frame) = self.outline_frame(

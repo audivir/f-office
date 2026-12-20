@@ -569,10 +569,9 @@ impl Layout<'_> {
         merges.start_flow_shift = Length::ZERO;
         // The row above, now the last on its page, draws the bottom border of its outer edge
         // below it, as the last row of the table does.
-        if let Some(above) = index
-            .checked_sub(1)
-            .filter(|_| shape.grid.spacing().is_none() && !self.row_part_closed(index))
-        {
+        if let Some(above) = index.checked_sub(1).filter(|&above| {
+            shape.grid.row_spacing(above).is_none() && !self.row_part_closed(index)
+        }) {
             self.page_foot_line(shape, above, top);
         }
         // Any open merged region that started on this page and ran below the bottom `top` of
@@ -1155,7 +1154,8 @@ impl Layout<'_> {
 
     /// Draws the borders of the cells of row `index` from `top` to `bottom`. A cell with no
     /// cell below it draws its bottom border where the next row starts, because no top border
-    /// of that row lies there.
+    /// of that row lies there; so does each cell of a row without cell spacing above a row with
+    /// it, whose spacing holds that line (`TableGrid::spaced_below`).
     fn row_borders(
         &mut self,
         shape: &Shape,
@@ -1164,9 +1164,11 @@ impl Layout<'_> {
         (top, bottom): (RowTop, Length),
     ) {
         let last = index + 1 == shape.grid.table.rows.len();
+        let spaced_below = shape.grid.spaced_below(index);
         for slot in slots {
             self.cell_borders(slot, (top, bottom), last);
-            if !last && slot.gaps.is_none() && shape.grid.open_below(index, slot) {
+            if !last && slot.gaps.is_none() && (spaced_below || shape.grid.open_below(index, slot))
+            {
                 self.inner_bottom_line(slot, bottom);
             }
         }

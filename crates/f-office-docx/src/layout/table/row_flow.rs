@@ -255,8 +255,9 @@ impl Layout<'_> {
         moved: &RowMove,
     ) {
         let page = self.output.pages.len();
-        if below_row && shape.grid.spacing().is_none() {
-            self.page_foot_line(shape, index.saturating_sub(1), top);
+        let above = index.saturating_sub(1);
+        if below_row && shape.grid.row_spacing(above).is_none() {
+            self.page_foot_line(shape, above, top);
             if let Some(flow) = &mut self.row_flow {
                 flow.closed = Some((page, index));
             }

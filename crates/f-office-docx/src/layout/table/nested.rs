@@ -145,7 +145,7 @@ impl Layout<'_> {
     fn carried_part_foot(&mut self, shape: &Shape, index: usize, top: Length) -> Length {
         let Some(above) = index
             .checked_sub(1)
-            .filter(|_| shape.grid.spacing().is_none())
+            .filter(|&above| shape.grid.row_spacing(above).is_none())
         else {
             return top;
         };

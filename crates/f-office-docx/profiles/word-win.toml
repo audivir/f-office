@@ -1946,6 +1946,11 @@ value = "CellWidths"
 [quirks.OwnRowAlignment]
 value = "ByMode"
 
+# Each row takes its own cell spacing, from its row properties, else from its table property
+# exceptions, else its table's, and lies as the same row of a table spaced so throughout.
+[quirks.OwnRowSpacing]
+value = "EachRow"
+
 # Each page's part of a table with cell spacing has the table's outline as a table of its own:
 # the table's top line at a page's top with the boxes one spacing below it, the table's bottom
 # line one spacing below the last boxes at a page's foot, and a row that splits keeps its
