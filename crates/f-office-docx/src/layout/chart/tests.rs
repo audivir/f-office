@@ -14092,50 +14092,20 @@ fn lays_out_chart_title_baseline_shifts_and_script_scale() {
     );
 }
 
-#[test]
-fn lays_out_rotated_and_bottom_axis_title_baseline_shifts() {
-    use crate::chart::{AxisTitle, AxisTitles, SecondaryAxisTitle, TitleAlong};
+fn baseline_axis_title(label: &str, runs: Vec<crate::chart::TitleRun>) -> crate::chart::AxisTitle {
+    crate::chart::AxisTitle {
+        size: 20,
+        text: baseline_title_text(&[label], vec![(20, runs)]),
+        corner: None,
+        along: crate::chart::TitleAlong::Middle,
+        overlay: false,
+    }
+}
 
-    let mut chart = columns(219, -27);
-    chart.axis_titles = AxisTitles::Drawn {
-        value: Some(Box::new(AxisTitle {
-            size: 20,
-            text: baseline_title_text(
-                &["H2O-1"],
-                vec![(
-                    20,
-                    vec![
-                        baseline_title_run("H", 20, 0),
-                        baseline_title_run("2", 20, -25_000),
-                        baseline_title_run("O", 20, 0),
-                        baseline_title_run("-1", 20, 30_000),
-                    ],
-                )],
-            ),
-            corner: None,
-            along: TitleAlong::Middle,
-            overlay: false,
-        })),
-        category: Some(Box::new(AxisTitle {
-            size: 20,
-            text: baseline_title_text(
-                &["X0y2"],
-                vec![(
-                    20,
-                    vec![
-                        baseline_title_run("X", 20, 0),
-                        baseline_title_run("0", 20, -25_000),
-                        baseline_title_run("y", 20, 0),
-                        baseline_title_run("2", 20, 30_000),
-                    ],
-                )],
-            ),
-            corner: None,
-            along: TitleAlong::Middle,
-            overlay: false,
-        })),
-    };
-    chart.secondary_axis = Some(Box::new(crate::chart::SecondaryValueAxis {
+fn baseline_secondary_axis(
+    title: crate::chart::AxisTitle,
+) -> Box<crate::chart::SecondaryValueAxis> {
+    Box::new(crate::chart::SecondaryValueAxis {
         scale: crate::chart::SetScale::default(),
         format: crate::chart::LabelFormat::all_digits(),
         label_size: 18,
@@ -14150,30 +14120,49 @@ fn lays_out_rotated_and_bottom_axis_title_baseline_shifts() {
         ticks: crate::chart::AxisTicks::default(),
         labels_hidden: false,
         display_units: None,
-        title: Some(SecondaryAxisTitle {
-            title: AxisTitle {
-                size: 20,
-                text: baseline_title_text(
-                    &["Sn0"],
-                    vec![(
-                        20,
-                        vec![
-                            baseline_title_run("S", 20, 0),
-                            baseline_title_run("n", 20, 30_000),
-                            baseline_title_run("0", 20, -25_000),
-                        ],
-                    )],
-                ),
-                corner: None,
-                along: TitleAlong::Middle,
-                overlay: false,
-            },
+        title: Some(crate::chart::SecondaryAxisTitle {
+            title,
             upward: false,
         }),
         unit_label: None,
         gridlines: None,
         category_crossing: crate::chart::CategoryCrossing::AutoZero,
-    }));
+    })
+}
+
+#[test]
+fn lays_out_rotated_and_bottom_axis_title_baseline_shifts() {
+    use crate::chart::AxisTitles;
+
+    let mut chart = columns(219, -27);
+    chart.axis_titles = AxisTitles::Drawn {
+        value: Some(Box::new(baseline_axis_title(
+            "H2O-1",
+            vec![
+                baseline_title_run("H", 20, 0),
+                baseline_title_run("2", 20, -25_000),
+                baseline_title_run("O", 20, 0),
+                baseline_title_run("-1", 20, 30_000),
+            ],
+        ))),
+        category: Some(Box::new(baseline_axis_title(
+            "X0y2",
+            vec![
+                baseline_title_run("X", 20, 0),
+                baseline_title_run("0", 20, -25_000),
+                baseline_title_run("y", 20, 0),
+                baseline_title_run("2", 20, 30_000),
+            ],
+        ))),
+    };
+    chart.secondary_axis = Some(baseline_secondary_axis(baseline_axis_title(
+        "Sn0",
+        vec![
+            baseline_title_run("S", 20, 0),
+            baseline_title_run("n", 20, 30_000),
+            baseline_title_run("0", 20, -25_000),
+        ],
+    )));
     let frame = Edges {
         left: points(72),
         top: points(85),
