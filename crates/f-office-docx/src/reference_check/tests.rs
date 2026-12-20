@@ -285,57 +285,33 @@ fn finds_the_ids_of_built_in_styles_that_the_styles_part_does_not_define() {
     let by_place = |found: &Found| (found.0.clone(), found.1.clone());
     let mut found = found_in(builder);
     found.sort_by_key(by_place);
-    let body = "w:document/w:body";
-    let mut expected = vec![
-        in_document(&format!("{body}/w:p[1]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
-        in_document(
-            &format!("{body}/w:p[1]/w:r[2]/w:rPr/w:rStyle"),
-            Kind::NoSuchStyle,
-        ),
-        in_document(
-            &format!("{body}/w:p[1]/w:r[3]/w:rPr/w:rStyle"),
-            Kind::NoSuchStyle,
-        ),
-        in_document(
-            &format!("{body}/w:p[1]/w:r[4]/w:rPr/w:rStyle"),
-            Kind::NoSuchStyle,
-        ),
-        in_document(&format!("{body}/w:p[2]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
-        in_document(&format!("{body}/w:p[3]/w:pPr/w:pStyle"), Kind::NoSuchStyle),
-        in_document(
-            &format!("{body}/w:p[3]/w:r/w:rPr/w:rStyle"),
-            Kind::NoSuchStyle,
-        ),
-        in_document(
-            &format!("{body}/w:tbl/w:tblPr/w:tblStyle"),
-            Kind::NoSuchStyle,
-        ),
-        at(
-            "word/comments.xml",
-            "w:comments/w:comment/w:p/w:pPr/w:pStyle",
-            Kind::NoSuchStyle,
-        ),
-        at(
-            "word/footnotes.xml",
-            "w:footnotes/w:footnote/w:p/w:pPr/w:pStyle",
-            Kind::NoSuchStyle,
-        ),
-        at(
-            "word/endnotes.xml",
-            "w:endnotes/w:endnote/w:p/w:pPr/w:pStyle",
-            Kind::NoSuchStyle,
-        ),
-        at(
-            "word/header1.xml",
-            "w:hdr/w:p/w:pPr/w:pStyle",
-            Kind::NoSuchStyle,
-        ),
-        at(
-            "word/footer1.xml",
-            "w:ftr/w:p/w:pPr/w:pStyle",
-            Kind::NoSuchStyle,
-        ),
+    // Each of the 13 references is a style that the styles part lacks: eight in the body and one
+    // in each other part.
+    let in_body = [
+        "w:p[1]/w:pPr/w:pStyle",
+        "w:p[1]/w:r[2]/w:rPr/w:rStyle",
+        "w:p[1]/w:r[3]/w:rPr/w:rStyle",
+        "w:p[1]/w:r[4]/w:rPr/w:rStyle",
+        "w:p[2]/w:pPr/w:pStyle",
+        "w:p[3]/w:pPr/w:pStyle",
+        "w:p[3]/w:r/w:rPr/w:rStyle",
+        "w:tbl/w:tblPr/w:tblStyle",
     ];
+    // Each other part by its name, with the element of its paragraph.
+    let in_parts = [
+        ("comments", "w:comments/w:comment"),
+        ("footnotes", "w:footnotes/w:footnote"),
+        ("endnotes", "w:endnotes/w:endnote"),
+        ("header1", "w:hdr"),
+        ("footer1", "w:ftr"),
+    ];
+    let mut expected: Vec<Found> = (in_body.iter())
+        .map(|rest| in_document(&format!("w:document/w:body/{rest}"), Kind::NoSuchStyle))
+        .chain((in_parts.iter()).map(|(part, story)| {
+            let style = format!("{story}/w:p/w:pPr/w:pStyle");
+            at(&format!("word/{part}.xml"), &style, Kind::NoSuchStyle)
+        }))
+        .collect();
     expected.sort_by_key(by_place);
     assert_eq!(found, expected);
 }
