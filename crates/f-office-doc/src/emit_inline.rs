@@ -717,7 +717,7 @@ fn emit_run_char(
                 (is_del, in_main_story),
             );
         }
-        CHAR_INLINE_PIC if props.spec && !is_del && props.vanish != Some(ToggleVal::On) => {
+        CHAR_INLINE_PIC if props.spec && !is_del && !rpr.contains("<w:vanish/>") => {
             emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {

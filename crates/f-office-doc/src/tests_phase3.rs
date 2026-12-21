@@ -1445,3 +1445,145 @@ fn emits_gutter_at_top_line_numbers_stsh_table_style_and_ffn_panose_sig() -> Res
     }
     Ok(())
 }
+
+fn build_sttbf_bkmk(names: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    out.extend_from_slice(&u16::try_from(names.len()).unwrap_or(0).to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    for name in names {
+        let units: Vec<u16> = name.encode_utf16().collect();
+        out.extend_from_slice(&u16::try_from(units.len()).unwrap_or(0).to_le_bytes());
+        for u in units {
+            out.extend_from_slice(&u.to_le_bytes());
+        }
+    }
+    out
+}
+
+fn build_doc5_test_doc() -> Vec<u8> {
+    let mut dop_pre2003 = vec![0u8; 544];
+    dop_pre2003[10..12].copy_from_slice(&720u16.to_le_bytes());
+
+    let mut sepx = vec![
+        0x0B, 0x50, 1, 0, // sprmSCcolumns = 1 (2 cols)
+        0x19, 0x30, 1, // sprmSLBetween = 1 (w:sep="1")
+        0x28, 0x32, 1, // sprmSFBiDi = 1 (<w:bidi/>)
+        0x2A, 0x32, 1, // sprmSFRTLGutter = 1 (<w:rtlGutter/>)
+    ];
+    sepx.extend_from_slice(&0x5033u16.to_le_bytes());
+    sepx.extend_from_slice(&1u16.to_le_bytes()); // sprmSTextFlow = 1 (tbRl)
+
+    let mut vanished_pic = chpx_inline_pic(0);
+    vanished_pic.extend_from_slice(&[0x3C, 0x08, 0x81]); // sprmCFVanish = Toggle(0x81)
+    let sym_note = vec![0x09, 0x6A, 1, 0, 0x2A, 0xF0]; // Symbol F02A
+
+    let png_pic = build_picf(
+        720,
+        720,
+        &build_bitmap_blip(0xF01E, 0x06E0, &build_tiny_png([1, 2, 3])),
+    );
+    DocBuilder {
+        fonts: vec!["Times New Roman".to_owned(), "Symbol".to_owned()],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hi(\x01\rA\x07\x07Note\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 5,
+                istd: 0,
+                grpprl: Vec::new(),
+            },
+            crate::builder::PapxSpec {
+                rel_start: 5,
+                rel_end: 7,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 7,
+                rel_end: 8,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1, 0x17, 0x24, 1],
+            },
+        ],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 2,
+                grpprl: Vec::new(),
+            },
+            ChpxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                grpprl: sym_note,
+            },
+            ChpxSpec {
+                rel_start: 3,
+                rel_end: 4,
+                grpprl: vanished_pic,
+            },
+            ChpxSpec {
+                rel_start: 4,
+                rel_end: 13,
+                grpprl: Vec::new(),
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 8,
+            grpprl: sepx,
+        }],
+        extra: ExtraStories {
+            ccp_text_override: Some(8),
+            ccp_ftn: 5,
+            data_stream: png_pic,
+            raw_tables: vec![
+                (2, build_plc(&[2, 8], &[vec![0, 0]])),
+                (3, build_plc(&[0, 5], &[])),
+                (21, build_sttbf_bkmk(&["_Toc1"])),
+                (22, build_plc(&[0, 8], &[vec![0, 0, 0, 0]])),
+                (23, build_plc(&[2, 8], &[])),
+                (31, dop_pre2003),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn emits_fixed_table_default_pre2003_split_pg_break_sect_bidi_bookmarks_and_symbol_note_ref()
+-> Result<(), String> {
+    let docx = to_docx(&build_doc5_test_doc()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let settings_xml = read_part(&docx, "word/settings.xml")?;
+
+    let checks: &[(&str, &str)] = &[
+        (&doc_xml, "<w:bookmarkStart w:id=\"0\" w:name=\"_Toc1\"/>"),
+        (&doc_xml, "<w:bookmarkEnd w:id=\"0\"/>"),
+        (
+            &doc_xml,
+            "<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"1\"/><w:sym w:font=\"Symbol\" w:char=\"F02A\"/>",
+        ),
+        (&doc_xml, "<w:tblLayout w:type=\"fixed\"/>"),
+        (
+            &doc_xml,
+            "<w:cols w:num=\"2\" w:space=\"720\" w:sep=\"1\"/>",
+        ),
+        (&doc_xml, "<w:textDirection w:val=\"tbRl\"/>"),
+        (&doc_xml, "<w:bidi/>"),
+        (&doc_xml, "<w:rtlGutter/>"),
+        (&settings_xml, "<w:splitPgBreakAndParaMark/>"),
+    ];
+    for &(haystack, needle) in checks {
+        assert!(haystack.contains(needle), "missing {needle} in {haystack}");
+    }
+    assert!(
+        !doc_xml.contains("<w:drawing>"),
+        "vanished inline picture must be skipped: {doc_xml}"
+    );
+    Ok(())
+}
