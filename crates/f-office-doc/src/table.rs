@@ -1,6 +1,6 @@
 //! `[MS-DOC]` Table properties (`TAPX`, section 2.6.5) and nested table structure grouping.
 
-use crate::bytes::{read_i16, read_u8, read_u16, read_u32};
+use crate::bytes::{read_i16, read_u8, read_u16, read_u32, set_bit_flag};
 use crate::sprm::{Sprm, iter_sprms};
 
 /// Legacy 16-color palette for `Brc80` / `Shd80` (`[MS-DOC]` section 2.9.115).
@@ -208,14 +208,6 @@ impl TableRowProps {
         (self.flags & TBL_FLAG_BIDI) != 0
     }
 
-    fn set_flag(&mut self, bit: u8, on: bool) {
-        if on {
-            self.flags |= bit;
-        } else {
-            self.flags &= !bit;
-        }
-    }
-
     /// Parses all table-row `SPRM`s from `grpprl`.
     pub(crate) fn from_grpprl(grpprl: &[u8]) -> Self {
         let mut props = Self::default();
@@ -302,15 +294,18 @@ impl TableRowProps {
             0xF617 => self.width_before = parse_fts_width(op),
             0xF618 => self.width_after = parse_fts_width(op),
             0xF661 => self.apply_table_indent(op),
-            0x3404 => self.set_flag(
+            0x3404 => set_bit_flag(
+                &mut self.flags,
                 TBL_FLAG_HEADER,
                 read_u8(op, 0, "sprmTTableHeader").is_ok_and(|b| b != 0),
             ),
-            0x3403 | 0x3466 => self.set_flag(
+            0x3403 | 0x3466 => set_bit_flag(
+                &mut self.flags,
                 TBL_FLAG_CANT_SPLIT,
                 read_u8(op, 0, "sprmTCantSplit").is_ok_and(|b| b != 0),
             ),
-            0x560B => self.set_flag(
+            0x560B => set_bit_flag(
+                &mut self.flags,
                 TBL_FLAG_BIDI,
                 read_u16(op, 0, "sprmTFBiDi").is_ok_and(|v| v != 0),
             ),

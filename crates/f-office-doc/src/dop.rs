@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use crate::bytes::{read_u16, read_u32};
+use crate::bytes::{read_u16, read_u32, set_bit_flag};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
@@ -44,26 +44,23 @@ impl DocProps {
         (self.flags & bit) != 0
     }
 
-    fn set_flag(&mut self, bit: u8, on: bool) {
-        if on {
-            self.flags |= bit;
-        } else {
-            self.flags &= !bit;
-        }
-    }
-
     /// Parses `[MS-DOC]` `Dop` bytes from the table stream (`fcDop`/`lcbDop`).
     pub(crate) fn parse(data: &[u8]) -> Self {
         let mut props = Self::default();
         if data.len() < 12 {
             return props;
         }
-        props.set_flag(
+        set_bit_flag(
+            &mut props.flags,
             FLAG_FACING_PAGES,
             (data.first().copied().unwrap_or(0) & 0x01) != 0,
         );
         let flags_off6 = read_u16(data, 6, "DopBase flags6").unwrap_or(0);
-        props.set_flag(FLAG_MIRROR_MARGINS, (flags_off6 & 0x0020) != 0);
+        set_bit_flag(
+            &mut props.flags,
+            FLAG_MIRROR_MARGINS,
+            (flags_off6 & 0x0020) != 0,
+        );
         let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
         let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if dxa_tab > 0 {
@@ -84,14 +81,18 @@ impl DocProps {
             return;
         }
         if let Ok(flags2k) = read_u16(data, 506, "Dop2000 flags") {
-            self.set_flag(FLAG_USE_FE_LAYOUT, (flags2k & (1 << 13)) != 0);
+            set_bit_flag(
+                &mut self.flags,
+                FLAG_USE_FE_LAYOUT,
+                (flags2k & (1 << 13)) != 0,
+            );
         }
         if let Ok(c0) = read_u32(data, 508, "Dop2000 copts[0]") {
             self.copts80 |= c0;
         }
         if let Ok(c1) = read_u32(data, 512, "Dop2000 copts[1]") {
             self.copts_ext1 = c1;
-            self.set_flag(FLAG_HAS_COPTS_EXT, true);
+            set_bit_flag(&mut self.flags, FLAG_HAS_COPTS_EXT, true);
         }
         if let Ok(c2) = read_u32(data, 516, "Dop2000 copts[2]") {
             self.copts_ext2 = c2;

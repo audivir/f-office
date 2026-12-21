@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use crate::Error;
 use crate::dop::DocProps;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
-use crate::emit_table::emit_table_at_depth;
+use crate::emit_table::{emit_border, emit_table_at_depth};
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
@@ -23,7 +23,7 @@ use crate::sprm::{
 };
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
-use crate::table::{BorderDef, CellBorders};
+use crate::table::CellBorders;
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -720,23 +720,13 @@ fn emit_para_borders(inner: &mut String, b: &ParaBorders) {
         return;
     }
     inner.push_str("<w:pBdr>");
-    emit_opt_border(inner, "w:top", b.top.as_ref());
-    emit_opt_border(inner, "w:left", b.left.as_ref());
-    emit_opt_border(inner, "w:bottom", b.bottom.as_ref());
-    emit_opt_border(inner, "w:right", b.right.as_ref());
-    emit_opt_border(inner, "w:between", b.between.as_ref());
-    emit_opt_border(inner, "w:bar", b.bar.as_ref());
+    emit_border(inner, "w:top", b.top.as_ref());
+    emit_border(inner, "w:left", b.left.as_ref());
+    emit_border(inner, "w:bottom", b.bottom.as_ref());
+    emit_border(inner, "w:right", b.right.as_ref());
+    emit_border(inner, "w:between", b.between.as_ref());
+    emit_border(inner, "w:bar", b.bar.as_ref());
     inner.push_str("</w:pBdr>");
-}
-
-fn emit_opt_border(xml: &mut String, tag: &str, border: Option<&BorderDef>) {
-    if let Some(b) = border {
-        let _ = write!(
-            xml,
-            "<{tag} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
-            b.val, b.sz, b.space, b.color
-        );
-    }
 }
 
 fn emit_ppr_tail(
@@ -1055,10 +1045,10 @@ fn emit_page_borders(xml: &mut String, b: &CellBorders) {
         return;
     }
     xml.push_str("<w:pgBorders>");
-    emit_opt_border(xml, "w:top", b.top.as_ref());
-    emit_opt_border(xml, "w:left", b.left.as_ref());
-    emit_opt_border(xml, "w:bottom", b.bottom.as_ref());
-    emit_opt_border(xml, "w:right", b.right.as_ref());
+    emit_border(xml, "w:top", b.top.as_ref());
+    emit_border(xml, "w:left", b.left.as_ref());
+    emit_border(xml, "w:bottom", b.bottom.as_ref());
+    emit_border(xml, "w:right", b.right.as_ref());
     xml.push_str("</w:pgBorders>");
 }
 

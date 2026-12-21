@@ -622,7 +622,7 @@ fn emit_cell_borders(xml: &mut String, b: &CellBorders) {
     }
 }
 
-fn emit_border(xml: &mut String, tag: &str, border: Option<&BorderDef>) {
+pub(crate) fn emit_border(xml: &mut String, tag: &str, border: Option<&BorderDef>) {
     if let Some(b) = border {
         let _ = write!(
             xml,

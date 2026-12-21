@@ -1,6 +1,6 @@
 //! `[MS-DOC]` Single Property Modifier (`SPRM`, section 2.6) decoder and property models.
 
-use crate::bytes::{read_i16, read_i32, read_u8, read_u16, read_u32};
+use crate::bytes::{read_i16, read_i32, read_u8, read_u16, read_u32, set_bit_flag};
 use crate::table::{
     BorderDef, CellBorders, ShadingDef, parse_brc_new, parse_brc80, parse_shd_new, parse_shd80,
 };
@@ -253,14 +253,6 @@ const FLAG_INNER_CELL: u8 = 1 << 2;
 const FLAG_INNER_TTP: u8 = 1 << 3;
 
 impl ParaProps {
-    fn set_table_flag(&mut self, bit: u8, on: bool) {
-        if on {
-            self.table_flags |= bit;
-        } else {
-            self.table_flags &= !bit;
-        }
-    }
-
     pub(crate) const fn is_ttp(&self) -> bool {
         (self.table_flags & FLAG_TTP) != 0
     }
@@ -380,14 +372,6 @@ impl SectProps {
 
     pub(crate) const fn bidi(&self) -> bool {
         (self.flags & SECT_FLAG_BIDI) != 0
-    }
-
-    fn set_flag(&mut self, bit: u8, on: bool) {
-        if on {
-            self.flags |= bit;
-        } else {
-            self.flags &= !bit;
-        }
     }
 }
 
@@ -742,23 +726,30 @@ impl ParaProps {
         let op = sprm.operand;
         match sprm.opcode {
             0x2416 => {
-                self.set_table_flag(
+                set_bit_flag(
+                    &mut self.table_flags,
                     FLAG_IN_TABLE,
                     read_u8(op, 0, "sprmPFInTable").is_ok_and(|b| b != 0),
                 );
             }
             0x2417 => {
-                self.set_table_flag(FLAG_TTP, read_u8(op, 0, "sprmPFTtp").is_ok_and(|b| b != 0));
+                set_bit_flag(
+                    &mut self.table_flags,
+                    FLAG_TTP,
+                    read_u8(op, 0, "sprmPFTtp").is_ok_and(|b| b != 0),
+                );
             }
             0x6649 => self.itap = read_u32(op, 0, "sprmPItap").ok(),
             0x244B => {
-                self.set_table_flag(
+                set_bit_flag(
+                    &mut self.table_flags,
                     FLAG_INNER_CELL,
                     read_u8(op, 0, "sprmPFInnerTableCell").is_ok_and(|b| b != 0),
                 );
             }
             0x244C => {
-                self.set_table_flag(
+                set_bit_flag(
+                    &mut self.table_flags,
                     FLAG_INNER_TTP,
                     read_u8(op, 0, "sprmPFInnerTtp").is_ok_and(|b| b != 0),
                 );
@@ -781,15 +772,18 @@ impl ApplySprm for SectProps {
                 self.orientation = read_u8(op, 0, "sprmSBOrientation").unwrap_or(self.orientation);
             }
             0x3009 => self.break_code = read_u8(op, 0, "sprmSBkc").unwrap_or(self.break_code),
-            0x300A => self.set_flag(
+            0x300A => set_bit_flag(
+                &mut self.flags,
                 SECT_FLAG_TITLE_PAGE,
                 read_u8(op, 0, "sprmSFTitlePage").is_ok_and(|b| b != 0),
             ),
-            0x3011 => self.set_flag(
+            0x3011 => set_bit_flag(
+                &mut self.flags,
                 SECT_FLAG_PGN_RESTART,
                 read_u8(op, 0, "sprmSFPgnRestart").is_ok_and(|b| b != 0),
             ),
-            0x3019 => self.set_flag(
+            0x3019 => set_bit_flag(
+                &mut self.flags,
                 SECT_FLAG_BIDI,
                 read_u8(op, 0, "sprmSFBiDi").is_ok_and(|b| b != 0),
             ),
@@ -817,7 +811,8 @@ impl SectProps {
                     self.col_count = v.saturating_add(1);
                 }
             }
-            0x3005 => self.set_flag(
+            0x3005 => set_bit_flag(
+                &mut self.flags,
                 SECT_FLAG_UNEVEN_COLS,
                 read_u8(op, 0, "sprmSFEvenlySpaced").is_ok_and(|b| b == 0),
             ),

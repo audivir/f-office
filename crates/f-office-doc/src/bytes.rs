@@ -57,3 +57,12 @@ pub(crate) fn slice<'a>(
     let end = offset.checked_add(len).ok_or(Error::Corrupt(ctx))?;
     data.get(offset..end).ok_or(Error::Corrupt(ctx))
 }
+
+/// Sets or clears bitmask `bit` in `flags`.
+pub(crate) fn set_bit_flag(flags: &mut u8, bit: u8, on: bool) {
+    if on {
+        *flags |= bit;
+    } else {
+        *flags &= !bit;
+    }
+}
