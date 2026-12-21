@@ -565,7 +565,13 @@ impl ApplySprm for CharProps {
         }
         let op = sprm.operand;
         match sprm.opcode {
-            0x4A30 => self.istd = read_u16(op, 0, "sprmCIstd").ok(),
+            0x2A33 => self.reset_formatting(),
+            0x4A30 => {
+                if let Ok(istd) = read_u16(op, 0, "sprmCIstd") {
+                    self.reset_formatting();
+                    self.istd = Some(istd);
+                }
+            }
             0x2A3E => self.kul = read_u8(op, 0, "sprmCKul").ok(),
             0x4A43 => self.hps = read_u16(op, 0, "sprmCHps").ok(),
             0x4A61 => self.hps_bi = read_u16(op, 0, "sprmCHpsBi").ok(),
@@ -616,6 +622,25 @@ impl ApplySprm for CharProps {
 }
 
 impl CharProps {
+    /// Resets visual character formatting back to inherited defaults per `[MS-DOC]` section 2.6.1
+    /// (`sprmCPlain` `0x2A33` and `sprmCIstd` `0x4A30`), preserving structural flags (`fSpec`,
+    /// `pic_location`, `symbol`) and revision metadata.
+    fn reset_formatting(&mut self) {
+        let preserved = Self {
+            symbol: self.symbol,
+            ins_rmark: self.ins_rmark,
+            del_rmark: self.del_rmark,
+            ibst_rmark: self.ibst_rmark,
+            ibst_rmark_del: self.ibst_rmark_del,
+            dttm_rmark: self.dttm_rmark,
+            dttm_rmark_del: self.dttm_rmark_del,
+            spec: self.spec,
+            pic_location: self.pic_location,
+            ..Self::default()
+        };
+        *self = preserved;
+    }
+
     fn apply_toggle_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let slot = match sprm.opcode {
             0x0835 => &mut self.bold,

@@ -39,7 +39,7 @@ pub(crate) struct CompoundFile<'a> {
     fat: Vec<u32>,
     mini_fat: Vec<u32>,
     mini_stream: Vec<u8>,
-    entries: Vec<DirEntry>,
+    entries: Vec<Option<DirEntry>>,
 }
 
 /// One parsed `[MS-CFB]` directory entry.
@@ -47,6 +47,9 @@ pub(crate) struct CompoundFile<'a> {
 struct DirEntry {
     name: String,
     obj_type: u8,
+    left_sibling: u32,
+    right_sibling: u32,
+    child_id: u32,
     start_sector: u32,
     stream_size: u64,
 }
@@ -93,20 +96,57 @@ impl<'a> CompoundFile<'a> {
         })
     }
 
-    /// Returns whether a stream entry with `name` exists in the directory.
-    pub(crate) fn has_stream(&self, name: &str) -> bool {
-        self.entries
-            .iter()
-            .any(|e| e.obj_type == OBJ_STREAM && e.name == name)
+    /// Returns the direct child stream of `Root Entry` named `name`, traversing only the root
+    /// storage's red-black sibling tree per `[MS-CFB]` section 2.6 so streams inside embedded
+    /// sub-storages (e.g. `ObjectPool`) cannot shadow root streams.
+    fn find_root_stream(&self, name: &str) -> Option<&DirEntry> {
+        let root = self
+            .entries
+            .first()
+            .and_then(Option::as_ref)
+            .filter(|e| e.obj_type == OBJ_ROOT)
+            .or_else(|| {
+                self.entries
+                    .iter()
+                    .flatten()
+                    .find(|e| e.obj_type == OBJ_ROOT)
+            })?;
+        let mut stack = Vec::new();
+        if root.child_id != FREE_SECT {
+            stack.push(root.child_id);
+        }
+        let mut seen = HashSet::new();
+        while let Some(sid) = stack.pop() {
+            if !seen.insert(sid) {
+                continue;
+            }
+            let Ok(idx) = usize::try_from(sid) else {
+                continue;
+            };
+            let Some(Some(entry)) = self.entries.get(idx) else {
+                continue;
+            };
+            if entry.obj_type == OBJ_STREAM && entry.name == name {
+                return Some(entry);
+            }
+            if entry.left_sibling != FREE_SECT {
+                stack.push(entry.left_sibling);
+            }
+            if entry.right_sibling != FREE_SECT {
+                stack.push(entry.right_sibling);
+            }
+        }
+        None
     }
 
-    /// Reads the complete bytes of the stream named `name`, or `Ok(None)` if absent.
+    /// Returns whether a root-level stream entry with `name` exists in the directory.
+    pub(crate) fn has_stream(&self, name: &str) -> bool {
+        self.find_root_stream(name).is_some()
+    }
+
+    /// Reads the complete bytes of the root-level stream named `name`, or `Ok(None)` if absent.
     pub(crate) fn read_stream(&self, name: &str) -> Result<Option<Vec<u8>>, Error> {
-        let Some(entry) = self
-            .entries
-            .iter()
-            .find(|e| e.obj_type == OBJ_STREAM && e.name == name)
-        else {
+        let Some(entry) = self.find_root_stream(name) else {
             return Ok(None);
         };
         let size = usize::try_from(entry.stream_size)
@@ -343,10 +383,14 @@ fn read_sector_chain(
     Ok(out)
 }
 
-fn read_directory(raw: &[u8], header: &Header, fat: &[u32]) -> Result<Vec<DirEntry>, Error> {
+fn read_directory(
+    raw: &[u8],
+    header: &Header,
+    fat: &[u32],
+) -> Result<Vec<Option<DirEntry>>, Error> {
     let dir_bytes = read_sector_chain(raw, header.sector_size, fat, header.first_dir_sector, None)?;
-    let mut entries = Vec::new();
     let count = dir_bytes.len() / DIR_ENTRY_SIZE;
+    let mut entries = Vec::with_capacity(count);
     for i in 0..count {
         let entry = slice(
             &dir_bytes,
@@ -356,6 +400,7 @@ fn read_directory(raw: &[u8], header: &Header, fat: &[u32]) -> Result<Vec<DirEnt
         )?;
         let obj_type = read_u8(entry, 66, "directory object type")?;
         if obj_type == 0 {
+            entries.push(None);
             continue;
         }
         let name_len = usize::from(read_u16(entry, 64, "directory name length")?);
@@ -363,6 +408,9 @@ fn read_directory(raw: &[u8], header: &Header, fat: &[u32]) -> Result<Vec<DirEnt
             return Err(Error::Corrupt("invalid directory entry name length"));
         }
         let name = decode_dir_name(entry, name_len)?;
+        let left_sibling = read_u32(entry, 68, "directory left sibling")?;
+        let right_sibling = read_u32(entry, 72, "directory right sibling")?;
+        let child_id = read_u32(entry, 76, "directory child id")?;
         let start_sector = read_u32(entry, 116, "directory start sector")?;
         let raw_size = read_u64(entry, 120, "directory stream size")?;
         // Per [MS-CFB] section 2.6.1, v3 files ignore the upper 32 bits of stream size.
@@ -371,12 +419,15 @@ fn read_directory(raw: &[u8], header: &Header, fat: &[u32]) -> Result<Vec<DirEnt
         } else {
             raw_size
         };
-        entries.push(DirEntry {
+        entries.push(Some(DirEntry {
             name,
             obj_type,
+            left_sibling,
+            right_sibling,
+            child_id,
             start_sector,
             stream_size,
-        });
+        }));
     }
     Ok(entries)
 }
@@ -416,9 +467,9 @@ fn read_mini_stream(
     raw: &[u8],
     header: &Header,
     fat: &[u32],
-    entries: &[DirEntry],
+    entries: &[Option<DirEntry>],
 ) -> Result<Vec<u8>, Error> {
-    let Some(root) = entries.iter().find(|e| e.obj_type == OBJ_ROOT) else {
+    let Some(root) = entries.iter().flatten().find(|e| e.obj_type == OBJ_ROOT) else {
         return Ok(Vec::new());
     };
     if root.stream_size == 0 || root.start_sector == END_OF_CHAIN {

@@ -54,7 +54,15 @@ pub(crate) fn emit_table_at_depth(
     );
     emit_tbl_grid(xml, &rows, &grid_edges);
     for row in &rows {
-        emit_row(xml, doc, row, &grid_edges, depth, state, in_main_story);
+        emit_row(
+            xml,
+            doc,
+            row,
+            first_props,
+            &grid_edges,
+            (depth, in_main_story),
+            state,
+        );
     }
     xml.push_str("</w:tbl>");
     end
@@ -284,17 +292,118 @@ fn emit_tblp_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &st
     }
 }
 
-fn emit_table_cell_margins(xml: &mut String, p: &TableRowProps) {
+fn effective_table_cell_margins(p: &TableRowProps) -> CellMargins {
     let default_lr = p
         .dxa_gap_half
         .map(|g| u16::try_from(g.max(0)).unwrap_or(108));
-    let m = CellMargins {
+    CellMargins {
         top: p.cell_margins.top,
         left: p.cell_margins.left.or(default_lr),
         bottom: p.cell_margins.bottom,
         right: p.cell_margins.right.or(default_lr),
-    };
+    }
+}
+
+fn emit_table_cell_margins(xml: &mut String, p: &TableRowProps) {
+    let m = effective_table_cell_margins(p);
     emit_margins_element(xml, "w:tblCellMar", &m);
+}
+
+fn emit_tbl_pr_ex(xml: &mut String, row: &TableRowProps, base: &TableRowProps) {
+    let mut inner = String::new();
+    if row.jc != base.jc {
+        let jc = row.jc.and_then(ooxml_tbl_jc).unwrap_or("left");
+        let _ = write!(inner, "<w:jc w:val=\"{jc}\"/>");
+    }
+    if row.cell_spacing != base.cell_spacing {
+        let sp = row.cell_spacing.unwrap_or(0);
+        let _ = write!(inner, "<w:tblCellSpacing w:w=\"{sp}\" w:type=\"dxa\"/>");
+    }
+    if row.borders != base.borders {
+        emit_table_borders_diff(&mut inner, row.borders.as_ref(), base.borders.as_ref());
+    }
+    if row.shading != base.shading {
+        let fill = row.shading.as_ref().map_or("auto", |s| s.fill.as_str());
+        let _ = write!(
+            inner,
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>"
+        );
+    }
+    let row_m = effective_table_cell_margins(row);
+    let base_m = effective_table_cell_margins(base);
+    if row_m != base_m {
+        let resolved = CellMargins {
+            top: row_m.top.or_else(|| base_m.top.map(|_| 0)),
+            left: row_m.left.or_else(|| base_m.left.map(|_| 108)),
+            bottom: row_m.bottom.or_else(|| base_m.bottom.map(|_| 0)),
+            right: row_m.right.or_else(|| base_m.right.map(|_| 108)),
+        };
+        emit_margins_element(&mut inner, "w:tblCellMar", &resolved);
+    }
+    if !inner.is_empty() {
+        xml.push_str("<w:tblPrEx>");
+        xml.push_str(&inner);
+        xml.push_str("</w:tblPrEx>");
+    }
+}
+
+fn emit_table_borders_diff(
+    xml: &mut String,
+    row: Option<&TableBorders>,
+    base: Option<&TableBorders>,
+) {
+    let mut inner = String::new();
+    let emit_side = |out: &mut String, tag: &str, r: Option<&BorderDef>, b: Option<&BorderDef>| {
+        if let Some(border) = r {
+            emit_border(out, tag, Some(border));
+        } else if b.is_some() {
+            let _ = write!(
+                out,
+                "<{tag} w:val=\"none\" w:sz=\"0\" w:space=\"0\" w:color=\"auto\"/>"
+            );
+        }
+    };
+    emit_side(
+        &mut inner,
+        "w:top",
+        row.and_then(|x| x.top.as_ref()),
+        base.and_then(|x| x.top.as_ref()),
+    );
+    emit_side(
+        &mut inner,
+        "w:left",
+        row.and_then(|x| x.left.as_ref()),
+        base.and_then(|x| x.left.as_ref()),
+    );
+    emit_side(
+        &mut inner,
+        "w:bottom",
+        row.and_then(|x| x.bottom.as_ref()),
+        base.and_then(|x| x.bottom.as_ref()),
+    );
+    emit_side(
+        &mut inner,
+        "w:right",
+        row.and_then(|x| x.right.as_ref()),
+        base.and_then(|x| x.right.as_ref()),
+    );
+    emit_side(
+        &mut inner,
+        "w:insideH",
+        row.and_then(|x| x.inside_h.as_ref()),
+        base.and_then(|x| x.inside_h.as_ref()),
+    );
+    emit_side(
+        &mut inner,
+        "w:insideV",
+        row.and_then(|x| x.inside_v.as_ref()),
+        base.and_then(|x| x.inside_v.as_ref()),
+    );
+    if !inner.is_empty() {
+        xml.push_str("<w:tblBorders>");
+        xml.push_str(&inner);
+        xml.push_str("</w:tblBorders>");
+    }
 }
 
 fn emit_margins_element(xml: &mut String, tag: &str, m: &CellMargins) {
@@ -431,12 +540,15 @@ fn emit_row(
     xml: &mut String,
     doc: &DocModel,
     row: &BuiltRow<'_>,
+    base_props: Option<&TableRowProps>,
     grid_edges: &[i16],
-    depth: u32,
+    (depth, in_main_story): (u32, bool),
     state: &mut EmitState,
-    in_main_story: bool,
 ) {
     xml.push_str("<w:tr>");
+    if let Some(base) = base_props {
+        emit_tbl_pr_ex(xml, &row.props, base);
+    }
     let bounds = compute_row_grid_bounds(&row.props, grid_edges);
     emit_tr_pr(xml, &row.props, &bounds);
 

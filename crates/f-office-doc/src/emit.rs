@@ -1339,9 +1339,12 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable, numbering: &Numberin
         .and_then(|i| fonts.name(i))
         .unwrap_or(def_ascii);
 
+    // [MS-DOC] Stshi only defines the 4 default font slots (`rgftcStandardChpStsh`), not an
+    // explicit `docDefaults` font size; omitting `w:sz` preserves the implicit 10 pt fallback
+    // without causing mode-11 table-cell mark stripping when Normal sets a larger size.
     let _ = write!(
         xml,
-        "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\" w:eastAsia=\"{}\" w:cs=\"{}\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>",
+        "<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"{}\" w:hAnsi=\"{}\" w:eastAsia=\"{}\" w:cs=\"{}\"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>",
         escaped(def_ascii),
         escaped(def_hansi),
         escaped(def_ea),
