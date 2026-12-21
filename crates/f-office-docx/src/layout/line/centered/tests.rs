@@ -547,7 +547,10 @@ fn aligned_ascent_and_descent_deltas_apply_once_unscaled_across_spacings() {
         // same amount, so the baseline moves up while total line height stays unchanged.
         assert!(baseline(&center, 't') < baseline(&base, 't'), "{spacing}");
         assert!(baseline(&bottom, 't') < baseline(&base, 't'), "{spacing}");
-        assert!(baseline(&bottom, 't') <= baseline(&center, 't'), "{spacing}");
+        assert!(
+            baseline(&bottom, 't') <= baseline(&center, 't'),
+            "{spacing}"
+        );
         assert!(
             (baseline(&center, 'r') - baseline(&base, 'r')).abs() <= dot,
             "{spacing}"
