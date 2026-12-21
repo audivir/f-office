@@ -949,7 +949,7 @@ pub(super) fn table(props: &str, grid: &[i64], rows: &[(&str, &[&str])]) -> Stri
     } else {
         r#"<w:tblLayout w:type="fixed"/>"#
     };
-    let mut out = format!("<w:tbl><w:tblPr>{layout}{props}</w:tblPr><w:tblGrid>");
+    let mut out = format!("<w:tbl><w:tblPr>{props}{layout}</w:tblPr><w:tblGrid>");
     for width in grid {
         write!(out, r#"<w:gridCol w:w="{width}"/>"#).unwrap();
     }
