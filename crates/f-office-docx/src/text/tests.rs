@@ -3604,6 +3604,36 @@ fn the_line_fit_in_whole_parts_counts_a_grids_space_as_twice_its_half_cut_down()
 }
 
 #[test]
+fn the_line_fit_in_whole_parts_counts_a_half_cells_share_of_a_grids_space_cut_down() {
+    let point = Length::UNITS_PER_POINT;
+    let parts = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::LineFitUnit::Whole4096ths)
+    });
+    let space = |parts: i64| Length::from_units(f_office_units::div_round(parts * point, 4_096));
+    // A space of 4,127 parts, kept as 25,592 half-EMUs, gives a half cell 12,796 half-EMUs
+    // (2,063.5 parts); the fit counts 2,063 parts.
+    let odd = space(4_127);
+    assert_eq!(odd.div_toward_zero(2).units(), 12_796);
+    assert_eq!(
+        parts.half_grid_fit_rounding(odd),
+        2_063 * point - 12_796 * 4_096
+    );
+    // An even space counts its half whole; one of -849 parts counts -425, cut down.
+    assert_eq!(
+        parts.half_grid_fit_rounding(space(4_126)),
+        2_063 * point - space(4_126).div_toward_zero(2).units() * 4_096
+    );
+    assert_eq!(
+        parts.half_grid_fit_rounding(space(-849)),
+        -425 * point - space(-849).div_toward_zero(2).units() * 4_096
+    );
+    assert_eq!(parts.half_grid_fit_rounding(Length::ZERO), 0);
+    let half_emus =
+        super::ShaperSettings::base_with(|p| p.with_variant(crate::quirks::LineFitUnit::HalfEmus));
+    assert_eq!(half_emus.half_grid_fit_rounding(odd), 0);
+}
+
+#[test]
 fn a_spaced_glyph_counts_in_the_line_fit_the_spacing_of_each_of_its_cells() {
     let point = Length::UNITS_PER_POINT;
     let condensed = Length::from_twips(-9).unwrap();

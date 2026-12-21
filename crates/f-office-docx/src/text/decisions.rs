@@ -898,17 +898,37 @@ impl ShaperSettings {
     /// the space cut down to whole parts twice, so that a space of an odd number of parts counts
     /// one part less; nothing under `HalfEmus`.
     pub(crate) fn grid_fit_rounding(self, pitch: Length) -> i64 {
+        self.grid_half_parts(pitch).map_or(0, |half| {
+            2 * half * Length::UNITS_PER_POINT - pitch.units() * ADVANCE_PARTS_PER_POINT
+        })
+    }
+
+    /// What the line fit counts for the half of the space `pitch` of a character grid that the
+    /// advance of a glyph of half a cell holds, beside that half as F-Office keeps it (the
+    /// space's half-EMUs halved toward zero), as a numerator over
+    /// `params::ADVANCE_PARTS_PER_POINT` in half-EMUs. Under `LineFitUnit::Whole4096ths`, the
+    /// glyph counts the half of the space cut down to whole parts, the half of what a full cell
+    /// counts; nothing under `HalfEmus`.
+    pub(crate) fn half_grid_fit_rounding(self, pitch: Length) -> i64 {
+        self.grid_half_parts(pitch).map_or(0, |half| {
+            half * Length::UNITS_PER_POINT
+                - pitch.div_toward_zero(2).units() * ADVANCE_PARTS_PER_POINT
+        })
+    }
+
+    /// The half of the space `pitch` of a character grid, cut down to whole parts of a point,
+    /// where the target's line fit counts in those parts; none where it counts in half-EMUs.
+    fn grid_half_parts(self, pitch: Length) -> Option<i64> {
         match self.quirks.line_fit_unit {
-            LineFitUnit::HalfEmus => 0,
+            LineFitUnit::HalfEmus => None,
             // quirk: LineFitUnit::Whole4096ths (src/quirks.rs)
-            LineFitUnit::Whole4096ths => {
-                let parts = f_office_units::div_round(
+            LineFitUnit::Whole4096ths => Some(
+                f_office_units::div_round(
                     pitch.units() * ADVANCE_PARTS_PER_POINT,
                     Length::UNITS_PER_POINT,
-                );
-                parts.div_euclid(2) * 2 * Length::UNITS_PER_POINT
-                    - pitch.units() * ADVANCE_PARTS_PER_POINT
-            }
+                )
+                .div_euclid(2),
+            ),
         }
     }
 
