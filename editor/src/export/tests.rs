@@ -137,6 +137,77 @@ fn saves_that_end_out_of_order_keep_the_newest_stored_revision() {
 }
 
 #[test]
+fn undo_back_to_clean_state_clears_dirty_while_redo_and_branching_edits_stay_dirty() {
+    let mut session = session_of(&["Initial"]);
+    let opened_rev = DocumentRevision::of(&session);
+    let opened_ver = session.source().version();
+    let mut saves = ExportTracker::opened_version(opened_rev, opened_ver);
+    assert!(!saves.is_dirty());
+
+    // Type -> dirty.
+    let first_rev = type_text(&mut session, "A");
+    let first_ver = session.source().version();
+    saves.edited_version(first_rev, first_ver);
+    assert!(saves.is_dirty());
+
+    // Undo back to initial version -> clean again!
+    session.dispatch(EditorCommand::Undo).expect("undo");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(!saves.is_dirty(), "undo to initial version must be clean");
+
+    // Redo -> dirty again!
+    session.dispatch(EditorCommand::Redo).expect("redo");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(saves.is_dirty(), "redo past initial version must be dirty");
+
+    // Undo back to clean, then make a branching edit at the same depth -> still dirty!
+    session.dispatch(EditorCommand::Undo).expect("undo");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(!saves.is_dirty());
+    let branch_rev = type_text(&mut session, "B");
+    let branch_ver = session.source().version();
+    assert_ne!(branch_ver, first_ver);
+    saves.edited_version(branch_rev, branch_ver);
+    assert!(
+        saves.is_dirty(),
+        "branching edit after undo must allocate a new version and stay dirty"
+    );
+
+    // Save at branch_ver -> clean; edit -> dirty; undo to branch_ver -> clean; undo past
+    // saved point -> dirty; redo back to branch_ver -> clean.
+    saves.save_started_version(branch_rev, branch_ver);
+    saves.save_finished_version(branch_rev, Some(branch_ver), true);
+    assert!(!saves.is_dirty());
+
+    session.break_undo_coalescing();
+    let after_save_rev = type_text(&mut session, "C");
+    let after_save_ver = session.source().version();
+    saves.edited_version(after_save_rev, after_save_ver);
+    assert!(saves.is_dirty());
+
+    session
+        .dispatch(EditorCommand::Undo)
+        .expect("undo to saved");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(!saves.is_dirty(), "undo to saved version must be clean");
+
+    session
+        .dispatch(EditorCommand::Undo)
+        .expect("undo past saved");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(
+        saves.is_dirty(),
+        "undo past saved version must be dirty again"
+    );
+
+    session
+        .dispatch(EditorCommand::Redo)
+        .expect("redo to saved");
+    saves.edited_version(DocumentRevision::of(&session), session.source().version());
+    assert!(!saves.is_dirty(), "redo to saved version must be clean");
+}
+
+#[test]
 fn a_docx_job_writes_the_committed_revision_without_any_layout() {
     // The session has no layout engine at all: nothing lays out its pages, its fields or the
     // pages after a viewport.

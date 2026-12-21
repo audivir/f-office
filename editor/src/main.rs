@@ -108,15 +108,13 @@ fn main() -> anyhow::Result<()> {
                 cx,
             );
         } else {
-            for path in initial_paths {
-                f_office_editor::host::desktop::open_window_with_config(
-                    &fonts,
-                    face_count,
-                    Some(path),
-                    config.clone(),
-                    cx,
-                );
-            }
+            f_office_editor::host::desktop::open_paths_with_config(
+                &fonts,
+                face_count,
+                initial_paths,
+                config.clone(),
+                cx,
+            );
         }
 
         // Listen for subsequent OS open-URL events (Finder double-click / Dock drop).
@@ -127,15 +125,9 @@ fn main() -> anyhow::Result<()> {
                 let fonts = url_fonts.clone();
                 let config = url_config.clone();
                 cx.update(|cx| {
-                    for path in batch {
-                        f_office_editor::host::desktop::open_window_with_config(
-                            &fonts,
-                            face_count,
-                            Some(path),
-                            config.clone(),
-                            cx,
-                        );
-                    }
+                    f_office_editor::host::desktop::open_paths_with_config(
+                        &fonts, face_count, batch, config, cx,
+                    );
                 });
             }
         })
@@ -155,22 +147,12 @@ fn main() -> anyhow::Result<()> {
                     cx.update(|cx| {
                         if batch.is_empty() {
                             f_office_editor::host::desktop::open_window_with_config(
-                                &fonts,
-                                face_count,
-                                None,
-                                config.clone(),
-                                cx,
+                                &fonts, face_count, None, config, cx,
                             );
                         } else {
-                            for path in batch {
-                                f_office_editor::host::desktop::open_window_with_config(
-                                    &fonts,
-                                    face_count,
-                                    Some(path),
-                                    config.clone(),
-                                    cx,
-                                );
-                            }
+                            f_office_editor::host::desktop::open_paths_with_config(
+                                &fonts, face_count, batch, config, cx,
+                            );
                         }
                     });
                 }

@@ -29,6 +29,7 @@ use std::path::Path;
 #[cfg(not(target_family = "wasm"))]
 use std::sync::mpsc;
 
+use f_office_docx::transaction::VersionId;
 use f_office_fonts::FontDb;
 #[cfg(not(target_family = "wasm"))]
 use futures::channel::oneshot;
@@ -54,11 +55,18 @@ impl DocumentRevision {
 /// a save writes, and the newest that the document's file holds. Only the save of a revision
 /// newer than the file's moves the file's revision, so a save that ends after a newer one, or
 /// after a newer edit, never marks the newer edit saved.
+///
+/// When [`VersionId`]s are recorded (`*_version` methods), [`Self::is_dirty`] compares the
+/// current content version against the saved/opened content version so undoing back to the
+/// saved state clears dirty status, redoing marks it dirty again, and a branching edit after undo
+/// allocates a fresh `VersionId` and stays dirty.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExportTracker {
     latest: DocumentRevision,
+    latest_version: Option<VersionId>,
     saving: Option<DocumentRevision>,
     saved: DocumentRevision,
+    saved_version: Option<VersionId>,
 }
 
 impl ExportTracker {
@@ -68,14 +76,40 @@ impl ExportTracker {
     pub const fn opened(revision: DocumentRevision) -> Self {
         Self {
             latest: revision,
+            latest_version: None,
             saving: None,
             saved: revision,
+            saved_version: None,
+        }
+    }
+
+    /// The tracker of a document opened at `(revision, version)`, enabling exact undo-to-clean
+    /// dirty tracking across edits, undo, redo, and branching edits.
+    #[must_use]
+    pub const fn opened_version(revision: DocumentRevision, version: VersionId) -> Self {
+        Self {
+            latest: revision,
+            latest_version: Some(version),
+            saving: None,
+            saved: revision,
+            saved_version: Some(version),
         }
     }
 
     /// Hears that the document reached `revision` by an edit, an undo or a redo.
     pub fn edited(&mut self, revision: DocumentRevision) {
-        self.latest = self.latest.max(revision);
+        if revision > self.latest {
+            self.latest = revision;
+            self.latest_version = None;
+        }
+    }
+
+    /// Hears that the document reached `(revision, version)` by an edit, an undo or a redo.
+    pub fn edited_version(&mut self, revision: DocumentRevision, version: VersionId) {
+        if revision >= self.latest {
+            self.latest = revision;
+            self.latest_version = Some(version);
+        }
     }
 
     /// Hears that a save of `revision` started.
@@ -84,12 +118,29 @@ impl ExportTracker {
         self.saving = Some(self.saving.map_or(revision, |saving| saving.max(revision)));
     }
 
+    /// Hears that a save of `(revision, version)` started.
+    pub fn save_started_version(&mut self, revision: DocumentRevision, version: VersionId) {
+        self.edited_version(revision, version);
+        self.saving = Some(self.saving.map_or(revision, |saving| saving.max(revision)));
+    }
+
     /// Hears that the save of `revision` ended, `stored` when its file was stored. A stored
     /// revision newer than the file's becomes the file's; a save that failed changes nothing of
     /// what the file holds.
     pub fn save_finished(&mut self, revision: DocumentRevision, stored: bool) {
-        if stored {
-            self.saved = self.saved.max(revision);
+        self.save_finished_version(revision, None, stored);
+    }
+
+    /// Version-aware variant of [`Self::save_finished`].
+    pub fn save_finished_version(
+        &mut self,
+        revision: DocumentRevision,
+        version: Option<VersionId>,
+        stored: bool,
+    ) {
+        if stored && revision >= self.saved {
+            self.saved = revision;
+            self.saved_version = version;
         }
         if self.saving == Some(revision) {
             self.saving = None;
@@ -98,8 +149,11 @@ impl ExportTracker {
 
     /// Whether the document has edits that its file does not hold.
     #[must_use]
-    pub const fn is_dirty(&self) -> bool {
-        self.saved.0 < self.latest.0
+    pub fn is_dirty(&self) -> bool {
+        match (self.saved_version, self.latest_version) {
+            (Some(saved_ver), Some(latest_ver)) => saved_ver != latest_ver,
+            _ => self.saved.0 < self.latest.0,
+        }
     }
 
     /// The newest revision of the document.

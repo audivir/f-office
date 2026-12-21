@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use f_office_docx::transaction::VersionId;
 use f_office_fonts::FontDb;
 use gpui::{
     AnyWindowHandle, App, Context, Entity, Global, PromptLevel, SharedString, Subscription, Task,
@@ -401,6 +402,12 @@ pub struct DesktopHost {
     title: String,
     /// The file that holds the document, none for a new document.
     path: Option<PathBuf>,
+    /// `true` ONLY for freshly created blank untitled documents (never for legacy `.doc`
+    /// upgrades or Compare Documents redlines, which also have `path: None`).
+    is_blank_untitled: bool,
+    /// `true` after the user explicitly renamed this document in the title bar; cleared when the
+    /// window is replaced with an opened file.
+    user_renamed: bool,
     /// The revisions of the document: the newest, the one that a save stores, and the one that
     /// the file holds.
     saves: ExportTracker,
@@ -503,6 +510,8 @@ impl DesktopHost {
         DesktopHost {
             title,
             path,
+            is_blank_untitled: false,
+            user_renamed: false,
             saves: ExportTracker::opened(revision),
             fonts,
             face_count,
@@ -562,16 +571,27 @@ impl DesktopHost {
     }
 
     /// Starts storing `file` atomically at `path` on the file lane, after the saves before it,
-    /// and gives its outcome along with the post-save [`FileFingerprint`] when it ends.
+    /// and gives its outcome along with the saved content version and post-save
+    /// [`FileFingerprint`] when it ends.
     fn start_save(
         &mut self,
         file: DocxExportJob,
+        version: Option<VersionId>,
         path: PathBuf,
-    ) -> impl Future<Output = (ExportOutcome<()>, Option<FileFingerprint>)> + use<> {
+    ) -> impl Future<
+        Output = (
+            ExportOutcome<()>,
+            Option<VersionId>,
+            Option<FileFingerprint>,
+        ),
+    > + use<> {
         let revision = file.revision;
         let saved_bytes = file.bytes.clone();
         let write_path = path.clone();
-        self.saves.save_started(revision);
+        match version {
+            Some(ver) => self.saves.save_started_version(revision, ver),
+            None => self.saves.save_started(revision),
+        }
         let written = outcome_of(
             revision,
             self.file_lane.run(move || file.write_file(&write_path)),
@@ -582,16 +602,21 @@ impl DesktopHost {
                 .result
                 .is_ok()
                 .then(|| FileFingerprint::from_bytes(&path, &saved_bytes));
-            (outcome, fingerprint)
+            (outcome, version, fingerprint)
         }
     }
 
     /// Hears that a save ended: the file then holds its revision, if it was stored, and its
     /// post-save fingerprint is recorded so the disk watcher does not treat our own save as an
     /// external edit.
-    fn finish_save(&mut self, outcome: &ExportOutcome<()>, fingerprint: Option<FileFingerprint>) {
+    fn finish_save(
+        &mut self,
+        outcome: &ExportOutcome<()>,
+        version: Option<VersionId>,
+        fingerprint: Option<FileFingerprint>,
+    ) {
         self.saves
-            .save_finished(outcome.revision, outcome.result.is_ok());
+            .save_finished_version(outcome.revision, version, outcome.result.is_ok());
         if let Some(fp) = fingerprint {
             self.disk_watch.note_synced(fp);
         }
@@ -608,8 +633,15 @@ impl DesktopHost {
 
     /// Whether the document has edits not yet persisted to disk.
     #[must_use]
-    pub const fn is_dirty(&self) -> bool {
+    pub fn is_dirty(&self) -> bool {
         self.saves.is_dirty()
+    }
+
+    /// Whether this window holds an untouched, unnamed blank document that can be replaced in
+    /// place when opening a file.
+    #[must_use]
+    pub fn is_pristine_blank(&self) -> bool {
+        self.is_blank_untitled && self.path.is_none() && !self.user_renamed && !self.is_dirty()
     }
 
     /// Renames the document's file on disk to `title` with the `.docx` extension, in its folder;
@@ -621,12 +653,14 @@ impl DesktopHost {
         };
         let Some(path) = self.path.clone() else {
             self.title = stem;
+            self.user_renamed = true;
             return;
         };
         let renamed = path.with_file_name(format!("{stem}.docx"));
         match std::fs::rename(&path, &renamed) {
             Ok(()) => {
                 self.title = stem;
+                self.user_renamed = true;
                 self.config.update(|cfg| cfg.record_recent(&renamed));
                 if let Ok(bytes) = std::fs::read(&renamed) {
                     self.disk_watch
@@ -641,55 +675,6 @@ impl DesktopHost {
     /// Suggested filename for `extension`, stripping any redundant trailing `.docx` from the title.
     fn suggested_file_name(&self, extension: &str) -> String {
         format!("{}.{extension}", strip_docx_extension(&self.title))
-    }
-
-    /// Opens `path` in a new desktop window, or activates the existing desktop window if `path` is
-    /// already open. Pass `current_entity` and `current_window` when called from inside an active
-    /// `HostedView<DesktopHost>` update so we never re-borrow our own entity or window.
-    fn open_or_focus_path(
-        &self,
-        path: PathBuf,
-        current_entity: gpui::EntityId,
-        current_window: Option<&mut Window>,
-        cx: &mut App,
-    ) {
-        let target = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if let Some(own_path) = self.path.as_deref() {
-            let own_norm =
-                std::fs::canonicalize(own_path).unwrap_or_else(|_| own_path.to_path_buf());
-            if own_norm == target {
-                self.config.update(|cfg| cfg.record_recent(&path));
-                if let Some(window) = current_window {
-                    window.activate_window();
-                }
-                return;
-            }
-        }
-        let existing_window = cx.try_global::<DesktopWindows>().and_then(|windows| {
-            windows.entries.iter().find_map(|entry| {
-                if entry.hosted.entity_id() == current_entity {
-                    return None;
-                }
-                let hosted = entry.hosted.upgrade()?;
-                let open_path = hosted.read(cx).host().path()?;
-                let normalized =
-                    std::fs::canonicalize(open_path).unwrap_or_else(|_| open_path.to_path_buf());
-                (normalized == target).then_some(entry.window)
-            })
-        });
-        if let Some(window) = existing_window {
-            self.config.update(|cfg| cfg.record_recent(&path));
-            let _ = window.update(cx, |_, window, _| window.activate_window());
-            return;
-        }
-        open_window_with_platform(
-            &self.fonts,
-            self.face_count,
-            Some(path),
-            self.config.clone(),
-            Arc::clone(&self.platform),
-            cx,
-        );
     }
 
     /// Rebuilds the macOS native menu bar (`File -> Open Recent`) on the next foreground turn so
@@ -972,6 +957,198 @@ pub fn open_window_with_config(
     );
 }
 
+/// Opens `paths` through the unified desktop open rules (shared by `Open…`, `Open Recent`, the
+/// Files popover explorer, macOS `on_open_urls`, and Unix single-instance IPC):
+/// 1. Any path already open in a window focuses that existing window and records recent.
+/// 2. Otherwise, if an untouched pristine blank window is available, the first opened file
+///    replaces that window in place via [`HostedView::replace_document`].
+/// 3. Any remaining files open in new windows.
+pub fn open_paths_with_config(
+    fonts: &FontDb,
+    face_count: usize,
+    paths: Vec<PathBuf>,
+    config: DesktopConfigStore,
+    cx: &mut App,
+) {
+    open_paths_with_platform(
+        fonts,
+        face_count,
+        paths,
+        None,
+        config,
+        Arc::new(SystemDesktopPlatform),
+        cx,
+    );
+}
+
+/// Unified desktop file-open helper with an optional `preferred_entity` (the initiating window
+/// for in-window `Open…` / Recent / Files actions, or `None` for OS-level `on_open_urls` / IPC)
+/// and injected [`DesktopPlatform`] boundary.
+pub fn open_paths_with_platform(
+    fonts: &FontDb,
+    face_count: usize,
+    paths: Vec<PathBuf>,
+    preferred_entity: Option<gpui::EntityId>,
+    config: DesktopConfigStore,
+    platform: Arc<dyn DesktopPlatform>,
+    cx: &mut App,
+) {
+    let mut replaced_pristine = false;
+    for path in paths {
+        if let Some(window) = find_open_window_for_path(&path, cx) {
+            config.update(|cfg| cfg.record_recent(&path));
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            continue;
+        }
+        if !replaced_pristine
+            && let Some((window, hosted)) = find_pristine_blank_window(preferred_entity, cx)
+        {
+            if replace_window_with_path(window, hosted, path, fonts, face_count, &config, cx) {
+                replaced_pristine = true;
+            }
+            continue;
+        }
+        open_window_with_platform(
+            fonts,
+            face_count,
+            Some(path),
+            config.clone(),
+            Arc::clone(&platform),
+            cx,
+        );
+    }
+}
+
+/// Returns the handle of an already-open desktop window holding `path` (canonicalized).
+fn find_open_window_for_path(path: &Path, cx: &App) -> Option<AnyWindowHandle> {
+    let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    cx.try_global::<DesktopWindows>().and_then(|windows| {
+        windows.entries.iter().find_map(|entry| {
+            let hosted = entry.hosted.upgrade()?;
+            let open_path = hosted.read(cx).host().path()?;
+            let normalized =
+                std::fs::canonicalize(open_path).unwrap_or_else(|_| open_path.to_path_buf());
+            (normalized == target).then_some(entry.window)
+        })
+    })
+}
+
+/// Finds an open untouched pristine blank window eligible for in-place replacement:
+/// - When `preferred_entity` is `Some(id)`: returns that window only if it is pristine blank.
+/// - When `preferred_entity` is `None` (OS-level `on_open_urls` / IPC): prefers an active
+///   pristine blank window, falling back to the most recently registered pristine blank window.
+fn find_pristine_blank_window(
+    preferred_entity: Option<gpui::EntityId>,
+    cx: &mut App,
+) -> Option<(AnyWindowHandle, Entity<HostedView<DesktopHost>>)> {
+    let candidates: Vec<(AnyWindowHandle, Entity<HostedView<DesktopHost>>)> = cx
+        .try_global::<DesktopWindows>()
+        .map(|windows| {
+            windows
+                .entries
+                .iter()
+                .filter_map(|entry| {
+                    if let Some(wanted) = preferred_entity
+                        && entry.hosted.entity_id() != wanted
+                    {
+                        return None;
+                    }
+                    let hosted = entry.hosted.upgrade()?;
+                    hosted
+                        .read(cx)
+                        .host()
+                        .is_pristine_blank()
+                        .then_some((entry.window, hosted))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if candidates.is_empty() {
+        return None;
+    }
+    if preferred_entity.is_some() {
+        return candidates.into_iter().next();
+    }
+    for (window, hosted) in candidates.iter().rev() {
+        if window
+            .update(cx, |_, window, _| window.is_window_active())
+            .unwrap_or(false)
+        {
+            return Some((*window, hosted.clone()));
+        }
+    }
+    candidates.into_iter().last()
+}
+
+/// Replaces a pristine blank desktop window in place with the file at `path`.
+fn replace_window_with_path(
+    window: AnyWindowHandle,
+    hosted: Entity<HostedView<DesktopHost>>,
+    path: PathBuf,
+    fonts: &FontDb,
+    face_count: usize,
+    config: &DesktopConfigStore,
+    cx: &mut App,
+) -> bool {
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            log_error(&format!("cannot read the file: {error}"));
+            return false;
+        }
+    };
+    let PreparedDocumentBytes {
+        path: effective_path,
+        title_override,
+        bytes,
+    } = match prepare_opened_bytes(Some(path), bytes) {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            log_error(&error);
+            return false;
+        }
+    };
+    let fingerprint = effective_path
+        .as_deref()
+        .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
+    let opened_at = now_ms();
+    let doc = match DocSession::open_docx_bytes(fonts.clone(), face_count, &bytes, Some(0)) {
+        Ok(doc) => doc,
+        Err(error) => {
+            log_error(&format!("cannot open the document: {error:#}"));
+            return false;
+        }
+    };
+    let revision = DocumentRevision::of(doc.session());
+    let version = doc.source().version();
+    let new_title = title_override
+        .or_else(|| effective_path.as_deref().map(title_of))
+        .unwrap_or_else(|| next_unused_document_title(cx));
+    if let Some(file_path) = effective_path.as_deref() {
+        config.update(|cfg| cfg.record_recent(file_path));
+    }
+    let updated = window.update(cx, |_, window, cx| {
+        hosted.update(cx, |hosted, cx| {
+            hosted.replace_document(doc, opened_at, cx);
+            let host = hosted.host_mut();
+            host.cancel_autosave_timer();
+            host.autosave = AutoSaveState::default();
+            host.close_guard = CloseGuard::default();
+            host.path = effective_path;
+            host.title = new_title;
+            host.is_blank_untitled = false;
+            host.user_renamed = false;
+            host.saves = ExportTracker::opened_version(revision, version);
+            host.disk_watch = DiskWatchState::new(fingerprint);
+            window.set_window_title(&host.title);
+            DesktopHost::schedule_refresh_native_menus(cx);
+            cx.notify();
+        });
+        window.activate_window();
+    });
+    updated.is_ok()
+}
+
 /// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
 /// of `cx` using the shared `config` store and injected `platform` OS boundary.
 pub fn open_window_with_platform(
@@ -982,6 +1159,7 @@ pub fn open_window_with_platform(
     platform: Arc<dyn DesktopPlatform>,
     cx: &mut App,
 ) {
+    let is_blank_untitled = path.is_none();
     let bytes = match path.as_deref().map(std::fs::read) {
         Some(Ok(bytes)) => bytes,
         Some(Err(error)) => return log_error(&format!("cannot read the file: {error}")),
@@ -1001,9 +1179,12 @@ pub fn open_window_with_platform(
     open_window_with_bytes(
         fonts,
         face_count,
-        effective_path,
-        title_override,
-        bytes,
+        OpenedWindowDocument {
+            path: effective_path,
+            title_override,
+            is_blank_untitled,
+            bytes,
+        },
         config,
         platform,
         cx,
@@ -1023,29 +1204,39 @@ pub fn open_window_from_bytes(
     open_window_with_bytes(
         fonts,
         face_count,
-        None,
-        Some(title),
-        bytes,
+        OpenedWindowDocument {
+            path: None,
+            title_override: Some(title),
+            is_blank_untitled: false,
+            bytes,
+        },
         config,
         Arc::new(SystemDesktopPlatform),
         cx,
     );
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "internal window-open helper threading path, title override, bytes, config, and platform"
-)]
+struct OpenedWindowDocument {
+    path: Option<PathBuf>,
+    title_override: Option<String>,
+    is_blank_untitled: bool,
+    bytes: Vec<u8>,
+}
+
 fn open_window_with_bytes(
     fonts: &FontDb,
     face_count: usize,
-    path: Option<PathBuf>,
-    title_override: Option<String>,
-    bytes: Vec<u8>,
+    opened: OpenedWindowDocument,
     config: DesktopConfigStore,
     platform: Arc<dyn DesktopPlatform>,
     cx: &mut App,
 ) {
+    let OpenedWindowDocument {
+        path,
+        title_override,
+        is_blank_untitled,
+        bytes,
+    } = opened;
     let fingerprint = path
         .as_deref()
         .map(|file_path| FileFingerprint::from_bytes(file_path, &bytes));
@@ -1073,6 +1264,8 @@ fn open_window_with_bytes(
     }
 
     let revision = DocumentRevision::of(doc.session());
+    let version = doc.source().version();
+    let blank_title = is_blank_untitled.then(|| next_unused_document_title(cx));
     let chrome_config = desktop_chrome_config_for(KeyHost::current(cx).is_mac());
     let mut host = DesktopHost::with_state(
         fonts.clone(),
@@ -1084,7 +1277,9 @@ fn open_window_with_bytes(
     )
     .with_platform(platform)
     .with_chrome_config(chrome_config);
-    if let Some(title) = title_override {
+    host.saves = ExportTracker::opened_version(revision, version);
+    host.is_blank_untitled = is_blank_untitled;
+    if let Some(title) = title_override.or(blank_title) {
         host.title = title;
     }
     let options = desktop_window_options(
@@ -1093,6 +1288,27 @@ fn open_window_with_bytes(
     );
     open_editor_window(doc, viewport, host, font_families(fonts), options, cx)
         .detach_and_log_err(cx);
+}
+
+/// Picks the lowest unused `DocumentN` title among currently open desktop windows (starting at
+/// `Document1`), so replacing an untouched `Document1` with an opened file does not burn
+/// `Document1` for the next New Document.
+fn next_unused_document_title(cx: &App) -> String {
+    let mut used = std::collections::BTreeSet::new();
+    if let Some(windows) = cx.try_global::<DesktopWindows>() {
+        for entry in &windows.entries {
+            if let Some(hosted) = entry.hosted.upgrade() {
+                let title = hosted.read(cx).host().document_title();
+                if let Some(rest) = title.strip_prefix("Document")
+                    && let Ok(n) = rest.parse::<usize>()
+                {
+                    used.insert(n);
+                }
+            }
+        }
+    }
+    let next = (1usize..).find(|n| !used.contains(n)).unwrap_or(1);
+    format!("Document{next}")
 }
 
 /// Sanitizes a document title for use as a local file stem: trims whitespace, strips any trailing
@@ -1244,18 +1460,19 @@ impl DesktopHost {
         path: PathBuf,
         cx: &mut Context<HostedView<Self>>,
     ) {
+        let version = Some(view.read(cx).doc().source().version());
         let file = match DocxExportJob::capture(view.read(cx).session()) {
             Ok(file) => file,
             Err(error) => return log_error(&format!("the document was not saved: {error}")),
         };
-        let saved = self.start_save(file, path);
+        let saved = self.start_save(file, version, path);
         let view = view.clone();
         cx.spawn(async move |this, cx| {
-            let (outcome, fingerprint) = saved.await;
+            let (outcome, saved_version, fingerprint) = saved.await;
             this.update(cx, |hosted, cx| {
                 let follow_up_path = {
                     let host = hosted.host_mut();
-                    host.finish_save(&outcome, fingerprint);
+                    host.finish_save(&outcome, saved_version, fingerprint);
                     host.take_autosave_follow_up(outcome.result.is_ok())
                 };
                 if let Some(path) = follow_up_path {
@@ -1366,8 +1583,13 @@ impl DesktopHost {
                 }
                 return;
             };
-            let Ok(file) = this.update(cx, |_, cx| DocxExportJob::capture(view.read(cx).session()))
-            else {
+            let Ok((file, version)) = this.update(cx, |_, cx| {
+                let v = view.read(cx);
+                (
+                    DocxExportJob::capture(v.session()),
+                    Some(v.doc().source().version()),
+                )
+            }) else {
                 return;
             };
             let file = match file {
@@ -1384,11 +1606,12 @@ impl DesktopHost {
                 }
             };
             let target = path.clone();
-            let Ok(saved) = this.update(cx, |hosted, _| hosted.host_mut().start_save(file, target))
-            else {
+            let Ok(saved) = this.update(cx, |hosted, _| {
+                hosted.host_mut().start_save(file, version, target)
+            }) else {
                 return;
             };
-            let (outcome, fingerprint) = saved.await;
+            let (outcome, saved_version, fingerprint) = saved.await;
             this.update_in(cx, |hosted, window, cx| {
                 let ok = outcome.result.is_ok();
                 let should_schedule_trailing = {
@@ -1398,9 +1621,10 @@ impl DesktopHost {
                         host.title = title_of(&path);
                         host.config.update(|cfg| cfg.record_recent(&path));
                         host.path = Some(path);
+                        host.is_blank_untitled = false;
                         window.set_window_title(&host.title);
                     }
-                    host.finish_save(&outcome, fingerprint);
+                    host.finish_save(&outcome, saved_version, fingerprint);
                     if enable_auto_save {
                         host.autosave.on_save_as_finished(ok);
                     }
@@ -1576,9 +1800,12 @@ impl DesktopHost {
                         open_window_with_bytes(
                             &host.fonts,
                             host.face_count,
-                            None,
-                            Some(title),
-                            output.docx,
+                            OpenedWindowDocument {
+                                path: None,
+                                title_override: Some(title),
+                                is_blank_untitled: false,
+                                bytes: output.docx,
+                            },
                             host.config.clone(),
                             Arc::clone(&host.platform),
                             cx,
@@ -1928,10 +2155,12 @@ async fn save_before_closing(
         let folder = host.folder();
         let suggested = host.suggested_file_name("docx");
         let platform = Arc::clone(&host.platform);
-        let file = DocxExportJob::capture(view.read(cx).session());
-        (path, folder, suggested, platform, file)
+        let v = view.read(cx);
+        let file = DocxExportJob::capture(v.session());
+        let version = Some(v.doc().source().version());
+        (path, folder, suggested, platform, file, version)
     });
-    let Ok((existing_path, folder, suggested, platform, file)) = prep else {
+    let Ok((existing_path, folder, suggested, platform, file, version)) = prep else {
         return false;
     };
     let file = match file {
@@ -1957,11 +2186,11 @@ async fn save_before_closing(
 
     let save_path = target_path.clone();
     let Ok(saved) = this.update(cx, |hosted, _| {
-        hosted.host_mut().start_save(file, save_path)
+        hosted.host_mut().start_save(file, version, save_path)
     }) else {
         return false;
     };
-    let (outcome, fingerprint) = saved.await;
+    let (outcome, saved_version, fingerprint) = saved.await;
     let ok = outcome.result.is_ok();
     let _ = this.update_in(cx, |hosted, window, cx| {
         let host = hosted.host_mut();
@@ -1969,9 +2198,10 @@ async fn save_before_closing(
             host.title = title_of(&target_path);
             host.config.update(|cfg| cfg.record_recent(&target_path));
             host.path = Some(target_path);
+            host.is_blank_untitled = false;
             window.set_window_title(&host.title);
         }
-        host.finish_save(&outcome, fingerprint);
+        host.finish_save(&outcome, saved_version, fingerprint);
         cx.notify();
     });
     ok
@@ -2233,9 +2463,10 @@ fn reload_from_bytes(
     match DocSession::open_docx_bytes(fonts, face_count, bytes, Some(0)) {
         Ok(doc) => {
             let revision = DocumentRevision::of(doc.session());
+            let version = doc.source().version();
             hosted.replace_document(doc, opened_at, cx);
             let host = hosted.host_mut();
-            host.saves = ExportTracker::opened(revision);
+            host.saves = ExportTracker::opened_version(revision, version);
             host.disk_watch.note_synced(fingerprint);
             cx.notify();
         }
@@ -2328,8 +2559,16 @@ impl AppHost for DesktopHost {
         self.saves.edited(revision);
     }
 
+    fn document_version_changed(&mut self, revision: DocumentRevision, version: VersionId) {
+        self.saves.edited_version(revision, version);
+    }
+
     fn document_replaced(&mut self, revision: DocumentRevision) {
         self.saves = ExportTracker::opened(revision);
+    }
+
+    fn document_version_replaced(&mut self, revision: DocumentRevision, version: VersionId) {
+        self.saves = ExportTracker::opened_version(revision, version);
     }
 
     fn on_document_edited(
@@ -2393,7 +2632,7 @@ impl AppHost for DesktopHost {
     fn open_recent_document(
         &mut self,
         path: &str,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<HostedView<Self>>,
     ) {
         let path_buf = PathBuf::from(path);
@@ -2402,9 +2641,26 @@ impl AppHost for DesktopHost {
             Self::schedule_refresh_native_menus(cx);
             return;
         }
-        let current_entity = cx.entity_id();
-        self.open_or_focus_path(path_buf, current_entity, Some(window), cx);
-        Self::schedule_refresh_native_menus(cx);
+        let fonts = self.fonts.clone();
+        let face_count = self.face_count;
+        let config = self.config.clone();
+        let platform = Arc::clone(&self.platform);
+        let preferred = cx.entity_id();
+        let weak = cx.weak_entity();
+        cx.defer(move |cx| {
+            open_paths_with_platform(
+                &fonts,
+                face_count,
+                vec![path_buf],
+                Some(preferred),
+                config,
+                platform,
+                cx,
+            );
+            if let Some(hosted) = weak.upgrade() {
+                hosted.update(cx, |_, cx| DesktopHost::schedule_refresh_native_menus(cx));
+            }
+        });
     }
 
     fn remove_recent_document(&mut self, path: &str, cx: &mut Context<HostedView<Self>>) {
@@ -2504,14 +2760,13 @@ impl AppHost for DesktopHost {
         match action {
             HostAction::OpenUrl { url } => self.platform.open_url(url, cx),
             HostAction::NewDocument => {
-                open_window_with_platform(
-                    &self.fonts,
-                    self.face_count,
-                    None,
-                    self.config.clone(),
-                    Arc::clone(&self.platform),
-                    cx,
-                );
+                let fonts = self.fonts.clone();
+                let face_count = self.face_count;
+                let config = self.config.clone();
+                let platform = Arc::clone(&self.platform);
+                cx.defer(move |cx| {
+                    open_window_with_platform(&fonts, face_count, None, config, platform, cx);
+                });
             }
             HostAction::OpenFile => {
                 let dir = dialog::starting_directory(self.path.as_deref());
@@ -2521,16 +2776,34 @@ impl AppHost for DesktopHost {
                     if paths.is_empty() {
                         return;
                     }
-                    this.update(cx, |hosted, cx| {
-                        let current_entity = cx.entity_id();
-                        for path in paths {
-                            hosted
-                                .host()
-                                .open_or_focus_path(path, current_entity, None, cx);
-                        }
-                        DesktopHost::schedule_refresh_native_menus(cx);
-                    })
-                    .ok();
+                    let preferred = this.entity_id();
+                    let open_ctx = this.read_with(cx, |hosted, _| {
+                        let host = hosted.host();
+                        (
+                            host.fonts.clone(),
+                            host.face_count,
+                            host.config.clone(),
+                            Arc::clone(&host.platform),
+                        )
+                    });
+                    if let Ok((fonts, face_count, config, platform)) = open_ctx {
+                        cx.update(|cx| {
+                            open_paths_with_platform(
+                                &fonts,
+                                face_count,
+                                paths,
+                                Some(preferred),
+                                config,
+                                platform,
+                                cx,
+                            );
+                            if let Some(hosted) = this.upgrade() {
+                                hosted.update(cx, |_, cx| {
+                                    DesktopHost::schedule_refresh_native_menus(cx);
+                                });
+                            }
+                        });
+                    }
                 })
                 .detach();
             }
@@ -2723,10 +2996,10 @@ mod tests {
             revision: DocumentRevision(1),
             bytes: b"revision 1".to_vec(),
         };
-        let saved = host.start_save(file, path.clone());
+        let saved = host.start_save(file, None, path.clone());
         host.document_changed(DocumentRevision(2));
-        let (outcome, fp) = block_on(saved);
-        host.finish_save(&outcome, fp);
+        let (outcome, ver, fp) = block_on(saved);
+        host.finish_save(&outcome, ver, fp);
         assert_eq!(std::fs::read(&path).expect("the file"), b"revision 1");
         assert_eq!(host.sync_status(), local(true));
 
@@ -2734,9 +3007,9 @@ mod tests {
             revision: DocumentRevision(2),
             bytes: b"revision 2".to_vec(),
         };
-        let saved = host.start_save(file, path.clone());
-        let (outcome, fp) = block_on(saved);
-        host.finish_save(&outcome, fp);
+        let saved = host.start_save(file, None, path.clone());
+        let (outcome, ver, fp) = block_on(saved);
+        host.finish_save(&outcome, ver, fp);
         assert_eq!(host.sync_status(), local(false));
 
         host.document_changed(DocumentRevision(3));
@@ -2745,9 +3018,9 @@ mod tests {
             bytes: b"revision 3".to_vec(),
         };
         let nowhere = path.with_extension("missing").join("file.docx");
-        let failed = host.start_save(file, nowhere);
-        let (outcome, fp) = block_on(failed);
-        host.finish_save(&outcome, fp);
+        let failed = host.start_save(file, None, nowhere);
+        let (outcome, ver, fp) = block_on(failed);
+        host.finish_save(&outcome, ver, fp);
         assert_eq!(host.sync_status(), local(true));
         assert_eq!(std::fs::read(&path).expect("the file"), b"revision 2");
         std::fs::remove_file(&path).expect("the test's file goes");
@@ -3953,6 +4226,242 @@ mod tests {
         let escaped = cx.read(|cx| hosted.read(cx).list_folder(Some("/")));
         assert_eq!(escaped.current.as_ref(), dir.to_string_lossy().as_ref());
         assert_eq!(escaped.parent, None);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn pristine_blank_replaced_in_place_reuses_document1_and_dedups_open_paths(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+
+        use super::{
+            DesktopConfigStore, DesktopWindows, open_paths_with_platform, open_window_from_bytes,
+            open_window_with_platform,
+        };
+        use crate::chrome::ChromeTarget as _;
+        use crate::contract::{EditorCommand, HostAction};
+        use crate::host::desktop::platform::{DesktopPlatform, TempDesktopPlatform};
+
+        cx.update(gpui_component::init);
+        let dir = std::env::temp_dir().join(format!(
+            "f-office-editor-pristine-ux-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let make_docx = |text: &str| {
+            let doc = DocSession::new(fonts.clone(), 0, vec![text.to_owned()]).expect("doc");
+            DocxExportJob::capture(doc.session())
+                .expect("capture")
+                .bytes
+        };
+        let alpha_path = dir.join("alpha.docx");
+        let beta_path = dir.join("beta.docx");
+        let gamma_path = dir.join("gamma.docx");
+        std::fs::write(&alpha_path, make_docx("Alpha body")).expect("alpha");
+        std::fs::write(&beta_path, make_docx("Beta body")).expect("beta");
+        std::fs::write(&gamma_path, make_docx("Gamma body")).expect("gamma");
+
+        let store = DesktopConfigStore::open_at(dir.join("config.json"));
+        let platform: Arc<dyn DesktopPlatform> = Arc::new(TempDesktopPlatform::new(dir.clone()));
+
+        // 1. Open a fresh blank Document1 -> pristine_blank == true.
+        cx.update(|cx| {
+            open_window_with_platform(&fonts, 0, None, store.clone(), Arc::clone(&platform), cx);
+        });
+        cx.run_until_parked();
+        let (win1, hosted1, view1) = cx.read(|cx| {
+            let entry = cx.global::<DesktopWindows>().entries.last().expect("win1");
+            (
+                entry.window,
+                entry.hosted.upgrade().expect("hosted1"),
+                entry.view.upgrade().expect("view1"),
+            )
+        });
+        assert_eq!(
+            cx.read(|cx| hosted1.read(cx).host().document_title().to_owned()),
+            "Document1"
+        );
+        assert!(cx.read(|cx| hosted1.read(cx).host().is_pristine_blank()));
+
+        // 2. Typing makes Document1 dirty (not pristine); Undo back to initial state makes it
+        // clean and pristine again; Redo dirty; Undo clean; branching edit dirty; Undo clean.
+        win1.update(cx, |_, _, cx| {
+            view1.update(cx, |view, cx| {
+                let _ = view.dispatch(EditorCommand::InsertText("x".to_owned()), cx);
+            });
+        })
+        .expect("type x");
+        cx.run_until_parked();
+        assert!(cx.read(|cx| hosted1.read(cx).host().is_dirty()));
+        assert!(!cx.read(|cx| hosted1.read(cx).host().is_pristine_blank()));
+
+        win1.update(cx, |_, _, cx| {
+            view1.update(cx, |view, cx| {
+                let _ = view.dispatch(EditorCommand::Undo, cx);
+            });
+        })
+        .expect("undo x");
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|cx| hosted1.read(cx).host().is_dirty()),
+            "undo back to initial version must clear dirty"
+        );
+        assert!(cx.read(|cx| hosted1.read(cx).host().is_pristine_blank()));
+
+        // Branching edit after undo -> dirty again, then undo -> clean again.
+        win1.update(cx, |_, _, cx| {
+            view1.update(cx, |view, cx| {
+                let _ = view.dispatch(EditorCommand::InsertText("y".to_owned()), cx);
+            });
+        })
+        .expect("branch y");
+        cx.run_until_parked();
+        assert!(cx.read(|cx| hosted1.read(cx).host().is_dirty()));
+        win1.update(cx, |_, _, cx| {
+            view1.update(cx, |view, cx| {
+                let _ = view.dispatch(EditorCommand::Undo, cx);
+            });
+        })
+        .expect("undo y");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| hosted1.read(cx).host().is_dirty()));
+        assert!(cx.read(|cx| hosted1.read(cx).host().is_pristine_blank()));
+
+        // 3. Multi-file open from pristine Document1 (via unified helper): first file replaces
+        // Document1 in place, second file opens a new window -> 2 windows total (alpha + beta).
+        let entity1 = hosted1.entity_id();
+        cx.update(|cx| {
+            open_paths_with_platform(
+                &fonts,
+                0,
+                vec![alpha_path.clone(), beta_path.clone()],
+                Some(entity1),
+                store.clone(),
+                Arc::clone(&platform),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| cx.global::<DesktopWindows>().entries.len()),
+            2,
+            "first file must replace pristine Document1 in place; second opens a new window"
+        );
+        assert_eq!(
+            cx.read(|cx| hosted1.read(cx).host().document_title().to_owned()),
+            "alpha"
+        );
+        assert_eq!(
+            cx.read(|cx| hosted1.read(cx).host().path().map(Path::to_path_buf)),
+            Some(alpha_path.clone())
+        );
+        assert!(!cx.read(|cx| hosted1.read(cx).host().is_pristine_blank()));
+        assert!(!cx.read(|cx| hosted1.read(cx).host().is_dirty()));
+
+        // 4. Re-opening alpha via OS-level IPC/open_urls deduplicates (still 2 windows).
+        cx.update(|cx| {
+            open_paths_with_platform(
+                &fonts,
+                0,
+                vec![alpha_path.clone()],
+                None,
+                store.clone(),
+                Arc::clone(&platform),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| cx.global::<DesktopWindows>().entries.len()),
+            2,
+            "opening already-open path via OS open_urls/IPC must focus existing window"
+        );
+
+        // 5. Creating a new blank document reuses `Document1` (not burned to Document2!).
+        cx.update(|cx| {
+            open_window_with_platform(&fonts, 0, None, store.clone(), Arc::clone(&platform), cx);
+        });
+        cx.run_until_parked();
+        let (win_blank, hosted_blank) = cx.read(|cx| {
+            let entry = cx.global::<DesktopWindows>().entries.last().expect("blank");
+            (entry.window, entry.hosted.upgrade().expect("hosted_blank"))
+        });
+        assert_eq!(
+            cx.read(|cx| hosted_blank.read(cx).host().document_title().to_owned()),
+            "Document1",
+            "replacing untouched Document1 must not burn Document1 for the next New Document"
+        );
+
+        // 6. Explicitly renaming Document1 marks it non-pristine even while clean -> opening gamma
+        // opens a new window rather than overwriting the renamed window.
+        win_blank
+            .update(cx, |_, window, cx| {
+                hosted_blank.update(cx, |hosted, cx| {
+                    hosted.host_action(
+                        HostAction::RenameDocument {
+                            title: "Scratchpad".to_owned(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("rename blank");
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| hosted_blank.read(cx).host().is_pristine_blank()));
+
+        // 7. A redline window from bytes (path == None) is also NEVER pristine blank.
+        cx.update(|cx| {
+            open_window_from_bytes(
+                &fonts,
+                0,
+                "alpha vs beta (redline)".to_owned(),
+                make_docx("Redline"),
+                store.clone(),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let hosted_redline = cx.read(|cx| {
+            cx.global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("redline")
+                .hosted
+                .upgrade()
+                .expect("hosted_redline")
+        });
+        assert!(!cx.read(|cx| hosted_redline.read(cx).host().is_pristine_blank()));
+
+        // Opening gamma at OS level now MUST open a new window (4 -> 5 windows).
+        let before_gamma = cx.read(|cx| cx.global::<DesktopWindows>().entries.len());
+        assert_eq!(before_gamma, 4);
+        cx.update(|cx| {
+            open_paths_with_platform(
+                &fonts,
+                0,
+                vec![gamma_path.clone()],
+                None,
+                store.clone(),
+                Arc::clone(&platform),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| cx.global::<DesktopWindows>().entries.len()),
+            5,
+            "renamed and redline windows must never be replaced in place"
+        );
+        assert_eq!(
+            cx.read(|cx| hosted_blank.read(cx).host().document_title().to_owned()),
+            "Scratchpad"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -19,6 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use f_office_docx::transaction::VersionId;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement,
     ParentElement as _, Pixels, Point, Render, SharedString, Styled as _, Subscription, Task,
@@ -105,9 +106,20 @@ pub trait AppHost: DocHost + 'static {
         let _ = revision;
     }
 
+    /// Hears that the person changed the document to `(revision, version)`; defaults to
+    /// [`Self::document_changed`] for hosts that do not track undo-to-clean content versions.
+    fn document_version_changed(&mut self, revision: DocumentRevision, _version: VersionId) {
+        self.document_changed(revision);
+    }
+
     /// Hears that the document session was replaced in place (for example on external reload),
     /// starting cleanly at `revision`.
     fn document_replaced(&mut self, _revision: DocumentRevision) {}
+
+    /// Version-aware variant of [`Self::document_replaced`].
+    fn document_version_replaced(&mut self, revision: DocumentRevision, _version: VersionId) {
+        self.document_replaced(revision);
+    }
 
     /// Called right after [`Self::document_changed`] with access to `view` and `cx` so a host with
     /// local AutoSave can schedule or reset its debounced write timer.
@@ -428,10 +440,12 @@ impl<H: AppHost> HostedView<H> {
         let edits = cx.observe(&view, |this: &mut Self, view, cx| {
             let view = view.read(cx);
             let revision = view.session().revision();
+            let version = view.doc().source().version();
             let edited = revision != this.revision;
             if edited {
                 this.revision = revision;
-                this.host.document_changed(DocumentRevision(revision));
+                this.host
+                    .document_version_changed(DocumentRevision(revision), version);
             }
             let mut new_characters = false;
             if this.host.hears_fonts_needed() {
@@ -560,7 +574,9 @@ impl<H: AppHost> HostedView<H> {
             view.set_selection(anchor, focus, cx);
         });
         self.revision = self.view.read(cx).session().revision();
-        self.host.document_replaced(DocumentRevision(self.revision));
+        let version = self.view.read(cx).doc().source().version();
+        self.host
+            .document_version_replaced(DocumentRevision(self.revision), version);
         self.faces = list_faces(self.view.read(cx).doc(), &self.fonts);
         self.stand_ins = list_stand_ins(self.view.read(cx), &self.fonts);
         self.drawing_font.take();
