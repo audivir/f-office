@@ -527,9 +527,13 @@ impl Layout<'_> {
             .unwrap_or(Length::ZERO);
         let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);
-        let parts = (ascent, descent, rise);
         let room = self.device.held_box_room(below_text(rule, excess, drop));
-        let (height, baseline) = line_box(&self.device, parts, rule, (excess, spaced, room));
+        let (height, baseline) = line_box(
+            &self.device,
+            (ascent, descent, rise),
+            rule,
+            (excess, spaced, room),
+        );
         // A line of SmartArt text with automatic spacing below or above single spacing places its
         // baseline by SmartArt's rule rather than Word's body-paragraph rule.
         let (mut baseline, smartart_tall) =
@@ -572,8 +576,7 @@ impl Layout<'_> {
             (excess, after, depth),
             (height, baseline, rest),
         );
-        let mut whole_valid = whole.is_some();
-        if self.apply_emphasis_room(
+        let em_changed = self.apply_emphasis_room(
             line,
             rule,
             (&mut ascent, descent),
@@ -583,14 +586,49 @@ impl Layout<'_> {
                 &mut baseline,
                 &mut grid_place,
             ),
-        ) {
-            whole_valid = false;
-        }
+        );
+        let whole_valid = whole.is_some() && !em_changed;
+        self.assemble_line_box(
+            line,
+            props,
+            (rule, mark.1, spaced, smartart_tall, whole_valid),
+            (
+                ascent, descent, text, excess, drop, depth, room, after, border,
+            ),
+            (height, text_height, baseline, rest, grid_place, fit_room),
+        )
+    }
+
+    fn assemble_line_box(
+        &self,
+        line: &Line,
+        props: &ParaProps,
+        (rule, last, spaced, smartart_tall, whole_valid): (LineSpacing, bool, bool, bool, bool),
+        (ascent, descent, text, excess, drop, depth, room, after, border): (
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+            Length,
+        ),
+        (height, text_height, baseline, rest, grid_place, fit_room): (
+            Length,
+            Length,
+            Length,
+            i64,
+            Option<GridPlace>,
+            Length,
+        ),
+    ) -> LineBox {
         let (single, multiple, text_bottom, after_ok, dots_baseline) = self.line_box_tail(
             line,
             rule,
             (ascent, descent, excess, drop, spaced),
-            (height, baseline, depth, mark.1, smartart_tall),
+            (height, baseline, depth, last, smartart_tall),
         );
         LineBox {
             ascent,
@@ -605,13 +643,10 @@ impl Layout<'_> {
             from_bottom: self.bottom_kind(rule, (excess, text + drop), spaced),
             multiple,
             after: self.box_after(props, after, border, after_ok),
-            reach: self.held_reach(mark.1),
+            reach: self.held_reach(last),
             // quirk: BorderSpace::Held (src/quirks.rs)
             top_room: self.held_borders.top,
             rest,
-            // A line whose height is whole 1/4096 pt, which nothing below its text grows, adds
-            // that height without an error of its own, so the twips rest of the lengths above
-            // it goes on below it.
             twips: self.line_twips(rule, (height, text_height, rest), whole_valid),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
             centered: self.centered_face(line, props, excess, grid_place.is_some()),
@@ -619,6 +654,116 @@ impl Layout<'_> {
             grid_place,
             fit_room,
         }
+    }
+
+    /// Returns `(has_above, has_below)` for non-blank emphasis-marked glyphs on `line`.
+    fn emphasis_sides(&self, line: &Line) -> (bool, bool) {
+        let faces = self.shaper.faces();
+        let (mut has_above, mut has_below) = (false, false);
+        for placed in line.placed.iter().filter(|p| !is_blank(p)) {
+            if let Piece::Glyph(glyph) = placed.piece
+                && let Some(em) = faces.get(glyph.face).and_then(|f| f.emphasis)
+            {
+                if em.expands_below {
+                    has_below = true;
+                } else {
+                    has_above = true;
+                }
+            }
+        }
+        (has_above, has_below)
+    }
+
+    /// Adjusts a `docGrid` line whose existing slack `extra` already holds at least one `em_room`.
+    fn apply_emphasis_in_grid(
+        &self,
+        sides: (bool, bool),
+        (em_room, extra): (Length, Length),
+        (ascent, height, baseline, grid_place): (
+            &mut Length,
+            &mut Length,
+            &mut Length,
+            &mut Option<GridPlace>,
+        ),
+    ) {
+        let (has_above, has_below) = sides;
+        if has_below && !has_above {
+            *baseline = self.device.snap((*baseline - em_room).max(*ascent));
+            *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+        } else if has_above && !has_below {
+            let min_base = self.device.snap(*ascent + em_room);
+            if *baseline < min_base {
+                *ascent += em_room;
+                *baseline = min_base;
+                *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+            }
+        } else {
+            *ascent += em_room;
+            *baseline = self.device.snap(*ascent);
+            if extra < em_room * 2 {
+                *height += em_room * 2 - extra;
+                *grid_place = None;
+            } else {
+                *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+            }
+        }
+    }
+
+    /// Adjusts a non-grid `Auto` or `AtLeast` line whose slack `extra` holds at least one `em_room`.
+    fn apply_emphasis_in_slack(
+        rule: LineSpacing,
+        (has_above, has_below): (bool, bool),
+        (em_room, extra): (Length, Length),
+        (ascent, height, baseline): (&mut Length, &mut Length, &mut Length),
+    ) {
+        match rule {
+            LineSpacing::Auto(_) => {
+                if has_above {
+                    *ascent += em_room;
+                    *baseline += em_room;
+                }
+                if has_above && has_below && extra < em_room * 2 {
+                    *height += em_room * 2 - extra;
+                }
+            }
+            LineSpacing::AtLeast(_) => {
+                if has_below {
+                    *baseline -= em_room;
+                }
+                if has_above && has_below && extra < em_room * 2 {
+                    let grow = em_room * 2 - extra;
+                    *baseline += grow;
+                    *height += grow;
+                }
+            }
+            LineSpacing::Exact(_) => {}
+        }
+    }
+
+    /// Grows a line whose slack `extra` is smaller than `em_room`.
+    fn grow_for_emphasis(
+        rule: LineSpacing,
+        single: Length,
+        (has_above, has_below): (bool, bool),
+        em_room: Length,
+        (ascent, height, baseline, grid_place): (
+            &mut Length,
+            &mut Length,
+            &mut Length,
+            &mut Option<GridPlace>,
+        ),
+    ) {
+        if has_above {
+            if !matches!(rule, LineSpacing::AtLeast(h) if h > single) {
+                *ascent += em_room;
+            }
+            *baseline += em_room;
+            *height += em_room;
+        }
+        if has_below {
+            *height += em_room;
+        }
+        *grid_place = None;
     }
 
     /// Expands `(height, text_height, baseline, grid_place)` for any East Asian emphasis marks
@@ -637,26 +782,8 @@ impl Layout<'_> {
             &mut Option<GridPlace>,
         ),
     ) -> bool {
-        if matches!(rule, LineSpacing::Exact(_)) {
-            return false;
-        }
-        let faces = self.shaper.faces();
-        let (mut has_above, mut has_below) = (false, false);
-        for placed in &line.placed {
-            if is_blank(placed) {
-                continue;
-            }
-            if let Piece::Glyph(glyph) = placed.piece
-                && let Some(em) = faces.get(glyph.face).and_then(|f| f.emphasis)
-            {
-                if em.expands_below {
-                    has_below = true;
-                } else {
-                    has_above = true;
-                }
-            }
-        }
-        if !has_above && !has_below {
+        let sides = self.emphasis_sides(line);
+        if matches!(rule, LineSpacing::Exact(_)) || sides == (false, false) {
             return false;
         }
         let single = *ascent + descent;
@@ -664,64 +791,26 @@ impl Layout<'_> {
         let extra = (*height - single).max(Length::ZERO);
         let old_height = *height;
         if extra < em_room {
-            if has_above {
-                if !matches!(rule, LineSpacing::AtLeast(h) if h > single) {
-                    *ascent += em_room;
-                }
-                *baseline += em_room;
-                *height += em_room;
-            }
-            if has_below {
-                *height += em_room;
-            }
-            if grid_place.is_some() {
-                *grid_place = None;
-            }
+            Self::grow_for_emphasis(
+                rule,
+                single,
+                sides,
+                em_room,
+                (ascent, height, baseline, grid_place),
+            );
+        } else if matches!(rule, LineSpacing::Auto(_)) && grid_place.is_some() {
+            self.apply_emphasis_in_grid(
+                sides,
+                (em_room, extra),
+                (ascent, height, baseline, grid_place),
+            );
         } else {
-            match rule {
-                LineSpacing::Exact(_) => return false,
-                LineSpacing::Auto(_) if grid_place.is_some() => {
-                    if has_below && !has_above {
-                        *baseline = self.device.snap((*baseline - em_room).max(*ascent));
-                        *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
-                    } else if has_above && !has_below {
-                        let min_base = self.device.snap(*ascent + em_room);
-                        if *baseline < min_base {
-                            *ascent += em_room;
-                            *baseline = min_base;
-                            *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
-                        }
-                    } else {
-                        *ascent += em_room;
-                        *baseline = self.device.snap(*ascent);
-                        if extra < em_room * 2 {
-                            *height += em_room * 2 - extra;
-                            *grid_place = None;
-                        } else {
-                            *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
-                        }
-                    }
-                }
-                LineSpacing::Auto(_) => {
-                    if has_above {
-                        *ascent += em_room;
-                        *baseline += em_room;
-                    }
-                    if has_above && has_below && extra < em_room * 2 {
-                        *height += em_room * 2 - extra;
-                    }
-                }
-                LineSpacing::AtLeast(_) => {
-                    if has_below {
-                        *baseline -= em_room;
-                    }
-                    if has_above && has_below && extra < em_room * 2 {
-                        let grow = em_room * 2 - extra;
-                        *baseline += grow;
-                        *height += grow;
-                    }
-                }
-            }
+            Self::apply_emphasis_in_slack(
+                rule,
+                sides,
+                (em_room, extra),
+                (ascent, height, baseline),
+            );
         }
         if *height != old_height {
             *text_height = *height;

@@ -1962,8 +1962,9 @@ fn warns_of_the_run_and_cell_properties_that_it_does_not_draw_with_their_part_an
     let body = [
         run("<w:shadow/>"),
         run("<w:dstrike/>"),
+        run(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#),
+        // Strike, emphasis marks, inline character borders, and fitText (supported) give no warning.
         run(r#"<w:em w:val="dot"/>"#),
-        // A strike, inline character borders, and cell/run fitText (supported) give no warning.
         run(r#"<w:bdr w:val="single" w:sz="4" w:space="0" w:color="auto"/>"#),
         run(r#"<w:strike/><w:bdr w:val="nil"/>"#),
         format!(

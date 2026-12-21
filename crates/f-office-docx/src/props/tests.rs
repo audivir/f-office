@@ -1024,9 +1024,9 @@ fn warns_of_the_run_properties_that_show_what_it_does_not_draw() {
         (r#"<w:fitText w:val="1440" w:id="1"/>"#, vec![]),
         (r#"<w:fitText w:val="2.5cm" w:id="1"/>"#, vec![]),
         (r#"<w:fitText w:val="0" w:id="1"/>"#, vec![]),
-        // An emphasis mark, and none.
-        (r#"<w:em w:val="dot"/>"#, vec![east_asian]),
-        (r#"<w:em w:val="underDot"/>"#, vec![east_asian]),
+        // Emphasis marks are supported and emit no warning.
+        (r#"<w:em w:val="dot"/>"#, vec![]),
+        (r#"<w:em w:val="underDot"/>"#, vec![]),
         (r#"<w:em w:val="none"/>"#, vec![]),
         // Two lines in one, text turned in its line, and neither.
         (
@@ -2453,14 +2453,14 @@ fn joins_the_text_of_runs_whose_bidi_languages_have_different_classes() {
 
 #[test]
 fn joins_the_text_of_runs_that_differ_only_in_what_it_does_not_draw() {
-    // A run with an undrawn emphasis mark and one without draw the same glyphs: their texts
+    // A run with an undrawn combine layout and one without draw the same glyphs: their texts
     // join, whatever the class of their bidi languages.
     let read = |xml: &str| {
         let doc = parse(xml);
         RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
     };
     let plain = read("<w:b/>");
-    let marked = read(r#"<w:b/><w:em w:val="dot"/>"#);
+    let marked = read(r#"<w:b/><w:eastAsianLayout w:id="1" w:combine="1"/>"#);
     let persian = RunProps {
         bidi_class: Some(super::BidiLanguageClass::OtherRightToLeft),
         ..marked.clone()
@@ -2468,12 +2468,23 @@ fn joins_the_text_of_runs_that_differ_only_in_what_it_does_not_draw() {
     assert_ne!(plain, marked);
     assert!(plain.joins(&marked) && marked.joins(&plain));
     assert!(plain.joins(&persian) && persian.joins(&plain));
-    assert!(!read(r#"<w:em w:val="dot"/>"#).joins(&marked));
+    assert!(!read(r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#).joins(&marked));
     // Legacy text effects that are drawn do not join with plain runs.
     for effect in ["<w:outline/>", "<w:shadow/>", "<w:emboss/>", "<w:imprint/>"] {
         let with_effect = read(&format!("<w:b/>{effect}"));
         assert!(!plain.joins(&with_effect));
     }
+}
+
+#[test]
+fn drawn_emphasis_marks_do_not_join_with_plain_runs_while_none_does() {
+    let read = |xml: &str| {
+        let doc = parse(xml);
+        RunProps::read(&mut PartReader::new(&doc), doc.root().unwrap())
+    };
+    let plain = read("<w:b/>");
+    assert!(!plain.joins(&read(r#"<w:b/><w:em w:val="dot"/>"#)));
+    assert!(plain.joins(&read(r#"<w:b/><w:em w:val="none"/>"#)));
 }
 
 #[test]

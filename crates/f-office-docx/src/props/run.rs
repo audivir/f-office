@@ -1861,18 +1861,7 @@ impl RunProps {
                     self.emphasis = Some(mark);
                 }
             }
-            "lang" => {
-                if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
-                    self.east_asian_language = Some(EastAsianLanguage::of(lang));
-                }
-                if let Some(lang) = doc.attribute(child, Some(W), "val") {
-                    self.lang = Some(lang.into());
-                }
-                if let Some(lang) = doc.attribute(child, Some(W), "bidi") {
-                    self.bidi_script = Some(BidiScript::of(lang));
-                    self.bidi_class = Some(BidiLanguageClass::of(lang));
-                }
-            }
+            "lang" => self.read_language(doc, child),
             "caps" => self.caps = Some(off_also_for_none(doc, child)),
             "smallCaps" => self.small_caps = Some(off_also_for_none(doc, child)),
             "sz" => self.size = reader.font_size(child, "val"),
@@ -1912,6 +1901,19 @@ impl RunProps {
     /// `w:themeShade`) of a `w:u` element independently so omitted attributes inherit on overlay.
     /// Reads whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), and
     /// keeps it among the unsupported properties until the layout stands it upright.
+    fn read_language(&mut self, doc: &f_office_xml::Document, child: NodeId) {
+        if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
+            self.east_asian_language = Some(EastAsianLanguage::of(lang));
+        }
+        if let Some(lang) = doc.attribute(child, Some(W), "val") {
+            self.lang = Some(lang.into());
+        }
+        if let Some(lang) = doc.attribute(child, Some(W), "bidi") {
+            self.bidi_script = Some(BidiScript::of(lang));
+            self.bidi_class = Some(BidiLanguageClass::of(lang));
+        }
+    }
+
     fn read_east_asian_layout(&mut self, reader: &mut PartReader, node: NodeId) {
         let vert = reader
             .doc

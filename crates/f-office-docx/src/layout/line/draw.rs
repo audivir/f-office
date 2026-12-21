@@ -2275,10 +2275,9 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
-            let emphasis_marks = face
-                .emphasis
-                .map(|em| build_emphasis_marks(&self.device, &face, em, &glyphs, &advances))
-                .unwrap_or_default();
+            let emphasis_marks = face.emphasis.map_or_default(|em| {
+                build_emphasis_marks(&self.device, &face, em, &glyphs, &advances)
+            });
             self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
             self.items.extend(emphasis_marks);
         }

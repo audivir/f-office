@@ -8958,46 +8958,14 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
     let size = Length::from_points(11).unwrap();
     let single = SingleLine::of(LineHeight::TakesHheaLine);
     let make_face = |metrics: crate::FaceMetrics| super::Face {
-        font: f_office_fonts::FontId::from_index(0),
         metrics,
-        size,
-        line_size: size,
         single_line: single,
-        color: f_office_paint::Rgb::BLACK,
-        lines: super::RunLines::default(),
-        background: None,
-        background_pattern: None,
-        background_source: super::BackgroundSource::Shading,
-        rise: Length::ZERO,
-        raised: Length::ZERO,
-        ruby_guide: super::face::RubyGuide::None,
-        math: super::MathFace::default(),
-        outline: None,
-        outline_path_fill: None,
-        text_fill: super::DrawnTextFill::Solid,
-        effect: false,
-        shadow_room: super::ShadowRoom::default(),
-        shadow: None,
-        glow: None,
-        reflection: None,
-        relief: None,
-        kerned: false,
-        east_asian_script: None,
-        ligatures: false,
         standing: super::Standing {
             synthetic_bold: true,
             synthetic_italic: false,
             font: true,
         },
-        scale: None,
-        border: super::RunBorder::default(),
-        border_room: Length::ZERO,
-        border_spec: None,
-        balance_width: crate::text::BalanceWidth::AverageWidth,
-        balance_bold_upm: None,
-        math_symbol: None,
-        color_emoji: super::ColorEmojiMode::Color,
-        emphasis: None,
+        ..super::Face::for_tests(size)
     };
 
     for (target_em, ascent, descent, scale) in [
