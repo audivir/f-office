@@ -1617,7 +1617,7 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
 
     let ctx_para = |text: &str| {
         format!(
-            r#"<w:p><w:pPr><w:spacing w:before="160" w:after="240" w:line="240" w:lineRule="auto"/><w:contextualSpacing/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+            r#"<w:p><w:pPr><w:spacing w:before="160" w:after="240" w:line="240" w:lineRule="exact"/><w:contextualSpacing/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
         )
     };
     let body = format!(
