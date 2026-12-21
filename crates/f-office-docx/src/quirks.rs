@@ -1397,8 +1397,9 @@ pub enum UnderlineSize {
 }
 quirk!(UnderlineSize: Exact, WholePixels);
 
-/// Whether the underline of a run runs under the spaces at the end of a line, those after its
-/// last visible glyph, when the document sets the compatibility option `w:ulTrailSpace`.
+/// Whether the underline, the strike lines, the highlight and the shading of a run run under the
+/// spaces at the end of a line, those after its last visible glyph, when the document sets the
+/// compatibility option `w:ulTrailSpace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrailingSpaceUnderline {
     /// Never: a run's underline ends at the line's last visible glyph whatever the document
@@ -1408,8 +1409,10 @@ pub enum TrailingSpaceUnderline {
     /// - class: undocumented
     /// - status: derived
     Never,
-    /// When the document sets `w:ulTrailSpace`: then a run's underline also runs under its
-    /// spaces after the line's last visible glyph, over their advances.
+    /// When the document sets `w:ulTrailSpace`: then a run's underline, strike lines, highlight
+    /// and shading also run under its spaces after the line's last visible glyph, over their
+    /// advances, up to the right edge of the line's room: the right edge of its column or of
+    /// its cell's text, less the paragraph's right indent.
     ///
     /// - class: undocumented
     /// - status: derived

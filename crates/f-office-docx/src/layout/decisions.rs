@@ -3108,9 +3108,10 @@ impl SingleUnderline {
     }
 }
 
-/// Whether a run's underline runs under the spaces at the end of a line, after its last
-/// visible glyph, when the document's compatibility option `w:ulTrailSpace` is `setting`: never
-/// on a target of `TrailingSpaceUnderline::Never`, and under the setting on a target of
+/// Whether a run's underline, strike lines, highlight and shading run under the spaces at the
+/// end of a line, after its last visible glyph, up to the right edge of the line's room, when
+/// the document's compatibility option `w:ulTrailSpace` is `setting`: never on a target of
+/// `TrailingSpaceUnderline::Never`, and under the setting on a target of
 /// `TrailingSpaceUnderline::BySetting`.
 pub(in crate::layout) fn trailing_space_underline(
     quirks: &Quirks,
