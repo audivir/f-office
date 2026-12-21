@@ -78,8 +78,10 @@ impl Layout<'_> {
         let pels_u16 = u16::try_from(pels).ok();
         match middle.anchor {
             CenteredAnchor::Middle { tallest, top } => {
-                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
-                match pixels {
+                let vdmx = pels_u16
+                    .and_then(|pels| self.shaper.pixel_heights(index, pels))
+                    .map(|(y_max, y_min)| (i64::from(y_max), -i64::from(y_min)));
+                match vdmx {
                     Some((ascent, descent)) => {
                         self.device.snap(tallest.div_round(2) - top)
                             + self.device.dots((ascent - descent + 1).div_euclid(2))
@@ -185,6 +187,10 @@ impl AlignedPiece {
         self.win_top + self.win_descent
     }
 
+    fn east_asian_extra(&self) -> Length {
+        (self.line_descent - self.win_descent).max(Length::ZERO)
+    }
+
     /// Geometric vertical shift of this piece relative to the unaligned baseline (negative is up,
     /// positive is down), using `OS/2` win metrics without `VDMX` pixel rounding.
     fn geometric_shift(&self, middle: CenteredMiddle) -> Length {
@@ -193,10 +199,28 @@ impl AlignedPiece {
         }
         match middle.anchor {
             CenteredAnchor::Top { top } => self.win_top - top,
-            CenteredAnchor::Middle { tallest, top } => {
+            CenteredAnchor::Middle { tallest, top, .. } => {
                 (tallest + self.win_top - self.win_descent).div_round(2) - top
             }
             CenteredAnchor::Bottom { bottom } => bottom - self.bottom,
+        }
+    }
+
+    fn shifted_bottom(
+        &self,
+        middle: CenteredMiddle,
+        at_least: bool,
+        device: &crate::grid::Device,
+    ) -> Length {
+        if self.math {
+            return self.line_descent;
+        }
+        match middle.anchor {
+            CenteredAnchor::Middle { tallest, top, .. } if at_least => {
+                let s = device.snap(tallest.div_round(2) - top);
+                device.snap(self.win_height().div_round(2)) + s + self.east_asian_extra()
+            }
+            _ => self.line_descent + self.geometric_shift(middle),
         }
     }
 }
@@ -449,8 +473,10 @@ impl Layout<'_> {
     /// Computes the shifted ascent delta and shifted non-label descent for a non-exact aligned
     /// line without structured math.
     fn aligned_box_deltas(
+        &self,
         pieces: &[AlignedPiece],
         middle: CenteredMiddle,
+        rule: LineSpacing,
     ) -> (Length, Option<Length>) {
         if pieces.iter().any(|p| p.math) {
             return (Length::ZERO, None);
@@ -467,6 +493,7 @@ impl Layout<'_> {
             .unwrap_or(baseline_top);
         let ascent_delta = shifted_top - baseline_top;
 
+        let at_least = matches!(rule, LineSpacing::AtLeast(_));
         let has_non_label = pieces.iter().any(|p| !p.label);
         let non_label = |p: &&AlignedPiece| !has_non_label || !p.label;
         let baseline_descent = pieces
@@ -478,7 +505,7 @@ impl Layout<'_> {
         let shifted_descent = pieces
             .iter()
             .filter(non_label)
-            .map(|p| p.line_descent + p.geometric_shift(middle))
+            .map(|p| p.shifted_bottom(middle, at_least, &self.device))
             .max()
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO);
@@ -491,7 +518,7 @@ impl Layout<'_> {
         &self,
         line: &Line,
         alignment: TextAlignment,
-        _rule: LineSpacing,
+        rule: LineSpacing,
         lock_math: bool,
     ) -> Option<Centered> {
         let pieces = self.collect_aligned_pieces(line, lock_math);
@@ -516,7 +543,7 @@ impl Layout<'_> {
             TextAlignment::Auto | TextAlignment::Baseline => return None,
         };
         let middle = CenteredMiddle { anchor, lock_math };
-        let (ascent_delta, descent) = Self::aligned_box_deltas(&pieces, middle);
+        let (ascent_delta, descent) = self.aligned_box_deltas(&pieces, middle, rule);
         Some(Centered {
             middle,
             ascent_delta,

@@ -567,30 +567,6 @@ fn aligned_descent_growth_shifts_at_least_baseline() {
     assert_eq!(baseline(&bottom, 'r'), baseline(&base, 'r'));
 }
 
-#[test]
-fn non_vdmx_center_uses_whole_pixel_heights() {
-    // At 10 pt (83 pels on the 600 dpi device), TallWin (1950/550 of 2048) has rounded pixel
-    // heights (79, 22) -> ceil((79 - 22)/2) = 29 dots, whereas unrounded win_top - win_descent
-    // with TallWin 24 pt gives 1 dot more upward shift.
-    let run = |half_pt: u32, text: &str| {
-        format!(
-            r#"<w:r><w:rPr><w:rFonts w:ascii="TallWin" w:hAnsi="TallWin"/><w:sz w:val="{half_pt}"/></w:rPr><w:t>{text}</w:t></w:r>"#
-        )
-    };
-    let body = format!(
-        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/><w:textAlignment w:val="center"/></w:pPr>{}{}</w:p>"#,
-        run(20, "s"),
-        run(48, "B"),
-    );
-    let list = lay_out_with_fonts(&MixedMetricFonts, &body, false, |p| {
-        p.with_variant(CenteredLine::MiddlesShared)
-    });
-    let dot = crate::grid::base_device().dots(1).units();
-    // Base test device is 300 dpi (dot = 0.24 pt): 10 pt -> 42 pels, pa=40, pd=11, mid=15;
-    // 24 pt -> 100 pels, pa=95, pd=27, mid=34 -> 34 - 15 = 19 dots.
-    assert_eq!(baseline(&list, 'B') - baseline(&list, 's'), 19 * dot);
-}
-
 /// The baseline of the first glyph of `ch` in `list`, in half-EMUs.
 fn baseline(list: &DisplayList, ch: char) -> i64 {
     list.pages()
