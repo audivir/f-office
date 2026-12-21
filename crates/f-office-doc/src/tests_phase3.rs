@@ -592,3 +592,276 @@ fn reads_partial_trailing_cfb_sector_and_huge_papx_table_props() -> Result<(), S
     }
     Ok(())
 }
+
+#[test]
+fn decodes_fbse_inline_pic_crop_rpr_footnote_ref_and_mirror_margins() -> Result<(), String> {
+    let png_raw = build_tiny_png([0x10, 0x80, 0x40]);
+    let sp_dummy = build_sp_container(1025, 75, &[]);
+    let fbse = build_fbse(&build_bitmap_blip(0xF01E, 0x06E0, &png_raw));
+    let mut pic_payload = Vec::new();
+    pic_payload.extend_from_slice(&sp_dummy);
+    pic_payload.extend_from_slice(&fbse);
+    let mut picf = build_picf(2000, 1000, &pic_payload);
+    // Set cropL=200 (10%), cropT=200 (20%) inside PICF header (offsets 36, 38).
+    picf[36..38].copy_from_slice(&200i16.to_le_bytes());
+    picf[38..40].copy_from_slice(&200i16.to_le_bytes());
+
+    let mut dop = vec![0u8; 16];
+    dop[6..8].copy_from_slice(&0x0020u16.to_le_bytes()); // fMirrorMargins
+
+    let mut pic_chpx = chpx_inline_pic(0);
+    pic_chpx.extend_from_slice(&[0x43, 0x4A, 28, 0]); // sprmCHps = 28 (14pt)
+
+    let mut b = DocBuilder::default();
+    // Main story (4 chars: "\x01A\x02\r") + footnote story (4 chars: "\x02Fn\r")
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x01A\x02\r\x02Fn\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = vec![
+        ChpxSpec {
+            rel_start: 0,
+            rel_end: 1,
+            grpprl: pic_chpx,
+        },
+        ChpxSpec {
+            rel_start: 1,
+            rel_end: 8,
+            grpprl: Vec::new(),
+        },
+    ];
+    b.sections = vec![SectionSpec {
+        cp_end: 4,
+        grpprl: Vec::new(),
+    }];
+    b.extra = ExtraStories {
+        ccp_text_override: Some(4),
+        ccp_ftn: 4,
+        data_stream: picf,
+        raw_tables: vec![
+            (2, build_plc(&[2, 4], &[vec![1, 0]])), // PlcffndRef (2-byte FRD)
+            (3, build_plc(&[0, 4], &[])),           // PlcffndTxt
+            (31, dop),
+        ],
+        ..Default::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let ftn_xml = read_part(&docx, "word/footnotes.xml")?;
+    let settings = read_part(&docx, "word/settings.xml")?;
+    assert!(
+        doc_xml.contains("<w:r><w:rPr><w:sz w:val=\"28\"/></w:rPr><w:drawing>"),
+        "inline pic must keep run rPr: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains("<a:srcRect l=\"10000\" t=\"20000\" r=\"0\" b=\"0\"/>"),
+        "inline pic must emit crop srcRect: {doc_xml}"
+    );
+    assert_eq!(read_part_bytes(&docx, "word/media/image1.png")?, png_raw);
+    assert!(
+        ftn_xml.contains("<w:footnoteRef/>"),
+        "footnote story must emit footnoteRef: {ftn_xml}"
+    );
+    assert!(
+        settings.contains("<w:mirrorMargins/>"),
+        "settings must emit mirrorMargins: {settings}"
+    );
+    Ok(())
+}
+
+#[test]
+fn unifies_staggered_table_grid_with_tbl_ind_tc_mar_tblp_and_bidi() -> Result<(), String> {
+    fn tdef_sprm(centers: &[i16]) -> Vec<u8> {
+        let count = centers.len() - 1;
+        let mut op = Vec::new();
+        op.push(u8::try_from(count).unwrap_or(0));
+        for &c in centers {
+            op.extend_from_slice(&c.to_le_bytes());
+        }
+        op.resize(op.len() + count * 20, 0);
+        let mut out = Vec::new();
+        out.extend_from_slice(&0xD608u16.to_le_bytes());
+        out.extend_from_slice(&u16::try_from(op.len() + 1).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(&op);
+        out
+    }
+
+    // Row 0: 1 cell [-108, 4000], tblInd=0, tcMar left/right=144, bidiVisual, floating center/0
+    let mut row0 = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    row0.extend_from_slice(&tdef_sprm(&[-108, 4000]));
+    row0.extend_from_slice(&[0x61, 0xF6, 3, 0, 0]); // sprmTTableIndent = dxa 0
+    row0.extend_from_slice(&[0x32, 0xD6, 6, 0, 1, 0x0A, 3, 144, 0]); // sprmTCellPadding
+    row0.extend_from_slice(&[0x0B, 0x56, 1, 0]); // sprmTFBiDi = 1
+    row0.extend_from_slice(&[0x0D, 0x36, 0x50]); // sprmTPc (h=margin, v=page)
+    row0.extend_from_slice(&0x940Eu16.to_le_bytes());
+    row0.extend_from_slice(&(-4i16).to_le_bytes()); // center
+    row0.extend_from_slice(&0x940Fu16.to_le_bytes());
+    row0.extend_from_slice(&1i16.to_le_bytes()); // y = 0
+
+    // Row 1: 2 cells [1000, 2500, 4000] -> gridBefore=1 (wBefore=1108)
+    let mut row1 = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    row1.extend_from_slice(&tdef_sprm(&[1000, 2500, 4000]));
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"R0\x07\x07B1\x07B2\x07\x07".to_vec()),
+        prc_grpprl: None,
+    });
+    b.papx_runs = vec![
+        crate::builder::PapxSpec {
+            rel_start: 0,
+            rel_end: 3,
+            istd: 0,
+            grpprl: vec![0x16, 0x24, 1],
+        },
+        crate::builder::PapxSpec {
+            rel_start: 3,
+            rel_end: 4,
+            istd: 0,
+            grpprl: row0,
+        },
+        crate::builder::PapxSpec {
+            rel_start: 4,
+            rel_end: 10,
+            istd: 0,
+            grpprl: vec![0x16, 0x24, 1],
+        },
+        crate::builder::PapxSpec {
+            rel_start: 10,
+            rel_end: 11,
+            istd: 0,
+            grpprl: row1,
+        },
+    ];
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:tblGrid><w:gridCol w:w=\"1108\"/><w:gridCol w:w=\"1500\"/><w:gridCol w:w=\"1500\"/></w:tblGrid>",
+        "<w:gridSpan w:val=\"3\"/>",
+        "<w:gridBefore w:val=\"1\"/><w:wBefore w:w=\"1108\" w:type=\"dxa\"/>",
+        "<w:tblInd w:w=\"0\" w:type=\"dxa\"/>",
+        "<w:tcMar><w:left w:w=\"144\" w:type=\"dxa\"/><w:right w:w=\"144\" w:type=\"dxa\"/></w:tcMar>",
+        "<w:bidiVisual/>",
+        "w:vertAnchor=\"page\" w:horzAnchor=\"margin\" w:tblpXSpec=\"center\" w:tblpY=\"0\"",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
+
+fn build_odraw_sprm_test_doc() -> Vec<u8> {
+    // Floating textbox shape spid=2000 with custom insets, anchor=ctr, spAutoFit, center align, 90deg rot.
+    let sp = build_sp_container(
+        2000,
+        202,
+        &[
+            (0x0004, 90u32 << 16), // rotation = 90 deg
+            (0x0080, 1u32 << 16),  // lTxid -> textbox 1
+            (0x0081, 270_000),     // lIns
+            (0x0082, 180_000),     // tIns
+            (0x0087, 1),           // anchor = ctr
+            (0x00BF, 0x0002_0002), // fFitShapeToText = true
+            (0x038F, 2),           // posh = center
+            (0x0390, 1),           // posrelh = page
+        ],
+    );
+    let dg = odraw_record(0x0F, 0, 0xF002, &sp);
+    let fspa = build_fspa(2000, (0, 0, 1440, 720), 0x0060);
+    let mut ftxbxs = vec![0u8; 22];
+    ftxbxs[14..18].copy_from_slice(&2000u32.to_le_bytes());
+
+    let papx = vec![
+        // sprmPShd (0xC64D, 10B): cvFore=auto, cvBack=AABBCC, ipat=0
+        0x4D, 0xC6, 10, 0, 0, 0, 0xFF, 0xAA, 0xBB, 0xCC, 0, 0, 0,
+        // sprmPBrcBottom (0xC650, 8B): cv=112233, sz=8, single=1, space=4
+        0x50, 0xC6, 8, 0x11, 0x22, 0x33, 0, 8, 1, 4, 0,
+        // autoSpaceDE=0, suppressAutoHyphens=1, dxcLeft=200, dylBefore=100
+        0x37, 0x24, 0, 0x2A, 0x24, 1, 0x56, 0x44, 200, 0, 0x58, 0x44, 100, 0,
+    ];
+    let chpx_sym = vec![
+        0x55, 0x08, 1, 0x09, 0x6A, 1, 0, 0xB7, 0x00, // fSpec=1, Symbol(ftc=1, 0x00B7)
+        0x52, 0x48, 120, 0, // sprmCCharScale = 120
+    ];
+    let sepx = vec![
+        0x0B, 0x50, 1, 0, 0x05, 0x30, 0, // 2 uneven columns
+        0x03, 0xF2, 0, 0xA0, 0x0F, 0x04, 0xF2, 0, 0xD0, 0x02, // col 0 w=4000 space=720
+        0x03, 0xF2, 1, 0xB8, 0x0B, // col 1 w=3000
+        0x0E, 0x30, 2, 0x1A, 0x30, 1, // lowerRoman, vAlign=center
+        0x30, 0x70, 0x00, 0x10, 0x00, 0x00, // charSpace=4096
+    ];
+
+    let b = DocBuilder {
+        fonts: vec!["Times New Roman".to_owned(), "Symbol".to_owned()],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"\x08(\rBox\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![crate::builder::PapxSpec {
+            rel_start: 0,
+            rel_end: 3,
+            istd: 0,
+            grpprl: papx,
+        }],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 1,
+                grpprl: Vec::new(),
+            },
+            ChpxSpec {
+                rel_start: 1,
+                rel_end: 2,
+                grpprl: chpx_sym,
+            },
+            ChpxSpec {
+                rel_start: 2,
+                rel_end: 7,
+                grpprl: Vec::new(),
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 3,
+            grpprl: sepx,
+        }],
+        extra: ExtraStories {
+            ccp_text_override: Some(3),
+            ccp_txbx: 4,
+            raw_tables: vec![
+                (40, build_plc(&[0, 3], &[fspa])),
+                (50, dg),
+                (56, build_plc(&[0, 4], &[ftxbxs])),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    b.build()
+}
+
+#[test]
+fn emits_odraw_body_pr_anchor_overrides_and_para_char_sect_sprms() -> Result<(), String> {
+    let docx = to_docx(&build_odraw_sprm_test_doc()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<wp:positionH relativeFrom=\"page\"><wp:align>center</wp:align></wp:positionH>",
+        "rot=\"5400000\"",
+        "<wps:bodyPr lIns=\"270000\" tIns=\"180000\" anchor=\"ctr\"><a:spAutoFit/></wps:bodyPr>",
+        "<w:pBdr><w:bottom w:val=\"single\" w:sz=\"8\" w:space=\"4\" w:color=\"112233\"/></w:pBdr>",
+        "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"AABBCC\"/>",
+        "<w:suppressAutoHyphens/>",
+        "<w:autoSpaceDE w:val=\"0\"/>",
+        "w:beforeLines=\"100\"",
+        "w:leftChars=\"200\"",
+        "<w:w w:val=\"120\"/>",
+        "<w:sym w:font=\"Symbol\" w:char=\"00B7\"/>",
+        "<w:pgNumType w:fmt=\"lowerRoman\"/>",
+        "<w:cols w:num=\"2\" w:space=\"720\" w:equalWidth=\"0\"><w:col w:w=\"4000\" w:space=\"720\"/><w:col w:w=\"3000\" w:space=\"0\"/></w:cols>",
+        "<w:vAlign w:val=\"center\"/>",
+        "w:charSpace=\"4096\"",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
