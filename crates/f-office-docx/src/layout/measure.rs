@@ -2369,7 +2369,8 @@ impl Layout<'_> {
     /// pitch to an unshortened full-width cell (a [`CharacterClass::FullWidthCell`] character or
     /// a full-em glyph on the East Asian font side) and to a glyph of a horizontal run that
     /// stands upright, which takes it across the line, and half of it to any other glyph
-    /// (including a punctuation mark shortened by East Asian punctuation kerning).
+    /// (including a punctuation mark shortened by East Asian punctuation kerning). The line fit
+    /// counts the whole pitch of a cell in its own way (`ShaperSettings::grid_fit_rounding`).
     fn char_grid(&self, pieces: &mut [Piece], off_grid: &[u32]) {
         let Some(pitch) = self.section.char_pitch else {
             return;
@@ -2379,6 +2380,7 @@ impl Layout<'_> {
                 && snaps_to_grid(glyph, off_grid)
             {
                 let added = if self.is_full_grid_cell(glyph) || glyph.horizontal.is_some() {
+                    glyph.fit_rounding += self.shaper.settings().grid_fit_rounding(pitch);
                     pitch
                 } else {
                     glyph.punctuation_half.add_grid_pitch(pitch);

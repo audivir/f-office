@@ -891,6 +891,26 @@ impl ShaperSettings {
         }
     }
 
+    /// What the line fit counts for the space `pitch` of a character grid that a full cell's
+    /// advance holds, beside that space, as a numerator over `params::ADVANCE_PARTS_PER_POINT`
+    /// in half-EMUs. The grid gives the space in whole parts of a point, and F-Office keeps it
+    /// to the nearest half-EMU. Under `LineFitUnit::Whole4096ths`, the cell counts the half of
+    /// the space cut toward zero to whole parts twice, so that a space of an odd number of parts
+    /// counts one part nearer to zero; nothing under `HalfEmus`.
+    pub(crate) fn grid_fit_rounding(self, pitch: Length) -> i64 {
+        match self.quirks.line_fit_unit {
+            LineFitUnit::HalfEmus => 0,
+            // quirk: LineFitUnit::Whole4096ths (src/quirks.rs)
+            LineFitUnit::Whole4096ths => {
+                let parts = f_office_units::div_round(
+                    pitch.units() * ADVANCE_PARTS_PER_POINT,
+                    Length::UNITS_PER_POINT,
+                );
+                parts / 2 * 2 * Length::UNITS_PER_POINT - pitch.units() * ADVANCE_PARTS_PER_POINT
+            }
+        }
+    }
+
     /// The width in whole thousandths of an em that the target's PDF writer writes for a glyph,
     /// where it differs from the text object's rounding of the glyph's own advance: under
     /// `WrittenWidths::HintedAdvanceAt1000`, from `widths`, which gives the glyph's advance at
