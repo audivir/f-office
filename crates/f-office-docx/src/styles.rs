@@ -1873,6 +1873,11 @@ pub struct Settings {
     /// Whether `w:compat/w:shapeLayoutLikeWW8` is set (ECMA-376 Part 4, 2.15.3.41), which
     /// emulates Word 97 floating shape wrapping in compatibility modes below 15.
     pub(crate) shape_layout_like_ww8: ShapeLayoutLikeWw8,
+    /// Whether `w:compat/w:footnoteLayoutLikeWW8` is set (ECMA-376 Part 4, 2.15.3.18), which
+    /// allows a continuous section below compatibility mode 15 to continue on a page that already
+    /// holds `pageBottom` footnotes from an earlier section (moving any later block that adds a
+    /// `pageBottom` footnote to the next page).
+    pub(crate) footnote_layout_like_ww8: CompatFlag,
     /// Whether `w:compat/w:wrapTrailSpaces` is set (ECMA-376 Part 4, 14.8.3.67), which wraps
     /// extra trailing spaces past the line width onto the next line below compatibility mode 15.
     pub(crate) wrap_trail_spaces: CompatFlag,
@@ -2317,6 +2322,7 @@ impl Default for Settings {
             split_page_break_mark: CompatFlag::Off,
             alt_kinsoku: AltKinsoku::Standard,
             shape_layout_like_ww8: ShapeLayoutLikeWw8::Off,
+            footnote_layout_like_ww8: CompatFlag::Off,
             wrap_trail_spaces: CompatFlag::Off,
             ul_trail_space: CompatFlag::Off,
             align_tables_row_by_row: CompatFlag::Off,
@@ -2501,6 +2507,7 @@ impl Settings {
             split_page_break_mark: CompatFlag::of(compat_on("splitPgBreakAndParaMark")),
             alt_kinsoku: AltKinsoku::of(compat_on("useAltKinsokuLineBreakRules")),
             shape_layout_like_ww8: ShapeLayoutLikeWw8::read(doc, compat),
+            footnote_layout_like_ww8: CompatFlag::of(compat_on("footnoteLayoutLikeWW8")),
             wrap_trail_spaces: CompatFlag::of(compat_on("wrapTrailSpaces")),
             ul_trail_space: CompatFlag::of(compat_on("ulTrailSpace")),
             align_tables_row_by_row: CompatFlag::of(compat_on("alignTablesRowByRow")),
@@ -4078,6 +4085,30 @@ mod tests {
         assert_eq!(
             read("<w:shapeLayoutLikeWW8/>"),
             super::ShapeLayoutLikeWw8::On
+        );
+    }
+
+    #[test]
+    fn reads_footnote_layout_like_ww8_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).footnote_layout_like_ww8
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:footnoteLayoutLikeWW8 w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(
+            read(r#"<w:footnoteLayoutLikeWW8 w:val="false"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:footnoteLayoutLikeWW8/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:footnoteLayoutLikeWW8 w:val="1"/>"#),
+            super::CompatFlag::On
         );
     }
 

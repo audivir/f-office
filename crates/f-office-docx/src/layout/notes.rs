@@ -7,6 +7,7 @@ use f_office_units::Length;
 use crate::body::{Block, Columns, Content, NoteId, NoteMark, Notes, Paragraph, Section};
 use crate::lines::{Line, NoteNumber, Piece};
 use crate::note_setup::{NoteLabel, NoteRestart, NoteSetup};
+use crate::table::Table;
 use crate::text::FontNotes;
 
 use super::output::StoryKey;
@@ -219,12 +220,30 @@ pub(super) struct PageNotes {
     /// How far below `page_bottom - height` a line bringing footnotes below
     /// `NOTE_WHOLE_ROOM_MODE` reached into the trailing footnote's `after` spacing.
     slack: Length,
+    /// Whether footnotes have already been placed mid-page on the current page (e.g. at the foot
+    /// of a text column or flushed `beneathText` before a continuous section break).
+    placed_on_page: bool,
+    /// Below compatibility mode 15 with `footnoteLayoutLikeWW8`, whether an earlier continuous
+    /// section on the current page had footnotes (so a later `pageBottom` section on this page
+    /// moves any block referencing a footnote to the next page).
+    pub(super) prior_section: bool,
 }
 
 impl PageNotes {
-    /// Whether no footnotes are currently recorded on the page.
+    /// Whether no footnotes or cross-section footnote state are active on the page.
     pub(super) fn is_empty(&self) -> bool {
-        self.page.is_empty()
+        self.page.is_empty() && !self.placed_on_page && !self.prior_section
+    }
+
+    /// Whether the current page has any pending or already-placed footnotes.
+    pub(super) fn has_page_notes(&self) -> bool {
+        !self.page.is_empty() || self.placed_on_page
+    }
+
+    /// Clears page-scoped cross-section footnote flags when moving to a fresh page.
+    pub(super) fn clear_page_section_state(&mut self) {
+        self.placed_on_page = false;
+        self.prior_section = false;
     }
 
     /// Smallest global note index referenced by this page's footnotes or carried rest, if any.
@@ -556,7 +575,7 @@ impl<'a> Layout<'a> {
     /// `after` spacing, clamped to `bottom`) for `BeneathText`.
     pub(super) fn notes_top(&self, bottom: Length) -> Length {
         if !self
-            .section_layout(self.section_index)
+            .section_layout(self.active_section_index())
             .footnotes_beneath_text
         {
             return bottom;
@@ -569,6 +588,32 @@ impl<'a> Layout<'a> {
             self.column_ends.iter().copied().fold(current, Length::max)
         };
         text_end.min(bottom)
+    }
+
+    /// Flushes `beneathText` footnotes of the section just ending directly below its text before a
+    /// continuous section begins on the same page (below compatibility mode 15).
+    pub(super) fn flush_beneath_text_notes(&mut self) {
+        if self.page_notes.page.is_empty() {
+            return;
+        }
+        let bottom = self.page_bottom() - self.page_notes.height + self.page_notes.slack;
+        let end = self.notes_top(bottom) + self.page_notes.height;
+        self.place_notes();
+        self.y = end;
+        self.previous = None;
+        self.section_previous = None;
+    }
+
+    /// Whether the active section cannot place new `pageBottom` footnotes on this page because an
+    /// earlier continuous section on the same page already recorded or placed footnotes under
+    /// `footnoteLayoutLikeWW8` below compatibility mode 15.
+    pub(super) fn blocks_section_footnotes_on_page(&self) -> bool {
+        self.column.cell.is_none()
+            && self.story.is_none()
+            && self.page_notes.prior_section
+            && !self
+                .section_layout(self.active_section_index())
+                .footnotes_beneath_text
     }
 
     /// Lays out the footnotes of the page that ends now, so that they end at the bottom
@@ -584,6 +629,7 @@ impl<'a> Layout<'a> {
         if numbers.is_empty() {
             return;
         }
+        self.page_notes.placed_on_page = true;
         self.record_places(&numbers, rest);
         let mut y = self.notes_top(self.page_bottom() - height + slack);
         let separator = if rest.is_some() {
@@ -898,4 +944,31 @@ fn holds<'p>(
         .flat_map(|paragraph| &paragraph.runs)
         .flat_map(|run| &run.content)
         .any(found)
+}
+
+/// Whether `paragraph` directly references a footnote in any non-hidden run.
+pub(super) fn paragraph_has_footnote(paragraph: &Paragraph) -> bool {
+    paragraph.runs.iter().any(|run| {
+        run.props.hidden != Some(true)
+            && run
+                .content
+                .iter()
+                .any(|content| matches!(content, Content::FootnoteReference(..)))
+    })
+}
+
+/// Whether `table` (including any nested tables) references a footnote in any non-vanished run.
+pub(super) fn table_has_footnote(table: &Table) -> bool {
+    table
+        .rows
+        .iter()
+        .flat_map(|row| &row.cells)
+        .any(|cell| blocks_have_footnote(&cell.blocks))
+}
+
+fn blocks_have_footnote(blocks: &[Block]) -> bool {
+    blocks.iter().any(|block| match block {
+        Block::Paragraph(paragraph) => paragraph_has_footnote(paragraph),
+        Block::Table(table) => table_has_footnote(table),
+    })
 }

@@ -2330,15 +2330,12 @@ impl<'a> Layout<'a> {
         // A page break at the end of the document starts no page when nothing, not even an
         // empty paragraph, comes after it.
         if !self.is_trailing_empty_page() {
-            if !self.rest_waits() {
-                self.pending = None;
-            }
-            self.new_page();
+            let adopt_pending = self.rest_waits();
+            self.finish_page(adopt_pending);
         }
         // The rest of a footnote that goes on after the last page of the body has a page.
         if self.rest_waits() {
-            self.pending = None;
-            self.new_page();
+            self.finish_page(false);
         }
     }
 

@@ -2557,8 +2557,11 @@ fn note_position_warnings(
             r#"<w:{kind} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{kind}>{note}"#
         )
     };
+    let settings = format!(
+        r#"{settings}<w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat>"#
+    );
     let bytes = testing::docx(&body)
-        .word_part("s1", "settings", "settings.xml", "settings", settings)
+        .word_part("s1", "settings", "settings.xml", "settings", &settings)
         .word_part(
             "n1",
             "footnotes",

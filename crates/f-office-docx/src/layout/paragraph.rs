@@ -1298,11 +1298,15 @@ impl Layout<'_> {
             self.y + gap_parts(self.previous.as_ref(), &resolved_paragraph.props).after;
         let floating_pushes = !self.page_has_no_line()
             && self.floating_overflows_page(paragraph, resolved_paragraph, None, drawings_top);
-        if self.column.cell.is_none()
-            && (self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest)
-                || floating_pushes)
-        {
-            self.next_column();
+        let section_note_pushes = self.blocks_section_footnotes_on_page()
+            && super::notes::paragraph_has_footnote(paragraph);
+        let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
+        if self.column.cell.is_none() && (keep_breaks || floating_pushes || section_note_pushes) {
+            if section_note_pushes || (keep_breaks && self.blocks_section_footnotes_on_page()) {
+                self.new_page();
+            } else {
+                self.next_column();
+            }
             self.previous = None;
             let stays = self
                 .section_previous
@@ -1543,6 +1547,11 @@ impl Layout<'_> {
         (mut y, mut space_before): (Length, Length),
         (bottom, whole): (Length, bool),
     ) -> Option<(Length, bool)> {
+        if self.blocks_section_footnotes_on_page()
+            && super::notes::paragraph_has_footnote(paragraph)
+        {
+            return None;
+        }
         let (lines, mark, _) = self.prepare(paragraph, r);
         if self.floating_overflows_page(paragraph, r, Some(&lines), y - space_before) {
             return None;

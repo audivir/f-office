@@ -98,6 +98,10 @@ impl Layout<'_> {
         if table.rows.is_empty() {
             return false;
         }
+        if self.blocks_section_footnotes_on_page() && super::super::notes::table_has_footnote(table)
+        {
+            return true;
+        }
         let style = self.styles.table(table.props.style.as_deref());
         let column = self.column.clone();
         let least = self.least_widths_for(table, &style);

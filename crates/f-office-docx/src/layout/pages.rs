@@ -1502,7 +1502,7 @@ impl<'a> Layout<'a> {
         }
         let beneath_text = notes > Length::ZERO
             && self
-                .section_layout(self.section_index)
+                .section_layout(self.active_section_index())
                 .footnotes_beneath_text;
         let modern_notes = self
             .settings
@@ -1580,6 +1580,12 @@ impl<'a> Layout<'a> {
     }
 
     pub(super) fn new_page(&mut self) {
+        self.finish_page(true);
+    }
+
+    /// Finishes the current page and prepares the next one, adopting any pending continuous
+    /// section only when `adopt_pending` is true.
+    pub(super) fn finish_page(&mut self, adopt_pending: bool) {
         self.place_endnote_continuation_notice();
         // Before the page's alignment, which moves the lines with the text.
         self.close_frame_part();
@@ -1594,6 +1600,7 @@ impl<'a> Layout<'a> {
             notes,
         };
         self.align_page(notes);
+        self.page_notes.clear_page_section_state();
         self.align_blocks.clear();
         self.page_float_bottom = None;
         let info = self.page_info(index);
@@ -1619,6 +1626,9 @@ impl<'a> Layout<'a> {
             .pages
             .push(Page::new(page.width, page.height, page.orientation, items));
         crate::work::count(crate::work::Counter::PagesLaidOut, 1);
+        if !adopt_pending {
+            self.pending = None;
+        }
         if let Some(index) = self.pending.take() {
             let saved = self.output.line_count;
             self.adopt(index);

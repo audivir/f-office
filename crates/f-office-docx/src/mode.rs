@@ -575,6 +575,13 @@ impl ModeRules {
         !self.holds_from(params::TABLE_MARK_DEFAULT_SIZE_STOP_MODE)
     }
 
+    /// Whether footnotes from consecutive continuous sections share one footnote area on the page
+    /// (`CompatibilityMode::Mode15`), rather than belonging to each section separately.
+    #[must_use]
+    pub fn merges_continuous_section_footnotes(self) -> bool {
+        self.holds_from(CompatibilityMode::Mode15)
+    }
+
     /// Whether vertical section alignment (`w:vAlign`) follows Word 2013 (`MODE_15_NUMBER`) rules
     /// on pages with footnotes: `both` justifies above `pageBottom` footnotes and keeps
     /// `beneathText` footnotes directly below the last justified block, while `center`/`bottom`

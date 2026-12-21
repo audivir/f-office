@@ -39,7 +39,10 @@ impl Layout<'_> {
     /// Starts a page before a table of the body whose first paragraph has a page break before
     /// it, as that paragraph would outside a table, unless the page holds no line yet.
     pub(super) fn break_page_before_table(&mut self, table: &Table) {
-        if self.column.cell.is_none() && self.breaks_before_table(table) && !self.page_has_no_line()
+        if self.column.cell.is_none()
+            && ((self.breaks_before_table(table) && !self.page_has_no_line())
+                || (self.blocks_section_footnotes_on_page()
+                    && super::super::notes::table_has_footnote(table)))
         {
             self.new_page();
             self.previous = None;
