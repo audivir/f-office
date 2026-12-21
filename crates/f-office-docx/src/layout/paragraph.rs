@@ -1298,27 +1298,29 @@ impl Layout<'_> {
             self.y + gap_parts(self.previous.as_ref(), &resolved_paragraph.props).after;
         let floating_pushes = !self.page_has_no_line()
             && self.floating_overflows_page(paragraph, resolved_paragraph, None, drawings_top);
-        let section_note_pushes =
-            self.paragraph_footnote_lands_on_page(paragraph, resolved_paragraph);
-        let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
-        if self.column.cell.is_none() && (keep_breaks || floating_pushes || section_note_pushes) {
-            if section_note_pushes
-                || (keep_breaks
-                    && self.blocks_section_footnotes_on_page()
-                    && self.columns.len() <= 1)
-            {
-                self.new_page();
-            } else {
-                self.next_column();
-            }
-            self.previous = None;
-            let stays = self
-                .section_previous
-                .as_ref()
-                .is_some_and(|p| p.next_space == NewPageSpace::Stays);
-            self.note_moved_paragraph_start(!stays, None);
-            if !stays {
-                self.advance_space(-resolved_paragraph.props.space_before());
+        if self.column.cell.is_none() {
+            let section_note_pushes =
+                self.paragraph_footnote_lands_on_page(paragraph, resolved_paragraph);
+            let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
+            if keep_breaks || floating_pushes || section_note_pushes {
+                if section_note_pushes
+                    || (keep_breaks
+                        && self.blocks_section_footnotes_on_page()
+                        && self.columns.len() <= 1)
+                {
+                    self.new_page();
+                } else {
+                    self.next_column();
+                }
+                self.previous = None;
+                let stays = self
+                    .section_previous
+                    .as_ref()
+                    .is_some_and(|p| p.next_space == NewPageSpace::Stays);
+                self.note_moved_paragraph_start(!stays, None);
+                if !stays {
+                    self.advance_space(-resolved_paragraph.props.space_before());
+                }
             }
         }
         let previous = Previous::of(&resolved_paragraph.props);
