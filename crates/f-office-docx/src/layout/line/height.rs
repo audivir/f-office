@@ -600,7 +600,7 @@ impl Layout<'_> {
             // it goes on below it.
             twips: self.line_twips(rule, (height, text_height, rest), whole.is_some()),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
-            centered: self.centered_face(line, props, excess),
+            centered: self.centered_face(line, props, excess, grid_place.is_some()),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             fit_room,
@@ -2258,7 +2258,7 @@ impl Layout<'_> {
             top_room: self.held_borders.top,
             rest: 0,
             twips: height_twips(&self.device, height, 0),
-            centered: self.centered_face(line, props, Length::ZERO),
+            centered: self.centered_face(line, props, Length::ZERO, false),
             grid_place: None,
             fit_room: Length::ZERO,
         })

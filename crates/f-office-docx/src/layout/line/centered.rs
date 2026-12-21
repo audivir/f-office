@@ -609,11 +609,15 @@ impl Layout<'_> {
         line: &Line,
         props: &ParaProps,
         excess: Length,
+        on_grid: bool,
     ) -> Option<CenteredFace> {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         let supported = matches!(rule, LineSpacing::Auto(n) if n >= LINE)
             || matches!(rule, LineSpacing::AtLeast(_));
-        if self.effective_text_alignment(props) != TextAlignment::Center
+        let explicit_center =
+            props.text_alignment.as_ref().map(|set| set.value) == Some(TextAlignment::Center);
+        if (on_grid && !explicit_center)
+            || self.effective_text_alignment(props) != TextAlignment::Center
             || !supported
             || excess > Length::ZERO
         {
