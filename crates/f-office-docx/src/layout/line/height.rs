@@ -491,11 +491,7 @@ impl Layout<'_> {
         // The box of a paragraph's last line can hold the room of its bottom border as space
         // after, which then follows the line.
         let border = self.held_space_after(mark.1);
-        let after = if mark.1 {
-            self.kept_after(props, true) + border
-        } else {
-            Length::ZERO
-        };
+        let after = self.kept_after(props, mark.1) + border;
         let spaced = after > Length::ZERO;
         let depth = object_depth(line, rule);
         let LineMetrics {
@@ -531,7 +527,7 @@ impl Layout<'_> {
         let excess = self.object_excess(line, rule, ascent, descent);
         let parts = (ascent, descent, rise);
         let room = self.device.held_box_room(below_text(rule, excess, drop));
-        let (mut height, baseline) = line_box(&self.device, parts, rule, (excess, spaced, room));
+        let (height, baseline) = line_box(&self.device, parts, rule, (excess, spaced, room));
         // A line of SmartArt text with automatic spacing below or above single spacing places its
         // baseline by SmartArt's rule rather than Word's body-paragraph rule.
         let (mut baseline, smartart_tall) =
@@ -544,8 +540,7 @@ impl Layout<'_> {
             (whole_single, whole_face_room, whole_rise),
             height,
         );
-        let rest = whole.map_or(0, |(_, rest)| rest);
-        height = whole.map_or(height, |(whole, _)| whole);
+        let (mut height, rest) = whole.unwrap_or((height, 0));
         let mut text_height = height;
         height += below_text(rule, excess, drop);
         self.adjust_at_least_drop(
@@ -754,13 +749,13 @@ impl Layout<'_> {
         if let Some(((above, below), ties)) = rounded {
             let parts = height - ascent - descent + above + below;
             let grown = pitch * steps(height).max(1);
-            return grid_parts_line(
+            grid_parts_line(
                 &self.device,
                 (pitch, LineSpacing::Auto(LINE), grown),
                 (height, rest, after),
                 (above, parts),
                 ties,
-            );
+            )
         } else if n == LINE || excess > Length::ZERO {
             let grown = pitch * steps(height).max(1);
             (grown, baseline + (grown - height).div_toward_zero(2), None)
