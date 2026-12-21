@@ -1,8 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
   <title>F-Office macOS App Icon</title>
   <defs>
-    <!-- Apple HIG macOS squircle tile (824x824 centered inside 1024x1024 canvas, 100 px Dock safe margin) -->
-    <path id="tile-shape" d="M360 100 H664 C716 100 786 100 855 169 C924 238 924 308 924 360 V664 C924 716 924 786 855 855 C786 924 716 924 664 924 H360 C308 924 238 924 169 855 C100 786 100 716 100 664 V360 C100 308 100 238 169 169 C238 100 308 100 360 100 Z"/>
+    <!-- Apple continuous squircle mask (824x824 centered inside 1024x1024, r = 0.26 * 824 = 214.24 px).
+         Zero baked drop shadow outside this mask: macOS supplies its own Dock/Finder shadow and
+         macOS 26+ renders legacy .icns icons edge-to-edge only when artwork ends cleanly here. -->
+    <path id="tile-shape" d="M427.501 100 H596.499 C690.801 100 737.953 100 788.709 116.049 C844.126 136.219 887.781 179.874 907.951 235.291 C924 286.047 924 333.199 924 427.501 V596.499 C924 690.801 924 737.953 907.951 788.709 C887.781 844.126 844.126 887.781 788.709 907.951 C737.953 924 690.801 924 596.499 924 H427.501 C333.199 924 286.047 924 235.291 907.951 C179.874 887.781 136.219 844.126 116.049 788.709 C100 737.953 100 690.801 100 596.499 V427.501 C100 333.199 100 286.047 116.049 235.291 C136.219 179.874 179.874 136.219 235.291 116.049 C286.047 100 333.199 100 427.501 100 Z"/>
     <clipPath id="tile-clip"><use xlink:href="#tile-shape"/></clipPath>
 
     <!-- Subtle inner specular rim along the Apple squircle edge -->
@@ -13,27 +15,14 @@
       <stop offset="1" stop-color="#140A50" stop-opacity="0.18"/>
     </linearGradient>
 
-    <!-- Soft Dock drop shadow directly under the squircle (outputs shadow only, no SourceGraphic fringe) -->
-    <filter id="tile-shadow" x="-12%" y="-10%" width="124%" height="128%" color-interpolation-filters="sRGB">
-      <feGaussianBlur in="SourceAlpha" stdDeviation="16" result="far"/>
-      <feOffset in="far" dy="14" result="far-off"/>
-      <feFlood flood-color="#14182E" flood-opacity="0.22"/>
-      <feComposite in2="far-off" operator="in" result="far-shadow"/>
-      <feGaussianBlur in="SourceAlpha" stdDeviation="3" result="near"/>
-      <feOffset in="near" dy="3" result="near-off"/>
-      <feFlood flood-color="#14182E" flood-opacity="0.18"/>
-      <feComposite in2="near-off" operator="in" result="near-shadow"/>
-      <feMerge><feMergeNode in="far-shadow"/><feMergeNode in="near-shadow"/></feMerge>
-    </filter>
-
     <!-- Top-left puzzle piece in puzzle coordinates (-256..256), whose outer corner follows the
-         exact Apple squircle curve (scaled by 512/824: -94.447 = -256 + 260 * 512 / 824). -->
-    <path id="piece" d="M-94.447 -256 H-2 A1.8 1.8 0 0 1 -0.35 -254.2 V-185.97 A17.5 17.5 0 0 0 22.45 -169.34 A43.5 43.5 0 1 1 22.45 -86.66 A17.5 17.5 0 0 0 -0.35 -70.03 V-0.35 H-70.03 A16.5 16.5 0 0 1 -85.71 -22.14 A44.5 44.5 0 1 0 -170.29 -22.14 A16.5 16.5 0 0 1 -185.97 -0.35 H-254.2 A1.8 1.8 0 0 1 -256 -2 V-94.447 C-256 -126.757 -256 -170.252 -213.126 -213.126 C-170.252 -256 -126.757 -256 -94.447 -256 Z"/>
+         exact Apple continuous squircle curve (scaled by 512/824). -->
+    <path id="piece" d="M-52.504 -256 H-2 A1.8 1.8 0 0 1 -0.35 -254.2 V-185.97 A17.5 17.5 0 0 0 22.45 -169.34 A43.5 43.5 0 1 1 22.45 -86.66 A17.5 17.5 0 0 0 -0.35 -70.03 V-0.35 H-70.03 A16.5 16.5 0 0 1 -85.71 -22.14 A44.5 44.5 0 1 0 -170.29 -22.14 A16.5 16.5 0 0 1 -185.97 -0.35 H-254.2 A1.8 1.8 0 0 1 -256 -2 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
 
     <!-- Matching full squircle plate in puzzle coordinates (-256..256) for interior edge shading -->
-    <path id="plate" d="M-94.447 -256 H94.447 C126.757 -256 170.252 -256 213.126 -213.126 C256 -170.252 256 -126.757 256 -94.447 V94.447 C256 126.757 256 170.252 213.126 213.126 C170.252 256 126.757 256 94.447 256 H-94.447 C-126.757 256 -170.252 256 -213.126 213.126 C-256 170.252 -256 126.757 -256 94.447 V-94.447 C-256 -126.757 -256 -170.252 -213.126 -213.126 C-170.252 -256 -126.757 -256 -94.447 -256 Z"/>
+    <path id="plate" d="M-52.504 -256 H52.504 C111.1 -256 140.398 -256 171.936 -246.028 C206.37 -233.495 233.495 -206.37 246.028 -171.936 C256 -140.398 256 -111.1 256 -52.504 V52.504 C256 111.1 256 140.398 246.028 171.936 C233.495 206.37 206.37 233.495 171.936 246.028 C140.398 256 111.1 256 52.504 256 H-52.504 C-111.1 256 -140.398 256 -171.936 246.028 C-206.37 233.495 -233.495 206.37 -246.028 171.936 C-256 140.398 -256 111.1 -256 52.504 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
     <clipPath id="plate-clip"><use xlink:href="#plate"/></clipPath>
-    <path id="outside" fill-rule="evenodd" d="M-320 -320 H320 V320 H-320 Z M-94.447 -256 H94.447 C126.757 -256 170.252 -256 213.126 -213.126 C256 -170.252 256 -126.757 256 -94.447 V94.447 C256 126.757 256 170.252 213.126 213.126 C170.252 256 126.757 256 94.447 256 H-94.447 C-126.757 256 -170.252 256 -213.126 213.126 C-256 170.252 -256 126.757 -256 94.447 V-94.447 C-256 -126.757 -256 -170.252 -213.126 -213.126 C-170.252 -256 -126.757 -256 -94.447 -256 Z"/>
+    <path id="outside" fill-rule="evenodd" d="M-320 -320 H320 V320 H-320 Z M-52.504 -256 H52.504 C111.1 -256 140.398 -256 171.936 -246.028 C206.37 -233.495 233.495 -206.37 246.028 -171.936 C256 -140.398 256 -111.1 256 -52.504 V52.504 C256 111.1 256 140.398 246.028 171.936 C233.495 206.37 206.37 233.495 171.936 246.028 C140.398 256 111.1 256 52.504 256 H-52.504 C-111.1 256 -140.398 256 -171.936 246.028 C-206.37 233.495 -233.495 206.37 -246.028 171.936 C-256 140.398 -256 111.1 -256 52.504 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
 
     <!-- Original 4 piece gradients from assets/logo/icon.svg -->
     <linearGradient id="fill-purple" x1="-170.31" y1="-254.74" x2="-1.36" y2="5.42" gradientUnits="userSpaceOnUse">
@@ -89,14 +78,17 @@
     </filter>
   </defs>
 
-  <!-- Soft Dock drop shadow directly beneath the full-bleed squircle -->
-  <use xlink:href="#tile-shape" fill="#000000" filter="url(#tile-shadow)"/>
-
-  <!-- Full-bleed 4-piece puzzle scaled 824/512 = 1.609375 to fill the entire 824x824 Apple squircle -->
+  <!-- Full-bleed 4-piece puzzle scaled 824/512 = 1.609375 to fill the exact 824x824 Apple squircle -->
   <g clip-path="url(#tile-clip)">
     <g id="puzzle" transform="translate(512 512) scale(1.609375)">
-      <!-- Subtle dark seam backing strictly inside the puzzle (zero outer halo) -->
-      <rect x="-252" y="-252" width="504" height="504" rx="90" fill="#2A1F5A" fill-opacity="0.28"/>
+      <!-- Fully opaque seam backing covering every interior seam, tab, and edge midpoint while
+           staying strictly clear of the 4 curved outer corners (zero transparent seam lines). -->
+      <g id="seam-backing" fill="#3B2F6E">
+        <rect x="-85" y="-250" width="170" height="500"/>
+        <rect x="-250" y="-85" width="500" height="170"/>
+        <rect x="-12" y="-256" width="24" height="512"/>
+        <rect x="-256" y="-12" width="512" height="24"/>
+      </g>
       <g id="pieces">
         <use xlink:href="#piece" fill="url(#fill-purple)"/>
         <use xlink:href="#piece" fill="url(#fill-pink)" transform="rotate(90)"/>
