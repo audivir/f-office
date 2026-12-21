@@ -1402,6 +1402,11 @@ value = "AskedWidths"
 [quirks.ImpliedPercentWhole]
 value = "SumOfPercents"
 
+# The implied width of a table with cell spacing takes each column's widths with its spacing
+# part over its percent.
+[quirks.ImpliedWidthSpacing]
+value = "InColumns"
+
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.
 [quirks.FixedTableColumns]

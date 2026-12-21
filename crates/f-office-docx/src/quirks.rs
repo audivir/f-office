@@ -2751,6 +2751,32 @@ pub enum ImpliedPercentWhole {
 }
 quirk!(ImpliedPercentWhole: SumOfPercents, HundredPercent);
 
+/// Where the implied width of a table with cell spacing (a table of automatic layout without a
+/// preferred width whose cells ask for a percent, or a nested table under
+/// [`NestedPercentWidth::Implied`]) counts the spacing parts of its columns, where its columns
+/// take the widths of their cells with the spacing beside them (`SpacedColumns::CellWidths`;
+/// `layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImpliedWidthSpacing {
+    /// In each column's widths: the implied width is the largest of each percent column's
+    /// largest width with its spacing part over its percent, and of the other columns' widths
+    /// with theirs over the percent that the percent columns leave. This keeps F-Office's
+    /// existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    InColumns,
+    /// Outside the percents: the same with each column's widths less its spacing part, and the
+    /// spacing parts of all the columns added, as the percent columns take their percents of
+    /// the table less its spacing parts.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    OutsidePercents,
+}
+quirk!(ImpliedWidthSpacing: InColumns, OutsidePercents);
+
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10930,6 +10956,8 @@ pub struct Quirks {
     pub(crate) nested_percent_width: NestedPercentWidth,
     /// See [`ImpliedPercentWhole`].
     pub(crate) implied_percent_whole: ImpliedPercentWhole,
+    /// See [`ImpliedWidthSpacing`].
+    pub(crate) implied_width_spacing: ImpliedWidthSpacing,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11829,6 +11857,7 @@ pub const NAMES: &[&str] = &[
     ImpliedTableWidth::NAME,
     NestedPercentWidth::NAME,
     ImpliedPercentWhole::NAME,
+    ImpliedWidthSpacing::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12328,6 +12357,7 @@ impl Quirks {
             implied_table_width: one(variant)?,
             nested_percent_width: one(variant)?,
             implied_percent_whole: one(variant)?,
+            implied_width_spacing: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12795,6 +12825,7 @@ impl Quirks {
             |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.nested_percent_width),
             |quirks| chosen(quirks.implied_percent_whole),
+            |quirks| chosen(quirks.implied_width_spacing),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

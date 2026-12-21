@@ -593,7 +593,7 @@ pub(super) fn intrinsic_table_bounds(
         context.table_rules.nested_percent_width(asked_sum, || {
             let scanned = scan_rows(&grid, ncols, cells);
             let whole = percent_whole(&scanned, all_percent(&scanned), &context.table_rules);
-            implied_pct_width(&scanned, whole)
+            implied_pct_width(&scanned, whole, &context.table_rules)
         })
     });
     let max_total = largest.max(min_total);
@@ -1029,7 +1029,7 @@ fn implied_auto_pct_target(
     if room <= Length::ZERO {
         return None;
     }
-    implied_pct_width(scanned, percent_whole(scanned, all_pct, rules))
+    implied_pct_width(scanned, percent_whole(scanned, all_pct, rules), rules)
         .map(|implied| implied.min(room))
 }
 
@@ -1048,17 +1048,24 @@ fn percent_whole(scanned: &ScannedTable, all_pct: bool, rules: &TableRules) -> i
 /// The implied width of a table whose cells ask for a percent, with no room to cap it: the
 /// largest of each percent column's largest width times `whole` (in fiftieths of a percent)
 /// over its percent and the other columns' widths times 100% over the percent that the percent
-/// columns leave. `None` for a table without percent cells.
-fn implied_pct_width(scanned: &ScannedTable, whole: i64) -> Option<Length> {
+/// columns leave, each width less the part of its column's spacing part that the target counts
+/// outside the percents (`TableRules::implied_outside_spacing`), which the table then adds back.
+/// `None` for a table without percent cells.
+fn implied_pct_width(scanned: &ScannedTable, whole: i64, rules: &TableRules) -> Option<Length> {
     if !scanned.raw_pct.iter().any(Option::is_some) {
         return None;
     }
+    let ncols = scanned.specs.len();
+    let outside: Vec<Length> = (0..ncols)
+        .map(|col| rules.implied_outside_spacing(spacing_for_column(col, ncols, scanned.spacing)))
+        .collect();
     let sum_pct: i64 = scanned.raw_pct.iter().flatten().copied().sum();
     let mut implied = Length::ZERO;
-    for (spec, pct) in scanned.specs.iter().zip(&scanned.raw_pct) {
+    for ((spec, pct), &out) in scanned.specs.iter().zip(&scanned.raw_pct).zip(&outside) {
         if let Some(p) = *pct
             && p > 0
-            && let Some(len) = ceil_ratio_twips(spec.max.max(spec.min), whole, p)
+            && let Some(len) =
+                ceil_ratio_twips((spec.max.max(spec.min) - out).max(Length::ZERO), whole, p)
         {
             implied = implied.max(len);
         }
@@ -1068,8 +1075,11 @@ fn implied_pct_width(scanned: &ScannedTable, whole: i64) -> Option<Length> {
         .iter()
         .zip(&scanned.raw_pct)
         .zip(&scanned.raw_dxa)
-        .filter(|&((_, pct), _)| pct.is_none())
-        .map(|((spec, _), dxa)| dxa.unwrap_or(spec.max).max(spec.min))
+        .zip(&outside)
+        .filter(|&(((_, pct), _), _)| pct.is_none())
+        .map(|(((spec, _), dxa), &out)| {
+            (dxa.unwrap_or(spec.max).max(spec.min) - out).max(Length::ZERO)
+        })
         .sum();
     let rem_pct = (FULL_PERCENT - sum_pct.min(FULL_PERCENT)).max(0);
     if non_pct_sum > Length::ZERO
@@ -1078,7 +1088,7 @@ fn implied_pct_width(scanned: &ScannedTable, whole: i64) -> Option<Length> {
     {
         implied = implied.max(len);
     }
-    (implied > Length::ZERO).then_some(implied)
+    (implied > Length::ZERO).then(|| implied + outside.iter().copied().sum::<Length>())
 }
 
 fn ceil_ratio_twips(len: Length, num: i64, den: i64) -> Option<Length> {
@@ -3015,7 +3025,7 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::{ImpliedPercentWhole, PercentRest};
+    use crate::quirks::{ImpliedPercentWhole, ImpliedWidthSpacing, PercentRest};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3072,6 +3082,42 @@ mod tests {
             assert_eq!(
                 implied_auto_pct_target(&full, true, room, &of(whole)),
                 Some(tw(4_888))
+            );
+        }
+    }
+
+    #[test]
+    fn counts_the_spacing_parts_of_an_implied_width_where_the_target_names() {
+        let of = |spacing: ImpliedWidthSpacing| {
+            TableRules::of(
+                &Profile::base()
+                    .with_variant(ImpliedPercentWhole::HundredPercent)
+                    .with_variant(spacing)
+                    .quirks(),
+            )
+        };
+        let room = tw(9_360);
+        // Two columns of 30% with a cell spacing of 50 twips, so a spacing part of 150 twips
+        // each, the first 1,885 twips at its widest with its part: 1,885 over 30% in the
+        // columns, 1,735 over 30% and 300 added outside the percents.
+        let mut two = percent_columns(&[(1_500, 1_885), (1_500, 600)]);
+        two.spacing = Some(tw(50));
+        // Three columns of 20%, the middle one, whose spacing part is 100 twips, the widest.
+        let mut three = percent_columns(&[(1_000, 400), (1_000, 1_100), (1_000, 400)]);
+        three.spacing = Some(tw(50));
+        for (table, in_columns, outside) in [(&two, 6_284, 6_084), (&three, 5_500, 5_400)] {
+            assert_eq!(
+                implied_auto_pct_target(table, true, room, &of(ImpliedWidthSpacing::InColumns)),
+                Some(tw(in_columns))
+            );
+            assert_eq!(
+                implied_auto_pct_target(
+                    table,
+                    true,
+                    room,
+                    &of(ImpliedWidthSpacing::OutsidePercents)
+                ),
+                Some(tw(outside))
             );
         }
     }

@@ -1510,6 +1510,11 @@ value = "Implied"
 [quirks.ImpliedPercentWhole]
 value = "HundredPercent"
 
+# The implied width of a table with cell spacing takes each column's widths less its spacing
+# part over its percent, and adds the spacing parts of all the columns.
+[quirks.ImpliedWidthSpacing]
+value = "OutsidePercents"
+
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them
 # to its width when they are not its saved grid.

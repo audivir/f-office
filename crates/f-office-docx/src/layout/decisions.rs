@@ -58,6 +58,7 @@ use crate::quirks::GapTableWidths;
 use crate::quirks::HorizontalRuns;
 use crate::quirks::ImpliedPercentWhole;
 use crate::quirks::ImpliedTableWidth;
+use crate::quirks::ImpliedWidthSpacing;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
@@ -1913,6 +1914,17 @@ impl TableRules {
             ImpliedPercentWhole::SumOfPercents => sum,
             // quirk: ImpliedPercentWhole::HundredPercent (src/quirks.rs)
             ImpliedPercentWhole::HundredPercent => full,
+        }
+    }
+
+    /// How much of a column's spacing part `spacing` a table's implied width counts outside the
+    /// column's percent, to add back once for the table: none, the spacing part staying in the
+    /// column's widths (`ImpliedWidthSpacing::InColumns`), or all of it (`OutsidePercents`).
+    pub(in crate::layout) const fn implied_outside_spacing(self, spacing: Length) -> Length {
+        match self.0.implied_width_spacing {
+            ImpliedWidthSpacing::InColumns => Length::ZERO,
+            // quirk: ImpliedWidthSpacing::OutsidePercents (src/quirks.rs)
+            ImpliedWidthSpacing::OutsidePercents => spacing,
         }
     }
 
