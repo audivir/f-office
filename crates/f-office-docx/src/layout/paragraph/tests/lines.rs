@@ -561,36 +561,63 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     assert_eq!(make(0), 348);
     assert_eq!(make(2), 347);
 
-    // `atLeast` above the grid pitch holds space after against `min` and `extra`:
-    // min = 400 twips (83.333 dots), pitch = 312 twips (65.00 dots), single = 50 dots ->
-    // extra = 7.500 dots, below = 10 dots.
-    // - after = 0: 83 - (65 - 48) = 66 -> 300 + 66 = 366.
-    // - after = 5 twips (1.042 dots): min + after = 84.375 -> 84, extra + after = 8.542 -> 9,
-    //   84 - 9 - 10 = 65 -> 300 + 65 = 365.
-    let make_at_least = |after: u32| {
+    // `atLeast` above the grid pitch holds space after against `min` and `extra`, clamped by
+    // `from_top = round(min - grown + extra) + above`:
+    // pitch = 312 twips (65.00 dots), single = 50 dots -> extra = 7.500 dots, above = 40, below = 10.
+    // - min = 398 twips (82.917 dots): from_top = round(25.417) + 40 = 65.
+    //   after = 0 -> 83 - (65 - 48) = 66 (366); after = 5 (1.042 dots) ->
+    //   from_bottom = round(83.958) - round(8.542) - 10 = 84 - 9 - 10 = 65 -> 365.
+    // - min = 400 twips (83.333 dots): from_top = round(25.833) + 40 = 66 clamps
+    //   from_bottom(after = 5) = 65 up to 66 (366).
+    let make_at_least = |min: u32, after: u32| {
         let body = format!(
-            r#"<w:p><w:pPr><w:spacing w:line="400" w:lineRule="atLeast" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+            r#"<w:p><w:pPr><w:spacing w:line="{min}" w:lineRule="atLeast" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
         );
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
         at(&list, 'a').1
     };
-    assert_eq!(make_at_least(0), 366);
-    assert_eq!(make_at_least(5), 365);
+    assert_eq!(make_at_least(398, 0), 366);
+    assert_eq!(make_at_least(398, 5), 365);
+    assert_eq!(make_at_least(400, 5), 366);
 
     // At the end of a table cell under HTML automatic spacing, `afterAutospacing="1"` is dropped
     // so the grid baseline matches `after = 0` rather than shifting by the 14 pt automatic space.
     let cell_baseline = |para_xml: &str| {
-        let body = format!(
-            r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/></w:tcPr>{para_xml}</w:tc></w:tr></w:tbl><w:sectPr><w:docGrid w:type="lines" w:linePitch="310"/></w:sectPr>"#
+        let xml = format!(
+            r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/></w:tcPr>{para_xml}</w:tc></w:tr></w:tbl><w:sectPr><w:docGrid w:type="lines" w:linePitch="310"/></w:sectPr></w:body>"#
         );
-        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:adjustLineHeightInTable/></w:compat></w:settings>"#;
-        let list = pass_with(
-            &body,
-            (NORMAL, None),
-            Some(settings),
-            Numbering::default(),
-            target,
+        let doc = crate::layout::testing::parse(&xml);
+        let (device, quirks) = target;
+        let body = crate::body::Body::read(
+            &mut crate::reader::PartReader::new(&doc),
+            doc.root().unwrap(),
+            (
+                crate::reader::settings::ReaderSettings::of(&quirks),
+                crate::mode::ModeRules::default(),
+            ),
+        );
+        let styles = crate::styles::Styles::default();
+        let settings = crate::styles::Settings {
+            cell_grid: crate::styles::CellGrid::Follows,
+            ..crate::styles::Settings::default()
+        };
+        let context = crate::layout::Context {
+            device,
+            quirks,
+            ..crate::layout::testing::base_context(&styles, &settings)
+        };
+        let stories = context.for_stories();
+        let sections =
+            crate::layout::testing::sections_of(&body, &crate::layout::Stories::default());
+        let theme = crate::Theme::default();
+        let table = crate::FontTable::default();
+        let shaper = crate::text::ShaperSettings::base();
+        let list = crate::layout::Layout::new(
+            (&context, &stories),
+            &sections,
+            crate::text::Shaper::new(&crate::layout::testing::Fake, &theme, &table, &shaper),
         )
+        .run_with_wraps(&body)
         .list;
         at(&list, 'a').1
     };
@@ -603,8 +630,9 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     let auto_before_second = cell_baseline(
         r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="100" w:afterAutospacing="1"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#,
     );
-    assert_eq!(auto_last, no_after);
-    assert_eq!(auto_before_second, no_after - 1);
+    assert_eq!(no_after, 348);
+    assert_eq!(auto_last, 348);
+    assert_eq!(auto_before_second, 347);
 }
 
 #[test]
