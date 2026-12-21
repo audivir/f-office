@@ -5,8 +5,8 @@ use std::fmt::Write as _;
 
 use crate::emit::{DocModel, EmitState, ParaEntry, emit_paragraph_entry};
 use crate::table::{
-    BorderDef, CellBorders, CellDef, HorizMerge, TableBorders, TableRowProps, VertMerge,
-    ooxml_tbl_jc, ooxml_valign,
+    BorderDef, CellBorders, CellDef, CellMargins, FloatingTableProps, HorizMerge, TableBorders,
+    TableRowProps, TableWidth, VertMerge, ooxml_tbl_jc, ooxml_valign,
 };
 
 /// Emits a contiguous sequence of paragraphs at table depth `>= depth` as `<w:tbl>...</w:tbl>`.
@@ -33,12 +33,24 @@ pub(crate) fn emit_table_at_depth(
         return end;
     }
 
+    let grid_edges = collect_unified_grid_edges(&rows);
     let first_props = rows.first().map(|r| &r.props);
+    let leftmost_props = rows
+        .iter()
+        .filter(|r| !r.props.centers.is_empty())
+        .min_by_key(|r| r.props.centers.first().copied().unwrap_or(i16::MAX))
+        .map(|r| &r.props)
+        .or(first_props);
     xml.push_str("<w:tbl>");
-    emit_tbl_pr(xml, first_props);
-    emit_tbl_grid(xml, &rows);
+    emit_tbl_pr(
+        xml,
+        first_props,
+        leftmost_props,
+        grid_edges.first().copied(),
+    );
+    emit_tbl_grid(xml, &rows, &grid_edges);
     for row in &rows {
-        emit_row(xml, doc, row, depth, state, in_main_story);
+        emit_row(xml, doc, row, &grid_edges, depth, state, in_main_story);
     }
     xml.push_str("</w:tbl>");
     end
@@ -86,31 +98,16 @@ fn split_table_rows<'a>(paras: &'a [ParaEntry<'a>], depth: u32) -> Vec<BuiltRow<
     rows
 }
 
-fn emit_tbl_pr(xml: &mut String, first: Option<&TableRowProps>) {
+fn emit_tbl_pr(
+    xml: &mut String,
+    first: Option<&TableRowProps>,
+    leftmost: Option<&TableRowProps>,
+    grid_left: Option<i16>,
+) {
     xml.push_str("<w:tblPr>");
     if let Some(p) = first {
-        if let Some(w) = p.width {
-            let _ = write!(xml, "<w:tblW w:w=\"{}\" w:type=\"{}\"/>", w.w, w.kind);
-        }
-        if let Some(jc) = p.jc.and_then(ooxml_tbl_jc) {
-            let _ = write!(xml, "<w:jc w:val=\"{jc}\"/>");
-        }
-        // In [MS-DOC], `centers[0]` is the left border edge; adding the cell's left margin
-        // (`sprmTCellPaddingDefault` left if set, else `dxaGapHalf`, default 108 twips) yields
-        // OOXML's `<w:tblInd>` (first-cell text start in compatibilityMode 11). Always emit
-        // `<w:tblInd>` (including `0`) for left-aligned tables so mode 11 aligns text rather than
-        // the grid edge to the margin.
-        let gap_half = p.dxa_gap_half.unwrap_or(108);
-        let left_margin = p
-            .cell_margins
-            .left
-            .map_or(gap_half, |m| i16::try_from(m).unwrap_or(gap_half));
-        if p.jc.unwrap_or(0) == 0
-            && let Some(raw_left) = p.dxa_left.or(p.left_edge)
-        {
-            let ind = raw_left.saturating_add(left_margin);
-            let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
-        }
+        emit_tbl_pr_head(xml, p);
+        emit_tbl_ind(xml, p, leftmost.unwrap_or(p), grid_left);
         if let Some(ref borders) = p.borders {
             emit_table_borders(xml, borders);
         }
@@ -123,35 +120,188 @@ fn emit_tbl_pr(xml: &mut String, first: Option<&TableRowProps>) {
     xml.push_str("</w:tblPr>");
 }
 
+fn emit_tbl_pr_head(xml: &mut String, p: &TableRowProps) {
+    if p.floating.is_active() {
+        emit_tblp_pr(xml, &p.floating);
+    }
+    if p.bidi() {
+        xml.push_str("<w:bidiVisual/>");
+    }
+    if let Some(w) = p.width {
+        let _ = write!(xml, "<w:tblW w:w=\"{}\" w:type=\"{}\"/>", w.w, w.kind);
+    }
+    if let Some(jc) = p.jc.and_then(ooxml_tbl_jc) {
+        let _ = write!(xml, "<w:jc w:val=\"{jc}\"/>");
+    }
+    if let Some(sp) = p.cell_spacing {
+        let _ = write!(xml, "<w:tblCellSpacing w:w=\"{sp}\" w:type=\"dxa\"/>");
+    }
+}
+
+fn emit_tbl_ind(
+    xml: &mut String,
+    first: &TableRowProps,
+    leftmost: &TableRowProps,
+    grid_left: Option<i16>,
+) {
+    if first.jc.unwrap_or(0) != 0 {
+        return;
+    }
+    if let Some(ind) = leftmost.tbl_ind.or(first.tbl_ind) {
+        let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
+        return;
+    }
+    // Fallback when `sprmTTableIndent` (`0xF661`) is absent: `centers[0]` is the left border edge,
+    // so adding the first cell's effective left margin yields OOXML `<w:tblInd>`.
+    let gap_half = leftmost.dxa_gap_half.unwrap_or(108);
+    let left_margin = leftmost
+        .cells
+        .first()
+        .and_then(|c| c.margins.left)
+        .or(leftmost.cell_margins.left)
+        .map_or(gap_half, |m| i16::try_from(m).unwrap_or(gap_half));
+    if let Some(raw_left) = leftmost.dxa_left.or(grid_left).or(leftmost.left_edge) {
+        let ind = raw_left.saturating_add(left_margin);
+        let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
+    }
+}
+
+fn emit_tblp_pr(xml: &mut String, f: &FloatingTableProps) {
+    xml.push_str("<w:tblpPr");
+    if let Some(v) = f.left_from_text {
+        let _ = write!(xml, " w:leftFromText=\"{v}\"");
+    }
+    if let Some(v) = f.right_from_text {
+        let _ = write!(xml, " w:rightFromText=\"{v}\"");
+    }
+    if let Some(v) = f.top_from_text {
+        let _ = write!(xml, " w:topFromText=\"{v}\"");
+    }
+    if let Some(v) = f.bottom_from_text {
+        let _ = write!(xml, " w:bottomFromText=\"{v}\"");
+    }
+    emit_tblp_anchors(xml, f);
+    xml.push_str("/>");
+}
+
+fn emit_tblp_anchors(xml: &mut String, f: &FloatingTableProps) {
+    if let Some(pc) = f.pc {
+        let h_anchor = match (pc >> 6) & 0x03 {
+            0 => "text",
+            1 => "margin",
+            _ => "page",
+        };
+        let v_anchor = match (pc >> 4) & 0x03 {
+            0 => "margin",
+            1 => "page",
+            _ => "text",
+        };
+        let _ = write!(
+            xml,
+            " w:vertAnchor=\"{v_anchor}\" w:horzAnchor=\"{h_anchor}\""
+        );
+    }
+    if let Some(x) = f.dxa_abs {
+        emit_tblp_coord(
+            xml,
+            "tblpX",
+            x,
+            &[
+                (0, "left"),
+                (-4, "center"),
+                (-8, "right"),
+                (-12, "inside"),
+                (-16, "outside"),
+            ],
+        );
+    }
+    if let Some(y) = f.dya_abs {
+        emit_tblp_coord(
+            xml,
+            "tblpY",
+            y,
+            &[
+                (-4, "top"),
+                (-8, "center"),
+                (-12, "bottom"),
+                (-16, "inside"),
+                (-20, "outside"),
+            ],
+        );
+    }
+}
+
+fn emit_tblp_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &str)]) {
+    if let Some(&(_, align)) = specials.iter().find(|&&(code, _)| code == raw) {
+        let _ = write!(xml, " w:{attr}Spec=\"{align}\"");
+    } else if raw > 0 {
+        let _ = write!(xml, " w:{attr}=\"{}\"", raw - 1);
+    } else {
+        let _ = write!(xml, " w:{attr}=\"{raw}\"");
+    }
+}
+
 fn emit_table_cell_margins(xml: &mut String, p: &TableRowProps) {
     let default_lr = p
         .dxa_gap_half
         .map(|g| u16::try_from(g.max(0)).unwrap_or(108));
-    let top = p.cell_margins.top;
-    let left = p.cell_margins.left.or(default_lr);
-    let bottom = p.cell_margins.bottom;
-    let right = p.cell_margins.right.or(default_lr);
-    if top.is_none() && left.is_none() && bottom.is_none() && right.is_none() {
-        return;
-    }
-    xml.push_str("<w:tblCellMar>");
-    if let Some(v) = top {
-        let _ = write!(xml, "<w:top w:w=\"{v}\" w:type=\"dxa\"/>");
-    }
-    if let Some(v) = left {
-        let _ = write!(xml, "<w:left w:w=\"{v}\" w:type=\"dxa\"/>");
-    }
-    if let Some(v) = bottom {
-        let _ = write!(xml, "<w:bottom w:w=\"{v}\" w:type=\"dxa\"/>");
-    }
-    if let Some(v) = right {
-        let _ = write!(xml, "<w:right w:w=\"{v}\" w:type=\"dxa\"/>");
-    }
-    xml.push_str("</w:tblCellMar>");
+    let m = CellMargins {
+        top: p.cell_margins.top,
+        left: p.cell_margins.left.or(default_lr),
+        bottom: p.cell_margins.bottom,
+        right: p.cell_margins.right.or(default_lr),
+    };
+    emit_margins_element(xml, "w:tblCellMar", &m);
 }
 
-fn emit_tbl_grid(xml: &mut String, rows: &[BuiltRow<'_>]) {
-    let widths = collect_grid_widths(rows);
+fn emit_margins_element(xml: &mut String, tag: &str, m: &CellMargins) {
+    if m.is_empty() {
+        return;
+    }
+    let _ = write!(xml, "<{tag}>");
+    if let Some(v) = m.top {
+        let _ = write!(xml, "<w:top w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = m.left {
+        let _ = write!(xml, "<w:left w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = m.bottom {
+        let _ = write!(xml, "<w:bottom w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = m.right {
+        let _ = write!(xml, "<w:right w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    let _ = write!(xml, "</{tag}>");
+}
+
+fn is_valid_centers(cs: &[i16]) -> bool {
+    cs.len() >= 2 && cs.windows(2).all(|w| matches!(w, [a, b] if b >= a))
+}
+
+fn collect_unified_grid_edges(rows: &[BuiltRow<'_>]) -> Vec<i16> {
+    let mut edges = Vec::new();
+    for row in rows {
+        if is_valid_centers(&row.props.centers) {
+            edges.extend_from_slice(&row.props.centers);
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
+fn emit_tbl_grid(xml: &mut String, rows: &[BuiltRow<'_>], grid_edges: &[i16]) {
+    let widths: Vec<u16> = if grid_edges.len() >= 2 {
+        grid_edges
+            .windows(2)
+            .filter_map(|w| match w {
+                [a, b] => Some(u16::try_from(b.saturating_sub(*a).max(1)).unwrap_or(1440)),
+                _ => None,
+            })
+            .collect()
+    } else {
+        collect_grid_widths(rows)
+    };
     xml.push_str("<w:tblGrid>");
     for w in widths {
         let _ = write!(xml, "<w:gridCol w:w=\"{w}\"/>");
@@ -176,16 +326,76 @@ fn collect_grid_widths(rows: &[BuiltRow<'_>]) -> Vec<u16> {
     vec![2400; cols]
 }
 
+struct RowGridBounds {
+    grid_before: usize,
+    w_before: Option<TableWidth>,
+    grid_after: usize,
+    w_after: Option<TableWidth>,
+}
+
+fn fallback_row_bounds(props: &TableRowProps) -> RowGridBounds {
+    RowGridBounds {
+        grid_before: 0,
+        w_before: props.width_before.filter(|w| w.w > 0),
+        grid_after: 0,
+        w_after: props.width_after.filter(|w| w.w > 0),
+    }
+}
+
+fn compute_row_grid_bounds(props: &TableRowProps, grid_edges: &[i16]) -> RowGridBounds {
+    let (Some(&grid_left), Some(&grid_right)) = (grid_edges.first(), grid_edges.last()) else {
+        return fallback_row_bounds(props);
+    };
+    let (Some(&first_edge), Some(&last_edge)) = (props.centers.first(), props.centers.last())
+    else {
+        return fallback_row_bounds(props);
+    };
+    if grid_edges.len() < 2 || !is_valid_centers(&props.centers) {
+        return fallback_row_bounds(props);
+    }
+    let grid_before = grid_edges.binary_search(&first_edge).unwrap_or(0);
+    let w_before = edge_width_or(grid_before, first_edge, grid_left, props.width_before);
+    let total_cols = grid_edges.len() - 1;
+    let last_col = grid_edges.binary_search(&last_edge).unwrap_or(total_cols);
+    let grid_after = total_cols.saturating_sub(last_col);
+    let w_after = edge_width_or(grid_after, grid_right, last_edge, props.width_after);
+    RowGridBounds {
+        grid_before,
+        w_before,
+        grid_after,
+        w_after,
+    }
+}
+
+fn edge_width_or(
+    count: usize,
+    hi: i16,
+    lo: i16,
+    fallback: Option<TableWidth>,
+) -> Option<TableWidth> {
+    if count > 0 {
+        let diff = u16::try_from(hi.saturating_sub(lo).max(0)).unwrap_or(0);
+        (diff > 0).then_some(TableWidth {
+            w: diff,
+            kind: "dxa",
+        })
+    } else {
+        fallback.filter(|w| w.w > 0)
+    }
+}
+
 fn emit_row(
     xml: &mut String,
     doc: &DocModel,
     row: &BuiltRow<'_>,
+    grid_edges: &[i16],
     depth: u32,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
     xml.push_str("<w:tr>");
-    emit_tr_pr(xml, &row.props);
+    let bounds = compute_row_grid_bounds(&row.props, grid_edges);
+    emit_tr_pr(xml, &row.props, &bounds);
 
     let cell_defs = &row.props.cells;
     let total = row.cells.len().max(cell_defs.len());
@@ -196,21 +406,38 @@ fn emit_row(
             i += 1;
             continue;
         }
-        let span = count_horizontal_span(cell_defs, i);
-        let width_sum = sum_span_width(cell_defs, i, span);
+        let merge_span = count_horizontal_span(cell_defs, i);
+        let grid_span = compute_cell_grid_span(&row.props.centers, grid_edges, i, merge_span);
+        let width_sum = sum_span_width(cell_defs, i, merge_span);
         let cell_paras = row.cells.get(i).copied().unwrap_or(&[]);
         emit_cell(
             xml,
             doc,
             cell_paras,
             def,
-            (span, width_sum),
+            (grid_span, width_sum),
             (depth, in_main_story),
             state,
         );
-        i += span;
+        i += merge_span;
     }
     xml.push_str("</w:tr>");
+}
+
+fn compute_cell_grid_span(
+    centers: &[i16],
+    grid_edges: &[i16],
+    start: usize,
+    merge_span: usize,
+) -> usize {
+    if grid_edges.len() >= 2
+        && let (Some(c0), Some(c1)) = (centers.get(start), centers.get(start + merge_span))
+        && let (Ok(g0), Ok(g1)) = (grid_edges.binary_search(c0), grid_edges.binary_search(c1))
+        && g1 > g0
+    {
+        return g1 - g0;
+    }
+    merge_span
 }
 
 fn count_horizontal_span(defs: &[CellDef], start: usize) -> usize {
@@ -245,12 +472,17 @@ fn sum_span_width(defs: &[CellDef], start: usize, span: usize) -> Option<u32> {
     any.then_some(total)
 }
 
-fn emit_tr_pr(xml: &mut String, props: &TableRowProps) {
-    if !props.cant_split && !props.header && props.dya_row_height.is_none() {
+fn emit_tr_pr(xml: &mut String, props: &TableRowProps, bounds: &RowGridBounds) {
+    let has_bounds = bounds.grid_before > 0
+        || bounds.w_before.is_some()
+        || bounds.grid_after > 0
+        || bounds.w_after.is_some();
+    if !props.cant_split() && !props.header() && props.dya_row_height.is_none() && !has_bounds {
         return;
     }
     xml.push_str("<w:trPr>");
-    if props.cant_split {
+    emit_tr_pr_bounds(xml, bounds);
+    if props.cant_split() {
         xml.push_str("<w:cantSplit/>");
     }
     if let Some(h) = props.dya_row_height
@@ -263,10 +495,25 @@ fn emit_tr_pr(xml: &mut String, props: &TableRowProps) {
         };
         let _ = write!(xml, "<w:trHeight w:val=\"{val}\" w:hRule=\"{rule}\"/>");
     }
-    if props.header {
+    if props.header() {
         xml.push_str("<w:tblHeader/>");
     }
     xml.push_str("</w:trPr>");
+}
+
+fn emit_tr_pr_bounds(xml: &mut String, bounds: &RowGridBounds) {
+    if bounds.grid_before > 0 {
+        let _ = write!(xml, "<w:gridBefore w:val=\"{}\"/>", bounds.grid_before);
+    }
+    if let Some(w) = bounds.w_before {
+        let _ = write!(xml, "<w:wBefore w:w=\"{}\" w:type=\"{}\"/>", w.w, w.kind);
+    }
+    if bounds.grid_after > 0 {
+        let _ = write!(xml, "<w:gridAfter w:val=\"{}\"/>", bounds.grid_after);
+    }
+    if let Some(w) = bounds.w_after {
+        let _ = write!(xml, "<w:wAfter w:w=\"{}\" w:type=\"{}\"/>", w.w, w.kind);
+    }
 }
 
 fn emit_cell(
@@ -334,6 +581,13 @@ fn emit_tc_def_props(inner: &mut String, d: &CellDef) {
             "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
             shd.fill
         );
+    }
+    if d.no_wrap {
+        inner.push_str("<w:noWrap/>");
+    }
+    emit_margins_element(inner, "w:tcMar", &d.margins);
+    if let Some(dir) = d.text_dir {
+        let _ = write!(inner, "<w:textDirection w:val=\"{dir}\"/>");
     }
     if let Some(va) = ooxml_valign(d.vert_align) {
         let _ = write!(inner, "<w:vAlign w:val=\"{va}\"/>");
