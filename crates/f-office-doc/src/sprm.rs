@@ -100,6 +100,16 @@ pub(crate) struct LineSpacing {
     pub(crate) mult_linespace: bool,
 }
 
+/// One paragraph custom tab stop (`sprmPChgTabsPapx` / `sprmPChgTabs`, `[MS-DOC]` section 2.9.205).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TabStop {
+    pub(crate) pos: i16,
+    /// OOXML `w:val` (`"left"`, `"center"`, `"right"`, `"decimal"`, `"bar"`, `"clear"`).
+    pub(crate) val: &'static str,
+    /// Optional OOXML `w:leader` (`"dot"`, `"hyphen"`, `"underscore"`, `"heavy"`, `"middleDot"`).
+    pub(crate) leader: Option<&'static str>,
+}
+
 /// Decoded paragraph properties (`PAPX`, `[MS-DOC]` section 2.6.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParaProps {
@@ -118,6 +128,8 @@ pub(crate) struct ParaProps {
     pub(crate) widow_control: Option<bool>,
     pub(crate) bidi: Option<bool>,
     pub(crate) outline_lvl: Option<u8>,
+    /// Custom tab stops added or cleared by `sprmPChgTabsPapx` / `sprmPChgTabs`.
+    pub(crate) tabs: Vec<TabStop>,
     /// Bitmask of table-membership SPRM flags (`FLAG_IN_TABLE`, `FLAG_TTP`, `FLAG_INNER_CELL`, `FLAG_INNER_TTP`).
     pub(crate) table_flags: u8,
     /// Table nesting depth (`sprmPItap`, `0x6649`); defaults to 1 if `in_table` is true.
@@ -184,6 +196,16 @@ pub(crate) struct SectProps {
     pub(crate) col_space: u16,
     /// Section break code (`sprmSBkc`: 0=continuous, 1=nextColumn, 2=nextPage, 3=evenPage, 4=oddPage).
     pub(crate) break_code: u8,
+    /// Different first-page header/footer (`sprmSFTitlePage`, `0x300A`).
+    pub(crate) title_page: bool,
+    /// Restart page numbering in this section (`sprmSFPgnRestart`, `0x3011`).
+    pub(crate) pgn_restart: bool,
+    /// Starting page number when `pgn_restart` is true (`sprmSPgnStart97`, `0x501C`).
+    pub(crate) pgn_start: Option<u16>,
+    /// Document grid line pitch in twips (`sprmSDyaLinePitch`, `0x9031`).
+    pub(crate) dya_line_pitch: Option<u16>,
+    /// Document grid mode (`sprmSClm`, `0x5032`: 0=default, 1=linesAndChars, 2=lines, 3=snapToChars).
+    pub(crate) clm: Option<u16>,
 }
 
 impl Default for SectProps {
@@ -203,6 +225,11 @@ impl Default for SectProps {
             col_count: 1,
             col_space: 720,
             break_code: 2,
+            title_page: false,
+            pgn_restart: false,
+            pgn_start: None,
+            dya_line_pitch: None,
+            clm: None,
         }
     }
 }
@@ -421,12 +448,51 @@ impl ApplySprm for ParaProps {
             0x2416 | 0x2417 | 0x6649 | 0x244B | 0x244C | 0x260A | 0x460B => {
                 self.apply_table_list_sprm(sprm);
             }
+            0xC60D => self.apply_chg_tabs(op, false),
+            0xC615 => self.apply_chg_tabs(op, true),
             _ => {}
         }
     }
 }
 
 impl ParaProps {
+    fn apply_chg_tabs(&mut self, op: &[u8], with_close_tol: bool) {
+        let Ok(c_del) = read_u8(op, 0, "chgTabs itbdDelMax") else {
+            return;
+        };
+        let n_del = usize::from(c_del);
+        for i in 0..n_del {
+            if let Ok(pos) = read_i16(op, 1 + i * 2, "chgTabs dxaDel") {
+                self.tabs.retain(|t| t.pos != pos);
+                self.tabs.push(TabStop {
+                    pos,
+                    val: "clear",
+                    leader: None,
+                });
+            }
+        }
+        let del_bytes = if with_close_tol { n_del * 4 } else { n_del * 2 };
+        let add_off = 1 + del_bytes;
+        let Ok(c_add) = read_u8(op, add_off, "chgTabs itbdAddMax") else {
+            return;
+        };
+        let n_add = usize::from(c_add);
+        let pos_base = add_off + 1;
+        let tbd_base = pos_base + n_add * 2;
+        for i in 0..n_add {
+            let Ok(pos) = read_i16(op, pos_base + i * 2, "chgTabs dxaAdd") else {
+                break;
+            };
+            let tbd = read_u8(op, tbd_base + i, "chgTabs tbd").unwrap_or(0);
+            let Some(val) = ooxml_tab_jc(tbd & 0x07) else {
+                continue;
+            };
+            let leader = ooxml_tab_leader((tbd >> 3) & 0x07);
+            self.tabs.retain(|t| t.pos != pos);
+            self.tabs.push(TabStop { pos, val, leader });
+        }
+    }
+
     fn apply_table_list_sprm(&mut self, sprm: Sprm<'_>) {
         let op = sprm.operand;
         match sprm.opcode {
@@ -470,6 +536,15 @@ impl ApplySprm for SectProps {
                 self.orientation = read_u8(op, 0, "sprmSBOrientation").unwrap_or(self.orientation);
             }
             0x3009 => self.break_code = read_u8(op, 0, "sprmSBkc").unwrap_or(self.break_code),
+            0x300A => {
+                self.title_page = read_u8(op, 0, "sprmSFTitlePage").is_ok_and(|b| b != 0);
+            }
+            0x3011 => {
+                self.pgn_restart = read_u8(op, 0, "sprmSFPgnRestart").is_ok_and(|b| b != 0);
+            }
+            0x501C => self.pgn_start = read_u16(op, 0, "sprmSPgnStart97").ok(),
+            0x9031 => self.dya_line_pitch = read_u16(op, 0, "sprmSDyaLinePitch").ok(),
+            0x5032 => self.clm = read_u16(op, 0, "sprmSClm").ok(),
             0x9023 => self.dya_top = read_i16(op, 0, "sprmSDyaTop").unwrap_or(self.dya_top),
             0x9024 => {
                 self.dya_bottom = read_i16(op, 0, "sprmSDyaBottom").unwrap_or(self.dya_bottom);
@@ -541,5 +616,38 @@ pub(crate) const fn ooxml_sect_type(bkc: u8) -> &'static str {
         3 => "evenPage",
         4 => "oddPage",
         _ => "nextPage",
+    }
+}
+
+/// Maps `[MS-DOC]` `sprmSClm` document grid mode to an OOXML `w:docGrid/@w:type`.
+pub(crate) const fn ooxml_doc_grid_type(clm: u16) -> Option<&'static str> {
+    match clm {
+        1 => Some("linesAndChars"),
+        2 => Some("lines"),
+        3 => Some("snapToChars"),
+        _ => None,
+    }
+}
+
+const fn ooxml_tab_jc(jc: u8) -> Option<&'static str> {
+    match jc {
+        0 => Some("left"),
+        1 => Some("center"),
+        2 => Some("right"),
+        3 => Some("decimal"),
+        4 => Some("bar"),
+        6 => Some("num"),
+        _ => None,
+    }
+}
+
+const fn ooxml_tab_leader(tlc: u8) -> Option<&'static str> {
+    match tlc {
+        1 => Some("dot"),
+        2 => Some("hyphen"),
+        3 => Some("underscore"),
+        4 => Some("heavy"),
+        5 => Some("middleDot"),
+        _ => None,
     }
 }

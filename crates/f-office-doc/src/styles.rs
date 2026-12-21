@@ -38,6 +38,8 @@ pub(crate) struct StyleSheet {
     pub(crate) default_ftc_other: Option<u16>,
     /// Styles indexed by `istd` (`None` for empty slots or non-para/char styles).
     styles: Vec<Option<StyleDef>>,
+    /// Collision-free OOXML `w:styleId` per `istd`.
+    style_ids: Vec<Option<String>>,
 }
 
 impl StyleSheet {
@@ -85,17 +87,15 @@ impl StyleSheet {
             styles.push(parse_std(istd, std_bytes, cb_std_base)?);
         }
 
+        let style_ids = assign_unique_style_ids(&styles);
+
         Ok(Self {
             default_ftc_ascii,
             default_ftc_fe,
             default_ftc_other,
             styles,
+            style_ids,
         })
-    }
-
-    /// Looks up a parsed style by its `istd`.
-    pub(crate) fn get(&self, istd: u16) -> Option<&StyleDef> {
-        self.styles.get(usize::from(istd)).and_then(Option::as_ref)
     }
 
     /// Iterates over all defined styles in `istd` order.
@@ -103,10 +103,34 @@ impl StyleSheet {
         self.styles.iter().filter_map(Option::as_ref)
     }
 
-    /// Returns the OOXML `w:styleId` for `istd`, if that style exists.
+    /// Returns the unique OOXML `w:styleId` for `istd`, if that style exists.
     pub(crate) fn style_id(&self, istd: u16) -> Option<String> {
-        self.get(istd).map(|s| make_style_id(s.istd, &s.name))
+        self.style_ids
+            .get(usize::from(istd))
+            .and_then(Option::as_ref)
+            .cloned()
     }
+}
+
+fn assign_unique_style_ids(styles: &[Option<StyleDef>]) -> Vec<Option<String>> {
+    let mut used = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(styles.len());
+    for slot in styles {
+        let Some(def) = slot else {
+            out.push(None);
+            continue;
+        };
+        let base = make_style_id(def.istd, &def.name);
+        let id = if used.insert(base.to_ascii_lowercase()) {
+            base
+        } else {
+            let disambiguated = format!("Style{}", def.istd);
+            used.insert(disambiguated.to_ascii_lowercase());
+            disambiguated
+        };
+        out.push(Some(id));
+    }
+    out
 }
 
 fn parse_std(istd: u16, bytes: &[u8], cb_base: usize) -> Result<Option<StyleDef>, Error> {

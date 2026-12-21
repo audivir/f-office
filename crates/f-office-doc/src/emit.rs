@@ -17,7 +17,10 @@ use crate::fonts::{FontTable, ooxml_family};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
 use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
-use crate::sprm::{LineSpacing, ParaProps, SectProps, ooxml_jc, ooxml_sect_type};
+use crate::sprm::{
+    CharProps, LineSpacing, ParaProps, SectProps, TabStop, ooxml_doc_grid_type, ooxml_jc,
+    ooxml_sect_type,
+};
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{StyleDef, StyleKind, StyleSheet, make_style_id};
 
@@ -62,6 +65,7 @@ pub(crate) struct DocModel {
 pub(crate) struct ParaEntry<'a> {
     pub(crate) body: &'a [PieceChar],
     pub(crate) end_cp: Option<u32>,
+    pub(crate) mark_rpr: Option<CharProps>,
     pub(crate) props: ParaProps,
     pub(crate) raw_grpprl: Vec<u8>,
     pub(crate) is_cell_mark: bool,
@@ -228,7 +232,7 @@ pub(crate) fn emit_docx(doc: &DocModel) -> Result<Vec<u8>, Error> {
     emit_comment_part(doc, &mut state, &mut extra_parts)?;
 
     let document_xml = build_document_xml(doc, &mut state);
-    let styles_xml = build_styles_xml(&doc.styles, &doc.fonts);
+    let styles_xml = build_styles_xml(&doc.styles, &doc.fonts, &doc.numbering);
     let font_table_xml = build_font_table_xml(&doc.fonts);
     let settings_xml = doc.dop.emit_settings_xml();
     let content_types_xml = build_content_types_xml(&state);
@@ -269,9 +273,20 @@ fn emit_header_footer_parts(
     let mut hdr_n = 0usize;
     let mut ftr_n = 0usize;
     for story in &doc.headers_footers {
-        let chars = doc
+        let mut chars = doc
             .pieces
             .extract_range(&doc.word_doc, story.cp_start, story.cp_end)?;
+        // Per [MS-DOC] section 2.4.3, each non-empty `PlcfHdd` story ends with an extra `\r`
+        // story terminator after the final paragraph mark; strip it so no bogus blank paragraph
+        // is added to the header or footer.
+        if chars.len() >= 2
+            && chars.last().is_some_and(|pc| pc.ch == '\r')
+            && chars
+                .get(chars.len() - 2)
+                .is_some_and(|pc| pc.ch == '\r')
+        {
+            chars.pop();
+        }
         let (part, rel_kind, ct, root_tag) = if story.kind.is_header() {
             hdr_n += 1;
             (
@@ -555,6 +570,7 @@ pub(crate) fn split_story_paragraphs<'a>(
         if is_para_end || sect_hit {
             let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
             let (props, raw_grpprl) = doc.papx.lookup_at(pc.fc, p_grp);
+            let mark_props = doc.chpx.props_at(pc.fc, p_grp);
             let ends_section = if sect_hit {
                 section_break_at(&doc.sections, pc.cp).filter(|&(si, _)| si + 1 < total_sections)
             } else {
@@ -563,6 +579,7 @@ pub(crate) fn split_story_paragraphs<'a>(
             out.push(ParaEntry {
                 body: chars.get(start..idx).unwrap_or(&[]),
                 end_cp: Some(pc.cp),
+                mark_rpr: (mark_props != CharProps::default()).then_some(mark_props),
                 props,
                 raw_grpprl,
                 is_cell_mark: pc.ch == '\x07',
@@ -576,6 +593,7 @@ pub(crate) fn split_story_paragraphs<'a>(
         out.push(ParaEntry {
             body: chars.get(start..).unwrap_or(&[]),
             end_cp: None,
+            mark_rpr: None,
             props: ParaProps::default(),
             raw_grpprl: Vec::new(),
             is_cell_mark: false,
@@ -605,8 +623,8 @@ pub(crate) fn emit_paragraph_entry(
     emit_ppr(
         xml,
         &para.props,
-        &doc.styles,
-        &doc.numbering,
+        para.mark_rpr.as_ref(),
+        (&doc.styles, &doc.fonts, &doc.numbering),
         para.ends_section,
         state,
     );
@@ -620,8 +638,8 @@ pub(crate) fn emit_paragraph_entry(
 fn emit_ppr(
     xml: &mut String,
     props: &ParaProps,
-    styles: &StyleSheet,
-    numbering: &NumberingTable,
+    mark_rpr: Option<&CharProps>,
+    (styles, fonts, numbering): (&StyleSheet, &FontTable, &NumberingTable),
     sect_break: Option<(usize, &SectProps)>,
     state: &EmitState,
 ) {
@@ -632,6 +650,10 @@ fn emit_ppr(
         let _ = write!(inner, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }
     emit_ppr_flags(&mut inner, props, numbering);
+    emit_tabs(&mut inner, &props.tabs);
+    if props.bidi == Some(true) {
+        inner.push_str("<w:bidi/>");
+    }
     emit_spacing(
         &mut inner,
         props.dya_before,
@@ -647,6 +669,9 @@ fn emit_ppr(
     {
         let _ = write!(inner, "<w:outlineLvl w:val=\"{lvl}\"/>");
     }
+    if let Some(rpr) = mark_rpr {
+        emit_rpr(&mut inner, rpr, fonts, styles);
+    }
     if let Some((sect_idx, sect)) = sect_break {
         emit_sect_pr(&mut inner, sect, sect_idx, state, true);
     }
@@ -655,6 +680,21 @@ fn emit_ppr(
         xml.push_str(&inner);
         xml.push_str("</w:pPr>");
     }
+}
+
+fn emit_tabs(inner: &mut String, tabs: &[TabStop]) {
+    if tabs.is_empty() {
+        return;
+    }
+    inner.push_str("<w:tabs>");
+    for tab in tabs {
+        let _ = write!(inner, "<w:tab w:val=\"{}\"", tab.val);
+        if let Some(leader) = tab.leader {
+            let _ = write!(inner, " w:leader=\"{leader}\"");
+        }
+        let _ = write!(inner, " w:pos=\"{}\"/>", tab.pos);
+    }
+    inner.push_str("</w:tabs>");
 }
 
 fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTable) {
@@ -678,9 +718,6 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
             inner,
             "<w:numPr><w:ilvl w:val=\"{ilvl}\"/><w:numId w:val=\"{ilfo}\"/></w:numPr>"
         );
-    }
-    if props.bidi == Some(true) {
-        inner.push_str("<w:bidi/>");
     }
 }
 
@@ -778,13 +815,21 @@ fn emit_sect_pr(
             sect.xa_page, sect.ya_page
         );
     }
-    let top = sect.dya_top.unsigned_abs();
-    let bottom = sect.dya_bottom.unsigned_abs();
     let _ = write!(
         xml,
-        "<w:pgMar w:top=\"{top}\" w:right=\"{}\" w:bottom=\"{bottom}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{}\"/>",
-        sect.dxa_right, sect.dxa_left, sect.dya_hdr_top, sect.dya_hdr_bottom, sect.dza_gutter
+        "<w:pgMar w:top=\"{}\" w:right=\"{}\" w:bottom=\"{}\" w:left=\"{}\" w:header=\"{}\" w:footer=\"{}\" w:gutter=\"{}\"/>",
+        sect.dya_top,
+        sect.dxa_right,
+        sect.dya_bottom,
+        sect.dxa_left,
+        sect.dya_hdr_top,
+        sect.dya_hdr_bottom,
+        sect.dza_gutter
     );
+    if sect.pgn_restart {
+        let start = sect.pgn_start.unwrap_or(1);
+        let _ = write!(xml, "<w:pgNumType w:start=\"{start}\"/>");
+    }
     if sect.col_count > 1 {
         let _ = write!(
             xml,
@@ -794,7 +839,26 @@ fn emit_sect_pr(
     } else {
         let _ = write!(xml, "<w:cols w:space=\"{}\"/>", sect.col_space);
     }
+    if sect.title_page {
+        xml.push_str("<w:titlePg/>");
+    }
+    emit_doc_grid(xml, sect);
     xml.push_str("</w:sectPr>");
+}
+
+fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
+    let grid_type = sect.clm.and_then(ooxml_doc_grid_type);
+    if grid_type.is_none() && sect.dya_line_pitch.is_none() {
+        return;
+    }
+    xml.push_str("<w:docGrid");
+    if let Some(kind) = grid_type {
+        let _ = write!(xml, " w:type=\"{kind}\"");
+    }
+    if let Some(pitch) = sect.dya_line_pitch {
+        let _ = write!(xml, " w:linePitch=\"{pitch}\"");
+    }
+    xml.push_str("/>");
 }
 
 fn build_numbering_xml(
@@ -855,7 +919,11 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     xml.push_str("</w:lvl>");
 }
 
-fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable) -> String {
+fn build_styles_xml(
+    styles: &StyleSheet,
+    fonts: &FontTable,
+    numbering: &NumberingTable,
+) -> String {
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(xml, "<w:styles xmlns:w=\"{W_NS}\">");
@@ -883,14 +951,13 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable) -> String {
         escaped(def_ascii)
     );
 
-    let empty_num = NumberingTable::default();
     let empty_state = EmitState::new();
     let mut wrote_normal = false;
     for style in styles.iter() {
         if style.istd == 0 && style.kind == StyleKind::Paragraph {
             wrote_normal = true;
         }
-        emit_single_style(&mut xml, style, styles, fonts, &empty_num, &empty_state);
+        emit_single_style(&mut xml, style, styles, fonts, numbering, &empty_state);
     }
     if !wrote_normal {
         xml.push_str(
@@ -909,7 +976,9 @@ fn emit_single_style(
     numbering: &NumberingTable,
     state: &EmitState,
 ) {
-    let id = make_style_id(style.istd, &style.name);
+    let id = styles
+        .style_id(style.istd)
+        .unwrap_or_else(|| make_style_id(style.istd, &style.name));
     let is_default_para = style.istd == 0 && style.kind == StyleKind::Paragraph;
     let kind_str = match style.kind {
         StyleKind::Paragraph => "paragraph",
@@ -939,7 +1008,7 @@ fn emit_single_style(
     if style.kind == StyleKind::Paragraph {
         let mut ppr = style.para.clone();
         ppr.istd = 0;
-        emit_ppr(xml, &ppr, styles, numbering, None, state);
+        emit_ppr(xml, &ppr, None, (styles, fonts, numbering), None, state);
     }
     let mut rpr = style.char_props.clone();
     rpr.istd = None;

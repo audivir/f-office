@@ -12,6 +12,8 @@ const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main
 pub(crate) struct DocProps {
     /// Default tab stop width in twips (`DopBase.dxaTab`, default 720 = 0.5 in).
     pub(crate) dxa_tab: u16,
+    /// Different odd and even page headers/footers (`DopBase.fFacingPages`, byte 0 bit 0).
+    pub(crate) facing_pages: bool,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
     pub(crate) copts80: u32,
     /// Word 2000–2003 extended compatibility bitmask (`Copts` bytes 4..8, offset 512).
@@ -28,6 +30,7 @@ impl Default for DocProps {
     fn default() -> Self {
         Self {
             dxa_tab: 720,
+            facing_pages: false,
             copts80: 0,
             copts_ext1: 0,
             copts_ext2: 0,
@@ -44,6 +47,7 @@ impl DocProps {
         if data.len() < 12 {
             return props;
         }
+        props.facing_pages = (data.first().copied().unwrap_or(0) & 0x01) != 0;
         let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
         let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if dxa_tab > 0 {
@@ -86,10 +90,13 @@ impl DocProps {
             xml,
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <w:settings xmlns:w=\"{W_NS}\">\
-             <w:defaultTabStop w:val=\"{}\"/>\
-             <w:compat>",
+             <w:defaultTabStop w:val=\"{}\"/>",
             self.dxa_tab
         );
+        if self.facing_pages {
+            xml.push_str("<w:evenAndOddHeaders/>");
+        }
+        xml.push_str("<w:compat>");
         self.emit_compat_flags(&mut xml);
         xml.push_str(
             "<w:compatSetting w:name=\"compatibilityMode\" \

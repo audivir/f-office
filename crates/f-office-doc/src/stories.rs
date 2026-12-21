@@ -142,11 +142,14 @@ pub(crate) fn parse_plcf_hdd(
     }
 
     let mut stories = Vec::new();
-    // Stories 0..6 are footnote/endnote separators; section stories start at index 6.
+    // Stories 0..6 are footnote/endnote separators; section stories start at index 6 in groups
+    // of 6 per section. Word appends one trailing guard interval (`\r\r\r`) at the end of
+    // `PlcfHdd`, so rounding down to a multiple of 6 excludes the sentinel without dropping
+    // complete section blocks.
     if cps.len() <= 7 {
         return Ok(stories);
     }
-    let section_stories = (cps.len() - 1).saturating_sub(6);
+    let section_stories = ((cps.len() - 1).saturating_sub(6) / 6) * 6;
     for rel in 0..section_stories {
         let idx = 6 + rel;
         let s_cp = cps.get(idx).copied().unwrap_or(0);
@@ -154,7 +157,6 @@ pub(crate) fn parse_plcf_hdd(
         if e_cp <= s_cp {
             continue;
         }
-        // Trim the trailing story-terminator '\r' if it leaves non-empty content or keep 1 para.
         let kind = HeaderFooterKind::ALL
             .get(rel % 6)
             .copied()

@@ -204,13 +204,28 @@ fn parse_header(raw: &[u8]) -> Result<Header, Error> {
     })
 }
 
-fn sector_bytes(raw: &[u8], sector_size: usize, sector: u32) -> Result<&[u8], Error> {
+fn sector_bytes_min(
+    raw: &[u8],
+    sector_size: usize,
+    sector: u32,
+    min_needed: usize,
+) -> Result<&[u8], Error> {
     let idx = usize::try_from(sector).map_err(|_| Error::Corrupt("sector index overflow"))?;
     let offset = idx
         .checked_add(1)
         .and_then(|n| n.checked_mul(sector_size))
         .ok_or(Error::Corrupt("sector byte offset overflow"))?;
-    slice(raw, offset, sector_size, "sector out of file bounds")
+    let avail = raw.len().saturating_sub(offset);
+    let required = min_needed.min(sector_size);
+    if offset > raw.len() || avail < required {
+        return Err(Error::Corrupt("sector out of file bounds"));
+    }
+    let len = avail.min(sector_size);
+    slice(raw, offset, len, "sector out of file bounds")
+}
+
+fn sector_bytes(raw: &[u8], sector_size: usize, sector: u32) -> Result<&[u8], Error> {
+    sector_bytes_min(raw, sector_size, sector, sector_size)
 }
 
 fn read_difat(raw: &[u8], header: &Header) -> Result<Vec<u32>, Error> {
@@ -301,9 +316,12 @@ fn read_sector_chain(
     }
     let mut out = Vec::with_capacity(total);
     for sec_id in chain {
-        let sec = sector_bytes(raw, sector_size, sec_id)?;
         if let Some(limit) = expected_len {
             let remain = limit.saturating_sub(out.len());
+            if remain == 0 {
+                break;
+            }
+            let sec = sector_bytes_min(raw, sector_size, sec_id, remain)?;
             let take = remain.min(sec.len());
             let taken = sec
                 .get(..take)
@@ -313,6 +331,7 @@ fn read_sector_chain(
                 break;
             }
         } else {
+            let sec = sector_bytes(raw, sector_size, sec_id)?;
             out.extend_from_slice(sec);
         }
     }
