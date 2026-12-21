@@ -144,6 +144,8 @@ struct Slot<'t> {
     merge_above: MergeAbove,
     /// Whether this slot belongs to a floating table (`w:tblpPr`).
     floating: bool,
+    /// Whether the table's cells run from right to left (`w:bidiVisual`).
+    right_to_left: bool,
     /// Whether the cell in the row below continues this cell's merged region.
     merged_below: bool,
     /// How a line that closes the table or its part below the cell's row starts its dashes,

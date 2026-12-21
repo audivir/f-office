@@ -214,3 +214,96 @@ fn nests_compound_and_dashes_multi_column_spaced_table_outlines() {
         .count();
     assert_eq!(groups, 10);
 }
+
+#[test]
+fn aligns_spaced_closing_outline_foot_and_odd_dot_right_side_under_inner_edges() {
+    use crate::quirks::CellBoxLines::InnerEdges;
+    use crate::quirks::RightToLeftEdge::LeadingAndInside;
+    use crate::quirks::SpacedBoxSides::InsideLines;
+
+    let target = crate::layout::testing::target_at(600, |profile| {
+        profile
+            .with_variant(RowTopFirst)
+            .with_variant(CornerSquares)
+            .with_variant(RoundsCenters)
+            .with_variant(InnerEdges)
+            .with_variant(InsideLines)
+            .with_variant(LeadingAndInside)
+    });
+    let border_bounds = |props: &str, grid: &[i64]| {
+        let row_cells: Vec<String> = grid.iter().map(|_| p("a")).collect();
+        let refs: Vec<&str> = row_cells.iter().map(String::as_str).collect();
+        let body = table(props, grid, &[("", &refs)]) + &p("z");
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let reds: Vec<_> = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect(r) if r.color == RED => Some(r),
+                _ => None,
+            })
+            .collect();
+        let x0 = reds.iter().map(|r| r.x.units()).min().unwrap();
+        let x1 = reds.iter().map(|r| (r.x + r.width).units()).max().unwrap();
+        let y0 = reds.iter().map(|r| r.y.units()).min().unwrap();
+        let y1 = reds.iter().map(|r| (r.y + r.height).units()).max().unwrap();
+        (x0, x1, y0, y1)
+    };
+    let box_bdr = |val: &str, sz: u32| {
+        format!(
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="{val}" w:sz="{sz}" w:color="FF0000"/>"#,
+                r#"<w:left w:val="{val}" w:sz="{sz}" w:color="FF0000"/>"#,
+                r#"<w:bottom w:val="{val}" w:sz="{sz}" w:color="FF0000"/>"#,
+                r#"<w:right w:val="{val}" w:sz="{sz}" w:color="FF0000"/>"#,
+                r#"<w:insideH w:val="single" w:sz="4" w:color="808080"/>"#,
+                r#"<w:insideV w:val="single" w:sz="4" w:color="808080"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            val = val,
+            sz = sz,
+        )
+    };
+
+    // 1. Spaced single sz=18 (22.5-twip half, twip_rest = +0.5 twip): outer left starts at 601 dots
+    //    (72.12 pt) rather than 600 dots, and closing bottom aligns flush to its snapped foot.
+    let s18_props = format!(
+        r#"<w:tblCellSpacing w:w="80" w:type="dxa"/>{}"#,
+        box_bdr("single", 18)
+    );
+    let (s18_x0, _, _, _) = border_bounds(&s18_props, &[4200, 4200]);
+    let dot600 = Length::UNITS_PER_INCH / 600;
+    assert_eq!(s18_x0 / dot600, 601);
+
+    // 2. Spaced RTL single sz=24 (25 odd dots) on tblW=8800 (3666.67 dots -> 3667 dots):
+    //    both left and right push the extra odd dot outward (13 + 13), so span = 3667 + 26 = 3693 dots.
+    let rtl24_props = format!(
+        r#"<w:bidiVisual/><w:tblW w:w="8800" w:type="dxa"/><w:tblCellSpacing w:w="80" w:type="dxa"/>{}"#,
+        box_bdr("single", 24)
+    );
+    let (r24_x0, r24_x1, _, _) = border_bounds(&rtl24_props, &[2933, 2933, 2934]);
+    assert_eq!((r24_x1 - r24_x0) / dot600, 3693);
+
+    // 3. Spaced RTL double sz=12 (36 even dots) on tblW=8800 vs tblW=8640 (3600 exact dots):
+    //    anchored on snap(left_edge), so spans are 3667 + 36 = 3703 and 3600 + 36 = 3636 dots.
+    let rtl12_8800 = format!(
+        r#"<w:bidiVisual/><w:tblW w:w="8800" w:type="dxa"/><w:tblCellSpacing w:w="80" w:type="dxa"/>{}"#,
+        box_bdr("double", 12)
+    );
+    let rtl12_8640 = format!(
+        r#"<w:bidiVisual/><w:tblW w:w="8640" w:type="dxa"/><w:tblCellSpacing w:w="80" w:type="dxa"/>{}"#,
+        box_bdr("double", 12)
+    );
+    let (r12a_x0, r12a_x1, _, _) = border_bounds(&rtl12_8800, &[2933, 2933, 2934]);
+    let (r12b_x0, r12b_x1, _, _) = border_bounds(&rtl12_8640, &[2880, 2880, 2880]);
+    assert_eq!((r12a_x1 - r12a_x0) / dot600, 3703);
+    assert_eq!((r12b_x1 - r12b_x0) / dot600, 3636);
+}

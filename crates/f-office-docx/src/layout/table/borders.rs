@@ -710,12 +710,20 @@ impl Layout<'_> {
             ),
         );
         if decisions::cell_box_inner_edges(&self.context.quirks) {
-            place.take_inner_edges(&inner_edges(
+            let origin_shift = spaced_rtl_shift(
+                &device,
+                slot.edge,
+                slot.right_to_left,
+                gaps.spacing > Length::ZERO,
+                true,
+            );
+            place.take_inner_edges(&inner_edges_at(
                 &device,
                 (b, &slot.margins),
                 (slot.left + gaps.left, slot.right - gaps.right),
                 (top, bottom + width(b.bottom)),
                 (gaps.top, gaps.closing),
+                origin_shift,
             ));
         }
         place
@@ -1381,15 +1389,22 @@ impl Layout<'_> {
                 .clamp(device.snap(top), row_end)
         };
         let cuts = [at(left_slot), at(right_slot)];
-        let left_center = left_slot.left + left_slot.twip_rest;
-        let right_center = right_slot.right + right_slot.twip_rest;
+        let inner_edges = decisions::cell_box_inner_edges(&self.context.quirks);
+        let rtl_shift = spaced_rtl_shift(
+            &device,
+            left_slot.left,
+            shape.grid.right_to_left(),
+            spacing > Length::ZERO,
+            inner_edges,
+        );
+        let left_center = left_slot.left + left_slot.twip_rest + rtl_shift;
+        let right_center = right_slot.right + right_slot.twip_rest + rtl_shift;
         let mut x0 = left_center - width(lines.left).div_toward_zero(2);
         let mut x1 = right_center + width(lines.right).div_toward_zero(2);
         // Where the target places cell-box lines by their inner edges, the closing bottom outline
         // always sits flush with the nearest dot of its foot (both `spacing == 0` and
         // `spacing > 0`, single and compound). Where the cells' boxes also touch (`spacing == 0`),
         // the table's top, the row's bottom and the left/right edges lie on their nearest dots too.
-        let inner_edges = decisions::cell_box_inner_edges(&self.context.quirks);
         let on_dots = spacing == Length::ZERO && inner_edges;
         let top = if on_dots {
             x0 = device.snap(x0);
@@ -1479,7 +1494,12 @@ impl Layout<'_> {
                     single_start
                 } else {
                     let total = table_band_width(&device, border);
-                    let base = centered(&device, center, total);
+                    let base = if outer_first || !frame.inner_edges || frame.on_dots {
+                        centered(&device, center, total)
+                    } else {
+                        let dots = device.count(total, Rounding::TowardZero);
+                        device.snap(center) - device.dots(dots / 2)
+                    };
                     if outer_first {
                         base + table_shadow_width(&device, border)
                     } else {
@@ -3669,6 +3689,23 @@ impl BoxPlace {
     }
 }
 
+/// Horizontal shift anchoring a right-to-left (`w:bidiVisual`) table with positive cell spacing
+/// onto its device-snapped leftmost grid line (`device.snap(edge)`) under
+/// `CellBoxLines::InnerEdges`.
+fn spaced_rtl_shift(
+    device: &Device,
+    edge: Length,
+    rtl: bool,
+    spaced: bool,
+    inner_edges: bool,
+) -> Length {
+    if rtl && spaced && inner_edges {
+        device.snap(edge) - edge
+    } else {
+        Length::ZERO
+    }
+}
+
 /// The inner edge of each side line of a cell's own box, the edge toward the cell's content, with
 /// the line's thickness on `device`, in a table with cell spacing (zero or positive), for a box of
 /// the cell `margins` whose exact edges lie at `left` and `right` across, and whose row runs down
@@ -3685,19 +3722,40 @@ impl BoxPlace {
 /// margin below the box's top, and the bottom of the text the line's own width and the bottom
 /// margin above the box's bottom, each rounded to the nearest dot, a half toward the content.
 /// The line keeps its thickness on the device outward from its inner edge.
+#[cfg(test)]
 fn inner_edges(
+    device: &Device,
+    borders_and_margins: (&Sides<Option<Border>>, &Sides<Length>),
+    across: (Length, Length),
+    down: (Length, Length),
+    around: (Length, Length),
+) -> Sides<Option<(Length, Length)>> {
+    inner_edges_at(
+        device,
+        borders_and_margins,
+        across,
+        down,
+        around,
+        Length::ZERO,
+    )
+}
+
+/// Same as [`inner_edges`], adding `origin_shift` after rounding `left` and `right` to whole
+/// twips so spaced right-to-left tables step across from their device-snapped left edge.
+fn inner_edges_at(
     device: &Device,
     (borders, margins): (&Sides<Option<Border>>, &Sides<Length>),
     (left, right): (Length, Length),
     (top, bottom): (Length, Length),
     (opening, closing): (Length, Length),
+    origin_shift: Length,
 ) -> Sides<Option<(Length, Length)>> {
     let band = |border: Option<Border>| {
         border.map(|border| (width(Some(border)), table_band_width(device, border)))
     };
     let twips = |v: Length| v.nearest_whole(Length::UNITS_PER_TWIP);
     let (m, on_dots) = (margins, |margin: Length| device.snap(margin));
-    let (left, right) = (twips(left), twips(right));
+    let (left, right) = (origin_shift + twips(left), origin_shift + twips(right));
     let (top, foot) = (
         device.snap(top) + opening,
         device.snap(bottom + closing) - closing,

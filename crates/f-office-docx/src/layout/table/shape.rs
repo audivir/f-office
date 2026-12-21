@@ -1224,6 +1224,7 @@ impl<'t> TableGrid<'t> {
                     row,
                     merge_above: MergeAbove::of(merged_above, joined_above),
                     floating: self.table.props.placement.is_some(),
+                    right_to_left: self.right_to_left(),
                     merged_below: self.merge_joins(row, span.first),
                     closing_start,
                     left: self.line(span.first) + shift,
