@@ -236,28 +236,7 @@ pub(super) fn cell_styles_and_margins(
     style: &TableStyle,
     context: &Context,
 ) -> Vec<Vec<CellMeasureStyle>> {
-    let mut props = style.table.clone();
-    props.apply(&table.props);
-    let columns = table.region_columns();
-    let grid = TableGrid {
-        table,
-        props,
-        style: style.clone(),
-        lines: Vec::new(),
-        columns,
-        headers: 0,
-        rounding: None,
-        twip_rest: Length::ZERO,
-        halves_away_from: None,
-        extra_dot: ExtraDot::Left,
-        text_start: TextStart::default(),
-        outer_place: None,
-        table_rules: context.table_rules,
-        device: context.device,
-        align_rows: false,
-        spans: table.rows.iter().map(row_spans).collect(),
-        held_shading: None,
-    };
+    let grid = measure_grid(table, style, context);
     grid.spans
         .iter()
         .enumerate()
@@ -286,15 +265,27 @@ pub(super) fn cell_style_and_margins(
     row: usize,
     cell: usize,
 ) -> Option<CellMeasureStyle> {
+    let grid = measure_grid(table, style, context);
+    let span = *grid.spans.get(row)?.get(cell)?;
+    let margins = grid.own_margins(row, span);
+    Some(CellMeasureStyle {
+        style: grid.region_style(row, span),
+        margin_left: margins.left,
+        margin_right: margins.right,
+    })
+}
+
+/// The grid of `table` that the measure of its cells' styles and margins reads before column
+/// widths are solved: its properties over its style's, its spans, and no lines yet.
+fn measure_grid<'t>(table: &'t Table, style: &TableStyle, context: &Context) -> TableGrid<'t> {
     let mut props = style.table.clone();
     props.apply(&table.props);
-    let columns = table.region_columns();
-    let grid = TableGrid {
+    TableGrid {
         table,
         props,
         style: style.clone(),
         lines: Vec::new(),
-        columns,
+        columns: table.region_columns(),
         headers: 0,
         rounding: None,
         twip_rest: Length::ZERO,
@@ -307,14 +298,7 @@ pub(super) fn cell_style_and_margins(
         align_rows: false,
         spans: table.rows.iter().map(row_spans).collect(),
         held_shading: None,
-    };
-    let span = *grid.spans.get(row)?.get(cell)?;
-    let margins = grid.own_margins(row, span);
-    Some(CellMeasureStyle {
-        style: grid.region_style(row, span),
-        margin_left: margins.left,
-        margin_right: margins.right,
-    })
+    }
 }
 
 impl<'t> Shape<'t> {
