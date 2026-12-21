@@ -1505,6 +1505,11 @@ value = "Implied"
 [quirks.NestedPercentWidth]
 value = "Implied"
 
+# A table that takes its implied width, whose columns all ask for percents that sum to less than
+# 100%, takes its percents of 100%, and its columns fill it in the ratio of their percents.
+[quirks.ImpliedPercentWhole]
+value = "HundredPercent"
+
 # A table of fixed layout with an explicit width takes one set of column edges from what the
 # cells and skipped columns of its rows ask for, each column at least its floor, and scales them
 # to its width when they are not its saved grid.

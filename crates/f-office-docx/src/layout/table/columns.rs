@@ -591,7 +591,9 @@ pub(super) fn intrinsic_table_bounds(
     let min_total = explicit_tblw.map_or(min_sum, |w| w.max(min_sum));
     let largest = explicit_tblw.unwrap_or_else(|| {
         context.table_rules.nested_percent_width(asked_sum, || {
-            implied_pct_width(&scan_rows(&grid, ncols, cells), FULL_PERCENT)
+            let scanned = scan_rows(&grid, ncols, cells);
+            let whole = percent_whole(&scanned, all_percent(&scanned), &context.table_rules);
+            implied_pct_width(&scanned, whole)
         })
     });
     let max_total = largest.max(min_total);
@@ -923,7 +925,7 @@ fn resolve_percent_widths(
         propagate_exact_percent_spans(scanned);
     }
     let all_pct = all_percent(scanned);
-    let pct_target = preferred.or_else(|| implied_auto_pct_target(scanned, all_pct, room));
+    let pct_target = preferred.or_else(|| implied_auto_pct_target(scanned, all_pct, room, rules));
     match pct_target {
         Some(target) => assign_percent_widths(scanned, target, all_pct, rules),
         None => assign_dxa_widths(scanned),
@@ -1018,21 +1020,26 @@ fn all_percent(scanned: &ScannedTable) -> bool {
 
 /// Under `tblW = auto` with `tcW pct`, computes the implied width of a table of the body
 /// `max_j(asked_j * whole / pct_j)` capped at `room`.
-fn implied_auto_pct_target(scanned: &ScannedTable, all_pct: bool, room: Length) -> Option<Length> {
+fn implied_auto_pct_target(
+    scanned: &ScannedTable,
+    all_pct: bool,
+    room: Length,
+    rules: &TableRules,
+) -> Option<Length> {
     if room <= Length::ZERO {
         return None;
     }
-    implied_pct_width(scanned, body_percent_whole(scanned, all_pct))
+    implied_pct_width(scanned, percent_whole(scanned, all_pct, rules))
         .map(|implied| implied.min(room))
 }
 
-/// The whole, in fiftieths of a percent, that the percents of a table of the body are of when
-/// it takes its implied width: their sum where every column asks for a percent and they sum to
-/// less than 100%, else 100%.
-fn body_percent_whole(scanned: &ScannedTable, all_pct: bool) -> i64 {
+/// The whole, in fiftieths of a percent, that the percents of a table's implied width are of:
+/// where every column asks for a percent and they sum to less than 100%, the whole that the
+/// target takes there (`TableRules::all_percent_whole`), else 100%.
+fn percent_whole(scanned: &ScannedTable, all_pct: bool, rules: &TableRules) -> i64 {
     let sum_pct: i64 = scanned.raw_pct.iter().flatten().copied().sum();
     if all_pct && sum_pct > 0 && sum_pct < FULL_PERCENT {
-        sum_pct
+        rules.all_percent_whole(sum_pct, FULL_PERCENT)
     } else {
         FULL_PERCENT
     }
@@ -2597,7 +2604,8 @@ impl TableGrid<'_> {
     ) -> (Vec<ColumnSpec>, Option<Length>) {
         let mut scanned = scan_rows(self, ncols, cells);
         let preferred = preferred.or_else(|| {
-            let implied = implied_auto_pct_target(&scanned, all_percent(&scanned), room);
+            let implied =
+                implied_auto_pct_target(&scanned, all_percent(&scanned), room, &self.table_rules);
             self.table_rules.implied_table_width(implied)
         });
         let all_pct_resolved =
@@ -3007,7 +3015,7 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::PercentRest;
+    use crate::quirks::{ImpliedPercentWhole, PercentRest};
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3016,6 +3024,56 @@ mod tests {
     /// The table rules of the base profile with the columns beside percent columns as `rest`.
     fn rules(rest: PercentRest) -> TableRules {
         TableRules::of(&Profile::base().with_variant(rest).quirks())
+    }
+
+    /// A scanned table whose columns ask for `columns`' percents (in fiftieths), each with its
+    /// largest width in twips.
+    fn percent_columns(columns: &[(i64, i64)]) -> ScannedTable {
+        ScannedTable {
+            specs: columns
+                .iter()
+                .map(|&(_, largest)| ColumnSpec {
+                    max: tw(largest),
+                    min: tw(largest / 2),
+                    ..ColumnSpec::default()
+                })
+                .collect(),
+            raw_dxa: vec![None; columns.len()],
+            phantom_dxa: vec![None; columns.len()],
+            raw_pct: columns.iter().map(|&(percent, _)| Some(percent)).collect(),
+            multi_spans: Vec::new(),
+            spacing: None,
+        }
+    }
+
+    #[test]
+    fn takes_percents_that_sum_to_less_than_100_percent_of_the_whole_that_the_target_names() {
+        let of = |whole: ImpliedPercentWhole| {
+            TableRules::of(&Profile::base().with_variant(whole).quirks())
+        };
+        let room = tw(9_360);
+        // Columns of 40% and 20%, the first 2,444 twips at its widest: of their sum (60%) the
+        // table is 3,666 twips wide, of 100% 6,110 twips.
+        let short = percent_columns(&[(2_000, 2_444), (1_000, 600)]);
+        assert_eq!(
+            implied_auto_pct_target(&short, true, room, &of(ImpliedPercentWhole::SumOfPercents)),
+            Some(tw(3_666))
+        );
+        assert_eq!(
+            implied_auto_pct_target(&short, true, room, &of(ImpliedPercentWhole::HundredPercent)),
+            Some(tw(6_110))
+        );
+        // Percents that sum to 100% take 100% under both.
+        let full = percent_columns(&[(2_500, 2_444), (2_500, 600)]);
+        for whole in [
+            ImpliedPercentWhole::SumOfPercents,
+            ImpliedPercentWhole::HundredPercent,
+        ] {
+            assert_eq!(
+                implied_auto_pct_target(&full, true, room, &of(whole)),
+                Some(tw(4_888))
+            );
+        }
     }
 
     #[test]

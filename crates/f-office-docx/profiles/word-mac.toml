@@ -1397,6 +1397,11 @@ value = "Columns"
 [quirks.NestedPercentWidth]
 value = "AskedWidths"
 
+# A table that takes its implied width, whose columns all ask for percents that sum to less than
+# 100%, takes its percents of their sum.
+[quirks.ImpliedPercentWhole]
+value = "SumOfPercents"
+
 # A table of fixed layout with an explicit width keeps its saved grid when it is as wide as the
 # table, and else scales the widths of its cells of one column, or its grid, to its width.
 [quirks.FixedTableColumns]

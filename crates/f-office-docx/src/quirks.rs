@@ -2718,15 +2718,38 @@ pub enum NestedPercentWidth {
     #[default]
     AskedWidths,
     /// Its implied width with no room to cap it: the largest of each percent column's largest
-    /// width over its percent of 100%, also where every column asks for a percent and the
-    /// percents sum to less, and the other columns' widths over the percent that the percent
-    /// columns leave.
+    /// width over its percent of the whole (100%, or where every column asks for a percent and
+    /// the percents sum to less, the whole that [`ImpliedPercentWhole`] names), and the other
+    /// columns' widths over the percent that the percent columns leave.
     ///
     /// - class: undocumented
     /// - status: measured
     Implied,
 }
 quirk!(NestedPercentWidth: AskedWidths, Implied);
+
+/// The whole that a table's percents are of when it takes its implied width (a table of
+/// automatic layout without a preferred width, or a nested table under
+/// [`NestedPercentWidth::Implied`]), where every column asks for a percent (`w:tcW` of type
+/// `pct`) and the percents sum to less than 100% (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ImpliedPercentWhole {
+    /// The sum of the percents: the table is as wide as a column's largest width over its share
+    /// of that sum. This keeps F-Office's existing pages rather than asserting a behavior of the
+    /// targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    SumOfPercents,
+    /// 100%: the table is as wide as a column's largest width over its percent of 100%, and its
+    /// columns fill it in the ratio of their percents.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    HundredPercent,
+}
+quirk!(ImpliedPercentWhole: SumOfPercents, HundredPercent);
 
 /// How a table of fixed layout (`w:tblLayout` `fixed`) with an explicit width (`w:tblW`) takes
 /// its columns (`layout/table/columns.rs`).
@@ -10905,6 +10928,8 @@ pub struct Quirks {
     pub(crate) implied_table_width: ImpliedTableWidth,
     /// See [`NestedPercentWidth`].
     pub(crate) nested_percent_width: NestedPercentWidth,
+    /// See [`ImpliedPercentWhole`].
+    pub(crate) implied_percent_whole: ImpliedPercentWhole,
     /// See [`FixedTableColumns`].
     pub(crate) fixed_table_columns: FixedTableColumns,
     /// See [`HalfLineText`].
@@ -11803,6 +11828,7 @@ pub const NAMES: &[&str] = &[
     TwipsAskRows::NAME,
     ImpliedTableWidth::NAME,
     NestedPercentWidth::NAME,
+    ImpliedPercentWhole::NAME,
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
@@ -12301,6 +12327,7 @@ impl Quirks {
             twips_ask_rows: one(variant)?,
             implied_table_width: one(variant)?,
             nested_percent_width: one(variant)?,
+            implied_percent_whole: one(variant)?,
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
@@ -12767,6 +12794,7 @@ impl Quirks {
             |quirks| chosen(quirks.twips_ask_rows),
             |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.nested_percent_width),
+            |quirks| chosen(quirks.implied_percent_whole),
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),

@@ -56,6 +56,7 @@ use crate::quirks::EastAsianDefaultUse;
 use crate::quirks::FixedTableColumns;
 use crate::quirks::GapTableWidths;
 use crate::quirks::HorizontalRuns;
+use crate::quirks::ImpliedPercentWhole;
 use crate::quirks::ImpliedTableWidth;
 use crate::quirks::InlineChartClip;
 use crate::quirks::InlinePictureClip;
@@ -1900,6 +1901,18 @@ impl TableRules {
             NestedPercentWidth::AskedWidths => asked,
             // quirk: NestedPercentWidth::Implied (src/quirks.rs)
             NestedPercentWidth::Implied => implied().unwrap_or(asked),
+        }
+    }
+
+    /// The whole, in fiftieths of a percent, that a table's percents are of when it takes its
+    /// implied width and every column asks for a percent, the percents summing to `sum`, less
+    /// than `full` (100%): `sum` (`ImpliedPercentWhole::SumOfPercents`) or `full`
+    /// (`HundredPercent`).
+    pub(in crate::layout) const fn all_percent_whole(self, sum: i64, full: i64) -> i64 {
+        match self.0.implied_percent_whole {
+            ImpliedPercentWhole::SumOfPercents => sum,
+            // quirk: ImpliedPercentWhole::HundredPercent (src/quirks.rs)
+            ImpliedPercentWhole::HundredPercent => full,
         }
     }
 
