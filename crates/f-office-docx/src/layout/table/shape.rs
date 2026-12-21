@@ -1230,20 +1230,11 @@ impl<'t> TableGrid<'t> {
                     // the cell's own top line and its top margin, whichever is lower.
                     // A cell that goes on with a merged cell draws no line there, and on a target
                     // that gives it the room of that line all the same, its row takes it.
-                    top_room: {
-                        let room = if spacing.is_some() {
-                            width(mine.top)
-                        } else {
-                            own_room.max(edge_room - margins.top)
-                        };
-                        if joined_above {
-                            self.table_rules
-                                .merged_top_room(room)
-                                .unwrap_or(Length::ZERO)
-                        } else {
-                            room
-                        }
-                    },
+                    top_room: self.slot_top_room(
+                        (spacing.is_some(), mine.top),
+                        (own_room, edge_room, margins.top),
+                        joined_above,
+                    ),
                     bottom_room: self.bottom_room(row, *span, mine.bottom),
                     borders,
                     diagonals: self.cell_diagonals(row, *span),
@@ -1383,6 +1374,30 @@ impl<'t> TableGrid<'t> {
             ClosingStart::InPlace
         } else {
             ClosingStart::Lead
+        }
+    }
+
+    /// The room above a cell's text that its top line takes: in a table with cell spacing
+    /// (`spaced`) the width of its own top line `top`, else the larger of its own room and the
+    /// room at the page's edge less its top margin `margin`; a cell that goes on with the merged
+    /// cell above it (`joined_above`) takes the room that the target gives it, or none.
+    fn slot_top_room(
+        &self,
+        (spaced, top): (bool, Option<Border>),
+        (own_room, edge_room, margin): (Length, Length, Length),
+        joined_above: bool,
+    ) -> Length {
+        let room = if spaced {
+            width(top)
+        } else {
+            own_room.max(edge_room - margin)
+        };
+        if joined_above {
+            self.table_rules
+                .merged_top_room(room)
+                .unwrap_or(Length::ZERO)
+        } else {
+            room
         }
     }
 

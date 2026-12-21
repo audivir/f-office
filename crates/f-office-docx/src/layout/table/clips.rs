@@ -889,7 +889,12 @@ mod tests {
         clips.lead(7..10);
         clips.cut(9);
         assert_eq!((clips.count(), clips.drawings.len()), (1, 1));
-        assert_eq!(clips.leads, [4..5]);
+        let leads: Vec<(usize, usize)> = clips
+            .leads
+            .iter()
+            .map(|lead| (lead.start, lead.end))
+            .collect();
+        assert_eq!(leads, [(4, 5)]);
         clips.truncate(0);
         assert_eq!(clips.count(), 0);
     }
