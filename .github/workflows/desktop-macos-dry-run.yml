@@ -76,20 +76,29 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: editor -> target
+          workspaces: |
+            . -> target
+            editor -> target
 
-      - name: Build native f-office-editor binary (aarch64-apple-darwin)
+      - name: Build native f-office-editor and foffice CLI binaries (aarch64-apple-darwin)
+        env:
+          FOFFICE_RELEASE_BUILD: "1"
         run: |
           cargo build \
             --manifest-path editor/Cargo.toml \
             --release \
             --bin f-office-editor \
             --target aarch64-apple-darwin
+          cargo build \
+            --release \
+            -p f-office-cli \
+            --target aarch64-apple-darwin
 
       - name: Assemble unsigned F-Office.app bundle (without updater archive)
         run: |
           python3 editor/packaging/macos/build_macos.py \
             --binary editor/target/aarch64-apple-darwin/release/f-office-editor \
+            --cli-binary target/aarch64-apple-darwin/release/foffice \
             --version "${{ steps.meta.outputs.version }}" \
             --out-dir dist/macos
 

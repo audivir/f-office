@@ -416,20 +416,29 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: editor -> target
+          workspaces: |
+            . -> target
+            editor -> target
 
-      - name: Build native f-office-editor binary (aarch64-apple-darwin)
+      - name: Build native f-office-editor and foffice CLI binaries (aarch64-apple-darwin)
+        env:
+          FOFFICE_RELEASE_BUILD: "1"
         run: |
           cargo build \
             --manifest-path editor/Cargo.toml \
             --release \
             --bin f-office-editor \
             --target aarch64-apple-darwin
+          cargo build \
+            --release \
+            -p f-office-cli \
+            --target aarch64-apple-darwin
 
       - name: Assemble unsigned F-Office.app bundle (without updater archive)
         run: |
           python3 editor/packaging/macos/build_macos.py \
             --binary editor/target/aarch64-apple-darwin/release/f-office-editor \
+            --cli-binary target/aarch64-apple-darwin/release/foffice \
             --version "${{ needs.validate.outputs.version }}" \
             --out-dir dist/macos
 
@@ -579,17 +588,23 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: editor -> target
+          workspaces: |
+            . -> target
+            editor -> target
 
-      - name: Build native f-office-editor release binary (x86_64)
-        working-directory: editor
+      - name: Build native f-office-editor and foffice CLI release binaries (x86_64)
+        env:
+          FOFFICE_RELEASE_BUILD: "1"
         run: |
           set -euo pipefail
-          cargo build --release --bin f-office-editor
-          VERSION_OUT="$(target/release/f-office-editor --version)"
-          SELF_CHECK_OUT="$(target/release/f-office-editor --self-check)"
+          (cd editor && cargo build --release --bin f-office-editor)
+          cargo build --release -p f-office-cli
+          VERSION_OUT="$(editor/target/release/f-office-editor --version)"
+          SELF_CHECK_OUT="$(editor/target/release/f-office-editor --self-check)"
+          CLI_VERSION_OUT="$(target/release/foffice --version)"
           echo "Binary version: ${VERSION_OUT}"
           echo "Self-check: ${SELF_CHECK_OUT}"
+          echo "CLI version: ${CLI_VERSION_OUT}"
           EXPECTED="${{ needs.validate.outputs.version }}"
           if [ "${VERSION_OUT}" != "f-office ${EXPECTED}" ]; then
             echo "Expected --version 'f-office ${EXPECTED}', got '${VERSION_OUT}'" >&2
@@ -597,6 +612,10 @@ jobs:
           fi
           if [ "${SELF_CHECK_OUT}" != "ok ${EXPECTED}" ]; then
             echo "Expected --self-check 'ok ${EXPECTED}', got '${SELF_CHECK_OUT}'" >&2
+            exit 1
+          fi
+          if [ "${CLI_VERSION_OUT}" != "foffice ${EXPECTED}" ]; then
+            echo "Expected foffice --version 'foffice ${EXPECTED}', got '${CLI_VERSION_OUT}'" >&2
             exit 1
           fi
 
@@ -705,6 +724,7 @@ jobs:
 
           python3 editor/packaging/linux/build_packages.py \
             --binary editor/target/release/f-office-editor \
+            --cli-binary target/release/foffice \
             --version "${VERSION}" \
             --arch x86_64 \
             --public-key "${PUB_ASC}" \

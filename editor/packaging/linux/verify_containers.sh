@@ -59,7 +59,7 @@ EOF
 EVIL_FPR="$(GNUPGHOME="$EVIL_HOME" gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')"
 GNUPGHOME="$EVIL_HOME" gpg --batch --armor --export "$EVIL_FPR" > "$WORK_DIR/evil.asc"
 
-# Create lightweight test binaries reporting their version (real release binary can be passed via $1).
+# Create lightweight test binaries reporting their version (real release binaries can be passed via $1/$2).
 if [[ "${1:-}" != "" && -f "${1:-}" ]]; then
   BIN_V1="$1"
   BIN_V2="$1"
@@ -71,9 +71,20 @@ else
   chmod 755 "$BIN_V1" "$BIN_V2"
 fi
 
+if [[ "${2:-}" != "" && -f "${2:-}" ]]; then
+  CLI_V1="$2"
+  CLI_V2="$2"
+else
+  CLI_V1="$WORK_DIR/foffice-v1"
+  CLI_V2="$WORK_DIR/foffice-v2"
+  printf '#!/bin/sh\necho "foffice 0.12.3"\n' > "$CLI_V1"
+  printf '#!/bin/sh\necho "foffice 0.12.4"\n' > "$CLI_V2"
+  chmod 755 "$CLI_V1" "$CLI_V2"
+fi
+
 # Build v1 and v2 packages pointing repo configs at file:///repo inside the clean containers.
 python3 "$SCRIPT_DIR/build_packages.py" \
-  --binary "$BIN_V1" --version 0.12.3 --arch "$DEB_ARCH" \
+  --binary "$BIN_V1" --cli-binary "$CLI_V1" --version 0.12.3 --arch "$DEB_ARCH" \
   --public-key "$WORK_DIR/trusted.asc" --out-dir "$WORK_DIR/pkgs-v1" \
   --apt-repo-url "file:///repo/apt" \
   --rpm-repo-url "file:///repo/rpm/\$basearch" \
@@ -81,7 +92,7 @@ python3 "$SCRIPT_DIR/build_packages.py" \
   --gpg-key "$TRUSTED_FPR" --gpg-homedir "$GNUPGHOME"
 
 python3 "$SCRIPT_DIR/build_packages.py" \
-  --binary "$BIN_V2" --version 0.12.4 --arch "$DEB_ARCH" \
+  --binary "$BIN_V2" --cli-binary "$CLI_V2" --version 0.12.4 --arch "$DEB_ARCH" \
   --public-key "$WORK_DIR/trusted.asc" --out-dir "$WORK_DIR/pkgs-v2" \
   --apt-repo-url "file:///repo/apt" \
   --rpm-repo-url "file:///repo/rpm/\$basearch" \
@@ -153,6 +164,9 @@ SRC
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends f-office
 
   test "$(/usr/bin/f-office)" = "f-office 0.12.3"
+  if [ -x /usr/bin/foffice ]; then
+    foffice --version
+  fi
   test -f /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
@@ -172,6 +186,9 @@ SRC
   DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade f-office
 
   test "$(/usr/bin/f-office)" = "f-office 0.12.4"
+  if [ -x /usr/bin/foffice ]; then
+    foffice --version
+  fi
   grep -q "\"theme\":\"dark\"" "$HOME/.config/f-office/config.json"
   test "$(cat "$HOME/brief.docx")" = "user-document-bytes"
 
@@ -213,6 +230,9 @@ REPO
   dnf --disablerepo="*" --enablerepo="f-office" install -y f-office
 
   test "$(/usr/bin/f-office)" = "f-office 0.12.3"
+  if [ -x /usr/bin/foffice ]; then
+    foffice --version
+  fi
   test -f /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
@@ -231,6 +251,9 @@ REPO
   dnf --disablerepo="*" --enablerepo="f-office" upgrade -y --refresh f-office
 
   test "$(/usr/bin/f-office)" = "f-office 0.12.4"
+  if [ -x /usr/bin/foffice ]; then
+    foffice --version
+  fi
   grep -q "\"theme\":\"dark\"" "$HOME/.config/f-office/config.json"
   test "$(cat "$HOME/brief.docx")" = "user-document-bytes"
 

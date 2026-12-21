@@ -25,6 +25,7 @@ LINUX_ICONS_DIR = MACOS_DIR.parent / "linux" / "icons" / "hicolor"
 BUNDLE_NAME = "F-Office"
 BUNDLE_ID = "org.foffice.FOffice"
 EXECUTABLE_NAME = "f-office"
+CLI_EXECUTABLE_NAME = "foffice"
 ICON_FILE_STEM = "F-Office"
 MIN_MACOS_VERSION = "12.0"
 DEFAULT_EPOCH = 1766246400
@@ -113,6 +114,7 @@ def build_app_bundle(
     version: str,
     out_dir: Path,
     *,
+    cli_binary_path: Path | None = None,
     build_version: str | None = None,
     icons_dir: Path = MACOS_ICONS_DIR,
 ) -> Path:
@@ -120,6 +122,12 @@ def build_app_bundle(
     binary_bytes = binary_path.read_bytes()
     if not binary_bytes:
         raise ValueError(f"empty binary: {binary_path}")
+
+    cli_bytes: bytes | None = None
+    if cli_binary_path is not None:
+        cli_bytes = cli_binary_path.read_bytes()
+        if not cli_bytes:
+            raise ValueError(f"empty CLI binary: {cli_binary_path}")
 
     app_dir = out_dir / f"{BUNDLE_NAME}.app"
     if app_dir.exists():
@@ -139,6 +147,11 @@ def build_app_bundle(
     exec_path = macos_dir / EXECUTABLE_NAME
     exec_path.write_bytes(binary_bytes)
     os.chmod(exec_path, 0o755)
+
+    if cli_bytes is not None:
+        cli_exec_path = macos_dir / CLI_EXECUTABLE_NAME
+        cli_exec_path.write_bytes(cli_bytes)
+        os.chmod(cli_exec_path, 0o755)
 
     icns_path = resources_dir / f"{ICON_FILE_STEM}.icns"
     icns_path.write_bytes(build_icns(icons_dir=icons_dir))
@@ -202,6 +215,12 @@ def build_update_archive(app_dir: Path, archive_path: Path, *, mtime: int = DEFA
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=None, help="Compiled macOS f-office binary")
+    parser.add_argument(
+        "--cli-binary",
+        type=Path,
+        default=None,
+        help="Optional compiled headless foffice CLI/MCP sibling binary (bundled into Contents/MacOS/foffice)",
+    )
     parser.add_argument("--version", default=None, help="Bundle short version (e.g. 0.12.3)")
     parser.add_argument("--build-version", default=None, help="Optional CFBundleVersion")
     parser.add_argument("--out-dir", type=Path, default=None, help="Directory to create F-Office.app")
@@ -220,8 +239,15 @@ def main() -> int:
     args = parser.parse_args()
 
     if args.pack_only is not None:
-        if args.binary is not None or args.version is not None or args.out_dir is not None:
-            parser.error("--pack-only cannot be combined with --binary, --version, or --out-dir")
+        if (
+            args.binary is not None
+            or args.cli_binary is not None
+            or args.version is not None
+            or args.out_dir is not None
+        ):
+            parser.error(
+                "--pack-only cannot be combined with --binary, --cli-binary, --version, or --out-dir"
+            )
         if args.archive is None:
             parser.error("--pack-only requires --archive")
         if not args.allow_unsigned:
@@ -243,6 +269,7 @@ def main() -> int:
         args.binary,
         args.version,
         args.out_dir,
+        cli_binary_path=args.cli_binary,
         build_version=args.build_version,
     )
     print(f"built {app_dir}")

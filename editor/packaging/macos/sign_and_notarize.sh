@@ -124,9 +124,27 @@ verify_app_bundle() {
       exit 1
     fi
   fi
+
+  local cli_bin="$target_app/Contents/MacOS/foffice"
+  if [[ -f "$cli_bin" ]]; then
+    local cli_ver
+    cli_ver="$("$cli_bin" --version)"
+    if [[ -n "${EXPECTED_VERSION:-}" && "$cli_ver" != "foffice ${EXPECTED_VERSION}" ]]; then
+      echo "error: $label bundled foffice --version mismatch: expected 'foffice ${EXPECTED_VERSION}', got '$cli_ver'" >&2
+      exit 1
+    fi
+  fi
 }
 
 echo "=== 1. Signing app bundle with hardened runtime ==="
+if [[ -f "$APP_PATH/Contents/MacOS/foffice" ]]; then
+  codesign --force --options runtime --timestamp \
+    --entitlements "$ENTITLEMENTS" \
+    "${CODESIGN_KEYCHAIN_ARGS[@]}" \
+    --sign "$MACOS_SIGN_IDENTITY" \
+    "$APP_PATH/Contents/MacOS/foffice"
+fi
+
 codesign --force --deep --options runtime --timestamp \
   --entitlements "$ENTITLEMENTS" \
   "${CODESIGN_KEYCHAIN_ARGS[@]}" \

@@ -181,8 +181,13 @@ def render_rpm_repo(
     ).encode("utf-8")
 
 
-def collect_common_files(binary_path: Path, assets_dir: Path = ASSETS_DIR) -> list[PackageFile]:
-    """Collects the desktop binary, .desktop entry, and hicolor SVG/PNG icons."""
+def collect_common_files(
+    binary_path: Path,
+    assets_dir: Path = ASSETS_DIR,
+    *,
+    cli_binary_path: Path | None = None,
+) -> list[PackageFile]:
+    """Collects the desktop binary, optional foffice CLI binary, .desktop entry, and hicolor icons."""
     binary_data = binary_path.read_bytes()
     if not binary_data:
         raise ValueError(f"binary is empty: {binary_path}")
@@ -192,6 +197,11 @@ def collect_common_files(binary_path: Path, assets_dir: Path = ASSETS_DIR) -> li
         PackageFile("/usr/bin/f-office", binary_data, 0o755),
         PackageFile("/usr/share/applications/f-office.desktop", desktop_path.read_bytes(), 0o644),
     ]
+    if cli_binary_path is not None:
+        cli_data = cli_binary_path.read_bytes()
+        if not cli_data:
+            raise ValueError(f"CLI binary is empty: {cli_binary_path}")
+        files.append(PackageFile("/usr/bin/foffice", cli_data, 0o755))
 
     svg_path = assets_dir / "icons" / "hicolor" / "scalable" / "apps" / "f-office.svg"
     files.append(
@@ -279,6 +289,7 @@ def build_deb(
     public_key_path: Path,
     output_path: Path,
     *,
+    cli_binary_path: Path | None = None,
     apt_repo_url: str = DEFAULT_APT_REPO_URL,
     assets_dir: Path = ASSETS_DIR,
     mtime: int | None = None,
@@ -291,7 +302,11 @@ def build_deb(
     stamp = source_date_epoch() if mtime is None else mtime
 
     keyring_bytes = dearmor_gpg_key(public_key_path.read_bytes())
-    files = collect_common_files(binary_path, assets_dir=assets_dir)
+    files = collect_common_files(
+        binary_path,
+        assets_dir=assets_dir,
+        cli_binary_path=cli_binary_path,
+    )
     files.extend(
         [
             PackageFile(
@@ -508,6 +523,7 @@ def build_rpm(
     public_key_path: Path,
     output_path: Path,
     *,
+    cli_binary_path: Path | None = None,
     release: str = "1",
     rpm_repo_url: str = DEFAULT_RPM_REPO_URL,
     rpm_gpgkey_url: str = DEFAULT_RPM_GPGKEY_URL,
@@ -525,7 +541,11 @@ def build_rpm(
     stamp = source_date_epoch() if mtime is None else mtime
 
     armored_key = armor_gpg_key(public_key_path.read_bytes())
-    files = collect_common_files(binary_path, assets_dir=assets_dir)
+    files = collect_common_files(
+        binary_path,
+        assets_dir=assets_dir,
+        cli_binary_path=cli_binary_path,
+    )
     files.extend(
         [
             PackageFile(
@@ -880,6 +900,12 @@ def verify_rpm_signature(rpm_path: Path, keyring_path: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path, help="Compiled f-office desktop binary")
+    parser.add_argument(
+        "--cli-binary",
+        type=Path,
+        default=None,
+        help="Optional compiled headless foffice CLI/MCP binary (installed as /usr/bin/foffice)",
+    )
     parser.add_argument("--version", required=True, help="Package version (e.g. 0.12.3)")
     parser.add_argument("--arch", required=True, help="Target arch (amd64/x86_64 or arm64/aarch64)")
     parser.add_argument("--public-key", required=True, type=Path, help="Public GPG key (.asc or .gpg)")
@@ -908,6 +934,7 @@ def main() -> int:
             args.arch,
             args.public_key,
             deb_out,
+            cli_binary_path=args.cli_binary,
             apt_repo_url=args.apt_repo_url,
         )
         print(f"built {deb_out}")
@@ -921,6 +948,7 @@ def main() -> int:
             args.arch,
             args.public_key,
             rpm_out,
+            cli_binary_path=args.cli_binary,
             release=args.release,
             rpm_repo_url=args.rpm_repo_url,
             rpm_gpgkey_url=args.rpm_gpgkey_url,
