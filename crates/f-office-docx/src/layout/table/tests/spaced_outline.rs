@@ -242,7 +242,7 @@ fn aligns_spaced_closing_outline_foot_and_odd_dot_right_side_under_inner_edges()
             target,
         )
         .list;
-        let reds: Vec<_> = list.pages()[0]
+        let crimson: Vec<_> = list.pages()[0]
             .items()
             .iter()
             .filter_map(|item| match item {
@@ -250,10 +250,18 @@ fn aligns_spaced_closing_outline_foot_and_odd_dot_right_side_under_inner_edges()
                 _ => None,
             })
             .collect();
-        let x0 = reds.iter().map(|r| r.x.units()).min().unwrap();
-        let x1 = reds.iter().map(|r| (r.x + r.width).units()).max().unwrap();
-        let y0 = reds.iter().map(|r| r.y.units()).min().unwrap();
-        let y1 = reds.iter().map(|r| (r.y + r.height).units()).max().unwrap();
+        let x0 = crimson.iter().map(|r| r.x.units()).min().unwrap();
+        let x1 = crimson
+            .iter()
+            .map(|r| (r.x + r.width).units())
+            .max()
+            .unwrap();
+        let y0 = crimson.iter().map(|r| r.y.units()).min().unwrap();
+        let y1 = crimson
+            .iter()
+            .map(|r| (r.y + r.height).units())
+            .max()
+            .unwrap();
         (x0, x1, y0, y1)
     };
     let box_bdr = |val: &str, sz: u32| {
@@ -302,8 +310,8 @@ fn aligns_spaced_closing_outline_foot_and_odd_dot_right_side_under_inner_edges()
         r#"<w:bidiVisual/><w:tblW w:w="8640" w:type="dxa"/><w:tblCellSpacing w:w="80" w:type="dxa"/>{}"#,
         box_bdr("double", 12)
     );
-    let (r12a_x0, r12a_x1, _, _) = border_bounds(&rtl12_8800, &[2933, 2933, 2934]);
-    let (r12b_x0, r12b_x1, _, _) = border_bounds(&rtl12_8640, &[2880, 2880, 2880]);
-    assert_eq!((r12a_x1 - r12a_x0) / dot600, 3703);
-    assert_eq!((r12b_x1 - r12b_x0) / dot600, 3636);
+    let (wide_x0, wide_x1, _, _) = border_bounds(&rtl12_8800, &[2933, 2933, 2934]);
+    let (narrow_x0, narrow_x1, _, _) = border_bounds(&rtl12_8640, &[2880, 2880, 2880]);
+    assert_eq!((wide_x1 - wide_x0) / dot600, 3703);
+    assert_eq!((narrow_x1 - narrow_x0) / dot600, 3636);
 }

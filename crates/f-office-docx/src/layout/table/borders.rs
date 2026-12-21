@@ -713,7 +713,7 @@ impl Layout<'_> {
             let origin_shift = spaced_rtl_shift(
                 &device,
                 slot.edge,
-                slot.right_to_left,
+                gaps.right_to_left,
                 gaps.spacing > Length::ZERO,
                 true,
             );
@@ -770,7 +770,7 @@ impl Layout<'_> {
     /// cells' content down to `bottom`. The lines lie inside the box, the bottom line below
     /// `bottom`, and each edge of the box goes to the device grid toward the inside of the box.
     /// Where the target places such lines by their inner edges
-    /// ([`decisions::cell_box_inner_edges`]), each line goes where [`inner_edges`] puts it, and
+    /// ([`decisions::cell_box_inner_edges`]), each line goes where [`inner_edges_at`] puts it, and
     /// the box runs from the outer edge of one line to that of the other.
     /// Where the target paints such a box in pieces with a square or nested corner at each corner
     /// ([`decisions::spaced_box_corner_squares`]), it paints them as [`Self::box_pieces`] says,
@@ -3740,8 +3740,9 @@ fn inner_edges(
     )
 }
 
-/// Same as [`inner_edges`], adding `origin_shift` after rounding `left` and `right` to whole
-/// twips so spaced right-to-left tables step across from their device-snapped left edge.
+/// Places a spaced cell's four box lines from their inner edges, adding `origin_shift` after
+/// rounding `left` and `right` to whole twips so spaced right-to-left tables step across from
+/// their device-snapped left edge.
 fn inner_edges_at(
     device: &Device,
     (borders, margins): (&Sides<Option<Border>>, &Sides<Length>),
