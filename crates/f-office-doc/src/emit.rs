@@ -1228,10 +1228,27 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     let _ = write!(xml, "<w:lvl w:ilvl=\"{}\">", lvl.ilvl);
     let _ = write!(xml, "<w:start w:val=\"{}\"/>", lvl.start_at.max(0));
     let _ = write!(xml, "<w:numFmt w:val=\"{}\"/>", ooxml_num_fmt(lvl.nfc));
+    if let Some(restart) = lvl.lvl_restart {
+        let _ = write!(xml, "<w:lvlRestart w:val=\"{restart}\"/>");
+    }
+    if let Some(istd) = lvl.p_style_istd
+        && let Some(id) = styles.style_id(istd)
+    {
+        let _ = write!(xml, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
+    }
+    if lvl.is_legal {
+        xml.push_str("<w:isLgl/>");
+    }
     let _ = write!(xml, "<w:suff w:val=\"{}\"/>", ooxml_list_suff(lvl.follow));
     let _ = write!(xml, "<w:lvlText w:val=\"{}\"/>", escaped(&lvl.lvl_text));
     let jc = ooxml_jc(lvl.jc).unwrap_or("left");
     let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
+    if let Some((space, indent)) = lvl.legacy {
+        let _ = write!(
+            xml,
+            "<w:legacy w:legacy=\"1\" w:legacySpace=\"{space}\" w:legacyIndent=\"{indent}\"/>"
+        );
+    }
     let mut ppr = String::new();
     emit_tabs(&mut ppr, &lvl.para.tabs);
     emit_indent(&mut ppr, &lvl.para, lvl.para.bidi.unwrap_or(false));

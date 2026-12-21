@@ -214,39 +214,36 @@ fn emit_field(
         return;
     }
 
-    let checkbox = instr_text
-        .trim()
-        .eq_ignore_ascii_case("FORMCHECKBOX")
-        .then(|| resolve_form_checkbox(doc, instr_slice))
-        .flatten();
-    let begin_rpr = field.first().map(|&pc| {
-        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
-        let props = doc.chpx.props_at(pc.fc, p_grp);
-        let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
-        let mut s = String::new();
-        emit_rpr(&mut s, &props, &doc.fonts, &doc.styles, base);
-        s
-    });
+    let begin_rpr = rpr_for_char(doc, field.first().copied(), para_istd);
+    let instr_rpr = rpr_for_char(doc, instr_slice.first().copied(), para_istd);
+    let end_rpr = rpr_for_char(doc, field.last().copied(), para_istd);
 
-    if let Some((cb, cb_props)) = checkbox {
-        let base = doc.styles.inherited_toggles(Some(para_istd), cb_props.istd);
-        let mut rpr = String::new();
-        emit_rpr(&mut rpr, &cb_props, &doc.fonts, &doc.styles, base);
-        emit_checkbox_field(xml, &rpr, &instr_text, cb);
+    if try_emit_form_checkbox(
+        xml,
+        doc,
+        (&instr_text, instr_slice, para_istd),
+        (&begin_rpr, &instr_rpr, &end_rpr),
+    ) {
         return;
     }
 
-    let rpr = begin_rpr.as_deref().unwrap_or("");
-    let _ = write!(xml, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>");
+    let _ = write!(
+        xml,
+        "<w:r>{begin_rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>"
+    );
     if !instr_text.is_empty() {
         let _ = write!(
             xml,
-            "<w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+            "<w:r>{instr_rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
             escaped(&instr_text)
         );
     }
-    if sep_pos.is_some() {
-        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
+    if let Some(pos) = sep_pos {
+        let sep_rpr = rpr_for_char(doc, inner.get(pos).copied(), para_istd);
+        let _ = write!(
+            xml,
+            "<w:r>{sep_rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>"
+        );
         emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
     } else if instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN")
         && let Some((selected, props)) = resolve_form_dropdown(doc, instr_slice)
@@ -260,7 +257,47 @@ fn emit_field(
             escaped(&selected)
         );
     }
-    xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+    let _ = write!(
+        xml,
+        "<w:r>{end_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
+    );
+}
+
+fn try_emit_form_checkbox(
+    xml: &mut String,
+    doc: &DocModel,
+    (instr_text, instr_slice, para_istd): (&str, &[PieceChar], u16),
+    (begin_rpr, instr_rpr, end_rpr): (&str, &str, &str),
+) -> bool {
+    if !instr_text.trim().eq_ignore_ascii_case("FORMCHECKBOX") {
+        return false;
+    }
+    let Some((cb, cb_props)) = resolve_form_checkbox(doc, instr_slice) else {
+        return false;
+    };
+    let mut fallback = String::new();
+    let cb_rpr = if begin_rpr.is_empty() {
+        let base = doc.styles.inherited_toggles(Some(para_istd), cb_props.istd);
+        emit_rpr(&mut fallback, &cb_props, &doc.fonts, &doc.styles, base);
+        fallback.as_str()
+    } else {
+        begin_rpr
+    };
+    let tail_rpr = if end_rpr.is_empty() { cb_rpr } else { end_rpr };
+    emit_checkbox_field(xml, (cb_rpr, instr_rpr, tail_rpr), instr_text, cb);
+    true
+}
+
+fn rpr_for_char(doc: &DocModel, pc: Option<PieceChar>, para_istd: u16) -> String {
+    let Some(pc) = pc else {
+        return String::new();
+    };
+    let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+    let props = doc.chpx.props_at(pc.fc, p_grp);
+    let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
+    let mut s = String::new();
+    emit_rpr(&mut s, &props, &doc.fonts, &doc.styles, base);
+    s
 }
 
 #[derive(Clone, Copy)]
@@ -270,10 +307,15 @@ struct FormCheckBox {
     checked: bool,
 }
 
-fn emit_checkbox_field(xml: &mut String, rpr: &str, instr_text: &str, cb: FormCheckBox) {
+fn emit_checkbox_field(
+    xml: &mut String,
+    (begin_rpr, instr_rpr, end_rpr): (&str, &str, &str),
+    instr_text: &str,
+    cb: FormCheckBox,
+) {
     let _ = write!(
         xml,
-        "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox>"
+        "<w:r>{begin_rpr}<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox>"
     );
     if let Some(hps) = cb.size_hps {
         let _ = write!(xml, "<w:size w:val=\"{hps}\"/>");
@@ -284,8 +326,8 @@ fn emit_checkbox_field(xml: &mut String, rpr: &str, instr_text: &str, cb: FormCh
         xml,
         "<w:default w:val=\"{}\"/><w:checked w:val=\"{}\"/>\
          </w:checkBox></w:ffData></w:fldChar></w:r>\
-         <w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>\
-         <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+         <w:r>{instr_rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>\
+         <w:r>{end_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>",
         u8::from(cb.default_checked),
         u8::from(cb.checked),
         escaped(instr_text)

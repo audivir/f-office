@@ -15,6 +15,14 @@ pub(crate) struct ListLevel {
     pub(crate) start_at: i32,
     pub(crate) nfc: u8,
     pub(crate) jc: u8,
+    /// Legal-style numbering (`LVLF.fLegal`, `<w:isLgl/>`).
+    pub(crate) is_legal: bool,
+    /// Optional restart level override (`Some(0)` for `fNoRestart`, or `ilvlRestartLim`).
+    pub(crate) lvl_restart: Option<u8>,
+    /// Linked paragraph style `istd` from `LSTF.rgistdPara[ilvl]`.
+    pub(crate) p_style_istd: Option<u16>,
+    /// Legacy Word 6.0 list spacing `(dxaSpace, dxaIndent)` when `LVLF.fWord6` is set.
+    pub(crate) legacy: Option<(i32, i32)>,
     /// `0=tab`, `1=space`, `2=nothing`.
     pub(crate) follow: u8,
     /// OOXML level text (e.g. `"%1."`, `"\u{2022}"`).
@@ -91,20 +99,25 @@ fn parse_plf_lst(data: &[u8]) -> Result<Vec<AbstractList>, Error> {
         let rec = slice(data, pos, LSTF_SIZE, "LSTF out of bounds")?;
         pos += LSTF_SIZE;
         let lsid = read_i32(rec, 0, "LSTF lsid")?;
+        let mut rg_istd = [0x0FFFu16; 9];
+        for (k, slot) in rg_istd.iter_mut().enumerate() {
+            *slot = read_u16(rec, 8 + k * 2, "LSTF rgistdPara")?;
+        }
         let flags = read_u8(rec, 26, "LSTF flags")?;
         let level_count = if (flags & 0x01) != 0 { 1usize } else { 9usize };
-        lstf_meta.push((idx, lsid, level_count));
+        lstf_meta.push((idx, lsid, level_count, rg_istd));
     }
 
     let mut abstracts = Vec::with_capacity(c_lst);
-    for (idx, lsid, level_count) in lstf_meta {
+    for (idx, lsid, level_count, rg_istd) in lstf_meta {
         let mut levels = Vec::with_capacity(level_count);
         for lvl_i in 0..level_count {
             if pos + LVLF_SIZE > data.len() {
                 break;
             }
             let level_idx = u8::try_from(lvl_i).unwrap_or(0);
-            let level = parse_lvl(data, &mut pos, level_idx)?;
+            let linked_istd = rg_istd.get(lvl_i).copied().filter(|&id| id != 0x0FFF);
+            let level = parse_lvl(data, &mut pos, level_idx, linked_istd)?;
             levels.push(level);
         }
         abstracts.push(AbstractList {
@@ -116,16 +129,35 @@ fn parse_plf_lst(data: &[u8]) -> Result<Vec<AbstractList>, Error> {
     Ok(abstracts)
 }
 
-fn parse_lvl(data: &[u8], pos: &mut usize, ilvl: u8) -> Result<ListLevel, Error> {
+fn parse_lvl(
+    data: &[u8],
+    pos: &mut usize,
+    ilvl: u8,
+    p_style_istd: Option<u16>,
+) -> Result<ListLevel, Error> {
     let hdr = slice(data, *pos, LVLF_SIZE, "LVLF out of bounds")?;
     *pos += LVLF_SIZE;
 
     let start_at = read_i32(hdr, 0, "LVLF iStartAt")?;
     let nfc = read_u8(hdr, 4, "LVLF nfc")?;
-    let jc = read_u8(hdr, 5, "LVLF jc")? & 0x03;
+    let bits5 = read_u8(hdr, 5, "LVLF bits5")?;
+    let jc = bits5 & 0x03;
+    let is_legal = (bits5 & 0x04) != 0;
+    let no_restart = (bits5 & 0x08) != 0;
+    let is_word6 = (bits5 & 0x20) != 0;
     let follow = read_u8(hdr, 15, "LVLF ixchFollow")?;
+    let dxa_space = read_i32(hdr, 16, "LVLF dxaSpace")?;
+    let dxa_indent = read_i32(hdr, 20, "LVLF dxaIndent")?;
     let cb_chpx = usize::from(read_u8(hdr, 24, "LVLF cbGrpprlChpx")?);
     let cb_papx = usize::from(read_u8(hdr, 25, "LVLF cbGrpprlPapx")?);
+    let restart_lim = read_u8(hdr, 26, "LVLF ilvlRestartLim")?;
+    let lvl_restart = if no_restart {
+        Some(0)
+    } else if restart_lim > 0 {
+        Some(restart_lim)
+    } else {
+        None
+    };
 
     let papx_bytes = slice(data, *pos, cb_papx, "LVL grpprlPapx out of bounds")?;
     *pos += cb_papx;
@@ -143,6 +175,10 @@ fn parse_lvl(data: &[u8], pos: &mut usize, ilvl: u8) -> Result<ListLevel, Error>
         start_at,
         nfc,
         jc,
+        is_legal,
+        lvl_restart,
+        p_style_istd,
+        legacy: is_word6.then_some((dxa_space, dxa_indent)),
         follow,
         lvl_text,
         para,
@@ -213,7 +249,7 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
                 let f_start_at = (flags & 0x10) != 0;
                 let f_formatting = (flags & 0x20) != 0;
                 let level = if f_formatting && pos + LVLF_SIZE <= data.len() {
-                    parse_lvl(data, &mut pos, ilvl).ok()
+                    parse_lvl(data, &mut pos, ilvl, None).ok()
                 } else {
                     None
                 };
@@ -233,7 +269,7 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
     Ok(overrides)
 }
 
-/// Maps `[MS-DOC]` `nfc` number format code (section 2.9.150) to OOXML `w:numFmt/@w:val`.
+/// Maps `[MS-DOC]` `nfc` number format code (`MSONFC`, section 2.9.150) to OOXML `w:numFmt/@w:val`.
 pub(crate) const fn ooxml_num_fmt(nfc: u8) -> &'static str {
     match nfc {
         1 => "upperRoman",
@@ -241,8 +277,48 @@ pub(crate) const fn ooxml_num_fmt(nfc: u8) -> &'static str {
         3 => "upperLetter",
         4 => "lowerLetter",
         5 => "ordinal",
+        6 => "cardinalText",
+        7 => "ordinalText",
+        9 => "chicago",
+        10 => "ideographDigital",
+        11 => "japaneseCounting",
+        12 => "aiueo",
+        13 => "iroha",
+        14 => "decimalFullWidth",
+        15 => "decimalHalfWidth",
+        16 => "japaneseLegal",
+        17 => "japaneseDigitalTenThousand",
+        18 => "decimalEnclosedCircle",
+        19 => "decimalFullWidth2",
+        20 => "aiueoFullWidth",
+        21 => "irohaFullWidth",
         22 => "decimalZero",
         23 => "bullet",
+        30 => "ideographTraditional",
+        31 => "ideographZodiac",
+        32 => "ideographZodiacTraditional",
+        33 => "taiwaneseCounting",
+        34 => "ideographLegalTraditional",
+        35 => "taiwaneseCountingThousand",
+        36 => "taiwaneseDigital",
+        37 => "chineseCounting",
+        38 => "chineseLegalSimplified",
+        39 => "chineseCountingThousand",
+        41 => "koreanDigital",
+        42 => "koreanCounting",
+        43 => "koreanLegal",
+        44 => "koreanDigital2",
+        45 => "hebrew1",
+        46 => "arabicAlpha",
+        47 => "hebrew2",
+        48 => "arabicAbjad",
+        53 => "thaiLetters",
+        54 => "thaiNumbers",
+        55 => "thaiCounting",
+        56 => "vietnameseCounting",
+        57 => "numberInDash",
+        58 => "russianLower",
+        59 => "russianUpper",
         255 => "none",
         _ => "decimal",
     }
