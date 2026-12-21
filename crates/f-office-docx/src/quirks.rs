@@ -10053,6 +10053,25 @@ pub enum MarkShrinkSwitch {
 }
 quirk!(MarkShrinkSwitch: WithEastAsianLayout, SpacingControlAlone);
 
+/// Where the automatic spaces between East Asian text and Latin letters or digits
+/// (`w:autoSpaceDE`, `w:autoSpaceDN`) of a justified line shrink so that the line takes one more
+/// word, as far as they would under `w:characterSpacingControl` `compressPunctuation`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoSpaceShrink {
+    /// Only where the line's punctuation marks shrink too. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WithMarks,
+    /// Also under every other spacing control, where the marks keep their width, in a document
+    /// whose justified lines alone shrink their marks (from compatibility mode 15).
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AnySpacingControl,
+}
+quirk!(AutoSpaceShrink: WithMarks, AnySpacingControl);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12058,6 +12077,8 @@ pub struct Quirks {
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
     pub(crate) mark_shrink_switch: MarkShrinkSwitch,
+    /// See [`AutoSpaceShrink`].
+    pub(crate) auto_space_shrink: AutoSpaceShrink,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -12529,6 +12550,7 @@ pub const NAMES: &[&str] = &[
     OpeningHalfAfterTab::NAME,
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
+    AutoSpaceShrink::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -13040,6 +13062,7 @@ impl Quirks {
             opening_half_after_tab: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
+            auto_space_shrink: one(variant)?,
         })
     }
 }
@@ -13519,6 +13542,7 @@ impl Quirks {
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
+            |quirks| chosen(quirks.auto_space_shrink),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

@@ -1172,6 +1172,8 @@ pub enum BlankMarks {
     Japanese,
     /// The closing and opening marks but the exclamation mark: Traditional Chinese.
     Traditional,
+    /// No mark: the marks keep their width, and only the line's automatic spaces shrink.
+    None,
 }
 
 impl BlankMarks {
@@ -1187,19 +1189,27 @@ impl BlankMarks {
 
     /// Whether `ch` carries a blank half after it: a closing mark, the Latin-1 middle dot (`·`)
     /// in Simplified Chinese, and the Katakana middle dot (`・`) in Japanese. The exclamation
-    /// mark has none in Japanese and Traditional Chinese.
+    /// mark has none in Japanese and Traditional Chinese, and no mark has one under
+    /// [`Self::None`].
     #[must_use]
     pub fn closing(self, ch: char) -> bool {
         match self {
             Self::All => closing_mark(ch) || ch == '\u{00B7}',
             Self::Japanese => (closing_mark(ch) && ch != EXCLAMATION_MARK) || middle_dot(ch),
             Self::Traditional => closing_mark(ch) && ch != EXCLAMATION_MARK,
+            Self::None => false,
         }
     }
 
-    /// Whether `ch` carries a blank half: [`Self::closing`], or an opening mark.
+    /// Whether `ch` carries a blank half before it: an opening mark, except under [`Self::None`].
+    #[must_use]
+    pub fn opening(self, ch: char) -> bool {
+        self != Self::None && opening_mark(ch)
+    }
+
+    /// Whether `ch` carries a blank half: [`Self::closing`], or [`Self::opening`].
     fn has_half(self, ch: char) -> bool {
-        self.closing(ch) || opening_mark(ch)
+        self.closing(ch) || self.opening(ch)
     }
 }
 
@@ -9838,6 +9848,16 @@ mod tests {
             mk('-', 60, crate::text::SpaceKind::Free),
         ];
         assert_eq!(texts(&in_dashes, &keep), ["- 10 -"]);
+    }
+
+    #[test]
+    fn no_mark_carries_a_blank_half_where_the_marks_keep_their_width() {
+        for ch in ['，', '。', '」', '「', '（', '\u{00B7}'] {
+            assert!(!super::BlankMarks::None.has_half(ch), "{ch}");
+            assert!(super::BlankMarks::All.has_half(ch), "{ch}");
+        }
+        assert!(super::BlankMarks::All.opening('「'));
+        assert!(!super::BlankMarks::All.opening('」'));
     }
 
     #[test]

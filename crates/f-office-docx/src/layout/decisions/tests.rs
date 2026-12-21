@@ -7,10 +7,10 @@ use super::{
     fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
     inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
     lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
-    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_marks,
-    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
-    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
-    wraps_upward,
+    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_auto_space_alone,
+    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
+    translucent_paint, upright_across, upright_along, upright_form, vinculum_rounding,
+    vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -22,8 +22,8 @@ use crate::lines::{EndSpaceFit, OpeningWithoutHalf, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
-    AlignedCheckBoxEnd, AreaShare, BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
-    ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
+    AlignedCheckBoxEnd, AreaShare, AutoSpaceShrink, BoxTextTop, CellTopBand, ChartDisplayUnits,
+    ChartSliceOutline, ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
     EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
     FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
     InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
@@ -623,6 +623,30 @@ fn shrinks_the_marks_of_every_line_before_mode_15_only_under_every_line() {
         &justified,
         rules(CompatibilityMode::Mode14)
     ));
+}
+
+#[test]
+fn automatic_spaces_shrink_without_the_marks_from_mode_15_only_under_any_spacing_control() {
+    let base = Profile::base();
+    let any = base
+        .with_variant(AutoSpaceShrink::AnySpacingControl)
+        .with_variant(MarkShrinkBefore15::EveryLine)
+        .quirks();
+    let with_marks = base.with_variant(AutoSpaceShrink::WithMarks).quirks();
+    let rules = |mode| ModeRules::of(mode);
+    assert!(shrinks_auto_space_alone(
+        &any,
+        rules(CompatibilityMode::Mode15)
+    ));
+    // Before mode 15 the lines of every alignment shrink their marks, and nothing shrinks
+    // without them.
+    assert!(!shrinks_auto_space_alone(
+        &any,
+        rules(CompatibilityMode::Mode14)
+    ));
+    for mode in [CompatibilityMode::Mode14, CompatibilityMode::Mode15] {
+        assert!(!shrinks_auto_space_alone(&with_marks, rules(mode)));
+    }
 }
 
 /// A clustered column chart of one series of the value 2,000,000, whose value axis writes the

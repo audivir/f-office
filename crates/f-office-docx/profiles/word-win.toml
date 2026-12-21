@@ -2811,6 +2811,13 @@ value = "InDocument"
 [quirks.MarkShrinkSwitch]
 value = "SpacingControlAlone"
 
+# From compatibility mode 15, the automatic spaces between East Asian text and Latin letters or
+# digits of a justified line shrink so that the line takes one more word under every
+# characterSpacingControl, as under compressPunctuation, while the punctuation marks keep their
+# width where the spacing control does not compress them.
+[quirks.AutoSpaceShrink]
+value = "AnySpacingControl"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

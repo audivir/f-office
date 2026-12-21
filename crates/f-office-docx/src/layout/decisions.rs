@@ -24,6 +24,7 @@ use crate::params;
 use crate::props::{
     Anchor, Border, DashStyle, HtmlAutoSpacing, Kashidas, LineSpacing, ParaProps, RunProps,
 };
+use crate::quirks::AutoSpaceShrink;
 use crate::quirks::BarStructureDots;
 use crate::quirks::ClosingDashStart;
 use crate::quirks::EndnoteSeparatorKeep;
@@ -617,6 +618,22 @@ pub(in crate::layout) fn shrinks_marks(
         MarkShrinkSwitch::SpacingControlAlone => spacing_control,
     };
     switch == crate::styles::Punctuation::Compressed
+}
+
+/// Whether the automatic spaces between East Asian text and Latin letters or digits of a
+/// justified line may shrink so that the line takes one more word, as far as they would under
+/// `compressPunctuation`, where the line's punctuation marks keep their width, in a document of
+/// the compatibility mode whose `rules` are given: never under `AutoSpaceShrink::WithMarks`,
+/// and under `AutoSpaceShrink::AnySpacingControl` where only justified lines shrink their marks
+/// ([`PunctuationShrink::JustifiedWithEndBlank`], from compatibility mode 15).
+pub(in crate::layout) fn shrinks_auto_space_alone(quirks: &Quirks, rules: ModeRules) -> bool {
+    match quirks.auto_space_shrink {
+        AutoSpaceShrink::WithMarks => false,
+        // quirk: AutoSpaceShrink::AnySpacingControl (src/quirks.rs)
+        AutoSpaceShrink::AnySpacingControl => {
+            punctuation_shrink(quirks, rules) == PunctuationShrink::JustifiedWithEndBlank
+        }
+    }
 }
 
 /// What the target's line breaking does with tabs and footnote references, in a document of the

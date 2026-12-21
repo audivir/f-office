@@ -2193,6 +2193,11 @@ value = "Always"
 [quirks.MarkShrinkSwitch]
 value = "WithEastAsianLayout"
 
+# The automatic spaces between East Asian text and Latin letters or digits of a justified line
+# shrink so that the line takes one more word only where its punctuation marks shrink too.
+[quirks.AutoSpaceShrink]
+value = "WithMarks"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when

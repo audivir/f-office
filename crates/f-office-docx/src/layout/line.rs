@@ -519,6 +519,18 @@ impl Layout<'_> {
             && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
     }
 
+    /// Whether a justified line of this document shrinks its East Asian automatic spaces so that
+    /// it takes one more word while its punctuation marks keep their width: its marks do not
+    /// shrink ([`Self::compresses_punctuation`]), the target shrinks the automatic spaces alone in
+    /// the document's compatibility mode ([`decisions::shrinks_auto_space_alone`]), its justified
+    /// lines justify as lines of East Asian text, and its East Asian script is not Korean.
+    pub(super) fn compresses_auto_space_alone(&self) -> bool {
+        !self.compresses_punctuation()
+            && decisions::shrinks_auto_space_alone(&self.context.quirks, self.settings.mode_rules)
+            && self.justifies_east_asian()
+            && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
+    }
+
     /// Whether the document's justified lines spread their room over the gaps between
     /// ideographs and may compress their punctuation, as lines of East Asian text: from what
     /// `w:docDefaults` declares in its East Asian font slot and whether the document uses that
@@ -548,11 +560,14 @@ impl Layout<'_> {
             )
     }
 
-    /// Which sides of the document's compressed marks give up their share: in Traditional
-    /// Chinese, `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on
-    /// both sides (and `・` counts as a compressible blank half); other scripts use each mark's
-    /// blank half.
+    /// Which sides of the document's compressed marks give up their share: none where only the
+    /// automatic spaces shrink ([`Self::compresses_auto_space_alone`]); in Traditional Chinese,
+    /// `，、。；：` split equally on both sides; in Japanese, `：；・` split equally on both sides
+    /// (and `・` counts as a compressible blank half); other scripts use each mark's blank half.
     fn mark_sides(&self) -> MarkSides {
+        if self.compresses_auto_space_alone() {
+            return MarkSides::None;
+        }
         match self.east_asian_punctuation_script() {
             Some(EastAsianScript::Traditional) => MarkSides::Centered,
             Some(EastAsianScript::Japanese) => MarkSides::Japanese,
@@ -645,7 +660,7 @@ impl Layout<'_> {
         free: Length,
         last: bool,
     ) -> EastAsianSteps {
-        let compressed = self.compresses_punctuation();
+        let compressed = self.compresses_punctuation() || self.compresses_auto_space_alone();
         let shrink_mode =
             decisions::punctuation_shrink(&self.context.quirks, self.settings.mode_rules);
         let every_line = compressed && shrink_mode == decisions::PunctuationShrink::EveryLine;

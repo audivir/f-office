@@ -477,7 +477,7 @@ fn open_glyph(line: &Line, index: usize) -> Option<char> {
 fn blank_halves_before(line: &Line, index: usize, sides: MarkSides) -> i64 {
     let closing =
         index > 0 && open_glyph(line, index - 1).is_some_and(|ch| sides.has_trailing_half(ch));
-    let opening = open_glyph(line, index).is_some_and(crate::lines::opening_mark);
+    let opening = open_glyph(line, index).is_some_and(|ch| sides.has_leading_half(ch));
     i64::from(closing) + i64::from(opening)
 }
 
@@ -874,13 +874,16 @@ pub(in crate::layout) enum MarkSides {
     /// half of its share on each side (Traditional Chinese); the other marks give it up on their
     /// blank half.
     Centered,
+    /// No mark gives up anything: the marks keep their width, and only the line's automatic
+    /// spaces shrink.
+    None,
 }
 
 impl MarkSides {
     /// Whether `ch` splits its compression shrink equally on its left and right sides.
     const fn splits(self, ch: char) -> bool {
         match self {
-            Self::BlankHalf => false,
+            Self::BlankHalf | Self::None => false,
             Self::Japanese => crate::lines::japanese_centered_mark(ch),
             Self::Centered => crate::lines::centered_mark(ch),
         }
@@ -892,6 +895,7 @@ impl MarkSides {
             Self::BlankHalf => crate::lines::BlankMarks::All,
             Self::Japanese => crate::lines::BlankMarks::Japanese,
             Self::Centered => crate::lines::BlankMarks::Traditional,
+            Self::None => crate::lines::BlankMarks::None,
         }
     }
 
@@ -899,6 +903,12 @@ impl MarkSides {
     /// ([`crate::lines::BlankMarks::closing`]).
     fn has_trailing_half(self, ch: char) -> bool {
         self.marks().closing(ch)
+    }
+
+    /// Whether `ch` carries a compressible blank half counted before it
+    /// ([`crate::lines::BlankMarks::opening`]).
+    fn has_leading_half(self, ch: char) -> bool {
+        self.marks().opening(ch)
     }
 }
 
@@ -931,7 +941,7 @@ pub(in crate::layout) fn inner_mark_shrink_leading(
     if let Some(s) = split_mark_shrink(line, index, shrink, sides) {
         s.div_toward_zero(2)
     } else if let Some((ch, half)) = open_glyph_half(line, index)
-        && crate::lines::opening_mark(ch)
+        && sides.has_leading_half(ch)
     {
         shrink.for_half(half)
     } else {
@@ -1560,7 +1570,7 @@ fn inner_blank_half_capacity(line: &Line, sides: MarkSides) -> Length {
             cap += half;
         }
         if let Some((ch, half)) = open_glyph_half(line, index)
-            && crate::lines::opening_mark(ch)
+            && sides.has_leading_half(ch)
         {
             cap += half;
         }

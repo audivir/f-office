@@ -2740,6 +2740,16 @@ fn inner_blank_halves_give_up_the_overrun_and_a_last_closing_mark_keeps_its_half
 }
 
 #[test]
+fn no_mark_gives_up_its_half_where_the_marks_keep_their_width() {
+    let line = line_of;
+    let u = Length::from_units;
+    for text in ["永、永、永、", "永「永、永"] {
+        assert_eq!(compressed_marks(&line(text), u(-20), MarkSides::None), None);
+        assert_eq!(end_mark_blank(&line(text), MarkSides::None), u(0));
+    }
+}
+
+#[test]
 fn the_blank_after_an_end_marks_ink_is_half_its_em_or_a_quarter_when_it_is_centered() {
     let u = Length::from_units;
     // Each glyph of `line_of` is 10 wide, with an em of 10.

@@ -2727,9 +2727,12 @@ impl Layout<'_> {
     /// without the ratio rule, where [`decisions::shrinks_marks_of_every_line`] says so), plus
     /// trailing closing-mark
     /// blank-half trimming in compatibility modes before `TRAILING_PUNCTUATION_TRIM_MODE`
-    /// regardless of alignment.
+    /// regardless of alignment. Where only the automatic spaces shrink
+    /// ([`Self::compresses_auto_space_alone`]), the marks give no blank half
+    /// ([`crate::lines::BlankMarks::None`]).
     fn line_punctuation(&self, props: &ParaProps) -> Option<crate::lines::Compression> {
-        if !self.compresses_punctuation() {
+        let marks_shrink = self.compresses_punctuation();
+        if !marks_shrink && !self.compresses_auto_space_alone() {
             return None;
         }
         let justified = props.justifies_lines();
@@ -2760,7 +2763,11 @@ impl Layout<'_> {
             } else {
                 0
             },
-            marks: crate::lines::BlankMarks::of(script),
+            marks: if marks_shrink {
+                crate::lines::BlankMarks::of(script)
+            } else {
+                crate::lines::BlankMarks::None
+            },
             trailing_trim,
             cap: if every_line {
                 crate::lines::ShrinkCap::Line
