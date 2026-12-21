@@ -66,6 +66,7 @@ use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::NarrowBaseText;
+use crate::quirks::NestedCellFill;
 use crate::quirks::NestedPercentWidth;
 use crate::quirks::OpeningHalfAfterTab;
 use crate::quirks::OutsideCellDrawings;
@@ -1946,6 +1947,17 @@ impl TableRules {
             // quirk: CellClipStart::FirstParagraph (src/quirks.rs)
             CellClipStart::FirstParagraph if exact => ClipOpening::FirstBlock,
             CellClipStart::FirstParagraph => ClipOpening::AfterLead,
+        }
+    }
+
+    /// The shading that a cell of a nested table takes from `held`, the shading of the cell
+    /// that holds its table, where its own shading and its table style give it none: `held`
+    /// (`NestedCellFill::HoldingCell`), or none (`OwnOnly`).
+    pub(in crate::layout) fn held_shading<T>(self, held: Option<T>) -> Option<T> {
+        match self.0.nested_cell_fill {
+            NestedCellFill::OwnOnly => None,
+            // quirk: NestedCellFill::HoldingCell (src/quirks.rs)
+            NestedCellFill::HoldingCell => held,
         }
     }
 

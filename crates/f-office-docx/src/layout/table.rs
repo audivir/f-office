@@ -133,6 +133,9 @@ struct Slot<'t> {
     style: TableStyle,
     /// The shading that the cell's fill draws (see `TableGrid::fill_shading`).
     shading: Option<ShadingFill>,
+    /// The shading with its pattern that the cell takes from the cell that holds its table,
+    /// where its own shading and its table style give it none (see `TableGrid::held_shading`).
+    held_shading: Option<(Color, Option<ShadingPattern>)>,
     /// The first grid column that the cell covers.
     first: usize,
     /// The index of its row in the table.
@@ -393,16 +396,18 @@ impl Slot<'_> {
             ),
             origin: Length::ZERO,
             width: room.width,
-            // The style's shading becomes the cell's own fill, which the text of the cell
-            // stands on.
-            cell: Some(Rc::new(TableStyle {
-                shading: self.cell.shading.or(self.style.shading),
-                shading_pattern: if self.cell.shading.is_some() {
-                    self.cell.shading_pattern
-                } else {
-                    self.style.shading_pattern
-                },
-                ..self.style.clone()
+            // The cell's shading, its own, its style's or the one that it takes from the cell
+            // that holds its table, becomes the cell's fill, which the text of the cell stands
+            // on and which a table nested in the cell takes.
+            cell: Some(Rc::new({
+                let (shading, shading_pattern) = own_or_style_shading(self.cell, &self.style)
+                    .or(self.held_shading)
+                    .map_or((None, None), |(color, pattern)| (Some(color), pattern));
+                TableStyle {
+                    shading,
+                    shading_pattern,
+                    ..self.style.clone()
+                }
             })),
             cell_box,
             cell_fill_edges: None,

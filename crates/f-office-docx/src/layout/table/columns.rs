@@ -557,6 +557,7 @@ pub(super) fn intrinsic_table_bounds(
         device: context.device,
         align_rows: false,
         spans: table.rows.iter().map(row_spans).collect(),
+        held_shading: None,
     };
     let rules = context.rules.for_table(true);
     let outer_extra = nested_outer_extra(&grid, rules);

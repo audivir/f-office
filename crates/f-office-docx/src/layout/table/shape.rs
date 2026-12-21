@@ -15,7 +15,7 @@ use super::{
 use crate::layout::Column;
 use crate::layout::decisions::{RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
-use crate::props::{Border, ShadingFill};
+use crate::props::{Border, Color, ShadingFill, ShadingPattern};
 use crate::styles::TableStyle;
 use crate::table::{
     HeightRule, Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps,
@@ -112,6 +112,11 @@ pub(super) struct TableGrid<'t> {
     pub(super) align_rows: bool,
     /// The cells of each row with the grid columns that they cover.
     pub(super) spans: Vec<Vec<Span<'t>>>,
+    /// For a table nested in a cell, the shading with its pattern that its cells take from that
+    /// cell where their own shading and their table style give them none, on a target that
+    /// passes it ([`TableRules::held_shading`]). A table of the body, or a table measured
+    /// before it is placed, has none.
+    pub(super) held_shading: Option<(Color, Option<ShadingPattern>)>,
 }
 
 /// A table after the cascade with its grid lines ([`TableGrid`]), which keeps the slots of each
@@ -235,6 +240,7 @@ pub(super) fn cell_styles_and_margins(
         device: context.device,
         align_rows: false,
         spans: table.rows.iter().map(row_spans).collect(),
+        held_shading: None,
     };
     grid.spans
         .iter()
@@ -283,6 +289,7 @@ pub(super) fn cell_style_and_margins(
         device: context.device,
         align_rows: false,
         spans: table.rows.iter().map(row_spans).collect(),
+        held_shading: None,
     };
     let span = *grid.spans.get(row)?.get(cell)?;
     let margins = grid.own_margins(row, span);
@@ -549,6 +556,12 @@ impl<'t> TableGrid<'t> {
             device,
             align_rows,
             spans: table.rows.iter().map(row_spans).collect(),
+            held_shading: table_rules.held_shading(
+                column
+                    .cell
+                    .as_deref()
+                    .and_then(|cell| cell.shading.map(|color| (color, cell.shading_pattern))),
+            ),
         };
         // A nested table takes the rule from mode 15 in every mode.
         let rules = rules.for_table(column.cell.is_some());
@@ -1206,6 +1219,7 @@ impl<'t> TableGrid<'t> {
                     next_cell: spans.get(i + 1).map(|s| s.cell),
                     style,
                     shading,
+                    held_shading: self.held_shading,
                     first: span.first,
                     row,
                     merge_above: MergeAbove::of(merged_above, joined_above),
@@ -1314,8 +1328,9 @@ impl<'t> TableGrid<'t> {
     }
 
     /// The shading that a cell's fill draws: its own, else the one that its table style gives
-    /// it. The reader has already read a cell's own shading without a fill as the target does,
-    /// so that such a shading replaces the style's on a target where it does. A cell that goes on
+    /// it, else the one that it takes from the cell that holds its table (`held_shading`).
+    /// The reader has already read a cell's own shading without a fill as the target does, so
+    /// that such a shading replaces the style's on a target where it does. A cell that goes on
     /// with a merged cell draws its first cell's instead, on a target whose merged cells take
     /// their first cell's fill over all their rows.
     fn fill_shading(
@@ -1333,7 +1348,8 @@ impl<'t> TableGrid<'t> {
             merged_above
                 .then(|| self.table_rules.first_cell_fill(first_fill))
                 .flatten()
-                .unwrap_or_else(|| own_or_style_shading(span.cell, style)),
+                .unwrap_or_else(|| own_or_style_shading(span.cell, style))
+                .or(self.held_shading),
         )
     }
 

@@ -3051,6 +3051,31 @@ pub enum CellLineFills {
 }
 quirk!(CellLineFills: CellOnly, EachLine);
 
+/// Which shading a cell of a table nested in a table cell takes when its own shading and its
+/// table style give it none (`layout/table/shape.rs`, the fill of a cell).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NestedCellFill {
+    /// None: such a nested cell is not filled. This keeps F-Office's existing fills rather than
+    /// asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    OwnOnly,
+    /// The shading of the cell that holds its table, as that cell takes it: its own, its table
+    /// style's, or the one that it takes in this way from the cell that holds its own table. The
+    /// nested cell is filled with it as with a shading of its own, also where it reaches past the
+    /// cell that holds its table, and its automatic text takes the color for that fill. A
+    /// shading of the nested cell's own that gives no fill, such as the shading of "No Color",
+    /// keeps it unfilled; a table's own shading (`w:tblPr/w:shd`) is no cell's and passes
+    /// nothing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    HoldingCell,
+}
+quirk!(NestedCellFill: OwnOnly, HoldingCell);
+
 /// Which shading (`w:shd`) replaces the fill that it would inherit: the shading of a
 /// paragraph's, a run's or a table cell's own over its styles', the shading of a style over the
 /// style that it is based on, and the shading of a table style's region over the style's fill of
@@ -11054,6 +11079,8 @@ pub struct Quirks {
     pub(crate) merged_cell_fill: MergedCellFill,
     /// See [`CellLineFills`].
     pub(crate) cell_line_fills: CellLineFills,
+    /// See [`NestedCellFill`].
+    pub(crate) nested_cell_fill: NestedCellFill,
     /// See [`ShadingOverride`].
     pub(crate) shading_override: ShadingOverride,
     /// See [`RowEndBorders`].
@@ -11905,6 +11932,7 @@ pub const NAMES: &[&str] = &[
     MergedTopRoom::NAME,
     MergedCellFill::NAME,
     CellLineFills::NAME,
+    NestedCellFill::NAME,
     ShadingOverride::NAME,
     RowEndBorders::NAME,
     SplitMergeAlign::NAME,
@@ -12408,6 +12436,7 @@ impl Quirks {
             merged_top_room: one(variant)?,
             merged_cell_fill: one(variant)?,
             cell_line_fills: one(variant)?,
+            nested_cell_fill: one(variant)?,
             shading_override: one(variant)?,
             row_end_borders: one(variant)?,
             split_merge_align: one(variant)?,
@@ -12879,6 +12908,7 @@ impl Quirks {
             |quirks| chosen(quirks.merged_top_room),
             |quirks| chosen(quirks.merged_cell_fill),
             |quirks| chosen(quirks.cell_line_fills),
+            |quirks| chosen(quirks.nested_cell_fill),
             |quirks| chosen(quirks.shading_override),
             |quirks| chosen(quirks.row_end_borders),
             |quirks| chosen(quirks.split_merge_align),
