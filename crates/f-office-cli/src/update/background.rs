@@ -92,7 +92,7 @@ pub(crate) fn record_outcome(succeeded: bool, version: Option<&str>, updated: bo
 
 fn command_allows_auto_update(command: &args::Command) -> bool {
     match command {
-        args::Command::Update(_) => false,
+        args::Command::Update(_) | args::Command::Desktop(_) => false,
         #[cfg(feature = "mcp")]
         args::Command::Mcp(_) => false,
         #[cfg(feature = "serve")]

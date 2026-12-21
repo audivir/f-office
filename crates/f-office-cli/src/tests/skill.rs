@@ -40,7 +40,7 @@ fn holds_each_command_argument_and_option_of_the_tree() {
     let names: Vec<String> = commands(&root).map(heading).collect();
     let mut expected = vec![
         "new", "convert", "read", "edit", "redline", "check", "diff", "config", "skill", "report",
-        "update",
+        "update", "desktop",
     ];
     if cfg!(feature = "mcp") {
         expected.push("mcp");

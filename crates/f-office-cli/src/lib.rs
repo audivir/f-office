@@ -28,6 +28,7 @@ mod configuration;
 mod context;
 mod convert;
 mod convert_batch;
+mod desktop;
 mod desktop_bridge;
 mod detach;
 mod diff;
@@ -177,11 +178,43 @@ pub fn run(
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
 ) -> u8 {
-    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let cli = match args::Cli::try_parse_from(&args) {
+    // Unit tests run in-process with `Environment::empty()` and must stay hermetic even on
+    // developer machines that have `f-office-desktop` installed in `/usr/libexec/` or
+    // `/Applications/`; tests that exercise desktop launching call `run_with_desktop_paths`
+    // directly (or invoke the compiled `foffice` binary where `cfg(test)` is false).
+    #[cfg(test)]
+    let desktop_paths: Vec<PathBuf> = Vec::new();
+    #[cfg(not(test))]
+    let desktop_paths = desktop::default_candidate_paths();
+    run_with_desktop_paths(args, environment, &desktop_paths, stdout, stderr)
+}
+
+pub(crate) fn run_with_desktop_paths(
+    args: impl IntoIterator<Item = impl Into<OsString> + Clone>,
+    environment: &Environment,
+    desktop_search_paths: &[PathBuf],
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> u8 {
+    let raw_args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    if raw_args.len() <= 1
+        && let Some(binary) = desktop::resolve_in(desktop_search_paths)
+    {
+        let mut out = output::Out::new(Format::Human, stdout, stderr);
+        return match desktop::launch_resolved(&binary, &[], &mut out) {
+            Ok(()) => 0,
+            Err(failure) => {
+                out.error(&failure);
+                failure.kind.code()
+            }
+        };
+    }
+    let rewritten_args = desktop::rewrite_direct_file_args(&raw_args);
+    let parse_args = rewritten_args.as_deref().unwrap_or(&raw_args);
+    let cli = match args::Cli::try_parse_from(parse_args) {
         Ok(cli) => cli,
         Err(error) => {
-            return args::report_parse_error(&error, &args, environment, stdout, stderr);
+            return args::report_parse_error(&error, &raw_args, environment, stdout, stderr);
         }
     };
     update::maybe_trigger_background_update(&cli.command);
@@ -220,6 +253,9 @@ pub fn run(
         args::Command::Skill(skill) => done(skill::run(skill, &mut out)),
         args::Command::Report(report) => done(report::run(report, &context, &mut out)),
         args::Command::Update(update) => done(update::run(update, &context, &mut out)),
+        args::Command::Desktop(desktop_args) => {
+            done(desktop::run(desktop_args, desktop_search_paths, &mut out))
+        }
         #[cfg(feature = "mcp")]
         args::Command::Mcp(mcp_args) => mcp::serve(&cli, mcp_args, context, &mut out),
         #[cfg(feature = "serve")]

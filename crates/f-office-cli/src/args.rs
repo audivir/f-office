@@ -25,7 +25,7 @@ Examples:
   foffice convert report.docx --to pdf --outdir out
   foffice read report.docx
   foffice diff v1.docx v2.docx --pages 1-3
-  foffice open report.docx
+  foffice report.docx
   foffice check report.docx
 
 Run `foffice --help` for addresses, output formats, fonts, and exit codes,
@@ -114,6 +114,8 @@ Examples:
   foffice check report-2.docx
   foffice diff report.docx report-2.docx --pages 2-3
   foffice report report.docx --pages 2 --note \"Table wraps early\" --wait
+  foffice report.docx
+  foffice desktop
   foffice config --config my-office.toml
   foffice skill --outdir .agents/skills
   foffice update --check";
@@ -385,6 +387,19 @@ Examples:
   foffice update
   foffice update --tag v0.4.0 --refresh-skill";
 
+/// The text after the help of `foffice desktop`.
+const DESKTOP_AFTER_HELP: &str = "\
+Launches the F-Office desktop app (f-office-desktop) detached in the background and returns
+immediately. Running bare `foffice` (when the desktop app is installed) or passing .docx/.doc
+files directly (`foffice report.docx`, `foffice a.docx b.doc`) is shorthand for `foffice desktop`.
+
+Examples:
+  foffice
+  foffice desktop
+  foffice desktop report.docx
+  foffice report.docx
+  foffice a.docx b.doc";
+
 /// The text after the help of `foffice mcp`.
 #[cfg(feature = "mcp")]
 const MCP_AFTER_HELP: &str = "\
@@ -606,6 +621,12 @@ pub(crate) enum Command {
     /// Updates the local foffice binary from official SHA-256 verified GitHub Releases.
     #[command(after_help = UPDATE_AFTER_HELP)]
     Update(UpdateArgs),
+    /// Open the F-Office desktop app (shorthand: `foffice <file.docx>...`)
+    ///
+    /// Launches the F-Office desktop app detached in the background, optionally opening one or
+    /// more Word documents (`.docx` or `.doc`).
+    #[command(after_help = DESKTOP_AFTER_HELP)]
+    Desktop(DesktopArgs),
     /// Start the stdio MCP server for coding agents
     ///
     /// Serves the commands as tools of the Model Context Protocol (MCP) on stdin and stdout,
@@ -634,6 +655,14 @@ pub(crate) enum Command {
     #[cfg(feature = "serve")]
     #[command(after_help = LINK_AFTER_HELP)]
     Link(LinkArgs),
+}
+
+/// The arguments of `foffice desktop`.
+#[derive(Debug, Default, Args)]
+pub(crate) struct DesktopArgs {
+    /// Optional Word documents (`.docx` or `.doc`) to open in the desktop app.
+    #[arg(value_name = "FILE")]
+    pub(crate) files: Vec<PathBuf>,
 }
 
 /// The arguments of `foffice mcp`.
