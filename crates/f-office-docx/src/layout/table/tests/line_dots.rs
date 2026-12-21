@@ -118,14 +118,15 @@ fn draws_a_nested_table_from_the_dot_of_its_cell_s_text_edge_where_the_quirk_say
 
 /// A table from the left of one cell of 6,000 twips without lines, on a page with a left margin
 /// of 1,440 twips, that holds a right-to-left table at its leading edge with grid columns of
-/// 1,300, 1,100 and `last` twips and lines of `far` eighths of a point at its far end, 1 pt
-/// between cells and 1.5 pt at its leading edge.
-fn nested_right_to_left(last: i64, far: u32) -> String {
+/// 1,300, 1,100 and `last` twips and lines of `far` eighths of a point at its far end, `inside`
+/// eighths between cells and 1.5 pt at its leading edge.
+fn nested_right_to_left(last: i64, far: u32, inside: u32) -> String {
     let borders = format!(
-        "<w:tblBorders><w:top {one}/><w:left {leading}/><w:bottom {one}/><w:right {far}/><w:insideV {one}/></w:tblBorders>",
+        "<w:tblBorders><w:top {one}/><w:left {leading}/><w:bottom {one}/><w:right {far}/><w:insideV {inside}/></w:tblBorders>",
         one = line(8),
         leading = line(12),
         far = line(far),
+        inside = line(inside),
     );
     let props = format!("<w:bidiVisual/>{borders}");
     let inner = table(
@@ -169,51 +170,43 @@ fn nested_lines(body: &str, mode: u32, dots: NestedRightToLeftLineDots) -> Vec<(
 }
 
 #[test]
-fn draws_a_nested_right_to_left_table_from_its_far_line_where_the_quirk_says() {
-    let lines = |last, dots| nested_lines(&nested_right_to_left(last, 4), 15, dots);
-    // With a last grid column of 901 twips the far grid line lies at 4,016 twips and the far
-    // line's left edge at 4,011, 1,671.25 dots, so it starts on dot 1,671. Both mirrored forms
-    // put every other line on that dot plus its distance, and the line between cells at the far
-    // end, whose center lies at 2,048.75 dots, starts one dot left of the line that rounds its
-    // own center.
-    let followed = [(1671, 4), (2044, 8), (2503, 8), (3042, 12)];
+fn draws_a_nested_right_to_left_table_from_half_its_line_between_cells_where_the_quirk_says() {
+    let lines = |inside, dots| nested_lines(&nested_right_to_left(901, 4, inside), 15, dots);
+    // The far grid line lies at 4,016 twips. With lines of 1 pt between cells the origin lies
+    // 10 twips left of it, at 4,006 twips, 1,669.17 dots, on dot 1,669, and every center lies
+    // on that dot plus its distance from the origin: the far line's 4.17 dots, on dot 1,673,
+    // as the nearest dots of the centers from the left put the lines.
+    let one = [(1671, 4), (2045, 8), (2503, 8), (3043, 12)];
     assert_eq!(
-        lines(901, NestedRightToLeftLineDots::MirroredByEdges),
-        followed
+        lines(8, NestedRightToLeftLineDots::MirroredFromInsideHalf),
+        one
+    );
+    assert_eq!(lines(8, NestedRightToLeftLineDots::AsFromLeft), one);
+    // With lines of 3 pt, 25 dots, between cells the origin lies 30 twips left, at 3,986
+    // twips, 1,660.83 dots, on dot 1,661. The far line's center lies 12.5 dots from it, on dot
+    // 1,674, and the lines between cells 387.92 and 846.25 dots, on dots 2,049 and 2,507, their
+    // extra dot on the right: the far line and the lines between cells lie a dot right of the
+    // nearest dots of their centers from the left.
+    assert_eq!(
+        lines(24, NestedRightToLeftLineDots::MirroredFromInsideHalf),
+        [(1672, 4), (2037, 25), (2495, 25), (3043, 12)]
     );
     assert_eq!(
-        lines(901, NestedRightToLeftLineDots::MirroredByCenters),
-        followed
-    );
-    assert_eq!(
-        lines(901, NestedRightToLeftLineDots::AsFromLeft),
-        [(1671, 4), (2045, 8), (2503, 8), (3043, 12)]
-    );
-    // With 906 twips the far line starts on dot 1,669. The center of the line between cells at
-    // the far end lies 906 twips, 377.5 dots, from the far line's center, which rounds up; its
-    // left edge lies 901 twips, 375.42 dots, from the far line's left edge, which rounds down.
-    assert_eq!(
-        lines(906, NestedRightToLeftLineDots::MirroredByEdges),
-        [(1669, 4), (2044, 8), (2503, 8), (3042, 12)]
-    );
-    assert_eq!(
-        lines(906, NestedRightToLeftLineDots::MirroredByCenters),
-        [(1669, 4), (2045, 8), (2503, 8), (3043, 12)]
+        lines(24, NestedRightToLeftLineDots::AsFromLeft),
+        [(1671, 4), (2036, 25), (2494, 25), (3043, 12)]
     );
 }
 
 #[test]
 fn gives_a_nested_right_to_left_line_its_extra_dot_on_the_right_before_mode_15() {
-    let lines = |dots| nested_lines(&nested_right_to_left(900, 24), 14, dots);
+    let lines = |dots| nested_lines(&nested_right_to_left(900, 24, 8), 14, dots);
     // The far line of 3 pt is 25 dots wide, its center on dot 1,629: a table from the left
     // puts its extra dot left of the center, the mirror right of it. The lines of an even width
     // keep their dots.
     let left = lines(NestedRightToLeftLineDots::AsFromLeft);
     assert_eq!(left, [(1616, 25), (2000, 8), (2458, 8), (2998, 12)]);
-    let mirrored = [(1617, 25), (2000, 8), (2458, 8), (2998, 12)];
-    assert_eq!(lines(NestedRightToLeftLineDots::MirroredByEdges), mirrored);
     assert_eq!(
-        lines(NestedRightToLeftLineDots::MirroredByCenters),
-        mirrored
+        lines(NestedRightToLeftLineDots::MirroredFromInsideHalf),
+        [(1617, 25), (2000, 8), (2458, 8), (2998, 12)]
     );
 }

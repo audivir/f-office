@@ -1699,19 +1699,6 @@ pub(in crate::layout) enum AskedCell {
     Nothing(Length),
 }
 
-/// How the other vertical lines of a nested right-to-left table follow the line at its far end
-/// from mode 15, where the target lays its lines as the mirror of a table from the left
-/// (`TableRules::nested_mirrored_lines`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::layout) enum FarLineFollow {
-    /// Each line's left edge lies on the far line's left edge's dot plus its distance from that
-    /// edge rounded to the nearest dot.
-    Edges,
-    /// Each line's center lies on the far line's center's dot plus its distance from the far
-    /// grid line rounded to the nearest dot, the extra dot of an odd width on the left.
-    Centers,
-}
-
 /// Where the rows of a table take their alignment from (`TableRules::row_alignment_source`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) enum RowAlignmentSource {
@@ -2091,17 +2078,15 @@ impl TableRules {
     /// which the cell's text lines start from (`text_dot`, `None` outside an upright cell), or
     /// `None` where the target takes it as the column edge of a table in the text without the
     /// halves of `TableEdgeHalves`.
-    /// How a left-aligned right-to-left table nested in a cell lays its vertical lines on the
-    /// device grid ([`NestedRightToLeftLineDots`]): as the mirror of a table from the left, its
-    /// other lines following the line at its far end by their left edges or by their centers
-    /// from mode 15, or `None` where the target lays them as in a table from the left.
-    pub(in crate::layout) const fn nested_mirrored_lines(self) -> Option<FarLineFollow> {
+    /// Whether a left-aligned right-to-left table nested in a cell lays its vertical lines on the
+    /// device grid as the mirror of a table from the left, from mode 15 from an origin left of
+    /// its far grid line by half the line between cells ([`NestedRightToLeftLineDots`]), rather
+    /// than as in a table from the left.
+    pub(in crate::layout) const fn mirrors_nested_line_dots(self) -> bool {
         match self.0.nested_right_to_left_line_dots {
-            NestedRightToLeftLineDots::AsFromLeft => None,
-            // quirk: NestedRightToLeftLineDots::MirroredByEdges (src/quirks.rs)
-            NestedRightToLeftLineDots::MirroredByEdges => Some(FarLineFollow::Edges),
-            // quirk: NestedRightToLeftLineDots::MirroredByCenters (src/quirks.rs)
-            NestedRightToLeftLineDots::MirroredByCenters => Some(FarLineFollow::Centers),
+            NestedRightToLeftLineDots::AsFromLeft => false,
+            // quirk: NestedRightToLeftLineDots::MirroredFromInsideHalf (src/quirks.rs)
+            NestedRightToLeftLineDots::MirroredFromInsideHalf => true,
         }
     }
 

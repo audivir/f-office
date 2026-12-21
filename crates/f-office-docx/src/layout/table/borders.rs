@@ -3040,16 +3040,9 @@ fn around(device: &Device, dot: Length, thick: Length) -> Length {
 /// mirror of a table from the left (`slot.extra_dot`).
 fn slot_around(device: &Device, slot: &Slot, dot: Length, thick: Length) -> Length {
     match slot.extra_dot {
-        ExtraDot::Left | ExtraDot::Neither => around(device, dot, thick),
+        ExtraDot::Left => around(device, dot, thick),
         ExtraDot::Right => dot - device.dots(device.count(thick, Rounding::TowardZero) / 2),
     }
-}
-
-/// The start of a line whose exact left edge lies at `exact`, in a table whose lines take the
-/// dots of their left edges (`ExtraDot::Neither`): the nearest dot, a half up, of that edge's
-/// place ([`line_place`]); `None` in a table whose lines take the dots of their centers.
-fn edge_start(device: &Device, slot: &Slot, exact: Length) -> Option<Length> {
-    (slot.extra_dot == ExtraDot::Neither).then(|| device.snap(line_place(slot, exact)))
 }
 
 /// One line of a border across its width, on the device grid: where it starts and how thick it
@@ -3253,16 +3246,14 @@ fn vertical_side(
     let shadow_w = if border.shadow { drawn_w } else { Length::ZERO };
     let total_w = space_w + drawn_w + shadow_w;
     let exact_left = x - width(Some(border)).div_toward_zero(2);
-    let band_start = edge_start(device, slot, exact_left)
-        .or_else(|| {
-            device.centered_table_line(|| {
-                slot_around(
-                    device,
-                    slot,
-                    center_dot(device, slot, line_place(slot, x)),
-                    total_w,
-                )
-            })
+    let band_start = device
+        .centered_table_line(|| {
+            slot_around(
+                device,
+                slot,
+                center_dot(device, slot, line_place(slot, x)),
+                total_w,
+            )
         })
         .unwrap_or_else(|| match slot.rounding {
             Some(rounding) if x != slot.edge => centered(device, x - rounding, total_w),
@@ -3289,8 +3280,8 @@ fn vertical_parts(device: &Device, border: Border, x: Length, slot: &Slot) -> Ve
                 thick,
             )
         };
-        edge_start(device, slot, exact)
-            .or_else(|| device.centered_table_line(around_center))
+        device
+            .centered_table_line(around_center)
             .unwrap_or_else(|| match slot.rounding {
                 Some(rounding) if x != slot.edge => centered(device, middle - rounding, thick),
                 _ => device.snap(exact),

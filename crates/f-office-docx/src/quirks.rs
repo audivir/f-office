@@ -2986,25 +2986,20 @@ pub enum NestedRightToLeftLineDots {
     AsFromLeft,
     /// As the mirror of a table from the left. Before mode 15 every center lies as `AsFromLeft`
     /// says, and a line an odd number of dots wide takes its extra dot on the right. From mode
-    /// 15 each line lies by its left edge: the left edge of the line at the far end, the left,
-    /// takes the nearest dot, a half up, of the sum in fixed-point points of the parts of the
-    /// cell's text edge (`NestedEdgeHalves::CellTextParts`) and the edge's distance from it;
-    /// the left edge of every other line lies on that dot plus its distance from the far line's
-    /// left edge rounded to the nearest dot.
+    /// 15 every center lies on the dot of an origin plus its distance from the origin's place,
+    /// on the nearest dot, a half up. The origin's place lies left of the grid line at the far
+    /// end, the left, by half the width of the line between the far cell and the next cell,
+    /// rounded down to a whole twip. Its dot is the nearest dot, a half up, of the sum in
+    /// fixed-point points of the parts of the cell's text edge
+    /// (`NestedEdgeHalves::CellTextParts`), the cell's text width and the distance from the
+    /// cell's right text edge, a negative length, of the origin's place moved left by what
+    /// takes half the line at the leading edge up to a whole twip.
     ///
     /// - class: undocumented
     /// - status: measured
-    MirroredByEdges,
-    /// As `MirroredByEdges` before mode 15 and for the line at the far end. From mode 15 the
-    /// center of every other line lies on the far line's center, its left edge's dot plus half
-    /// its dots rounded up, plus its distance from the far grid line rounded to the nearest dot,
-    /// and a line an odd number of dots wide takes its extra dot on the left.
-    ///
-    /// - class: undocumented
-    /// - status: measured
-    MirroredByCenters,
+    MirroredFromInsideHalf,
 }
-quirk!(NestedRightToLeftLineDots: AsFromLeft, MirroredByEdges, MirroredByCenters);
+quirk!(NestedRightToLeftLineDots: AsFromLeft, MirroredFromInsideHalf);
 
 /// How side borders constrain a cell's explicitly set horizontal margins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
