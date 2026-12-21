@@ -153,7 +153,9 @@ enum Spacing {
 fn spacing_class(ch: char, side: crate::text::FontSide) -> Spacing {
     match ch {
         '\u{30FB}' | '\u{30FC}' => Spacing::Other,
-        '\u{3100}'..='\u{312F}' | '\u{3300}'..='\u{33FF}' => Spacing::EastAsian,
+        '\u{3100}'..='\u{312F}' | '\u{3300}'..='\u{33FF}' | '\u{FF66}'..='\u{FF9F}' => {
+            Spacing::EastAsian
+        }
         ch if CharacterClass::EastAsianSpacing.contains(ch) => Spacing::EastAsian,
         '0'..='9' => Spacing::Digit,
         'A'..='Z' | 'a'..='z' => Spacing::Latin,
@@ -6177,6 +6179,13 @@ mod tests {
             ('\u{33A1}', EastAsian, Spacing::EastAsian), // ㎡
             ('\u{338F}', EastAsian, Spacing::EastAsian), // ㎏
             ('\u{3105}', EastAsian, Spacing::EastAsian), // ㄅ
+            ('\u{FF65}', EastAsian, Spacing::Other),     // ･ (halfwidth middle dot)
+            ('\u{FF66}', EastAsian, Spacing::EastAsian), // ｦ (halfwidth wo)
+            ('\u{FF70}', EastAsian, Spacing::EastAsian), // ｰ (halfwidth prolonged sound mark)
+            ('\u{FF71}', EastAsian, Spacing::EastAsian), // ｱ (halfwidth katakana)
+            ('\u{FF9E}', EastAsian, Spacing::EastAsian), // ﾞ (halfwidth voiced mark)
+            ('\u{FF9F}', EastAsian, Spacing::EastAsian), // ﾟ (halfwidth semi-voiced mark)
+            ('\u{FFA1}', EastAsian, Spacing::Other),     // ﾡ (halfwidth hangul jamo)
             ('\u{30FC}', EastAsian, Spacing::Other),     // ー
             ('\u{30FB}', EastAsian, Spacing::Other),     // ・
             ('\u{3007}', EastAsian, Spacing::Other),     // 〇
