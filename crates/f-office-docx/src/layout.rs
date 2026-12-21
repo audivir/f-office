@@ -35,7 +35,7 @@ mod paragraph;
 mod pattern_fills;
 mod piece_borders;
 mod sections;
-mod shadow;
+pub(crate) mod shadow;
 mod shift_list;
 mod style_refs;
 mod svg;
@@ -1766,6 +1766,9 @@ pub struct Layout<'a> {
     /// The own space before computed when the most recent paragraph started, before any of its
     /// lines moved onto a new page by natural overflow.
     moved_first_space: paragraph::BreakPrevious,
+    /// Local page index where a line landed after `line_page()` moved it off the previous page
+    /// while carrying a narrowed wrap piece from that previous page.
+    moved_with_prior_wrap: Option<usize>,
     /// The last paragraph of the previous section, while a section that starts on a new page
     /// has no block yet. Its space after stays on its page.
     section_previous: Option<Previous>,
@@ -2157,6 +2160,7 @@ impl<'a> Layout<'a> {
             after_break: false,
             alone_break: paragraph::BreakPrevious::None,
             moved_first_space: paragraph::BreakPrevious::None,
+            moved_with_prior_wrap: None,
             section_previous: None,
             table_chain: TableChain::Ends,
             page_from_break: None,

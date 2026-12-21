@@ -180,6 +180,8 @@ impl Layout<'_> {
         self.output.placed.splice(old.clone(), records);
         if placed.end != old.end {
             shift_records(merges, old.end, placed.end);
+            let page = self.output.pages.len();
+            self.shift_page_cell_slot_lines(page, old.end, placed.end);
         }
         let mut from = placed.start;
         let parts = (parts.drain(..).zip(lengths))

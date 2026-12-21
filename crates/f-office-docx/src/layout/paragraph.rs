@@ -969,6 +969,31 @@ impl ParagraphChunkState {
 
 impl Layout<'_> {
     /// Applies vertical HTML `w:div` margins (`w:marTop` on div entry, `w:marBottom` on div exit)
+    /// to one resolved paragraph given its previous and next neighbor div IDs.
+    pub(super) fn apply_div_margins_to(
+        &self,
+        item: &mut Resolved,
+        prev: Option<i64>,
+        next: Option<i64>,
+    ) {
+        let Some(cur) = item.props.div.as_ref().map(|d| d.value) else {
+            return;
+        };
+        let top = self.context.html_divs.entered_top(prev, cur);
+        if top > Length::ZERO && top >= item.props.space_before() {
+            let props = Rc::make_mut(&mut item.props);
+            props.before = Some(top);
+            props.before_auto = Some(false);
+        }
+        let bottom = self.context.html_divs.exited_bottom(cur, next);
+        if bottom > Length::ZERO && bottom >= item.props.space_after() {
+            let props = Rc::make_mut(&mut item.props);
+            props.after = Some(bottom);
+            props.after_auto = Some(false);
+        }
+    }
+
+    /// Applies vertical HTML `w:div` margins (`w:marTop` on div entry, `w:marBottom` on div exit)
     /// across a contiguous paragraph slice, collapsing them with each paragraph's own spacing.
     pub(super) fn apply_div_vertical_margins(&self, resolved: &mut [Resolved]) {
         if !resolved.iter().any(|r| r.props.div.is_some()) {
@@ -979,25 +1004,43 @@ impl Layout<'_> {
             .map(|r| r.props.div.as_ref().map(|d| d.value))
             .collect();
         for (index, item) in resolved.iter_mut().enumerate() {
-            let Some(cur) = divs.get(index).copied().flatten() else {
-                continue;
-            };
             let prev = index
                 .checked_sub(1)
                 .and_then(|i| divs.get(i).copied().flatten());
             let next = divs.get(index + 1).copied().flatten();
-            let top = self.context.html_divs.entered_top(prev, cur);
-            if top > Length::ZERO && top >= item.props.space_before() {
-                let props = Rc::make_mut(&mut item.props);
-                props.before = Some(top);
-                props.before_auto = Some(false);
-            }
-            let bottom = self.context.html_divs.exited_bottom(cur, next);
-            if bottom > Length::ZERO && bottom >= item.props.space_after() {
-                let props = Rc::make_mut(&mut item.props);
-                props.after = Some(bottom);
-                props.after_auto = Some(false);
-            }
+            self.apply_div_margins_to(item, prev, next);
+        }
+    }
+
+    /// Prepares a single-paragraph chunk for fast-path relayout, applying HTML `w:div` vertical
+    /// margins against the paragraph's recorded chunk neighbors `(prev_div, next_div)` instead of
+    /// assuming `(None, None)`.
+    pub(super) fn begin_fast_paragraph_chunk(
+        &mut self,
+        para: &Paragraph,
+        div_neighbors: (Option<i64>, Option<i64>),
+    ) -> ParagraphChunkState {
+        let run_start = self
+            .keeps_page_marks()
+            .then(|| (self.numbering.clone(), self.table_chain));
+        let mut resolved = vec![self.resolve(para)];
+        if let Some(item) = resolved.first_mut() {
+            self.apply_div_margins_to(item, div_neighbors.0, div_neighbors.1);
+        }
+        let paragraphs = [para];
+        self.join_hidden_mark_borders(&paragraphs, &mut resolved);
+        let joined = self.join_run_ons(&paragraphs, &mut resolved);
+        let after_kept_row = std::mem::take(&mut self.table_chain) == super::TableChain::GoesOn;
+        ParagraphChunkState {
+            resolved,
+            joined,
+            run_start,
+            numbering_before: Vec::new(),
+            after_kept_row,
+            framed_until: 0,
+            with_frame: false,
+            lazy: false,
+            index: 0,
         }
     }
 
@@ -2366,6 +2409,9 @@ impl Layout<'_> {
             place,
         );
         if let Some(placed) = self.output.placed.get(placed) {
+            if piece.is_some() && placed.page > page {
+                self.moved_with_prior_wrap = Some(placed.page);
+            }
             pages.note(paragraph, line, placed.page);
         }
         widows.placed((self.output.pages.len(), self.column_index), index);

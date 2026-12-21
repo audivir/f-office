@@ -1050,7 +1050,7 @@ impl Layout<'_> {
         }
         let old_items = open.items.clone();
         self.items.clear_range(old_items);
-        self.drain_region_records(merges, &start.records);
+        let old_records = start.records.clone();
         let (y, column, previous, table_twips) = (
             self.y,
             self.column.clone(),
@@ -1069,11 +1069,34 @@ impl Layout<'_> {
             base,
             in_cell: merges.holder.is_some(),
         };
-        let (new_bottom, new_carried) = self
+        let (new_bottom, mut new_carried) = self
             .layout_without_warnings(|layout| layout.recut_region_content(slot, start.top, cut));
         self.numbering.restore_counters(&counters);
         let new_items = new_items_start..self.items.len();
-        let new_records = new_records_start..self.output.placed.len();
+        // Splice the re-cut line records back into `old_records` in place so the merged cell keeps
+        // its original document reading order in `TextMap` instead of moving after later rows.
+        let new_placed: Vec<_> = self.output.placed.drain(new_records_start..).collect();
+        let count = self.output.placed.len();
+        let old_start = old_records.start.min(count);
+        let old_end = old_records.end.min(count);
+        let new_records = old_start..old_start + new_placed.len();
+        self.output.placed.splice(old_start..old_end, new_placed);
+        if let Some(carried) = new_carried.as_mut() {
+            let remap = |range: &mut Range<usize>| {
+                if range.start >= new_records_start && range.end >= range.start {
+                    range.start = range.start - new_records_start + old_start;
+                    range.end = range.end - new_records_start + old_start;
+                }
+            };
+            remap(&mut carried.records);
+            for part in &mut carried.later {
+                remap(&mut part.records);
+            }
+        }
+        if new_records.end != old_end {
+            super::flow::shift_records(merges, old_end, new_records.end);
+            self.shift_page_cell_slot_lines(page, old_end, new_records.end);
+        }
         (self.y, self.column, self.previous, self.table_twips) = (y, column, previous, table_twips);
         if let Some(open) = merges.open.get_mut(idx) {
             open.items = new_items;
@@ -1099,14 +1122,18 @@ impl Layout<'_> {
         true
     }
 
-    /// Removes `records` from `self.output.placed` and shifts subsequent record ranges stored on
-    /// `merges.open` so their indices stay valid.
-    fn drain_region_records(&mut self, merges: &mut Merges, records: &Range<usize>) {
-        if records.is_empty() || records.end > self.output.placed.len() {
-            return;
+    /// Shifts recorded `CellSlot::lines` ranges on `page` starting at or after `from` to `to`
+    /// when line records earlier on the same page are spliced in place.
+    pub(super) fn shift_page_cell_slot_lines(&mut self, page: usize, from: usize, to: usize) {
+        for (slot_page, slot) in self.output.cell_slots.iter_mut().rev() {
+            if *slot_page != page {
+                break;
+            }
+            if slot.lines.start >= from {
+                slot.lines.start = slot.lines.start - from + to;
+                slot.lines.end = slot.lines.end - from + to;
+            }
         }
-        self.output.placed.drain(records.clone());
-        super::flow::shift_records(merges, records.end, records.start);
     }
 
     /// Opens each merged region that row `index` started in `merges.open`, whose content broke

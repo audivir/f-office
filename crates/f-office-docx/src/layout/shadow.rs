@@ -228,7 +228,13 @@ fn half_pixel_trim(side: Length, pixels: u32) -> Option<Length> {
 /// pixels. Chart shadows inside `GroupPlaces::Own` are already trimmed by [`chart_items`] and are
 /// not trimmed a second time, though they still mark `OfficeArt` state as seen for later pages.
 pub(super) fn trim_effect_pictures(pages: &mut Vec<Page>) {
-    let mut seen_office_art = false;
+    let _ = trim_effect_pictures_from(pages, false);
+}
+
+/// Applies [`trim_effect_pictures`] starting from a known prior `seen_office_art` state (for
+/// checkpoint-resumed incremental reflow) and returns the resulting `seen_office_art` state after
+/// the last page in `pages`.
+pub(super) fn trim_effect_pictures_from(pages: &mut Vec<Page>, mut seen_office_art: bool) -> bool {
     *pages = std::mem::take(pages)
         .into_iter()
         .map(|page| {
@@ -238,6 +244,35 @@ pub(super) fn trim_effect_pictures(pages: &mut Vec<Page>) {
             })
         })
         .collect();
+    seen_office_art
+}
+
+/// Whether `page` paints any image or `OfficeArt` graphic that flips `seen_office_art` for later
+/// pages' [`trim_effect_pictures`].
+pub(crate) fn page_has_office_art(page: &Page) -> bool {
+    contains_office_art(page.items())
+}
+
+/// Whether `page` paints any trimmable `EffectPicture` outside chart `GroupPlaces::Own` groups.
+pub(crate) fn page_has_effect_picture(page: &Page) -> bool {
+    items_have_effect_picture(page.items())
+}
+
+fn items_have_effect_picture(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Group(group) if group.places != GroupPlaces::Own => {
+            items_have_effect_picture(&group.items)
+        }
+        Item::Image(image) => {
+            image.image.format == ImageFormat::EffectPicture
+                && image
+                    .image
+                    .load_bytes()
+                    .and_then(|bytes| trimmable_effect_pixels(&bytes))
+                    .is_some()
+        }
+        _ => false,
+    })
 }
 
 fn trim_items(items: &mut [Item], seen_office_art: &mut bool) {

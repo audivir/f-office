@@ -80,6 +80,7 @@ struct CellRow {
     text_top: Length,
     moved: Option<MovedTop>,
     rests: Option<RowRests>,
+    row_end: Option<RowRests>,
 }
 
 /// What the layout of a cell's content gives its row: its two bottoms, its rests and the
@@ -298,6 +299,7 @@ impl Layout<'_> {
                 text_top: row.inner + cell.shift.0,
                 moved: cell.shift.1,
                 rests: row.rests,
+                row_end: self.table_twips.row_end,
             },
             frame: Rc::clone(frame),
             gives: CellGives {
@@ -391,6 +393,7 @@ impl Layout<'_> {
         let laid = self.cell_content(cell, (place.text_top, place.moved), (None, false));
         let (gives, items, lines, notes) = CellGives::of(laid);
         let row = (place.top, place.inner, place.bottom);
+        self.table_twips.row_end = place.row_end;
         if decisions::clipped_cells(&self.context.quirks, cell).is_some() {
             self.clip_cell((&shape, place.row), cell, items.clone(), row);
         }

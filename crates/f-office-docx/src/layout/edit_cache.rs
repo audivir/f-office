@@ -184,6 +184,31 @@ pub(crate) struct MultiPageSlot {
     spans: Vec<MultiPageSpan>,
 }
 
+/// Enclosing HTML `w:div` context of a paragraph slot (`id` and its chunk neighbors' div IDs) so
+/// single-paragraph fast paths compute the exact same `entered_top`/`exited_bottom` vertical
+/// margins as full chunk layout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DivContext {
+    id: i64,
+    prev: Option<i64>,
+    next: Option<i64>,
+}
+
+/// Captures the HTML div ID of paragraph `local_i` and its chunk neighbors for fast-path replay.
+fn div_context_at(pstate: &ParagraphChunkState, local_i: usize) -> Option<DivContext> {
+    let id = pstate.resolved_at(local_i)?.props.div.as_ref()?.value;
+    let prev = local_i
+        .checked_sub(1)
+        .and_then(|i| pstate.resolved_at(i))
+        .and_then(|r| r.props.div.as_ref())
+        .map(|d| d.value);
+    let next = pstate
+        .resolved_at(local_i + 1)
+        .and_then(|r| r.props.div.as_ref())
+        .map(|d| d.value);
+    Some(DivContext { id, prev, next })
+}
+
 /// Cached placement record for one body paragraph, enabling same-height fast-path splicing.
 #[derive(Clone, Debug)]
 pub(crate) struct ParagraphSlot {
@@ -226,6 +251,8 @@ pub(crate) struct ParagraphSlot {
     /// automatic spacing in the same list), so the fast path uses `Length::ZERO` for
     /// `following_after`.
     drops_after: bool,
+    /// Enclosing HTML `w:div` context when the paragraph belongs to a `w:divId`.
+    div: Option<DivContext>,
 }
 
 impl ParagraphSlot {
@@ -885,6 +912,9 @@ pub(crate) struct ReflowResult {
     /// Whether any earlier later anchor belonging to a paragraph laid out in this reflow was no
     /// longer found on a later page.
     pub(crate) dropped_later_anchors: bool,
+    /// Document-wide `seen_office_art` state after trimming effect pictures across the reflowed
+    /// pages (seeded from `ConvergenceTarget::seen_office_art_before`).
+    pub(crate) seen_office_art_after: bool,
 }
 
 /// Internal pre-block snapshot captured before stepping one body paragraph.
@@ -993,6 +1023,9 @@ pub(crate) struct ConvergenceTarget<'a> {
     /// pause past `pause_after_page` that finds no cached page to keep then keeps none, and the
     /// paragraphs from the page at which it paused to the body's end wait.
     pub(crate) unlaid_tail_end: Option<FlowPlace>,
+    /// Whether any page before `start_page` painted an image or `OfficeArt` graphic, seeding
+    /// `shadow::trim_effect_pictures_from` on the reflowed pages.
+    pub(crate) seen_office_art_before: bool,
 }
 
 /// Storage for slots recorded during a full pass (dense) or reflow pass (sparse).
@@ -1224,7 +1257,6 @@ fn props_bailout(
             either(|props| props.suppress_line_numbers == Some(true)),
             FastPathBailout::SuppressLineNumbers,
         ),
-        (resolved.div.is_some(), FastPathBailout::Div),
         (starts_page && breaks_away, FastPathBailout::PageBreakBefore),
     ]
     .into_iter()
@@ -1511,9 +1543,13 @@ impl Layout<'_> {
         let end_body_top = ckpt_end.stored().body_top.at();
         self.init_fast_paragraph(slot, ckpt_start, ckpt_end, recorded_notes)?;
 
+        let div_neighbors = slot.div.map_or((None, None), |d| (d.prev, d.next));
         let group = [para];
-        let mut pstate = self.begin_paragraph_chunk(&group, 0);
+        let mut pstate = self.begin_fast_paragraph_chunk(para, div_neighbors);
         let resolved = pstate.resolved_at(0).ok_or(FastPathBailout::Unresolved)?;
+        if resolved.props.div.as_ref().map(|d| d.value) != slot.div.map(|d| d.id) {
+            return Err(FastPathBailout::Div);
+        }
         if resolved.props.flags().page_break_before != slot.placement.page_break_before {
             return Err(FastPathBailout::PageBreakBeforeChanged);
         }
@@ -1578,8 +1614,8 @@ impl Layout<'_> {
         ),
     ) -> Result<FastMultiPageResult, FastPathBailout> {
         let mp = self.init_multipage_fast(slot, ckpts)?;
-        let group = [para];
-        let pstate = self.begin_paragraph_chunk(&group, 0);
+        let div_neighbors = slot.div.map_or((None, None), |d| (d.prev, d.next));
+        let pstate = self.begin_fast_paragraph_chunk(para, div_neighbors);
         let resolved = self.validate_multipage_fast(para, slot, mp, &pstate, has_bookmark_refs)?;
 
         let props = ParaProps::clone(&resolved.props);
@@ -1644,6 +1680,9 @@ impl Layout<'_> {
         has_bookmark_refs: bool,
     ) -> Result<&'p Resolved, FastPathBailout> {
         let resolved = pstate.resolved_at(0).ok_or(FastPathBailout::Unresolved)?;
+        if resolved.props.div.as_ref().map(|d| d.value) != slot.div.map(|d| d.id) {
+            return Err(FastPathBailout::Div);
+        }
         if *resolved.props != mp.props
             || resolved.props.flags().page_break_before != slot.placement.page_break_before
             || Some(PageKeeps::of(&resolved.props)) != slot.keeps
@@ -2290,6 +2329,7 @@ impl Layout<'_> {
         let start_page = convergence.start_page;
         let old_total_pages = convergence.old_total_pages;
         let old_styles = convergence.old_styles.clone();
+        let seen_office_art_before = convergence.seen_office_art_before;
         let (mut rec, mut cursor) = match start {
             ReflowStart::Checkpoint(ckpt) => {
                 self.restore_checkpoint(body, ckpt, start_page, convergence.old_notes);
@@ -2339,9 +2379,8 @@ impl Layout<'_> {
                 start_page + reflowed_count,
             ),
         );
-        let provisional_count = f_office_units::count_factor(new_total_pages);
-        let stamped = self.stamp_pages_with_chrome(provisional_count);
-        let (stamped_pages, header_prefixes) = (stamped.pages, stamped.prefixes);
+        let (stamped_pages, header_prefixes, mut header_footer_lines, seen_office_art_after) =
+            self.stamp_reflow_pages(new_total_pages, seen_office_art_before);
         let body_places = std::mem::take(&mut self.output.page_body_places);
         let recorded_notes = converged.is_none().then(|| RecordedNotes {
             footnotes: self.output.notes.numbered().to_vec(),
@@ -2349,7 +2388,6 @@ impl Layout<'_> {
         });
 
         let mut lines = std::mem::take(&mut self.output.placed);
-        let mut header_footer_lines = stamped.lines;
         for line in lines.iter_mut().chain(&mut header_footer_lines) {
             line.page += start_page;
         }
@@ -2386,7 +2424,37 @@ impl Layout<'_> {
             needs_pass,
             found_later,
             dropped_later_anchors,
+            seen_office_art_after,
         }
+    }
+
+    /// Stamps headers/footers onto reflowed pages and trims effect-picture shadows from
+    /// `seen_office_art_before` when shape shadows are enabled for the target.
+    fn stamp_reflow_pages(
+        &mut self,
+        new_total_pages: usize,
+        seen_office_art_before: bool,
+    ) -> (
+        Vec<f_office_paint::Page>,
+        Vec<usize>,
+        Vec<super::PlacedLine>,
+        bool,
+    ) {
+        let provisional_count = f_office_units::count_factor(new_total_pages);
+        let stamped = self.stamp_pages_with_chrome(provisional_count);
+        let mut pages = stamped.pages;
+        let seen_office_art_after =
+            if super::decisions::shape_shadow(&self.context.quirks, || ()).is_some() {
+                super::shadow::trim_effect_pictures_from(&mut pages, seen_office_art_before)
+            } else {
+                seen_office_art_before
+            };
+        (
+            pages,
+            stamped.prefixes,
+            stamped.lines,
+            seen_office_art_after,
+        )
     }
 
     /// Reports whether reflow discovered any new later-anchor entry or dropped one previously
@@ -2776,10 +2844,13 @@ impl Layout<'_> {
 
     /// Whether the fresh page `pages_after` started by `new_page()` is cleanly resumable.
     /// `new_page()` drains `behind`/`front` and clears page-local `squares`, `bands`, and
-    /// `frame_boxes`, reloading only `wraps_for_page(pages_after)`.
+    /// `frame_boxes`, reloading only `wraps_for_page(pages_after)`. When a line carried a
+    /// narrowed wrap piece from the previous page across `line_page()`'s page break onto
+    /// `pages_after`, resuming cold at `pages_after` would drop that prior-page wrap offset.
     fn page_start_resumable(&mut self, snap: &PreParagraphSnap, pages_after: usize) -> bool {
         self.balance.is_none()
             && snap.page_notes_before == PageNotes::default()
+            && self.moved_with_prior_wrap != Some(pages_after)
             && self.endnote.is_none()
             && self.open_frame.is_none()
             && self.table_chain == TableChain::Ends
@@ -3055,6 +3126,7 @@ impl Layout<'_> {
             .resolved_at(local_i)
             .zip(pstate.resolved_at(local_i + 1))
             .is_some_and(|(cur, next)| drops_after(&Previous::of(&cur.props), &next.props));
+        let div = div_context_at(pstate, local_i);
         let slot = ParagraphSlot {
             start_page: rec.page_offset + start_local_page,
             page: rec.page_offset + slot_local_page,
@@ -3072,6 +3144,7 @@ impl Layout<'_> {
             fast_bailout,
             keeps,
             drops_after,
+            div,
         };
         rec.slots.put(block_idx, slot);
     }

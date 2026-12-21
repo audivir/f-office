@@ -234,6 +234,7 @@ fn pages_resumed_from(
                 old_styles: HeaderStyles::default(),
                 pause_after_page: None,
                 unlaid_tail_end: None,
+                seen_office_art_before: false,
             };
             let reflow =
                 layout.reflow_from(&parsed.body, ReflowStart::Checkpoint(&ckpt), convergence);

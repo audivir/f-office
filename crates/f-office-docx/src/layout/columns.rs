@@ -1154,6 +1154,7 @@ impl Layout<'_> {
             own_space_before: _,
             first_space_before: _,
             moved_first_space: _,
+            moved_with_prior_wrap: _,
             held_borders: _,
             new_page_space: _,
             text_part: _,

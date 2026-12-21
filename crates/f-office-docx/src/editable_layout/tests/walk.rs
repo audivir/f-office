@@ -652,6 +652,22 @@ fn assert_first_page_with_images_matches(
     assert_eq!(engine.text_map().page(0), fresh.text_map.page(0));
 }
 
+/// Minimal 1x1 PNG used by inline-image incremental layout tests.
+const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+    0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+    0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+/// An inline DrawingML picture run referencing relationship `rel_id`.
+fn inline_picture_run(id: u32, name: &str, rel_id: &str) -> String {
+    format!(
+        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><wp:extent cx="95250" cy="95250"/><wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{id}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rel_id}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#
+    )
+}
+
 /// Typing beside an inline DrawingML picture stays on the single-paragraph fast path in a
 /// single-column section and matches cold layout bit-for-bit.
 #[test]
@@ -659,31 +675,13 @@ fn fast_path_succeeds_beside_inline_picture() {
     use crate::text_source::Affinity;
     use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
 
-    // 1x1 valid PNG bytes.
-    const TINY_PNG: &[u8] = &[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
-        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
-        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
-        0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00,
-        0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-    ];
     let fonts = test_fonts();
     let art = ArtPictures::default();
-    let body = concat!(
-        r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>"#,
-        r#"<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
-        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
-        r#"xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
-        r#"<wp:extent cx="95250" cy="95250"/><wp:docPr id="1" name="Pic"/>"#,
-        r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">"#,
-        r#"<pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="Pic"/><pic:cNvPicPr/></pic:nvPicPr>"#,
-        r#"<pic:blipFill><a:blip r:embed="img1"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>"#,
-        r#"<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="95250" cy="95250"/></a:xfrm>"#,
-        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>"#,
-        r#"</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"#,
-        r#"<w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#,
+    let pic = inline_picture_run(1, "Pic", "img1");
+    let body = format!(
+        r#"<w:p><w:r><w:t xml:space="preserve">Before </w:t></w:r>{pic}<w:r><w:t xml:space="preserve"> after</w:t></w:r></w:p>"#
     );
-    let bytes = docx(body)
+    let bytes = docx(&body)
         .plain_styles()
         .part("word/media/image1.png", TINY_PNG)
         .relationship("word/document.xml", "img1", "image", "media/image1.png")
@@ -810,4 +808,330 @@ fn incremental_table_cell_edits_keep_autofit_bounds_in_sync() {
         .write_package(&bytes, &Limits::default())
         .unwrap();
     assert_matches_layout_of(&engine, &saved_undo2, &fonts, &art);
+}
+
+/// Checkpoint-resumed incremental reflow carries `seen_office_art` from earlier kept pages so
+/// effect pictures on reflowed pages receive the same half-pixel trim as a cold layout.
+#[test]
+fn reflow_trims_effect_picture_when_earlier_page_has_office_art() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let page0_pic = inline_picture_run(1, "Page0Pic", "img1");
+    let page1_shadow = concat!(
+        // Page 1: an editable paragraph plus an inline shape with a blurred outer shadow (EffectPicture).
+        r#"<w:p><w:r><w:t>Page two heading</w:t></w:r></w:p>"#,
+        r#"<w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" "#,
+        r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" "#,
+        r#"xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<wp:extent cx="914400" cy="457200"/><wp:docPr id="2" name="ShadowBox"/>"#,
+        r#"<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">"#,
+        r#"<wps:wsp><wps:cNvSpPr/><wps:spPr>"#,
+        r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm>"#,
+        r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>"#,
+        r#"<a:solidFill><a:srgbClr val="4472C4"/></a:solidFill>"#,
+        r#"<a:effectLst><a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0">"#,
+        r#"<a:srgbClr val="000000"><a:alpha val="40000"/></a:srgbClr></a:outerShdw></a:effectLst>"#,
+        r#"</wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>"#,
+    );
+    let body = format!(r#"<w:p>{page0_pic}<w:r><w:br w:type="page"/></w:r></w:p>{page1_shadow}"#);
+    let bytes = docx(&body)
+        .plain_styles()
+        .part("word/media/image1.png", TINY_PNG)
+        .relationship("word/document.xml", "img1", "image", "media/image1.png")
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert_eq!(engine.pages().len(), 2);
+    let page1_para = engine.source().paragraphs()[1];
+    // Insert a paragraph split on page 1 so reflow resumes from page 1's checkpoint (keeping page 0).
+    let (_, update) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(page1_para, 4, Affinity::After)),
+                text: "\nmore ".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(!update.fast_path, "paragraph split must trigger reflow");
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    let fresh = cold_layout_of(&saved, &fonts, &art);
+    assert!(
+        fresh.list.pages()[1].items().iter().any(|item| matches!(
+            item,
+            f_office_paint::Item::Image(img)
+                if img.image.format == f_office_paint::ImageFormat::EffectPicture
+        )),
+        "page 1 must contain an effect picture shadow"
+    );
+    assert_all_pages_with_images_match(&engine, &fresh);
+}
+
+fn assert_all_pages_with_images_match(engine: &EditableLayoutEngine, fresh: &LaidOut) {
+    assert_eq!(engine.pages().len(), fresh.list.pages().len());
+    for (p, (inc_page, cold_page)) in engine.pages().iter().zip(fresh.list.pages()).enumerate() {
+        assert_eq!(
+            inc_page.items().len(),
+            cold_page.items().len(),
+            "page {p} item count mismatch"
+        );
+        for (inc, cold) in inc_page.items().iter().zip(cold_page.items()) {
+            assert_draw_item_matches(inc, cold);
+        }
+        assert_eq!(engine.text_map().page(p), fresh.text_map.page(p));
+    }
+}
+
+/// Editing single-line paragraphs inside HTML `w:divId` containers stays on the single-paragraph
+/// fast path and preserves div horizontal/vertical margins identically to cold layout.
+#[test]
+fn fast_path_succeeds_for_div_paragraphs_and_preserves_div_margins() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let web_settings = concat!(
+        r#"<w:divs>"#,
+        r#"<w:div w:id="10"><w:marLeft w:val="720"/><w:marRight w:val="360"/>"#,
+        r#"<w:marTop w:val="240"/><w:marBottom w:val="180"/></w:div>"#,
+        r#"<w:div w:id="20"><w:marLeft w:val="360"/></w:div>"#,
+        r#"</w:divs>"#,
+    );
+    let body = concat!(
+        r#"<w:p><w:pPr><w:divId w:val="10"/></w:pPr><w:r><w:t>First div line</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:divId w:val="10"/></w:pPr><w:r><w:t>Middle div line</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:divId w:val="10"/></w:pPr><w:r><w:t>Last div line</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:divId w:val="20"/></w:pPr><w:r><w:t>Second div line</w:t></w:r></w:p>"#,
+    );
+    let bytes = docx(body)
+        .plain_styles()
+        .word_part(
+            "w1",
+            "webSettings",
+            "webSettings.xml",
+            "webSettings",
+            web_settings,
+        )
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let paras = engine.source().paragraphs();
+    for (idx, &key) in paras.iter().enumerate() {
+        let (_, update) = engine
+            .edit(
+                &[Edit::ReplaceText {
+                    range: EditRange::caret(EditPosition::new(key, 1, Affinity::After)),
+                    text: "x".to_owned(),
+                }],
+                (None, HistoryMode::New),
+                (&fonts, &art),
+            )
+            .unwrap();
+        assert!(
+            update.fast_path,
+            "div paragraph {idx} edit must stay on fast path: {update:?}"
+        );
+        let saved = engine
+            .source()
+            .write_package(&bytes, &Limits::default())
+            .unwrap();
+        assert_matches_layout_of(&engine, &saved, &fonts, &art);
+    }
+}
+
+/// Single-cell fast-path replay restores the row's carried `table_twips.row_end` so clipped
+/// exact-height rows compute identical clip rectangles without bailing out on `PagePrefix`.
+#[test]
+fn table_cell_fast_path_preserves_row_end_twips_clipping() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    // Exact row height of 261 twips (13.05 pt) yields a non-zero fractional half-dot remainder in
+    // `table_twips.row_end`; multi-line text in the cell forces `clip_cell` to emit a clip rect.
+    let body = concat!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr>"#,
+        r#"<w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid>"#,
+        r#"<w:tr><w:trPr><w:trHeight w:val="261" w:hRule="exact"/></w:trPr>"#,
+        r#"<w:tc><w:p><w:r><w:t>Header cell</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>Right cell</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:trPr><w:trHeight w:val="261" w:hRule="exact"/></w:trPr>"#,
+        r#"<w:tc><w:p><w:r><w:t>Clipped cell text that wraps onto a second line inside the exact row</w:t></w:r></w:p></w:tc>"#,
+        r#"<w:tc><w:p><w:r><w:t>Other cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#,
+    );
+    let bytes = docx_of_body(body);
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    let paras = engine.source().paragraphs();
+    let (_, update) = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(paras[2], 7, Affinity::After)),
+                text: "s".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    assert!(
+        update.fast_path,
+        "exact-height clipped cell edit must stay on fast path: {update:?}"
+    );
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// Recutting an open `vMerge` cell across a page break replaces the cell's `TextMap` lines in
+/// place rather than appending them after subsequent cells, preserving paragraph reading order.
+#[test]
+fn vmerge_split_recut_keeps_cell_text_map_in_reading_order() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    let mut rows = String::new();
+    for i in 0..18 {
+        let merge = if i == 0 {
+            r#"<w:vMerge w:val="restart"/>"#
+        } else {
+            "<w:vMerge/>"
+        };
+        let col0 = if i == 0 { "MergedLead" } else { "" };
+        let _ = write!(
+            rows,
+            r#"<w:tr><w:trPr><w:trHeight w:val="1200" w:hRule="atLeast"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="3000" w:type="dxa"/>{merge}</w:tcPr><w:p><w:r><w:t>{col0}</w:t></w:r></w:p></w:tc><w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>Row {i:02} right cell</w:t></w:r></w:p></w:tc></w:tr>"#
+        );
+    }
+    let body = format!(
+        r#"<w:tbl><w:tblPr><w:tblW w:w="8000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="3000"/><w:gridCol w:w="5000"/></w:tblGrid>{rows}</w:tbl>"#
+    );
+    let bytes = docx_of_body(&body);
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert!(
+        engine.pages().len() >= 2,
+        "vMerge table must span >= 2 pages"
+    );
+    let page0 = engine.text_map().page(0);
+    assert!(
+        page0.len() >= 2,
+        "page 0 must contain merged cell and following cell lines"
+    );
+    let first_para_id = page0[0].paragraph;
+    let second_para_id = page0[1].paragraph;
+    assert!(
+        first_para_id < second_para_id,
+        "vMerge cell paragraph ({first_para_id:?}) must remain before col-1 paragraph ({second_para_id:?}) in TextMap"
+    );
+    // Edit a cell in row 1 col 1 and verify both layout and TextMap match cold layout.
+    let target = engine.source().paragraphs()[3];
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(target, 3, Affinity::After)),
+                text: "X".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
+}
+
+/// When a line is narrowed beside a page-0 wrap after wrap clearing pushes `y` past the page
+/// foot and then `line_page()` moves it onto page 1, page 1's checkpoint is not resumed cold
+/// across that prior-page wrap so incremental reflow matches cold layout bit-for-bit.
+#[test]
+fn moved_paragraph_after_page_wraps_reflows_matching_cold() {
+    use crate::text_source::Affinity;
+    use crate::transaction::{Edit, EditPosition, EditRange, HistoryMode};
+
+    let fonts = test_fonts();
+    let art = ArtPictures::default();
+    // Near the bottom of page 0, anchor a `wrapTopAndBottom` band (whose clearing pushes `y` past
+    // the body foot) together with a `wrapSquare` box below it so `clear_stacked_wraps` narrows
+    // the following empty paragraph on page 0 right before `line_page()` moves it onto page 1.
+    let anchor_box = |id: u32, name: &str, pos_v: u32, (cx, cy): (u32, u32), wrap: &str| {
+        format!(
+            r#"<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="114300" distR="114300" simplePos="0" relativeHeight="{id}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="column"><wp:posOffset>0</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{pos_v}</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>{wrap}<wp:docPr id="{id}" name="{name}"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:cNvSpPr/><wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="CCCCCC"/></a:solidFill></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#
+        )
+    };
+    let mut body = lines(0, 35);
+    let band = anchor_box(
+        5,
+        "PushBand",
+        300_000,
+        (5_000_000, 3_600_000),
+        "<wp:wrapTopAndBottom/>",
+    );
+    let square = anchor_box(
+        6,
+        "BelowSquare",
+        3_800_000,
+        (3_000_000, 800_000),
+        r#"<wp:wrapSquare wrapText="right"/>"#,
+    );
+    let _ = write!(
+        body,
+        "<w:p>{band}{square}<w:r><w:t>Anchor</w:t></w:r></w:p><w:p/>"
+    );
+    body.push_str(&para("Page two body paragraph"));
+    let settings = concat!(
+        r#"<w:compat><w:compatSetting w:name="compatibilityMode" "#,
+        r#"w:uri="http://schemas.microsoft.com/office/word" w:val="14"/></w:compat>"#,
+    );
+    let bytes = docx(&body)
+        .plain_styles()
+        .word_part(
+            "rSettings",
+            "settings",
+            "settings.xml",
+            "settings",
+            settings,
+        )
+        .zip()
+        .unwrap();
+    let mut engine =
+        EditableLayoutEngine::open_bytes(&bytes, Options::default(), (&fonts, &art), None).unwrap();
+    assert!(engine.pages().len() >= 2, "must flow onto page 1");
+    assert!(
+        !engine.checkpoints.to_vec()[1].resumable(),
+        "page 1 checkpoint starting on a paragraph narrowed by page 0 wraps must not be resumable"
+    );
+    // Edit the body paragraph on page 1 and verify incremental reflow matches cold layout.
+    let last_para = *engine.source().paragraphs().last().unwrap();
+    let _ = engine
+        .edit(
+            &[Edit::ReplaceText {
+                range: EditRange::caret(EditPosition::new(last_para, 4, Affinity::After)),
+                text: "\nSplit line".to_owned(),
+            }],
+            (None, HistoryMode::New),
+            (&fonts, &art),
+        )
+        .unwrap();
+    let saved = engine
+        .source()
+        .write_package(&bytes, &Limits::default())
+        .unwrap();
+    assert_matches_layout_of(&engine, &saved, &fonts, &art);
 }

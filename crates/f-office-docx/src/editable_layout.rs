@@ -1663,6 +1663,12 @@ impl EditableLayoutEngine {
         (earlier, later_anchors_updated): (&mut EarlierPass, &mut bool),
         (fonts, art): (&FontDb, &ArtPictures),
     ) -> Result<(FontDb, Vec<Page>, crate::layout::ReflowResult), CheckpointDisabled> {
+        let seen_office_art_before = self
+            .pages
+            .get(..start_page)
+            .unwrap_or_default()
+            .iter()
+            .any(crate::layout::shadow::page_has_office_art);
         let mut attempt = 0u8;
         loop {
             let (effective, _, (drawn_pages, reflow)) = self.with_layout(
@@ -1682,6 +1688,7 @@ impl EditableLayoutEngine {
                         old_styles: old_styles.clone(),
                         pause_after_page,
                         unlaid_tail_end,
+                        seen_office_art_before,
                     };
                     let mut reflow = layout.reflow_from(&parsed.body, start, convergence);
                     let drawn_pages = font_choice
@@ -1713,6 +1720,27 @@ impl EditableLayoutEngine {
             }
             return Ok((effective, drawn_pages, reflow));
         }
+    }
+
+    /// Whether an early-converging reflow changed the document-wide `seen_office_art` state
+    /// before an untouched tail page that paints an `EffectPicture` shadow.
+    fn tail_effect_trim_changed(&self, reflow: &crate::layout::ReflowResult) -> bool {
+        let Some(old_page) = reflow.converged_old_page else {
+            return false;
+        };
+        let old_seen = self
+            .pages
+            .get(..old_page)
+            .unwrap_or_default()
+            .iter()
+            .any(crate::layout::shadow::page_has_office_art);
+        reflow.seen_office_art_after != old_seen
+            && self
+                .pages
+                .get(old_page..)
+                .unwrap_or_default()
+                .iter()
+                .any(crate::layout::shadow::page_has_effect_picture)
     }
 
     /// Lays out the body again from `start`, the reflow start of page `start_page`, after the
@@ -1760,6 +1788,9 @@ impl EditableLayoutEngine {
                     .run_full_layout(ReflowReason::CheckpointsDisabled(whole), (fonts, art));
             }
         };
+        if self.tail_effect_trim_changed(&reflow) {
+            return self.run_full_layout(ReflowReason::Checkpoint, (fonts, art));
+        }
         if later_anchors_updated {
             if let Some(kept) = &mut self.kept_earlier {
                 kept.later_anchors = earlier.later_anchors;

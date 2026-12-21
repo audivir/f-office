@@ -332,6 +332,7 @@ impl<'a> Layout<'a> {
             after_break: state.after_break,
             alone_break: state.alone_break,
             moved_first_space: super::paragraph::BreakPrevious::None,
+            moved_with_prior_wrap: None,
             section_previous: state.section_previous,
             table_chain: state.table_chain,
             page_from_break: state.page_from_break,
