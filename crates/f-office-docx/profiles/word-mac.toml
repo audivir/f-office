@@ -1243,6 +1243,10 @@ value = "EachRow"
 [quirks.CellLineFills]
 value = "CellOnly"
 
+# A cell of a nested table draws only the fill of its own shading or its table style's.
+[quirks.NestedCellFill]
+value = "OwnOnly"
+
 # Only a shading that gives a fill replaces the fill that it would inherit.
 [quirks.ShadingOverride]
 value = "FillOnly"
