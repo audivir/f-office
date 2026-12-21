@@ -166,22 +166,23 @@ fn is_full_width_cell(
         return true;
     }
     glyph.ch > '\u{00FF}'
-        && shaper
-            .faces()
-            .get(glyph.face)
-            .is_some_and(|face| {
-                face.metrics.east_asian && face.size > Length::ZERO && own_unscaled == face.size
-            })
+        && shaper.faces().get(glyph.face).is_some_and(|face| {
+            face.metrics.east_asian && face.size > Length::ZERO && own_unscaled == face.size
+        })
 }
 
 /// Applies horizontal compression (when `natural - span.target > FIT_TEXT_RESIDUAL_FLOOR`) and
 /// expansion / residual spacing to a multi-character span, returning whether the span changed.
+/// When `tail_only_residual` is set (a mismatched pre-fitted compressed span carrying `w:w < 100`
+/// and negative `w:spacing`), post-compression shortfall is placed on the final glyph rather than
+/// distributed across inner gaps.
 fn fit_multi_span(
     shaper: &mut Shaper<'_>,
     pieces: &mut [Piece],
     span: &FitSpan,
     glyphs: &[(usize, bool)],
     (last_idx, last_ext_auto, natural): (usize, Length, Length),
+    tail_only_residual: bool,
 ) -> bool {
     let compressed = natural - span.target > FIT_TEXT_RESIDUAL_FLOOR && natural > Length::ZERO;
     if compressed {
@@ -196,7 +197,10 @@ fn fit_multi_span(
     }
     let current = span_current_width(pieces, glyphs, last_idx, last_ext_auto);
     let deficit = span.target - current;
-    let expanded = if compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
+    let expanded = if compressed && tail_only_residual && deficit > Length::ZERO {
+        adjust_span_tail(shaper, pieces, last_idx, last_ext_auto, deficit);
+        true
+    } else if compressed && deficit > FIT_TEXT_RESIDUAL_FLOOR {
         expand_compressed_residual(shaper, pieces, glyphs, deficit, last_idx, last_ext_auto);
         true
     } else if !compressed && deficit > Length::ZERO {
@@ -277,7 +281,8 @@ fn fit_span(
         mark_span_pieces(pieces, span, group_id);
         return;
     }
-    let natural = if has_compress_scale && (has_neg_spacing || prefit < span.target) {
+    let tail_only_residual = has_compress_scale && has_neg_spacing;
+    let natural = if tail_only_residual || (has_compress_scale && prefit < span.target) {
         span_current_width(pieces, &glyphs, last_idx, last_ext_auto)
     } else {
         prefit
@@ -288,6 +293,7 @@ fn fit_span(
         span,
         &glyphs,
         (last_idx, last_ext_auto, natural),
+        tail_only_residual,
     ) {
         mark_span_pieces(pieces, span, group_id);
     }
@@ -518,7 +524,18 @@ fn expand_compressed_residual(
         }
     }
     // Keep total span width equal to `target` (absorbs both under-shoot and balanced overrun).
-    let tail_adjust = deficit - added;
+    adjust_span_tail(shaper, pieces, last_idx, last_ext_auto, deficit - added);
+}
+
+/// Adjusts the final glyph's advance by `tail_adjust` (clamped so its own width stays non-negative)
+/// so the fitted span ends at `target`.
+fn adjust_span_tail(
+    shaper: &Shaper<'_>,
+    pieces: &mut [Piece],
+    last_idx: usize,
+    last_ext_auto: Length,
+    tail_adjust: Length,
+) {
     if tail_adjust != Length::ZERO
         && let Some(Piece::Glyph(last)) = pieces.get_mut(last_idx)
     {

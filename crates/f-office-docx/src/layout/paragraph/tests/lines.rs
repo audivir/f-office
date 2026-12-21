@@ -2812,18 +2812,31 @@ fn fit_text_preserves_negative_tail_spacing_and_mismatched_scale_fallback() {
     );
 }
 
+fn glyph_xs_by_line(list: &f_office_paint::DisplayList) -> Vec<Vec<i64>> {
+    let mut xs_by_line: Vec<Vec<i64>> = Vec::new();
+    let mut last_y: Option<i64> = None;
+    for item in list.pages()[0].items() {
+        let Item::Glyphs(run) = item else {
+            continue;
+        };
+        for g in &run.glyphs {
+            if last_y != Some(g.y.units()) {
+                xs_by_line.push(Vec::new());
+                last_y = Some(g.y.units());
+            }
+            xs_by_line.last_mut().expect("line").push(g.x.units());
+        }
+    }
+    xs_by_line
+}
+
 #[test]
 fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
     use f_office_fonts::{FamilyName, FontId};
 
     struct FullEmEastAsian;
     impl crate::Fonts for FullEmEastAsian {
-        fn face(
-            &self,
-            family: &FamilyName,
-            bold: bool,
-            italic: bool,
-        ) -> Option<crate::ChosenFace> {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
             crate::layout::testing::Fake.face(family, bold, italic)
         }
         fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
@@ -2855,19 +2868,7 @@ fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
         &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
     )
     .list;
-    let mut xs_by_line: Vec<Vec<i64>> = Vec::new();
-    let mut last_y: Option<i64> = None;
-    for item in list.pages()[0].items() {
-        if let Item::Glyphs(run) = item {
-            for g in &run.glyphs {
-                if last_y != Some(g.y.units()) {
-                    xs_by_line.push(Vec::new());
-                    last_y = Some(g.y.units());
-                }
-                xs_by_line.last_mut().expect("line").push(g.x.units());
-            }
-        }
-    }
+    let xs_by_line = glyph_xs_by_line(&list);
     assert_eq!(xs_by_line.len(), 2);
     for line in &xs_by_line {
         assert_eq!(line[1] - line[0], line[2] - line[1]);
