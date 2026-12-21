@@ -66,6 +66,8 @@ pub enum Icon {
     Plus,
     /// A folder: the Files button of the header.
     Folder,
+    /// An open folder: Open file button in the unified desktop title bar.
+    FolderOpen,
     /// A page with a folded corner: a file on this computer.
     File,
     /// A cloud with a check mark: saved.
@@ -493,6 +495,26 @@ const FOLDER: &[Shape] = &[round(&[
     Z,
 ])];
 
+const FOLDER_OPEN: &[Shape] = &[round(&[
+    M(3.0, 19.0),
+    L(3.0, 6.0),
+    A(1.5, false, true, 4.5, 4.5),
+    L(9.0, 4.5),
+    L(11.0, 7.0),
+    L(18.0, 7.0),
+    A(1.5, false, true, 19.5, 8.5),
+    L(19.5, 11.0),
+    M(3.0, 19.0),
+    L(5.6, 12.0),
+    A(1.5, false, true, 7.0, 11.0),
+    L(20.5, 11.0),
+    A(1.2, false, true, 21.6, 12.6),
+    L(19.2, 18.6),
+    A(1.5, false, true, 17.8, 19.5),
+    L(4.0, 19.5),
+    L(3.0, 19.0),
+])];
+
 const FILE: &[Shape] = &[round(&[
     M(6.5, 3.0),
     L(14.5, 3.0),
@@ -683,7 +705,7 @@ const IMAGE: &[Shape] = &[
 
 impl Icon {
     /// Every icon.
-    pub const ALL: [Icon; 43] = [
+    pub const ALL: [Icon; 44] = [
         Icon::Undo,
         Icon::Redo,
         Icon::Print,
@@ -709,6 +731,7 @@ impl Icon {
         Icon::Minus,
         Icon::Plus,
         Icon::Folder,
+        Icon::FolderOpen,
         Icon::File,
         Icon::CloudSaved,
         Icon::CloudSaving,
@@ -756,6 +779,7 @@ impl Icon {
             Icon::Minus => MINUS,
             Icon::Plus => PLUS,
             Icon::Folder => FOLDER,
+            Icon::FolderOpen => FOLDER_OPEN,
             Icon::File => FILE,
             Icon::CloudSaved => CLOUD_SAVED,
             Icon::CloudSaving => CLOUD_SAVING,
@@ -958,6 +982,12 @@ mod tests {
             assert!(text.starts_with("<svg "), "{window_icon}: {text}");
         }
         assert!(Icon::Save.svg().starts_with("<svg "));
+        assert!(Icon::FolderOpen.svg().starts_with("<svg "));
+        assert_ne!(
+            Icon::FolderOpen.svg(),
+            Icon::Folder.svg(),
+            "titlebar Open icon must stay visually distinct from header Documents Folder icon"
+        );
     }
 
     #[test]

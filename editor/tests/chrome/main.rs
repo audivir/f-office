@@ -2302,6 +2302,7 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
     let ordered = [
         "mark",
         "title",
+        "titlebar-open",
         "titlebar-save",
         "titlebar-print",
         "titlebar-drag-spacer",
@@ -2344,7 +2345,12 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
     );
     assert!(vcx.debug_bounds("toolbar-history").is_some());
 
-    // Clicking Save and Print in the unified titlebar dispatches the right commands.
+    // Clicking Open, Save, and Print in the unified titlebar dispatches the right commands
+    // (Open goes to the native OS file picker, NOT the in-app Documents panel).
+    let open_center = vcx.debug_bounds("titlebar-open").expect("open").center();
+    vcx.simulate_click(open_center, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
     let save_center = vcx.debug_bounds("titlebar-save").expect("save").center();
     vcx.simulate_click(save_center, Modifiers::none());
     vcx.run_until_parked();
@@ -2352,6 +2358,7 @@ fn unified_titlebar_layout_order_autosave_gating_and_toolbar_dedup(cx: &mut Test
     vcx.simulate_click(print_center, Modifiers::none());
     vcx.run_until_parked();
     let log = doc.read_with(vcx, |doc, _| doc.log.clone());
+    assert!(log.contains(&Command::Host(HostAction::OpenFile)));
     assert!(log.contains(&Command::Editor(EditorCommand::SaveNow)));
     assert!(log.contains(&Command::Host(HostAction::Print)));
 
@@ -2454,6 +2461,7 @@ fn classic_web_chrome_unchanged_without_unified_titlebar(cx: &mut TestAppContext
     vcx.run_until_parked();
 
     assert!(vcx.debug_bounds("unified-titlebar").is_none());
+    assert!(vcx.debug_bounds("titlebar-open").is_none());
     assert!(vcx.debug_bounds("titlebar-save").is_none());
     assert!(vcx.debug_bounds("titlebar-print").is_none());
     assert!(vcx.debug_bounds("header-autosave").is_none());

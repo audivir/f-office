@@ -647,15 +647,7 @@ impl DesktopHost {
     /// Rebuilds the macOS native menu bar (`File -> Open Recent`) on the next foreground turn so
     /// the current `HostedView<DesktopHost>` entity lease is already released.
     fn schedule_refresh_native_menus(cx: &mut Context<HostedView<Self>>) {
-        let weak = cx.weak_entity();
-        cx.spawn(async move |_, cx| {
-            cx.update(|cx| {
-                if let Some(entity) = weak.upgrade() {
-                    crate::chrome::refresh_native_menus(&entity, cx);
-                }
-            });
-        })
-        .detach();
+        crate::chrome::schedule_refresh_native_menus(cx);
     }
 
     /// Builds [`RecentDocument`] entries from persisted `DesktopConfig::existing_recent_files()`.
@@ -2234,8 +2226,7 @@ impl AppHost for DesktopHost {
             HostAction::RenameDocument { title } => {
                 self.rename(title);
                 window.set_window_title(&self.title);
-                let entity = cx.entity();
-                crate::chrome::refresh_native_menus(&entity, cx);
+                Self::schedule_refresh_native_menus(cx);
             }
             HostAction::DownloadDocx | HostAction::ExportDocx => {
                 self.save_as(view, window, cx);
@@ -3453,5 +3444,88 @@ mod tests {
         .expect("compare legacy .doc against .docx");
         assert!(out.has_differences);
         assert!(out.revision_count > 0);
+    }
+
+    #[gpui::test]
+    fn desktop_rename_document_refreshes_macos_native_menus_without_double_lease(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::config::DesktopConfigStore;
+        use super::{DesktopWindows, open_window_with_config};
+        use crate::chrome::ChromeTarget as _;
+        use crate::chrome::browser_keys::{KeyHost, TestKeyHost};
+        use crate::contract::HostAction;
+
+        // Simulate macOS desktop so `bind_keys` installs native menus and `KeysBound` is active,
+        // exercising the exact double-lease path that crashed macOS on title Enter before the fix.
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_global(TestKeyHost(KeyHost {
+                os: gpui::OperatingSystem::Mac,
+                browser: false,
+            }));
+        });
+
+        let dir = std::env::temp_dir().join(format!(
+            "f-office-editor-macos-rename-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let original_path = dir.join("original.docx");
+        let renamed_path = dir.join("renamed.docx");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let initial_doc =
+            DocSession::new(fonts.clone(), 0, vec!["Hello macOS rename".to_owned()]).expect("doc");
+        let bytes = DocxExportJob::capture(initial_doc.session())
+            .expect("capture")
+            .bytes;
+        std::fs::write(&original_path, &bytes).expect("write original docx");
+
+        let store = DesktopConfigStore::open_at(dir.join("config.json"));
+        cx.update(|cx| {
+            open_window_with_config(&fonts, 0, Some(original_path.clone()), store.clone(), cx);
+        });
+        cx.run_until_parked();
+
+        let (window_handle, hosted) = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window registered");
+            (entry.window, entry.hosted.upgrade().expect("hosted alive"))
+        });
+
+        // Trigger the exact `HostedView::host_action` -> `DesktopHost::carry_out` rename path.
+        // Previously this panicked at `gpui entity_map.rs` with a double lease on HostedView.
+        window_handle
+            .update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.host_action(
+                        HostAction::RenameDocument {
+                            title: "renamed".to_owned(),
+                        },
+                        window,
+                        cx,
+                    );
+                });
+            })
+            .expect("rename document without double-lease panic");
+        cx.run_until_parked();
+
+        assert!(!original_path.exists(), "original file moved");
+        assert!(renamed_path.is_file(), "renamed file exists on disk");
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).host().document_title().to_owned()),
+            "renamed"
+        );
+        let recent = cx.read(|cx| hosted.read(cx).recent_documents());
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].title.as_ref(), "renamed");
+        assert!(recent[0].is_current);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

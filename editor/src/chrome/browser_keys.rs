@@ -95,10 +95,21 @@ pub struct KeyHost {
     pub browser: bool,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct TestKeyHost(pub KeyHost);
+
+#[cfg(test)]
+impl gpui::Global for TestKeyHost {}
+
 impl KeyHost {
     /// Where the editor runs now: in a browser in the WebAssembly build, else in the desktop app.
     #[must_use]
     pub fn current(cx: &App) -> KeyHost {
+        #[cfg(test)]
+        if let Some(overridden) = cx.try_global::<TestKeyHost>() {
+            return overridden.0;
+        }
         KeyHost {
             os: cx.platform_info().os,
             browser: cfg!(target_family = "wasm"),

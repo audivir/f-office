@@ -1276,10 +1276,28 @@ pub fn bind_keys<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) -> anyhow::R
     Ok(())
 }
 
-/// Rebuilds the native macOS application menu bar (for example after `File -> Open Recent`
-/// changes) through the single [`install_keys_and_menus`] entry point. No-op on non-macOS and
-/// browser targets.
-pub fn refresh_native_menus<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) {
+/// Schedules a rebuild of the native macOS application menu bar (for example after
+/// `File -> Open Recent` changes or a document rename) on the next foreground turn so any active
+/// `Entity<T>` update lease is already released. No-op on non-macOS and browser targets.
+///
+/// The synchronous rebuild (`refresh_native_menus_now`) is intentionally module-private so callers
+/// inside an `Entity<T>` update can never trigger a GPUI double-lease panic on `Target::new`.
+pub fn schedule_refresh_native_menus<T: ChromeTarget>(cx: &mut Context<T>) {
+    let weak = cx.weak_entity();
+    cx.spawn(async move |_, cx| {
+        cx.update(|cx| {
+            if let Some(entity) = weak.upgrade() {
+                refresh_native_menus_now(&entity, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+/// Synchronously rebuilds the native macOS application menu bar through the single
+/// [`install_keys_and_menus`] entry point. Private to this module so it is only ever invoked
+/// outside an active `Entity<T>` update via [`schedule_refresh_native_menus`].
+fn refresh_native_menus_now<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) {
     let host = browser_keys::KeyHost::current(cx);
     if !host.is_mac() || host.browser || !cx.has_global::<KeysBound>() {
         return;

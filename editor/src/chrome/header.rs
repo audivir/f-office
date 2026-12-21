@@ -350,9 +350,9 @@ impl EditorShell {
     }
 
     /// Unified desktop header: one 40-pixel `TitleBar` row (window controls, compact mark,
-    /// editable filename, Save, Print, open drag area, local AutoSave switch, Local status pill,
-    /// Files, Theme), plus a slim 24-pixel menu bar row underneath on Linux/non-macOS desktops
-    /// when not collapsed.
+    /// editable filename, Open, Save, Print, open drag area, local AutoSave switch, Local status
+    /// pill, Files, Theme), plus a slim 24-pixel menu bar row underneath on Linux/non-macOS
+    /// desktops when not collapsed.
     fn render_unified_header(
         &mut self,
         state: &ChromeState,
@@ -378,6 +378,14 @@ impl EditorShell {
         }
         .child(compact_mark())
         .child(self.render_unified_title(state, window, cx));
+
+        let open = Command::Host(HostAction::OpenFile);
+        if self.available(&open, cx) {
+            left = left.child(tagged(
+                "titlebar-open",
+                self.titlebar_action_button("titlebar-open", Icon::FolderOpen, open, cx),
+            ));
+        }
 
         let save = Command::Editor(EditorCommand::SaveNow);
         if self.available(&save, cx) {
