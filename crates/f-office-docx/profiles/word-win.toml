@@ -1972,6 +1972,11 @@ value = "InsideLines"
 [quirks.CellClipStart]
 value = "FirstParagraph"
 
+# A cell of a nested table whose own shading and table style draw no fill takes the shading of
+# the cell that holds its table, also past that cell's sides.
+[quirks.NestedCellFill]
+value = "HoldingCell"
+
 # Word for Windows keeps a floating drawing that wraps text inside its table cell, between the
 # inner edges of the cell's side lines and not above its text top, and puts one aligned down
 # from the margins in a cell at the cell's text top.

@@ -3071,7 +3071,7 @@ pub enum NestedCellFill {
     /// passes nothing.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     HoldingCell,
 }
 quirk!(NestedCellFill: OwnOnly, HoldingCell);
