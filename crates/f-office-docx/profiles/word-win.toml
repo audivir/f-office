@@ -1067,6 +1067,12 @@ value = "OuterEdges"
 [quirks.FloatingTableUpward]
 value = "BelowTopDistance"
 
+# A floating table of the body whose box with distances overlaps that of an earlier floating
+# table of its page, where one of the two may not overlap, moves right of the earlier tables,
+# else left of them in mode 15 or where it is aligned right, else down below them.
+[quirks.FloatingTableOverlap]
+value = "Moved"
+
 # A frame placed at an offset across lies one twip left of its offset.
 [quirks.FrameLeft]
 value = "TwipLeft"

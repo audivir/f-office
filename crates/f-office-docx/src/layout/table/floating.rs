@@ -4,12 +4,12 @@ use f_office_units::{Edges, Length};
 
 use super::{Paging, Shape, TableGrid};
 use crate::floating::WrapSides;
-use crate::layout::floating::{Square, SquareKind, StartPastWrap, keep_wrap};
+use crate::layout::floating::{BodyTable, Square, SquareKind, StartPastWrap, keep_wrap};
 use crate::layout::{Column, Layout, decisions};
 use crate::params::NARROWEST_WRAP;
 use crate::props::{Align, Anchor};
 use crate::styles::TableStyle;
-use crate::table::{Table, TablePlacement};
+use crate::table::{Table, TableOverlap, TablePlacement};
 
 /// Where a floating table of the body starts.
 enum Start {
@@ -77,10 +77,7 @@ impl Layout<'_> {
         } = place.distance;
         // The text beside the table keeps away from it by its distances, from its grid lines or
         // from the outer edges of its lines as the target says.
-        let at_start = place
-            .x_align
-            .map(|align| align.on_page(self.current_page_is_even()))
-            .is_some_and(|align| matches!(align, Align::Start | Align::Inside));
+        let at_start = matches!(self.align_across(place), Some(Align::Start));
         let (reach_left, reach_right) = shape.grid.floating_line_reach(edge_rules, at_start);
         let quirks = self.context.quirks;
         let before = decisions::floating_wrap_room(&quirks, reach_left, before);
@@ -95,6 +92,7 @@ impl Layout<'_> {
             && self.fragment.is_none()
             && decisions::floating_breaks(&self.context.quirks, || ()).is_some();
         let in_body = outer.cell.is_none() && self.story.is_none() && self.page.is_none();
+        let body = in_body.then(|| self.body_table(&shape));
         // A table that hangs on the text wraps the lines before it where its top distance or
         // its offset reaches above its place: in a cell where its offset lies above it, in the
         // body as the target says.
@@ -125,13 +123,13 @@ impl Layout<'_> {
         }
         let flow = self.y;
         self.column = column;
-        let top = self.resolve_floating_table_top(
+        let (x, top) = self.resolve_floating_table_top(
             &mut shape,
             place,
             (flow, outer.cell.is_some()),
-            (outer_left, x, start),
+            (outer_left, x, start, total),
             (x - before, x + total + after),
-            (no_side_room, pinned.as_ref().map(|u| u.y)),
+            (no_side_room, pinned.as_ref().map(|u| u.y), body),
         );
         let Start::Here(top, start_shift) =
             self.kept_on_page(&mut shape, (top, flow), place, outer.cell.is_some())
@@ -149,7 +147,7 @@ impl Layout<'_> {
         // In a table cell, the cell's content reaches down to the table's bottom.
         self.cell_floor = self.cell_floor.map(|floor| floor.lowered(bottom, true));
         self.finish_floating_table_wrap(
-            (start_page, early, broke, no_side_room),
+            (start_page, early, broke, no_side_room, body),
             (flow, top, bottom),
             (x - before, x + total + after),
             (above, below, start_bottom, end_top),
@@ -204,20 +202,39 @@ impl Layout<'_> {
         prev.map_or_else(|| self.cell_prev_style.clone(), |p| p.style)
     }
 
-    /// Computes the vertical top of a floating table, reusing `pinned_top` during pass 2 of a
-    /// cell's upward-wrap layout and otherwise clamping cell text-anchored tables to `cell_top`.
+    /// Computes the top of a floating table, reusing `pinned_top` during pass 2 of a cell's
+    /// upward-wrap layout and otherwise clamping cell text-anchored tables to `cell_top`, and
+    /// where the target says so moves a table of the body, `body`, off the earlier floating
+    /// tables of its page ([`Self::off_earlier_tables`]). Returns the left grid line and the
+    /// top.
     fn resolve_floating_table_top(
         &mut self,
         shape: &mut Shape,
         place: TablePlacement,
         (flow, in_cell): (Length, bool),
-        (outer_left, x, start): (Length, Length, Length),
+        (outer_left, x, start, total): (Length, Length, Length, Length),
         span: (Length, Length),
-        (no_side_room, pinned_top): (bool, Option<Length>),
-    ) -> Length {
-        if let Some(y) = pinned_top {
-            return y;
+        (no_side_room, pinned_top, body): (bool, Option<Length>, Option<BodyTable>),
+    ) -> (Length, Length) {
+        let top = pinned_top.unwrap_or_else(|| {
+            let raw = self.unpinned_top(shape, place, (flow, in_cell), (outer_left, x, start));
+            self.clear_overlapping_table_wraps(raw, span, no_side_room)
+        });
+        match body.filter(|_| decisions::moves_overlapping_table(&self.context.quirks)) {
+            Some(own) => self.off_earlier_tables(shape, (own, place), (x, top), (span, total)),
+            None => (x, top),
         }
+    }
+
+    /// The top of a floating table from its anchor down, at least `cell_top` for a table that
+    /// hangs on the text in a cell.
+    fn unpinned_top(
+        &mut self,
+        shape: &mut Shape,
+        place: TablePlacement,
+        (flow, in_cell): (Length, bool),
+        (outer_left, x, start): (Length, Length, Length),
+    ) -> Length {
         let (page_h, margin_top, margin_bottom) = self.vertical_page_margins();
         let (anchor, room) = match place.vertical {
             Anchor::Page => (Length::ZERO, page_h),
@@ -233,7 +250,37 @@ impl Layout<'_> {
         {
             raw = raw.max(ct);
         }
-        self.clear_overlapping_table_wraps(raw, span, no_side_room)
+        raw
+    }
+
+    /// The floating table of the body with `shape`, which comes next among the tables of the
+    /// body, for the wrap box that orders it among the floating tables of its page.
+    fn body_table(&self, shape: &Shape) -> BodyTable {
+        let table = shape.grid.table.props.overlap;
+        let overlap = table.or(shape.grid.style.table.overlap);
+        BodyTable {
+            number: self.output.tables + 1,
+            never: overlap == Some(TableOverlap::Never),
+        }
+    }
+
+    /// The alignment across of a floating table placed by `place` on the current page, with
+    /// inside and outside as the start or the end of the page.
+    pub(super) fn align_across(&self, place: TablePlacement) -> Option<Align> {
+        place
+            .x_align
+            .map(|align| align.on_page(self.current_page_is_even()))
+    }
+
+    /// The height of the rows of `shape` laid out whole from the top of the column, which the
+    /// layout then takes back.
+    pub(super) fn whole_height(&mut self, shape: &mut Shape) -> Length {
+        let mark = self.mark();
+        self.move_to(Length::ZERO);
+        self.rows(shape, (Paging::Whole, None));
+        let height = self.y;
+        self.rewind(&mark);
+        height
     }
 
     /// Where a floating table of the body placed from the page or the margin, which puts it at
@@ -317,7 +364,13 @@ impl Layout<'_> {
     /// body or a table cell rises above `flow`.
     fn finish_floating_table_wrap(
         &mut self,
-        (start_page, early, broke, no_side_room): (usize, bool, bool, bool),
+        (start_page, early, broke, no_side_room, body): (
+            usize,
+            bool,
+            bool,
+            bool,
+            Option<BodyTable>,
+        ),
         (flow, top, bottom): (Length, Length, Length),
         span: (Length, Length),
         (above, below, start_bottom, end_top): (Length, Length, Length, Length),
@@ -338,7 +391,7 @@ impl Layout<'_> {
         // The text flows on both sides of a floating table where there is room, and above it
         // where vertical room precedes `top - above`.
         let end_square = self.record_floating_table_wrap(
-            (start_page, early, broke),
+            (start_page, early, broke, body),
             span,
             (top - above, start_bottom + below),
             (end_top - above, bottom + below),
@@ -365,7 +418,11 @@ impl Layout<'_> {
     /// Inside an upright table cell, `horzAnchor="page"` anchors to the cell's inner box inside
     /// its borders (ignoring side cell margins), while `margin` and `text` anchor to the cell's
     /// text area.
-    fn floating_table_frame(&self, horizontal: Anchor, outer: &Column) -> (Length, Length) {
+    pub(super) fn floating_table_frame(
+        &self,
+        horizontal: Anchor,
+        outer: &Column,
+    ) -> (Length, Length) {
         if let Some(cell_box) = outer.cell_box {
             return match horizontal {
                 Anchor::Page => cell_box,
@@ -441,7 +498,7 @@ impl Layout<'_> {
     /// around it and moves the table to the next page when its wrap overflows the page.
     fn record_floating_table_wrap(
         &mut self,
-        (start_page, early, broke): (usize, bool, bool),
+        (start_page, early, broke, body): (usize, bool, bool, Option<BodyTable>),
         (left, right): (Length, Length),
         (start_top, start_bottom): (Length, Length),
         (end_top, end_bottom): (Length, Length),
@@ -463,7 +520,7 @@ impl Layout<'_> {
             outline: None,
             narrowest: NARROWEST_WRAP,
             start_past,
-            kind: SquareKind::Table,
+            kind: SquareKind::Table(body),
             anchor_order: None,
         };
         let end_square = make_square(end_top, end_bottom);
@@ -502,7 +559,8 @@ impl Layout<'_> {
         while let Some(next) = self
             .squares
             .iter()
-            .filter(|sq| sq.kind == SquareKind::Table && sq.right > left && sq.left < right)
+            .filter(|sq| matches!(sq.kind, SquareKind::Table(_)))
+            .filter(|sq| sq.right > left && sq.left < right)
             .filter(|sq| sq.top <= top && top < sq.bottom)
             .map(|sq| sq.below)
             .max()
@@ -531,11 +589,7 @@ impl Layout<'_> {
             }
             Some(Align::Start | Align::Inside) => anchor + offset,
             Some(align) => {
-                let mark = self.mark();
-                self.move_to(Length::ZERO);
-                self.rows(shape, (Paging::Whole, None));
-                let height = self.y;
-                self.rewind(&mark);
+                let height = self.whole_height(shape);
                 self.column = Column {
                     left: outer_left + x - start,
                     ..self.column.clone()
@@ -646,17 +700,14 @@ impl Layout<'_> {
     }
 
     /// Horizontal visual left grid edge of a floating table placed by `place` in `(left, width)`.
-    fn floating_table_x(
+    pub(super) fn floating_table_x(
         &self,
         probe: &TableGrid,
         place: TablePlacement,
         (left, width, total): (Length, Length, Length),
         edge_rules: crate::mode::ModeRules,
     ) -> Length {
-        if let Some(align) = place
-            .x_align
-            .map(|align| align.on_page(self.current_page_is_even()))
-        {
+        if let Some(align) = self.align_across(place) {
             let base = match align {
                 Align::Start | Align::Inside => left,
                 Align::Center => left + (width - total).div_toward_zero(2),

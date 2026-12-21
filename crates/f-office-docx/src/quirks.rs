@@ -4669,6 +4669,32 @@ pub enum FloatingTableUpward {
 }
 quirk!(FloatingTableUpward: BelowZero, BelowTopDistance);
 
+/// Where a floating table of the body lies whose box with its distances from the text overlaps
+/// that of an earlier floating table of its page, where one of the two may not overlap other
+/// floating tables (`w:tblOverlap w:val="never"`). Each side distance of a box counts as at
+/// least `FLOATING_TABLE_LEAST_DISTANCE` where `FloatingTableWrap::OuterEdges` holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingTableOverlap {
+    /// At its own place, over the earlier table. This is F-Office's layout before the rule of
+    /// the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AtPlace,
+    /// Right of the earlier tables that it overlaps, where its box then ends inside the right
+    /// margin; else left of them where its box then starts inside the left margin, from
+    /// `FLOATING_OVERLAP_MODE` or where the table is aligned right; else below the earlier table
+    /// of the lowest bottom edge that it overlaps across, by that table's bottom distance and its
+    /// own top distance. From that mode a table that moved down and whose box passes a margin
+    /// lies where the same table aligned on that margin lies, moved in by its distance on that
+    /// side, at least `FLOATING_TABLE_LEAST_DISTANCE`.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Moved,
+}
+quirk!(FloatingTableOverlap: AtPlace, Moved);
+
 /// Where a frame with an offset across (`w:framePr` with `w:x` and no `w:xAlign`) lies: its
 /// text right of its anchor. A frame aligned across, or placed without an offset across, keeps
 /// its place on every variant.
@@ -11275,6 +11301,8 @@ pub struct Quirks {
     pub(crate) floating_table_wrap: FloatingTableWrap,
     /// See [`FloatingTableUpward`].
     pub(crate) floating_table_upward: FloatingTableUpward,
+    /// See [`FloatingTableOverlap`].
+    pub(crate) floating_table_overlap: FloatingTableOverlap,
     /// See [`FrameLeft`].
     pub(crate) frame_left: FrameLeft,
     /// See [`FrameLastBox`].
@@ -12074,6 +12102,7 @@ pub const NAMES: &[&str] = &[
     FloatingOffsetText::NAME,
     FloatingTableWrap::NAME,
     FloatingTableUpward::NAME,
+    FloatingTableOverlap::NAME,
     FrameLeft::NAME,
     FrameLastBox::NAME,
     FrameTop::NAME,
@@ -12580,6 +12609,7 @@ impl Quirks {
             floating_offset_text: one(variant)?,
             floating_table_wrap: one(variant)?,
             floating_table_upward: one(variant)?,
+            floating_table_overlap: one(variant)?,
             frame_left: one(variant)?,
             frame_last_box: one(variant)?,
             frame_top: one(variant)?,
@@ -13054,6 +13084,7 @@ impl Quirks {
             |quirks| chosen(quirks.floating_offset_text),
             |quirks| chosen(quirks.floating_table_wrap),
             |quirks| chosen(quirks.floating_table_upward),
+            |quirks| chosen(quirks.floating_table_overlap),
             |quirks| chosen(quirks.frame_left),
             |quirks| chosen(quirks.frame_last_box),
             |quirks| chosen(quirks.frame_top),

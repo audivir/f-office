@@ -581,6 +581,10 @@ value = "GridLines"
 [quirks.FloatingTableUpward]
 value = "BelowZero"
 
+# A floating table lies at its own place, also over an earlier floating table.
+[quirks.FloatingTableOverlap]
+value = "AtPlace"
+
 [quirks.FrameLeft]
 value = "AtOffset"
 

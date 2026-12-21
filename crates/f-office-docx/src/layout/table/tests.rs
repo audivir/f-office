@@ -28,6 +28,7 @@ mod dashes;
 mod depth_shades;
 mod diagonals;
 mod floating_lefts;
+mod floating_overlaps;
 mod floating_tables;
 mod floating_tops;
 mod floating_wraps;

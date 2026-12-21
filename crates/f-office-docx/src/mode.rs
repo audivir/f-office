@@ -424,6 +424,15 @@ impl ModeRules {
         self.holds_from(params::FLOATING_PART_BODY_MODE)
     }
 
+    /// Whether a floating table that moves off an earlier floating table and has no room right
+    /// of it goes left of it whatever its alignment, and whether one that moves down below it
+    /// keeps inside the margins as the same table aligned on a margin lies
+    /// (`FLOATING_OVERLAP_MODE`).
+    #[must_use]
+    pub fn moves_overlapping_tables_left(self) -> bool {
+        self.holds_from(params::FLOATING_OVERLAP_MODE)
+    }
+
     /// Whether a header row is kept with the next row of its table (`HEADER_ROWS_KEPT_MODE`).
     #[must_use]
     pub fn keeps_header_rows(self) -> bool {

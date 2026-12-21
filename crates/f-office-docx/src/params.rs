@@ -4507,6 +4507,17 @@ pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: measured
 pub const FLOATING_PART_BODY_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a floating table of the body that moves off
+/// an earlier floating table of its page, where the target's quirk `FloatingTableOverlap` says
+/// so, and has no room right of it goes left of it whatever its alignment, and from which a
+/// table that moves down below it and whose box with distances passes a margin lies where the
+/// same table aligned on that margin lies, moved in by its distance on that side. Before it,
+/// only a table aligned right goes left, and a table that moves down keeps its place across.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const FLOATING_OVERLAP_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which a header row (`w:tblHeader`) is kept with
 /// the next row of its table: it moves to the next page with the row below it, and a chain of
 /// kept paragraphs before the table goes on through it. In modes 14 and 12 the header rows stay

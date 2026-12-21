@@ -2695,8 +2695,19 @@ pub(super) enum SquareKind {
     Square,
     /// The tight or through wrap of a drawing, which follows its wrap polygon.
     Polygon,
-    /// The wrap of a floating table.
-    Table,
+    /// The wrap of a floating table, with its order among the floating tables of the body.
+    Table(Option<BodyTable>),
+}
+
+/// A floating table of the body, as its wrap box ([`SquareKind::Table`]) keeps it for the
+/// floating tables after it on its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct BodyTable {
+    /// The table's number among the tables of the body, which orders the tables of a page in
+    /// every pass.
+    pub(super) number: usize,
+    /// Whether the table may not overlap other floating tables (`w:tblOverlap w:val="never"`).
+    pub(super) never: bool,
 }
 
 /// What a line keeps of its own start past the wrap edge of a wrap on its left, which moves
@@ -2824,7 +2835,7 @@ impl Square {
     /// rather than only where it covers the table's top: a floating table's wrap always, and
     /// every other wrap where `whole`.
     pub(super) const fn meets_over_height(&self, whole: bool) -> bool {
-        matches!(self.kind, SquareKind::Table) || whole
+        matches!(self.kind, SquareKind::Table(_)) || whole
     }
 
     /// The left and right edges that a line from `top` to `bottom` keeps out of: the bounds

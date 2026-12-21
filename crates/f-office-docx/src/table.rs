@@ -323,6 +323,21 @@ const TABLE_LAYOUT: &Values<TableLayout> = &Values::new(&[
     own("autofit", TableLayout::Autofit),
 ]);
 
+/// Whether a floating table may overlap other floating tables (`w:tblOverlap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableOverlap {
+    /// It may (`overlap`).
+    Overlap,
+    /// It may not (`never`).
+    Never,
+}
+
+/// `ST_TblOverlap` of a table's `w:tblOverlap`; text outside the type counts as missing.
+const TABLE_OVERLAP: &Values<TableOverlap> = &Values::new(&[
+    own("overlap", TableOverlap::Overlap),
+    own("never", TableOverlap::Never),
+]);
+
 /// A part of a table that a table style formats on its own, from `w:tblStylePr`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {
@@ -565,6 +580,8 @@ pub struct TableProps {
     pub column_band: Option<usize>,
     /// Where the table floats, when it does (`w:tblpPr`).
     pub placement: Option<TablePlacement>,
+    /// Whether the table, where it floats, may overlap other floating tables (`w:tblOverlap`).
+    pub overlap: Option<TableOverlap>,
     /// The preferred width of the table (`w:tblW`).
     pub width: Option<PreferredWidth>,
     /// How the columns take their widths (`w:tblLayout`); a missing layout fits them to their
@@ -661,6 +678,7 @@ impl TableProps {
             row_band,
             column_band,
             placement,
+            overlap,
             width,
             layout,
             cell_spacing,
@@ -676,6 +694,7 @@ impl TableProps {
             self.apply(prior);
         }
         overlay(&mut self.placement, placement.as_ref());
+        overlay(&mut self.overlap, overlap.as_ref());
         overlay(&mut self.width, width.as_ref());
         overlay(&mut self.layout, layout.as_ref());
         overlay(&mut self.style, style.as_ref());
@@ -739,6 +758,7 @@ impl TableProps {
                 "tblStyleRowBandSize" => props.row_band = band(reader, child),
                 "tblStyleColBandSize" => props.column_band = band(reader, child),
                 "tblpPr" => props.placement = Some(TablePlacement::read(reader, child)),
+                "tblOverlap" => props.overlap = reader.enumeration(child, "val", TABLE_OVERLAP),
                 "bidiVisual" => props.right_to_left = Some(on_off::element(doc, child, W)),
                 "tblCellSpacing" => props.cell_spacing = cell_spacing(reader, child),
                 "shd" => {
@@ -1458,6 +1478,26 @@ mod tests {
         );
         assert_eq!((place.x_align, place.y_align), (None, None));
         assert_eq!(table("<w:tblPr/>").props.placement, None);
+    }
+
+    #[test]
+    fn reads_whether_a_floating_table_may_overlap_others() {
+        use super::TableOverlap;
+        let overlap = |xml: &str| table(&format!("<w:tblPr>{xml}</w:tblPr>")).props;
+        let never = overlap(r#"<w:tblOverlap w:val="never"/>"#);
+        let allowed = overlap(r#"<w:tblOverlap w:val="overlap"/>"#);
+        assert_eq!(
+            (never.overlap, allowed.overlap),
+            (Some(TableOverlap::Never), Some(TableOverlap::Overlap))
+        );
+        // Text outside the type counts as missing, and a later setting wins.
+        assert_eq!(
+            overlap(r#"<w:tblOverlap w:val="sometimes"/>"#).overlap,
+            None
+        );
+        let mut props = never;
+        props.apply(&allowed);
+        assert_eq!(props.overlap, Some(TableOverlap::Overlap));
     }
 
     #[test]

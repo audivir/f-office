@@ -106,13 +106,13 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
     ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableTop,
-    FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
-    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
-    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
-    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
-    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
-    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
+    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
+    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
+    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
+    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
+    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
@@ -2360,6 +2360,18 @@ pub(in crate::layout) fn floating_wrap_room(
         FloatingTableWrap::OuterEdges => {
             reach + distance.max(params::FLOATING_TABLE_LEAST_DISTANCE)
         }
+    }
+}
+
+/// Whether a floating table of the body moves off an earlier floating table of its page whose box
+/// with distances its own box overlaps, where one of the two may not overlap other floating
+/// tables: not under `FloatingTableOverlap::AtPlace`, and right, left or down past it under
+/// `FloatingTableOverlap::Moved`.
+pub(in crate::layout) fn moves_overlapping_table(quirks: &Quirks) -> bool {
+    match quirks.floating_table_overlap {
+        FloatingTableOverlap::AtPlace => false,
+        // quirk: FloatingTableOverlap::Moved (src/quirks.rs)
+        FloatingTableOverlap::Moved => true,
     }
 }
 

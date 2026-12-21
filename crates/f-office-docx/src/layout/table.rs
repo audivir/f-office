@@ -10,6 +10,7 @@ mod frames;
 mod keeps;
 mod merges;
 mod nested;
+mod overlap;
 mod row_breaks;
 mod row_flow;
 mod row_starts;
@@ -1229,7 +1230,9 @@ impl Layout<'_> {
             .wraps
             .squares
             .iter()
-            .filter(|(p, sq)| *p == next_page && sq.kind == SquareKind::Table && sq.top > start_y)
+            .filter(|(p, sq)| {
+                *p == next_page && matches!(sq.kind, SquareKind::Table(_)) && sq.top > start_y
+            })
             .map(|(_, sq)| sq.top)
             .max()?;
         let (&grid_start, &grid_end) = shape.grid.lines.first().zip(shape.grid.lines.last())?;
