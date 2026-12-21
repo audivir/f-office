@@ -242,6 +242,7 @@ pub(crate) struct ParaProps {
     pub(crate) keep_next: Option<bool>,
     pub(crate) page_break_before: Option<bool>,
     pub(crate) widow_control: Option<bool>,
+    pub(crate) suppress_line_numbers: Option<bool>,
     pub(crate) suppress_auto_hyphens: Option<bool>,
     pub(crate) kinsoku: Option<bool>,
     pub(crate) word_wrap: Option<bool>,
@@ -386,6 +387,11 @@ pub(crate) struct SectProps {
     /// Page borders (`sprmSBrc*`) and properties (`sprmSPgbProp`, `0x522F`).
     pub(crate) page_borders: CellBorders,
     pub(crate) pgb_prop: Option<u16>,
+    /// Line numbering (`sprmSNLnnMod` `0x5015`, `sprmSDxaLnn` `0x9016`, `sprmSLnc` `0x3013`, `sprmSLnnMin` `0x501B`).
+    pub(crate) lnn_mod: Option<u16>,
+    pub(crate) dxa_lnn: Option<u16>,
+    pub(crate) lnc: Option<u8>,
+    pub(crate) lnn_min: Option<u16>,
 }
 
 impl Default for SectProps {
@@ -415,6 +421,10 @@ impl Default for SectProps {
             clm: None,
             page_borders: CellBorders::default(),
             pgb_prop: None,
+            lnn_mod: None,
+            dxa_lnn: None,
+            lnc: None,
+            lnn_min: None,
         }
     }
 }
@@ -742,6 +752,7 @@ impl ParaProps {
             0x2405 => &mut self.keep_lines,
             0x2406 => &mut self.keep_next,
             0x2407 => &mut self.page_break_before,
+            0x240C => &mut self.suppress_line_numbers,
             0x242A => &mut self.suppress_auto_hyphens,
             0x2431 => &mut self.widow_control,
             0x2433 => &mut self.kinsoku,
@@ -865,6 +876,10 @@ impl ApplySprm for SectProps {
                 read_u8(op, 0, "sprmSFBiDi").is_ok_and(|b| b != 0),
             ),
             0x501C => self.pgn_start = read_u16(op, 0, "sprmSPgnStart97").ok(),
+            0x5015 => self.lnn_mod = read_u16(op, 0, "sprmSNLnnMod").ok(),
+            0x9016 => self.dxa_lnn = read_u16(op, 0, "sprmSDxaLnn").ok(),
+            0x3013 => self.lnc = read_u8(op, 0, "sprmSLnc").ok(),
+            0x501B => self.lnn_min = read_u16(op, 0, "sprmSLnnMin").ok(),
             0x300E => self.nfc_pgn = read_u8(op, 0, "sprmSNfcPgn").ok(),
             0x301A => self.vjc = read_u8(op, 0, "sprmSVjc").ok(),
             0x9031 => self.dya_line_pitch = read_u16(op, 0, "sprmSDyaLinePitch").ok(),

@@ -3,7 +3,10 @@
 
 use std::fmt::Write as _;
 
+use f_office_xml::escaped;
+
 use crate::emit::{DocModel, EmitState, ParaEntry, emit_paragraph_entry};
+use crate::styles::StyleSheet;
 use crate::table::{
     BorderDef, CellBorders, CellDef, CellMargins, FloatingTableProps, HorizMerge, TableBorders,
     TableRowProps, TableWidth, VertMerge, ooxml_tbl_jc, ooxml_valign,
@@ -47,6 +50,7 @@ pub(crate) fn emit_table_at_depth(
         first_props,
         leftmost_props,
         grid_edges.first().copied(),
+        &doc.styles,
     );
     emit_tbl_grid(xml, &rows, &grid_edges);
     for row in &rows {
@@ -98,15 +102,40 @@ fn split_table_rows<'a>(paras: &'a [ParaEntry<'a>], depth: u32) -> Vec<BuiltRow<
     rows
 }
 
+/// Emits `<w:tblPr>` for a table style definition (`<w:style w:type="table">`).
+pub(crate) fn emit_style_tbl_pr(xml: &mut String, p: &TableRowProps) {
+    let mut inner = String::new();
+    if let Some(ind) = p.tbl_ind {
+        let _ = write!(inner, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
+    }
+    if let Some(ref borders) = p.borders {
+        emit_table_borders(&mut inner, borders);
+    }
+    if let Some(ref shd) = p.shading {
+        let _ = write!(
+            inner,
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+            shd.fill
+        );
+    }
+    emit_table_cell_margins(&mut inner, p);
+    if !inner.is_empty() {
+        xml.push_str("<w:tblPr>");
+        xml.push_str(&inner);
+        xml.push_str("</w:tblPr>");
+    }
+}
+
 fn emit_tbl_pr(
     xml: &mut String,
     first: Option<&TableRowProps>,
     leftmost: Option<&TableRowProps>,
     grid_left: Option<i16>,
+    styles: &StyleSheet,
 ) {
     xml.push_str("<w:tblPr>");
     if let Some(p) = first {
-        emit_tbl_pr_head(xml, p);
+        emit_tbl_pr_head(xml, p, styles);
         emit_tbl_ind(xml, p, leftmost.unwrap_or(p), grid_left);
         if let Some(ref borders) = p.borders {
             emit_table_borders(xml, borders);
@@ -127,7 +156,12 @@ fn emit_tbl_pr(
     xml.push_str("</w:tblPr>");
 }
 
-fn emit_tbl_pr_head(xml: &mut String, p: &TableRowProps) {
+fn emit_tbl_pr_head(xml: &mut String, p: &TableRowProps, styles: &StyleSheet) {
+    if let Some(istd) = p.istd
+        && let Some(id) = styles.style_id(istd)
+    {
+        let _ = write!(xml, "<w:tblStyle w:val=\"{}\"/>", escaped(&id));
+    }
     if p.floating.is_active() {
         emit_tblp_pr(xml, &p.floating);
     }

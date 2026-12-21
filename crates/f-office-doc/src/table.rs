@@ -147,6 +147,8 @@ const TBL_FLAG_BIDI: u8 = 1 << 2;
 /// Decoded table row properties (`TAPX`) attached to a row-ending paragraph mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableRowProps {
+    /// Table style index (`sprmTIstd`, `0x563A`).
+    pub(crate) istd: Option<u16>,
     /// Table horizontal alignment (`0=left`, `1=center`, `2=right`).
     pub(crate) jc: Option<u8>,
     /// Preferred table width (`sprmTTableWidth`, `0xF614`).
@@ -348,6 +350,7 @@ impl TableRowProps {
     fn apply_layout_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let op = sprm.operand;
         match sprm.opcode {
+            0x563A => self.istd = read_u16(op, 0, "sprmTIstd").ok(),
             0x5400 | 0x548A => {
                 self.jc = read_u16(op, 0, "sprmTJc")
                     .ok()

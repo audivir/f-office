@@ -3,16 +3,19 @@
 use crate::Error;
 use crate::bytes::{read_u16, slice};
 use crate::sprm::{ApplySprm, CharProps, ParaProps};
+use crate::table::TableRowProps;
 
 const ISTD_NIL: u16 = 0x0FFF;
 const STK_PARAGRAPH: u8 = 1;
 const STK_CHARACTER: u8 = 2;
+const STK_TABLE: u8 = 3;
 
 /// Style kind (`STD.stdf.stk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum StyleKind {
     Paragraph,
     Character,
+    Table,
 }
 
 /// One parsed `[MS-DOC]` style definition (`STD`).
@@ -25,6 +28,7 @@ pub(crate) struct StyleDef {
     pub(crate) next: Option<u16>,
     pub(crate) para: ParaProps,
     pub(crate) char_props: CharProps,
+    pub(crate) table: Option<TableRowProps>,
 }
 
 /// Parsed `[MS-DOC]` style sheet (`STSH`).
@@ -36,7 +40,9 @@ pub(crate) struct StyleSheet {
     pub(crate) default_ftc_fe: Option<u16>,
     /// Default other font index (`STSHI.rgftcStandardChpStsh[2]`).
     pub(crate) default_ftc_other: Option<u16>,
-    /// Styles indexed by `istd` (`None` for empty slots or non-para/char styles).
+    /// Default complex-script font index (`STSHI.rgftcStandardChpStsh[3]`).
+    pub(crate) default_ftc_bi: Option<u16>,
+    /// Styles indexed by `istd` (`None` for empty slots or non-para/char/table styles).
     styles: Vec<Option<StyleDef>>,
     /// Collision-free OOXML `w:styleId` per `istd`.
     style_ids: Vec<Option<String>>,
@@ -67,6 +73,9 @@ impl StyleSheet {
         } else {
             (None, None, None)
         };
+        let default_ftc_bi = (stshi.len() >= 20)
+            .then(|| read_u16(stshi, 18, "STSHI ftcBi").ok())
+            .flatten();
 
         let mut pos = 2 + cb_stshi;
         let mut styles = Vec::with_capacity(cstd);
@@ -93,6 +102,7 @@ impl StyleSheet {
             default_ftc_ascii,
             default_ftc_fe,
             default_ftc_other,
+            default_ftc_bi,
             styles,
             style_ids,
         })
@@ -252,6 +262,7 @@ fn parse_std(istd: u16, bytes: &[u8], cb_base: usize) -> Result<Option<StyleDef>
     let kind = match stk {
         STK_PARAGRAPH => StyleKind::Paragraph,
         STK_CHARACTER => StyleKind::Character,
+        STK_TABLE => StyleKind::Table,
         _ => return Ok(None),
     };
     let based_on_raw = (w1 >> 4) & 0x0FFF;
@@ -261,7 +272,7 @@ fn parse_std(istd: u16, bytes: &[u8], cb_base: usize) -> Result<Option<StyleDef>
     let next = (next_raw != ISTD_NIL).then_some(next_raw);
 
     let (name, mut pos) = parse_xstz_name(bytes, cb_base)?;
-    let (para, char_props) = parse_upx_list(bytes, &mut pos, kind, cupx)?;
+    let (para, char_props, table) = parse_upx_list(bytes, &mut pos, kind, cupx)?;
 
     let display_name = if name.is_empty() {
         if istd == 0 {
@@ -281,6 +292,7 @@ fn parse_std(istd: u16, bytes: &[u8], cb_base: usize) -> Result<Option<StyleDef>
         next,
         para,
         char_props,
+        table,
     }))
 }
 
@@ -307,9 +319,10 @@ fn parse_upx_list(
     pos: &mut usize,
     kind: StyleKind,
     cupx: usize,
-) -> Result<(ParaProps, CharProps), Error> {
+) -> Result<(ParaProps, CharProps, Option<TableRowProps>), Error> {
     let mut para = ParaProps::default();
     let mut char_props = CharProps::default();
+    let mut table = None;
 
     for idx in 0..cupx {
         if *pos + 2 > bytes.len() {
@@ -323,7 +336,7 @@ fn parse_upx_list(
         *pos = (*pos + padded).min(bytes.len());
 
         match (kind, idx) {
-            (StyleKind::Paragraph, 0) => {
+            (StyleKind::Paragraph, 0) | (StyleKind::Table, 1) => {
                 if upx.len() >= 2 {
                     para.istd = read_u16(upx, 0, "UpxPapx istd")?;
                     if let Some(grpprl) = upx.get(2..) {
@@ -331,13 +344,16 @@ fn parse_upx_list(
                     }
                 }
             }
-            (StyleKind::Paragraph, 1) | (StyleKind::Character, 0) => {
+            (StyleKind::Paragraph, 1) | (StyleKind::Character, 0) | (StyleKind::Table, 2) => {
                 char_props.apply_grpprl(upx);
+            }
+            (StyleKind::Table, 0) => {
+                table = Some(TableRowProps::from_grpprl(upx));
             }
             _ => {}
         }
     }
-    Ok((para, char_props))
+    Ok((para, char_props, table))
 }
 
 /// Builds a deterministic, XML-safe OOXML `w:styleId` from `istd` and style name.

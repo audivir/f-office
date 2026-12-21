@@ -13,6 +13,7 @@ const FLAG_HAS_COPTS_EXT: u8 = 1 << 2;
 const FLAG_USE_FE_LAYOUT: u8 = 1 << 3;
 const FLAG_AUTO_HYPHEN: u8 = 1 << 4;
 const FLAG_DO_NOT_HYPHENATE_CAPS: u8 = 1 << 5;
+const FLAG_GUTTER_AT_TOP: u8 = 1 << 6;
 
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,6 +90,15 @@ impl DocProps {
             props.dxa_hot_z = read_u16(data, 14, "DopBase dxaHotZ").unwrap_or(0);
             props.c_consec_hyp_lim = read_u16(data, 16, "DopBase cConsecHypLim").unwrap_or(0);
         }
+        if data.len() >= 84
+            && let Ok(flags_off82) = read_u16(data, 82, "DopBase flags82")
+        {
+            set_bit_flag(
+                &mut props.flags,
+                FLAG_GUTTER_AT_TOP,
+                (flags_off82 & 0x8000) != 0,
+            );
+        }
         props.copts80 = u32::from(copts60);
         props.parse_extended(data, copts60);
         props
@@ -133,6 +143,9 @@ impl DocProps {
         );
         if self.has_flag(FLAG_MIRROR_MARGINS) {
             xml.push_str("<w:mirrorMargins/>");
+        }
+        if self.has_flag(FLAG_GUTTER_AT_TOP) {
+            xml.push_str("<w:gutterAtTop/>");
         }
         if self.has_flag(FLAG_FACING_PAGES) {
             xml.push_str("<w:evenAndOddHeaders/>");

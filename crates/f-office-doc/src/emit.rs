@@ -11,7 +11,7 @@ use zip::write::SimpleFileOptions;
 use crate::Error;
 use crate::dop::DocProps;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
-use crate::emit_table::{emit_border, emit_table_at_depth};
+use crate::emit_table::{emit_border, emit_style_tbl_pr, emit_table_at_depth};
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
 use crate::fonts::{FontTable, ooxml_family};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
@@ -704,6 +704,7 @@ fn emit_ppr(
 
 fn emit_ppr_text_flags(inner: &mut String, props: &ParaProps) {
     for (tag, flag) in [
+        ("w:suppressLineNumbers", props.suppress_line_numbers),
         ("w:suppressAutoHyphens", props.suppress_auto_hyphens),
         ("w:kinsoku", props.kinsoku),
         ("w:wordWrap", props.word_wrap),
@@ -1021,6 +1022,7 @@ fn emit_sect_pr(
     }
     emit_sect_page_geom(xml, sect);
     emit_page_borders(xml, &sect.page_borders, sect.pgb_prop);
+    emit_sect_ln_num_type(xml, sect);
     emit_sect_pg_num_type(xml, sect);
     emit_sect_cols(xml, sect);
     if let Some(va) = sect.vjc.and_then(ooxml_sect_vjc) {
@@ -1095,6 +1097,30 @@ fn emit_page_borders(xml: &mut String, b: &CellBorders, pgb_prop: Option<u16>) {
     emit_border(xml, "w:bottom", b.bottom.as_ref());
     emit_border(xml, "w:right", b.right.as_ref());
     xml.push_str("</w:pgBorders>");
+}
+
+fn emit_sect_ln_num_type(xml: &mut String, sect: &SectProps) {
+    let Some(count_by) = sect.lnn_mod.filter(|&m| m > 0) else {
+        return;
+    };
+    let _ = write!(xml, "<w:lnNumType w:countBy=\"{count_by}\"");
+    if let Some(start) = sect.lnn_min {
+        let _ = write!(xml, " w:start=\"{start}\"");
+    }
+    if let Some(dist) = sect.dxa_lnn
+        && dist > 0
+    {
+        let _ = write!(xml, " w:distance=\"{dist}\"");
+    }
+    if let Some(lnc) = sect.lnc {
+        let restart = match lnc {
+            1 => "newSection",
+            2 => "continuous",
+            _ => "newPage",
+        };
+        let _ = write!(xml, " w:restart=\"{restart}\"");
+    }
+    xml.push_str("/>");
 }
 
 fn emit_sect_pg_num_type(xml: &mut String, sect: &SectProps) {
@@ -1285,6 +1311,10 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable, numbering: &Numberin
         .default_ftc_fe
         .and_then(|i| fonts.name(i))
         .unwrap_or(def_ascii);
+    let def_cs = styles
+        .default_ftc_bi
+        .and_then(|i| fonts.name(i))
+        .unwrap_or(def_ascii);
 
     let _ = write!(
         xml,
@@ -1292,7 +1322,7 @@ fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable, numbering: &Numberin
         escaped(def_ascii),
         escaped(def_hansi),
         escaped(def_ea),
-        escaped(def_ascii)
+        escaped(def_cs)
     );
 
     let empty_state = EmitState::new();
@@ -1323,16 +1353,14 @@ fn emit_single_style(
     let id = styles
         .style_id(style.istd)
         .unwrap_or_else(|| make_style_id(style.istd, &style.name));
-    let is_default_para = style.istd == 0 && style.kind == StyleKind::Paragraph;
+    let is_default = (style.istd == 0 && style.kind == StyleKind::Paragraph)
+        || (style.istd == 11 && style.kind == StyleKind::Table);
     let kind_str = match style.kind {
         StyleKind::Paragraph => "paragraph",
         StyleKind::Character => "character",
+        StyleKind::Table => "table",
     };
-    let default_attr = if is_default_para {
-        " w:default=\"1\""
-    } else {
-        ""
-    };
+    let default_attr = if is_default { " w:default=\"1\"" } else { "" };
     let _ = write!(
         xml,
         "<w:style w:type=\"{kind_str}\"{default_attr} w:styleId=\"{}\"><w:name w:val=\"{}\"/>",
@@ -1349,7 +1377,7 @@ fn emit_single_style(
     {
         let _ = write!(xml, "<w:next w:val=\"{}\"/>", escaped(&next_id));
     }
-    if style.kind == StyleKind::Paragraph {
+    if matches!(style.kind, StyleKind::Paragraph | StyleKind::Table) {
         let mut ppr = style.para.clone();
         ppr.istd = 0;
         let base_bidi = style.based_on.is_some_and(|b| styles.inherited_bidi(b));
@@ -1367,6 +1395,9 @@ fn emit_single_style(
     rpr.istd = None;
     let base = styles.inherited_toggles(style.based_on, None);
     emit_rpr(xml, &rpr, fonts, styles, base);
+    if let Some(ref tbl) = style.table {
+        emit_style_tbl_pr(xml, tbl);
+    }
     xml.push_str("</w:style>");
 }
 
