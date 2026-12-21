@@ -5,14 +5,15 @@ use std::fmt::Write as _;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, CropRect, FloatAnchor, InlinePicture, ShapeProps, TextboxBodyProps, TextboxStory,
-    msospt_to_prst,
+    BlipData, CropRect, FloatAnchor, GroupChild, InlinePicture, ShapeGroup, ShapeProps,
+    TextboxBodyProps, TextboxStory, msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
 const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 
 /// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
 pub(crate) fn emit_inline_picture(
@@ -44,7 +45,7 @@ pub(crate) fn emit_inline_picture(
     xml.push_str("</wp:inline></w:drawing></w:r>");
 }
 
-/// Emits a floating (or `fPseudoInline`) picture, basic shape, or textbox anchored at `anchor`.
+/// Emits a floating (or `fPseudoInline`) picture, basic shape, group, or textbox anchored at `anchor`.
 pub(crate) fn emit_floating_anchor(
     xml: &mut String,
     doc: &DocModel,
@@ -53,10 +54,15 @@ pub(crate) fn emit_floating_anchor(
     state: &mut EmitState,
     in_main_story: bool,
 ) {
+    let group = doc.drawings.group_by_spid(anchor.spid);
     let shape = doc.drawings.shape_by_spid(anchor.spid);
     let default_shape = ShapeProps::default();
-    let s = shape.unwrap_or(&default_shape);
-    let blip = shape.and_then(|sp| resolve_shape_blip(doc, sp));
+    let s = group.map(|g| &g.head).or(shape).unwrap_or(&default_shape);
+    let blip = if group.is_some() {
+        None
+    } else {
+        shape.and_then(|sp| resolve_shape_blip(doc, sp))
+    };
     let doc_pr_id = state.next_doc_pr_id();
     let name = if blip.is_some() {
         format!("Picture {doc_pr_id}")
@@ -75,7 +81,7 @@ pub(crate) fn emit_floating_anchor(
         emit_anchor_graphic(
             xml,
             doc,
-            (anchor, s, blip, doc_pr_id),
+            (anchor, group, s, blip, doc_pr_id),
             state,
             in_main_story,
         );
@@ -87,7 +93,7 @@ pub(crate) fn emit_floating_anchor(
     emit_anchor_graphic(
         xml,
         doc,
-        (anchor, s, blip, doc_pr_id),
+        (anchor, group, s, blip, doc_pr_id),
         state,
         in_main_story,
     );
@@ -141,11 +147,19 @@ fn emit_anchor_open(
 fn emit_anchor_graphic(
     xml: &mut String,
     doc: &DocModel,
-    (anchor, s, blip, doc_pr_id): (&FloatAnchor, &ShapeProps, Option<&BlipData>, usize),
+    (anchor, group, s, blip, doc_pr_id): (
+        &FloatAnchor,
+        Option<&ShapeGroup>,
+        &ShapeProps,
+        Option<&BlipData>,
+        usize,
+    ),
     state: &mut EmitState,
     in_main_story: bool,
 ) {
-    if let Some(blip_data) = blip {
+    if let Some(grp) = group {
+        emit_group_graphic(xml, doc, grp, (anchor.cx_emu, anchor.cy_emu), state, in_main_story);
+    } else if let Some(blip_data) = blip {
         let rid = state.add_media(blip_data);
         emit_pic_graphic(
             xml,
@@ -160,6 +174,86 @@ fn emit_anchor_graphic(
         let txbx = find_textbox_story(doc, s, in_main_story);
         emit_shape_graphic(xml, doc, s, txbx, (anchor.cx_emu, anchor.cy_emu), state);
     }
+}
+
+fn emit_group_graphic(
+    xml: &mut String,
+    doc: &DocModel,
+    grp: &ShapeGroup,
+    (cx, cy): (u64, u64),
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    let _ = write!(
+        xml,
+        "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{WPG_NS}\">\
+         <wpg:wgp xmlns:wpg=\"{WPG_NS}\"><wpg:cNvGrpSpPr/><wpg:grpSpPr>"
+    );
+    emit_group_xfrm(xml, (0, 0, cx, cy), grp.rcg_bounds, grp.head.rot_60k, grp.head.flip_flags);
+    xml.push_str("</wpg:grpSpPr>");
+    for child in &grp.children {
+        emit_group_child(xml, doc, child, state, in_main_story);
+    }
+    xml.push_str("</wpg:wgp></a:graphicData></a:graphic>");
+}
+
+fn emit_group_child(
+    xml: &mut String,
+    doc: &DocModel,
+    child: &GroupChild,
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
+    match child {
+        GroupChild::Group(sub) => {
+            let box_rect = rect_to_off_ext(sub.head.child_anchor.unwrap_or([0, 0, 1, 1]));
+            xml.push_str("<wpg:grpSp><wpg:cNvGrpSpPr/><wpg:grpSpPr>");
+            emit_group_xfrm(xml, box_rect, sub.rcg_bounds, sub.head.rot_60k, sub.head.flip_flags);
+            xml.push_str("</wpg:grpSpPr>");
+            for grand in &sub.children {
+                emit_group_child(xml, doc, grand, state, in_main_story);
+            }
+            xml.push_str("</wpg:grpSp>");
+        }
+        GroupChild::Shape(sp) => {
+            let box_rect = rect_to_off_ext(sp.child_anchor.unwrap_or([0, 0, 1, 1]));
+            if let Some(blip) = resolve_shape_blip(doc, sp) {
+                let rid = state.add_media(blip);
+                let id = state.next_doc_pr_id();
+                emit_pic_element(xml, &rid, id, box_rect, sp.src_rect, (sp.rot_60k, sp.flip_flags));
+            } else {
+                let txbx = find_textbox_story(doc, sp, in_main_story);
+                emit_wsp_element(xml, doc, sp, txbx, box_rect, state);
+            }
+        }
+    }
+}
+
+fn rect_to_off_ext([left, top, right, bottom]: [i32; 4]) -> (i64, i64, u64, u64) {
+    let width = i64::from(right).saturating_sub(i64::from(left)).max(1);
+    let height = i64::from(bottom).saturating_sub(i64::from(top)).max(1);
+    (
+        i64::from(left),
+        i64::from(top),
+        u64::try_from(width).unwrap_or(1),
+        u64::try_from(height).unwrap_or(1),
+    )
+}
+
+fn emit_group_xfrm(
+    xml: &mut String,
+    (x, y, cx, cy): (i64, i64, u64, u64),
+    rcg: [i32; 4],
+    rot_60k: Option<i32>,
+    flip_flags: u8,
+) {
+    let (child_left, child_top, child_w, child_h) = rect_to_off_ext(rcg);
+    emit_xfrm_open(xml, rot_60k, flip_flags);
+    let _ = write!(
+        xml,
+        "><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/>\
+         <a:chOff x=\"{child_left}\" y=\"{child_top}\"/><a:chExt cx=\"{child_w}\" cy=\"{child_h}\"/></a:xfrm>"
+    );
 }
 
 fn emit_anchor_pos(xml: &mut String, tag: &str, rel: &str, align: Option<&str>, offset_emu: i64) {
@@ -215,12 +309,27 @@ fn emit_pic_graphic(
     cx: u64,
     cy: u64,
     src_rect: Option<CropRect>,
+    transform: (Option<i32>, u8),
+) {
+    let _ = write!(
+        xml,
+        "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{PIC_NS}\">"
+    );
+    emit_pic_element(xml, rid, id, (0, 0, cx, cy), src_rect, transform);
+    xml.push_str("</a:graphicData></a:graphic>");
+}
+
+fn emit_pic_element(
+    xml: &mut String,
+    rid: &str,
+    id: usize,
+    box_rect: (i64, i64, u64, u64),
+    src_rect: Option<CropRect>,
     (rot_60k, flip_flags): (Option<i32>, u8),
 ) {
     let _ = write!(
         xml,
-        "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{PIC_NS}\">\
-         <pic:pic xmlns:pic=\"{PIC_NS}\">\
+        "<pic:pic xmlns:pic=\"{PIC_NS}\">\
          <pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Image {id}\"/><pic:cNvPicPr/></pic:nvPicPr>\
          <pic:blipFill><a:blip r:embed=\"{rid}\"/>"
     );
@@ -232,14 +341,11 @@ fn emit_pic_graphic(
         );
     }
     xml.push_str("<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>");
-    emit_xfrm(xml, cx, cy, rot_60k, flip_flags);
-    xml.push_str(
-        "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
-         </pic:pic></a:graphicData></a:graphic>",
-    );
+    emit_xfrm(xml, box_rect, rot_60k, flip_flags);
+    xml.push_str("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic>");
 }
 
-fn emit_xfrm(xml: &mut String, cx: u64, cy: u64, rot_60k: Option<i32>, flip_flags: u8) {
+fn emit_xfrm_open(xml: &mut String, rot_60k: Option<i32>, flip_flags: u8) {
     xml.push_str("<a:xfrm");
     if let Some(rot) = rot_60k
         && rot != 0
@@ -252,9 +358,18 @@ fn emit_xfrm(xml: &mut String, cx: u64, cy: u64, rot_60k: Option<i32>, flip_flag
     if (flip_flags & 0x80) != 0 {
         xml.push_str(" flipV=\"1\"");
     }
+}
+
+fn emit_xfrm(
+    xml: &mut String,
+    (x, y, cx, cy): (i64, i64, u64, u64),
+    rot_60k: Option<i32>,
+    flip_flags: u8,
+) {
+    emit_xfrm_open(xml, rot_60k, flip_flags);
     let _ = write!(
         xml,
-        "><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>"
+        "><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>"
     );
 }
 
@@ -266,6 +381,22 @@ fn emit_shape_graphic(
     (cx, cy): (u64, u64),
     state: &mut EmitState,
 ) {
+    let _ = write!(
+        xml,
+        "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{WPS_NS}\">"
+    );
+    emit_wsp_element(xml, doc, shape, txbx, (0, 0, cx, cy), state);
+    xml.push_str("</a:graphicData></a:graphic>");
+}
+
+fn emit_wsp_element(
+    xml: &mut String,
+    doc: &DocModel,
+    shape: &ShapeProps,
+    txbx: Option<&TextboxStory>,
+    box_rect: (i64, i64, u64, u64),
+    state: &mut EmitState,
+) {
     let prst = msospt_to_prst(shape.shape_type);
     let tx_attr = if txbx.is_some() || shape.shape_type == 202 {
         " txBox=\"1\""
@@ -274,10 +405,9 @@ fn emit_shape_graphic(
     };
     let _ = write!(
         xml,
-        "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{WPS_NS}\">\
-         <wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/><wps:spPr>"
+        "<wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/><wps:spPr>"
     );
-    emit_xfrm(xml, cx, cy, shape.rot_60k, shape.flip_flags);
+    emit_xfrm(xml, box_rect, shape.rot_60k, shape.flip_flags);
     let _ = write!(xml, "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom>");
     emit_shape_fill_and_line(xml, shape);
     xml.push_str("</wps:spPr>");
@@ -305,7 +435,7 @@ fn emit_shape_graphic(
     }
 
     emit_body_pr(xml, &shape.body);
-    xml.push_str("</wps:wsp></a:graphicData></a:graphic>");
+    xml.push_str("</wps:wsp>");
 }
 
 fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {

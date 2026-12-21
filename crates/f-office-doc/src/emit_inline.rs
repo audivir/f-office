@@ -540,7 +540,7 @@ fn emit_run_char(
             emit_float_at(xml, doc, (pc.cp, rpr), (opened, pending), state, in_main_story);
         }
         CHAR_NOTE_REF if in_main_story => {
-            emit_note_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
+            emit_note_ref(xml, doc, pc.cp, false, (opened, pending), rpr, is_del);
         }
         CHAR_NOTE_REF => {
             emit_story_note_ref(xml, state.note_ref_tag, rpr, (opened, pending), is_del);
@@ -548,9 +548,25 @@ fn emit_run_char(
         CHAR_COMMENT_REF if in_main_story => {
             emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
         }
-        c if is_valid_xml_text_char(c) => pending.push(c),
+        c if is_valid_xml_text_char(c) => {
+            emit_plain_run_char(xml, doc, pc, rpr, (is_del, in_main_story), (opened, pending));
+        }
         _ => {}
     }
+}
+
+fn emit_plain_run_char(
+    xml: &mut String,
+    doc: &DocModel,
+    pc: PieceChar,
+    rpr: &str,
+    (is_del, in_main_story): (bool, bool),
+    (opened, pending): (&mut bool, &mut String),
+) {
+    if in_main_story && !is_del {
+        emit_note_ref(xml, doc, pc.cp, true, (opened, pending), rpr, false);
+    }
+    pending.push(pc.ch);
 }
 
 fn emit_symbol_char(
@@ -657,25 +673,26 @@ fn emit_note_ref(
     xml: &mut String,
     doc: &DocModel,
     cp: u32,
-    opened: &mut bool,
-    pending: &mut String,
+    custom_mark: bool,
+    (opened, pending): (&mut bool, &mut String),
     rpr: &str,
     is_del: bool,
 ) {
+    let custom = if custom_mark {
+        " w:customMarkFollows=\"1\""
+    } else {
+        ""
+    };
     let tag = if let Some(f) = doc.footnotes.iter().find(|n| n.ref_cp == cp) {
-        Some(format!("<w:footnoteReference w:id=\"{}\"/>", f.id))
+        Some(format!("<w:footnoteReference{custom} w:id=\"{}\"/>", f.id))
     } else {
         doc.endnotes
             .iter()
             .find(|n| n.ref_cp == cp)
-            .map(|e| format!("<w:endnoteReference w:id=\"{}\"/>", e.id))
+            .map(|e| format!("<w:endnoteReference{custom} w:id=\"{}\"/>", e.id))
     };
     if let Some(el) = tag {
-        if !*opened {
-            xml.push_str("<w:r>");
-            xml.push_str(rpr);
-            *opened = true;
-        }
+        open_run(xml, rpr, opened);
         flush_text(xml, pending, is_del);
         xml.push_str(&el);
     }

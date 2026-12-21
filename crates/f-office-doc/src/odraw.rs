@@ -19,8 +19,10 @@ const REC_DG_CONTAINER: u16 = 0xF002;
 const REC_SPGR_CONTAINER: u16 = 0xF003;
 const REC_SP_CONTAINER: u16 = 0xF004;
 const REC_FBSE: u16 = 0xF007;
+const REC_SPGR: u16 = 0xF009;
 const REC_FSP: u16 = 0xF00A;
 const REC_FOPT: u16 = 0xF00B;
+const REC_CHILD_ANCHOR: u16 = 0xF00F;
 const REC_TERTIARY_FOPT: u16 = 0xF122;
 const REC_BLIP_EMF: u16 = 0xF01A;
 const REC_BLIP_WMF: u16 = 0xF01B;
@@ -145,8 +147,26 @@ pub(crate) struct ShapeProps {
     pub(crate) stroked: Option<bool>,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
+    /// Group-relative child bounds `(left, top, right, bottom)` from `OfficeArtChildAnchor` (`0xF00F`).
+    pub(crate) child_anchor: Option<[i32; 4]>,
     /// Blip embedded directly inside this shape container (rare fallback).
     pub(crate) embedded_blip: Option<BlipData>,
+}
+
+/// Decoded `[MS-ODRAW]` shape group (`OfficeArtSpgrContainer` `0xF003`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ShapeGroup {
+    pub(crate) head: ShapeProps,
+    /// Child coordinate space `(left, top, right, bottom)` from `OfficeArtSpgr` (`0xF009`).
+    pub(crate) rcg_bounds: [i32; 4],
+    pub(crate) children: Vec<GroupChild>,
+}
+
+/// One member inside a [`ShapeGroup`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GroupChild {
+    Shape(ShapeProps),
+    Group(ShapeGroup),
 }
 
 /// Floating anchor from `PlcSpaMom` or `PlcSpaHdr` (`FSPA`, `[MS-DOC]` section 2.9.103).
@@ -174,11 +194,12 @@ pub(crate) struct TextboxStory {
     pub(crate) cp_end: u32,
 }
 
-/// All parsed `[MS-ODRAW]` blips and shapes from `DggInfo`.
+/// All parsed `[MS-ODRAW]` blips, shapes, and shape groups from `DggInfo`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DrawingStore {
     pub(crate) blips: Vec<Option<BlipData>>,
     pub(crate) shapes: Vec<ShapeProps>,
+    pub(crate) groups: Vec<ShapeGroup>,
 }
 
 impl DrawingStore {
@@ -216,6 +237,10 @@ impl DrawingStore {
 
     pub(crate) fn shape_by_spid(&self, spid: u32) -> Option<&ShapeProps> {
         self.shapes.iter().find(|s| s.spid == spid)
+    }
+
+    pub(crate) fn group_by_spid(&self, spid: u32) -> Option<&ShapeGroup> {
+        self.groups.iter().find(|g| g.head.spid == spid)
     }
 
     pub(crate) fn blip_by_pib(&self, pib: u32) -> Option<&BlipData> {
@@ -525,23 +550,27 @@ fn parse_fbse(payload: &[u8], word_doc: &[u8], budget: &mut usize) -> Option<Bli
 }
 
 fn walk_shapes(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut usize) {
-    if depth >= MAX_ODRAW_DEPTH || store.shapes.len() >= MAX_SHAPES {
+    if depth >= MAX_ODRAW_DEPTH || store.shapes.len() + store.groups.len() >= MAX_SHAPES {
         return;
     }
     let mut pos = 0usize;
-    while pos + 8 <= data.len() && *budget > 0 && store.shapes.len() < MAX_SHAPES {
+    while pos + 8 <= data.len() && *budget > 0 && store.shapes.len() + store.groups.len() < MAX_SHAPES
+    {
         *budget -= 1;
         let Some((hdr, payload, next)) = read_record(data, pos) else {
             break;
         };
         match hdr.rec_type {
             REC_SP_CONTAINER => {
-                if let Some(shape) = parse_sp_container(payload, budget) {
+                if let Some((shape, _, _)) = parse_sp_container(payload, budget) {
                     store.shapes.push(shape);
                 }
             }
-            REC_DG_CONTAINER | REC_SPGR_CONTAINER if hdr.ver == 0x0F => {
+            REC_DG_CONTAINER if hdr.ver == 0x0F => {
                 walk_shapes(store, payload, depth + 1, budget);
+            }
+            REC_SPGR_CONTAINER if hdr.ver == 0x0F => {
+                walk_spgr_container(store, payload, depth + 1, budget);
             }
             _ => {}
         }
@@ -549,8 +578,112 @@ fn walk_shapes(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut
     }
 }
 
-fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<ShapeProps> {
+fn walk_spgr_container(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut usize) {
+    let Some((first_hdr, first_payload, after_first)) = read_record(data, 0) else {
+        return;
+    };
+    if first_hdr.rec_type != REC_SP_CONTAINER {
+        walk_shapes(store, data, depth, budget);
+        return;
+    }
+    let Some((head, spgr_bounds, grf)) = parse_sp_container(first_payload, budget) else {
+        return;
+    };
+    // Bit 2 (`0x04`) = `fPatriarch`: root drawing layer container whose direct children are
+    // top-level shapes and top-level user groups.
+    if (grf & 0x04) != 0 {
+        if let Some(rest) = data.get(after_first..) {
+            walk_shapes(store, rest, depth, budget);
+        }
+        return;
+    }
+    let Some(rcg_bounds) = spgr_bounds.filter(|_| (grf & 0x01) != 0) else {
+        store.shapes.push(head);
+        if let Some(rest) = data.get(after_first..) {
+            walk_shapes(store, rest, depth, budget);
+        }
+        return;
+    };
+    store.groups.push(build_shape_group(
+        head,
+        rcg_bounds,
+        data.get(after_first..).unwrap_or(&[]),
+        depth,
+        budget,
+    ));
+}
+
+fn parse_group_container(data: &[u8], depth: usize, budget: &mut usize) -> Option<ShapeGroup> {
+    if depth >= MAX_ODRAW_DEPTH {
+        return None;
+    }
+    let (first_hdr, first_payload, after_first) = read_record(data, 0)?;
+    if first_hdr.rec_type != REC_SP_CONTAINER {
+        return None;
+    }
+    let (head, spgr_bounds, grf) = parse_sp_container(first_payload, budget)?;
+    let rcg_bounds = spgr_bounds.filter(|_| (grf & 0x01) != 0)?;
+    Some(build_shape_group(
+        head,
+        rcg_bounds,
+        data.get(after_first..).unwrap_or(&[]),
+        depth,
+        budget,
+    ))
+}
+
+fn build_shape_group(
+    head: ShapeProps,
+    rcg_bounds: [i32; 4],
+    rest: &[u8],
+    depth: usize,
+    budget: &mut usize,
+) -> ShapeGroup {
+    let mut children = Vec::new();
+    let mut pos = 0usize;
+    while pos + 8 <= rest.len() && *budget > 0 && children.len() < MAX_SHAPES {
+        *budget -= 1;
+        let Some((hdr, payload, next)) = read_record(rest, pos) else {
+            break;
+        };
+        match hdr.rec_type {
+            REC_SP_CONTAINER => {
+                if let Some((sp, _, _)) = parse_sp_container(payload, budget) {
+                    children.push(GroupChild::Shape(sp));
+                }
+            }
+            REC_SPGR_CONTAINER if hdr.ver == 0x0F => {
+                if let Some(sub) = parse_group_container(payload, depth + 1, budget) {
+                    children.push(GroupChild::Group(sub));
+                }
+            }
+            _ => {}
+        }
+        pos = next;
+    }
+    ShapeGroup {
+        head,
+        rcg_bounds,
+        children,
+    }
+}
+
+fn read_rect_i32(body: &[u8]) -> Option<[i32; 4]> {
+    if body.len() < 16 {
+        return None;
+    }
+    Some([
+        read_i32(body, 0, "rect l").ok()?,
+        read_i32(body, 4, "rect t").ok()?,
+        read_i32(body, 8, "rect r").ok()?,
+        read_i32(body, 12, "rect b").ok()?,
+    ])
+}
+
+fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<(ShapeProps, Option<[i32; 4]>, u32)> {
     let mut shape = ShapeProps::default();
+    let mut spgr_bounds = None;
+    let mut fsp_grf = 0u32;
     let mut has_fsp = false;
     let mut pos = 0usize;
     while pos + 8 <= payload.len() && *budget > 0 {
@@ -559,10 +692,12 @@ fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<ShapeProps> 
             break;
         };
         match hdr.rec_type {
+            REC_SPGR => spgr_bounds = read_rect_i32(body),
+            REC_CHILD_ANCHOR => shape.child_anchor = read_rect_i32(body),
             REC_FSP if body.len() >= 8 => {
                 shape.spid = read_u32(body, 0, "FSP spid").unwrap_or(0);
-                let grf = read_u32(body, 4, "FSP grfPersistent").unwrap_or(0);
-                shape.flip_flags = u8::try_from(grf & 0xC0).unwrap_or(0);
+                fsp_grf = read_u32(body, 4, "FSP grfPersistent").unwrap_or(0);
+                shape.flip_flags = u8::try_from(fsp_grf & 0xC0).unwrap_or(0);
                 shape.shape_type = hdr.instance;
                 has_fsp = true;
             }
@@ -574,7 +709,7 @@ fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<ShapeProps> 
         }
         pos = next;
     }
-    has_fsp.then_some(shape)
+    has_fsp.then_some((shape, spgr_bounds, fsp_grf))
 }
 
 fn apply_fopt(shape: &mut ShapeProps, count: u16, body: &[u8]) {
