@@ -563,11 +563,13 @@ impl Layout<'_> {
         ) {
             return short;
         }
+        let centered = self.centered_face(line, props, excess);
+        let grid_after = centered.map_or(after, |_| Length::ZERO);
         let (height, baseline, grid_place) = self.on_grid(
             line,
             rule,
             (ascent, descent),
-            (excess, after, depth),
+            (excess, grid_after, depth),
             (height, baseline, rest),
         );
         let (single, multiple, text_bottom, after_ok, dots_baseline) = self.line_box_tail(
@@ -598,7 +600,7 @@ impl Layout<'_> {
             // it goes on below it.
             twips: self.line_twips(rule, (height, text_height, rest), whole.is_some()),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
-            centered: self.centered_face(line, props, excess),
+            centered,
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             fit_room,
@@ -813,18 +815,23 @@ impl Layout<'_> {
         }
         if let Some(GridPlace { ties, .. }) = grid_place {
             if after > Length::ZERO {
-                let (_, _, _, after_parts, extra) = grid_box_parts(
+                let (_, steps, _, after_parts, extra) = grid_box_parts(
                     &self.device,
                     (pitch, LineSpacing::Auto(LINE), grown),
                     (natural.0, natural.2, after),
                 );
                 let min_parts = in_steps_parts(min, twips_rest(&self.device, min).unwrap_or(0));
+                let above = self.device.snap(ascent);
                 let below = self.device.snap(descent);
-                let base = self.device.dots(
+                let from_top = self
+                    .device
+                    .dots(nearest_dots(&self.device, min_parts - steps + extra))
+                    + above;
+                let from_bottom = self.device.dots(
                     nearest_dots(&self.device, min_parts + after_parts)
                         - nearest_dots(&self.device, extra + after_parts),
                 ) - below;
-                return (min, base, None);
+                return (min, from_top.max(from_bottom), None);
             }
             let grown_dots = self.device.dots(self.device.count(grown, ties.pitch()));
             let grid_descent = grown_dots - grid_base;
