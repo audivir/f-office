@@ -143,11 +143,17 @@ pub(crate) struct ShapeProps {
     /// Image crop fractions from `OPID 0x0100..=0x0103` (fixed 16.16).
     pub(crate) src_rect: Option<CropRect>,
     pub(crate) fill_rgb: Option<String>,
+    /// Fill opacity in 16.16 fixed-point (`0..=65_536`, from `OPID 0x0182`).
+    pub(crate) fill_opacity_fixed: Option<u32>,
     pub(crate) filled: Option<bool>,
     pub(crate) line_rgb: Option<String>,
     pub(crate) line_width_emu: Option<u32>,
     pub(crate) line_cmpd: Option<&'static str>,
+    pub(crate) line_dash: Option<&'static str>,
     pub(crate) stroked: Option<bool>,
+    /// `WordArt` text (`gtextUNICODE`, complex `OPID 0x00C0`) and font (`gtextFont`, `OPID 0x00C5`).
+    pub(crate) gtext_unicode: Option<String>,
+    pub(crate) gtext_font: Option<String>,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
     /// Group-relative child bounds `(left, top, right, bottom)` from `OfficeArtChildAnchor` (`0xF00F`).
@@ -744,6 +750,7 @@ fn parse_sp_container(
 
 fn apply_fopt(shape: &mut ShapeProps, count: u16, body: &[u8]) {
     let entries = usize::from(count).min(body.len() / 6);
+    let mut complex_off = entries * 6;
     for i in 0..entries {
         let off = i * 6;
         let Ok(raw_opid) = read_u16(body, off, "FOPT opid") else {
@@ -752,7 +759,40 @@ fn apply_fopt(shape: &mut ShapeProps, count: u16, body: &[u8]) {
         let Ok(val) = read_u32(body, off + 2, "FOPT op") else {
             break;
         };
-        apply_fopt_prop(shape, raw_opid & 0x3FFF, val);
+        let pid = raw_opid & 0x3FFF;
+        if (raw_opid & 0x8000) != 0 {
+            let len = usize::try_from(val).unwrap_or(0);
+            if let Some(end) = complex_off.checked_add(len)
+                && let Some(raw) = body.get(complex_off..end)
+            {
+                apply_fopt_complex_prop(shape, pid, raw);
+                complex_off = end;
+            }
+            continue;
+        }
+        apply_fopt_prop(shape, pid, val);
+    }
+}
+
+fn apply_fopt_complex_prop(shape: &mut ShapeProps, pid: u16, raw: &[u8]) {
+    if pid != 0x00C0 && pid != 0x00C5 {
+        return;
+    }
+    let units: Vec<u16> = raw
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .copied()
+        .map(u16::from_le_bytes)
+        .take_while(|&u| u != 0)
+        .collect();
+    let s = String::from_utf16_lossy(&units);
+    if !s.is_empty() {
+        match pid {
+            0x00C0 => shape.gtext_unicode = Some(s),
+            0x00C5 => shape.gtext_font = Some(s),
+            _ => {}
+        }
     }
 }
 
@@ -768,6 +808,7 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
         0x0080 => shape.txid = Some(val),
         0x0104 => shape.pib = Some(val),
         0x0181 => shape.fill_rgb = decode_odraw_color(val),
+        0x0182 => shape.fill_opacity_fixed = Some(val.min(65_536)),
         0x01BF if (val & 0x0010_0000) != 0 => shape.filled = Some((val & 0x0010) != 0),
         0x01C0 => shape.line_rgb = decode_odraw_color(val),
         0x01CB => shape.line_width_emu = Some(val),
@@ -778,6 +819,22 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
                 2 => Some("thickThin"),
                 3 => Some("thinThick"),
                 4 => Some("tri"),
+                _ => None,
+            };
+        }
+        0x01D6 => {
+            shape.line_dash = match val {
+                0 => Some("solid"),
+                1 => Some("sysDash"),
+                2 => Some("sysDot"),
+                3 => Some("sysDashDot"),
+                4 => Some("sysDashDotDot"),
+                5 => Some("dot"),
+                6 => Some("dash"),
+                7 => Some("lgDash"),
+                8 => Some("dashDot"),
+                9 => Some("lgDashDot"),
+                10 => Some("lgDashDotDot"),
                 _ => None,
             };
         }

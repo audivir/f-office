@@ -93,10 +93,7 @@ impl DocProps {
         let flags_off6 = read_u16(data, 6, "DopBase flags6").unwrap_or(0);
         props.set_flag(FLAG_MIRROR_MARGINS, (flags_off6 & 0x0020) != 0);
         let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
-        let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
-        if dxa_tab > 0 {
-            props.dxa_tab = dxa_tab;
-        }
+        props.dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if data.len() >= 18 {
             props.dxa_hot_z = read_u16(data, 14, "DopBase dxaHotZ").unwrap_or(0);
             props.c_consec_hyp_lim = read_u16(data, 16, "DopBase cConsecHypLim").unwrap_or(0);

@@ -3,6 +3,8 @@
 
 use std::fmt::Write as _;
 
+use f_office_xml::escaped;
+
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
     BlipData, CropRect, FloatAnchor, GroupChild, InlinePicture, ShapeGroup, ShapeProps,
@@ -14,6 +16,7 @@ const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
+const V_NS: &str = "urn:schemas-microsoft-com:vml";
 
 /// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
 pub(crate) fn emit_inline_picture(
@@ -69,6 +72,15 @@ pub(crate) fn emit_floating_anchor(
     } else {
         format!("Shape {doc_pr_id}")
     };
+
+    if group.is_none()
+        && blip.is_none()
+        && s.shape_type == 136
+        && let Some(ref text) = s.gtext_unicode
+    {
+        emit_plain_wordart_vml(xml, anchor, s, text, rpr);
+        return;
+    }
 
     if s.anchor.pseudo_inline {
         let _ = write!(
@@ -492,22 +504,90 @@ fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {
     }
 }
 
-fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
-    // [MS-ODRAW] section 2.4.24 `MSOSPT`: 136..=175 are WordArt shapes whose `fillColor`
-    // and `lineColor` paint glyph art rather than a solid rectangle background.
-    if (136..=175).contains(&shape.shape_type) {
-        xml.push_str("<a:noFill/><a:ln><a:noFill/></a:ln>");
-        return;
+fn emit_emu_pt(out: &mut String, emu: i64) {
+    let scaled = emu.saturating_mul(100) / 12_700;
+    if scaled < 0 {
+        out.push('-');
+    }
+    let abs = scaled.unsigned_abs();
+    let _ = write!(out, "{}.{:02}pt", abs / 100, abs % 100);
+}
+
+fn emit_plain_wordart_vml(
+    xml: &mut String,
+    anchor: &FloatAnchor,
+    s: &ShapeProps,
+    text: &str,
+    rpr: &str,
+) {
+    let rel_h = s.anchor.rel_h.unwrap_or(anchor.rel_h);
+    let rel_v = s.anchor.rel_v.unwrap_or(anchor.rel_v);
+    let behind = s.anchor.behind_doc.unwrap_or(anchor.behind_doc);
+    let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
+    let font = s.gtext_font.as_deref().unwrap_or("Calibri");
+
+    let mut style = String::from("position:absolute;margin-left:");
+    emit_emu_pt(&mut style, anchor.left_emu);
+    style.push_str(";margin-top:");
+    emit_emu_pt(&mut style, anchor.top_emu);
+    style.push_str(";width:");
+    emit_emu_pt(&mut style, i64::try_from(anchor.cx_emu).unwrap_or(0));
+    style.push_str(";height:");
+    emit_emu_pt(&mut style, i64::try_from(anchor.cy_emu).unwrap_or(0));
+    let _ = write!(
+        style,
+        ";mso-position-horizontal-relative:{rel_h};mso-position-vertical-relative:{rel_v}"
+    );
+    if let Some(ah) = s.anchor.align_h {
+        let _ = write!(style, ";mso-position-horizontal:{ah}");
+    }
+    if let Some(av) = s.anchor.align_v {
+        let _ = write!(style, ";mso-position-vertical:{av}");
+    }
+    if let Some(rot) = s.rot_60k
+        && rot != 0
+    {
+        let deg_100 = i64::from(rot) / 600;
+        if deg_100 < 0 {
+            let abs = deg_100.unsigned_abs();
+            let _ = write!(style, ";rotation:-{}.{:02}", abs / 100, abs % 100);
+        } else {
+            let _ = write!(style, ";rotation:{}.{:02}", deg_100 / 100, deg_100 % 100);
+        }
+    }
+    if behind {
+        style.push_str(";z-index:-251657216");
     }
 
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" type=\"#_x0000_t136\" \
+         style=\"{style}\" fillcolor=\"#{fill_hex}\" stroked=\"f\">"
+    );
+    if let Some(op) = s.fill_opacity_fixed
+        && op < 65_536
+    {
+        let frac = (u64::from(op) * 10_000 + 32_768) / 65_536;
+        let _ = write!(xml, "<v:fill opacity=\"0.{frac:04}\"/>");
+    }
+    let _ = write!(
+        xml,
+        "<v:textpath style=\"font-family:&quot;{}&quot;;font-size:1pt\" string=\"{}\"/>\
+         </v:shape></w:pict></w:r>",
+        escaped(font),
+        escaped(text)
+    );
+}
+
+fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
     let is_open_line = shape.shape_type == 20 || (32..=40).contains(&shape.shape_type);
     if shape.filled == Some(false) {
         xml.push_str("<a:noFill/>");
     } else if let Some(ref hex) = shape.fill_rgb {
-        let _ = write!(xml, "<a:solidFill><a:srgbClr val=\"{hex}\"/></a:solidFill>");
+        emit_solid_fill(xml, hex, shape.fill_opacity_fixed);
     } else if !is_open_line {
         // [MS-ODRAW] section 2.3.7.43: closed shapes default to `fFilled = true` (white).
-        xml.push_str("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>");
+        emit_solid_fill(xml, "FFFFFF", shape.fill_opacity_fixed);
     }
 
     if shape.stroked == Some(false) {
@@ -523,7 +603,25 @@ fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
         }
         let _ = write!(
             xml,
-            "><a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill></a:ln>"
+            "><a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill>"
         );
+        if let Some(dash) = shape.line_dash {
+            let _ = write!(xml, "<a:prstDash val=\"{dash}\"/>");
+        }
+        xml.push_str("</a:ln>");
+    }
+}
+
+fn emit_solid_fill(xml: &mut String, hex: &str, opacity_fixed: Option<u32>) {
+    if let Some(op) = opacity_fixed
+        && op < 65_536
+    {
+        let alpha = (u64::from(op) * 100_000 + 32_768) / 65_536;
+        let _ = write!(
+            xml,
+            "<a:solidFill><a:srgbClr val=\"{hex}\"><a:alpha val=\"{alpha}\"/></a:srgbClr></a:solidFill>"
+        );
+    } else {
+        let _ = write!(xml, "<a:solidFill><a:srgbClr val=\"{hex}\"/></a:solidFill>");
     }
 }

@@ -652,7 +652,6 @@ pub(crate) fn parse_shd_new(data: &[u8], off: usize) -> Option<ShadingDef> {
 /// Maps `[MS-DOC]` section 2.9.124 `Ipat` shading pattern index to ECMA-376 `ST_Shd`.
 const fn ipat_to_shd_val(ipat: u16) -> Option<&'static str> {
     match ipat {
-        0x0000 => Some("clear"),
         0x0001 => Some("solid"),
         0x0002 | 0x0023 => Some("pct5"),
         0x0003 | 0x0024 => Some("pct10"),
