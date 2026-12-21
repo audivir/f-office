@@ -1361,6 +1361,19 @@ impl Device {
         self.dots(self.count(rise, rounding))
     }
 
+    /// The drawn vertical shift of `face`, up from the baseline, snapped to whole device dots:
+    /// a phonetic guide's guide text (`w:ruby/w:rt`) truncates its raise toward zero to whole
+    /// device dots, while every other run rounds by [`Self::shift_dots`].
+    #[must_use]
+    pub(crate) fn face_rise(self, face: &crate::text::Face) -> Length {
+        let rise = face.drawn_rise();
+        if face.ruby_guide {
+            self.dots(self.count(rise, Rounding::TowardZero))
+        } else {
+            self.shift_dots(rise)
+        }
+    }
+
     /// The rounded exact bottom of a footer line of single spacing whose baseline rounds from
     /// it, `bottom` from the page's top: the nearest dot, a half up, or with the quirk
     /// `FooterHalves::FixedPoint`, for a bottom that is a whole number of twips, the dot of the

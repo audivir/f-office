@@ -46,6 +46,10 @@ pub struct Face {
     /// The part of `rise` that comes from raised or lowered text (`w:position`), which moves
     /// the run's ascent and descent in its line too.
     pub raised: Length,
+    /// Whether this face belongs to a phonetic guide's guide text (`w:ruby/w:rt`): its raise
+    /// scales under multiple line spacing and truncates toward zero to whole device dots when
+    /// drawn.
+    pub(crate) ruby_guide: bool,
     /// Where the run lies in an equation, for its line and its drawing.
     pub math: MathFace,
     /// The line along the outline of each glyph, if any.
@@ -1684,6 +1688,7 @@ impl Face {
             background_source: BackgroundSource::Shading,
             rise: Length::ZERO,
             raised: Length::ZERO,
+            ruby_guide: false,
             math: MathFace::default(),
             outline: None,
             outline_path_fill: None,

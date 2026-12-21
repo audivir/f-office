@@ -1269,7 +1269,7 @@ fn read_ruby(reader: &mut PartReader, node: NodeId, runs: &mut Vec<Run>, run: &m
     let raise = guide_props
         .and_then(|props| doc.child(props, W, "hpsRaise"))
         .and_then(|raise| reader.half_points(raise, "val"))
-        .and_then(Length::from_half_points)
+        .and_then(|half_points| Length::from_points(half_points / 2))
         .unwrap_or(Length::ZERO);
     let size = guide_props
         .and_then(|props| doc.child(props, W, "hps"))
@@ -1279,7 +1279,7 @@ fn read_ruby(reader: &mut PartReader, node: NodeId, runs: &mut Vec<Run>, run: &m
     runs.extend(ruby_text_runs(reader, doc.child(node, W, "rubyBase")));
     runs.push(mark(RubyMark::Guide));
     for mut guide in ruby_text_runs(reader, doc.child(node, W, "rt")) {
-        guide.props.position = Some(guide.props.position.unwrap_or(Length::ZERO) + raise);
+        guide.props.ruby_raise = Some(raise);
         if size.is_some() {
             guide.props.size = size;
             guide.props.size_cs = size;

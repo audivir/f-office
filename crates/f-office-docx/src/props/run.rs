@@ -121,6 +121,10 @@ pub struct RunProps {
     /// How far the text is raised (positive) or lowered (negative) from the baseline
     /// (`w:position`, in half-points).
     pub position: Option<Length>,
+    /// The vertical raise of a phonetic guide's guide text (`w:ruby/w:rubyPr/w:hpsRaise`),
+    /// truncated to whole points. When set, it replaces `w:position` for the guide run, truncates
+    /// toward zero to whole device dots when drawn, and scales with multiple line spacing.
+    pub(crate) ruby_raise: Option<Length>,
     /// Hidden text, which is not drawn.
     pub hidden: Option<bool>,
     /// The text of a phantom of an equation that is not shown: it takes its room in the line
@@ -1491,6 +1495,7 @@ impl RunProps {
             math_script,
             math,
             position,
+            ruby_raise,
             hidden,
             phantom,
             kern,

@@ -1090,9 +1090,17 @@ impl Layout<'_> {
         let descent = plain_descent.max(non_note_descent).max(b_note_down);
         let note_drop = (descent - non_note_descent).max(Length::ZERO);
         // The shift room counts the text only: a list label or a part of a fraction above the
-        // text already comes on top of the line as the rise. The room of a shadow is not a
-        // shift: a multiple spacing scales it with the line.
-        let shift_room = (metric(&text, Face::shifted_ascent) - metric(&text, Face::ascent)
+        // text already comes on top of the line as the rise. The room of a shadow or of a
+        // phonetic guide's raised guide text (`w:ruby/w:rt`) is not a shift: a multiple spacing
+        // scales it with the line.
+        let base_ascent = |face: &Face| {
+            if face.ruby_guide {
+                face.shifted_ascent()
+            } else {
+                face.ascent()
+            }
+        };
+        let shift_room = (metric(&text, Face::shifted_ascent) - metric(&text, base_ascent)
             + (metric(&text, Face::shifted_descent) - metric(&text, Face::descent)))
         .max(Length::ZERO);
         // The room that a part of a fraction needs below the text comes below the line. The

@@ -1813,7 +1813,7 @@ impl Layout<'_> {
                 baseline: origin.baseline,
                 single,
                 room: self.underline_room(index, &face),
-                rise: self.device.shift_dots(face.drawn_rise()),
+                rise: self.device.face_rise(&face),
             });
         }
     }
@@ -2431,7 +2431,14 @@ impl Layout<'_> {
         {
             let descent = self.device.ceil(face.descent());
             let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-            let raised = self.device.shift_dots(face.raised);
+            let raised = if face.ruby_guide {
+                self.device.dots(
+                    self.device
+                        .count(face.raised, crate::grid::Rounding::TowardZero),
+                )
+            } else {
+                self.device.shift_dots(face.raised)
+            };
             let above =
                 (ascent + raised + self.device.snap(face.shadow_room.above)).max(Length::ZERO);
             let below =
@@ -2468,7 +2475,7 @@ impl Layout<'_> {
         }
         let single = self.single_underline(run.face, face);
         let color = face.underline_color();
-        let rise = self.device.shift_dots(face.drawn_rise());
+        let rise = self.device.face_rise(face);
         if kind == crate::props::Underline::Words {
             record_word_underlines(run, (color, baseline, single, rise), marks);
         } else {
@@ -2494,7 +2501,7 @@ impl Layout<'_> {
     ) {
         let glyphs = (self.shaper.fonts(), face, size, turn);
         if let Some(reflection) = face.reflection {
-            let y = baseline - self.device.shift_dots(face.drawn_rise());
+            let y = baseline - self.device.face_rise(face);
             self.items
                 .extend(shadow_path::reflection_item(glyphs, reflection, y, places));
         }
@@ -3502,7 +3509,7 @@ impl RunBuilder {
     /// `baseline` with its rise and its own move down, as [`Self::finish`] places the glyphs
     /// but without the PDF writer's moves.
     fn device_places(&self, device: &Device, face: &Face, baseline: Length) -> Vec<DevicePlace> {
-        let y = baseline - device.shift_dots(face.drawn_rise());
+        let y = baseline - device.face_rise(face);
         (self.glyphs.iter().zip(&self.device_xs).zip(&self.rights))
             .map(|((glyph, &x), &right)| DevicePlace {
                 glyph: glyph.id,
@@ -3513,7 +3520,7 @@ impl RunBuilder {
     }
 
     fn finish(mut self, device: &Device, face: &Face, baseline: Length, filled: bool) -> GlyphRun {
-        self.settle(baseline - device.shift_dots(face.drawn_rise()));
+        self.settle(baseline - device.face_rise(face));
         let size = device.snap(face.size);
         // A bold that Word makes itself strokes the glyphs' outlines in the text color, with
         // pointed corners, unless the run has an outline of its own.

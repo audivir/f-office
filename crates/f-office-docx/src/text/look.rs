@@ -232,8 +232,12 @@ pub(super) fn size_and_rise(
         Some(VerticalAlign::Superscript | VerticalAlign::Subscript) => small,
         Some(VerticalAlign::Baseline) | None => full,
     };
-    // Raised or lowered text (`w:position`) moves by its own distance as well.
-    (size, rise + props.position.unwrap_or(Length::ZERO))
+    // Raised or lowered text (`w:position`) or a phonetic guide (`w:ruby/w:rubyPr/w:hpsRaise`,
+    // which replaces `w:position`) moves by its own distance as well.
+    (
+        size,
+        rise + props.ruby_raise.or(props.position).unwrap_or(Length::ZERO),
+    )
 }
 
 /// How far a subscript of the size `small` on a line of the size `full` drops to meet the bottom

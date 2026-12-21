@@ -99,7 +99,7 @@ impl Layout<'_> {
             return;
         };
         let (top, bottom) = bar_edges(&self.device, face.size);
-        let own = baseline - self.device.shift_dots(face.drawn_rise());
+        let own = baseline - self.device.face_rise(&face);
         self.items.push(Item::Rect(Rect {
             x,
             y: own - top,
@@ -129,7 +129,7 @@ impl Layout<'_> {
         let Some(face) = self.shaper.faces().get(face).copied() else {
             return;
         };
-        let own = baseline - self.device.shift_dots(face.drawn_rise());
+        let own = baseline - self.device.face_rise(&face);
         self.items.push(Item::Rect(Rect {
             x,
             y: own - top,
@@ -154,7 +154,7 @@ impl Layout<'_> {
         let Some(face) = self.shaper.faces().get(face).copied() else {
             return;
         };
-        let own = baseline - self.device.shift_dots(face.drawn_rise());
+        let own = baseline - self.device.face_rise(&face);
         let thick = self.device.line_thickness(thickness, LineRounding::Nearest);
         let (y0, y1) = if rising {
             (own - bottom, own - top)
@@ -857,7 +857,7 @@ pub(super) fn strike_lines(
         face,
         (metrics.strikeout_position, metrics.strikeout_thickness),
     );
-    let own = baseline - device.shift_dots(face.drawn_rise());
+    let own = baseline - device.face_rise(face);
     let line = span_rect(device, face.color, (span, own), place);
     match face.lines.through {
         Strike::Double => vec![

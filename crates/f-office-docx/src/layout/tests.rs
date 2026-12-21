@@ -6882,6 +6882,137 @@ fn a_phonetic_guide_wider_than_its_line_stays_whole() {
 }
 
 #[test]
+fn a_phonetic_guide_truncates_raise_to_whole_points_and_device_dots() {
+    use super::testing::{Fake, NORMAL, pass_on};
+    use crate::grid::Device;
+    use crate::layout::EarlierPass;
+    use crate::numbering::Numbering;
+    use crate::profile::Profile;
+    use crate::text::ShaperSettings;
+
+    let profile = Profile::base();
+    let quirks = profile.quirks();
+    let device = Device::of(600, &quirks).unwrap();
+    let dot = device.dots(1).units();
+    let lay = |body: &str| {
+        let fonts = (&Fake as &dyn crate::Fonts, ShaperSettings::base());
+        pass_on(
+            body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            (device, quirks.clone(), EarlierPass::default()),
+            &fonts,
+        )
+        .list
+    };
+    let y_of = |list: &f_office_paint::DisplayList, ch: char| -> i64 {
+        list.pages()[0]
+            .painted()
+            .into_iter()
+            .find_map(|item| match item {
+                f_office_paint::Painted::Glyphs(run) => run
+                    .glyphs
+                    .iter()
+                    .find(|g| run.glyph_text(g).is_some_and(|t| t.starts_with(ch)))
+                    .map(|g| g.y.units()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let even = format!(
+        "<w:p>{}</w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>",
+        ruby_xml("left", ("g", 12, 22), ("A", 22))
+    );
+    let odd = format!(
+        "<w:p>{}</w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>",
+        ruby_xml("left", ("g", 12, 23), ("A", 22))
+    );
+    let inner_pos = r#"<w:p><w:r><w:ruby><w:rubyPr><w:rubyAlign w:val="left"/><w:hps w:val="12"/><w:hpsRaise w:val="22"/><w:hpsBaseText w:val="22"/></w:rubyPr><w:rt><w:r><w:rPr><w:position w:val="6"/><w:sz w:val="12"/></w:rPr><w:t>g</w:t></w:r></w:rt><w:rubyBase><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>A</w:t></w:r></w:rubyBase></w:ruby></w:r></w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>"#;
+    let pos_twin = r#"<w:p><w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:position w:val="22"/><w:sz w:val="12"/></w:rPr><w:t>g</w:t></w:r></w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>"#;
+
+    let (even, odd, inner_pos, pos_twin) = (lay(&even), lay(&odd), lay(inner_pos), lay(pos_twin));
+    // Odd `hpsRaise=23` truncates to 11 pt (same as `hpsRaise=22`), and inner `w:position` is ignored.
+    for ch in ['g', 'A', 'N'] {
+        assert_eq!(y_of(&odd, ch), y_of(&even, ch), "odd {ch}");
+        assert_eq!(y_of(&inner_pos, ch), y_of(&even, ch), "inner_pos {ch}");
+    }
+    // 11 pt = 91.667 dots at 600 dpi: ruby truncates to 91 dots, while `w:position` rounds to 92.
+    assert_eq!(y_of(&even, 'A') - y_of(&even, 'g'), 91 * dot);
+    assert_eq!(y_of(&pos_twin, 'A') - y_of(&pos_twin, 'g'), 92 * dot);
+}
+
+#[test]
+fn a_phonetic_guide_scales_raise_under_multiple_line_spacing() {
+    use super::testing::{Fake, NORMAL, pass_on};
+    use crate::grid::Device;
+    use crate::layout::EarlierPass;
+    use crate::numbering::Numbering;
+    use crate::profile::Profile;
+    use crate::quirks::RaisedRunSpacing;
+    use crate::text::ShaperSettings;
+
+    let profile = Profile::base().with_variant(RaisedRunSpacing::Once);
+    let quirks = profile.quirks();
+    let device = Device::of(600, &quirks).unwrap();
+    let lay = |body: &str| {
+        let shaper = ShaperSettings::base_with(|_| profile.clone());
+        let fonts = (&Fake as &dyn crate::Fonts, shaper);
+        pass_on(
+            body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            (device, quirks.clone(), EarlierPass::default()),
+            &fonts,
+        )
+        .list
+    };
+    let y_of = |list: &f_office_paint::DisplayList, ch: char| -> i64 {
+        list.pages()[0]
+            .painted()
+            .into_iter()
+            .find_map(|item| match item {
+                f_office_paint::Painted::Glyphs(run) => run
+                    .glyphs
+                    .iter()
+                    .find(|g| run.glyph_text(g).is_some_and(|t| t.starts_with(ch)))
+                    .map(|g| g.y.units()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let sp = r#"<w:pPr><w:spacing w:line="480" w:lineRule="auto"/></w:pPr>"#;
+    let ruby = format!(
+        "<w:p>{sp}{}</w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>",
+        ruby_xml("left", ("g", 12, 24), ("A", 22))
+    );
+    let pos_twin = format!(
+        r#"<w:p>{sp}<w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:position w:val="24"/><w:sz w:val="12"/></w:rPr><w:t>g</w:t></w:r></w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>"#
+    );
+    let combined = format!(
+        r#"<w:p>{sp}{}<w:r><w:rPr><w:position w:val="36"/><w:sz w:val="12"/></w:rPr><w:t>p</w:t></w:r></w:p><w:p><w:r><w:t>N</w:t></w:r></w:p>"#,
+        ruby_xml("left", ("g", 12, 24), ("A", 22))
+    );
+    let (ruby, pos_twin, combined) = (lay(&ruby), lay(&pos_twin), lay(&combined));
+    // Under 2.0x spacing with `RaisedRunSpacing::Once`, ruby scales its raised ascent while
+    // `w:position` keeps its shift unscaled.
+    assert_eq!(y_of(&ruby, 'A'), y_of(&pos_twin, 'A'));
+    assert!(
+        y_of(&ruby, 'N') > y_of(&pos_twin, 'N') + Length::from_points(5).unwrap().units(),
+        "ruby={} pos_twin={}",
+        y_of(&ruby, 'N'),
+        y_of(&pos_twin, 'N')
+    );
+    // On a line holding both ruby (raise 12 pt) and a taller `w:position` (18 pt), only the
+    // ruby's raised ascent scales: the distance from base `A` to `N` matches pure ruby.
+    assert_eq!(
+        y_of(&combined, 'N') - y_of(&combined, 'A'),
+        y_of(&ruby, 'N') - y_of(&ruby, 'A')
+    );
+}
+
+#[test]
 fn justified_last_glyph_with_character_spacing_moves_by_trailing_space() {
     use super::testing::{Fake, NORMAL, find_all, pass_on};
     use crate::grid::{Advances, Device};
