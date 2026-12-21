@@ -101,7 +101,7 @@ impl ModeRules {
     }
 
     /// Whether the document's mode is `first` or a later one.
-    pub(crate) fn holds_from(self, first: CompatibilityMode) -> bool {
+    fn holds_from(self, first: CompatibilityMode) -> bool {
         self.mode >= first
     }
 

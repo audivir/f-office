@@ -185,12 +185,7 @@ impl Layout<'_> {
             *from_break = false;
             return false;
         }
-        if self
-            .settings
-            .mode_rules
-            .holds_from(crate::mode::CompatibilityMode::Mode15)
-            || !self.page_notes.has_page_notes()
-        {
+        if self.uses_modern_floating_layout() || !self.page_notes.has_page_notes() {
             return true;
         }
         let prev_beneath = self
