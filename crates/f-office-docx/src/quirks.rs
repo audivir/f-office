@@ -546,11 +546,11 @@ pub enum LineFitUnit {
     /// and the text after it counts from there; text that a tab aligns at a right, center or
     /// decimal stop, or at its limit, ends there in these parts too, and a line that a tab lets
     /// run on to the end of its text may run on to that end in these parts. A character grid's
-    /// space, whole parts, enters a full cell as twice its half cut toward zero to whole parts,
-    /// so that a space of an odd number of parts counts one part nearer to zero. Another length,
-    /// condensed spacing that a glyph's advance cannot take whole, the half of a grid's space
-    /// that another glyph takes, and the parts of an advance that kerning, a synthetic bold or a
-    /// scaled face add count as F-Office keeps them.
+    /// space, whole parts, enters a full cell as twice its half cut down to whole parts, so that
+    /// a space of an odd number of parts counts one part less, above zero and below. Another
+    /// length, condensed spacing that a glyph's advance cannot take whole, the half of a grid's
+    /// space that another glyph takes, and the parts of an advance that kerning, a synthetic bold
+    /// or a scaled face add count as F-Office keeps them.
     ///
     /// - class: undocumented
     /// - status: measured

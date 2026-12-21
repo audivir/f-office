@@ -3575,7 +3575,7 @@ fn the_line_fit_in_whole_parts_counts_the_spacing_of_each_cell_at_its_nearest_pa
 }
 
 #[test]
-fn the_line_fit_in_whole_parts_counts_a_grids_space_as_twice_its_half_cut_toward_zero() {
+fn the_line_fit_in_whole_parts_counts_a_grids_space_as_twice_its_half_cut_down() {
     let point = Length::UNITS_PER_POINT;
     let parts = super::ShaperSettings::base_with(|p| {
         p.with_variant(crate::quirks::LineFitUnit::Whole4096ths)
@@ -3588,14 +3588,14 @@ fn the_line_fit_in_whole_parts_counts_a_grids_space_as_twice_its_half_cut_toward
         parts.grid_fit_rounding(odd),
         4_126 * point - odd.units() * 4_096
     );
-    // An even space counts whole; one of -849 parts counts as -848, toward zero.
+    // An even space counts whole; one of -849 parts counts as -850, cut down.
     assert_eq!(
         parts.grid_fit_rounding(space(4_126)),
         4_126 * point - space(4_126).units() * 4_096
     );
     assert_eq!(
         parts.grid_fit_rounding(space(-849)),
-        -848 * point - space(-849).units() * 4_096
+        -850 * point - space(-849).units() * 4_096
     );
     assert_eq!(parts.grid_fit_rounding(Length::ZERO), 0);
     let half_emus =

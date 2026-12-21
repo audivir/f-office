@@ -895,8 +895,8 @@ impl ShaperSettings {
     /// advance holds, beside that space, as a numerator over `params::ADVANCE_PARTS_PER_POINT`
     /// in half-EMUs. The grid gives the space in whole parts of a point, and F-Office keeps it
     /// to the nearest half-EMU. Under `LineFitUnit::Whole4096ths`, the cell counts the half of
-    /// the space cut toward zero to whole parts twice, so that a space of an odd number of parts
-    /// counts one part nearer to zero; nothing under `HalfEmus`.
+    /// the space cut down to whole parts twice, so that a space of an odd number of parts counts
+    /// one part less; nothing under `HalfEmus`.
     pub(crate) fn grid_fit_rounding(self, pitch: Length) -> i64 {
         match self.quirks.line_fit_unit {
             LineFitUnit::HalfEmus => 0,
@@ -906,7 +906,8 @@ impl ShaperSettings {
                     pitch.units() * ADVANCE_PARTS_PER_POINT,
                     Length::UNITS_PER_POINT,
                 );
-                parts / 2 * 2 * Length::UNITS_PER_POINT - pitch.units() * ADVANCE_PARTS_PER_POINT
+                parts.div_euclid(2) * 2 * Length::UNITS_PER_POINT
+                    - pitch.units() * ADVANCE_PARTS_PER_POINT
             }
         }
     }
