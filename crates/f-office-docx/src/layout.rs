@@ -2033,7 +2033,7 @@ impl Column {
 
     /// The dot of the text edge of an upright table cell, which the cell's text lines start
     /// from ([`Self::text_dot_in_cell`]), `None` outside such a cell.
-    fn cell_text_dot(&self, device: crate::grid::Device) -> Option<Length> {
+    fn cell_text_dot(&self, device: &crate::grid::Device) -> Option<Length> {
         match self.within {
             Within::Cell(parts, border_half, _) => {
                 Some(self.text_dot_in_cell(device, parts, border_half))
@@ -2051,7 +2051,7 @@ impl Column {
     /// (`Device::parts_dot_from`).
     fn text_dot_in_cell(
         &self,
-        device: crate::grid::Device,
+        device: &crate::grid::Device,
         parts: CellEdgeParts,
         border_half: Length,
     ) -> Length {

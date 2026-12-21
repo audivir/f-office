@@ -617,7 +617,7 @@ impl<'t> TableGrid<'t> {
         match self.props.alignment {
             Some(TableAlignment::Start) | None => {
                 let left = column.left;
-                self.rounding = Some(left - self.line_edge(device, column));
+                self.rounding = Some(left - self.line_edge(&device, column));
                 if !self.right_to_left() {
                     let shift = self.edge_shift(rules);
                     self.twip_rest = shift.up_to_whole(Length::UNITS_PER_TWIP) - shift;
@@ -675,7 +675,7 @@ impl<'t> TableGrid<'t> {
     /// The dot from which a left-aligned table in `column` draws its vertical lines: the column
     /// edge rounded to the device grid, a half as the target's quirks `TableLines` and
     /// `TableEdgeHalves` say, and for a nested table as `NestedEdgeHalves` says.
-    fn line_edge(&self, device: crate::grid::Device, column: &Column) -> Length {
+    fn line_edge(&self, device: &crate::grid::Device, column: &Column) -> Length {
         self.table_rules
             .nested_edge_dot(|| column.cell_text_dot(device))
             .unwrap_or_else(|| device.table_line_edge(column.left, self.takes_edge_halves(column)))
