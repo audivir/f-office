@@ -1886,6 +1886,10 @@ pub struct Settings {
     /// the implicit custom tab stop at the left indent of a hanging-indent paragraph in
     /// compatibility modes below 15.
     pub(crate) no_tab_hang_ind: CompatFlag,
+    /// Whether `w:compat/w:allowSpaceOfSameStyleInTable` is set (ECMA-376 Part 4, 14.8.3.3),
+    /// which disables `w:contextualSpacing` for paragraphs inside table cells in compatibility
+    /// modes below 15.
+    pub(crate) allow_space_of_same_style_in_table: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -2317,6 +2321,7 @@ impl Default for Settings {
             ul_trail_space: CompatFlag::Off,
             align_tables_row_by_row: CompatFlag::Off,
             no_tab_hang_ind: CompatFlag::Off,
+            allow_space_of_same_style_in_table: CompatFlag::Off,
         }
     }
 }
@@ -2487,6 +2492,9 @@ impl Settings {
             ul_trail_space: CompatFlag::of(compat_on("ulTrailSpace")),
             align_tables_row_by_row: CompatFlag::of(compat_on("alignTablesRowByRow")),
             no_tab_hang_ind: CompatFlag::of(compat_on("noTabHangInd")),
+            allow_space_of_same_style_in_table: CompatFlag::of(compat_on(
+                "allowSpaceOfSameStyleInTable",
+            )),
         }
     }
 }
@@ -4106,6 +4114,26 @@ mod tests {
             super::CompatFlag::Off
         );
         assert_eq!(read("<w:alignTablesRowByRow/>"), super::CompatFlag::On);
+    }
+
+    #[test]
+    fn reads_allow_space_of_same_style_in_table_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap())
+                .allow_space_of_same_style_in_table
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:allowSpaceOfSameStyleInTable w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(
+            read("<w:allowSpaceOfSameStyleInTable/>"),
+            super::CompatFlag::On
+        );
     }
 
     #[test]

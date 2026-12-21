@@ -1508,6 +1508,12 @@ impl Layout<'_> {
         }
         let in_cell = self.column.cell.is_some();
         decisions::cell_frame(&self.context.quirks, in_cell, &mut props);
+        if in_cell
+            && self.settings.allow_space_of_same_style_in_table == crate::styles::CompatFlag::On
+            && self.settings.mode_rules.allows_space_of_same_style_in_table()
+        {
+            props.contextual_spacing = Some(false);
+        }
         if let reading @ HtmlAutoSpacing::Fixed =
             decisions::html_auto_spacing(self.settings, &self.context.quirks)
         {

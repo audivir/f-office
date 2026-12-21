@@ -585,6 +585,13 @@ impl ModeRules {
         self.holds_from(CompatibilityMode::Mode15)
     }
 
+    /// Whether `w:allowSpaceOfSameStyleInTable` disables `w:contextualSpacing` for paragraphs
+    /// inside table cells (compatibility modes below 15, including documents that name no mode).
+    #[must_use]
+    pub(crate) fn allows_space_of_same_style_in_table(self) -> bool {
+        !self.holds_from(CompatibilityMode::Mode15)
+    }
+
     /// How the edge check rounds the shares of a justified line's free space that it counts on
     /// a target that counts Word's shares (`EdgeShares::ExactFree`): their sum toward zero from
     /// `SUMMED_SHARE_MODE`, and before it equal shares of the line's whole parts, to the nearest,

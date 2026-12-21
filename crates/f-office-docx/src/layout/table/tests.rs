@@ -1612,6 +1612,72 @@ fn compares_cell_edge_contextual_spacing_against_backing_stream_neighbors() {
 }
 
 #[test]
+fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
+    use crate::testing::{WordParts, docx};
+
+    let ctx_para = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="160" w:after="240" w:line="240" w:lineRule="auto"/><w:contextualSpacing/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let body = format!(
+        "{}{}{}",
+        ctx_para("o"),
+        ctx_para("p"),
+        table(
+            "",
+            &[4000],
+            &[
+                ("", &[&format!("{}{}", ctx_para("a"), ctx_para("b"))]),
+                ("", &[&p("r")]),
+            ],
+        )
+    );
+    let measure = |mode: Option<u32>, allow: bool| {
+        let mut compat = String::new();
+        if allow {
+            compat.push_str("<w:allowSpaceOfSameStyleInTable/>");
+        }
+        if let Some(m) = mode {
+            compat.push_str(&format!(
+                r#"<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{m}"/>"#
+            ));
+        }
+        let settings = format!("<w:compat>{compat}</w:compat>");
+        let bytes = docx(&body)
+            .plain_styles()
+            .word_part("s", "settings", "settings.xml", "settings", &settings)
+            .zip()
+            .unwrap();
+        let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let list = crate::layout_with_fonts(
+            &pkg,
+            (&Fake, &crate::ArtPictures::new()),
+            &crate::Options::base(),
+        )
+        .unwrap()
+        .value
+        .list;
+        (
+            at(&list, 'p').1 - at(&list, 'o').1,
+            at(&list, 'b').1 - at(&list, 'a').1,
+            at(&list, 'r').1 - at(&list, 'b').1,
+        )
+    };
+    let off = measure(Some(11), false);
+    for mode in [None, Some(11), Some(14)] {
+        let on = measure(mode, true);
+        // Body contextual spacing stays collapsed; in-cell inter-paragraph and cell-end spacing
+        // both keep their 240-twip space after.
+        assert_eq!(on.0, off.0, "body mode={mode:?}");
+        assert_eq!(on.1 - off.1, du(240), "in-cell mode={mode:?}");
+        assert_eq!(on.2 - off.2, du(240), "cell-end mode={mode:?}");
+    }
+    // Compatibility mode 15 ignores w:allowSpaceOfSameStyleInTable.
+    assert_eq!(measure(Some(15), true), off);
+}
+
+#[test]
 fn lays_out_a_merged_cell_s_lines_from_its_aligned_top_on_a_target_that_does() {
     use crate::quirks::MergedCellLines;
     // A centered merged cell over two rows of exact heights holds two lines, and a single row
