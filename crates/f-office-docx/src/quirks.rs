@@ -2746,7 +2746,7 @@ pub enum ImpliedPercentWhole {
     /// columns fill it in the ratio of their percents.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     HundredPercent,
 }
 quirk!(ImpliedPercentWhole: SumOfPercents, HundredPercent);
@@ -2772,7 +2772,7 @@ pub enum ImpliedWidthSpacing {
     /// the table less its spacing parts.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     OutsidePercents,
 }
 quirk!(ImpliedWidthSpacing: InColumns, OutsidePercents);

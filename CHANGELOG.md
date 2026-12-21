@@ -10,6 +10,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Width of a nested table with percent cells (`f-office-docx`)**: on Word for Windows a table in a cell, without a width in twips, whose cells ask for percents now gives its cell the width at which its widest content fits its percent of 100%, so its text no longer wraps where Word's stays on one line.
 - **Findings of Google Docs exports in `foffice check` (`f-office-docx`)**: `foffice check` again reports a built-in style that the styles part does not define, page margins without `w:gutter` and numbers with a fraction such as `80.0`, for files of every generator, now as warnings with exit code 0, because Word for Windows opens such files and reads each number with its fraction dropped.
+- **Width of a table whose percent cells sum to less than 100% (`f-office-docx`)**: on Word for Windows a table without a width whose columns all ask for percents that sum to less than 100% now takes them of 100%, so it is as wide as Word makes it and its columns fill it in the ratio of their percents.
+- **Width of a table with cell spacing and percent cells (`f-office-docx`)**: on Word for Windows a table without a width whose cells ask for percents now counts its cell spacing outside the percents, so a table with cell spacing is as wide as Word makes it.
 
 ## [0.12.3] - 2026-12-20
 
