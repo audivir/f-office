@@ -160,6 +160,31 @@ impl StyleSheet {
 
     /// Resolves whether a paragraph style inherits right-to-left (`bidi`) direction.
     pub(crate) fn inherited_bidi(&self, start_istd: u16) -> bool {
+        let mut bidi = false;
+        for def in self.style_chain(start_istd) {
+            if let Some(v) = def.para.bidi {
+                bidi = v;
+            }
+        }
+        bidi
+    }
+
+    /// Resolves whether a paragraph style inherits `(beforeAutospacing, afterAutospacing)`.
+    pub(crate) fn inherited_auto_spacing(&self, start_istd: u16) -> (bool, bool) {
+        let mut before = false;
+        let mut after = false;
+        for def in self.style_chain(start_istd) {
+            if let Some(b) = def.para.before_auto {
+                before = b;
+            }
+            if let Some(a) = def.para.after_auto {
+                after = a;
+            }
+        }
+        (before, after)
+    }
+
+    fn style_chain(&self, start_istd: u16) -> Vec<&StyleDef> {
         let mut chain = Vec::new();
         let mut cur = Some(start_istd);
         while let Some(id) = cur {
@@ -172,15 +197,11 @@ impl StyleSheet {
             chain.push(id);
             cur = def.based_on;
         }
-        let mut bidi = false;
-        for id in chain.into_iter().rev() {
-            if let Some(def) = self.styles.get(usize::from(id)).and_then(Option::as_ref)
-                && let Some(v) = def.para.bidi
-            {
-                bidi = v;
-            }
-        }
-        bidi
+        chain
+            .into_iter()
+            .rev()
+            .filter_map(|id| self.styles.get(usize::from(id)).and_then(Option::as_ref))
+            .collect()
     }
 }
 

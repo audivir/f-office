@@ -460,7 +460,7 @@ fn build_document_xml(doc: &DocModel, state: &mut EmitState) -> String {
         .map(|s| &s.props)
         .cloned()
         .unwrap_or_default();
-    emit_sect_pr(&mut xml, &final_sect, final_idx, state, false);
+    emit_sect_pr(&mut xml, &final_sect, final_idx, state, final_idx > 0);
     xml.push_str("</w:body></w:document>");
     xml
 }
@@ -644,13 +644,14 @@ pub(crate) fn emit_paragraph_entry(
 ) {
     xml.push_str("<w:p>");
     let inherited_bidi = doc.styles.inherited_bidi(para.props.istd);
+    let inherited_auto = doc.styles.inherited_auto_spacing(para.props.istd);
     emit_ppr(
         xml,
         &para.props,
         para.mark_rpr.as_ref(),
         (&doc.styles, &doc.fonts, &doc.numbering),
         para.ends_section,
-        inherited_bidi,
+        (inherited_bidi, inherited_auto),
         state,
     );
     emit_inline_body(xml, doc, para.body, para.props.istd, state, in_main_story);
@@ -666,7 +667,7 @@ fn emit_ppr(
     mark_rpr: Option<&CharProps>,
     (styles, fonts, numbering): (&StyleSheet, &FontTable, &NumberingTable),
     sect_break: Option<(usize, &SectProps)>,
-    inherited_bidi: bool,
+    (inherited_bidi, inherited_auto): (bool, (bool, bool)),
     state: &EmitState,
 ) {
     let mut inner = String::new();
@@ -687,7 +688,7 @@ fn emit_ppr(
     }
     emit_tabs(&mut inner, &props.tabs);
     emit_ppr_text_flags(&mut inner, props);
-    emit_spacing(&mut inner, props);
+    emit_spacing(&mut inner, props, inherited_auto);
     emit_indent(&mut inner, props, is_bidi);
     emit_ppr_tail(
         &mut inner,
@@ -922,13 +923,23 @@ fn emit_frame_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &s
     }
 }
 
-fn emit_spacing(xml: &mut String, props: &ParaProps) {
+const fn auto_spacing_attr(val: Option<bool>, inherited: bool) -> Option<u8> {
+    match val {
+        Some(true) => Some(1),
+        Some(false) if inherited => Some(0),
+        _ => None,
+    }
+}
+
+fn emit_spacing(xml: &mut String, props: &ParaProps, inherited_auto: (bool, bool)) {
+    let before_auto = auto_spacing_attr(props.before_auto, inherited_auto.0);
+    let after_auto = auto_spacing_attr(props.after_auto, inherited_auto.1);
     let any = props.dya_before.is_some()
         || props.dya_after.is_some()
         || props.dyl_before.is_some()
         || props.dyl_after.is_some()
-        || props.before_auto.is_some()
-        || props.after_auto.is_some()
+        || before_auto.is_some()
+        || after_auto.is_some()
         || props.line_spacing.is_some();
     if !any {
         return;
@@ -939,16 +950,12 @@ fn emit_spacing(xml: &mut String, props: &ParaProps) {
         ("w:beforeLines", props.dyl_before),
         ("w:after", props.dya_after),
         ("w:afterLines", props.dyl_after),
+        ("w:beforeAutospacing", before_auto.map(u16::from)),
+        ("w:afterAutospacing", after_auto.map(u16::from)),
     ] {
         if let Some(v) = val {
             let _ = write!(xml, " {attr}=\"{v}\"");
         }
-    }
-    if let Some(ba) = props.before_auto {
-        let _ = write!(xml, " w:beforeAutospacing=\"{}\"", u8::from(ba));
-    }
-    if let Some(aa) = props.after_auto {
-        let _ = write!(xml, " w:afterAutospacing=\"{}\"", u8::from(aa));
     }
     if let Some(ls) = props.line_spacing {
         emit_line_spacing(xml, ls);
@@ -1407,13 +1414,16 @@ fn emit_single_style(
         let mut ppr = style.para.clone();
         ppr.istd = 0;
         let base_bidi = style.based_on.is_some_and(|b| styles.inherited_bidi(b));
+        let base_auto = style
+            .based_on
+            .map_or((false, false), |b| styles.inherited_auto_spacing(b));
         emit_ppr(
             xml,
             &ppr,
             None,
             (styles, fonts, numbering),
             None,
-            base_bidi,
+            (base_bidi, base_auto),
             state,
         );
     }

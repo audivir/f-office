@@ -735,10 +735,22 @@ impl ParaProps {
             0x4456 => self.dxc_left = read_i16(op, 0, "sprmPDxcLeft").ok(),
             0x4455 => self.dxc_right = read_i16(op, 0, "sprmPDxcRight").ok(),
             0x4457 => self.dxc_left1 = read_i16(op, 0, "sprmPDxcLeft1").ok(),
-            0xA413 => self.dya_before = read_u16(op, 0, "sprmPDyaBefore").ok(),
-            0xA414 => self.dya_after = read_u16(op, 0, "sprmPDyaAfter").ok(),
-            0x4458 => self.dyl_before = read_u16(op, 0, "sprmPDylBefore").ok(),
-            0x4459 => self.dyl_after = read_u16(op, 0, "sprmPDylAfter").ok(),
+            0xA413 => {
+                self.dya_before = read_u16(op, 0, "sprmPDyaBefore").ok();
+                self.before_auto = Some(false);
+            }
+            0xA414 => {
+                self.dya_after = read_u16(op, 0, "sprmPDyaAfter").ok();
+                self.after_auto = Some(false);
+            }
+            0x4458 => {
+                self.dyl_before = read_u16(op, 0, "sprmPDylBefore").ok();
+                self.before_auto = Some(false);
+            }
+            0x4459 => {
+                self.dyl_after = read_u16(op, 0, "sprmPDylAfter").ok();
+                self.after_auto = Some(false);
+            }
             0x6412 => {
                 if let (Ok(dya_line), Ok(f_mult)) = (
                     read_i16(op, 0, "LSPD dyaLine"),
