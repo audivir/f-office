@@ -453,6 +453,149 @@ fn math_baseline_runs_stay_locked_to_fractions_under_text_alignment() {
     assert!(baseline(&flat_top, 'x') < baseline(&flat_base, 'x'));
 }
 
+/// Two non-VDMX faces with mismatched win-box vs line-box heights: `"TallWin"` (higher win top
+/// and taller win line, zero extra room) and `"EastAsian"` (lower win top and shorter win line,
+/// but `east_asian = true` so its unaligned single line is taller than `"TallWin"`).
+struct MixedMetricFonts;
+
+impl crate::Fonts for MixedMetricFonts {
+    fn face(
+        &self,
+        family: &crate::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut chosen = crate::layout::testing::Fake.face(family, bold, italic)?;
+        if family.as_str().eq_ignore_ascii_case("TallWin") {
+            chosen.font = f_office_fonts::FontId::from_index(10);
+            chosen.metrics.units_per_em = 2048;
+            chosen.metrics.hhea_ascender = 1950;
+            chosen.metrics.hhea_descender = -550;
+            chosen.metrics.hhea_line_gap = 0;
+            chosen.metrics.script_top = 1950;
+            chosen.metrics.line_top = 1950;
+            chosen.metrics.descent = 550;
+            chosen.metrics.east_asian = false;
+        } else if family.as_str().eq_ignore_ascii_case("EastAsian") {
+            chosen.font = f_office_fonts::FontId::from_index(11);
+            chosen.metrics.units_per_em = 256;
+            chosen.metrics.hhea_ascender = 220;
+            chosen.metrics.hhea_descender = -36;
+            chosen.metrics.hhea_line_gap = 0;
+            chosen.metrics.script_top = 220;
+            chosen.metrics.line_top = 220;
+            chosen.metrics.descent = 36;
+            chosen.metrics.east_asian = true;
+        }
+        Some(chosen)
+    }
+
+    fn glyph(&self, font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        crate::layout::testing::Fake.glyph(font, ch)
+    }
+
+    fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        crate::layout::testing::Fake.advance(font, glyph)
+    }
+}
+
+#[test]
+fn aligned_ascent_and_descent_deltas_apply_once_unscaled_across_spacings() {
+    let run = |face: &str, half_pt: u32, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:eastAsia="{face}"/><w:sz w:val="{half_pt}"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let doc = |align: &str, spacing: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/><w:textAlignment w:val="{align}"/></w:pPr>{}{}</w:p>"#,
+            run("EastAsian", 48, "e"),
+            run("TallWin", 48, "t"),
+        ) + &format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/></w:pPr>{}</w:p>"#,
+            run("TallWin", 20, "r"),
+        )
+    };
+    let render = |align: &str, spacing: &str| {
+        lay_out_with_fonts(&MixedMetricFonts, &doc(align, spacing), false, |p| {
+            p.with_variant(CenteredLine::MiddlesShared)
+        })
+    };
+
+    let dot = crate::grid::base_device().dots(1).units();
+    // Under `top`, lifting EastAsian to TallWin's win top grows ascent and shrinks descent;
+    // the resulting height delta is added once (unscaled) across 1.0x, 1.079x, 1.5x, and 2.0x.
+    let mut top_height_deltas = Vec::new();
+    for spacing in [
+        r#"w:line="240" w:lineRule="auto""#,
+        r#"w:line="259" w:lineRule="auto""#,
+        r#"w:line="360" w:lineRule="auto""#,
+        r#"w:line="480" w:lineRule="auto""#,
+    ] {
+        let base = render("baseline", spacing);
+        let top = render("top", spacing);
+        let center = render("center", spacing);
+        let bottom = render("bottom", spacing);
+
+        // `top` pushes the line baseline down (larger ascent) and grows line height.
+        assert!(baseline(&top, 't') > baseline(&base, 't'), "{spacing}");
+        let top_dh = baseline(&top, 'r') - baseline(&base, 'r');
+        assert!(top_dh > 0, "{spacing}");
+        top_height_deltas.push(top_dh);
+
+        // `center` and `bottom` shift EastAsian down, shrinking ascent and growing descent by the
+        // same amount, so the baseline moves up while total line height stays unchanged.
+        assert!(baseline(&center, 't') < baseline(&base, 't'), "{spacing}");
+        assert!(baseline(&bottom, 't') < baseline(&base, 't'), "{spacing}");
+        assert!(baseline(&bottom, 't') <= baseline(&center, 't'), "{spacing}");
+        assert!(
+            (baseline(&center, 'r') - baseline(&base, 'r')).abs() <= dot,
+            "{spacing}"
+        );
+        assert!(
+            (baseline(&bottom, 'r') - baseline(&base, 'r')).abs() <= dot,
+            "{spacing}"
+        );
+    }
+    // Unscaled delta: 2.0x top height growth stays within 1 dot of 1.0x (not 2x larger).
+    let (dh_single, dh_double) = (top_height_deltas[0], top_height_deltas[3]);
+    assert!(
+        (dh_double - dh_single).abs() <= dot,
+        "expected unscaled top height delta: single={dh_single}, double={dh_double}"
+    );
+
+    // Under AtLeast taller than the single line, descent growth under `bottom` lifts the baseline.
+    let at_least = r#"w:line="720" w:lineRule="atLeast""#;
+    let base_al = render("baseline", at_least);
+    let bot_al = render("bottom", at_least);
+    assert!(baseline(&bot_al, 't') < baseline(&base_al, 't'));
+    assert_eq!(baseline(&bot_al, 'r'), baseline(&base_al, 'r'));
+}
+
+#[test]
+fn non_vdmx_center_uses_whole_pixel_heights() {
+    // At 10 pt (83 pels on the 600 dpi device), TallWin (1950/550 of 2048) has rounded pixel
+    // heights (79, 22) -> ceil((79 - 22)/2) = 29 dots, whereas unrounded win_top - win_descent
+    // with TallWin 24 pt gives 1 dot more upward shift.
+    let run = |half_pt: u32, text: &str| {
+        format!(
+            r#"<w:r><w:rPr><w:rFonts w:ascii="TallWin" w:hAnsi="TallWin"/><w:sz w:val="{half_pt}"/></w:rPr><w:t>{text}</w:t></w:r>"#
+        )
+    };
+    let body = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/><w:textAlignment w:val="center"/></w:pPr>{}{}</w:p>"#,
+        run(20, "s"),
+        run(48, "B"),
+    );
+    let list = lay_out_with_fonts(&MixedMetricFonts, &body, false, |p| {
+        p.with_variant(CenteredLine::MiddlesShared)
+    });
+    let dot = crate::grid::base_device().dots(1).units();
+    // Base test device is 300 dpi (dot = 0.24 pt): 10 pt -> 42 pels, pa=40, pd=11, mid=15;
+    // 24 pt -> 100 pels, pa=95, pd=27, mid=34 -> 34 - 15 = 19 dots.
+    assert_eq!(baseline(&list, 'B') - baseline(&list, 's'), 19 * dot);
+}
+
 /// The baseline of the first glyph of `ch` in `list`, in half-EMUs.
 fn baseline(list: &DisplayList, ch: char) -> i64 {
     list.pages()

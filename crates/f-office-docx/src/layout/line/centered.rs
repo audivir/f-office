@@ -78,10 +78,8 @@ impl Layout<'_> {
         let pels_u16 = u16::try_from(pels).ok();
         match middle.anchor {
             CenteredAnchor::Middle { tallest, top } => {
-                let vdmx = pels_u16
-                    .and_then(|pels| self.shaper.pixel_heights(index, pels))
-                    .map(|(y_max, y_min)| (i64::from(y_max), -i64::from(y_min)));
-                match vdmx {
+                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
+                match pixels {
                     Some((ascent, descent)) => {
                         self.device.snap(tallest.div_round(2) - top)
                             + self.device.dots((ascent - descent + 1).div_euclid(2))
@@ -135,14 +133,13 @@ impl Layout<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::layout) struct Centered {
     pub(in crate::layout) middle: CenteredMiddle,
-    /// Extra ascent above the baseline when `top` alignment lifts a piece whose above-win-top room
-    /// (line gap, East Asian line room, or positive `w:position` raise) extends past the
-    /// unaligned line top. `Length::ZERO` on all other lines.
-    pub(in crate::layout) ascent_extra: Length,
-    /// Updated line descent below the baseline when vertical alignment moves the deepest non-label
-    /// piece higher (for example, a tall list label, an inline object taller than adjacent text,
-    /// or mixed fonts with mismatched ascent/descent ratios). `None` when the line keeps its
-    /// unaligned descent (including all exact-height lines).
+    /// Signed change in line ascent above the baseline when vertical alignment shifts pieces
+    /// whose top extent (`ascent - shift`) grows or shrinks past the unaligned line top.
+    /// `Length::ZERO` on exact-height lines and on lines with structured equations.
+    pub(in crate::layout) ascent_delta: Length,
+    /// Updated line descent below the baseline when vertical alignment shifts the deepest
+    /// non-label piece higher or lower (`max(descent + shift)`). `None` when the line keeps its
+    /// unaligned descent (including all exact-height lines and lines with structured equations).
     pub(in crate::layout) descent: Option<Length>,
 }
 
@@ -188,29 +185,18 @@ impl AlignedPiece {
         self.win_top + self.win_descent
     }
 
-    fn east_asian_extra(&self) -> Length {
-        (self.line_descent - self.win_descent).max(Length::ZERO)
-    }
-
-    fn shifted_bottom(
-        &self,
-        middle: CenteredMiddle,
-        at_least: bool,
-        device: &crate::grid::Device,
-    ) -> Length {
+    /// Geometric vertical shift of this piece relative to the unaligned baseline (negative is up,
+    /// positive is down), using `OS/2` win metrics without `VDMX` pixel rounding.
+    fn geometric_shift(&self, middle: CenteredMiddle) -> Length {
         if self.math {
-            return self.line_descent;
+            return Length::ZERO;
         }
         match middle.anchor {
-            CenteredAnchor::Top { top } => self.win_top + self.line_descent - top,
-            CenteredAnchor::Middle { tallest, top } if at_least => {
-                let s = device.snap(tallest.div_round(2) - top);
-                device.snap(self.win_height().div_round(2)) + s + self.east_asian_extra()
-            }
+            CenteredAnchor::Top { top } => self.win_top - top,
             CenteredAnchor::Middle { tallest, top } => {
-                (tallest + self.win_height()).div_round(2) - top + self.east_asian_extra()
+                (tallest + self.win_top - self.win_descent).div_round(2) - top
             }
-            CenteredAnchor::Bottom { bottom } => (bottom - self.bottom) + self.line_descent,
+            CenteredAnchor::Bottom { bottom } => bottom - self.bottom,
         }
     }
 }
@@ -265,23 +251,28 @@ impl Layout<'_> {
             })
     }
 
-    /// Applies any ascent growth or descent override from [`Self::centered_line`] to a line's
-    /// unaligned `(ascent, descent, whole_single)`.
+    /// Applies any ascent or descent change from [`Self::centered_line`] to a line's unaligned
+    /// `(ascent, descent, whole_single)`, returning the updated triple and the unscaled single-line
+    /// height delta (`(new_ascent + new_descent) - (ascent + descent)`) that multiple line spacing
+    /// adds once rather than scaling.
     pub(in crate::layout) fn apply_centered_metrics(
         &self,
         line: &Line,
         props: &ParaProps,
         (ascent, descent, whole_single): (Length, Length, Option<i64>),
-    ) -> (Length, Length, Option<i64>) {
-        self.centered_line(line, props)
-            .map_or((ascent, descent, whole_single), |centered| {
-                let new_ascent = ascent + centered.ascent_extra;
+    ) -> (Length, Length, Option<i64>, Length) {
+        self.centered_line(line, props).map_or(
+            (ascent, descent, whole_single, Length::ZERO),
+            |centered| {
+                let new_ascent = (ascent + centered.ascent_delta).max(Length::ZERO);
                 let new_descent = centered.descent.unwrap_or(descent);
-                let whole = (centered.ascent_extra == Length::ZERO && centered.descent.is_none())
+                let delta = (new_ascent + new_descent) - (ascent + descent);
+                let whole = (centered.ascent_delta == Length::ZERO && centered.descent.is_none())
                     .then_some(whole_single)
                     .flatten();
-                (new_ascent, new_descent, whole)
-            })
+                (new_ascent, new_descent, whole, delta)
+            },
+        )
     }
 
     /// Alignment shift for an exact-height line of `height` under `top`, `center`, or `bottom`.
@@ -308,7 +299,7 @@ impl Layout<'_> {
         };
         Some(Centered {
             middle: CenteredMiddle { anchor, lock_math },
-            ascent_extra: Length::ZERO,
+            ascent_delta: Length::ZERO,
             descent: None,
         })
     }
@@ -453,20 +444,27 @@ impl Layout<'_> {
         pieces
     }
 
-    /// Computes the reduced line descent for an aligned line when `top`, `center`, or `bottom`
-    /// pulls the deepest non-label piece higher on single or at-least spacing without math.
-    fn aligned_descent(
-        &self,
+    /// Computes the shifted ascent delta and shifted non-label descent for a non-exact aligned
+    /// line without structured math.
+    fn aligned_box_deltas(
         pieces: &[AlignedPiece],
         middle: CenteredMiddle,
-        rule: LineSpacing,
-    ) -> Option<Length> {
-        if pieces.iter().any(|p| p.math)
-            || !matches!(rule, LineSpacing::Auto(LINE) | LineSpacing::AtLeast(_))
-        {
-            return None;
+    ) -> (Length, Option<Length>) {
+        if pieces.iter().any(|p| p.math) {
+            return (Length::ZERO, None);
         }
-        let at_least = matches!(rule, LineSpacing::AtLeast(_));
+        let baseline_top = pieces
+            .iter()
+            .map(|p| p.win_top + p.above_win_top)
+            .max()
+            .unwrap_or(Length::ZERO);
+        let shifted_top = pieces
+            .iter()
+            .map(|p| (p.win_top + p.above_win_top) - p.geometric_shift(middle))
+            .max()
+            .unwrap_or(baseline_top);
+        let ascent_delta = shifted_top - baseline_top;
+
         let has_non_label = pieces.iter().any(|p| !p.label);
         let non_label = |p: &&AlignedPiece| !has_non_label || !p.label;
         let baseline_descent = pieces
@@ -478,11 +476,12 @@ impl Layout<'_> {
         let shifted_descent = pieces
             .iter()
             .filter(non_label)
-            .map(|p| p.shifted_bottom(middle, at_least, &self.device))
+            .map(|p| p.line_descent + p.geometric_shift(middle))
             .max()
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO);
-        (shifted_descent < baseline_descent).then_some(shifted_descent)
+        let descent = (shifted_descent != baseline_descent).then_some(shifted_descent);
+        (ascent_delta, descent)
     }
 
     /// Shared-line alignment for non-exact lines under `top`, `center`, or `bottom`.
@@ -490,7 +489,7 @@ impl Layout<'_> {
         &self,
         line: &Line,
         alignment: TextAlignment,
-        rule: LineSpacing,
+        _rule: LineSpacing,
         lock_math: bool,
     ) -> Option<Centered> {
         let pieces = self.collect_aligned_pieces(line, lock_math);
@@ -515,26 +514,10 @@ impl Layout<'_> {
             TextAlignment::Auto | TextAlignment::Baseline => return None,
         };
         let middle = CenteredMiddle { anchor, lock_math };
-        let single_no_grid = rule == LineSpacing::Auto(LINE) && self.grid_pitch.is_none();
-        let ascent_extra = if single_no_grid && matches!(anchor, CenteredAnchor::Top { .. }) {
-            let baseline_top = pieces
-                .iter()
-                .map(|p| p.win_top + p.above_win_top)
-                .max()
-                .unwrap_or(top);
-            let shifted_top = pieces
-                .iter()
-                .map(|p| top + p.above_win_top)
-                .max()
-                .unwrap_or(top);
-            (shifted_top - baseline_top).max(Length::ZERO)
-        } else {
-            Length::ZERO
-        };
-        let descent = self.aligned_descent(&pieces, middle, rule);
+        let (ascent_delta, descent) = Self::aligned_box_deltas(&pieces, middle);
         Some(Centered {
             middle,
-            ascent_extra,
+            ascent_delta,
             descent,
         })
     }

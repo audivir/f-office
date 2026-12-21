@@ -511,10 +511,11 @@ impl Layout<'_> {
         });
         let (ascent, descent, whole_single) =
             self.turned_room(line, (ascent, descent, whole_single), turned_room);
-        // On an aligned line (`w:textAlignment`), `top` may push above-win-top room past the
-        // unaligned top, and vertical shifts may pull the deepest non-label bottom upward.
+        // On an aligned line (`w:textAlignment`), vertical shifts may grow or shrink the line's
+        // ascent and non-label descent; multiple line spacing adds the resulting single-line
+        // height delta once rather than scaling it.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
-        let (ascent, descent, whole_single) =
+        let (ascent, descent, whole_single, centered_delta) =
             self.apply_centered_metrics(line, props, (ascent, descent, whole_single));
         let (ascent, rise, whole_single, lifted) =
             self.object_rise(line, rule, (ascent, descent), (rise, whole_single));
@@ -523,7 +524,10 @@ impl Layout<'_> {
         let note_drop = matches!(rule, LineSpacing::Auto(n) if n != LINE)
             .then_some(note_drop)
             .unwrap_or(Length::ZERO);
-        let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room;
+        let centered_once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
+            .then_some(centered_delta)
+            .unwrap_or(Length::ZERO);
+        let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);
         let parts = (ascent, descent, rise);
         let room = self.device.held_box_room(below_text(rule, excess, drop));
@@ -3517,9 +3521,9 @@ pub(in crate::layout) fn line_box(
 ) -> (Length, Length) {
     let single = ascent + descent;
     match rule {
-        // Multiple spacing scales the text's single line, and the part of a list label that
-        // rises above the text comes on top unscaled.
-        LineSpacing::Auto(n) if rise > Length::ZERO && excess <= Length::ZERO => {
+        // Multiple spacing scales the text's single line, and unscaled vertical room (a list
+        // label's rise, shift/face room, or a text-alignment height delta) comes once unscaled.
+        LineSpacing::Auto(n) if rise != Length::ZERO && excess <= Length::ZERO => {
             let text = ascent - rise;
             (
                 times_lines(text + descent, n) + rise,
