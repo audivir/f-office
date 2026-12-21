@@ -452,15 +452,16 @@ fn times_lines(length: Length, lines: i64) -> Length {
 
 impl Layout<'_> {
     /// The space after that the box of a line of a paragraph with the properties `props` holds,
-    /// with the bottom border's room `border` that the box holds, on a line that the space
-    /// after follows and that no object makes taller (`spaced`): the box of a line of exact
-    /// spacing holds the border's room alone, and the box of a line of automatic spacing below
-    /// single spacing at least that room, and the space after with it where
-    /// [`Device::held_after`] gives it.
-    fn box_after(&self, props: &ParaProps, border: Length, spaced: bool) -> Length {
+    /// with the line's space after `after` (including `border`) and the bottom border's room
+    /// `border`, on a line that the space after follows and that no object makes taller
+    /// (`spaced`): for exact spacing, the bottom border's room when present, or the line's
+    /// space after where `ExactSpacedBottom::PartsRounded` holds the box around it; for
+    /// automatic spacing below single spacing, at least `border`, and the space after with it
+    /// where [`Device::held_after`] gives it.
+    fn box_after(&self, props: &ParaProps, after: Length, border: Length, spaced: bool) -> Length {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         if matches!(rule, LineSpacing::Exact(_)) {
-            return border;
+            return self.device.spaced_exact_bottom(after).unwrap_or(border);
         }
         let held = self.device.held_after(
             props.space_after() + border,
@@ -586,7 +587,7 @@ impl Layout<'_> {
             single,
             from_bottom: self.bottom_kind(rule, (excess, text + drop), spaced),
             multiple,
-            after: self.box_after(props, border, after_ok),
+            after: self.box_after(props, after, border, after_ok),
             reach: self.held_reach(mark.1),
             // quirk: BorderSpace::Held (src/quirks.rs)
             top_room: self.held_borders.top,
@@ -2235,7 +2236,12 @@ impl Layout<'_> {
             single: None,
             from_bottom: FromBottom::No,
             multiple: false,
-            after: self.box_after(props, border, !smartart_tall && spaced),
+            after: self.box_after(
+                props,
+                self.kept_after(props, last) + border,
+                border,
+                !smartart_tall && spaced,
+            ),
             reach: self.held_reach(last),
             top_room: self.held_borders.top,
             rest: 0,

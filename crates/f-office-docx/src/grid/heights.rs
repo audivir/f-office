@@ -109,16 +109,19 @@ impl Device {
 
     /// The offset of the baseline from the rounded top of an exact line's box that holds the
     /// room `before` above the line and the room `after` below it, of the exact `height` with
-    /// the baseline `baseline` below the line's own top. The two rooms round on their own, the
-    /// line sits in the middle of the room left between them, and its baseline rounds up.
+    /// the baseline `baseline` below the line's own top. The box height and the two rooms round
+    /// on their own (through [`Self::top_dot`], so whole-twip half-dot ties follow the target's
+    /// fixed-point rule), the line sits in the middle of the room left between them, and its
+    /// baseline rounds up.
     #[must_use]
     pub fn centred_room_baseline(
         self,
         (before, after): (Length, Length),
         (height, baseline): (Length, Length),
     ) -> Length {
-        let room = self.snap(before + height + after) - self.snap(before) - self.snap(after);
-        self.snap(before) + self.ceil(baseline + (room - height).div_toward_zero(2))
+        let room =
+            self.top_dot(before + height + after) - self.top_dot(before) - self.top_dot(after);
+        self.top_dot(before) + self.ceil(baseline + (room - height).div_toward_zero(2))
     }
 
     /// Where the baseline of a line below single spacing of `height` goes, whose exact

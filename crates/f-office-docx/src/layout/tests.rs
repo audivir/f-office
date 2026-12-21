@@ -1259,6 +1259,43 @@ fn an_exact_line_between_two_border_rooms_sits_in_the_middle_of_the_room_between
 }
 
 #[test]
+fn centred_room_baseline_uses_fixed_point_top_ties_and_handles_fractional_after() {
+    use crate::quirks::TopHalves;
+    let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+    let device = |halves| crate::layout::testing::device_at(600, |p| p.with_variant(halves));
+    let dot = device(TopHalves::FixedPoint).dots(1);
+    // Exact 460 twips (191 2/3 dots, baseline 368 twips = 153 1/3 dots) with 160 twips after
+    // (66 2/3 dots): total 620 twips = 258 1/3 dots -> 258 dots, after -> 67 dots, room = 191
+    // dots, offset = ceil(153 1/3 + (191 - 191 2/3)/2) = ceil(153) = 153 dots.
+    assert_eq!(
+        device(TopHalves::FixedPoint)
+            .centred_room_baseline((Length::ZERO, twips(160)), (twips(460), twips(368))),
+        dot * 153
+    );
+    // Exact 460 twips with 218 twips after (90 5/6 dots): total 678 twips = 282.5 dots.
+    // Fixed-point 678 twips -> 282 dots (room = 282 - 91 = 191 -> offset 153), whereas
+    // AwayFromTop rounds 282.5 up to 283 (room = 192 -> offset 154).
+    assert_eq!(
+        device(TopHalves::FixedPoint)
+            .centred_room_baseline((Length::ZERO, twips(218)), (twips(460), twips(368))),
+        dot * 153
+    );
+    assert_eq!(
+        device(TopHalves::AwayFromTop)
+            .centred_room_baseline((Length::ZERO, twips(218)), (twips(460), twips(368))),
+        dot * 154
+    );
+    // Exact 440 twips (183 1/3 dots, baseline 352 twips = 146 2/3 dots) with before=160 and
+    // after=200: total 800 twips = 333 1/3 -> 333, before -> 67, after -> 83, room = 183 dots,
+    // offset = 67 + ceil(146 2/3 - 1/6) = 67 + 147 = 214 dots.
+    assert_eq!(
+        device(TopHalves::FixedPoint)
+            .centred_room_baseline((twips(160), twips(200)), (twips(440), twips(352))),
+        dot * 214
+    );
+}
+
+#[test]
 fn an_at_least_line_below_a_border_room_takes_the_room_as_its_rounded_bottom_less_the_line() {
     use crate::quirks::SpaceBeforeAscent;
     let device =

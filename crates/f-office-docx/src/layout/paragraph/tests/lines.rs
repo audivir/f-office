@@ -1093,6 +1093,53 @@ fn page_baselines(package: &f_office_opc::Package, target: crate::Target, page: 
 }
 
 #[test]
+fn spaced_exact_lines_centre_between_rounded_before_and_after_in_body_and_cells() {
+    let page = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720"/><w:docGrid w:type="lines" w:linePitch="436"/>"#;
+    let body = concat!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="160" w:line="460" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:afterLines="50" w:line="460" w:lineRule="exact"/></w:pPr><w:r><w:t>b</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>s</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="160" w:after="200" w:line="440" w:lineRule="exact"/></w:pPr><w:r><w:t>c</w:t></w:r></w:p>"#,
+        r#"<w:tbl><w:tblPr><w:tblW w:w="7200" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="7200"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="7200" w:type="dxa"/></w:tcPr>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="160" w:line="460" w:lineRule="exact"/></w:pPr><w:r><w:t>d</w:t></w:r></w:p>"#,
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>e</w:t></w:r></w:p>"#,
+        r#"</w:tc></w:tr></w:tbl><w:p/>"#,
+    );
+    let bytes = crate::tests::package(body, "", page);
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let target = crate::Target::default();
+    let dot = crate::profile::Profile::of(target)
+        .unwrap()
+        .device_dot()
+        .units();
+    let options = crate::Options {
+        configuration: crate::Configuration::of(target),
+        ..crate::Options::default()
+    };
+    let list = crate::layout(&package, (&Em2048, &crate::ArtPictures::new()), &options)
+        .unwrap()
+        .value;
+    let dot_of = |ch: char| -> i64 {
+        for item in list.pages()[0].painted() {
+            if let f_office_paint::Painted::Glyphs(run) = item {
+                for glyph in &run.glyphs {
+                    if run.glyph_text(glyph).is_some_and(|t| t.starts_with(ch)) {
+                        return glyph.y.units() / dot;
+                    }
+                }
+            }
+        }
+        panic!("missing {ch}");
+    };
+    let dots: Vec<i64> = ['a', 'b', 'c', 'd'].into_iter().map(dot_of).collect();
+    // P1: top=600d, H=460, A=160 -> 600 + 153 = 753d (not 754d).
+    // P2: top=858.333d (858d), H=460, afterLines=50 (218 twips) -> 858 + 153 = 1011d (not 1012d).
+    // P3 (after 240-twip spacer): box_top=1240.833d (1241d), B=160, H=440, A=200 -> 1241 + 214 = 1455d (not 1457d).
+    // Table cell P4: top=1574.167d (1574d), H=460, A=160 -> 1574 + 153 = 1727d (not 1728d).
+    assert_eq!(dots, [753, 1011, 1455, 1727]);
+}
+
+#[test]
 fn adds_lengths_of_whole_twips_down_the_page_in_the_targets_unit() {
     use crate::quirks::{ExactSpacedBottom, TwipLengthUnit};
     // Forty one-line paragraphs at 1 pt from the top margin of 1 inch, which lies on a whole
