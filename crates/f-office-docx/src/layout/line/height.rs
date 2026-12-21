@@ -98,6 +98,9 @@ pub(in crate::layout) struct LineBox {
 pub(in crate::layout) struct GridPlace {
     /// How the page rounds the top of its steps and their height.
     pub(in crate::layout) ties: GridTies,
+    /// The effective whole-dot height of the grid slot (`whole`, adjusted for kept `after`),
+    /// shared by both baseline-aligned and `w:textAlignment="center"` grid placement.
+    pub(in crate::layout) eff_whole: i64,
     /// The parts of a dot of a line in its steps ([`steps_parts`]), which place it from the top
     /// and from the bottom of its steps: those of a single line, and those of a line of multiple
     /// spacing with its text in place of its single line. `None` for another line.
@@ -2949,7 +2952,15 @@ fn grid_parts_line(
         (above, parts, baseline),
         ties,
     );
-    (grown, baseline, Some(GridPlace { ties, parts }))
+    (
+        grown,
+        baseline,
+        Some(GridPlace {
+            ties,
+            eff_whole,
+            parts,
+        }),
+    )
 }
 
 /// The steps parts ([`StepsParts`]) of a line of the spacing `rule` on a line grid of `pitch`
@@ -3124,13 +3135,18 @@ fn centered_baseline(
     let top = ExactPlace::carried(exact_top, rest + twips.unwrap_or(0));
     if let Some(grid) = size.grid_place {
         // The middle of a centered line takes the space in whole dots alone, without its steps
-        // parts.
+        // parts, and rounds the ascent above the middle and the descent below it apart inside
+        // the grid slot's whole dots (`eff_whole`).
         let grid = GridPlace {
             parts: None,
             ..grid
         };
         let at = steps_top(device, (exact_top, top, space.length()), twips, grid);
-        return Some(at + device.snap(size.baseline - face.middle) + face.pixels);
+        let above = device.snap(size.ascent - face.middle);
+        let below = device.snap(face.half);
+        let added = device.dots(grid.eff_whole) - (above + below);
+        let middle = above + device.snap_half_away(added.div_toward_zero(2));
+        return Some(at + middle + face.pixels);
     }
     let before = boxed_space(device, space, box_top).length();
     let middle_at = if size.single.is_some() {

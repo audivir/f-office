@@ -78,10 +78,8 @@ impl Layout<'_> {
         let pels_u16 = u16::try_from(pels).ok();
         match middle.anchor {
             CenteredAnchor::Middle { tallest, top } => {
-                let vdmx = pels_u16
-                    .and_then(|pels| self.shaper.pixel_heights(index, pels))
-                    .map(|(y_max, y_min)| (i64::from(y_max), -i64::from(y_min)));
-                match vdmx {
+                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
+                match pixels {
                     Some((ascent, descent)) => {
                         self.device.snap(tallest.div_round(2) - top)
                             + self.device.dots((ascent - descent + 1).div_euclid(2))

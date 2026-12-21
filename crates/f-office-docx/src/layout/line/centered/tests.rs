@@ -567,6 +567,124 @@ fn aligned_descent_growth_shifts_at_least_baseline() {
     assert_eq!(baseline(&bottom, 'r'), baseline(&base, 'r'));
 }
 
+#[test]
+fn exact_centered_non_vdmx_uses_whole_pixel_heights() {
+    // MixedMetricFonts' EastAsian has no VDMX table (upem = 256, line_top = 220, descent = 36).
+    // At 15 pt on the 300 dpi test device (63 pels):
+    //   whole_pixel_heights -> Ra = round(63 * 220 / 256) = 54, Rd = round(63 * 36 / 256) = 9,
+    //   K = ceil((54 - 9) / 2) = 23 dots.
+    // An unrounded fallback (win_top - win_descent) / 2 = 5.390625 pt = 22.46 dots would snap
+    // to 22 dots instead (1 dot too high).
+    let exact = r#"w:line="400" w:lineRule="exact""#;
+    let run = r#"<w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="30"/></w:rPr><w:t>e</w:t></w:r>"#;
+    let para = |align: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {exact}/><w:textAlignment w:val="{align}"/></w:pPr>{run}</w:p>"#
+        )
+    };
+    let device = crate::grid::base_device();
+    for space_for_ul in [false, true] {
+        let auto = lay_out_with_fonts(&MixedMetricFonts, &para("auto"), space_for_ul, |p| {
+            p.with_variant(CenteredLine::MiddlesShared)
+        });
+        let center = lay_out_with_fonts(&MixedMetricFonts, &para("center"), space_for_ul, |p| {
+            p.with_variant(CenteredLine::MiddlesShared)
+        });
+        // 3/5 of 400 twips = 240 twips exact.
+        let exact_top = if space_for_ul {
+            Length::from_twips(240).unwrap()
+        } else {
+            Length::ZERO
+        };
+        let expected_shift = device.snap(exact_top.div_round(2) - exact_top) + device.dots(23);
+        assert_eq!(
+            baseline(&center, 'e') - baseline(&auto, 'e'),
+            expected_shift.units(),
+            "space_for_ul={space_for_ul}"
+        );
+    }
+}
+
+#[test]
+fn grid_centered_line_rounds_ascent_and_descent_inside_eff_whole() {
+    use crate::body::Body;
+    use crate::layout::testing::{base_context, parse, sections_of};
+    use crate::layout::{Context, Layout, Stories};
+    use crate::profile::{Profile, Target};
+    use crate::reader::PartReader;
+    use crate::styles::{FontTable, Settings, Styles, Theme};
+    use crate::text::{Shaper, ShaperSettings};
+
+    // EastAsian (upem = 256, line_top = 220, descent = 36, east_asian = true) at 10.5 pt
+    // (sz = 21) on a 600 dpi word-win document grid (linePitch = 312 -> 130 dots, 315 -> 131 dots).
+    // At 88 pels: Ra = 76, Rd = 12, K = ceil((76 - 12) / 2) = 32 dots.
+    // Rounding above = snap(ascent - M) and below = snap(face.half) inside eff_whole places the
+    // centered baseline 1 dot higher than snap(size.baseline - M) + K on pitch 312.
+    let profile = Profile::of(Target::default()).unwrap();
+    let device = profile.device();
+    let quirks = profile.quirks();
+    let settings_doc = parse(&format!(r#"<w:settings xmlns:w="{W}"/>"#));
+    let settings = Settings::read(
+        &mut PartReader::new(&settings_doc),
+        settings_doc.root().unwrap(),
+    );
+    let styles = Styles::default();
+    let context = Context {
+        device,
+        quirks,
+        ..base_context(&styles, &settings)
+    };
+    let stories = context.for_stories();
+    let (theme, table, shaper) = (
+        Theme::default(),
+        FontTable::default(),
+        ShaperSettings::base(),
+    );
+    let render = |pitch: u32, align: &str| {
+        let body_xml = format!(
+            r#"<w:body xmlns:w="{W}">
+                <w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/><w:textAlignment w:val="{align}"/></w:pPr>
+                <w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="21"/></w:rPr><w:t>e</w:t></w:r></w:p>
+                <w:sectPr><w:docGrid w:type="lines" w:linePitch="{pitch}"/></w:sectPr>
+            </w:body>"#
+        );
+        let doc = parse(&body_xml);
+        let body = Body::read(
+            &mut PartReader::new(&doc),
+            doc.root().unwrap(),
+            (
+                crate::reader::settings::ReaderSettings::of(&quirks),
+                settings.mode_rules,
+            ),
+        );
+        let sections = sections_of(&body, &Stories::default());
+        Layout::new(
+            (&context, &stories),
+            &sections,
+            Shaper::new(&MixedMetricFonts, &theme, &table, &shaper),
+        )
+        .run_with_wraps(&body)
+        .list
+    };
+
+    // EastAsian has opposite (above + below) parity under baseline vs centered rounding:
+    //   auto:   above = 87, below = 12 (sum 99 -> added 31/32 -> +16 on both 130 and 131 dots)
+    //   center: above = 56, below = 44 (sum 100 -> added 30/31 -> +15 on 130, +16 on 131 dots)
+    // So pitch 312 (130 dots) gives delta 0 (fixing the +1 dot double-rounding shift), while
+    // pitch 315 (131 dots) rounds the odd added room up by 1 dot (+dot).
+    let dot = device.dots(1).units();
+    assert_eq!(
+        baseline(&render(312, "center"), 'e') - baseline(&render(312, "auto"), 'e'),
+        0,
+        "pitch 312 (even 130 dots)"
+    );
+    assert_eq!(
+        baseline(&render(315, "center"), 'e') - baseline(&render(315, "auto"), 'e'),
+        dot,
+        "pitch 315 (odd 131 dots)"
+    );
+}
+
 /// The baseline of the first glyph of `ch` in `list`, in half-EMUs.
 fn baseline(list: &DisplayList, ch: char) -> i64 {
     list.pages()
