@@ -1263,7 +1263,12 @@ fn starts_a_table_that_breaks_no_lower_than_where_its_part_in_the_flow_ends_at_t
 fn ends_the_first_part_from_mode_15_where_the_flow_from_the_column_top_ends() {
     // From 18 pt the body holds 35 rows down to its end at 720 pt, but from the body's top at
     // 72 pt only 32: the first part holds those 32, and the 33rd row starts the next page.
-    let flow = placed_rows("", (360, 40, [31, 32]), 15, FloatingBreakTop::FlowPartOnPage);
+    let flow = placed_rows(
+        "",
+        (360, 40, [31, 32]),
+        15,
+        FloatingBreakTop::FlowPartOnPage,
+    );
     let offset = placed_rows("", (360, 40, [31, 32]), 15, FloatingBreakTop::AtOffset);
     assert_eq!(find(&flow, 'a'), find(&offset, 'a'));
     assert_eq!((find(&flow, 'b').0, find(&flow, 'c').0), (0, 1));
@@ -1276,8 +1281,18 @@ fn keeps_the_flow_part_below_the_body_end_before_mode_15() {
     // theirs, and end at the page's bottom edge. Before mode 15 the first part keeps all 32,
     // "b" in the 28th and "c" in the 32nd, below the body's end; from mode 15 it ends above it
     // with 28.
-    let before = placed_rows("", (4000, 40, [27, 31]), 14, FloatingBreakTop::FlowPartOnPage);
-    let from = placed_rows("", (4000, 40, [27, 31]), 15, FloatingBreakTop::FlowPartOnPage);
+    let before = placed_rows(
+        "",
+        (4000, 40, [27, 31]),
+        14,
+        FloatingBreakTop::FlowPartOnPage,
+    );
+    let from = placed_rows(
+        "",
+        (4000, 40, [27, 31]),
+        15,
+        FloatingBreakTop::FlowPartOnPage,
+    );
     let (a, a15) = (find(&before, 'a'), find(&from, 'a'));
     assert_eq!((a.0, a.2), (a15.0, a15.2));
     assert_eq!((find(&before, 'b').0, find(&before, 'c').0), (0, 0));
@@ -1292,8 +1307,17 @@ fn breaks_the_later_parts_by_the_bottoms_of_their_rows_in_every_mode() {
     // Each page holds 32 rows from 72 to 712 pt: the 65th row, whose top lies above the body's
     // end at 720 pt and whose bottom lies below it, starts the third page in mode 14 as in 15.
     for mode in [14, 15] {
-        let list = placed_rows("", (1440, 80, [63, 64]), mode, FloatingBreakTop::FlowPartOnPage);
-        assert_eq!((find(&list, 'b').0, find(&list, 'c').0), (1, 2), "mode {mode}");
+        let list = placed_rows(
+            "",
+            (1440, 80, [63, 64]),
+            mode,
+            FloatingBreakTop::FlowPartOnPage,
+        );
+        assert_eq!(
+            (find(&list, 'b').0, find(&list, 'c').0),
+            (1, 2),
+            "mode {mode}"
+        );
     }
 }
 
@@ -1305,7 +1329,10 @@ fn starts_a_table_above_its_place_in_the_flow_on_the_next_page_from_mode_15() {
     let next = placed_rows("t", (360, 40, [1, 2]), 15, FloatingBreakTop::FlowPartOnPage);
     let alone = placed_rows("", (360, 40, [1, 2]), 15, FloatingBreakTop::FlowPartOnPage);
     assert_eq!(find(&next, 't').0, 0);
-    assert_eq!(find(&next, 'a'), (1, find(&alone, 'a').1, find(&alone, 'a').2));
+    assert_eq!(
+        find(&next, 'a'),
+        (1, find(&alone, 'a').1, find(&alone, 'a').2)
+    );
     let before = placed_rows("t", (360, 40, [1, 2]), 14, FloatingBreakTop::FlowPartOnPage);
     let offset = placed_rows("t", (360, 40, [1, 2]), 15, FloatingBreakTop::AtOffset);
     assert_eq!((find(&before, 'a').0, find(&offset, 'a').0), (0, 0));
