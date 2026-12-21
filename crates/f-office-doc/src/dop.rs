@@ -16,6 +16,12 @@ const FLAG_DO_NOT_HYPHENATE_CAPS: u8 = 1 << 5;
 const FLAG_GUTTER_AT_TOP: u8 = 1 << 6;
 const FLAG_HAS_DOP2003: u8 = 1 << 7;
 
+/// Modern Word 97+ default mask for the five negative-sense bits in `Copts60`/`Copts80`
+/// (`fLeaveBackslashAlone` bit 12, `fExpShRtn` bit 13, `fDntULTrlSpc` bit 14,
+/// `fDntBlnSbDbWid` bit 15, `fDontMakeSpaceForUL` bit 20). When set to `1`, the legacy
+/// OOXML `<w:compat>` quirk is OFF; when `0`, the legacy quirk is ON.
+const DEFAULT_COPTS80: u32 = (1 << 12) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 20);
+
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocProps {
@@ -42,7 +48,7 @@ impl Default for DocProps {
             dxa_hot_z: 0,
             c_consec_hyp_lim: 0,
             flags: 0,
-            copts80: 0,
+            copts80: DEFAULT_COPTS80,
             copts_ext1: 0,
             copts_ext2: 0,
         }
@@ -194,14 +200,19 @@ impl DocProps {
         let b2 = |bit: u32| has_ext && (self.copts_ext2 & (1u32 << bit)) != 0;
 
         let flags: &[(&str, bool)] = &[
+            ("wpJustification", b80(30)),
             ("noTabHangInd", b80(0)),
             ("noLeading", b80(19)),
-            ("spaceForUL", b80(20)),
+            // [MS-DOC] sections 2.7.12-2.7.13: bits 12..15 and 20 are negative-sense
+            // (`1` = Word 97+ default behavior, `0` = legacy compatibility quirk enabled).
+            ("spaceForUL", !b80(20)),
             ("noColumnBalance", b80(5)),
-            ("balanceSingleByteDoubleByteWidth", b80(15)),
+            ("balanceSingleByteDoubleByteWidth", !b80(15)),
             ("noExtraLineSpacing", b80(22)),
-            ("ulTrailSpace", b80(14)),
-            ("doNotExpandShiftReturn", b80(13)),
+            ("doNotLeaveBackslashAlone", !b80(12)),
+            ("ulTrailSpace", !b80(14)),
+            ("doNotExpandShiftReturn", !b80(13)),
+            ("spacingInWholePoints", b80(17)),
             ("lineWrapLikeWord6", b80(25)),
             ("printBodyTextBeforeHeader", b80(18)),
             ("printColBlack", b80(4)),

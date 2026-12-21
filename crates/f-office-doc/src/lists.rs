@@ -144,7 +144,9 @@ fn parse_lvl(
     let jc = bits5 & 0x03;
     let is_legal = (bits5 & 0x04) != 0;
     let no_restart = (bits5 & 0x08) != 0;
-    let is_word6 = (bits5 & 0x20) != 0;
+    // [MS-DOC] section 2.9.150 `LVLF`: bit 6 (0x40) is `fWord6` (`fLegacy`),
+    // while bit 4 (0x10) is `fIndentSav` and bit 5 (0x20) is `fConverted`.
+    let is_word6 = (bits5 & 0x40) != 0;
     let follow = read_u8(hdr, 15, "LVLF ixchFollow")?;
     let dxa_space = read_i32(hdr, 16, "LVLF dxaSpace")?;
     let dxa_indent = read_i32(hdr, 20, "LVLF dxaIndent")?;

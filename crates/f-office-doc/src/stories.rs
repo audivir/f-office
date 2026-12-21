@@ -321,6 +321,26 @@ pub(crate) fn parse_bookmarks(
     Ok(out)
 }
 
+/// Appends `(absolute_cp, flt)` entries for every `0x13` field-begin marker in a `PlcfFld` table
+/// (`[MS-DOC]` section 2.8.25).
+pub(crate) fn parse_plcf_fld(data: &[u8], story_cp_base: u32, out: &mut Vec<(u32, u8)>) {
+    if data.len() < 10 || !(data.len() - 4).is_multiple_of(6) {
+        return;
+    }
+    let count = (data.len() - 4) / 6;
+    let fld_base = (count + 1) * 4;
+    for i in 0..count {
+        let Ok(cp_rel) = read_u32(data, i * 4, "PlcfFld cp") else {
+            break;
+        };
+        let ch = data.get(fld_base + i * 2).copied().unwrap_or(0) & 0x1F;
+        let flt = data.get(fld_base + i * 2 + 1).copied().unwrap_or(0);
+        if ch == 0x13 && flt != 0 {
+            out.push((story_cp_base.saturating_add(cp_rel), flt));
+        }
+    }
+}
+
 fn parse_atrd_initials(atrd: &[u8]) -> Result<String, Error> {
     let cch = usize::from(read_u16(atrd, 0, "ATRD initials cch")?).min(9);
     let raw = slice(atrd, 2, cch * 2, "ATRD initials chars")?;

@@ -55,6 +55,7 @@ pub(crate) struct DocModel {
     pub(crate) comments: Vec<CommentEntry>,
     pub(crate) bookmarks: Vec<BookmarkEntry>,
     pub(crate) bookmark_cps: Vec<u32>,
+    pub(crate) field_types: Vec<(u32, u8)>,
     pub(crate) rmark_authors: Vec<String>,
     pub(crate) dop: DocProps,
     pub(crate) drawings: DrawingStore,
@@ -63,6 +64,16 @@ pub(crate) struct DocModel {
     pub(crate) hdd_cp_base: u32,
     pub(crate) textboxes: Vec<TextboxStory>,
     pub(crate) hdr_textboxes: Vec<TextboxStory>,
+}
+
+impl DocModel {
+    /// Looks up the `[MS-DOC]` numeric field type (`flt`) for a `0x13` field-begin `CP`.
+    pub(crate) fn field_type_at(&self, cp: u32) -> Option<u8> {
+        self.field_types
+            .binary_search_by_key(&cp, |&(c, _)| c)
+            .ok()
+            .and_then(|idx| self.field_types.get(idx).map(|&(_, flt)| flt))
+    }
 }
 
 /// One paragraph slice within a story, together with resolved `ParaProps` and raw `grpprl`.
@@ -88,8 +99,8 @@ pub(crate) struct EmitState {
     media_defaults: Vec<(&'static str, &'static str)>,
     content_overrides: Vec<(String, &'static str)>,
     sect_hf_refs: Vec<SectionHfRef>,
-    /// Active cross-paragraph field nesting stack (`false` = in instruction, `true` = in result).
-    pub(crate) field_stack: Vec<bool>,
+    /// Active cross-paragraph field nesting stack: `(in_result, pending_begin_cp_for_keyword)`.
+    pub(crate) field_stack: Vec<(bool, Option<u32>)>,
     /// Active note-story reference mark (`<w:footnoteRef/>` or `<w:endnoteRef/>`) for `\x02`.
     pub(crate) note_ref_tag: Option<&'static str>,
 }

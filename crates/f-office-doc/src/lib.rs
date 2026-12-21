@@ -55,7 +55,7 @@ use odraw::{DrawingStore, FloatAnchor, TextboxStory, parse_plc_spa, parse_plc_tx
 use piece::PieceTable;
 use stories::{
     BookmarkEntry, CommentEntry, HeaderFooterStory, NoteEntry, parse_atn_owners, parse_bookmarks,
-    parse_comments, parse_notes, parse_plcf_hdd, parse_sttbf_rmark,
+    parse_comments, parse_notes, parse_plcf_fld, parse_plcf_hdd, parse_sttbf_rmark,
 };
 use styles::StyleSheet;
 
@@ -125,6 +125,7 @@ fn parse_doc_model(
         comments: aux.comments,
         bookmarks: aux.bookmarks,
         bookmark_cps: aux.bookmark_cps,
+        field_types: aux.field_types,
         rmark_authors: aux.rmark_authors,
         dop: media.dop,
         drawings: media.drawings,
@@ -190,6 +191,7 @@ struct ParsedAux {
     comments: Vec<CommentEntry>,
     bookmarks: Vec<BookmarkEntry>,
     bookmark_cps: Vec<u32>,
+    field_types: Vec<(u32, u8)>,
     rmark_authors: Vec<String>,
 }
 
@@ -244,6 +246,7 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
     }
     bookmark_cps.sort_unstable();
     bookmark_cps.dedup();
+    let field_types = parse_all_field_tables(table_stm, fib)?;
     let rmark_authors = parse_sttbf_rmark(a.sttbf_rmark.slice(table_stm, "FIB SttbfRMark range")?)?;
     Ok(ParsedAux {
         numbering,
@@ -253,8 +256,36 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
         comments,
         bookmarks,
         bookmark_cps,
+        field_types,
         rmark_authors,
     })
+}
+
+fn parse_all_field_tables(table_stm: &[u8], fib: &Fib) -> Result<Vec<(u32, u8)>, Error> {
+    let a = fib.aux;
+    let s = fib.stories;
+    let mut out = Vec::new();
+    let sources = [
+        (a.plcf_fld_mom, 0u32, "FIB PlcfFldMom range"),
+        (a.plcf_fld_ftn, s.ftn_base(), "FIB PlcfFldFtn range"),
+        (a.plcf_fld_hdr, s.hdd_base(), "FIB PlcfFldHdr range"),
+        (a.plcf_fld_atn, s.atn_base(), "FIB PlcfFldAtn range"),
+        (a.plcf_fld_edn, s.edn_base(), "FIB PlcfFldEdn range"),
+        (a.plcf_fld_txbx, s.txbx_base(), "FIB PlcfFldTxbx range"),
+        (
+            a.plcf_fld_hdr_txbx,
+            s.hdr_txbx_base(),
+            "FIB PlcfFldHdrTxbx range",
+        ),
+    ];
+    for (pair, base, ctx) in sources {
+        if let Ok(bytes) = pair.slice(table_stm, ctx) {
+            parse_plcf_fld(bytes, base, &mut out);
+        }
+    }
+    out.sort_unstable_by_key(|&(cp, _)| cp);
+    out.dedup_by_key(|e| e.0);
+    Ok(out)
 }
 
 fn parse_aux_comments(table_stm: &[u8], fib: &Fib) -> Result<Vec<CommentEntry>, Error> {

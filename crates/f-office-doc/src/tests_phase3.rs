@@ -235,8 +235,9 @@ fn translates_word2003_dop_compatibility_flags_to_settings_xml() -> Result<(), S
     let copts60: u16 = 0x000F;
     dop[8..10].copy_from_slice(&copts60.to_le_bytes());
     dop[10..12].copy_from_slice(&1440u16.to_le_bytes()); // dxaTab = 1 inch
-    // Dop95: copts80 (offset 84) += fPrintMet (bit 31)
-    let copts80: u32 = u32::from(copts60) | (1u32 << 31);
+    // Dop95: copts80 (offset 84) += fPrintMet (bit 31) + modern defaults for negative-sense
+    // bits 12..15 & 20 so only the requested legacy flags emit.
+    let copts80: u32 = u32::from(copts60) | 0x0010_F000 | (1u32 << 31);
     dop[84..88].copy_from_slice(&copts80.to_le_bytes());
     // Dop2000: offset 506 bit 13 = fMaybeFEL, offset 512 = extended bits
     dop[506..508].copy_from_slice(&(1u16 << 13).to_le_bytes());
@@ -1228,8 +1229,8 @@ fn emits_list_pstyle_is_lgl_restart_legacy_and_extended_msonfc_formats() -> Resu
         lvlf[0..4].copy_from_slice(&1u32.to_le_bytes()); // iStartAt = 1
         lvlf[4] = nfc;
         if lvl_idx == 0 {
-            // jc=0 | fLegal(0x04) | fWord6(0x20)
-            lvlf[5] = 0x04 | 0x20;
+            // jc=0 | fLegal(0x04) | fWord6(0x40)
+            lvlf[5] = 0x04 | 0x40;
             lvlf[16..20].copy_from_slice(&360i32.to_le_bytes()); // dxaSpace
             lvlf[20..24].copy_from_slice(&720i32.to_le_bytes()); // dxaIndent
             lvlf[26] = 1; // ilvlRestartLim = 1 (explicit restart)

@@ -55,8 +55,8 @@ pub(crate) fn emit_inline_body(
         }
         let next = find_plain_segment_end(body, i, doc, state, in_main_story);
         let seg = body.get(i..next).unwrap_or(&[]);
-        if state.field_stack.last() == Some(&false) {
-            emit_field_instr_segment(xml, doc, seg, para_istd);
+        if state.field_stack.last().is_some_and(|&(in_res, _)| !in_res) {
+            emit_field_instr_segment(xml, doc, seg, para_istd, state);
         } else {
             emit_plain_segment(xml, doc, seg, para_istd, state, in_main_story);
         }
@@ -73,12 +73,13 @@ fn handle_cross_para_field_char(
 ) -> bool {
     let fld_type = match pc.ch {
         CHAR_FIELD_BEGIN => {
-            state.field_stack.push(false);
+            state.field_stack.push((false, Some(pc.cp)));
             "begin"
         }
         CHAR_FIELD_SEP if !state.field_stack.is_empty() => {
             if let Some(top) = state.field_stack.last_mut() {
-                *top = true;
+                top.0 = true;
+                top.1 = None;
             }
             "separate"
         }
@@ -96,20 +97,36 @@ fn handle_cross_para_field_char(
     true
 }
 
-fn emit_field_instr_segment(xml: &mut String, doc: &DocModel, seg: &[PieceChar], para_istd: u16) {
-    let text: String = seg
+fn emit_field_instr_segment(
+    xml: &mut String,
+    doc: &DocModel,
+    seg: &[PieceChar],
+    para_istd: u16,
+    state: &mut EmitState,
+) {
+    let raw: String = seg
         .iter()
         .map(|pc| pc.ch)
         .filter(|&c| is_valid_xml_text_char(c))
         .collect();
-    if !text.is_empty() {
-        let rpr = rpr_for_char(doc, seg.first().copied(), para_istd);
-        let _ = write!(
-            xml,
-            "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
-            escaped(&text)
-        );
+    if raw.is_empty() {
+        return;
     }
+    let text = if raw.trim().is_empty() {
+        raw
+    } else if let Some(top) = state.field_stack.last_mut()
+        && let Some(begin_cp) = top.1.take()
+    {
+        normalize_field_instruction(&raw, doc.field_type_at(begin_cp))
+    } else {
+        raw
+    };
+    let rpr = rpr_for_char(doc, seg.first().copied(), para_istd);
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+        escaped(&text)
+    );
 }
 
 fn find_matching_field_end(body: &[PieceChar], start: usize) -> Option<usize> {
@@ -232,11 +249,13 @@ fn emit_field(
         None => (inner, &[][..]),
     };
 
-    let instr_text: String = instr_slice
+    let raw_instr: String = instr_slice
         .iter()
         .map(|pc| pc.ch)
         .filter(|&c| is_valid_xml_text_char(c))
         .collect();
+    let flt = field.first().and_then(|pc| doc.field_type_at(pc.cp));
+    let instr_text = normalize_field_instruction(&raw_instr, flt);
 
     if let Some(target) = parse_hyperlink_instruction(&instr_text)
         && (in_main_story || matches!(target, HyperlinkTarget::Anchor(_)))
@@ -325,6 +344,94 @@ fn try_emit_form_checkbox(
     let tail_rpr = if end_rpr.is_empty() { cb_rpr } else { end_rpr };
     emit_checkbox_field(xml, (cb_rpr, instr_rpr, tail_rpr), instr_text, cb);
     true
+}
+
+/// Normalizes a localized `[MS-DOC]` field keyword (e.g. Spanish `PÁGINA` / `SEC`) to its
+/// canonical English OOXML field keyword using the language-independent `flt` from `PlcfFld*`
+/// (`[MS-DOC]` section 2.8.25).
+fn normalize_field_instruction(raw: &str, flt: Option<u8>) -> String {
+    let Some(canon) = flt.and_then(canonical_field_keyword) else {
+        return raw.to_owned();
+    };
+    let trimmed = raw.trim_start();
+    let lead_len = raw.len() - trimmed.len();
+    let tok_len = trimmed
+        .find(|c: char| c.is_whitespace() || c == '\\')
+        .unwrap_or(trimmed.len());
+    if tok_len == 0 {
+        return raw.to_owned();
+    }
+    let tok = &trimmed[..tok_len];
+    if tok.eq_ignore_ascii_case(canon) {
+        return raw.to_owned();
+    }
+    let mut out = String::with_capacity(raw.len() - tok_len + canon.len());
+    out.push_str(&raw[..lead_len]);
+    out.push_str(canon);
+    out.push_str(&trimmed[tok_len..]);
+    out
+}
+
+/// Maps `[MS-DOC]` `PlcfFld` `flt` codes (section 2.8.25) to canonical ECMA-376 field keywords.
+const fn canonical_field_keyword(flt: u8) -> Option<&'static str> {
+    match flt {
+        3 => Some("REF"),
+        12 => Some("SEQ"),
+        13 => Some("TOC"),
+        14 => Some("INFO"),
+        15 => Some("TITLE"),
+        16 => Some("SUBJECT"),
+        17 => Some("AUTHOR"),
+        18 => Some("KEYWORDS"),
+        19 => Some("COMMENTS"),
+        20 => Some("LASTSAVEDBY"),
+        21 => Some("CREATEDATE"),
+        22 => Some("SAVEDATE"),
+        23 => Some("PRINTDATE"),
+        24 => Some("REVNUM"),
+        25 => Some("EDITTIME"),
+        26 => Some("NUMPAGES"),
+        27 => Some("NUMWORDS"),
+        28 => Some("NUMCHARS"),
+        29 => Some("FILENAME"),
+        30 => Some("TEMPLATE"),
+        31 => Some("DATE"),
+        32 => Some("TIME"),
+        33 => Some("PAGE"),
+        35 => Some("QUOTE"),
+        37 => Some("PAGEREF"),
+        38 => Some("ASK"),
+        39 => Some("FILLIN"),
+        49 => Some("EQ"),
+        50 => Some("GOTOBUTTON"),
+        51 => Some("MACROBUTTON"),
+        52 => Some("AUTONUMOUT"),
+        53 => Some("AUTONUMLGL"),
+        54 => Some("AUTONUM"),
+        57 => Some("SYMBOL"),
+        59 => Some("MERGEFIELD"),
+        60 => Some("USERNAME"),
+        61 => Some("USERINITIALS"),
+        62 => Some("USERADDRESS"),
+        64 => Some("STYLEREF"),
+        65 => Some("SECTION"),
+        66 => Some("SECTIONPAGES"),
+        67 => Some("INCLUDEPICTURE"),
+        68 => Some("INCLUDETEXT"),
+        70 => Some("FORMTEXT"),
+        71 => Some("FORMCHECKBOX"),
+        74 => Some("COMPARE"),
+        83 => Some("FORMDROPDOWN"),
+        84 => Some("ADVANCE"),
+        85 => Some("DOCPROPERTY"),
+        88 => Some("HYPERLINK"),
+        89 => Some("AUTOTEXTLIST"),
+        90 => Some("LISTNUM"),
+        93 => Some("ADDRESSBLOCK"),
+        94 => Some("GREETINGLINE"),
+        95 => Some("SHAPE"),
+        _ => None,
+    }
 }
 
 fn rpr_for_char(doc: &DocModel, pc: Option<PieceChar>, para_istd: u16) -> String {
