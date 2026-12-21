@@ -1367,7 +1367,7 @@ impl Device {
     #[must_use]
     pub(crate) fn face_rise(self, face: &crate::text::Face) -> Length {
         let rise = face.drawn_rise();
-        if face.ruby_guide {
+        if face.ruby_guide.is_guide() {
             self.dots(self.count(rise, Rounding::TowardZero))
         } else {
             self.shift_dots(rise)

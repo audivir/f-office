@@ -49,7 +49,7 @@ pub struct Face {
     /// Whether this face belongs to a phonetic guide's guide text (`w:ruby/w:rt`): its raise
     /// scales under multiple line spacing and truncates toward zero to whole device dots when
     /// drawn.
-    pub(crate) ruby_guide: bool,
+    pub(crate) ruby_guide: RubyGuide,
     /// Where the run lies in an equation, for its line and its drawing.
     pub math: MathFace,
     /// The line along the outline of each glyph, if any.
@@ -107,6 +107,24 @@ pub struct Face {
     pub(crate) color_emoji: ColorEmojiMode,
     /// How the face stands in for the one that the run asks for.
     pub standing: Standing,
+}
+
+/// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum RubyGuide {
+    /// Ordinary text or the base text of a phonetic guide.
+    #[default]
+    None,
+    /// Guide text (`w:rt`) placed over a phonetic guide's base text.
+    Guide,
+}
+
+impl RubyGuide {
+    /// Whether this face is phonetic guide text (`w:ruby/w:rt`).
+    #[must_use]
+    pub(crate) const fn is_guide(self) -> bool {
+        matches!(self, Self::Guide)
+    }
 }
 
 /// Whether OpenType color glyphs render in color or as monochrome outlines for a [`Face`].
@@ -1688,7 +1706,7 @@ impl Face {
             background_source: BackgroundSource::Shading,
             rise: Length::ZERO,
             raised: Length::ZERO,
-            ruby_guide: false,
+            ruby_guide: RubyGuide::None,
             math: MathFace::default(),
             outline: None,
             outline_path_fill: None,

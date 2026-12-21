@@ -3174,7 +3174,11 @@ impl<'a> Shaper<'a> {
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
-            ruby_guide: props.ruby_raise.is_some(),
+            ruby_guide: if props.ruby_raise.is_some() {
+                face::RubyGuide::Guide
+            } else {
+                face::RubyGuide::None
+            },
             math: face::MathFace {
                 shift_rest,
                 drawn_lift,

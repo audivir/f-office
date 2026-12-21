@@ -2431,7 +2431,7 @@ impl Layout<'_> {
         {
             let descent = self.device.ceil(face.descent());
             let ascent = (self.device.snap(face.line_height()) - descent).max(Length::ZERO);
-            let raised = if face.ruby_guide {
+            let raised = if face.ruby_guide.is_guide() {
                 self.device.dots(
                     self.device
                         .count(face.raised, crate::grid::Rounding::TowardZero),

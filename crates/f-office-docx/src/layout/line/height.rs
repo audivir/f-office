@@ -1094,7 +1094,7 @@ impl Layout<'_> {
         // phonetic guide's raised guide text (`w:ruby/w:rt`) is not a shift: a multiple spacing
         // scales it with the line.
         let base_ascent = |face: &Face| {
-            if face.ruby_guide {
+            if face.ruby_guide.is_guide() {
                 face.shifted_ascent()
             } else {
                 face.ascent()

@@ -6901,7 +6901,7 @@ fn a_phonetic_guide_truncates_raise_to_whole_points_and_device_dots() {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            (device, quirks.clone(), EarlierPass::default()),
+            (device, quirks, EarlierPass::default()),
             &fonts,
         )
         .list
@@ -6963,7 +6963,7 @@ fn a_phonetic_guide_scales_raise_under_multiple_line_spacing() {
             (NORMAL, Some(15)),
             None,
             Numbering::default(),
-            (device, quirks.clone(), EarlierPass::default()),
+            (device, quirks, EarlierPass::default()),
             &fonts,
         )
         .list
