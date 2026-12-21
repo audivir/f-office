@@ -3301,16 +3301,39 @@ fn single_line(line: &DrawnLine) -> bool {
         .is_some_and(|(_, border)| border.lines().len() == 1)
 }
 
+/// Cross-ownership style priority for single table lines on `TableJunctionSquares::Owned`:
+/// Word ranks `dotted < dashed < single < dotDash / dotDotDash / dashSmallGap` before comparing
+/// line widths.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CrossStyleRank {
+    Dotted,
+    Dashed,
+    Solid,
+    ComplexDash,
+}
+
+const fn cross_style_rank(dash: Option<DashStyle>) -> CrossStyleRank {
+    match dash {
+        Some(DashStyle::Dotted) => CrossStyleRank::Dotted,
+        Some(DashStyle::Dashed) => CrossStyleRank::Dashed,
+        None => CrossStyleRank::Solid,
+        Some(DashStyle::DotDash | DashStyle::DotDotDash | DashStyle::SmallGap) => {
+            CrossStyleRank::ComplexDash
+        }
+    }
+}
+
 /// The square and its color where the line across `across` and the line down `down` meet, on a
 /// target where the line that owns their joint gives it (`TableJunctionSquares::Owned`).
 /// `crossing` is the box where the two lines cross, and `ends` whether each line ends there.
 /// The owner is, at a T whose line across runs on, the line across; at a T whose line down runs
 /// on, the line down, but the line across where the two are equally wide and the line across is
-/// darker ([`decisions::darker`]); at a cross, the wider line, and the line across where the two
-/// are equally wide; at a corner, the line across. The square takes the owner's color. Where the
-/// line across owns a joint that it runs on through, the square starts at the line down's left
-/// edge, which way the table's cells run, and is as wide as the line across is thick, and the
-/// line across goes on from its end; elsewhere the square is the crossing.
+/// darker ([`decisions::darker`]); at a cross, the higher-ranked style
+/// ([`cross_style_rank`]), then the wider line, and the line across on a tie; at a corner, the
+/// line across. The square takes the owner's color. Where the line across owns a joint that it
+/// runs on through, the square starts at the line down's left edge, which way the table's cells
+/// run, and is as wide as the line across is thick, and the line across goes on from its end;
+/// elsewhere the square is the crossing.
 fn owned_square(
     (across, down): (&DrawnLine, &DrawnLine),
     crossing: Edges<Length>,
@@ -3320,7 +3343,9 @@ fn owned_square(
     let wide = down.edges.width();
     let down_owns = match (across_ends, down_ends) {
         (true, false) => thick != wide || !decisions::darker(across.color, down.color),
-        (false, false) => wide > thick,
+        (false, false) => {
+            (cross_style_rank(down.dash), wide) > (cross_style_rank(across.dash), thick)
+        }
         _ => false,
     };
     if down_owns {

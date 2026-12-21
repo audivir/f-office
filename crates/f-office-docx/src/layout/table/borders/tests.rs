@@ -705,23 +705,55 @@ fn gives_a_cross_to_the_wider_line_and_to_the_line_across_where_both_are_as_wide
 }
 
 #[test]
-fn keeps_the_crossing_in_the_line_across_color_where_a_line_has_no_side_and_owns_dashed() {
-    let across = solid(1, [0, 400, 1000, 404], DARK);
-    let dashed = super::DrawnLine {
-        dash: Some(crate::props::DashStyle::Dashed),
+fn keeps_the_crossing_in_the_line_across_color_where_a_line_has_no_side_and_ranks_cross_styles() {
+    use crate::props::DashStyle;
+    let solid_h = solid(1, [0, 400, 1000, 404], DARK);
+    let dot_dash_v = super::DrawnLine {
+        dash: Some(DashStyle::DotDash),
+        ..solid(2, [500, 0, 502, 1000], LIGHT)
+    };
+    let wide_dashed_v = super::DrawnLine {
+        dash: Some(DashStyle::Dashed),
+        ..solid(2, [500, 0, 512, 1000], LIGHT)
+    };
+    let wide_dashed_h = super::DrawnLine {
+        dash: Some(DashStyle::Dashed),
+        ..solid(1, [0, 400, 1000, 412], DARK)
+    };
+    let narrow_solid_v = solid(2, [500, 0, 504, 1000], LIGHT);
+    let wide_dotted_h = super::DrawnLine {
+        dash: Some(DashStyle::Dotted),
+        ..solid(1, [0, 400, 1000, 412], DARK)
+    };
+    let narrow_dashed_v = super::DrawnLine {
+        dash: Some(DashStyle::Dashed),
         ..solid(2, [500, 0, 506, 1000], LIGHT)
     };
     let sideless = super::DrawnLine {
         side: None,
         ..solid(2, [500, 0, 506, 1000], LIGHT)
     };
-    // A wider dashed single line owns a cross against a narrower solid line.
+    // dotDash outranks single even when narrower.
     assert_eq!(
-        squares_of(&across, &dashed, true),
-        [([500, 400, 506, 404], LIGHT, 1)]
+        squares_of(&solid_h, &dot_dash_v, true),
+        [([500, 400, 502, 404], LIGHT, 1)]
+    );
+    // single outranks dashed even when narrower (both orientations).
+    assert_eq!(
+        squares_of(&solid_h, &wide_dashed_v, true),
+        [([500, 400, 504, 404], DARK, 1)]
     );
     assert_eq!(
-        squares_of(&across, &sideless, true),
+        squares_of(&wide_dashed_h, &narrow_solid_v, true),
+        [([500, 400, 504, 412], LIGHT, 1)]
+    );
+    // dashed outranks dotted even when narrower.
+    assert_eq!(
+        squares_of(&wide_dotted_h, &narrow_dashed_v, true),
+        [([500, 400, 506, 412], LIGHT, 1)]
+    );
+    assert_eq!(
+        squares_of(&solid_h, &sideless, true),
         [([500, 400, 506, 404], DARK, 1)]
     );
 }
