@@ -3052,7 +3052,7 @@ pub enum CellLineFills {
 quirk!(CellLineFills: CellOnly, EachLine);
 
 /// Which shading a cell of a table nested in a table cell takes when its own shading and its
-/// table style give it none (`layout/table/shape.rs`, the fill of a cell).
+/// table style give it no fill (`layout/table/shape.rs`, the fill of a cell).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NestedCellFill {
     /// None: such a nested cell is not filled. This keeps F-Office's existing fills rather than
@@ -3066,9 +3066,9 @@ pub enum NestedCellFill {
     /// style's, or the one that it takes in this way from the cell that holds its own table. The
     /// nested cell is filled with it as with a shading of its own, also where it reaches past the
     /// cell that holds its table, and its automatic text takes the color for that fill. A
-    /// shading of the nested cell's own that gives no fill, such as the shading of "No Color",
-    /// keeps it unfilled; a table's own shading (`w:tblPr/w:shd`) is no cell's and passes
-    /// nothing.
+    /// nested cell takes it also where its own shading or its table style's gives no fill, such
+    /// as the shading of "No Color"; a table's own shading (`w:tblPr/w:shd`) is no cell's and
+    /// passes nothing.
     ///
     /// - class: undocumented
     /// - status: derived

@@ -275,6 +275,19 @@ fn own_or_style_shading(
         .or_else(|| style.shading.map(|color| (color, style.shading_pattern)))
 }
 
+/// The shading that a cell draws: `own`, its own or its table style's, where it draws a fill;
+/// else the one that the cell takes from the cell that holds its table, `held`, where it takes
+/// one; else `own`.
+fn own_or_held_shading(
+    own: Option<(Color, Option<ShadingPattern>)>,
+    held: Option<(Color, Option<ShadingPattern>)>,
+) -> Option<(Color, Option<ShadingPattern>)> {
+    match held {
+        Some(held) if shading_fill(own).is_none() => Some(held),
+        _ => own,
+    }
+}
+
 /// The fill that `shading`, a color with its pattern, draws, or `None`.
 fn shading_fill(shading: Option<(Color, Option<ShadingPattern>)>) -> Option<ShadingFill> {
     let (color, pattern) = shading.map_or((None, None), |(color, pattern)| (Some(color), pattern));
@@ -396,13 +409,15 @@ impl Slot<'_> {
             ),
             origin: Length::ZERO,
             width: room.width,
-            // The cell's shading, its own, its style's or the one that it takes from the cell
-            // that holds its table, becomes the cell's fill, which the text of the cell stands
-            // on and which a table nested in the cell takes.
+            // The cell's shading, its own, its style's or, where these draw no fill, the one
+            // that it takes from the cell that holds its table, becomes the cell's fill, which
+            // the text of the cell stands on and which a table nested in the cell takes.
             cell: Some(Rc::new({
-                let (shading, shading_pattern) = own_or_style_shading(self.cell, &self.style)
-                    .or(self.held_shading)
-                    .map_or((None, None), |(color, pattern)| (Some(color), pattern));
+                let (shading, shading_pattern) = own_or_held_shading(
+                    own_or_style_shading(self.cell, &self.style),
+                    self.held_shading,
+                )
+                .map_or((None, None), |(color, pattern)| (Some(color), pattern));
                 TableStyle {
                     shading,
                     shading_pattern,

@@ -10,7 +10,7 @@ use super::borders::SideLines;
 use super::columns::CellContent;
 use super::{
     ClosingStart, Diagonals, Gaps, MergeAbove, Sides, Slot, Span, TopPart, drawn_line, heavier,
-    line_room, own_or_style_shading, shading_fill, width,
+    line_room, own_or_held_shading, own_or_style_shading, shading_fill, width,
 };
 use crate::layout::Column;
 use crate::layout::decisions::{RowAlignmentSource, TableRules};
@@ -1328,7 +1328,8 @@ impl<'t> TableGrid<'t> {
     }
 
     /// The shading that a cell's fill draws: its own, else the one that its table style gives
-    /// it, else the one that it takes from the cell that holds its table (`held_shading`).
+    /// it; where that draws no fill, the one that it takes from the cell that holds its table
+    /// (`held_shading`).
     /// The reader has already read a cell's own shading without a fill as the target does, so
     /// that such a shading replaces the style's on a target where it does. A cell that goes on
     /// with a merged cell draws its first cell's instead, on a target whose merged cells take
@@ -1344,13 +1345,13 @@ impl<'t> TableGrid<'t> {
             let (start, first) = self.region_start(row, span);
             own_or_style_shading(first.cell, &self.region_style(start, first))
         };
-        shading_fill(
+        shading_fill(own_or_held_shading(
             merged_above
                 .then(|| self.table_rules.first_cell_fill(first_fill))
                 .flatten()
-                .unwrap_or_else(|| own_or_style_shading(span.cell, style))
-                .or(self.held_shading),
-        )
+                .unwrap_or_else(|| own_or_style_shading(span.cell, style)),
+            self.held_shading,
+        ))
     }
 
     /// The row and the cell that start the merged cell that the cell `span` of `row` goes on
