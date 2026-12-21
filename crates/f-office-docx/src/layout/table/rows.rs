@@ -952,7 +952,12 @@ impl Layout<'_> {
         merges.lines = self.cut_at_junctions(lines_from, &above, slots, &shape.grid.table.part);
         // Word paints each filled cell's top margin again after the row's borders.
         self.top_bands(slots, (place.top, place.inner), lines_from);
-        self.row_diagonals((shape, index), slots, (place.top, place.inner, bottom), closed);
+        self.row_diagonals(
+            (shape, index),
+            slots,
+            (place.top, place.inner, bottom),
+            closed,
+        );
         self.table_outline(shape, (index, slots), outline, closing, rest);
         bottoms
     }

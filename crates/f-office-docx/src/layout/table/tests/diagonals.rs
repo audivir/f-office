@@ -366,7 +366,11 @@ fn diagonal_groups_take_page_offsets_on_middle_lines_target() {
         &[1800, 1800],
         &[(r#"<w:trHeight w:val="400" w:hRule="exact"/>"#, &[&c0, &c1])],
     );
-    let target = on_base_with(|profile| profile.with_variant(RoundsCenters).with_variant(MiddleLines));
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(RoundsCenters)
+            .with_variant(MiddleLines)
+    });
     let raw = pass_with(&xml, (NORMAL, None), None, Numbering::default(), target).list;
     let raw_items = raw.pages()[0].items();
     let solid_group = raw_items
@@ -413,8 +417,7 @@ fn diagonal_groups_take_page_offsets_on_middle_lines_target() {
     let (s_min_x, s_min_y, _, _) = path_bounds(paths_of(shifted.pages()[0].items(), RED)[0].1);
     assert_eq!(s_min_x - u_min_x, shift);
     assert_eq!(s_min_y - u_min_y, shift);
-    let (du_min_x, du_min_y, _, _) =
-        path_bounds(paths_of(unshifted.pages()[0].items(), BLUE)[0].1);
+    let (du_min_x, du_min_y, _, _) = path_bounds(paths_of(unshifted.pages()[0].items(), BLUE)[0].1);
     let (ds_min_x, ds_min_y, _, _) = path_bounds(paths_of(shifted.pages()[0].items(), BLUE)[0].1);
     assert_eq!(ds_min_x - du_min_x, shift);
     assert_eq!(ds_min_y - du_min_y, shift);
@@ -461,7 +464,11 @@ fn unmerged_last_row_diagonal_ends_at_drawn_bottom_border_while_vmerge_uses_snap
             ),
         ],
     );
-    let target = on_base_with(|profile| profile.with_variant(RoundsCenters).with_variant(MiddleLines));
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(RoundsCenters)
+            .with_variant(MiddleLines)
+    });
     let items = pass_with(&xml, (NORMAL, None), None, Numbering::default(), target)
         .list
         .pages()[0]

@@ -121,7 +121,8 @@ impl Layout<'_> {
                 .then_some(slot.borders.bottom)
                 .flatten()
                 .filter(|&border| {
-                    !has_shadow_or_space(border) && self.device.whole_table_border(&border).is_none()
+                    !has_shadow_or_space(border)
+                        && self.device.whole_table_border(&border).is_none()
                 })
                 .and_then(|border| {
                     self.bottom_parts(border, bottom)
@@ -173,7 +174,10 @@ impl Layout<'_> {
                 .find(|slot| slot.first == open.first)
                 .map_or_else(
                     || self.device.snap(bottom),
-                    |slot| self.cell_diagonal_box(slot, top, inner, bottom, false).bottom,
+                    |slot| {
+                        self.cell_diagonal_box(slot, top, inner, bottom, false)
+                            .bottom
+                    },
                 );
             let edges = Edges {
                 left: diag.left,
