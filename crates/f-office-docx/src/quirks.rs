@@ -2972,6 +2972,40 @@ pub enum NestedEdgeHalves {
 }
 quirk!(NestedEdgeHalves: HalfDown, CellTextParts);
 
+/// On which dots the vertical lines of a left-aligned right-to-left table (`w:bidiVisual`) nested
+/// in a cell lie, where the target centers the lines of a table on their places on the device
+/// grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NestedRightToLeftLineDots {
+    /// As in a table from the left: every center the nearest dot of its place from the dot of
+    /// the cell's text edge (`NestedEdgeHalves`), the extra dot of an odd width on the left.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AsFromLeft,
+    /// As the mirror of a table from the left. Before mode 15 every center lies as `AsFromLeft`
+    /// says, and a line an odd number of dots wide takes its extra dot on the right. From mode
+    /// 15 each line lies by its left edge: the left edge of the line at the far end, the left,
+    /// takes the nearest dot, a half up, of the sum in fixed-point points of the parts of the
+    /// cell's text edge (`NestedEdgeHalves::CellTextParts`) and the edge's distance from it;
+    /// the left edge of every other line lies on that dot plus its distance from the far line's
+    /// left edge rounded to the nearest dot.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    MirroredByEdges,
+    /// As `MirroredByEdges` before mode 15 and for the line at the far end. From mode 15 the
+    /// center of every other line lies on the far line's center, its left edge's dot plus half
+    /// its dots rounded up, plus its distance from the far grid line rounded to the nearest dot,
+    /// and a line an odd number of dots wide takes its extra dot on the left.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    MirroredByCenters,
+}
+quirk!(NestedRightToLeftLineDots: AsFromLeft, MirroredByEdges, MirroredByCenters);
+
 /// How side borders constrain a cell's explicitly set horizontal margins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellTextRoom {
@@ -11326,6 +11360,8 @@ pub struct Quirks {
     pub(crate) spaced_line_origin: SpacedLineOrigin,
     /// See [`NestedEdgeHalves`].
     pub(crate) nested_edge_halves: NestedEdgeHalves,
+    /// See [`NestedRightToLeftLineDots`].
+    pub(crate) nested_right_to_left_line_dots: NestedRightToLeftLineDots,
     /// See [`CellTextRoom`].
     pub(crate) cell_text_room: CellTextRoom,
     /// See [`UnsetCellMargins`].
@@ -12252,6 +12288,7 @@ pub const NAMES: &[&str] = &[
     RightToLeftTableLineDots::NAME,
     SpacedLineOrigin::NAME,
     NestedEdgeHalves::NAME,
+    NestedRightToLeftLineDots::NAME,
     HiddenLastMark::NAME,
     HiddenHeaderFooterEnd::NAME,
     ExactRowMargin::NAME,
@@ -12767,6 +12804,7 @@ impl Quirks {
             right_to_left_table_line_dots: one(variant)?,
             spaced_line_origin: one(variant)?,
             nested_edge_halves: one(variant)?,
+            nested_right_to_left_line_dots: one(variant)?,
             hidden_last_mark: one(variant)?,
             hidden_header_footer_end: one(variant)?,
             exact_row_margin: one(variant)?,
@@ -13250,6 +13288,7 @@ impl Quirks {
             |quirks| chosen(quirks.right_to_left_table_line_dots),
             |quirks| chosen(quirks.spaced_line_origin),
             |quirks| chosen(quirks.nested_edge_halves),
+            |quirks| chosen(quirks.nested_right_to_left_line_dots),
             |quirks| chosen(quirks.hidden_last_mark),
             |quirks| chosen(quirks.hidden_header_footer_end),
             |quirks| chosen(quirks.exact_row_margin),

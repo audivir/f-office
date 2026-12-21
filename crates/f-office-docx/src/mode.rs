@@ -225,6 +225,14 @@ impl ModeRules {
         self.level == TableLevel::Nested || self.holds_from(params::EDGE_ALIGNED_MODE)
     }
 
+    /// Whether the document's mode, whatever the level of the table that asks, aligns the edges
+    /// of tables (`EDGE_ALIGNED_MODE`): a nested table that a target draws as the mirror of a
+    /// table from the left lays its lines from the one at its far end from this mode.
+    #[must_use]
+    pub fn document_aligns_table_edge(self) -> bool {
+        self.holds_from(params::EDGE_ALIGNED_MODE)
+    }
+
     /// Whether turned table cells (`btLr` / `tbRl`) keep their far-side cell margin when aligning
     /// content across the cell (`TURNED_FAR_MARGIN_MODE`).
     #[must_use]

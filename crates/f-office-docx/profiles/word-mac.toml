@@ -1467,6 +1467,10 @@ value = "ExactEdge"
 [quirks.NestedEdgeHalves]
 value = "HalfDown"
 
+# A right-to-left table nested in a cell draws its vertical lines as a table from the left does.
+[quirks.NestedRightToLeftLineDots]
+value = "AsFromLeft"
+
 # Every page takes the same steps of the page form of `writer.offset`, whatever its size: the
 # writer writes no place in steps of the page form.
 [quirks.PageOffsetSizes]

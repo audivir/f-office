@@ -20,7 +20,7 @@ impl Layout<'_> {
         match self.column.within {
             Within::Cell(parts, border_half, _) => {
                 self.column
-                    .text_dot_in_cell(&self.device, parts, border_half)
+                    .text_dot_in_cell(&self.device, (parts, border_half), Length::ZERO)
             }
             Within::Page => match self.column_parts() {
                 Some(parts) => self.device.parts_dot(parts),

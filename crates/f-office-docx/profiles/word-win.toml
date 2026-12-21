@@ -1584,6 +1584,15 @@ value = "LineDot"
 [quirks.NestedEdgeHalves]
 value = "CellTextParts"
 
+# A left-aligned right-to-left table nested in a cell draws its vertical lines as the mirror of a
+# table from the left: before mode 15 every center from the dot of the cell's text edge, the extra
+# dot of an odd width on the right. From mode 15 each line lies by its left edge: the far line's
+# left edge takes the nearest dot of the sum in fixed-point points of the parts of the cell's text
+# edge and the edge's distance from it, and every other line's left edge lies on that dot plus
+# its distance from the far line's left edge, rounded.
+[quirks.NestedRightToLeftLineDots]
+value = "MirroredByEdges"
+
 # The writer scales each page to a paper form. A page of one of the five sizes of
 # `params::PAGE_4961_7016_STEPS` and the others, in that size's orientation, takes that size's
 # steps across and down. A Letter page takes the steps across of

@@ -13,7 +13,7 @@ use super::{
     line_room, own_or_held_shading, own_or_style_shading, shading_fill, width,
 };
 use crate::layout::Column;
-use crate::layout::decisions::{RowAlignmentSource, TableRules};
+use crate::layout::decisions::{FarLineFollow, RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
 use crate::props::{Border, Color, ShadingFill, ShadingPattern};
 use crate::styles::TableStyle;
@@ -156,6 +156,8 @@ pub(super) enum ExtraDot {
     Left,
     /// The right, as in the mirror of a table from the left.
     Right,
+    /// Neither: the line's left edge, not its center, takes the nearest dot of its place.
+    Neither,
 }
 
 /// What the start of a cell's text takes from its table.
@@ -688,15 +690,19 @@ impl<'t> TableGrid<'t> {
     /// takes the nearest dot, a half up, of the sum in fixed-point points of the text column's
     /// left edge, its width and the line's distance from its right edge in whole twips, the half
     /// twip of the table's place taken left; every other line's center lies on that dot plus its
-    /// distance from that grid line rounded to the nearest dot. A nested table keeps the dots of
-    /// a table from the left.
+    /// distance from that grid line rounded to the nearest dot. A nested table lays its lines
+    /// as [`Self::lay_nested_mirrored_lines`] says.
     fn lay_mirrored_lines(
         &mut self,
         device: &crate::grid::Device,
         column: &Column,
         rules: ModeRules,
     ) {
-        if !self.table_rules.mirrors_right_to_left_line_dots() || column.cell.is_some() {
+        if column.cell.is_some() {
+            self.lay_nested_mirrored_lines(device, column, rules);
+            return;
+        }
+        if !self.table_rules.mirrors_right_to_left_line_dots() {
             return;
         }
         self.extra_dot = ExtraDot::Right;
@@ -712,6 +718,52 @@ impl<'t> TableGrid<'t> {
         ]);
         self.rounding = Some(far - dot);
         self.twip_rest = Length::ZERO;
+    }
+
+    /// The dots of the vertical lines of a right-to-left table nested in a cell, whose grid is
+    /// mirrored, where the target lays them as the mirror of a table from the left
+    /// ([`TableRules::nested_mirrored_lines`]): every center from the dot of the cell's text
+    /// edge, as in a table from the left, a line an odd number of dots wide taking its extra
+    /// dot on the right; and, from mode 15 by the document's mode, the left edge of the line at
+    /// the far end, the left, on the nearest dot, a half up, of the sum in fixed-point points of
+    /// the parts of the cell's text edge and the edge's distance from it, every other line
+    /// following it by its left edge or by its center. Otherwise the lines keep the dots of a
+    /// table from the left.
+    fn lay_nested_mirrored_lines(
+        &mut self,
+        device: &crate::grid::Device,
+        column: &Column,
+        rules: ModeRules,
+    ) {
+        let Some(follow) = self.table_rules.nested_mirrored_lines() else {
+            return;
+        };
+        self.extra_dot = ExtraDot::Right;
+        if !rules.document_aligns_table_edge() {
+            return;
+        }
+        let far = self.left_edge();
+        let line = (self.build_slots(0, PageEdges::default()).last())
+            .map_or(Length::ZERO, |slot| width(slot.borders.left));
+        let edge = far - line.div_toward_zero(2);
+        let Some(dot) = column.cell_dot_past(device, edge - column.left) else {
+            return;
+        };
+        self.twip_rest = Length::ZERO;
+        match follow {
+            FarLineFollow::Edges => {
+                self.extra_dot = ExtraDot::Neither;
+                self.rounding = Some(edge - dot);
+            }
+            FarLineFollow::Centers => {
+                self.extra_dot = ExtraDot::Left;
+                let dots = device.count(
+                    device.table_line_thickness(line),
+                    crate::grid::Rounding::TowardZero,
+                );
+                self.rounding = Some(far - dot - device.dots((dots + 1) / 2));
+            }
+        }
     }
 
     /// Mirrors the grid of a right-to-left table across the text column, so that its cells
