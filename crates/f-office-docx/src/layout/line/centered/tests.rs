@@ -636,7 +636,7 @@ fn grid_centered_line_rounds_ascent_and_descent_inside_eff_whole() {
     use crate::text::{Shaper, ShaperSettings};
 
     // EastAsian (upem = 256, line_top = 220, descent = 36, east_asian = true) at 10.5 pt
-    // (sz = 21) on a 600 dpi word-win document grid (linePitch = 312 -> 130 dots, 315 -> 131 dots).
+    // (sz = 21) on a 600 dpi document grid (linePitch = 312 -> 130 dots, 315 -> 131 dots).
     // At 88 pels: Ra = 76, Rd = 12, K = ceil((76 - 12) / 2) = 32 dots.
     // Rounding above = snap(ascent - M) and below = snap(face.half) inside eff_whole places the
     // centered baseline 1 dot higher than snap(size.baseline - M) + K on pitch 312.
