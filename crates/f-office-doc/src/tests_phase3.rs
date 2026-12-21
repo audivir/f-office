@@ -1587,3 +1587,322 @@ fn emits_fixed_table_default_pre2003_split_pg_break_sect_bidi_bookmarks_and_symb
     );
     Ok(())
 }
+
+fn encode_test_dir_entry(
+    name: &str,
+    obj: u8,
+    links: (u32, u32, u32),
+    (start, size): (u32, u32),
+) -> [u8; 128] {
+    let mut e = [0u8; 128];
+    let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    for (i, u) in units.iter().enumerate() {
+        e[i * 2..i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+    }
+    e[64..66].copy_from_slice(&u16::try_from(units.len() * 2).unwrap_or(0).to_le_bytes());
+    e[66] = obj;
+    e[67] = 1;
+    e[68..72].copy_from_slice(&links.0.to_le_bytes());
+    e[72..76].copy_from_slice(&links.1.to_le_bytes());
+    e[76..80].copy_from_slice(&links.2.to_le_bytes());
+    e[116..120].copy_from_slice(&start.to_le_bytes());
+    e[120..124].copy_from_slice(&size.to_le_bytes());
+    e
+}
+
+fn build_v3_cfb_header(dir_start: u32, fat_sec_id: u32) -> Vec<u8> {
+    let none = 0xFFFF_FFFFu32;
+    let mut hdr = vec![0u8; 512];
+    hdr[0..8].copy_from_slice(&crate::cfb::OLE_SIGNATURE);
+    hdr[0x18..0x1A].copy_from_slice(&0x003Eu16.to_le_bytes());
+    hdr[0x1A..0x1C].copy_from_slice(&3u16.to_le_bytes());
+    hdr[0x1C..0x1E].copy_from_slice(&0xFFFEu16.to_le_bytes());
+    hdr[0x1E..0x20].copy_from_slice(&9u16.to_le_bytes());
+    hdr[0x20..0x22].copy_from_slice(&6u16.to_le_bytes());
+    hdr[0x2C..0x30].copy_from_slice(&1u32.to_le_bytes());
+    hdr[0x30..0x34].copy_from_slice(&dir_start.to_le_bytes());
+    hdr[0x38..0x3C].copy_from_slice(&4096u32.to_le_bytes());
+    hdr[0x3C..0x40].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+    hdr[0x44..0x48].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+    for i in 0..109usize {
+        let v = if i == 0 { fat_sec_id } else { none };
+        hdr[0x4C + i * 4..0x4C + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    hdr
+}
+
+fn build_cfb_with_embedded_decoy_table(word_doc: &[u8], real_table: &[u8]) -> Vec<u8> {
+    let mut sectors: Vec<Vec<u8>> = Vec::new();
+    let mut fat: Vec<u32> = Vec::new();
+    let mut alloc = |data: &[u8]| -> u32 {
+        let start = u32::try_from(sectors.len()).unwrap_or(0);
+        for (i, ch) in data.chunks(512).enumerate() {
+            let mut s = vec![0u8; 512];
+            s[..ch.len()].copy_from_slice(ch);
+            sectors.push(s);
+            fat.push(start + u32::try_from(i).unwrap_or(0) + 1);
+        }
+        if let Some(last) = fat.last_mut() {
+            *last = 0xFFFF_FFFE;
+        }
+        start
+    };
+    let decoy_start = alloc(&[0xFF; 4096]);
+    let wd_start = alloc(word_doc);
+    let real_start = alloc(real_table);
+
+    let none = 0xFFFF_FFFFu32;
+    let mut dir = Vec::new();
+    dir.extend_from_slice(&encode_test_dir_entry(
+        "Root Entry",
+        5,
+        (none, none, 1),
+        (0xFFFF_FFFE, 0),
+    ));
+    dir.extend_from_slice(&encode_test_dir_entry(
+        "ObjectPool",
+        1,
+        (none, 3, 2),
+        (0, 0),
+    ));
+    dir.extend_from_slice(&encode_test_dir_entry(
+        "1Table",
+        2,
+        (none, none, none),
+        (decoy_start, 4096),
+    ));
+    dir.extend_from_slice(&encode_test_dir_entry(
+        "WordDocument",
+        2,
+        (none, 4, none),
+        (wd_start, u32::try_from(word_doc.len()).unwrap_or(0)),
+    ));
+    dir.extend_from_slice(&encode_test_dir_entry(
+        "1Table",
+        2,
+        (none, none, none),
+        (real_start, u32::try_from(real_table.len()).unwrap_or(0)),
+    ));
+    let dir_start = alloc(&dir);
+    let fat_sec_id = u32::try_from(sectors.len()).unwrap_or(0);
+    fat.push(0xFFFF_FFFD);
+    let mut fat_bytes = vec![0xFFu8; 512];
+    for (i, &val) in fat.iter().enumerate() {
+        fat_bytes[i * 4..i * 4 + 4].copy_from_slice(&val.to_le_bytes());
+    }
+    sectors.push(fat_bytes);
+
+    let mut out = build_v3_cfb_header(dir_start, fat_sec_id);
+    for s in sectors {
+        out.extend_from_slice(&s);
+    }
+    out
+}
+
+#[test]
+fn reads_only_root_cfb_streams_ignoring_embedded_object_pool_decoys() -> Result<(), String> {
+    let base = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"RootStreamOk\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(31, vec![0u8; 4200])],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build();
+    let cf = crate::cfb::CompoundFile::parse(&base).map_err(|e| e.to_string())?;
+    let mut wd = cf
+        .read_stream("WordDocument")
+        .map_err(|e| e.to_string())?
+        .ok_or("missing WordDocument")?;
+    let mut tbl = cf
+        .read_stream("1Table")
+        .map_err(|e| e.to_string())?
+        .ok_or("missing 1Table")?;
+    if wd.len() < 4096 {
+        wd.resize(4096, 0);
+    }
+    if tbl.len() < 4096 {
+        tbl.resize(4096, 0);
+    }
+    let wrapped = build_cfb_with_embedded_decoy_table(&wd, &tbl);
+    let docx = to_docx(&wrapped).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(xml.contains("RootStreamOk"), "missing root text in {xml}");
+    Ok(())
+}
+
+fn build_doc6_table_rows() -> (Vec<u8>, Vec<u8>) {
+    let mut tdef = vec![1u8];
+    tdef.extend_from_slice(&0i16.to_le_bytes());
+    tdef.extend_from_slice(&2000i16.to_le_bytes());
+    let mut tc = [0u8; 20];
+    tc[0..2].copy_from_slice(&(1u16 << 9).to_le_bytes());
+    tdef.extend_from_slice(&tc);
+    let mut row0 = vec![
+        0x16, 0x24, 1, 0x17, 0x24, 1, 0x15, 0x36, 1, 0x14, 0xF6, 1, 0, 0,
+    ];
+    row0.extend_from_slice(&[0x08, 0xD6]);
+    row0.extend_from_slice(&u16::try_from(tdef.len() + 1).unwrap_or(0).to_le_bytes());
+    row0.extend_from_slice(&tdef);
+    row0.extend_from_slice(&[0x34, 0xD6, 6, 0, 1, 0x0F, 3, 0, 0]);
+
+    let mut row1 = row0.clone();
+    row1.extend_from_slice(&[0x34, 0xD6, 6, 0, 1, 0x0A, 3, 108, 0]);
+    let mut brc80 = vec![0x05, 0xD6, 24];
+    for _ in 0..6 {
+        brc80.extend_from_slice(&[6, 3, 1, 0]);
+    }
+    row1.extend_from_slice(&brc80);
+    (row0, row1)
+}
+
+fn build_doc6_styles() -> Vec<crate::builder::StyleSpec> {
+    let normal_web_papx = vec![
+        0x13, 0xA4, 100, 0, 0x14, 0xA4, 100, 0, 0x5B, 0x24, 1, 0x5C, 0x24, 1,
+    ];
+    vec![
+        crate::builder::StyleSpec {
+            name: "Normal".to_owned(),
+            is_paragraph: true,
+            based_on: None,
+            next: Some(0),
+            papx: Vec::new(),
+            chpx: vec![0x43, 0x4A, 24, 0],
+        },
+        crate::builder::StyleSpec {
+            name: "Normal (Web)".to_owned(),
+            is_paragraph: true,
+            based_on: Some(0),
+            next: Some(1),
+            papx: normal_web_papx,
+            chpx: Vec::new(),
+        },
+        crate::builder::StyleSpec {
+            name: "Hyperlink".to_owned(),
+            is_paragraph: false,
+            based_on: None,
+            next: None,
+            papx: Vec::new(),
+            chpx: vec![0x3E, 0x2A, 1],
+        },
+    ]
+}
+
+fn build_doc6_test_doc() -> Vec<u8> {
+    let (row0, row1) = build_doc6_table_rows();
+    let para_override = vec![0x13, 0xA4, 0, 0, 0x14, 0xA4, 0, 0, 0x61, 0x24, 8];
+    let chpx_courier = vec![0x4F, 0x4A, 1, 0, 0x51, 0x4A, 1, 0];
+    let prc_istd2 = vec![0x30, 0x4A, 2, 0];
+
+    DocBuilder {
+        fonts: vec!["Times New Roman".to_owned(), "Courier New".to_owned()],
+        styles: build_doc6_styles(),
+        pieces: vec![
+            PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"A\x07\x07B\x07\x07Web\x0c".to_vec()),
+                prc_grpprl: None,
+            },
+            PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"End\r".to_vec()),
+                prc_grpprl: Some(prc_istd2),
+            },
+        ],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 2,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 2,
+                rel_end: 3,
+                istd: 0,
+                grpprl: row0,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 3,
+                rel_end: 5,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 5,
+                rel_end: 6,
+                istd: 0,
+                grpprl: row1,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 6,
+                rel_end: 10,
+                istd: 1,
+                grpprl: para_override,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 10,
+                rel_end: 14,
+                istd: 0,
+                grpprl: vec![0x61, 0x24, 9],
+            },
+        ],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 10,
+                grpprl: Vec::new(),
+            },
+            ChpxSpec {
+                rel_start: 10,
+                rel_end: 14,
+                grpprl: chpx_courier,
+            },
+        ],
+        sections: vec![
+            SectionSpec {
+                cp_end: 10,
+                grpprl: Vec::new(),
+            },
+            SectionSpec {
+                cp_end: 14,
+                grpprl: vec![0x09, 0x30, 0],
+            },
+        ],
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn emits_tbl_pr_ex_final_sect_type_auto_clear_istd_reset_tc80_auto_and_kashida_jc()
+-> Result<(), String> {
+    let docx = to_docx(&build_doc6_test_doc()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let styles_xml = read_part(&docx, "word/styles.xml")?;
+
+    assert!(
+        styles_xml.contains("<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts")
+            && !styles_xml.contains("<w:sz w:val=\"20\"/></w:rPr></w:rPrDefault>"),
+        "docDefaults must emit default fonts without fabricated w:sz: {styles_xml}"
+    );
+    for needle in [
+        "<w:tcW w:w=\"0\" w:type=\"auto\"/>",
+        "<w:tblPrEx><w:tblBorders><w:top w:val=\"double\"",
+        "<w:tblCellMar><w:top w:w=\"0\" w:type=\"dxa\"/><w:left w:w=\"108\" w:type=\"dxa\"/><w:bottom w:w=\"0\" w:type=\"dxa\"/><w:right w:w=\"108\" w:type=\"dxa\"/></w:tblCellMar></w:tblPrEx>",
+        "w:before=\"0\" w:after=\"0\" w:beforeAutospacing=\"0\" w:afterAutospacing=\"0\"",
+        "<w:jc w:val=\"lowKashida\"/>",
+        "<w:jc w:val=\"thaiDistribute\"/>",
+        "<w:rStyle w:val=\"Hyperlink\"/></w:rPr><w:t xml:space=\"preserve\">End</w:t>",
+        "<w:sectPr><w:type w:val=\"continuous\"/>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("Courier New"),
+        "sprmCIstd must reset prior Courier New font: {doc_xml}"
+    );
+    Ok(())
+}

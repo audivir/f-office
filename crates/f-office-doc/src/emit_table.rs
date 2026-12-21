@@ -53,6 +53,16 @@ pub(crate) fn emit_table_at_depth(
         &doc.styles,
     );
     emit_tbl_grid(xml, &rows, &grid_edges);
+    let all_auto = first_props
+        .is_some_and(|p| p.autofit == Some(true) && p.width.is_none_or(|w| w.kind == "auto"))
+        && !rows.is_empty()
+        && rows.iter().all(|r| {
+            !r.props.cells.is_empty()
+                && r.props
+                    .cells
+                    .iter()
+                    .all(|c| c.pref_width.is_some_and(|w| w.kind == "auto"))
+        });
     for row in &rows {
         emit_row(
             xml,
@@ -60,7 +70,7 @@ pub(crate) fn emit_table_at_depth(
             row,
             first_props,
             &grid_edges,
-            (depth, in_main_story),
+            (depth, in_main_story, all_auto),
             state,
         );
     }
@@ -542,7 +552,7 @@ fn emit_row(
     row: &BuiltRow<'_>,
     base_props: Option<&TableRowProps>,
     grid_edges: &[i16],
-    (depth, in_main_story): (u32, bool),
+    (depth, in_main_story, auto_table): (u32, bool, bool),
     state: &mut EmitState,
 ) {
     xml.push_str("<w:tr>");
@@ -552,8 +562,6 @@ fn emit_row(
     let bounds = compute_row_grid_bounds(&row.props, grid_edges);
     emit_tr_pr(xml, &row.props, &bounds);
 
-    let auto_table = base_props
-        .is_some_and(|p| p.autofit == Some(true) && p.width.is_none_or(|w| w.kind == "auto"));
     let cell_defs = &row.props.cells;
     let total = row.cells.len().max(cell_defs.len());
     let mut i = 0usize;
