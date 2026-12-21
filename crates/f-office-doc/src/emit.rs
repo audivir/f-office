@@ -687,7 +687,7 @@ fn emit_ppr(
     let mut inner = String::new();
     let is_bidi = props.bidi.unwrap_or(inherited_bidi);
     if props.istd != 0
-        && let Some(id) = styles.style_id(props.istd)
+        && let Some(id) = styles.style_id_of_kind(props.istd, StyleKind::Paragraph)
     {
         let _ = write!(inner, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }
@@ -1303,7 +1303,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
         let _ = write!(xml, "<w:lvlRestart w:val=\"{restart}\"/>");
     }
     if let Some(istd) = lvl.p_style_istd
-        && let Some(id) = styles.style_id(istd)
+        && let Some(id) = styles.style_id_of_kind(istd, StyleKind::Paragraph)
     {
         let _ = write!(xml, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }

@@ -125,18 +125,23 @@ fn parse_ffn_body(body: &[u8]) -> Result<Option<FontEntry>, Error> {
     }
 
     let primary_end = units.iter().position(|&u| u == 0).unwrap_or(units.len());
-    let name = String::from_utf16_lossy(units.get(..primary_end).unwrap_or(&[]));
-    if name.is_empty() {
-        return Ok(None);
-    }
+    let raw_name = sanitize_font_name(units.get(..primary_end).unwrap_or(&[]));
 
-    let alt_name = if ixch_sz_alt > 0 && ixch_sz_alt < units.len() {
+    let raw_alt = if ixch_sz_alt > 0 && ixch_sz_alt < units.len() {
         let rest = units.get(ixch_sz_alt..).unwrap_or(&[]);
         let alt_end = rest.iter().position(|&u| u == 0).unwrap_or(rest.len());
-        let alt = String::from_utf16_lossy(rest.get(..alt_end).unwrap_or(&[]));
+        let alt = sanitize_font_name(rest.get(..alt_end).unwrap_or(&[]));
         (!alt.is_empty()).then_some(alt)
     } else {
         None
+    };
+
+    let (name, alt_name) = if !raw_name.is_empty() {
+        (raw_name, raw_alt)
+    } else if let Some(alt) = raw_alt {
+        (alt, None)
+    } else {
+        return Ok(None);
     };
 
     Ok(Some(FontEntry {
@@ -148,6 +153,14 @@ fn parse_ffn_body(body: &[u8]) -> Result<Option<FontEntry>, Error> {
         panose,
         sig,
     }))
+}
+
+/// Strips XML-1.0-illegal control characters (`< 0x20`) from a decoded `FFN` font name.
+fn sanitize_font_name(units: &[u16]) -> String {
+    String::from_utf16_lossy(units)
+        .chars()
+        .filter(|&c| c >= ' ')
+        .collect()
 }
 
 /// Maps `[MS-DOC]` `FFN.ff` family nibble to an OOXML `w:family/@w:val`.

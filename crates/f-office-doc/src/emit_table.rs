@@ -175,7 +175,7 @@ fn emit_tbl_pr(
 
 fn emit_tbl_pr_head(xml: &mut String, p: &TableRowProps, styles: &StyleSheet) {
     if let Some(istd) = p.istd
-        && let Some(id) = styles.style_id(istd)
+        && let Some(id) = styles.style_id_of_kind(istd, crate::styles::StyleKind::Table)
     {
         let _ = write!(xml, "<w:tblStyle w:val=\"{}\"/>", escaped(&id));
     }

@@ -824,6 +824,12 @@ impl ParaProps {
         true
     }
     fn apply_chg_tabs(&mut self, op: &[u8], with_close_tol: bool) {
+        // [MS-DOC] section 2.6.1: `sprmPChgTabsPapx` (`0xC60D`, `!with_close_tol`) specifies the
+        // full PAPX tab-stop modification table, superseding any earlier `0xC60D` in the same
+        // `grpprl`; `sprmPChgTabs` (`0xC615`, `with_close_tol`) applies incremental deltas.
+        if !with_close_tol {
+            self.tabs.clear();
+        }
         let Ok(c_del) = read_u8(op, 0, "chgTabs itbdDelMax") else {
             return;
         };

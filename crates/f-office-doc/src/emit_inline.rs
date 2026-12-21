@@ -296,13 +296,49 @@ fn emit_field(
             escaped(&instr_text)
         );
     }
+    emit_field_result(
+        xml,
+        doc,
+        (inner, sep_pos, instr_slice, result_slice, &instr_text),
+        para_istd,
+        state,
+        in_main_story,
+    );
+    let _ = write!(
+        xml,
+        "<w:r>{end_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
+    );
+}
+
+fn emit_field_result(
+    xml: &mut String,
+    doc: &DocModel,
+    (inner, sep_pos, instr_slice, result_slice, instr_text): (
+        &[PieceChar],
+        Option<usize>,
+        &[PieceChar],
+        &[PieceChar],
+        &str,
+    ),
+    para_istd: u16,
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
     if let Some(pos) = sep_pos {
         let sep_rpr = rpr_for_char(doc, inner.get(pos).copied(), para_istd);
         let _ = write!(
             xml,
             "<w:r>{sep_rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>"
         );
-        emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
+        let body = if result_slice.is_empty() {
+            button_field_display_slice(instr_slice, instr_text).unwrap_or(result_slice)
+        } else {
+            result_slice
+        };
+        emit_inline_body(xml, doc, body, para_istd, state, in_main_story);
+    } else if let Some(display_slice) = button_field_display_slice(instr_slice, instr_text) {
+        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
+        emit_inline_body(xml, doc, display_slice, para_istd, state, in_main_story);
     } else if instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN")
         && let Some((selected, props)) = resolve_form_dropdown(doc, instr_slice)
     {
@@ -315,10 +351,67 @@ fn emit_field(
             escaped(&selected)
         );
     }
-    let _ = write!(
-        xml,
-        "<w:r>{end_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
-    );
+}
+
+/// Extracts `field-argument-2` (the formatted display text) from a `MACROBUTTON` or `GOTOBUTTON`
+/// field instruction (`ECMA-376` Part 1 §17.16.5.24 / §17.16.5.33) while preserving per-character
+/// `PieceChar` slices so every run keeps its exact `CHPX` formatting.
+fn button_field_display_slice<'a>(
+    instr_slice: &'a [PieceChar],
+    instr_text: &str,
+) -> Option<&'a [PieceChar]> {
+    let keyword = instr_text
+        .trim_start()
+        .split(|c: char| c.is_whitespace() || c == '\\')
+        .next()?;
+    if !keyword.eq_ignore_ascii_case("MACROBUTTON") && !keyword.eq_ignore_ascii_case("GOTOBUTTON") {
+        return None;
+    }
+    let mut i = skip_ws(instr_slice, 0);
+    i = skip_non_ws(instr_slice, i);
+    i = skip_ws(instr_slice, i);
+    i = skip_field_arg(instr_slice, i)?;
+    let ws_start = i;
+    i = skip_ws(instr_slice, i);
+    if i == ws_start || i >= instr_slice.len() {
+        return None;
+    }
+    instr_slice.get(i..)
+}
+
+fn skip_ws(chars: &[PieceChar], mut i: usize) -> usize {
+    while chars.get(i).is_some_and(|pc| pc.ch.is_whitespace()) {
+        i += 1;
+    }
+    i
+}
+
+fn skip_non_ws(chars: &[PieceChar], mut i: usize) -> usize {
+    while chars.get(i).is_some_and(|pc| !pc.ch.is_whitespace()) {
+        i += 1;
+    }
+    i
+}
+
+fn skip_field_arg(chars: &[PieceChar], i: usize) -> Option<usize> {
+    let first = chars.get(i)?;
+    if first.ch == '"' {
+        let mut j = i + 1;
+        while let Some(pc) = chars.get(j) {
+            if pc.ch == '\\' && j + 1 < chars.len() {
+                j += 2;
+                continue;
+            }
+            j += 1;
+            if pc.ch == '"' {
+                break;
+            }
+        }
+        Some(j)
+    } else {
+        let end = skip_non_ws(chars, i);
+        (end > i).then_some(end)
+    }
 }
 
 fn try_emit_form_checkbox(
@@ -1055,7 +1148,7 @@ pub(crate) fn emit_rpr(
 ) {
     let mut inner = String::new();
     if let Some(istd) = props.istd
-        && let Some(id) = styles.style_id(istd)
+        && let Some(id) = styles.style_id_of_kind(istd, crate::styles::StyleKind::Character)
     {
         let _ = write!(inner, "<w:rStyle w:val=\"{}\"/>", escaped(&id));
     }

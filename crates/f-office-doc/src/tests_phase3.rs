@@ -2436,3 +2436,207 @@ fn decodes_shading_patterns_inline_fopt_crop_ww8_dop_zero_tab_and_odraw_style_wo
     }
     Ok(())
 }
+
+fn build_list_with_num_tab(pos: i16) -> (Vec<u8>, Vec<u8>) {
+    let mut plf_lst = Vec::new();
+    plf_lst.extend_from_slice(&1u16.to_le_bytes()); // cLst = 1
+    let mut lstf = [0u8; 28];
+    lstf[0..4].copy_from_slice(&42i32.to_le_bytes());
+    for k in 0..9 {
+        lstf[8 + k * 2..10 + k * 2].copy_from_slice(&0x0FFFu16.to_le_bytes());
+    }
+    lstf[26] = 0x01; // fSimpleList = 1 (1 level)
+    plf_lst.extend_from_slice(&lstf);
+
+    // LVL grpprlPapx: sprmPChgTabsPapx (0xC60D) adding num tab (jc=6) at `pos`
+    let mut lvl_papx = vec![0x0D, 0xC6, 5, 0, 1];
+    lvl_papx.extend_from_slice(&pos.to_le_bytes());
+    lvl_papx.push(0x06);
+
+    let mut lvlf = [0u8; 28];
+    lvlf[0..4].copy_from_slice(&1i32.to_le_bytes());
+    lvlf[4] = 23; // bullet
+    lvlf[15] = 0; // tab follow
+    lvlf[25] = u8::try_from(lvl_papx.len()).unwrap_or(0);
+    plf_lst.extend_from_slice(&lvlf);
+    plf_lst.extend_from_slice(&lvl_papx);
+    plf_lst.extend_from_slice(&1u16.to_le_bytes());
+    plf_lst.extend_from_slice(&u16::from(b'-').to_le_bytes());
+
+    let mut plf_lfo = Vec::new();
+    plf_lfo.extend_from_slice(&1u32.to_le_bytes());
+    let mut lfo = [0u8; 16];
+    lfo[0..4].copy_from_slice(&42i32.to_le_bytes());
+    plf_lfo.extend_from_slice(&lfo);
+    (plf_lst, plf_lfo)
+}
+
+fn build_control_and_script_ffn() -> Vec<u8> {
+    let mut ffn = Vec::new();
+    ffn.extend_from_slice(&2u16.to_le_bytes()); // cData = 2
+    ffn.extend_from_slice(&0u16.to_le_bytes()); // cbExtra = 0
+
+    // Entry 0: raw control-only primary name "\x0B\x0C" with altName "Times New Roman"
+    let mut b0 = vec![0u8; 39];
+    b0[4] = 3; // ixchSzAlt = 3 UTF-16 code units (past 0x000B, 0x000C, 0x0000)
+    for u in [0x000Bu16, 0x000C, 0x0000] {
+        b0.extend_from_slice(&u.to_le_bytes());
+    }
+    for u in "Times New Roman".encode_utf16().chain(std::iter::once(0)) {
+        b0.extend_from_slice(&u.to_le_bytes());
+    }
+    ffn.push(u8::try_from(b0.len()).unwrap_or(0));
+    ffn.extend_from_slice(&b0);
+
+    // Entry 1: legacy Windows GDI alias "Arial CYR" with no xszAlt
+    let mut b1 = vec![0u8; 39];
+    b1[3] = 0xCC; // RUSSIAN_CHARSET
+    for u in "Arial CYR".encode_utf16().chain(std::iter::once(0)) {
+        b1.extend_from_slice(&u.to_le_bytes());
+    }
+    ffn.push(u8::try_from(b1.len()).unwrap_or(0));
+    ffn.extend_from_slice(&b1);
+    ffn
+}
+
+fn build_iter9_doc() -> Vec<u8> {
+    let mut text = Vec::new();
+    let p0_start = text.len();
+    text.extend_from_slice(b"KeepNum\r");
+    let p1_start = text.len();
+    text.extend_from_slice(b"SwapNum\r");
+    let p2_start = text.len();
+    text.extend_from_slice(b"\x13 MACROBUTTON nomacro  ");
+    let mb_disp_start = text.len();
+    text.extend_from_slice(b"ClickHere");
+    let mb_disp_end = text.len();
+    text.extend_from_slice(b"\x14\x15 \x13 GOTOBUTTON Dest1 GoNow\x15\r");
+    let p3_start = text.len();
+    text.extend_from_slice(b"CharStylePara\r");
+    let total = u32::try_from(text.len()).unwrap_or(0);
+
+    let mut papx0 = vec![0x0A, 0x26, 0, 0x0B, 0x46, 1, 0, 0x0D, 0xC6, 4, 1];
+    papx0.extend_from_slice(&1440i16.to_le_bytes());
+    papx0.extend_from_slice(&[0, 0x0D, 0xC6, 5, 0, 1, 0, 0, 0]);
+
+    let mut papx1 = vec![0x0A, 0x26, 0, 0x0B, 0x46, 1, 0, 0x0D, 0xC6, 7, 1];
+    papx1.extend_from_slice(&1440i16.to_le_bytes());
+    papx1.push(1);
+    papx1.extend_from_slice(&720i16.to_le_bytes());
+    papx1.push(0x06);
+
+    let (plf_lst, plf_lfo) = build_list_with_num_tab(1440);
+    let red_bold = vec![0x35, 0x08, 1, 0x70, 0x68, 0xFF, 0x00, 0x00, 0x00];
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text),
+            prc_grpprl: None,
+        }],
+        styles: vec![
+            crate::builder::StyleSpec {
+                name: "Normal".to_owned(),
+                is_paragraph: true,
+                based_on: None,
+                next: None,
+                papx: Vec::new(),
+                chpx: Vec::new(),
+            },
+            crate::builder::StyleSpec {
+                name: "Default Paragraph Font".to_owned(),
+                is_paragraph: false,
+                based_on: None,
+                next: None,
+                papx: Vec::new(),
+                chpx: Vec::new(),
+            },
+        ],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: u32::try_from(p0_start).unwrap_or(0),
+                rel_end: u32::try_from(p1_start).unwrap_or(0),
+                istd: 0,
+                grpprl: papx0,
+            },
+            crate::builder::PapxSpec {
+                rel_start: u32::try_from(p1_start).unwrap_or(0),
+                rel_end: u32::try_from(p2_start).unwrap_or(0),
+                istd: 0,
+                grpprl: papx1,
+            },
+            crate::builder::PapxSpec {
+                rel_start: u32::try_from(p2_start).unwrap_or(0),
+                rel_end: u32::try_from(p3_start).unwrap_or(0),
+                istd: 0,
+                grpprl: Vec::new(),
+            },
+            crate::builder::PapxSpec {
+                rel_start: u32::try_from(p3_start).unwrap_or(0),
+                rel_end: total,
+                istd: 1,
+                grpprl: Vec::new(),
+            },
+        ],
+        chpx_runs: vec![ChpxSpec {
+            rel_start: u32::try_from(mb_disp_start).unwrap_or(0),
+            rel_end: u32::try_from(mb_disp_end).unwrap_or(0),
+            grpprl: red_bold,
+        }],
+        sections: vec![SectionSpec {
+            cp_end: total,
+            grpprl: Vec::new(),
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (15, build_control_and_script_ffn()),
+                (73, plf_lst),
+                (74, plf_lfo),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+    b.build()
+}
+
+#[test]
+fn preserves_lvl_num_tab_materializes_button_fields_sanitizes_fonts_and_guards_style_kind()
+-> Result<(), String> {
+    let docx = to_docx(&build_iter9_doc()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let font_xml = read_part(&docx, "word/fontTable.xml")?;
+
+    for (needle, msg) in [
+        (
+            "<w:tabs><w:tab w:val=\"left\" w:pos=\"0\"/></w:tabs></w:pPr><w:r><w:t xml:space=\"preserve\">KeepNum</w:t>",
+            "KeepNum must omit clear 1440 when preserving LVL num tab",
+        ),
+        (
+            "<w:tabs><w:tab w:val=\"clear\" w:pos=\"1440\"/><w:tab w:val=\"num\" w:pos=\"720\"/></w:tabs></w:pPr><w:r><w:t xml:space=\"preserve\">SwapNum</w:t>",
+            "SwapNum must keep clear 1440 when replacing LVL num tab",
+        ),
+        (
+            "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:rPr><w:b/><w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">ClickHere</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/>",
+            "MACROBUTTON must materialize formatted display text",
+        ),
+        (
+            "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t xml:space=\"preserve\">GoNow</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/>",
+            "GOTOBUTTON must materialize display text",
+        ),
+    ] {
+        assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");
+    }
+    assert!(
+        !doc_xml.contains("DefaultParagraphFont"),
+        "character style must not appear in <w:pStyle>: {doc_xml}"
+    );
+    assert!(
+        !font_xml.contains('\x0b') && !font_xml.contains('\x0c'),
+        "control characters must be stripped from font names: {font_xml}"
+    );
+    assert!(
+        font_xml.contains("<w:font w:name=\"Times New Roman\">"),
+        "control-only FFN name must fall back to altName: {font_xml}"
+    );
+    Ok(())
+}

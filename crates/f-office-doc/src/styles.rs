@@ -121,6 +121,13 @@ impl StyleSheet {
             .cloned()
     }
 
+    /// Returns the unique OOXML `w:styleId` for `istd` only when its `STD.stdf.stk` matches
+    /// `kind` (prevents emitting a character style in `<w:pStyle>` or vice versa).
+    pub(crate) fn style_id_of_kind(&self, istd: u16, kind: StyleKind) -> Option<String> {
+        let def = self.styles.get(usize::from(istd))?.as_ref()?;
+        (def.kind == kind).then(|| self.style_id(istd)).flatten()
+    }
+
     /// Resolves inherited toggle booleans across the `based_on` style chain for a paragraph style
     /// `para_istd` and optional character style `char_istd`.
     pub(crate) fn inherited_toggles(
