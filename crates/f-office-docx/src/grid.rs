@@ -1644,6 +1644,15 @@ impl TextObject {
         }
     }
 
+    /// The same object without a horizontal page-start offset (`Offset::None`), used when the
+    /// upright frame's horizontal axis turns onto the page's vertical axis (which receives the
+    /// writer's vertical page offset in `DisplayList::finish`).
+    #[must_use]
+    pub const fn without_start_offset(mut self) -> Self {
+        self.start = (f_office_paint::Offset::None, Length::ZERO);
+        self
+    }
+
     /// An empty object of the PDF writer of `device`: the writer offsets its start by the
     /// offset that the device's glyph steps give on the device's page (none without edge
     /// steps), its glyphs keep their places on the device when the device says so, and it

@@ -919,3 +919,39 @@ fn lrtbv_synthetic_bold_applies_turned_advance_shrink_and_origin_shift() {
     assert!(b0 > p0 && b0 - p0 < 25_400 / 2);
     assert!(b1 - b0 < p1 - p0);
 }
+
+#[test]
+fn starts_turned_cell_lines_on_page_vertical_dots_without_horizontal_offset() {
+    let target = on_base_with(|profile| profile.with_variant(TurnedAcrossDots::PageDots));
+    for (dir, ind) in [("tbRl", 2_i64), ("btLr", 1_i64)] {
+        let cell = |ch: char| {
+            format!(
+                r#"<w:tcPr><w:textDirection w:val="{dir}"/></w:tcPr><w:p><w:r><w:t>{ch}</w:t></w:r></w:p>"#
+            )
+        };
+        let props = format!(r#"<w:tblInd w:w="{ind}" w:type="dxa"/>"#);
+        let c1 = cell('a');
+        let c2 = cell('b');
+        let c3 = cell('c');
+        let body = table(
+            &props,
+            &[1700, 1701, 1702],
+            &[(
+                r#"<w:trHeight w:val="1803" w:hRule="exact"/>"#,
+                &[&c1, &c2, &c3],
+            )],
+        );
+        let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
+        let ya = find(&list, 'a').2;
+        let yb = find(&list, 'b').2;
+        let yc = find(&list, 'c').2;
+        assert_eq!(
+            ya, yb,
+            "{dir}: col 2 y ({yb}) must match col 1 y ({ya}) regardless of horizontal column dot"
+        );
+        assert_eq!(
+            ya, yc,
+            "{dir}: col 3 y ({yc}) must match col 1 y ({ya}) regardless of horizontal column dot"
+        );
+    }
+}

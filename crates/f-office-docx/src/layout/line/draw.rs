@@ -304,6 +304,12 @@ impl Layout<'_> {
         let (mut run, mut drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
         let mut objects = grid::TextObjects::default();
         let mut edge_steps = EdgeGlyphs::of_line(&self.device, (origin, line, order), tabs);
+        if self.column.cell.is_some()
+            && matches!(self.column.within, Within::TurnedFrame(..))
+            && decisions::page_dots_turn(&self.context.quirks, ()).is_some()
+        {
+            edge_steps.without_start_offset();
+        }
         let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
@@ -4888,6 +4894,12 @@ impl EdgeGlyphs {
             object: crate::grid::TextObject::of(device),
             ..Self::default()
         }
+    }
+
+    /// Drops the horizontal page-start offset on the text object (for turned table cells whose
+    /// along-line axis maps to the page's vertical axis, which receives the vertical page offset).
+    fn without_start_offset(&mut self) {
+        self.object = std::mem::take(&mut self.object).without_start_offset();
     }
 
     /// The glyphs of a line of a right-to-left paragraph lie `shift` right of their steps (see

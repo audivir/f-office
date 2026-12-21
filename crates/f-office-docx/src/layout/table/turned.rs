@@ -91,12 +91,24 @@ impl Layout<'_> {
         let upright = slot.column(&self.context.quirks);
         let (left, across) = (upright.left, upright.width);
         let row_top = top + slot.margins.top;
+        let row_bottom = bottom - slot.margins.bottom;
+        let along = (row_bottom - row_top).max(Length::ZERO);
+        let line_dots = decisions::page_dots_turn(&self.context.quirks, ()).is_some();
+        let frame_left = if line_dots {
+            if turn == UP {
+                let mirror = self.device.ceil(row_bottom + along);
+                mirror - row_bottom
+            } else {
+                row_top
+            }
+        } else {
+            left
+        };
         let glyphs = if stands {
-            TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, left))
+            TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, frame_left))
         } else {
             TurnedGlyphs::WithLine
         };
-        let along = (bottom - slot.margins.bottom - row_top).max(Length::ZERO);
         let dots = self.turned_dots(turn, slot.align());
         let tie = self.turned_side_rest(&upright, true);
         // For text that reads up, the frame's top side turns to the cell's text start.
@@ -108,6 +120,7 @@ impl Layout<'_> {
         let outer_column = std::mem::replace(
             &mut self.column,
             Column {
+                left: frame_left,
                 width: along,
                 within: Within::TurnedFrame(dots, turn, glyphs),
                 origin,
@@ -155,12 +168,11 @@ impl Layout<'_> {
         // The frame's top side lies at the cell's text start for text that reads up, and at
         // its text end for text that reads down; its start lies at the cell's bottom or top.
         let origin = if turn == UP {
-            (left, bottom - slot.margins.bottom)
+            (left, row_bottom)
         } else {
             (left + across, row_top)
         };
-        let from = (left, frame_top - down);
-        let line_dots = decisions::page_dots_turn(&self.context.quirks, ()).is_some();
+        let from = (frame_left, frame_top - down);
         if line_dots {
             let frame = TurnedFrame {
                 turn,
