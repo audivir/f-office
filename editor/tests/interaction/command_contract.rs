@@ -1146,13 +1146,32 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
     );
     reached_host_actions.insert(HostActionKind::OpenDocumentList);
 
-    // Switch Drive tab & back to Recent tab.
-    let drive_tab = cx
-        .debug_bounds("documents-tab-drive")
-        .expect("Drive tab visible");
-    cx.simulate_click(drive_tab.center(), Modifiers::none());
+    // Switch to Files tab (in-UI local folder explorer), drill into a subfolder, go back up,
+    // open a file from Files, and switch back to Recent.
+    let nested_dir = rig.platform.root_dir().join("sub-folder");
+    std::fs::create_dir_all(&nested_dir).expect("nested folder");
+    let nested_doc = nested_dir.join("nested.docx");
+    std::fs::copy(&rig.other_path, &nested_doc).expect("copy docx into nested folder");
+
+    let files_tab = cx
+        .debug_bounds("documents-tab-files")
+        .expect("Files tab visible");
+    cx.simulate_click(files_tab.center(), Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.debug_bounds("documents-drive-pane").is_some());
+    assert!(cx.debug_bounds("documents-files-pane").is_some());
+    assert!(cx.debug_bounds("documents-breadcrumbs").is_some());
+    let subfolder_row = cx
+        .debug_bounds("documents-folder-row-0")
+        .expect("subfolder visible in Files explorer");
+    cx.simulate_click(subfolder_row.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("documents-file-row-0").is_some());
+    let up_btn = cx
+        .debug_bounds("documents-folder-up")
+        .expect("folder up button visible");
+    cx.simulate_click(up_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("documents-folder-row-0").is_some());
     let recent_tab = cx
         .debug_bounds("documents-tab-recent")
         .expect("Recent tab visible");

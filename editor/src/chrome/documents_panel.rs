@@ -1,52 +1,68 @@
-//! In-app Documents / Recent Files panel for the desktop app.
+//! Compact top-right Files popover for the desktop app: Recent files and an in-UI local folder
+//! explorer.
 //!
 //! Opened from the top-bar folder button (`HostAction::OpenDocumentList`) when
 //! [`super::ChromeConfig::in_app_documents_panel`] is enabled. Web / embedded builds leave that
 //! flag off and continue forwarding `OpenDocumentList` directly to their JavaScript host.
 //!
-//! Styled as a clean modal overlay matching f-office.org's Files view in light and dark themes:
-//! - Header with "Documents" title and close button;
-//! - Top actions: **New document** (`Cmd/Ctrl+N`) and **Open from computer…** (`Cmd/Ctrl+O`);
-//! - **Recent** tab listing up to 20 persisted `.docx` files with file icon, title, abbreviated
-//!   folder path (`~/`), human-friendly last-modified timestamp, current-file highlight, per-row
-//!   remove (without touching disk), "Clear recent", and clean empty state;
-//! - **F-Office Drive** tab with an honest local-first notice (zero fake auth buttons or dead
-//!   network calls).
+//! Anchored directly below the `header-files` button with no dark backdrop (matching web
+//! `QuickFiles`), dismissing on `Escape` or any click outside. Both the **Recent** tab and the
+//! **Files** folder explorer share one reusable explorer row component so a future F-Office Drive
+//! backend can plug into the exact same list and breadcrumb UI once desktop user accounts land.
 
 use gpui::{
-    AnyElement, App, Context, FocusHandle, FontWeight, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
-    Sizable as _,
+    Disableable as _, Sizable as _,
     button::{Button, ButtonRounded, ButtonVariants as _},
     input::Escape,
     scroll::ScrollableElement as _,
 };
 
 use super::command::Command;
+use super::command_table::{CONTEXT, RunCommand, label_for};
 use super::dialogs;
 use super::icons::Icon;
-use super::{EditorShell, RecentDocument, surface, tagged};
+use super::{
+    EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, RecentDocument, surface,
+    tagged,
+};
 use crate::contract::HostAction;
 use crate::i18n::{Catalog, MessageKey, t};
 use crate::theme::{ChromeTheme, size};
 
-/// Active tab inside the in-app Documents panel.
+/// Popover width in logical pixels (matches compact top-right dropdown ergonomics).
+const POPOVER_WIDTH: f32 = 380.0;
+
+/// Maximum popover height in logical pixels.
+const POPOVER_MAX_HEIGHT: f32 = 460.0;
+
+/// Horizontal margin from the window edge when anchored under the top-right folder button.
+const POPOVER_EDGE_INSET: f32 = 12.0;
+
+/// Maximum breadcrumb segments displayed before eliding earlier ancestors with `…`.
+const MAX_VISIBLE_CRUMBS: usize = 3;
+
+/// Active tab inside the top-right Files popover.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum DocumentsTab {
     #[default]
     Recent,
-    Drive,
+    Files,
 }
 
-/// Modal state of the in-app Documents panel.
+/// State of the top-right Files popover.
 pub(super) struct DocumentsPanelState {
     open: bool,
     tab: DocumentsTab,
     focus: FocusHandle,
     recent: Vec<RecentDocument>,
+    folder: FolderListing,
+    folder_loaded: bool,
 }
 
 impl DocumentsPanelState {
@@ -56,6 +72,8 @@ impl DocumentsPanelState {
             tab: DocumentsTab::Recent,
             focus: cx.focus_handle(),
             recent: Vec::new(),
+            folder: FolderListing::default(),
+            folder_loaded: false,
         }
     }
 
@@ -63,32 +81,55 @@ impl DocumentsPanelState {
         self.open
     }
 
-    pub(super) fn has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.open && self.focus.contains_focused(window, cx)
     }
 }
 
+/// Shared layout parameters for one row in the Files popover (recent document, subfolder, or local
+/// document).
+struct ExplorerRowSpec {
+    id: (&'static str, usize),
+    selector: String,
+    icon: Icon,
+    icon_color: Hsla,
+    title: SharedString,
+    subtitle: Option<SharedString>,
+    modified_label: SharedString,
+    is_current: bool,
+    trailing: Option<AnyElement>,
+}
+
 impl EditorShell {
-    /// Whether the in-app Documents panel is currently open.
+    /// Whether the in-app Files popover is currently open.
     #[must_use]
     pub fn documents_panel_open(&self) -> bool {
         self.documents_panel.is_open()
     }
 
-    /// Opens the in-app Documents panel, refreshing recent files from the host and focusing the
-    /// panel so Escape dismisses it cleanly.
+    /// Opens the top-right Files popover on the **Recent** tab, refreshing recent files from the
+    /// host and focusing the popover so `Escape` dismisses it cleanly.
     pub fn open_documents_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_bar.close();
         self.close_toolbar_popups(cx);
         self.documents_panel.recent = (self.target.recent_documents)(cx);
         self.documents_panel.tab = DocumentsTab::Recent;
+        self.documents_panel.folder_loaded = false;
         self.documents_panel.open = true;
         self.documents_panel.focus.focus(window, cx);
         self.bars.notify_header(cx);
         cx.notify();
     }
 
-    /// Closes the in-app Documents panel and returns keyboard focus to the document view.
+    /// Opens the top-right Files popover directly on the **Files** folder explorer tab.
+    pub fn open_documents_files_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.documents_panel.open {
+            self.open_documents_panel(window, cx);
+        }
+        self.set_documents_tab(DocumentsTab::Files, cx);
+    }
+
+    /// Closes the top-right Files popover and returns keyboard focus to the document view.
     pub fn close_documents_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.documents_panel.open {
             return;
@@ -98,125 +139,103 @@ impl EditorShell {
         cx.notify();
     }
 
-    /// Refreshes the cached recent-documents list shown inside an open Documents panel.
+    /// Refreshes the cached lists shown inside an open Files popover.
     pub(super) fn refresh_documents_panel(&mut self, cx: &mut Context<Self>) {
-        if self.documents_panel.open {
-            self.documents_panel.recent = (self.target.recent_documents)(cx);
-            cx.notify();
+        if !self.documents_panel.open {
+            return;
         }
+        self.documents_panel.recent = (self.target.recent_documents)(cx);
+        if self.documents_panel.folder_loaded {
+            let current = self.documents_panel.folder.current.clone();
+            let path = (!current.is_empty()).then_some(current.as_ref());
+            self.documents_panel.folder = (self.target.list_folder)(path, cx);
+        }
+        cx.notify();
     }
 
     fn set_documents_tab(&mut self, tab: DocumentsTab, cx: &mut Context<Self>) {
-        if self.documents_panel.tab != tab {
-            self.documents_panel.tab = tab;
+        let changed = self.documents_panel.tab != tab;
+        self.documents_panel.tab = tab;
+        if tab == DocumentsTab::Files && !self.documents_panel.folder_loaded {
+            self.documents_panel.folder = (self.target.list_folder)(None, cx);
+            self.documents_panel.folder_loaded = true;
+            cx.notify();
+        } else if changed {
             cx.notify();
         }
     }
 
-    /// Renders the modal Documents panel overlay when open.
+    fn browse_folder(&mut self, path: Option<&str>, cx: &mut Context<Self>) {
+        self.documents_panel.folder = (self.target.list_folder)(path, cx);
+        self.documents_panel.folder_loaded = true;
+        cx.notify();
+    }
+
+    /// Renders the top-right anchored Files popover when open (transparent click-catcher outside,
+    /// no dark backdrop).
     pub(super) fn render_documents_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
         let tab = self.documents_panel.tab;
         let recent = &self.documents_panel.recent;
-
-        let header = {
-            let row = div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .child(
-                    div()
-                        .text_size(px(18.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(palette.foreground.hsla())
-                        .child(t(cx, MessageKey::EditorHeaderDocuments)),
-                )
-                .child(tagged(
-                    "documents-close",
-                    Button::new("documents-close")
-                        .ghost()
-                        .p_0()
-                        .size(px(size::BUTTON))
-                        .rounded(ButtonRounded::Size(px(6.0)))
-                        .tooltip(t(cx, MessageKey::CommonClose))
-                        .on_click(cx.listener(|shell, _, window, cx| {
-                            shell.close_documents_panel(window, cx);
-                        }))
-                        .child(Icon::Close.element(16.0, palette.muted_foreground.hsla())),
-                ));
-            if rtl {
-                row.flex_row_reverse()
-            } else {
-                row.flex_row()
-            }
+        let top_offset = if self.config().unified_titlebar {
+            size::UNIFIED_TITLEBAR + 4.0
+        } else {
+            size::HEADER + 4.0
         };
 
-        let actions = {
-            let mut row = div().flex().items_center().gap_2();
-            row = if rtl {
-                row.flex_row_reverse()
-            } else {
-                row.flex_row()
-            };
-            let new_cmd = Command::Host(HostAction::NewDocument);
-            if self.available(&new_cmd, cx) {
-                row = row.child(tagged(
-                    "documents-new",
-                    Button::new("documents-new")
-                        .primary()
-                        .small()
-                        .h(px(34.0))
-                        .px_3()
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.close_documents_panel(window, cx);
-                            shell.run(new_cmd.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(Icon::Plus.element(15.0, palette.primary_foreground.hsla()))
-                                .child(t(cx, MessageKey::EditorDocumentsNewDocument)),
-                        ),
-                ));
-            }
-            let open_cmd = Command::Host(HostAction::OpenFile);
-            if self.available(&open_cmd, cx) {
-                row = row.child(tagged(
-                    "documents-open",
-                    Button::new("documents-open")
-                        .outline()
-                        .small()
-                        .h(px(34.0))
-                        .px_3()
-                        .on_click(cx.listener(move |shell, _, window, cx| {
-                            shell.close_documents_panel(window, cx);
-                            shell.run(open_cmd.clone(), window, cx);
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(Icon::Folder.element(15.0, palette.foreground.hsla()))
-                                .child(t(cx, MessageKey::EditorDocumentsOpenFromComputer)),
-                        ),
-                ));
-            }
-            row
-        };
-
-        let tab_bar = self.render_documents_tab_bar(tab, recent.len(), rtl, cx);
+        let header = self.render_documents_header(tab, recent.len(), rtl, cx);
         let body = match tab {
             DocumentsTab::Recent => self.render_recent_list(recent, rtl, cx),
-            DocumentsTab::Drive => self.render_drive_notice(cx),
+            DocumentsTab::Files => {
+                self.render_folder_explorer(&self.documents_panel.folder, rtl, cx)
+            }
+        };
+        let footer = self.render_documents_footer(rtl, cx);
+
+        let card = surface(cx)
+            .id("documents-panel")
+            .debug_selector(|| "documents-panel".to_owned())
+            .absolute()
+            .top(px(top_offset))
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .key_context(dialogs::CONTEXT)
+            .track_focus(&self.documents_panel.focus)
+            .on_action(cx.listener(|shell, _: &Escape, window, cx| {
+                shell.close_documents_panel(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
+                shell.close_documents_panel(window, cx);
+            }))
+            .w(px(POPOVER_WIDTH))
+            .max_h(px(POPOVER_MAX_HEIGHT))
+            .rounded(px(12.0))
+            .shadow_lg()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .text_color(palette.foreground.hsla())
+            .text_size(px(size::TEXT))
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .px_2()
+                    .py_2()
+                    .flex()
+                    .flex_col()
+                    .child(body),
+            )
+            .child(footer);
+
+        let card = if rtl {
+            card.left(px(POPOVER_EDGE_INSET))
+        } else {
+            card.right(px(POPOVER_EDGE_INSET))
         };
 
         div()
@@ -224,50 +243,17 @@ impl EditorShell {
             .debug_selector(|| "documents-backdrop".to_owned())
             .absolute()
             .inset_0()
-            .occlude()
-            .bg(gpui::black().opacity(0.32))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|shell, _, window, cx| {
                     shell.close_documents_panel(window, cx);
                 }),
             )
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                surface(cx)
-                    .id("documents-panel")
-                    .debug_selector(|| "documents-panel".to_owned())
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                        cx.stop_propagation();
-                    })
-                    .key_context(dialogs::CONTEXT)
-                    .track_focus(&self.documents_panel.focus)
-                    .on_action(cx.listener(|shell, _: &Escape, window, cx| {
-                        shell.close_documents_panel(window, cx);
-                    }))
-                    .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
-                        shell.close_documents_panel(window, cx);
-                    }))
-                    .w(px(580.0))
-                    .max_h(px(540.0))
-                    .p_5()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .text_color(palette.foreground.hsla())
-                    .text_size(px(size::TEXT))
-                    .child(header)
-                    .child(actions)
-                    .child(tab_bar)
-                    .child(body),
-            )
+            .child(card)
             .into_any_element()
     }
 
-    fn render_documents_tab_bar(
+    fn render_documents_header(
         &self,
         active: DocumentsTab,
         recent_count: usize,
@@ -287,7 +273,7 @@ impl EditorShell {
             let btn = Button::new(id)
                 .ghost()
                 .small()
-                .h(px(30.0))
+                .h(px(28.0))
                 .px(px(10.0))
                 .rounded(ButtonRounded::Size(px(7.0)))
                 .text_color(if is_active { active_fg } else { inactive_fg })
@@ -303,13 +289,14 @@ impl EditorShell {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .font_weight(FontWeight::MEDIUM)
+            .text_size(px(13.0))
             .child(t(cx, MessageKey::EditorDocumentsRecentTab));
         if recent_count > 0 {
             recent_label = recent_label.child(
                 div()
-                    .px(px(6.0))
+                    .px(px(5.0))
                     .py(px(1.0))
                     .rounded_full()
                     .bg(palette.muted.hsla())
@@ -319,21 +306,22 @@ impl EditorShell {
             );
         }
 
-        let drive_label = div()
+        let files_label = div()
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(5.0))
             .font_weight(FontWeight::MEDIUM)
-            .child(Icon::CloudSaved.element(
-                15.0,
-                if active == DocumentsTab::Drive {
+            .text_size(px(13.0))
+            .child(Icon::Folder.element(
+                14.0,
+                if active == DocumentsTab::Files {
                     active_fg
                 } else {
                     inactive_fg
                 },
             ))
-            .child(t(cx, MessageKey::EditorDocumentsDriveTab));
+            .child(t(cx, MessageKey::EditorHeaderFiles));
 
         let mut tabs = div().flex().items_center().gap_1();
         tabs = if rtl {
@@ -348,34 +336,27 @@ impl EditorShell {
             recent_label,
         ))
         .child(tab_button(
-            "documents-tab-drive",
-            "documents-tab-drive",
-            DocumentsTab::Drive,
-            drive_label,
+            "documents-tab-files",
+            "documents-tab-files",
+            DocumentsTab::Files,
+            files_label,
         ));
 
-        let mut bar = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pb_2()
-            .border_b_1()
-            .border_color(palette.border.hsla())
-            .child(tabs);
-        bar = if rtl {
-            bar.flex_row_reverse()
+        let mut actions = div().flex().items_center().gap_1();
+        actions = if rtl {
+            actions.flex_row_reverse()
         } else {
-            bar.flex_row()
+            actions.flex_row()
         };
-
         if active == DocumentsTab::Recent && recent_count > 0 {
-            bar = bar.child(tagged(
+            actions = actions.child(tagged(
                 "documents-clear-recent",
                 Button::new("documents-clear-recent")
                     .ghost()
                     .small()
-                    .h(px(28.0))
+                    .h(px(26.0))
                     .px_2()
+                    .text_size(px(12.0))
                     .text_color(palette.muted_foreground.hsla())
                     .label(t(cx, MessageKey::EditorDocumentsClearRecent))
                     .on_click(cx.listener(|shell, _, _, cx| {
@@ -383,8 +364,238 @@ impl EditorShell {
                     })),
             ));
         }
+        actions = actions.child(tagged(
+            "documents-close",
+            Button::new("documents-close")
+                .ghost()
+                .p_0()
+                .size(px(26.0))
+                .rounded(ButtonRounded::Size(px(6.0)))
+                .tooltip(t(cx, MessageKey::CommonClose))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.close_documents_panel(window, cx);
+                }))
+                .child(Icon::Close.element(14.0, palette.muted_foreground.hsla())),
+        ));
 
-        bar
+        let bar = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(palette.border.hsla())
+            .child(tabs)
+            .child(actions);
+        if rtl {
+            bar.flex_row_reverse()
+        } else {
+            bar.flex_row()
+        }
+    }
+
+    fn render_documents_footer(&self, rtl: bool, cx: &mut Context<Self>) -> gpui::Div {
+        let palette = ChromeTheme::palette(cx);
+        let mut row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(palette.border.hsla());
+        row = if rtl {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        };
+
+        let new_cmd = Command::Host(HostAction::NewDocument);
+        if self.available(&new_cmd, cx) {
+            let action = RunCommand(new_cmd.clone());
+            let tip = label_for(&new_cmd, cx);
+            row = row.child(tagged(
+                "documents-new",
+                Button::new("documents-new")
+                    .primary()
+                    .small()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .tooltip_with_action(tip, &action, Some(CONTEXT))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.close_documents_panel(window, cx);
+                        shell.run(new_cmd.clone(), window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(13.0))
+                            .child(Icon::Plus.element(14.0, palette.primary_foreground.hsla()))
+                            .child(t(cx, MessageKey::EditorDocumentsNewDocument)),
+                    ),
+            ));
+        }
+
+        let open_cmd = Command::Host(HostAction::OpenFile);
+        if self.available(&open_cmd, cx) {
+            let action = RunCommand(open_cmd.clone());
+            let tip = label_for(&open_cmd, cx);
+            row = row.child(tagged(
+                "documents-open",
+                Button::new("documents-open")
+                    .ghost()
+                    .small()
+                    .h(px(30.0))
+                    .px(px(10.0))
+                    .tooltip_with_action(tip, &action, Some(CONTEXT))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.close_documents_panel(window, cx);
+                        shell.run(open_cmd.clone(), window, cx);
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(13.0))
+                            .child(Icon::FolderOpen.element(14.0, palette.muted_foreground.hsla()))
+                            .child(t(cx, MessageKey::CommonOpenEllipsis)),
+                    ),
+            ));
+        }
+
+        row
+    }
+
+    /// Reusable explorer row shared across the Recent tab and the Files folder explorer (and any
+    /// future F-Office Drive source).
+    fn render_explorer_row(
+        &self,
+        spec: ExplorerRowSpec,
+        rtl: bool,
+        on_click: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = ChromeTheme::palette(cx);
+        let hover_bg = palette.accent.hsla();
+        let current_bg = palette.agent_soft.hsla();
+        let current_border = palette.agent_line.hsla();
+
+        let mut title_line = div().flex().items_center().gap(px(6.0)).min_w_0();
+        title_line = if rtl {
+            title_line.flex_row_reverse()
+        } else {
+            title_line.flex_row()
+        }
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .text_size(px(13.0))
+                .text_color(palette.foreground.hsla())
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .child(spec.title),
+        );
+
+        if spec.is_current {
+            title_line = title_line.child(
+                div()
+                    .debug_selector(|| "documents-current-badge".to_owned())
+                    .flex_none()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded_full()
+                    .bg(current_bg)
+                    .border_1()
+                    .border_color(current_border)
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.primary.hsla())
+                    .child(t(cx, MessageKey::EditorDocumentsCurrent)),
+            );
+        }
+
+        let mut text_col = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(1.0))
+            .child(title_line);
+        if let Some(subtitle) = spec.subtitle
+            && !subtitle.is_empty()
+        {
+            text_col = text_col.child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(palette.muted_foreground.hsla())
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(subtitle),
+            );
+        }
+
+        let mut right_col = div().flex().flex_none().items_center().gap(px(6.0));
+        right_col = if rtl {
+            right_col.flex_row_reverse()
+        } else {
+            right_col.flex_row()
+        };
+        if !spec.modified_label.is_empty() {
+            right_col = right_col.child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(palette.muted_foreground.hsla())
+                    .whitespace_nowrap()
+                    .child(spec.modified_label),
+            );
+        }
+        if let Some(trailing) = spec.trailing {
+            right_col = right_col.child(trailing);
+        }
+
+        let selector = spec.selector;
+        let mut row = div()
+            .id(spec.id)
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .px(px(8.0))
+            .py(px(6.0))
+            .rounded(px(7.0))
+            .border_1()
+            .border_color(if spec.is_current {
+                current_border
+            } else {
+                gpui::transparent_black()
+            })
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover_bg))
+            .on_click(cx.listener(on_click));
+        if spec.is_current {
+            row = row.bg(current_bg);
+        }
+        let row = if rtl {
+            row.flex_row_reverse()
+        } else {
+            row.flex_row()
+        };
+        row.child(spec.icon.element(16.0, spec.icon_color))
+            .child(text_col)
+            .child(right_col)
     }
 
     fn render_recent_list(
@@ -404,100 +615,43 @@ impl EditorShell {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_2()
-                .child(Icon::Folder.element(28.0, palette.muted_foreground.hsla().opacity(0.65)))
+                .gap(px(6.0))
+                .child(Icon::Folder.element(24.0, palette.muted_foreground.hsla().opacity(0.65)))
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(13.0))
                         .text_color(palette.foreground.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptyTitle)),
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
+                        .text_center()
                         .text_color(palette.muted_foreground.hsla())
                         .child(t(cx, MessageKey::EditorDocumentsEmptySubtitle)),
                 )
                 .into_any_element();
         }
 
-        let hover_bg = palette.accent.hsla();
-        let current_bg = palette.agent_soft.hsla();
-        let current_border = palette.agent_line.hsla();
-        let current_badge_text = t(cx, MessageKey::EditorDocumentsCurrent);
         let remove_tooltip = t(cx, MessageKey::EditorDocumentsRemoveFromRecent);
-
         let mut list = div()
             .id("documents-recent-list")
             .debug_selector(|| "documents-recent-list".to_owned())
-            .max_h(px(310.0))
+            .max_h(px(300.0))
             .overflow_y_scrollbar()
             .flex()
             .flex_col()
-            .gap(px(4.0));
+            .gap(px(2.0));
 
         for (index, doc) in recent.iter().enumerate() {
             let open_path = doc.path.clone();
             let remove_path = doc.path.clone();
-            let is_current = doc.is_current;
-            let icon_color = if is_current {
+            let icon_color = if doc.is_current {
                 palette.primary.hsla()
             } else {
                 palette.muted_foreground.hsla()
             };
-
-            let mut title_line = div().flex().items_center().gap(px(6.0)).min_w_0();
-            title_line = if rtl {
-                title_line.flex_row_reverse()
-            } else {
-                title_line.flex_row()
-            }
-            .child(
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_size(px(14.0))
-                    .text_color(palette.foreground.hsla())
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(doc.title.clone()),
-            );
-
-            if is_current {
-                title_line = title_line.child(
-                    div()
-                        .debug_selector(|| "documents-current-badge".to_owned())
-                        .flex_none()
-                        .px(px(6.0))
-                        .py(px(1.0))
-                        .rounded_full()
-                        .bg(current_bg)
-                        .border_1()
-                        .border_color(current_border)
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(palette.primary.hsla())
-                        .child(current_badge_text.clone()),
-                );
-            }
-
-            let text_col = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(2.0))
-                .child(title_line)
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(doc.folder.clone()),
-                );
-
             let remove_btn = div()
                 .flex_none()
                 .debug_selector(move || format!("documents-recent-remove-{index}"))
@@ -508,103 +662,338 @@ impl EditorShell {
                     Button::new(("recent-remove", index))
                         .ghost()
                         .p_0()
-                        .size(px(24.0))
-                        .rounded(ButtonRounded::Size(px(6.0)))
+                        .size(px(22.0))
+                        .rounded(ButtonRounded::Size(px(5.0)))
                         .tooltip(remove_tooltip.clone())
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             cx.stop_propagation();
                             shell.remove_recent_document(remove_path.as_ref(), cx);
                         }))
-                        .child(Icon::Close.element(13.0, palette.muted_foreground.hsla())),
-                );
+                        .child(Icon::Close.element(12.0, palette.muted_foreground.hsla())),
+                )
+                .into_any_element();
 
-            let mut right_col = div().flex().flex_none().items_center().gap_2();
-            right_col = if rtl {
-                right_col.flex_row_reverse()
-            } else {
-                right_col.flex_row()
-            };
-            if !doc.modified_label.is_empty() {
-                right_col = right_col.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(palette.muted_foreground.hsla())
-                        .whitespace_nowrap()
-                        .child(doc.modified_label.clone()),
-                );
-            }
-            right_col = right_col.child(remove_btn);
-
-            let mut row = div()
-                .id(("recent-row", index))
-                .debug_selector(move || format!("documents-recent-row-{index}"))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_3()
-                .px_3()
-                .py_2()
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(if is_current {
-                    current_border
-                } else {
-                    gpui::transparent_black()
-                })
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover_bg))
-                .on_click(cx.listener(move |shell, _, window, cx| {
+            list = list.child(self.render_explorer_row(
+                ExplorerRowSpec {
+                    id: ("recent-row", index),
+                    selector: format!("documents-recent-row-{index}"),
+                    icon: Icon::File,
+                    icon_color,
+                    title: doc.title.clone(),
+                    subtitle: Some(doc.folder.clone()),
+                    modified_label: doc.modified_label.clone(),
+                    is_current: doc.is_current,
+                    trailing: Some(remove_btn),
+                },
+                rtl,
+                move |shell, _, window, cx| {
                     shell.open_recent_document(open_path.as_ref(), window, cx);
-                }));
-            if is_current {
-                row = row.bg(current_bg);
-            }
-            let row = if rtl {
-                row.flex_row_reverse()
-            } else {
-                row.flex_row()
-            }
-            .child(Icon::File.element(18.0, icon_color))
-            .child(text_col)
-            .child(right_col);
-
-            list = list.child(row);
+                },
+                cx,
+            ));
         }
 
         list.into_any_element()
     }
 
-    fn render_drive_notice(&self, cx: &App) -> AnyElement {
-        let palette = ChromeTheme::palette(cx);
+    fn render_folder_explorer(
+        &self,
+        listing: &FolderListing,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let breadcrumbs = self.render_folder_breadcrumbs(listing, rtl, cx);
+        let body = self.render_folder_entries(listing, rtl, cx);
+
         div()
-            .id("documents-drive-pane")
-            .debug_selector(|| "documents-drive-pane".to_owned())
-            .py_8()
-            .px_6()
-            .rounded(px(10.0))
-            .bg(palette.secondary.hsla())
-            .border_1()
-            .border_color(palette.border.hsla())
+            .id("documents-files-pane")
+            .debug_selector(|| "documents-files-pane".to_owned())
             .flex()
             .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .child(Icon::CloudSaved.element(28.0, palette.muted_foreground.hsla()))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(palette.foreground.hsla())
-                    .child(t(cx, MessageKey::EditorDocumentsDriveTab)),
-            )
-            .child(
-                div()
-                    .max_w(px(420.0))
-                    .text_center()
-                    .text_size(px(13.0))
-                    .text_color(palette.muted_foreground.hsla())
-                    .child(t(cx, MessageKey::EditorDocumentsDriveNotice)),
-            )
+            .min_h_0()
+            .gap(px(4.0))
+            .child(breadcrumbs)
+            .child(body)
             .into_any_element()
+    }
+
+    fn render_folder_breadcrumbs(
+        &self,
+        listing: &FolderListing,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = ChromeTheme::palette(cx);
+        let parent_path = listing.parent.clone();
+        let can_go_up = parent_path.is_some();
+        let up_icon = if rtl {
+            Icon::ChevronRight
+        } else {
+            Icon::ChevronLeft
+        };
+        let sep_icon = if rtl {
+            Icon::ChevronLeft
+        } else {
+            Icon::ChevronRight
+        };
+
+        let mut up_btn = Button::new("documents-folder-up")
+            .ghost()
+            .p_0()
+            .size(px(24.0))
+            .rounded(ButtonRounded::Size(px(5.0)))
+            .disabled(!can_go_up)
+            .child(up_icon.element(
+                14.0,
+                if can_go_up {
+                    palette.foreground.hsla()
+                } else {
+                    palette.muted_foreground.hsla().opacity(0.45)
+                },
+            ));
+        if let Some(parent) = parent_path {
+            up_btn = up_btn.on_click(cx.listener(move |shell, _, _, cx| {
+                shell.browse_folder(Some(parent.as_ref()), cx);
+            }));
+        }
+
+        let total = listing.crumbs.len();
+        let start = total.saturating_sub(MAX_VISIBLE_CRUMBS);
+        let visible_crumbs: &[FolderCrumb] = listing.crumbs.get(start..).unwrap_or(&[]);
+
+        let mut trail = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.0))
+            .overflow_hidden();
+        trail = if rtl {
+            trail.flex_row_reverse()
+        } else {
+            trail.flex_row()
+        };
+
+        if start > 0 {
+            trail = trail
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(3.0))
+                        .text_size(px(12.0))
+                        .text_color(palette.muted_foreground.hsla())
+                        .child("…"),
+                )
+                .child(sep_icon.element(11.0, palette.muted_foreground.hsla().opacity(0.7)));
+        }
+
+        for (offset, crumb) in visible_crumbs.iter().enumerate() {
+            let crumb_idx = start + offset;
+            let is_last = offset + 1 == visible_crumbs.len();
+            if offset > 0 {
+                trail = trail
+                    .child(sep_icon.element(11.0, palette.muted_foreground.hsla().opacity(0.7)));
+            }
+            if is_last {
+                trail = trail.child(
+                    div()
+                        .debug_selector(move || format!("documents-crumb-{crumb_idx}"))
+                        .min_w_0()
+                        .px(px(4.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.foreground.hsla())
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(crumb.label.clone()),
+                );
+            } else {
+                let target_path = crumb.path.clone();
+                let hover_bg = palette.accent.hsla();
+                trail = trail.child(
+                    div()
+                        .id(("documents-crumb", crumb_idx))
+                        .debug_selector(move || format!("documents-crumb-{crumb_idx}"))
+                        .flex_none()
+                        .px(px(5.0))
+                        .py(px(2.0))
+                        .rounded(px(4.0))
+                        .text_size(px(12.0))
+                        .text_color(palette.muted_foreground.hsla())
+                        .cursor_pointer()
+                        .hover(move |style| style.bg(hover_bg))
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.browse_folder(Some(target_path.as_ref()), cx);
+                        }))
+                        .child(crumb.label.clone()),
+                );
+            }
+        }
+
+        let bar = div()
+            .id("documents-breadcrumbs")
+            .debug_selector(|| "documents-breadcrumbs".to_owned())
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .px_1()
+            .pb(px(6.0))
+            .border_b_1()
+            .border_color(palette.border.hsla())
+            .child(tagged("documents-folder-up", up_btn))
+            .child(trail);
+        if rtl {
+            bar.flex_row_reverse()
+        } else {
+            bar.flex_row()
+        }
+    }
+
+    fn render_folder_entries(
+        &self,
+        listing: &FolderListing,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let palette = ChromeTheme::palette(cx);
+        if let Some(error) = &listing.error {
+            return div()
+                .id("documents-files-error")
+                .debug_selector(|| "documents-files-error".to_owned())
+                .py_6()
+                .px_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .child(Icon::Folder.element(22.0, palette.destructive.hsla().opacity(0.8)))
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .text_center()
+                        .text_color(palette.muted_foreground.hsla())
+                        .child(error.clone()),
+                )
+                .into_any_element();
+        }
+
+        if listing.entries.is_empty() {
+            return div()
+                .id("documents-files-empty")
+                .debug_selector(|| "documents-files-empty".to_owned())
+                .py_8()
+                .px_4()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .child(Icon::Folder.element(24.0, palette.muted_foreground.hsla().opacity(0.65)))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .text_color(palette.muted_foreground.hsla())
+                        .child("No Word documents in this folder"),
+                )
+                .into_any_element();
+        }
+
+        let mut list = div()
+            .id("documents-files-list")
+            .debug_selector(|| "documents-files-list".to_owned())
+            .max_h(px(268.0))
+            .overflow_y_scrollbar()
+            .flex()
+            .flex_col()
+            .gap(px(2.0));
+
+        let mut folder_idx = 0usize;
+        let mut file_idx = 0usize;
+        for (index, entry) in listing.entries.iter().enumerate() {
+            let kind_idx = match entry.kind {
+                FolderEntryKind::Folder => {
+                    let i = folder_idx;
+                    folder_idx += 1;
+                    i
+                }
+                FolderEntryKind::Document => {
+                    let i = file_idx;
+                    file_idx += 1;
+                    i
+                }
+            };
+            list = list.child(self.render_folder_entry_row(index, kind_idx, entry, rtl, cx));
+        }
+
+        list.into_any_element()
+    }
+
+    fn render_folder_entry_row(
+        &self,
+        index: usize,
+        kind_idx: usize,
+        entry: &FolderEntry,
+        rtl: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let palette = ChromeTheme::palette(cx);
+        let path = entry.path.clone();
+        match entry.kind {
+            FolderEntryKind::Folder => {
+                let drill_icon = if rtl {
+                    Icon::ChevronLeft
+                } else {
+                    Icon::ChevronRight
+                };
+                let chevron = drill_icon
+                    .element(14.0, palette.muted_foreground.hsla().opacity(0.75))
+                    .into_any_element();
+                self.render_explorer_row(
+                    ExplorerRowSpec {
+                        id: ("folder-entry-row", index),
+                        selector: format!("documents-folder-row-{kind_idx}"),
+                        icon: Icon::Folder,
+                        icon_color: palette.muted_foreground.hsla(),
+                        title: entry.name.clone(),
+                        subtitle: None,
+                        modified_label: SharedString::default(),
+                        is_current: false,
+                        trailing: Some(chevron),
+                    },
+                    rtl,
+                    move |shell, _, _, cx| {
+                        shell.browse_folder(Some(path.as_ref()), cx);
+                    },
+                    cx,
+                )
+            }
+            FolderEntryKind::Document => {
+                let icon_color = if entry.is_current {
+                    palette.primary.hsla()
+                } else {
+                    palette.muted_foreground.hsla()
+                };
+                self.render_explorer_row(
+                    ExplorerRowSpec {
+                        id: ("folder-entry-row", index),
+                        selector: format!("documents-file-row-{kind_idx}"),
+                        icon: Icon::File,
+                        icon_color,
+                        title: entry.name.clone(),
+                        subtitle: None,
+                        modified_label: entry.modified_label.clone(),
+                        is_current: entry.is_current,
+                        trailing: None,
+                    },
+                    rtl,
+                    move |shell, _, window, cx| {
+                        shell.open_recent_document(path.as_ref(), window, cx);
+                    },
+                    cx,
+                )
+            }
+        }
     }
 }

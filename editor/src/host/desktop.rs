@@ -96,7 +96,10 @@ use self::watcher::{
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
 use crate::chrome::browser_keys::KeyHost;
-use crate::chrome::{ChromeConfig, EditorShell, RecentDocument};
+use crate::chrome::{
+    ChromeConfig, EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing,
+    RecentDocument,
+};
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
     ZoomLevel,
@@ -726,6 +729,103 @@ impl DesktopHost {
             .collect()
     }
 
+    /// Lists local subfolders and `.docx`/`.doc` files inside `folder` (or the default starting
+    /// directory when `None`) through [`DesktopPlatform`] for the in-app Files folder explorer.
+    fn build_folder_listing(&self, folder: Option<&str>) -> FolderListing {
+        let browse = self.platform.browse_config(self.path.as_deref());
+        let floor = browse.root_floor;
+        let home = browse.home_dir;
+        let mut dir = match folder.filter(|p| !p.is_empty()) {
+            Some(path) => PathBuf::from(path),
+            None => browse.default_dir,
+        };
+        if let Some(root) = floor.as_deref()
+            && !dir.starts_with(root)
+        {
+            dir = root.to_path_buf();
+        }
+        let current = SharedString::from(dir.to_string_lossy().into_owned());
+        let parent = if floor.as_deref() == Some(dir.as_path()) {
+            None
+        } else {
+            dir.parent()
+                .map(|p| SharedString::from(p.to_string_lossy().into_owned()))
+        };
+        let crumbs = build_folder_crumbs(&dir, home.as_deref(), floor.as_deref());
+        let active_doc = self
+            .path
+            .as_deref()
+            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+        let now = std::time::SystemTime::now();
+
+        match self.platform.read_dir(&dir) {
+            Ok(raw_entries) => {
+                let mut entries: Vec<FolderEntry> = raw_entries
+                    .into_iter()
+                    .filter(|entry| !entry.name.starts_with('.') && !entry.name.starts_with("~$"))
+                    .filter_map(|entry| {
+                        if entry.is_dir {
+                            return Some(FolderEntry {
+                                path: SharedString::from(entry.path.to_string_lossy().into_owned()),
+                                name: SharedString::from(entry.name),
+                                kind: FolderEntryKind::Folder,
+                                modified_label: SharedString::default(),
+                                is_current: false,
+                            });
+                        }
+                        if !is_word_document_path(&entry.path) {
+                            return None;
+                        }
+                        let normalized = std::fs::canonicalize(&entry.path)
+                            .unwrap_or_else(|_| entry.path.clone());
+                        let is_current = active_doc.as_deref() == Some(normalized.as_path());
+                        let modified_label = entry
+                            .modified
+                            .map(|m| format_modified_time(m, now))
+                            .unwrap_or_default();
+                        Some(FolderEntry {
+                            path: SharedString::from(entry.path.to_string_lossy().into_owned()),
+                            name: SharedString::from(entry.name),
+                            kind: FolderEntryKind::Document,
+                            modified_label: SharedString::from(modified_label),
+                            is_current,
+                        })
+                    })
+                    .collect();
+
+                entries.sort_by(|a, b| {
+                    let kind_rank = |k: FolderEntryKind| match k {
+                        FolderEntryKind::Folder => 0u8,
+                        FolderEntryKind::Document => 1u8,
+                    };
+                    kind_rank(a.kind)
+                        .cmp(&kind_rank(b.kind))
+                        .then_with(|| {
+                            a.name
+                                .to_ascii_lowercase()
+                                .cmp(&b.name.to_ascii_lowercase())
+                        })
+                        .then_with(|| a.name.cmp(&b.name))
+                });
+
+                FolderListing {
+                    current,
+                    parent,
+                    crumbs,
+                    entries,
+                    error: None,
+                }
+            }
+            Err(err) => FolderListing {
+                current,
+                parent,
+                crumbs,
+                entries: Vec::new(),
+                error: Some(SharedString::from(err)),
+            },
+        }
+    }
+
     /// The folder that the save dialog starts in: the document's folder, else the home folder.
     fn folder(&self) -> PathBuf {
         self.path
@@ -1010,6 +1110,53 @@ fn title_of(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// Returns `true` when `path` has a `.docx` or `.doc` extension (ASCII case-insensitive).
+fn is_word_document_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("docx") || ext.eq_ignore_ascii_case("doc"))
+}
+
+/// Builds clickable folder breadcrumbs from `home` / `floor` (shown as `~`) or filesystem root
+/// down to `dir`.
+fn build_folder_crumbs(dir: &Path, home: Option<&Path>, floor: Option<&Path>) -> Vec<FolderCrumb> {
+    let anchor = floor
+        .filter(|root| dir.starts_with(root))
+        .or_else(|| home.filter(|h| dir.starts_with(h)));
+    if let Some(base) = anchor {
+        let mut crumbs = vec![FolderCrumb {
+            label: SharedString::from("~"),
+            path: SharedString::from(base.to_string_lossy().into_owned()),
+        }];
+        let mut acc = base.to_path_buf();
+        if let Ok(rel) = dir.strip_prefix(base) {
+            for comp in rel.components() {
+                acc.push(comp.as_os_str());
+                crumbs.push(FolderCrumb {
+                    label: SharedString::from(comp.as_os_str().to_string_lossy().into_owned()),
+                    path: SharedString::from(acc.to_string_lossy().into_owned()),
+                });
+            }
+        }
+        return crumbs;
+    }
+
+    let mut crumbs = Vec::new();
+    let mut acc = PathBuf::new();
+    for comp in dir.components() {
+        acc.push(comp.as_os_str());
+        let label = match comp {
+            std::path::Component::RootDir => "/".to_owned(),
+            other => other.as_os_str().to_string_lossy().into_owned(),
+        };
+        crumbs.push(FolderCrumb {
+            label: SharedString::from(label),
+            path: SharedString::from(acc.to_string_lossy().into_owned()),
+        });
+    }
+    crumbs
 }
 
 /// The title of the next new document.
@@ -2268,6 +2415,10 @@ impl AppHost for DesktopHost {
     fn clear_recent_documents(&mut self, cx: &mut Context<HostedView<Self>>) {
         self.config.update(|cfg| cfg.clear_recent());
         Self::schedule_refresh_native_menus(cx);
+    }
+
+    fn list_folder(&self, folder: Option<&str>) -> FolderListing {
+        self.build_folder_listing(folder)
     }
 
     fn unit_changed(&mut self, unit: MeasurementUnit) {
@@ -3689,6 +3840,119 @@ mod tests {
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].title.as_ref(), "renamed");
         assert!(recent[0].is_current);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn folder_explorer_filters_sorts_builds_crumbs_and_clamps_to_temp_floor(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::{DesktopConfigStore, DesktopWindows, open_window_with_platform};
+        use crate::chrome::{ChromeTarget as _, FolderEntryKind};
+        use crate::host::desktop::platform::{DesktopPlatform, TempDesktopPlatform};
+        use std::sync::Arc;
+
+        cx.update(gpui_component::init);
+        let dir = std::env::temp_dir().join(format!(
+            "f-office-editor-folder-explorer-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sub_b = dir.join("beta-folder");
+        let sub_a = dir.join("Alpha-Folder");
+        let hidden_dir = dir.join(".git");
+        std::fs::create_dir_all(&sub_a).expect("sub_a");
+        std::fs::create_dir_all(&sub_b).expect("sub_b");
+        std::fs::create_dir_all(&hidden_dir).expect("hidden_dir");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let initial_doc =
+            DocSession::new(fonts.clone(), 0, vec!["Explorer doc".to_owned()]).expect("doc");
+        let bytes = DocxExportJob::capture(initial_doc.session())
+            .expect("capture")
+            .bytes;
+
+        let active_doc = dir.join("report.docx");
+        let legacy_doc = dir.join("archive.DOC");
+        let ignored_txt = dir.join("notes.txt");
+        let hidden_doc = dir.join(".hidden.docx");
+        let lock_doc = dir.join("~$report.docx");
+        let nested_doc = sub_a.join("Nested.docx");
+        std::fs::write(&active_doc, &bytes).expect("active_doc");
+        std::fs::write(&legacy_doc, &bytes).expect("legacy_doc");
+        std::fs::write(&ignored_txt, b"plain text").expect("ignored_txt");
+        std::fs::write(&hidden_doc, &bytes).expect("hidden_doc");
+        std::fs::write(&lock_doc, &bytes).expect("lock_doc");
+        std::fs::write(&nested_doc, &bytes).expect("nested_doc");
+
+        let store = DesktopConfigStore::open_at(dir.join("config.json"));
+        let platform: Arc<dyn DesktopPlatform> = Arc::new(TempDesktopPlatform::new(dir.clone()));
+        cx.update(|cx| {
+            open_window_with_platform(
+                &fonts,
+                0,
+                Some(active_doc.clone()),
+                store.clone(),
+                Arc::clone(&platform),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let hosted = cx.read(|cx| {
+            cx.global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window registered")
+                .hosted
+                .upgrade()
+                .expect("hosted alive")
+        });
+
+        // Default listing starts at active document's folder (= temp floor), hides dotfiles / ~$ /
+        // non-Word files, sorts folders before documents case-insensitively, and marks current doc.
+        let root_listing = cx.read(|cx| hosted.read(cx).list_folder(None));
+        assert!(root_listing.error.is_none());
+        assert_eq!(root_listing.parent, None, "clamped at temp floor");
+        assert_eq!(root_listing.crumbs.len(), 1);
+        assert_eq!(root_listing.crumbs[0].label.as_ref(), "~");
+        let names: Vec<(&str, FolderEntryKind, bool)> = root_listing
+            .entries
+            .iter()
+            .map(|e| (e.name.as_ref(), e.kind, e.is_current))
+            .collect();
+        assert_eq!(
+            names,
+            vec![
+                ("Alpha-Folder", FolderEntryKind::Folder, false),
+                ("beta-folder", FolderEntryKind::Folder, false),
+                ("archive.DOC", FolderEntryKind::Document, false),
+                ("report.docx", FolderEntryKind::Document, true),
+            ]
+        );
+
+        // Drilling into Alpha-Folder adds a breadcrumb and exposes parent back to root.
+        let sub_listing = cx.read(|cx| hosted.read(cx).list_folder(Some(&sub_a.to_string_lossy())));
+        assert!(sub_listing.error.is_none());
+        assert_eq!(
+            sub_listing.parent.as_deref(),
+            Some(dir.to_string_lossy().as_ref())
+        );
+        let crumb_labels: Vec<&str> = sub_listing
+            .crumbs
+            .iter()
+            .map(|c| c.label.as_ref())
+            .collect();
+        assert_eq!(crumb_labels, vec!["~", "Alpha-Folder"]);
+        assert_eq!(sub_listing.entries.len(), 1);
+        assert_eq!(sub_listing.entries[0].name.as_ref(), "Nested.docx");
+        assert_eq!(sub_listing.entries[0].kind, FolderEntryKind::Document);
+
+        // Attempting to traverse above temp floor clamps cleanly to temp floor.
+        let escaped = cx.read(|cx| hosted.read(cx).list_folder(Some("/")));
+        assert_eq!(escaped.current.as_ref(), dir.to_string_lossy().as_ref());
+        assert_eq!(escaped.parent, None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1474,8 +1474,16 @@ fn execute_desktop_step(
                 stats.documents_panel_runs += 1;
                 match action {
                     DocumentsPanelAction::SwitchTabsAndEscape => {
-                        if let Some(drive) = cx.debug_bounds("documents-tab-drive") {
-                            cx.simulate_click(drive.center(), Modifiers::none());
+                        if let Some(files) = cx.debug_bounds("documents-tab-files") {
+                            cx.simulate_click(files.center(), Modifiers::none());
+                            cx.run_until_parked();
+                        }
+                        if let Some(folder) = cx.debug_bounds("documents-folder-row-0") {
+                            cx.simulate_click(folder.center(), Modifiers::none());
+                            cx.run_until_parked();
+                        }
+                        if let Some(up) = cx.debug_bounds("documents-folder-up") {
+                            cx.simulate_click(up.center(), Modifiers::none());
                             cx.run_until_parked();
                         }
                         if let Some(recent) = cx.debug_bounds("documents-tab-recent") {

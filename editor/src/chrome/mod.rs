@@ -229,6 +229,54 @@ pub struct RecentDocument {
     pub is_current: bool,
 }
 
+/// Kind of entry shown inside the in-app Files folder explorer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FolderEntryKind {
+    /// A subfolder that opens in place inside the explorer.
+    Folder,
+    /// A Word document (`.docx` / `.doc`) that opens in the editor.
+    Document,
+}
+
+/// One clickable breadcrumb segment in the in-app Files folder explorer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderCrumb {
+    /// Short display label (e.g. `"~"`, `"Documents"`, `"/"`, or `"My Drive"`).
+    pub label: SharedString,
+    /// Backend folder locator passed back to [`ChromeTarget::list_folder`].
+    pub path: SharedString,
+}
+
+/// One folder or document row shown inside a browsed directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderEntry {
+    /// Full backend locator (local filesystem path or future Drive item id).
+    pub path: SharedString,
+    /// Display name of the folder or document file.
+    pub name: SharedString,
+    /// Whether this entry drills into a subfolder or opens a document.
+    pub kind: FolderEntryKind,
+    /// Human-friendly last-modified timestamp for documents (empty for folders).
+    pub modified_label: SharedString,
+    /// Whether this document is currently open in this window.
+    pub is_current: bool,
+}
+
+/// Contents and breadcrumb trail of one folder in the in-app Files explorer.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FolderListing {
+    /// Locator of the currently listed folder.
+    pub current: SharedString,
+    /// Parent folder locator (`None` at root / sandbox floor).
+    pub parent: Option<SharedString>,
+    /// Clickable breadcrumb path from root/home down to `current`.
+    pub crumbs: Vec<FolderCrumb>,
+    /// Entries sorted folders-first, then case-insensitive by name.
+    pub entries: Vec<FolderEntry>,
+    /// Human-readable error message if reading the folder failed.
+    pub error: Option<SharedString>,
+}
+
 /// The fonts that the font list offers, in the order of Word's list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FontChoices {
@@ -447,6 +495,12 @@ pub trait ChromeTarget: Render + Focusable {
 
     /// Clears the host's recent-files list without deleting any files on disk.
     fn clear_recent_documents(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Lists `folder` (or the host's default starting folder when `None`) for the in-app Files
+    /// folder explorer.
+    fn list_folder(&self, _folder: Option<&str>) -> FolderListing {
+        FolderListing::default()
+    }
 }
 
 /// Reads the view's state for the chrome.
@@ -471,6 +525,8 @@ type RecentOpener = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 type RecentRemover = Rc<dyn Fn(&str, &mut App)>;
 /// Clears all recent local document entries from history (never from disk).
 type RecentClearer = Rc<dyn Fn(&mut App)>;
+/// Lists a folder for the in-app Files explorer.
+type FolderLister = Rc<dyn Fn(Option<&str>, &App) -> FolderListing>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -488,6 +544,7 @@ struct Target {
     open_recent: RecentOpener,
     remove_recent: RecentRemover,
     clear_recent: RecentClearer,
+    list_folder: FolderLister,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -587,6 +644,10 @@ impl Target {
                 entity.update(cx, |target, cx| target.clear_recent_documents(cx));
             })
         };
+        let list_folder = {
+            let entity = entity.clone();
+            Rc::new(move |folder: Option<&str>, cx: &App| entity.read(cx).list_folder(folder))
+        };
         Target {
             view: entity.into(),
             focus,
@@ -601,6 +662,7 @@ impl Target {
             open_recent,
             remove_recent,
             clear_recent,
+            list_folder,
             config,
         }
     }
@@ -863,7 +925,11 @@ impl EditorShell {
             Command::Host(HostAction::OpenDocumentList)
                 if self.target.config.in_app_documents_panel =>
             {
-                self.open_documents_panel(window, cx);
+                if self.documents_panel.is_open() {
+                    self.close_documents_panel(window, cx);
+                } else {
+                    self.open_documents_panel(window, cx);
+                }
                 None
             }
             command => (self.target.run)(command, window, cx),

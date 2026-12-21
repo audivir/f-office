@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
 
 use gpui::App;
 
@@ -46,6 +47,58 @@ pub enum DesktopUpdateCheck {
     },
     /// Configuration, network, or signature verification failure message.
     Error(String),
+}
+
+/// Resolved local-folder starting point, home display anchor, and optional sandbox floor for the
+/// in-app Files folder explorer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrowseConfig {
+    /// Starting directory when the Files explorer opens.
+    pub default_dir: PathBuf,
+    /// Home directory abbreviated as `~` in breadcrumbs, if known.
+    pub home_dir: Option<PathBuf>,
+    /// Lowest ancestor the explorer may navigate up to (`Some(root)` in temp test sandboxes).
+    pub root_floor: Option<PathBuf>,
+}
+
+/// One raw local directory entry returned by [`DesktopPlatform::read_dir`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalDirEntry {
+    /// Full path of the entry on disk.
+    pub path: PathBuf,
+    /// Display name of the file or subfolder.
+    pub name: String,
+    /// `true` when the entry is a directory (following symlinks).
+    pub is_dir: bool,
+    /// Last modification time when available.
+    pub modified: Option<SystemTime>,
+}
+
+/// Reads immediate entries of a local filesystem directory without panicking on broken symlinks.
+///
+/// # Errors
+///
+/// Returns the OS error message when `dir` cannot be opened or listed.
+pub fn read_local_dir(dir: &Path) -> Result<Vec<LocalDirEntry>, String> {
+    let reader = std::fs::read_dir(dir).map_err(|err| err.to_string())?;
+    let mut entries = Vec::new();
+    for item in reader.flatten() {
+        let path = item.path();
+        let name = item.file_name().to_string_lossy().into_owned();
+        let meta = std::fs::metadata(&path).ok();
+        let is_dir = meta.as_ref().map_or_else(
+            || item.file_type().ok().is_some_and(|ft| ft.is_dir()),
+            std::fs::Metadata::is_dir,
+        );
+        let modified = meta.and_then(|m| m.modified().ok());
+        entries.push(LocalDirEntry {
+            path,
+            name,
+            is_dir,
+            modified,
+        });
+    }
+    Ok(entries)
 }
 
 /// Boxed foreground future returned by async file/save chooser boundary methods.
@@ -85,6 +138,17 @@ pub trait DesktopPlatform: Send + Sync + 'static {
 
     /// Resolves the running installation and checks for a signed desktop update.
     fn check_for_update(&self, current_version: &str, platform_target: &str) -> DesktopUpdateCheck;
+
+    /// Resolves the starting directory, home anchor, and optional sandbox floor for the in-app
+    /// Files folder explorer given the active document path (when saved on disk).
+    fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig;
+
+    /// Reads immediate entries of `dir` for the in-app Files folder explorer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a human-readable error message when the folder cannot be read.
+    fn read_dir(&self, dir: &Path) -> Result<Vec<LocalDirEntry>, String>;
 }
 
 /// Real OS implementation used by production desktop windows.
@@ -155,6 +219,37 @@ impl DesktopPlatform for SystemDesktopPlatform {
             },
             Err(error) => DesktopUpdateCheck::Error(error.to_string()),
         }
+    }
+
+    fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig {
+        let home_dir = std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from);
+        let default_dir = if let Some(parent) = active_doc_path.and_then(Path::parent)
+            && parent.is_dir()
+        {
+            parent.to_path_buf()
+        } else if let Some(home) = home_dir.as_deref() {
+            let docs = home.join("Documents");
+            if docs.is_dir() {
+                docs
+            } else if home.is_dir() {
+                home.to_path_buf()
+            } else {
+                std::env::current_dir().unwrap_or_default()
+            }
+        } else {
+            std::env::current_dir().unwrap_or_default()
+        };
+        BrowseConfig {
+            default_dir,
+            home_dir,
+            root_floor: None,
+        }
+    }
+
+    fn read_dir(&self, dir: &Path) -> Result<Vec<LocalDirEntry>, String> {
+        read_local_dir(dir)
     }
 }
 
@@ -439,5 +534,25 @@ impl DesktopPlatform for TempDesktopPlatform {
             },
             TempUpdateBehavior::Error(message) => DesktopUpdateCheck::Error(message),
         }
+    }
+
+    fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig {
+        let default_dir = if let Some(parent) = active_doc_path.and_then(Path::parent)
+            && parent.starts_with(&self.root_dir)
+            && parent.is_dir()
+        {
+            parent.to_path_buf()
+        } else {
+            self.root_dir.clone()
+        };
+        BrowseConfig {
+            default_dir,
+            home_dir: Some(self.root_dir.clone()),
+            root_floor: Some(self.root_dir.clone()),
+        }
+    }
+
+    fn read_dir(&self, dir: &Path) -> Result<Vec<LocalDirEntry>, String> {
+        read_local_dir(dir)
     }
 }

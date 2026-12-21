@@ -18,8 +18,9 @@ use f_office_editor::chrome::palette::ThemeColors;
 use f_office_editor::chrome::rulers::{Handle, RulerGeometry, drag_command};
 use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
-    ChromeConfig, ChromeState, ChromeTarget, CustomItem, EditorShell, FindStatus, FontChoices,
-    PageStatus, RecentDocument, WordCountStatus, bind_keys,
+    ChromeConfig, ChromeState, ChromeTarget, CustomItem, EditorShell, FindStatus, FolderCrumb,
+    FolderEntry, FolderEntryKind, FolderListing, FontChoices, PageStatus, RecentDocument,
+    WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -72,6 +73,10 @@ struct TestDoc {
     removed_recent: Vec<String>,
     /// Count of `clear_recent_documents` calls.
     cleared_recent: usize,
+    /// Simulated local folders keyed by folder path for the in-app Files explorer.
+    folders: BTreeMap<String, FolderListing>,
+    /// Starting folder key returned when `list_folder(None)` is requested.
+    default_folder: Option<String>,
 }
 
 /// A host that carries out every host action, as the web host does.
@@ -192,6 +197,8 @@ impl TestDoc {
             opened_recent: Vec::new(),
             removed_recent: Vec::new(),
             cleared_recent: 0,
+            folders: BTreeMap::new(),
+            default_folder: None,
         }
     }
 }
@@ -377,6 +384,14 @@ impl ChromeTarget for TestDoc {
         self.cleared_recent += 1;
         self.recent.clear();
         cx.notify();
+    }
+
+    fn list_folder(&self, folder: Option<&str>) -> FolderListing {
+        let key = folder
+            .filter(|p| !p.is_empty())
+            .or(self.default_folder.as_deref());
+        key.and_then(|k| self.folders.get(k).cloned())
+            .unwrap_or_default()
     }
 }
 
@@ -2181,7 +2196,12 @@ mod pictures {
     fn layer3_documents_panel_light_and_dark() {
         let folder = folder();
         let mut cx = app();
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
+        for (mode, show_files) in [
+            (ThemeMode::Light, false),
+            (ThemeMode::Light, true),
+            (ThemeMode::Dark, false),
+            (ThemeMode::Dark, true),
+        ] {
             let mut config = ChromeConfig::full();
             config.unified_titlebar = true;
             config.menu_bar = false;
@@ -2241,6 +2261,55 @@ mod pictures {
                                 is_current: false,
                             },
                         ];
+                        doc.default_folder = Some("/home/alice/Documents".to_owned());
+                        doc.folders.insert(
+                            "/home/alice/Documents".to_owned(),
+                            super::FolderListing {
+                                current: "/home/alice/Documents".into(),
+                                parent: Some("/home/alice".into()),
+                                crumbs: vec![
+                                    super::FolderCrumb {
+                                        label: "~".into(),
+                                        path: "/home/alice".into(),
+                                    },
+                                    super::FolderCrumb {
+                                        label: "Documents".into(),
+                                        path: "/home/alice/Documents".into(),
+                                    },
+                                ],
+                                entries: vec![
+                                    super::FolderEntry {
+                                        path: "/home/alice/Documents/Contracts".into(),
+                                        name: "Contracts".into(),
+                                        kind: super::FolderEntryKind::Folder,
+                                        modified_label: "".into(),
+                                        is_current: false,
+                                    },
+                                    super::FolderEntry {
+                                        path: "/home/alice/Documents/Specs".into(),
+                                        name: "Specs".into(),
+                                        kind: super::FolderEntryKind::Folder,
+                                        modified_label: "".into(),
+                                        is_current: false,
+                                    },
+                                    super::FolderEntry {
+                                        path: "/home/alice/Documents/Board Update Q4.docx".into(),
+                                        name: "Board Update Q4.docx".into(),
+                                        kind: super::FolderEntryKind::Document,
+                                        modified_label: "2h ago".into(),
+                                        is_current: false,
+                                    },
+                                    super::FolderEntry {
+                                        path: "/home/alice/Documents/Quarterly Roadmap.docx".into(),
+                                        name: "Quarterly Roadmap.docx".into(),
+                                        kind: super::FolderEntryKind::Document,
+                                        modified_label: "Just now".into(),
+                                        is_current: true,
+                                    },
+                                ],
+                                error: None,
+                            },
+                        );
                         doc
                     });
                     bind_keys(&doc, cx).expect("the table's keys parse");
@@ -2251,11 +2320,21 @@ mod pictures {
                 .expect("documents panel window opens");
             let shell = shell_slot.borrow().clone().expect("shell");
             cx.update_window(window.into(), |_, window, cx| {
-                shell.update(cx, |shell, cx| shell.open_documents_panel(window, cx));
+                shell.update(cx, |shell, cx| {
+                    if show_files {
+                        shell.open_documents_files_tab(window, cx);
+                    } else {
+                        shell.open_documents_panel(window, cx);
+                    }
+                });
             })
             .expect("open documents panel");
             let image = capture(&mut cx, window.into());
-            let name = format!("documents-panel-{}.png", format!("{mode:?}").to_lowercase());
+            let suffix = if show_files { "files-" } else { "" };
+            let name = format!(
+                "documents-panel-{suffix}{}.png",
+                format!("{mode:?}").to_lowercase()
+            );
             image.save(folder.join(name)).expect("the picture saves");
         }
     }
@@ -2534,6 +2613,89 @@ fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
                     is_current: false,
                 },
             ];
+            doc.default_folder = Some("/home/u/Docs".to_owned());
+            doc.folders.insert(
+                "/home/u/Docs".to_owned(),
+                FolderListing {
+                    current: "/home/u/Docs".into(),
+                    parent: Some("/home/u".into()),
+                    crumbs: vec![
+                        FolderCrumb {
+                            label: "~".into(),
+                            path: "/home/u".into(),
+                        },
+                        FolderCrumb {
+                            label: "Docs".into(),
+                            path: "/home/u/Docs".into(),
+                        },
+                    ],
+                    entries: vec![
+                        FolderEntry {
+                            path: "/home/u/Docs/Contracts".into(),
+                            name: "Contracts".into(),
+                            kind: FolderEntryKind::Folder,
+                            modified_label: "".into(),
+                            is_current: false,
+                        },
+                        FolderEntry {
+                            path: "/home/u/Docs/Alpha.docx".into(),
+                            name: "Alpha.docx".into(),
+                            kind: FolderEntryKind::Document,
+                            modified_label: "Just now".into(),
+                            is_current: true,
+                        },
+                    ],
+                    error: None,
+                },
+            );
+            doc.folders.insert(
+                "/home/u/Docs/Contracts".to_owned(),
+                FolderListing {
+                    current: "/home/u/Docs/Contracts".into(),
+                    parent: Some("/home/u/Docs".into()),
+                    crumbs: vec![
+                        FolderCrumb {
+                            label: "~".into(),
+                            path: "/home/u".into(),
+                        },
+                        FolderCrumb {
+                            label: "Docs".into(),
+                            path: "/home/u/Docs".into(),
+                        },
+                        FolderCrumb {
+                            label: "Contracts".into(),
+                            path: "/home/u/Docs/Contracts".into(),
+                        },
+                    ],
+                    entries: vec![FolderEntry {
+                        path: "/home/u/Docs/Contracts/NDA.docx".into(),
+                        name: "NDA.docx".into(),
+                        kind: FolderEntryKind::Document,
+                        modified_label: "5m ago".into(),
+                        is_current: false,
+                    }],
+                    error: None,
+                },
+            );
+            doc.folders.insert(
+                "/home/u".to_owned(),
+                FolderListing {
+                    current: "/home/u".into(),
+                    parent: None,
+                    crumbs: vec![FolderCrumb {
+                        label: "~".into(),
+                        path: "/home/u".into(),
+                    }],
+                    entries: vec![FolderEntry {
+                        path: "/home/u/Docs".into(),
+                        name: "Docs".into(),
+                        kind: FolderEntryKind::Folder,
+                        modified_label: "".into(),
+                        is_current: false,
+                    }],
+                    error: None,
+                },
+            );
             doc
         });
         bind_keys(&doc, cx).expect("bind keys");
@@ -2554,16 +2716,29 @@ fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
         vec![Command::Host(HostAction::OpenFile)]
     );
 
-    // Top-bar folder icon (`header-files`) opens the in-app Documents panel instead of forwarding
-    // `OpenDocumentList` to the host.
-    let folder_center = vcx
+    // Top-bar folder icon (`header-files`) opens the compact top-right Files popover instead of
+    // forwarding `OpenDocumentList` to the host.
+    let folder_bounds = vcx
         .debug_bounds("header-files")
-        .expect("header-files button")
-        .center();
+        .expect("header-files button");
+    let folder_center = folder_bounds.center();
     vcx.simulate_click(folder_center, Modifiers::none());
     vcx.run_until_parked();
     assert!(shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
-    assert!(vcx.debug_bounds("documents-panel").is_some());
+    let panel_bounds = vcx
+        .debug_bounds("documents-panel")
+        .expect("documents-panel bounds");
+    assert!(
+        f32::from(panel_bounds.origin.y) >= f32::from(folder_bounds.bottom())
+            && f32::from(panel_bounds.origin.y) <= f32::from(folder_bounds.bottom()) + 20.0,
+        "popover should anchor cleanly below header-files (panel y={:?}, button bottom={:?})",
+        panel_bounds.origin.y,
+        folder_bounds.bottom()
+    );
+    assert!(
+        f32::from(panel_bounds.origin.x) > 400.0 && f32::from(panel_bounds.size.width) <= 400.0,
+        "popover should be compact and anchored near the top-right (bounds={panel_bounds:?})"
+    );
     assert!(vcx.debug_bounds("documents-new").is_some());
     assert!(vcx.debug_bounds("documents-open").is_some());
     assert!(vcx.debug_bounds("documents-recent-row-0").is_some());
@@ -2574,7 +2749,7 @@ fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
         !doc.read_with(vcx, |doc, _| doc
             .log
             .contains(&Command::Host(HostAction::OpenDocumentList))),
-        "desktop folder icon must open the in-app panel rather than forward OpenDocumentList"
+        "desktop folder icon must open the in-app popover rather than forward OpenDocumentList"
     );
 
     // Clicking the per-row remove button removes Beta without opening it or closing the panel.
@@ -2592,26 +2767,77 @@ fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
     assert!(doc.read_with(vcx, |doc, _| doc.opened_recent.is_empty()));
     assert!(vcx.debug_bounds("documents-recent-row-1").is_none());
 
-    // Switching to F-Office Drive tab renders the local-first notice and hides Clear recent.
-    let drive_tab = vcx
-        .debug_bounds("documents-tab-drive")
-        .expect("drive tab")
+    // Switching to Files tab shows the in-UI local folder explorer and hides Clear recent.
+    let files_tab = vcx
+        .debug_bounds("documents-tab-files")
+        .expect("files tab")
         .center();
-    vcx.simulate_click(drive_tab, Modifiers::none());
+    vcx.simulate_click(files_tab, Modifiers::none());
     vcx.run_until_parked();
-    assert!(vcx.debug_bounds("documents-drive-pane").is_some());
+    assert!(vcx.debug_bounds("documents-files-pane").is_some());
+    assert!(vcx.debug_bounds("documents-breadcrumbs").is_some());
+    assert!(vcx.debug_bounds("documents-folder-row-0").is_some());
+    assert!(vcx.debug_bounds("documents-file-row-0").is_some());
     assert!(vcx.debug_bounds("documents-clear-recent").is_none());
 
-    // Switching back to Recent shows row 0 again.
-    let recent_tab = vcx
-        .debug_bounds("documents-tab-recent")
-        .expect("recent tab")
+    // Clicking the Contracts subfolder drills into it; parent button returns to Docs; home crumb
+    // jumps to ~; drilling back and clicking NDA.docx opens the file and closes the popover.
+    let contracts_row = vcx
+        .debug_bounds("documents-folder-row-0")
+        .expect("contracts subfolder")
         .center();
-    vcx.simulate_click(recent_tab, Modifiers::none());
+    vcx.simulate_click(contracts_row, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("documents-folder-row-0").is_none());
+    assert!(vcx.debug_bounds("documents-file-row-0").is_some());
+    assert!(vcx.debug_bounds("documents-crumb-2").is_some());
+
+    let up_btn = vcx
+        .debug_bounds("documents-folder-up")
+        .expect("folder up button")
+        .center();
+    vcx.simulate_click(up_btn, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("documents-folder-row-0").is_some());
+    assert!(vcx.debug_bounds("documents-crumb-2").is_none());
+
+    // Click root breadcrumb `~` -> shows Docs subfolder; click back into Docs -> Contracts -> NDA.docx.
+    let home_crumb = vcx
+        .debug_bounds("documents-crumb-0")
+        .expect("home crumb")
+        .center();
+    vcx.simulate_click(home_crumb, Modifiers::none());
+    vcx.run_until_parked();
+    let docs_row = vcx
+        .debug_bounds("documents-folder-row-0")
+        .expect("docs folder in home")
+        .center();
+    vcx.simulate_click(docs_row, Modifiers::none());
+    vcx.run_until_parked();
+    let contracts_row = vcx
+        .debug_bounds("documents-folder-row-0")
+        .expect("contracts folder in docs")
+        .center();
+    vcx.simulate_click(contracts_row, Modifiers::none());
+    vcx.run_until_parked();
+    let nda_row = vcx
+        .debug_bounds("documents-file-row-0")
+        .expect("NDA file row")
+        .center();
+    vcx.simulate_click(nda_row, Modifiers::none());
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
+    assert_eq!(
+        doc.read_with(vcx, |doc, _| doc.opened_recent.clone()),
+        vec!["/home/u/Docs/Contracts/NDA.docx".to_owned()]
+    );
+
+    // Re-open popover (always resets to Recent tab) and click a recent row -> opens Alpha & closes.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("documents-recent-row-0").is_some());
-
-    // Clicking a recent row opens that file and closes the panel.
     let row0 = vcx
         .debug_bounds("documents-recent-row-0")
         .expect("row 0")
@@ -2621,7 +2847,10 @@ fn documents_panel_folder_split_recent_actions_tabs_escape_and_web_isolation(
     assert!(!shell.read_with(vcx, |shell, _| shell.documents_panel_open()));
     assert_eq!(
         doc.read_with(vcx, |doc, _| doc.opened_recent.clone()),
-        vec!["/home/u/Docs/Alpha.docx".to_owned()]
+        vec![
+            "/home/u/Docs/Contracts/NDA.docx".to_owned(),
+            "/home/u/Docs/Alpha.docx".to_owned(),
+        ]
     );
 
     // Re-open panel -> "Open from computer…" closes panel and dispatches OpenFile.

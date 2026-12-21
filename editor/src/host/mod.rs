@@ -30,8 +30,8 @@ use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
-    ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus, FontChoices, PageStatus,
-    RecentDocument, WordCountStatus, bind_keys,
+    ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices,
+    PageStatus, RecentDocument, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -187,6 +187,12 @@ pub trait AppHost: DocHost + 'static {
     where
         Self: Sized,
     {
+    }
+
+    /// Lists `folder` (or the default starting folder when `None`) for the in-app Files folder
+    /// explorer. Web and [`NullHost`] return an empty listing.
+    fn list_folder(&self, _folder: Option<&str>) -> FolderListing {
+        FolderListing::default()
     }
 
     /// Stores `file`, the DOCX file of one committed revision, as Save asks of a host that does
@@ -1111,6 +1117,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
     fn clear_recent_documents(&mut self, cx: &mut Context<Self>) {
         self.host.clear_recent_documents(cx);
         cx.notify();
+    }
+
+    fn list_folder(&self, folder: Option<&str>) -> FolderListing {
+        self.host.list_folder(folder)
     }
 }
 
