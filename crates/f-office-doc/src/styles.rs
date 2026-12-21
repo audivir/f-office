@@ -149,52 +149,47 @@ impl StyleSheet {
     }
 }
 
-/// Resolved boolean toggle values inherited from the style chain (for `ToggleOperand` `0x81`).
+/// Resolved boolean toggle bitmask inherited from the style chain (for `ToggleOperand` `0x81`).
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct InheritedToggles {
-    pub(crate) bold: bool,
-    pub(crate) bold_bi: bool,
-    pub(crate) italic: bool,
-    pub(crate) italic_bi: bool,
-    pub(crate) strike: bool,
-    pub(crate) dstrike: bool,
-    pub(crate) small_caps: bool,
-    pub(crate) caps: bool,
-    pub(crate) vanish: bool,
-    pub(crate) rtl: bool,
-}
+pub(crate) struct InheritedToggles(u16);
 
 impl InheritedToggles {
+    pub(crate) const BOLD: u16 = 1 << 0;
+    pub(crate) const BOLD_BI: u16 = 1 << 1;
+    pub(crate) const ITALIC: u16 = 1 << 2;
+    pub(crate) const ITALIC_BI: u16 = 1 << 3;
+    pub(crate) const STRIKE: u16 = 1 << 4;
+    pub(crate) const DSTRIKE: u16 = 1 << 5;
+    pub(crate) const SMALL_CAPS: u16 = 1 << 6;
+    pub(crate) const CAPS: u16 = 1 << 7;
+    pub(crate) const VANISH: u16 = 1 << 8;
+    pub(crate) const RTL: u16 = 1 << 9;
+
+    pub(crate) const fn has(self, flag: u16) -> bool {
+        (self.0 & flag) != 0
+    }
+
     fn apply(&mut self, c: &CharProps) {
-        if let Some(v) = c.bold {
-            self.bold = v.resolve(self.bold);
-        }
-        if let Some(v) = c.bold_bi {
-            self.bold_bi = v.resolve(self.bold_bi);
-        }
-        if let Some(v) = c.italic {
-            self.italic = v.resolve(self.italic);
-        }
-        if let Some(v) = c.italic_bi {
-            self.italic_bi = v.resolve(self.italic_bi);
-        }
-        if let Some(v) = c.strike {
-            self.strike = v.resolve(self.strike);
-        }
-        if let Some(v) = c.dstrike {
-            self.dstrike = v.resolve(self.dstrike);
-        }
-        if let Some(v) = c.small_caps {
-            self.small_caps = v.resolve(self.small_caps);
-        }
-        if let Some(v) = c.caps {
-            self.caps = v.resolve(self.caps);
-        }
-        if let Some(v) = c.vanish {
-            self.vanish = v.resolve(self.vanish);
-        }
-        if let Some(v) = c.rtl {
-            self.rtl = v.resolve(self.rtl);
+        let entries = [
+            (Self::BOLD, c.bold),
+            (Self::BOLD_BI, c.bold_bi),
+            (Self::ITALIC, c.italic),
+            (Self::ITALIC_BI, c.italic_bi),
+            (Self::STRIKE, c.strike),
+            (Self::DSTRIKE, c.dstrike),
+            (Self::SMALL_CAPS, c.small_caps),
+            (Self::CAPS, c.caps),
+            (Self::VANISH, c.vanish),
+            (Self::RTL, c.rtl),
+        ];
+        for (flag, toggle) in entries {
+            if let Some(v) = toggle {
+                if v.resolve(self.has(flag)) {
+                    self.0 |= flag;
+                } else {
+                    self.0 &= !flag;
+                }
+            }
         }
     }
 }

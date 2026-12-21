@@ -260,26 +260,27 @@ fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
         return None;
     }
     let bits = read_u16(data, start + 4, "FFData bits").ok()?;
-    let i_type = bits & 0x03;
     let i_res = usize::from((bits >> 2) & 0x1F);
-    let has_listbox = (bits & 0x8000) != 0;
-    if i_type != 2 || !has_listbox {
+    if (bits & 0x03) != 2 || (bits & 0x8000) == 0 {
         return None;
     }
-    let mut pos = start + 10; // version(4) + bits(2) + cch(2) + hps(2)
-    pos = skip_xstz(data, pos)?; // xstzName
+    let mut pos = skip_xstz(data, start + 10)?; // version(4)+bits(2)+cch(2)+hps(2)+xstzName
     let w_def = usize::from(read_u16(data, pos, "FFData wDef").ok()?);
     pos += 2;
     for _ in 0..5 {
         pos = skip_xstz(data, pos)?; // format, help, stat, entryMcr, exitMcr
     }
+    let target = if i_res == 25 { w_def } else { i_res };
+    read_hsttb_entry(data, pos, target)
+}
+
+fn read_hsttb_entry(data: &[u8], mut pos: usize, target: usize) -> Option<String> {
     if read_u16(data, pos, "hsttbDropList fExtend").ok()? != 0xFFFF {
         return None;
     }
     let c_data = usize::from(read_u16(data, pos + 2, "hsttbDropList cData").ok()?);
     let cb_extra = usize::from(read_u16(data, pos + 4, "hsttbDropList cbExtra").ok()?);
     pos += 6;
-    let target = if i_res == 25 { w_def } else { i_res };
     for idx in 0..c_data {
         let cch = usize::from(read_u16(data, pos, "dropList cch").ok()?);
         pos += 2;
@@ -287,14 +288,18 @@ fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
         let raw = data.get(pos..pos.checked_add(byte_len)?)?;
         pos += byte_len + cb_extra;
         if idx == target {
-            let mut units = Vec::with_capacity(cch);
-            for k in 0..cch {
-                units.push(read_u16(raw, k * 2, "dropList char").ok()?);
-            }
-            return Some(String::from_utf16_lossy(&units));
+            return decode_utf16le_exact(raw, cch);
         }
     }
     None
+}
+
+fn decode_utf16le_exact(raw: &[u8], cch: usize) -> Option<String> {
+    let mut units = Vec::with_capacity(cch);
+    for k in 0..cch {
+        units.push(read_u16(raw, k * 2, "dropList char").ok()?);
+    }
+    Some(String::from_utf16_lossy(&units))
 }
 
 fn skip_xstz(data: &[u8], pos: usize) -> Option<usize> {
@@ -698,21 +703,78 @@ pub(crate) fn emit_rpr(
 }
 
 fn emit_rpr_toggles(inner: &mut String, props: &CharProps, base: InheritedToggles) {
-    emit_toggle_tag(inner, "w:b", props.bold, base.bold);
-    emit_toggle_tag(inner, "w:bCs", props.bold_bi, base.bold_bi);
-    emit_toggle_tag(inner, "w:i", props.italic, base.italic);
-    emit_toggle_tag(inner, "w:iCs", props.italic_bi, base.italic_bi);
-    emit_toggle_tag(inner, "w:caps", props.caps, base.caps);
-    emit_toggle_tag(inner, "w:smallCaps", props.small_caps, base.small_caps);
-    emit_toggle_tag(inner, "w:strike", props.strike, base.strike);
-    emit_toggle_tag(inner, "w:dstrike", props.dstrike, base.dstrike);
-    emit_toggle_tag(inner, "w:vanish", props.vanish, base.vanish);
+    emit_toggle_tag(inner, "w:b", props.bold, base.has(InheritedToggles::BOLD));
+    emit_toggle_tag(
+        inner,
+        "w:bCs",
+        props.bold_bi,
+        base.has(InheritedToggles::BOLD_BI),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:i",
+        props.italic,
+        base.has(InheritedToggles::ITALIC),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:iCs",
+        props.italic_bi,
+        base.has(InheritedToggles::ITALIC_BI),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:caps",
+        props.caps,
+        base.has(InheritedToggles::CAPS),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:smallCaps",
+        props.small_caps,
+        base.has(InheritedToggles::SMALL_CAPS),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:strike",
+        props.strike,
+        base.has(InheritedToggles::STRIKE),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:dstrike",
+        props.dstrike,
+        base.has(InheritedToggles::DSTRIKE),
+    );
+    emit_toggle_tag(
+        inner,
+        "w:vanish",
+        props.vanish,
+        base.has(InheritedToggles::VANISH),
+    );
 }
 
 fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles) {
     if let Some(ref rgb) = props.color_rgb {
         let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
     }
+    emit_rpr_metrics(inner, props);
+    if let Some(hl) = props.highlight {
+        let _ = write!(inner, "<w:highlight w:val=\"{hl}\"/>");
+    }
+    if let Some(u) = props.kul.and_then(ooxml_underline) {
+        let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
+    }
+    emit_vert_align(inner, props.iss);
+    if props
+        .rtl
+        .is_some_and(|v| v.resolve(base.has(InheritedToggles::RTL)))
+    {
+        inner.push_str("<w:rtl/>");
+    }
+}
+
+fn emit_rpr_metrics(inner: &mut String, props: &CharProps) {
     if let Some(sp) = props.dxa_space {
         let _ = write!(inner, "<w:spacing w:val=\"{sp}\"/>");
     }
@@ -727,16 +789,6 @@ fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles
     }
     if let Some(hps_bi) = props.hps_bi {
         let _ = write!(inner, "<w:szCs w:val=\"{hps_bi}\"/>");
-    }
-    if let Some(hl) = props.highlight {
-        let _ = write!(inner, "<w:highlight w:val=\"{hl}\"/>");
-    }
-    if let Some(u) = props.kul.and_then(ooxml_underline) {
-        let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
-    }
-    emit_vert_align(inner, props.iss);
-    if props.rtl.is_some_and(|v| v.resolve(base.rtl)) {
-        inner.push_str("<w:rtl/>");
     }
 }
 

@@ -22,7 +22,7 @@ use crate::sprm::{
     ooxml_jc, ooxml_sect_type,
 };
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
-use crate::styles::{StyleDef, StyleKind, StyleSheet, make_style_id};
+use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -671,6 +671,29 @@ fn emit_ppr(
         props.line_spacing,
     );
     emit_indent(&mut inner, props.dxa_left, props.dxa_right, props.dxa_left1);
+    emit_ppr_tail(
+        &mut inner,
+        props,
+        mark_rpr,
+        (styles, fonts),
+        sect_break,
+        state,
+    );
+    if !inner.is_empty() {
+        xml.push_str("<w:pPr>");
+        xml.push_str(&inner);
+        xml.push_str("</w:pPr>");
+    }
+}
+
+fn emit_ppr_tail(
+    inner: &mut String,
+    props: &ParaProps,
+    mark_rpr: Option<&CharProps>,
+    (styles, fonts): (&StyleSheet, &FontTable),
+    sect_break: Option<(usize, &SectProps)>,
+    state: &EmitState,
+) {
     if props.contextual_spacing == Some(true) {
         inner.push_str("<w:contextualSpacing/>");
     }
@@ -684,15 +707,10 @@ fn emit_ppr(
     }
     if let Some(rpr) = mark_rpr {
         let base = styles.inherited_toggles(Some(props.istd), rpr.istd);
-        emit_rpr(&mut inner, rpr, fonts, styles, base);
+        emit_rpr(inner, rpr, fonts, styles, base);
     }
     if let Some((sect_idx, sect)) = sect_break {
-        emit_sect_pr(&mut inner, sect, sect_idx, state, true);
-    }
-    if !inner.is_empty() {
-        xml.push_str("<w:pPr>");
-        xml.push_str(&inner);
-        xml.push_str("</w:pPr>");
+        emit_sect_pr(inner, sect, sect_idx, state, true);
     }
 }
 
@@ -740,6 +758,12 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
 
 fn emit_frame_pr(xml: &mut String, f: &FrameProps) {
     xml.push_str("<w:framePr");
+    emit_frame_size_wrap(xml, f);
+    emit_frame_pos(xml, f);
+    xml.push_str("/>");
+}
+
+fn emit_frame_size_wrap(xml: &mut String, f: &FrameProps) {
     if let Some(w) = f.dxa_width
         && w > 0
     {
@@ -763,15 +787,21 @@ fn emit_frame_pr(xml: &mut String, f: &FrameProps) {
         let _ = write!(xml, " w:hSpace=\"{h}\"");
     }
     if let Some(wrap) = f.wrap {
-        let val = match wrap {
-            1 => "notBeside",
-            3 => "none",
-            4 => "tight",
-            5 => "through",
-            _ => "around",
-        };
-        let _ = write!(xml, " w:wrap=\"{val}\"");
+        let _ = write!(xml, " w:wrap=\"{}\"", frame_wrap_val(wrap));
     }
+}
+
+fn frame_wrap_val(wrap: u8) -> &'static str {
+    match wrap {
+        1 => "notBeside",
+        3 => "none",
+        4 => "tight",
+        5 => "through",
+        _ => "around",
+    }
+}
+
+fn emit_frame_pos(xml: &mut String, f: &FrameProps) {
     if let Some(pc) = f.pc {
         let h_anchor = match (pc >> 6) & 0x03 {
             0 => "text",
@@ -786,36 +816,43 @@ fn emit_frame_pr(xml: &mut String, f: &FrameProps) {
         let _ = write!(xml, " w:hAnchor=\"{h_anchor}\" w:vAnchor=\"{v_anchor}\"");
     }
     if let Some(x) = f.dxa_abs {
-        match x {
-            0 => xml.push_str(" w:xAlign=\"left\""),
-            -4 => xml.push_str(" w:xAlign=\"center\""),
-            -8 => xml.push_str(" w:xAlign=\"right\""),
-            -12 => xml.push_str(" w:xAlign=\"inside\""),
-            -16 => xml.push_str(" w:xAlign=\"outside\""),
-            v if v > 0 => {
-                let _ = write!(xml, " w:x=\"{}\"", v - 1);
-            }
-            v => {
-                let _ = write!(xml, " w:x=\"{v}\"");
-            }
-        }
+        emit_frame_coord(
+            xml,
+            "w:x",
+            x,
+            &[
+                (0, "left"),
+                (-4, "center"),
+                (-8, "right"),
+                (-12, "inside"),
+                (-16, "outside"),
+            ],
+        );
     }
     if let Some(y) = f.dya_abs {
-        match y {
-            -4 => xml.push_str(" w:yAlign=\"top\""),
-            -8 => xml.push_str(" w:yAlign=\"center\""),
-            -12 => xml.push_str(" w:yAlign=\"bottom\""),
-            -16 => xml.push_str(" w:yAlign=\"inside\""),
-            -20 => xml.push_str(" w:yAlign=\"outside\""),
-            v if v > 0 => {
-                let _ = write!(xml, " w:y=\"{}\"", v - 1);
-            }
-            v => {
-                let _ = write!(xml, " w:y=\"{v}\"");
-            }
-        }
+        emit_frame_coord(
+            xml,
+            "w:y",
+            y,
+            &[
+                (-4, "top"),
+                (-8, "center"),
+                (-12, "bottom"),
+                (-16, "inside"),
+                (-20, "outside"),
+            ],
+        );
     }
-    xml.push_str("/>");
+}
+
+fn emit_frame_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &str)]) {
+    if let Some(&(_, align)) = specials.iter().find(|&&(code, _)| code == raw) {
+        let _ = write!(xml, " {attr}Align=\"{align}\"");
+    } else if raw > 0 {
+        let _ = write!(xml, " {attr}=\"{}\"", raw - 1);
+    } else {
+        let _ = write!(xml, " {attr}=\"{raw}\"");
+    }
 }
 
 fn emit_spacing(
@@ -847,17 +884,21 @@ fn emit_spacing(
         let _ = write!(xml, " w:afterAutospacing=\"{}\"", u8::from(aa));
     }
     if let Some(ls) = line {
-        if ls.mult_linespace {
-            let val = ls.dya_line.max(0);
-            let _ = write!(xml, " w:line=\"{val}\" w:lineRule=\"auto\"");
-        } else if ls.dya_line < 0 {
-            let val = ls.dya_line.unsigned_abs();
-            let _ = write!(xml, " w:line=\"{val}\" w:lineRule=\"exact\"");
-        } else {
-            let _ = write!(xml, " w:line=\"{}\" w:lineRule=\"atLeast\"", ls.dya_line);
-        }
+        emit_line_spacing(xml, ls);
     }
     xml.push_str("/>");
+}
+
+fn emit_line_spacing(xml: &mut String, ls: LineSpacing) {
+    if ls.mult_linespace {
+        let val = ls.dya_line.max(0);
+        let _ = write!(xml, " w:line=\"{val}\" w:lineRule=\"auto\"");
+    } else if ls.dya_line < 0 {
+        let val = ls.dya_line.unsigned_abs();
+        let _ = write!(xml, " w:line=\"{val}\" w:lineRule=\"exact\"");
+    } else {
+        let _ = write!(xml, " w:line=\"{}\" w:lineRule=\"atLeast\"", ls.dya_line);
+    }
 }
 
 fn emit_indent(xml: &mut String, left: Option<i16>, right: Option<i16>, left1: Option<i16>) {
@@ -889,21 +930,7 @@ fn emit_sect_pr(
     include_break_type: bool,
 ) {
     xml.push_str("<w:sectPr>");
-    for hf in &state.sect_hf_refs {
-        if hf.section_idx == section_idx {
-            let tag = if hf.kind.is_header() {
-                "w:headerReference"
-            } else {
-                "w:footerReference"
-            };
-            let _ = write!(
-                xml,
-                "<{tag} w:type=\"{}\" r:id=\"{}\"/>",
-                hf.kind.ooxml_type(),
-                hf.rid
-            );
-        }
-    }
+    emit_sect_hf_refs(xml, section_idx, state);
     if include_break_type {
         let _ = write!(
             xml,
@@ -953,6 +980,24 @@ fn emit_sect_pr(
     }
     emit_doc_grid(xml, sect);
     xml.push_str("</w:sectPr>");
+}
+
+fn emit_sect_hf_refs(xml: &mut String, section_idx: usize, state: &EmitState) {
+    for hf in &state.sect_hf_refs {
+        if hf.section_idx == section_idx {
+            let tag = if hf.kind.is_header() {
+                "w:headerReference"
+            } else {
+                "w:footerReference"
+            };
+            let _ = write!(
+                xml,
+                "<{tag} w:type=\"{}\" r:id=\"{}\"/>",
+                hf.kind.ooxml_type(),
+                hf.rid
+            );
+        }
+    }
 }
 
 fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
@@ -1036,7 +1081,13 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
         xml.push_str(&ppr);
         xml.push_str("</w:pPr>");
     }
-    emit_rpr(xml, &lvl.char_props, fonts, styles, Default::default());
+    emit_rpr(
+        xml,
+        &lvl.char_props,
+        fonts,
+        styles,
+        InheritedToggles::default(),
+    );
     xml.push_str("</w:lvl>");
 }
 
