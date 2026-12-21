@@ -3108,6 +3108,23 @@ impl SingleUnderline {
     }
 }
 
+/// Whether a run's underline runs under the spaces at the end of a line, after its last
+/// visible glyph, when the document's compatibility option `w:ulTrailSpace` is `setting`: never
+/// on a target of `TrailingSpaceUnderline::Never`, and under the setting on a target of
+/// `TrailingSpaceUnderline::BySetting`.
+pub(in crate::layout) fn trailing_space_underline(
+    quirks: &Quirks,
+    setting: crate::styles::CompatFlag,
+) -> bool {
+    match quirks.trailing_space_underline {
+        crate::quirks::TrailingSpaceUnderline::Never => false,
+        // quirk: TrailingSpaceUnderline::BySetting (src/quirks.rs)
+        crate::quirks::TrailingSpaceUnderline::BySetting => {
+            setting == crate::styles::CompatFlag::On
+        }
+    }
+}
+
 /// The single underline of a run of a face of `size`, which is made for East Asian text when
 /// `east_asian` holds, in whole dots of `device`. On a target with
 /// `EastAsianUnderline::PixelDescent`, an East Asian face's line lies a share of its pixel

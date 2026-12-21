@@ -2387,7 +2387,9 @@ impl Layout<'_> {
             .collect()
     }
 
-    /// Records `run`'s background fill and underline segments into `marks`.
+    /// Records `run`'s background fill and underline segments into `marks`. The underline also
+    /// runs under the run's spaces at the line's end where the target and the document's
+    /// settings say so ([`decisions::trailing_space_underline`]).
     fn record_run_marks(
         &self,
         run: &RunBuilder,
@@ -2396,7 +2398,17 @@ impl Layout<'_> {
         baseline: Length,
         marks: &mut rules::LineMarks,
     ) {
+        let lined = decisions::trailing_space_underline(
+            &self.context.quirks,
+            self.settings.ul_trail_space,
+        )
+        .then(|| run.lined_span())
+        .flatten();
         let Some(span) = run.span() else {
+            // A run of spaces at the line's end only.
+            if let Some(lined) = lined {
+                self.record_run_underline(run, face, (lined, baseline), marks);
+            }
             return;
         };
         let band = self.run_background_band(origin, baseline, face);
@@ -2424,6 +2436,18 @@ impl Layout<'_> {
         } else {
             marks.break_run_border();
         }
+        self.record_run_underline(run, face, (lined.unwrap_or(span), baseline), marks);
+    }
+
+    /// Records the underline of `run` over `span` into `marks`, or its words' underlines, or a
+    /// break where its face has none.
+    fn record_run_underline(
+        &self,
+        run: &RunBuilder,
+        face: &Face,
+        (span, baseline): ((Length, Length), Length),
+        marks: &mut rules::LineMarks,
+    ) {
         let kind = face.lines.under;
         if kind == crate::props::Underline::None {
             marks.break_underline();
@@ -3238,6 +3262,9 @@ struct RunBuilder {
     /// The start of the first and the end of the last of its glyphs that do not trail the
     /// line's last visible one, if it has any.
     extent: Option<(Length, Length)>,
+    /// The start of the first and the end of the last of all its glyphs, those that trail the
+    /// line's last visible one too, if it has any.
+    lined: Option<(Length, Length)>,
     /// The span of each word of those glyphs: of each row of glyphs without white space.
     words: Vec<(Length, Length)>,
     /// Whether the last glyph was part of a word, so that the next one joins it.
@@ -3266,6 +3293,7 @@ impl RunBuilder {
             device_xs: Vec::new(),
             rights: Vec::new(),
             extent: None,
+            lined: None,
             words: Vec::new(),
             in_word: false,
             starts_with_space: false,
@@ -3304,6 +3332,18 @@ impl RunBuilder {
             SplitEdge::or(self.split.0, start),
             SplitEdge::or(self.split.1, end),
         );
+        (end > start).then_some((start, end))
+    }
+
+    /// The span of all its glyphs, those that trail the line's last visible one too, with its
+    /// edges inside split clusters where they end its extent, when it has some width.
+    fn lined_span(&self) -> Option<(Length, Length)> {
+        let (start, end) = self.lined?;
+        let start = SplitEdge::or(self.split.0, start);
+        let end = match self.extent {
+            Some((_, last)) if last >= end => SplitEdge::or(self.split.1, end),
+            _ => end,
+        };
         (end > start).then_some((start, end))
     }
 
@@ -3371,8 +3411,12 @@ impl RunBuilder {
 
     /// Widens the run's extent and its words by a glyph of the character `ch` that covers
     /// `place`, from its start to its end, unless it trails the line's last visible glyph
-    /// (`trailing`).
+    /// (`trailing`), and the span of all its glyphs in any case.
     fn widen(&mut self, ch: char, (x, end): (Length, Length), trailing: bool) {
+        self.lined = Some(
+            self.lined
+                .map_or((x, end), |(first, last)| (first.min(x), last.max(end))),
+        );
         if !trailing {
             if self.extent.is_none() {
                 self.starts_with_space = ch.is_whitespace();

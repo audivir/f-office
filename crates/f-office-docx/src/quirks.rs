@@ -1397,6 +1397,26 @@ pub enum UnderlineSize {
 }
 quirk!(UnderlineSize: Exact, WholePixels);
 
+/// Whether the underline of a run runs under the spaces at the end of a line, those after its
+/// last visible glyph, when the document sets the compatibility option `w:ulTrailSpace`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrailingSpaceUnderline {
+    /// Never: a run's underline ends at the line's last visible glyph whatever the document
+    /// sets. This keeps F-Office's drawing before the rule, rather than asserting a behavior of
+    /// the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Never,
+    /// When the document sets `w:ulTrailSpace`: then a run's underline also runs under its
+    /// spaces after the line's last visible glyph, over their advances.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    BySetting,
+}
+quirk!(TrailingSpaceUnderline: Never, BySetting);
+
 impl AutomaticHyphenation {
     /// The hyphenation language of a run's language tag (`w:lang w:val`), using configured
     /// `proofing` languages when present instead of the target's default language set, or
@@ -11781,6 +11801,8 @@ pub struct Quirks {
     pub(crate) underline_room: UnderlineRoom,
     /// See [`UnderlineSize`].
     pub(crate) underline_size: UnderlineSize,
+    /// See [`TrailingSpaceUnderline`].
+    pub(crate) trailing_space_underline: TrailingSpaceUnderline,
     /// See [`NumberForms`].
     pub(crate) number_forms: NumberForms,
     /// See [`PageBorderCorners`].
@@ -12266,6 +12288,7 @@ pub const NAMES: &[&str] = &[
     EastAsianUnderline::NAME,
     UnderlineRoom::NAME,
     UnderlineSize::NAME,
+    TrailingSpaceUnderline::NAME,
     NumberForms::NAME,
     PageBorderCorners::NAME,
     PageBorderSurround::NAME,
@@ -12768,6 +12791,7 @@ impl Quirks {
             east_asian_underline: one(variant)?,
             underline_room: one(variant)?,
             underline_size: one(variant)?,
+            trailing_space_underline: one(variant)?,
             number_forms: one(variant)?,
             page_border_corners: one(variant)?,
             page_border_surround: one(variant)?,
@@ -13238,6 +13262,7 @@ impl Quirks {
             |quirks| chosen(quirks.east_asian_underline),
             |quirks| chosen(quirks.underline_room),
             |quirks| chosen(quirks.underline_size),
+            |quirks| chosen(quirks.trailing_space_underline),
             |quirks| chosen(quirks.number_forms),
             |quirks| chosen(quirks.page_border_corners),
             |quirks| chosen(quirks.page_border_surround),

@@ -2130,6 +2130,11 @@ value = "Unbounded"
 [quirks.UnderlineSize]
 value = "Exact"
 
+# A run's underline ends at the line's last visible glyph whatever the document sets, F-Office's
+# drawing before the rule.
+[quirks.TrailingSpaceUnderline]
+value = "Never"
+
 # Labels, page numbers and note numbers in decimal digits where a number format writes other
 # signs, such as East Asian numerals.
 [quirks.NumberForms]

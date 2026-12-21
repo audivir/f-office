@@ -1876,6 +1876,9 @@ pub struct Settings {
     /// Whether `w:compat/w:wrapTrailSpaces` is set (ECMA-376 Part 4, 14.8.3.67), which wraps
     /// extra trailing spaces past the line width onto the next line below compatibility mode 15.
     pub(crate) wrap_trail_spaces: CompatFlag,
+    /// Whether `w:compat/w:ulTrailSpace` is set, the compatibility option that asks for the
+    /// underline of a run to run under its spaces at the end of a line too.
+    pub(crate) ul_trail_space: CompatFlag,
     /// Whether `w:compat/w:alignTablesRowByRow` is set (ECMA-376 Part 4, 14.8.3.2), which aligns
     /// each row's actual cell span independently of `w:gridBefore` and `w:gridAfter`.
     pub(crate) align_tables_row_by_row: CompatFlag,
@@ -2311,6 +2314,7 @@ impl Default for Settings {
             alt_kinsoku: AltKinsoku::Standard,
             shape_layout_like_ww8: ShapeLayoutLikeWw8::Off,
             wrap_trail_spaces: CompatFlag::Off,
+            ul_trail_space: CompatFlag::Off,
             align_tables_row_by_row: CompatFlag::Off,
             no_tab_hang_ind: CompatFlag::Off,
         }
@@ -2480,6 +2484,7 @@ impl Settings {
             alt_kinsoku: AltKinsoku::of(compat_on("useAltKinsokuLineBreakRules")),
             shape_layout_like_ww8: ShapeLayoutLikeWw8::read(doc, compat),
             wrap_trail_spaces: CompatFlag::of(compat_on("wrapTrailSpaces")),
+            ul_trail_space: CompatFlag::of(compat_on("ulTrailSpace")),
             align_tables_row_by_row: CompatFlag::of(compat_on("alignTablesRowByRow")),
             no_tab_hang_ind: CompatFlag::of(compat_on("noTabHangInd")),
         }
@@ -4069,6 +4074,22 @@ mod tests {
             super::CompatFlag::Off
         );
         assert_eq!(read("<w:wrapTrailSpaces/>"), super::CompatFlag::On);
+    }
+
+    #[test]
+    fn reads_ul_trail_space_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).ul_trail_space
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:ulTrailSpace w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:ulTrailSpace/>"), super::CompatFlag::On);
     }
 
     #[test]
