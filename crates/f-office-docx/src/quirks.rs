@@ -10379,14 +10379,40 @@ pub enum TableJoints {
     /// one side over, whose lines run through the joint while the other side's lines stop at
     /// its edge: at a T the side that runs on through the joint, at a cross the side whose
     /// lines span more across the joint and the horizontal side where both span the same, and
-    /// at a corner the horizontal side. Dashed sides and sides whose lines touch, as those of a
-    /// 3-D style do, cross.
+    /// at a corner the horizontal side. Sides whose lines touch, as those of a 3-D style do,
+    /// cross, and dashed sides cross unless [`DashedTableJoints::Joined`] joins them.
     ///
     /// - class: undocumented
     /// - status: derived
     Nested,
 }
 quirk!(TableJoints: Crossed, Nested);
+
+/// How a dashed side of a table's lines meets a side of more than one line at a joint, on a
+/// target whose lines nest or meet with one side over there ([`TableJoints::Nested`])
+/// (`layout/table/borders.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DashedTableJoints {
+    /// The dashed side crosses: the dashed line runs through the gaps of the other side, and
+    /// each line of the other side meets it in a junction square in the color of the line
+    /// across. This is F-Office's earlier drawing.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Crossed,
+    /// The dashed side meets the other side with one side over, as two sides that draw
+    /// different lines meet: at a T the side that runs on through the joint, at a corner the
+    /// side across, and at a cross the side of more than one line, however wide the dashed
+    /// line is. A dashed side that is over is cut at the joint and fills the joint's box in its
+    /// color; where a dashed line across starts at the bottom-left corner of a side down of
+    /// more than one line that ends there, its dashes run on from its start through the
+    /// corner with no square.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Joined,
+}
+quirk!(DashedTableJoints: Crossed, Joined);
 
 /// Which line gives the junction square where a table's single solid lines across and down meet,
 /// its color and its width, and the order in which a row draws its lines and squares
@@ -11839,6 +11865,8 @@ pub struct Quirks {
     pub(crate) box_corners: BoxCorners,
     /// See [`TableJoints`].
     pub(crate) table_joints: TableJoints,
+    /// See [`DashedTableJoints`].
+    pub(crate) dashed_table_joints: DashedTableJoints,
     /// See [`TableJunctionSquares`].
     pub(crate) table_junction_squares: TableJunctionSquares,
     /// See [`CellLineTies`].
@@ -12431,6 +12459,7 @@ pub const NAMES: &[&str] = &[
     LeadingBreakBorders::NAME,
     BoxCorners::NAME,
     TableJoints::NAME,
+    DashedTableJoints::NAME,
     TableJunctionSquares::NAME,
     CellLineTies::NAME,
     EndnoteSeparatorKeep::NAME,
@@ -12943,6 +12972,7 @@ impl Quirks {
             leading_break_borders: one(variant)?,
             box_corners: one(variant)?,
             table_joints: one(variant)?,
+            dashed_table_joints: one(variant)?,
             table_junction_squares: one(variant)?,
             cell_line_ties: one(variant)?,
             endnote_separator_keep: one(variant)?,
@@ -13423,6 +13453,7 @@ impl Quirks {
             |quirks| chosen(quirks.leading_break_borders),
             |quirks| chosen(quirks.box_corners),
             |quirks| chosen(quirks.table_joints),
+            |quirks| chosen(quirks.dashed_table_joints),
             |quirks| chosen(quirks.table_junction_squares),
             |quirks| chosen(quirks.cell_line_ties),
             |quirks| chosen(quirks.endnote_separator_keep),

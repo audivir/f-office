@@ -85,7 +85,7 @@ fn square(left: i64, top: i64) -> Junction {
 /// side, row by row, and keep the gap pieces of the lines across (row by row) and down (column
 /// by column).
 fn pattern(horizontal: &[DrawnLine], vertical: &[DrawnLine], above: &[Point]) -> [[bool; 2]; 4] {
-    let found = joints(horizontal, vertical, above);
+    let found = joints(horizontal, vertical, above, false);
     let squares = [100, 104]
         .map(|top| [100, 104].map(|left| square_color(&found, &square(left, top)).is_some()));
     let gaps_across = [100, 104].map(|top| keeps(&found, Some(1), edges(102, top, 104, top + 2)));
@@ -124,7 +124,7 @@ fn two_sides_that_draw_the_same_lines_nest_at_a_corner() {
         pattern(&horizontal, &vertical, &[]),
         [[true, true], [true, true], [true, false], [true, false]]
     );
-    let found = joints(&horizontal, &vertical, &[]);
+    let found = joints(&horizontal, &vertical, &[], false);
     assert!(keeps(&found, Some(1), edges(104, 100, 106, 102)));
 }
 
@@ -149,7 +149,7 @@ fn of_two_sides_that_differ_the_wider_or_the_running_one_is_over() {
         x: Length::from_units(x),
         y: Length::from_units(100),
     });
-    let found = joints(&horizontal, &wide, &above);
+    let found = joints(&horizontal, &wide, &above, false);
     assert!(!keeps(&found, Some(1), edges(100, 100, 104, 102)));
     assert!(keeps(&found, Some(2), edges(98, 102, 100, 104)));
     // At a T whose vertical side runs on, the vertical side is over.
@@ -169,7 +169,7 @@ fn single_lines_dashed_sides_and_lines_without_a_side_make_no_joint() {
     let one = [(100, 102)];
     let lines = across(1, border(4), (0, 200), &one);
     assert_eq!(
-        joints(&lines, &down(2, border(4), (100, 200), &one), &[]),
+        joints(&lines, &down(2, border(4), (100, 200), &one), &[], true),
         []
     );
     let mut dashed = across(1, border(4), (0, 200), &DOUBLE);
@@ -177,7 +177,12 @@ fn single_lines_dashed_sides_and_lines_without_a_side_make_no_joint() {
         line.dash = Some(crate::props::DashStyle::Dashed);
     }
     assert_eq!(
-        joints(&dashed, &down(2, border(4), (100, 200), &DOUBLE), &[]),
+        joints(
+            &dashed,
+            &down(2, border(4), (100, 200), &DOUBLE),
+            &[],
+            false
+        ),
         []
     );
     let unmarked: Vec<DrawnLine> = across(1, border(4), (0, 200), &DOUBLE)
@@ -185,8 +190,64 @@ fn single_lines_dashed_sides_and_lines_without_a_side_make_no_joint() {
         .map(|line| DrawnLine { side: None, ..line })
         .collect();
     assert_eq!(
-        joints(&unmarked, &down(2, border(4), (100, 200), &DOUBLE), &[]),
+        joints(
+            &unmarked,
+            &down(2, border(4), (100, 200), &DOUBLE),
+            &[],
+            true
+        ),
         []
     );
     assert!(keeps(&[], None, edges(0, 0, 1, 1)));
+}
+
+/// The lines of `lines` drawn as dashes, in red.
+fn dashed(lines: Vec<DrawnLine>) -> Vec<DrawnLine> {
+    lines
+        .into_iter()
+        .map(|line| DrawnLine {
+            dash: Some(crate::props::DashStyle::Dashed),
+            color: Rgb { r: 255, g: 0, b: 0 },
+            ..line
+        })
+        .collect()
+}
+
+#[test]
+fn a_side_of_two_lines_is_over_a_dashed_side_at_a_cross_however_wide() {
+    let horizontal = across(1, border(4), (0, 200), &DOUBLE);
+    // A line down 14 units wide spans more across the cross than the box of the two lines
+    // across, 6 units high.
+    let wide = [(96, 110)];
+    let gap = edges(96, 102, 110, 104);
+    // A solid side down is over, and its line crosses the gap between the lines across.
+    let solid = joints(
+        &horizontal,
+        &down(2, border(14), (0, 200), &wide),
+        &[],
+        true,
+    );
+    assert!(keeps(&solid, Some(2), gap));
+    // A dashed side down stops at the lines across, which run through.
+    let line = dashed(down(2, border(14), (0, 200), &wide));
+    assert!(!keeps(&joints(&horizontal, &line, &[], true), Some(2), gap));
+    // Without the joints of dashed sides, the dashed line crosses the gap.
+    assert_eq!(joints(&horizontal, &line, &[], false), []);
+}
+
+#[test]
+fn a_dashed_side_that_runs_on_through_a_t_is_over() {
+    // The two lines across start at a dashed line down at the table's edge.
+    let horizontal = across(1, border(4), (96, 200), &DOUBLE);
+    let line = dashed(down(2, border(2), (0, 200), &[(96, 98)]));
+    let found = joints(&horizontal, &line, &[], true);
+    // The dashed line runs through: its piece between the lines across stays, and the
+    // squares where the lines across meet it take its color.
+    assert!(keeps(&found, Some(2), edges(96, 102, 98, 104)));
+    let red = Rgb { r: 255, g: 0, b: 0 };
+    assert_eq!(square_color(&found, &square(96, 100)), Some(red));
+    assert_eq!(square_color(&found, &square(96, 104)), Some(red));
+    // Without the joints of dashed sides, the squares keep the color of the lines across.
+    let apart = joints(&horizontal, &line, &[], false);
+    assert_eq!(square_color(&apart, &square(96, 100)), Some(Rgb::default()));
 }

@@ -106,8 +106,8 @@ use crate::quirks::{
     CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
-    ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
-    ExactPageRowTop, ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing,
+    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline, EdgeShares,
+    EmfFrameSpan, ExactPageRowTop, ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing,
     FloatingBreakTop, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
     FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
     GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects,
@@ -4567,6 +4567,17 @@ pub(in crate::layout) fn nested_box_corners(quirks: &Quirks) -> bool {
 pub(in crate::layout) fn nested_table_joints(quirks: &Quirks) -> bool {
     // quirk: TableJoints::Nested (src/quirks.rs)
     quirks.table_joints == TableJoints::Nested
+}
+
+/// Whether a dashed side of a table's lines meets a side of more than one line at a joint with
+/// one side over, and a dashed line across runs on through the bottom-left corner where such a
+/// side down ends (`DashedTableJoints::Joined`); else the dashed side crosses the other.
+pub(in crate::layout) fn joined_dashed_table_joints(quirks: &Quirks) -> bool {
+    match quirks.dashed_table_joints {
+        DashedTableJoints::Crossed => false,
+        // quirk: DashedTableJoints::Joined (src/quirks.rs)
+        DashedTableJoints::Joined => true,
+    }
 }
 
 /// Whether the junction square where a table's single solid lines meet takes the color of the

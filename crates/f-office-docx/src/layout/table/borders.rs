@@ -2331,7 +2331,8 @@ impl Layout<'_> {
     }
 
     /// The joints of the lines `horizontal` across and `vertical` down whose sides have more
-    /// than one line, on a target whose lines nest at such a joint; none on another target.
+    /// than one line, on a target whose lines nest at such a joint, with the dashed sides where
+    /// the target joins those too; none on another target.
     fn nested_joints(
         &self,
         horizontal: &[DrawnLine],
@@ -2339,7 +2340,8 @@ impl Layout<'_> {
         above: &[Point],
     ) -> Vec<joints::Joint> {
         if decisions::nested_table_joints(&self.context.quirks) {
-            joints::joints(horizontal, vertical, above)
+            let dashed = decisions::joined_dashed_table_joints(&self.context.quirks);
+            joints::joints(horizontal, vertical, above, dashed)
         } else {
             Vec::new()
         }
@@ -2419,7 +2421,8 @@ impl Layout<'_> {
         let horizontal = joined(horizontal);
         let drawn = drawn_once(&vertical);
         let owned = decisions::owned_junction_squares(&self.context.quirks);
-        let squares = junctions(&horizontal, &drawn, above, owned);
+        let compound_corners = decisions::joined_dashed_table_joints(&self.context.quirks);
+        let squares = junctions(&horizontal, &drawn, above, (owned, compound_corners));
         let joints = self.nested_joints(&horizontal, &drawn, above);
         let order = SquareOrder::of(&squares);
         let rooms: Vec<Junction> = cell_cuts.iter().map(|cell_cut| cell_cut.room).collect();
@@ -3136,15 +3139,45 @@ fn merged_bottom_left_corner(
     j: Edges<Length>,
     v_ends: bool,
 ) -> bool {
-    let piece_dashed = matches!(
-        line.dash,
-        Some(DashStyle::Dotted | DashStyle::Dashed | DashStyle::DotDash | DashStyle::DotDotDash)
-    );
-    piece_dashed
+    piece_dashed(line.dash)
         && j.left <= line.edges.left
         && v_ends
         && j.bottom >= down.edges.bottom
         && (line.dash != down.dash || line.edges.height() != down.edges.width())
+}
+
+/// Whether the bottom-left corner where a dashed line across `line` starts and the line down
+/// `down` ends, one of the lines of a side of more than one line among `vertical`, is merged
+/// into `line`'s first dash run, as [`merged_bottom_left_corner`] merges the corner of a single
+/// line down: holds when `line` uses a piece-phased dash style and starts within the box of
+/// that side's lines, from the left edge of its first line to the right edge of its last.
+fn merged_compound_corner(
+    (line, down): (&DrawnLine, &DrawnLine),
+    j: Edges<Length>,
+    v_ends: bool,
+    vertical: &[DrawnLine],
+) -> bool {
+    let Some((number, _)) = down.side else {
+        return false;
+    };
+    let side = || {
+        vertical
+            .iter()
+            .filter(move |v| v.side.is_some_and(|(n, _)| n == number))
+            .map(|v| v.edges)
+    };
+    let within = side().map(|b| b.left).min() <= Some(line.edges.left)
+        && side().map(|b| b.right).max() > Some(line.edges.left);
+    piece_dashed(line.dash) && within && v_ends && j.bottom >= down.edges.bottom
+}
+
+/// Whether the dashes of `dash` start at each piece of a line: those of the dash styles but
+/// `dashSmallGap`, whose dashes are fixed to the page.
+const fn piece_dashed(dash: Option<DashStyle>) -> bool {
+    matches!(
+        dash,
+        Some(DashStyle::Dotted | DashStyle::Dashed | DashStyle::DotDash | DashStyle::DotDotDash)
+    )
 }
 
 /// The squares where horizontal and vertical lines meet, each with the number of times Word
@@ -3152,12 +3185,15 @@ fn merged_bottom_left_corner(
 /// edge and top are in `above` runs on from the row above. Where `owned`
 /// (`TableJunctionSquares::Owned`), the square of two single lines (solid or dashed) is the one
 /// of the line that owns their joint ([`owned_square`]); else, and for compound lines, it is the
-/// box where the two lines cross, in the color of the line across.
+/// box where the two lines cross, in the color of the line across. Where `compound_corners`
+/// (`DashedTableJoints::Joined`), the squares of a dashed line across at the bottom-left corner
+/// where a side of more than one line ends are merged into its dashes
+/// ([`merged_compound_corner`]).
 fn junctions(
     horizontal: &[DrawnLine],
     vertical: &[DrawnLine],
     above: &[Point],
-    owned: bool,
+    (owned, compound_corners): (bool, bool),
 ) -> Vec<Junction> {
     let mut squares: Vec<Junction> = Vec::new();
     let mut seen = HashSet::new();
@@ -3191,12 +3227,12 @@ fn junctions(
             } else {
                 (j, line.color, line.piece().map(|(s, sz)| (s, sz, true)))
             };
-            let count =
-                if single_across && single && merged_bottom_left_corner((line, down), j, v_ends) {
-                    0
-                } else {
-                    ends.max(1)
-                };
+            let merged = if single {
+                single_across && merged_bottom_left_corner((line, down), j, v_ends)
+            } else {
+                compound_corners && merged_compound_corner((line, down), j, v_ends, vertical)
+            };
+            let count = if merged { 0 } else { ends.max(1) };
             squares.push(Junction {
                 edges,
                 color,
@@ -3226,13 +3262,7 @@ fn push_vmerge_row_band_caps(
     squares: &mut Vec<Junction>,
 ) {
     for down in vertical {
-        let piece_dashed = matches!(
-            down.dash,
-            Some(
-                DashStyle::Dotted | DashStyle::Dashed | DashStyle::DotDash | DashStyle::DotDotDash
-            )
-        );
-        if !piece_dashed || !single_line(down) {
+        if !piece_dashed(down.dash) || !single_line(down) {
             continue;
         }
         let v = down.edges;

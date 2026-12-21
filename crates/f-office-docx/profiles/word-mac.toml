@@ -1962,6 +1962,10 @@ value = "Crossed"
 [quirks.TableJoints]
 value = "Crossed"
 
+# A dashed side crosses a side of more than one line.
+[quirks.DashedTableJoints]
+value = "Crossed"
+
 # The junction square where a table's single solid lines meet is the box where they cross, in the
 # color of the line across, and a row draws its lines across, its lines down, then its squares.
 [quirks.TableJunctionSquares]

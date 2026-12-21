@@ -2365,6 +2365,11 @@ value = "Nested"
 [quirks.TableJoints]
 value = "Nested"
 
+# A dashed side meets a side of more than one line with one side over: at a T the side that runs
+# on, at a corner the side across, and at a cross the side of more than one line.
+[quirks.DashedTableJoints]
+value = "Joined"
+
 # Where a table's single solid lines meet, the junction square takes the color of the line that
 # owns the joint, and where the line across owns a joint that it runs on through, the square
 # starts at the line down's left edge and is as wide as the line across is thick. A row draws its

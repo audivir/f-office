@@ -608,7 +608,7 @@ fn squares_of(
     down: &super::DrawnLine,
     owned: bool,
 ) -> Vec<([i64; 4], f_office_paint::Rgb, usize)> {
-    super::junctions(&[*across], &[*down], &[], owned)
+    super::junctions(&[*across], &[*down], &[], (owned, false))
         .into_iter()
         .map(|j| {
             let e = j.edges;
@@ -774,7 +774,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
         dash: Some(DashStyle::DotDash),
         ..solid(2, [0, 0, 18, 418], LIGHT)
     };
-    let merged = super::junctions(&[bot], &[left_diff], &[], true);
+    let merged = super::junctions(&[bot], &[left_diff], &[], (true, false));
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].count, 0);
     // Horizontal bottom stays uncut at the merged corner and keeps its outer left start without lead.
@@ -788,7 +788,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
     let v_pieces = super::cut(left_diff.edges, &order, Direction::Down);
     assert_eq!(v_pieces[0].bottom, bot.edges.top);
     // Matching dash style & width (even with different color) keeps the corner square.
-    let kept = super::junctions(&[bot], &[left_same], &[], true);
+    let kept = super::junctions(&[bot], &[left_same], &[], (true, false));
     assert_eq!(kept[0].count, 2);
 }
 
@@ -807,13 +807,16 @@ fn dashed_vertical_continuing_beside_vmerge_gets_row_band_cap() {
         x: Length::from_units(0),
         y: Length::from_units(200),
     }];
-    let squares = super::junctions(&[inside_h], &[left], &above, true);
+    let squares = super::junctions(&[inside_h], &[left], &above, (true, false));
     assert_eq!(squares.len(), 1);
     assert_eq!(squares[0].color, LIGHT);
     assert_eq!(squares[0].edges.top.units(), 200);
     assert_eq!(squares[0].edges.bottom.units(), 212);
     // Without a horizontal border band in the row, no cap is emitted.
-    assert_eq!(super::junctions(&[], &[left], &above, true).len(), 0);
+    assert_eq!(
+        super::junctions(&[], &[left], &above, (true, false)).len(),
+        0
+    );
 }
 
 #[test]

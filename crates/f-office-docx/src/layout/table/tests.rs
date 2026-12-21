@@ -24,6 +24,7 @@ use crate::{ChosenFace, Fonts};
 mod cell_drawings;
 mod cell_room;
 mod clips;
+mod dashed_joints;
 mod dashes;
 mod depth_shades;
 mod diagonals;

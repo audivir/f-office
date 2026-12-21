@@ -85,34 +85,40 @@ fn sides(lines: &[DrawnLine]) -> Vec<Side<'_>> {
 }
 
 /// The joints of the horizontal lines `horizontal` and the vertical lines `vertical` of a row,
-/// where a side of more than one line meets another side. A vertical line whose left edge and
-/// top are in `above` runs on from the row above.
+/// where a side of more than one line meets another side, a dashed one too where `dashed`. A
+/// vertical line whose left edge and top are in `above` runs on from the row above.
 pub(super) fn joints(
     horizontal: &[DrawnLine],
     vertical: &[DrawnLine],
     above: &[Point],
+    dashed: bool,
 ) -> Vec<Joint> {
     let down = sides(vertical);
     sides(horizontal)
         .iter()
-        .flat_map(|across| down.iter().filter_map(|side| joint(across, side, above)))
+        .flat_map(|across| {
+            down.iter()
+                .filter_map(|side| joint(across, side, above, dashed))
+        })
         .collect()
 }
 
+/// Whether the lines of `side` are drawn as dashes.
+fn dashed(side: &Side<'_>) -> bool {
+    side.lines.iter().any(|line| line.dash.is_some())
+}
+
 /// The joint of the horizontal side `across` and the vertical side `down`, where one of them
-/// has more than one line, neither is dashed nor has lines that touch, each side's lines run
-/// over the same length, and both run over the whole box where their lines cross. A side runs
-/// on in an arm where its lines reach past the box by more than the box's size along them, or,
-/// up, where a line runs on from the row above (`above`).
-fn joint(across: &Side<'_>, down: &Side<'_>, above: &[Point]) -> Option<Joint> {
+/// has more than one line, neither has lines that touch nor, unless `with_dashes`, is dashed,
+/// each side's lines run over the same length, and both run over the whole box where their
+/// lines cross. A side runs on in an arm where its lines reach past the box by more than the
+/// box's size along them, or, up, where a line runs on from the row above (`above`).
+fn joint(across: &Side<'_>, down: &Side<'_>, above: &[Point], with_dashes: bool) -> Option<Joint> {
+    let dashes = (dashed(across), dashed(down));
     if across.lines.len() < 2 && down.lines.len() < 2
         || across.border.touches()
         || down.border.touches()
-        || across
-            .lines
-            .iter()
-            .chain(&down.lines)
-            .any(|line| line.dash.is_some())
+        || !with_dashes && dashes != (false, false)
     {
         return None;
     }
@@ -171,7 +177,7 @@ fn joint(across: &Side<'_>, down: &Side<'_>, above: &[Point]) -> Option<Joint> {
     let inked = if across.border.draws_like(&down.border) {
         nested(&rows, &columns, arms, edges)
     } else {
-        over(&rows, &columns, arms, edges)
+        over(&rows, &columns, across_over(arms, edges, dashes), edges)
     };
     Some(Joint {
         sides: (across.number, down.number),
@@ -300,22 +306,33 @@ fn nested(
     inked
 }
 
-/// The inked rectangles of a joint of two sides that draw different lines, whose lines `rows`
-/// and `columns` cross in the box `edges`: one side is over, and its lines cross the whole box.
-/// At a T, the side that runs on through the joint is over; at a cross, the side whose lines
-/// span more across it, the horizontal side where both span as much; at a corner, the
+/// Whether the horizontal side is over at a joint of two sides that draw different lines, with
+/// the arms `arms` and the box `edges`, where `dashes` says whether the side across and the side
+/// down are dashed. At a T, the side that runs on through the joint is over; at a cross, the
+/// side of more than one line where the other side is dashed, else the side whose lines span
+/// more across the joint, the horizontal side where both span as much; at a corner, the
 /// horizontal side.
+fn across_over(arms: Arms, edges: Edges<Length>, dashes: (bool, bool)) -> bool {
+    if arms.across == [true; 2] && arms.down == [true; 2] {
+        match dashes {
+            (true, false) => false,
+            (false, true) => true,
+            _ => edges.height() >= edges.width(),
+        }
+    } else {
+        arms.down != [true; 2]
+    }
+}
+
+/// The inked rectangles of a joint of two sides that draw different lines, whose lines `rows`
+/// and `columns` cross in the box `edges`: the side across where `across_over`, else the side
+/// down, is over, and its lines cross the whole box.
 fn over(
     rows: &[Band],
     columns: &[Band],
-    arms: Arms,
+    across_over: bool,
     edges: Edges<Length>,
 ) -> Vec<(Edges<Length>, Rgb)> {
-    let across_over = if arms.across == [true; 2] && arms.down == [true; 2] {
-        edges.height() >= edges.width()
-    } else {
-        arms.down != [true; 2]
-    };
     if across_over {
         rows.iter()
             .map(|&((top, bottom), color)| {
