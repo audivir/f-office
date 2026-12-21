@@ -9790,7 +9790,7 @@ mod tests {
 
     #[test]
     fn kerned_pair_includes_simplified_middle_dot() {
-        use super::EastAsianScript::{Japanese, Simplified, Traditional};
+        use super::EastAsianScript::{Simplified, Traditional};
         assert_eq!(
             super::kerned_pair('）', '\u{00B7}', Some(Simplified), Some(Simplified)),
             Some(super::KernedMark::Left)
@@ -9807,23 +9807,36 @@ mod tests {
             super::kerned_pair('\u{00B7}', '（', Some(Traditional), Some(Traditional)),
             None
         );
-        // Cross-run pairs classify each mark under its own East Asian script.
-        assert_eq!(
-            super::kerned_pair('）', '・', Some(Traditional), Some(Japanese)),
-            Some(super::KernedMark::Left)
-        );
-        assert_eq!(
-            super::kerned_pair('）', '・', Some(Japanese), Some(Traditional)),
-            None
-        );
-        assert_eq!(
-            super::kerned_pair('：', '。', Some(Simplified), Some(Japanese)),
-            Some(super::KernedMark::Left)
-        );
-        assert_eq!(
-            super::kerned_pair('：', '。', Some(Japanese), Some(Simplified)),
-            None
-        );
+    }
+
+    #[test]
+    fn kerned_pair_uses_each_glyphs_own_script() {
+        use super::EastAsianScript::{Japanese, Simplified, Traditional};
+        let cases = [
+            (
+                '）',
+                '・',
+                Some(Traditional),
+                Some(Japanese),
+                Some(super::KernedMark::Left),
+            ),
+            ('）', '・', Some(Japanese), Some(Traditional), None),
+            (
+                '：',
+                '。',
+                Some(Simplified),
+                Some(Japanese),
+                Some(super::KernedMark::Left),
+            ),
+            ('：', '。', Some(Japanese), Some(Simplified), None),
+        ];
+        for (l, r, ls, rs, want) in cases {
+            assert_eq!(
+                super::kerned_pair(l, r, ls, rs),
+                want,
+                "{l}{r} {ls:?}/{rs:?}"
+            );
+        }
     }
 
     #[test]
