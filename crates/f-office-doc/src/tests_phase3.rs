@@ -2163,3 +2163,276 @@ fn normalizes_localized_plcflld_keywords_default_odraw_fill_stroke_and_floating_
     );
     Ok(())
 }
+
+fn build_fopt_with_complex(simple: &[(u16, u32)], complex: &[(u16, &[u8])]) -> Vec<u8> {
+    let total = u16::try_from(simple.len() + complex.len()).unwrap_or(0);
+    let mut body = Vec::new();
+    for &(pid, val) in simple {
+        body.extend_from_slice(&pid.to_le_bytes());
+        body.extend_from_slice(&val.to_le_bytes());
+    }
+    for &(pid, raw) in complex {
+        let opid = pid | 0x8000;
+        body.extend_from_slice(&opid.to_le_bytes());
+        body.extend_from_slice(&u32::try_from(raw.len()).unwrap_or(0).to_le_bytes());
+    }
+    for &(_, raw) in complex {
+        body.extend_from_slice(raw);
+    }
+    odraw_record(3, total, 0xF00B, &body)
+}
+
+fn build_doc8_inline_picf_with_fopt_crop() -> Vec<u8> {
+    let png = build_tiny_png([0xC0, 0x20, 0x40]);
+    // Minimal OfficeArtBlipPNG (0xF01E, instance 0x6E0): 16B UID + 1B tag + PNG bytes.
+    let mut blip_body = vec![0u8; 17];
+    blip_body[16] = 0xFF;
+    blip_body.extend_from_slice(&png);
+    let blip = odraw_record(0, 0x06E0, 0xF01E, &blip_body);
+
+    // Inline SpContainer (0xF004): FSP (msospt=75, flipH=0x40), FOPT (cropT/B/L/R, pib=1, rot=90deg), Blip.
+    let mut fsp = Vec::with_capacity(8);
+    fsp.extend_from_slice(&1026u32.to_le_bytes());
+    fsp.extend_from_slice(&0x0000_0A40u32.to_le_bytes()); // fHaveSpt | fHaveAnchor | fFlipH
+    let mut sp_body = odraw_record(2, 75, 0xF00A, &fsp);
+    sp_body.extend_from_slice(&build_fopt_with_complex(
+        &[
+            (0x0004, 90 << 16), // 90 deg rotation (fixed 16.16)
+            (0x0100, 0x199A),   // cropFromTop ~= 10%
+            (0x0101, 0x3333),   // cropFromBottom ~= 20%
+            (0x0102, 0x0CCD),   // cropFromLeft ~= 5%
+            (0x0103, 0x2666),   // cropFromRight ~= 15%
+            (0x0104, 1),        // pib = 1
+        ],
+        &[],
+    ));
+    sp_body.extend_from_slice(&blip);
+    let sp_container = odraw_record(0x0F, 0, 0xF004, &sp_body);
+
+    // 68-byte PICF header with mm=0x0064 (MM_SHAPEFILE) and zero legacy header crop bytes.
+    let mut picf = vec![0u8; 68];
+    let total_len = u32::try_from(68 + sp_container.len()).unwrap_or(68);
+    picf[0..4].copy_from_slice(&total_len.to_le_bytes());
+    picf[4..6].copy_from_slice(&68u16.to_le_bytes());
+    picf[6..8].copy_from_slice(&0x0064u16.to_le_bytes());
+    picf[28..30].copy_from_slice(&2000u16.to_le_bytes()); // dxaGoal
+    picf[30..32].copy_from_slice(&1000u16.to_le_bytes()); // dyaGoal
+    picf[32..34].copy_from_slice(&1000u16.to_le_bytes()); // mx
+    picf[34..36].copy_from_slice(&1000u16.to_le_bytes()); // my
+    picf.extend_from_slice(&sp_container);
+    picf
+}
+
+fn build_doc8_dgg_and_spa() -> (Vec<u8>, Vec<u8>) {
+    // Shape 1 (spid=1025, msospt=1 rect): 50% fill opacity, thinThick compound line, sysDash.
+    let sp1 = build_sp_container(
+        1025,
+        1,
+        &[
+            (0x0181, 0x0000_00FF), // red fill
+            (0x0182, 0x0000_8000), // 50% fillOpacity
+            (0x01C0, 0x00FF_0000), // blue line
+            (0x01CB, 38_100),      // 3 pt
+            (0x01CD, 3),           // thinThick
+            (0x01D6, 1),           // sysDash
+        ],
+    );
+    // Shape 2 (spid=1026, msospt=136 plain WordArt / watermark): "DRAFT" in Arial at 50% opacity.
+    let mut fsp2 = Vec::with_capacity(8);
+    fsp2.extend_from_slice(&1026u32.to_le_bytes());
+    fsp2.extend_from_slice(&0x0000_0A00u32.to_le_bytes());
+    let mut sp2_body = odraw_record(2, 136, 0xF00A, &fsp2);
+    let draft_u16: Vec<u8> = "DRAFT\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let arial_u16: Vec<u8> = "Arial\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    sp2_body.extend_from_slice(&build_fopt_with_complex(
+        &[
+            (0x0004, 315 << 16),   // 315 deg
+            (0x0181, 0x00C0_C0C0), // silver fill
+            (0x0182, 0x0000_8000), // 50% opacity
+        ],
+        &[(0x00C0, &draft_u16), (0x00C5, &arial_u16)],
+    ));
+    let sp2 = odraw_record(0x0F, 0, 0xF004, &sp2_body);
+
+    let mut spgr_body = sp1;
+    spgr_body.extend_from_slice(&sp2);
+    let dg = odraw_record(0x0F, 0, 0xF002, &odraw_record(0x0F, 0, 0xF003, &spgr_body));
+
+    // PlcSpaMom: CP 5 -> spid 1025, CP 6 -> spid 1026.
+    let mut plc_spa = Vec::new();
+    for cp in [5u32, 6, 8] {
+        plc_spa.extend_from_slice(&cp.to_le_bytes());
+    }
+    for (spid, behind) in [(1025i32, false), (1026, true)] {
+        let mut anchor_rec = vec![0u8; 26];
+        anchor_rec[0..4].copy_from_slice(&spid.to_le_bytes());
+        anchor_rec[12..16].copy_from_slice(&2880i32.to_le_bytes());
+        anchor_rec[16..20].copy_from_slice(&1440i32.to_le_bytes());
+        if behind {
+            anchor_rec[20..22].copy_from_slice(&0x4000u16.to_le_bytes());
+        }
+        plc_spa.extend_from_slice(&anchor_rec);
+    }
+    (dg, plc_spa)
+}
+
+fn build_doc8_synthetic_repro() -> Vec<u8> {
+    // Word 97 DOP (500 bytes < 520) with explicit dxaTab = 0.
+    let mut dop_ww8 = vec![0u8; 500];
+    dop_ww8[10..12].copy_from_slice(&0u16.to_le_bytes());
+
+    let (dgg_info, plc_spa) = build_doc8_dgg_and_spa();
+    let picf_data = build_doc8_inline_picf_with_fopt_crop();
+
+    // Text layout (UTF-16, 2 bytes/char):
+    // CP 0..2: "A\r" (Shd pct20 with auto fill)
+    // CP 2..4: "B\r" (Shd solid with cvFore=112233, auto fill)
+    // CP 4..8: "\x01\x08\x08\r" (inline pic @0, float shape @1025, float WordArt @1026)
+    // CP 8..10: "C\r" (Shd80 pct10 with auto fill)
+    let text = "A\rB\r\x01\x08\x08\rC\r".to_owned();
+
+    // sprmPShd (0xC64D): 10B Shd = cvFore(auto) + cvBack(auto) + ipat(4 = pct20)
+    let mut shd_pct20 = vec![0x4D, 0xC6, 10];
+    shd_pct20.extend_from_slice(&0xFF00_0000u32.to_le_bytes());
+    shd_pct20.extend_from_slice(&0xFF00_0000u32.to_le_bytes());
+    shd_pct20.extend_from_slice(&4u16.to_le_bytes());
+
+    // sprmPShd (0xC64D): cvFore=112233 + cvBack(auto) + ipat(1 = solid)
+    let mut shd_solid = vec![0x4D, 0xC6, 10];
+    shd_solid.extend_from_slice(&0x0033_2211u32.to_le_bytes());
+    shd_solid.extend_from_slice(&0xFF00_0000u32.to_le_bytes());
+    shd_solid.extend_from_slice(&1u16.to_le_bytes());
+
+    // sprmPShd80 (0x442D): icoFore=0, icoBack=0, ipat=3 (pct10) -> 3 << 10 = 0x0C00
+    let mut shd80_pct10 = vec![0x2D, 0x44];
+    shd80_pct10.extend_from_slice(&0x0C00u16.to_le_bytes());
+
+    // CHPX for inline picture at CP 4 (byte 8..10): sprmCFSpec=1 + sprmCPicLocation=0.
+    let mut pic_chpx = vec![0x55, 0x08, 1, 0x03, 0x6A];
+    pic_chpx.extend_from_slice(&0u32.to_le_bytes());
+
+    DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16(text),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 4,
+                istd: 0,
+                grpprl: shd_pct20,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 4,
+                rel_end: 8,
+                istd: 0,
+                grpprl: shd_solid,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 16,
+                rel_end: 20,
+                istd: 0,
+                grpprl: shd80_pct10,
+            },
+        ],
+        chpx_runs: vec![crate::builder::ChpxSpec {
+            rel_start: 8,
+            rel_end: 10,
+            grpprl: pic_chpx,
+        }],
+        extra: ExtraStories {
+            data_stream: picf_data,
+            raw_tables: vec![(31, dop_ww8), (40, plc_spa), (50, dgg_info)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn decodes_shading_patterns_inline_fopt_crop_ww8_dop_zero_tab_and_odraw_style_wordart()
+-> Result<(), String> {
+    let docx = to_docx(&build_doc8_synthetic_repro()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let settings_xml = read_part(&docx, "word/settings.xml")?;
+
+    for (needle, msg) in [
+        (
+            "<w:defaultTabStop w:val=\"0\"/>",
+            "explicit dxaTab=0 must be preserved",
+        ),
+        (
+            "<w:doNotUseHTMLParagraphAutoSpacing/>",
+            "pre-Word-2000 Dop (<520B) must emit doNotUseHTMLParagraphAutoSpacing",
+        ),
+        (
+            "<w:shapeLayoutLikeWW8/>",
+            "pre-Word-2000 Dop (<520B) must emit shapeLayoutLikeWW8",
+        ),
+        (
+            "<w:useWord97LineBreakRules/>",
+            "pre-Word-2000 Dop (<520B) must emit useWord97LineBreakRules",
+        ),
+    ] {
+        assert!(settings_xml.contains(needle), "{msg}: {settings_xml}");
+    }
+    for (needle, msg) in [
+        (
+            "<w:shd w:val=\"pct20\" w:color=\"auto\" w:fill=\"auto\"/>",
+            "Shd ipat=4 with auto fill must emit pct20",
+        ),
+        (
+            "<w:shd w:val=\"solid\" w:color=\"112233\" w:fill=\"auto\"/>",
+            "Shd ipat=1 solid must preserve cvFore",
+        ),
+        (
+            "<w:shd w:val=\"pct10\" w:color=\"auto\" w:fill=\"auto\"/>",
+            "Shd80 ipat=3 with auto fill must emit pct10",
+        ),
+        (
+            "<a:srcRect l=\"5000\" t=\"10000\" r=\"14999\" b=\"19999\"/>",
+            "inline PICF FOPT crop must be emitted",
+        ),
+        (
+            "rot=\"5400000\" flipH=\"1\"",
+            "inline PICF FOPT rotation and flip must be emitted",
+        ),
+        (
+            "<a:srgbClr val=\"FF0000\"><a:alpha val=\"50000\"/></a:srgbClr>",
+            "ODRAW fillOpacity must emit a:alpha",
+        ),
+        (
+            "<a:ln w=\"38100\" cmpd=\"thinThick\">",
+            "ODRAW lineStyle must emit cmpd",
+        ),
+        (
+            "<a:prstDash val=\"sysDash\"/>",
+            "ODRAW lineDashing must emit prstDash",
+        ),
+        (
+            "type=\"#_x0000_t136\"",
+            "msospt=136 WordArt must emit VML t136 shape",
+        ),
+        ("fillcolor=\"#C0C0C0\"", "VML WordArt must emit fillcolor"),
+        (
+            "<v:fill opacity=\"0.5000\"/>",
+            "VML WordArt must emit v:fill opacity",
+        ),
+        (
+            "font-family:&quot;Arial&quot;",
+            "VML WordArt must emit gtextFont",
+        ),
+        ("string=\"DRAFT\"", "VML WordArt must emit gtextUNICODE"),
+    ] {
+        assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");
+    }
+    Ok(())
+}
