@@ -111,6 +111,13 @@ fn emit_tbl_pr(
         if let Some(ref borders) = p.borders {
             emit_table_borders(xml, borders);
         }
+        if let Some(ref shd) = p.shading {
+            let _ = write!(
+                xml,
+                "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+                shd.fill
+            );
+        }
         if let Some(autofit) = p.autofit {
             let mode = if autofit { "autofit" } else { "fixed" };
             let _ = write!(xml, "<w:tblLayout w:type=\"{mode}\"/>");
@@ -552,7 +559,11 @@ fn emit_cell(
 
 fn emit_tc_pr(xml: &mut String, def: Option<&CellDef>, span: usize, width: Option<u32>) {
     let mut inner = String::new();
-    if let Some(w) = width {
+    if span == 1
+        && let Some(pw) = def.and_then(|d| d.pref_width)
+    {
+        let _ = write!(inner, "<w:tcW w:w=\"{}\" w:type=\"{}\"/>", pw.w, pw.kind);
+    } else if let Some(w) = width {
         let _ = write!(inner, "<w:tcW w:w=\"{w}\" w:type=\"dxa\"/>");
     }
     if span > 1 {
@@ -588,6 +599,9 @@ fn emit_tc_def_props(inner: &mut String, d: &CellDef) {
     emit_margins_element(inner, "w:tcMar", &d.margins);
     if let Some(dir) = d.text_dir {
         let _ = write!(inner, "<w:textDirection w:val=\"{dir}\"/>");
+    }
+    if d.fit_text {
+        inner.push_str("<w:tcFitText/>");
     }
     if let Some(va) = ooxml_valign(d.vert_align) {
         let _ = write!(inner, "<w:vAlign w:val=\"{va}\"/>");

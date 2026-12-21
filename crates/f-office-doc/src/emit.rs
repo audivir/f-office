@@ -714,6 +714,7 @@ fn emit_ppr_text_flags(inner: &mut String, props: &ParaProps) {
         ("w:bidi", props.bidi),
         ("w:adjustRightInd", props.adjust_right_ind),
         ("w:snapToGrid", props.snap_to_grid),
+        ("w:mirrorIndents", props.mirror_indents),
     ] {
         if let Some(v) = flag {
             if v {
@@ -1019,7 +1020,7 @@ fn emit_sect_pr(
         );
     }
     emit_sect_page_geom(xml, sect);
-    emit_page_borders(xml, &sect.page_borders);
+    emit_page_borders(xml, &sect.page_borders, sect.pgb_prop);
     emit_sect_pg_num_type(xml, sect);
     emit_sect_cols(xml, sect);
     if let Some(va) = sect.vjc.and_then(ooxml_sect_vjc) {
@@ -1062,11 +1063,33 @@ fn emit_sect_page_geom(xml: &mut String, sect: &SectProps) {
     );
 }
 
-fn emit_page_borders(xml: &mut String, b: &CellBorders) {
+fn emit_page_borders(xml: &mut String, b: &CellBorders, pgb_prop: Option<u16>) {
     if b.top.is_none() && b.left.is_none() && b.bottom.is_none() && b.right.is_none() {
         return;
     }
-    xml.push_str("<w:pgBorders>");
+    xml.push_str("<w:pgBorders");
+    if let Some(prop) = pgb_prop {
+        let display = match prop & 0x07 {
+            1 => "firstPage",
+            2 => "notFirstPage",
+            _ => "allPages",
+        };
+        let z_order = if ((prop >> 3) & 0x03) == 1 {
+            "back"
+        } else {
+            "front"
+        };
+        let offset_from = if ((prop >> 5) & 0x07) == 1 {
+            "page"
+        } else {
+            "text"
+        };
+        let _ = write!(
+            xml,
+            " w:zOrder=\"{z_order}\" w:display=\"{display}\" w:offsetFrom=\"{offset_from}\""
+        );
+    }
+    xml.push('>');
     emit_border(xml, "w:top", b.top.as_ref());
     emit_border(xml, "w:left", b.left.as_ref());
     emit_border(xml, "w:bottom", b.bottom.as_ref());

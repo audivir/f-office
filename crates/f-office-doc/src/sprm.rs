@@ -250,6 +250,7 @@ pub(crate) struct ParaProps {
     pub(crate) auto_space_de: Option<bool>,
     pub(crate) auto_space_dn: Option<bool>,
     pub(crate) adjust_right_ind: Option<bool>,
+    pub(crate) mirror_indents: Option<bool>,
     pub(crate) snap_to_grid: Option<bool>,
     pub(crate) bidi: Option<bool>,
     /// Vertical font alignment on line (`sprmPWAlignFont`, `0x4439`).
@@ -382,8 +383,9 @@ pub(crate) struct SectProps {
     pub(crate) dxt_char_space: Option<i32>,
     /// Document grid mode (`sprmSClm`, `0x5032`: 0=default, 1=linesAndChars, 2=lines, 3=snapToChars).
     pub(crate) clm: Option<u16>,
-    /// Page borders (`sprmSBrc*`).
+    /// Page borders (`sprmSBrc*`) and properties (`sprmSPgbProp`, `0x522F`).
     pub(crate) page_borders: CellBorders,
+    pub(crate) pgb_prop: Option<u16>,
 }
 
 impl Default for SectProps {
@@ -412,6 +414,7 @@ impl Default for SectProps {
             dxt_char_space: None,
             clm: None,
             page_borders: CellBorders::default(),
+            pgb_prop: None,
         }
     }
 }
@@ -748,6 +751,7 @@ impl ParaProps {
             0x2437 => &mut self.auto_space_de,
             0x2438 => &mut self.auto_space_dn,
             0x2441 => &mut self.bidi,
+            0x2447 => &mut self.mirror_indents,
             0x2448 => &mut self.adjust_right_ind,
             0x245B => &mut self.before_auto,
             0x245C => &mut self.after_auto,
@@ -890,6 +894,7 @@ impl SectProps {
                 read_u8(op, 0, "sprmSFEvenlySpaced").is_ok_and(|b| b == 0),
             ),
             0xF203 | 0xF204 => self.apply_col_metric(sprm.opcode == 0xF203, op),
+            0x522F => self.pgb_prop = read_u16(op, 0, "sprmSPgbProp").ok(),
             0x702B => self.page_borders.top = parse_brc80(op, 0),
             0x702C => self.page_borders.left = parse_brc80(op, 0),
             0x702D => self.page_borders.bottom = parse_brc80(op, 0),

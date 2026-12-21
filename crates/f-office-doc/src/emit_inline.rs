@@ -214,7 +214,30 @@ fn emit_field(
         return;
     }
 
-    xml.push_str("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>");
+    let checkbox = instr_text
+        .trim()
+        .eq_ignore_ascii_case("FORMCHECKBOX")
+        .then(|| resolve_form_checkbox(doc, instr_slice))
+        .flatten();
+    let begin_rpr = field.first().map(|&pc| {
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
+        let mut s = String::new();
+        emit_rpr(&mut s, &props, &doc.fonts, &doc.styles, base);
+        s
+    });
+
+    if let Some((cb, cb_props)) = checkbox {
+        let base = doc.styles.inherited_toggles(Some(para_istd), cb_props.istd);
+        let mut rpr = String::new();
+        emit_rpr(&mut rpr, &cb_props, &doc.fonts, &doc.styles, base);
+        emit_checkbox_field(xml, &rpr, &instr_text, cb);
+        return;
+    }
+
+    let rpr = begin_rpr.as_deref().unwrap_or("");
+    let _ = write!(xml, "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>");
     if !instr_text.is_empty() {
         let _ = write!(
             xml,
@@ -238,6 +261,80 @@ fn emit_field(
         );
     }
     xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+}
+
+#[derive(Clone, Copy)]
+struct FormCheckBox {
+    size_hps: Option<u16>,
+    default_checked: bool,
+    checked: bool,
+}
+
+fn emit_checkbox_field(xml: &mut String, rpr: &str, instr_text: &str, cb: FormCheckBox) {
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox>"
+    );
+    if let Some(hps) = cb.size_hps {
+        let _ = write!(xml, "<w:size w:val=\"{hps}\"/>");
+    } else {
+        xml.push_str("<w:sizeAuto/>");
+    }
+    let _ = write!(
+        xml,
+        "<w:default w:val=\"{}\"/><w:checked w:val=\"{}\"/>\
+         </w:checkBox></w:ffData></w:fldChar></w:r>\
+         <w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>\
+         <w:r><w:fldChar w:fldCharType=\"end\"/></w:r>",
+        u8::from(cb.default_checked),
+        u8::from(cb.checked),
+        escaped(instr_text)
+    );
+}
+
+fn resolve_form_checkbox(
+    doc: &DocModel,
+    instr_slice: &[PieceChar],
+) -> Option<(FormCheckBox, CharProps)> {
+    for &pc in instr_slice {
+        if pc.ch != CHAR_INLINE_PIC {
+            continue;
+        }
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        let loc = usize::try_from(props.pic_location?).ok()?;
+        if let Some(cb) = parse_ffdata_checkbox(&doc.data_stream, loc + 68) {
+            return Some((cb, props));
+        }
+    }
+    None
+}
+
+fn parse_ffdata_checkbox(data: &[u8], start: usize) -> Option<FormCheckBox> {
+    if read_u32(data, start, "FFData version").ok()? != 0xFFFF_FFFF {
+        return None;
+    }
+    let bits = read_u16(data, start + 4, "FFData bits").ok()?;
+    if (bits & 0x03) != 1 {
+        return None;
+    }
+    let i_res = (bits >> 2) & 0x1F;
+    let f_size = (bits >> 10) & 0x01;
+    let hps = read_u16(data, start + 8, "FFData hps").ok()?;
+    let pos = skip_xstz(data, start + 10)?;
+    let w_def = read_u16(data, pos, "FFData wDef").ok().unwrap_or(0);
+    let default_checked = w_def != 0;
+    let checked = if i_res == 25 {
+        default_checked
+    } else {
+        i_res != 0
+    };
+    let size_hps = (f_size != 0 && hps > 0).then_some(hps);
+    Some(FormCheckBox {
+        size_hps,
+        default_checked,
+        checked,
+    })
 }
 
 fn resolve_form_dropdown(doc: &DocModel, instr_slice: &[PieceChar]) -> Option<(String, CharProps)> {
@@ -530,7 +627,7 @@ fn emit_run_char(
             flush_text(xml, pending, is_del);
             emit_control_elem(xml, pc.ch);
         }
-        '(' if props.spec && !is_del && props.symbol.is_some() => {
+        '(' if !is_del && props.symbol.is_some() => {
             emit_symbol_char(xml, doc, (rpr, props.symbol), (opened, pending), is_del);
         }
         CHAR_INLINE_PIC if props.spec && !is_del => {

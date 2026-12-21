@@ -76,6 +76,8 @@ pub(crate) struct CellDef {
     /// `0=top`, `1=center`, `2=bottom`.
     pub(crate) vert_align: u8,
     pub(crate) no_wrap: bool,
+    pub(crate) fit_text: bool,
+    pub(crate) pref_width: Option<TableWidth>,
     pub(crate) text_dir: Option<&'static str>,
     pub(crate) margins: CellMargins,
     pub(crate) borders: CellBorders,
@@ -177,6 +179,8 @@ pub(crate) struct TableRowProps {
     pub(crate) floating: FloatingTableProps,
     /// Table-level borders (`sprmTTableBorders80` / `sprmTTableBorders`).
     pub(crate) borders: Option<TableBorders>,
+    /// Table-wide default shading (`sprmTSetShdTable`, `0xD660`).
+    pub(crate) shading: Option<ShadingDef>,
     /// Per-cell definitions from `sprmTDefTable` + per-cell SPRMs.
     pub(crate) cells: Vec<CellDef>,
 }
@@ -271,10 +275,73 @@ impl TableRowProps {
             0xD608 => self.apply_tdef_table(op),
             0xD605 => self.borders = parse_table_borders_80(op),
             0xD613 => self.borders = parse_table_borders_new(op),
+            0xD61A..=0xD61D => self.apply_cell_border_colors(sprm.opcode, op),
             0xD620 | 0xD62F => push_cell_border_op(borders, sprm.opcode == 0xD62F, op),
+            0xD635 => self.apply_cell_width(op),
+            0xD642 => self.apply_cell_fit_text(op),
+            0xD660 => self.shading = parse_shd_new(op, 0),
             0xD609 => self.apply_shd_80(op),
-            0xD612 | 0xD60C => self.apply_shd_new(op),
+            0xD612 | 0xD60C | 0xD670 => self.apply_shd_new(op),
             _ => {}
+        }
+    }
+
+    fn apply_cell_border_colors(&mut self, opcode: u16, op: &[u8]) {
+        let count = (op.len() / 4).min(self.cells.len());
+        for i in 0..count {
+            let Ok(cv) = read_u32(op, i * 4, "cell border color") else {
+                break;
+            };
+            let Some(hex) = colorref_hex(cv) else {
+                continue;
+            };
+            let Some(cell) = self.cells.get_mut(i) else {
+                break;
+            };
+            let slot = match opcode {
+                0xD61A => &mut cell.borders.top,
+                0xD61B => &mut cell.borders.left,
+                0xD61C => &mut cell.borders.bottom,
+                _ => &mut cell.borders.right,
+            };
+            if let Some(b) = slot.as_mut() {
+                b.color = hex;
+            }
+        }
+    }
+
+    fn apply_cell_width(&mut self, op: &[u8]) {
+        let (Ok(first), Ok(lim)) = (
+            read_u8(op, 0, "TCellWidth itcFirst"),
+            read_u8(op, 1, "TCellWidth itcLim"),
+        ) else {
+            return;
+        };
+        let Some(rest) = op.get(2..) else {
+            return;
+        };
+        let Some(tw) = parse_fts_width(rest) else {
+            return;
+        };
+        let start = usize::from(first);
+        let end = usize::from(lim).min(self.cells.len());
+        for cell in self.cells.get_mut(start..end).into_iter().flatten() {
+            cell.pref_width = Some(tw);
+        }
+    }
+
+    fn apply_cell_fit_text(&mut self, op: &[u8]) {
+        let (Ok(first), Ok(lim), Ok(val)) = (
+            read_u8(op, 0, "TCellFitText itcFirst"),
+            read_u8(op, 1, "TCellFitText itcLim"),
+            read_u8(op, 2, "TCellFitText fFitText"),
+        ) else {
+            return;
+        };
+        let start = usize::from(first);
+        let end = usize::from(lim).min(self.cells.len());
+        for cell in self.cells.get_mut(start..end).into_iter().flatten() {
+            cell.fit_text = val != 0;
         }
     }
 
