@@ -1046,15 +1046,57 @@ fn glyph_x_units(list: &f_office_paint::DisplayList, ch: char) -> i64 {
         .unwrap()
 }
 
-#[test]
-fn tbrlv_auto_text_alignment_matches_center_and_honors_explicit_baseline() {
-    let target = on_base_with(|profile| {
+fn tbrlv_target() -> (crate::grid::Device, crate::quirks::Quirks) {
+    crate::layout::testing::target_at(600, |profile| {
         profile
             .with_variant(TurnedAcrossDots::PageDots)
+            .with_variant(TurnedLineRoom::SizeShare)
             .with_variant(crate::quirks::CenteredLine::MiddlesShared)
             .with_variant(crate::quirks::CenteredMultiple::MiddleRounded)
             .with_variant(crate::quirks::UprightAcross::DrawnDots)
-    });
+    })
+}
+
+fn tbrlv_single_run_dx(line: u32, rule: &str, sz: u32) -> i64 {
+    let cell = |dir: &str, ch: char| {
+        format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="{dir}"/><w:vAlign w:val="center"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="{line}" w:lineRule="{rule}"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr><w:t>{ch}</w:t></w:r></w:p>"#,
+            ),
+            dir = dir,
+            line = line,
+            rule = rule,
+            sz = sz,
+            ch = ch,
+        )
+    };
+    let c_tbrl = cell("tbRl", 'A');
+    let c_tbrlv = cell("tbRlV", 'B');
+    let body = table(
+        "",
+        &[1500, 1500],
+        &[(
+            r#"<w:trHeight w:val="1800" w:hRule="exact"/>"#,
+            &[&c_tbrl, &c_tbrlv],
+        )],
+    );
+    let list = pass_with(
+        &body,
+        ("", Some(15)),
+        None,
+        Numbering::default(),
+        tbrlv_target(),
+    )
+    .list;
+    let col_step = 1500 * Length::UNITS_PER_TWIP;
+    (glyph_x_units(&list, 'B') - col_step) - glyph_x_units(&list, 'A')
+}
+
+#[test]
+fn tbrlv_auto_text_alignment_matches_center_and_honors_explicit_baseline() {
+    let target = tbrlv_target();
     let cell = |dir: &str, ta: Option<&str>, big: char, small: char| {
         let ta_xml = ta.map_or_else(String::new, |v| {
             format!(r#"<w:textAlignment w:val="{v}"/>"#)
@@ -1100,41 +1142,23 @@ fn tbrlv_auto_text_alignment_matches_center_and_honors_explicit_baseline() {
 
 #[test]
 fn tbrlv_exact_spacing_centers_runs_by_pixel_middle() {
-    let target = on_base_with(|profile| {
-        profile
-            .with_variant(TurnedAcrossDots::PageDots)
-            .with_variant(crate::quirks::CenteredLine::MiddlesShared)
-            .with_variant(crate::quirks::CenteredMultiple::MiddleRounded)
-            .with_variant(crate::quirks::UprightAcross::DrawnDots)
-    });
-    let cell = |dir: &str, ch: char| {
-        format!(
-            concat!(
-                r#"<w:tcPr><w:textDirection w:val="{dir}"/><w:vAlign w:val="center"/></w:tcPr>"#,
-                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>"#,
-                r#"<w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>{ch}</w:t></w:r></w:p>"#,
-            ),
-            dir = dir,
-            ch = ch,
-        )
-    };
-    let c_tbrl = cell("tbRl", 'A');
-    let c_tbrlv = cell("tbRlV", 'B');
-    let body = table(
-        "",
-        &[1500, 1500],
-        &[(
-            r#"<w:trHeight w:val="1800" w:hRule="exact"/>"#,
-            &[&c_tbrl, &c_tbrlv],
-        )],
-    );
-    let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
-    let col_step = 1500 * Length::UNITS_PER_TWIP;
-    let dx = (glyph_x_units(&list, 'B') - col_step) - glyph_x_units(&list, 'A');
+    let dx = tbrlv_single_run_dx(360, "exact", 22);
     // Under exact spacing, `tbRlV`'s `auto -> center` shifts the run's baseline down its frame
     // (-x on the page) by its pixel middle (~3-4 pt at 11 pt).
     assert!(
         dx < -2 * 25_400 && dx > -5 * 25_400,
         "expected tbRlV exact line to shift -x by ~3-4 pt vs tbRl, got {dx}"
+    );
+}
+
+#[test]
+fn tbrlv_at_least_zero_includes_turned_descent_in_centered_half() {
+    let dx = tbrlv_single_run_dx(0, "atLeast", 36);
+    // For a single-face 18 pt AtLeast(0) line, `turned_room` grows ascent and descent symmetrically
+    // by 1/64 of the size (~0.28 pt); `CenteredFace::half` must include that descent growth so
+    // `tbRlV` stays within 1 dot of `tbRl` instead of shifting left by ~0.36 pt.
+    assert!(
+        dx.abs() <= DOT,
+        "expected single-face 18 pt AtLeast(0) tbRlV within 1 dot of tbRl, got dx={dx}"
     );
 }

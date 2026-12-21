@@ -168,7 +168,8 @@ pub(in crate::layout) struct CenteredFace {
     /// How far the middle of the face's win line lies above its baseline: half its win top
     /// less its descent.
     pub(in crate::layout) middle: Length,
-    /// Half the face's win line: half its win top plus its descent.
+    /// Distance from the middle of the face's win line to the line's bottom: half its win top
+    /// plus its descent (including any symmetric turned-frame descent growth).
     pub(in crate::layout) half: Length,
     /// How far the baseline lies below the middle of the face's pixel line on the device: half
     /// its pixel ascent less its pixel descent at the pel height, rounded up to whole dots.
@@ -610,6 +611,7 @@ impl Layout<'_> {
         props: &ParaProps,
         excess: Length,
         on_grid: bool,
+        turned_descent: Length,
     ) -> Option<CenteredFace> {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         let supported = matches!(rule, LineSpacing::Auto(n) if n >= LINE)
@@ -648,7 +650,7 @@ impl Layout<'_> {
             let middle = (top - win_descent).div_round(2);
             Some(CenteredFace {
                 middle,
-                half: descent + middle,
+                half: descent + turned_descent + middle,
                 pixels: self.device.dots(pixels),
             })
         })

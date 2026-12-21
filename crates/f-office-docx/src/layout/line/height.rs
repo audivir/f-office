@@ -498,36 +498,30 @@ impl Layout<'_> {
         let after = self.kept_after(props, mark.1) + border;
         let spaced = after > Length::ZERO;
         let depth = object_depth(line, rule);
-        let LineMetrics {
-            ascent,
-            descent,
-            rise,
-            note_drop,
-            drop,
-            whole_single,
-            whole_rise,
-            shift_room,
-            face_room,
-            turned_room,
-        } = self.line_metrics(line, mark, depth);
+        let m = self.line_metrics(line, mark, depth);
         let fit_room = decisions::fit_room(&self.context.quirks, || {
-            self.fit_room(line, (ascent, descent), rule)
+            self.fit_room(line, (m.ascent, m.descent), rule)
         });
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
-        let (ascent, descent, whole_single, centered_once) =
-            self.apply_centered_metrics(line, props, (ascent, descent, whole_single));
-        let (ascent, descent, whole_single) =
-            self.turned_room(line, (ascent, descent, whole_single), turned_room);
+        let (ascent, descent_before_turn, whole_single, centered_once) =
+            self.apply_centered_metrics(line, props, (m.ascent, m.descent, m.whole_single));
+        let (ascent, descent, whole_single) = self.turned_room(
+            line,
+            (ascent, descent_before_turn, whole_single),
+            m.turned_room,
+        );
+        let turned_descent = descent - descent_before_turn;
         let (mut ascent, rise, whole_single, lifted) =
-            self.object_rise(line, rule, (ascent, descent), (rise, whole_single));
+            self.object_rise(line, rule, (ascent, descent), (m.rise, whole_single));
         let text = ascent + descent;
-        let (face_room, whole_face_room) = self.face_room_once(rule, face_room);
+        let (face_room, whole_face_room) = self.face_room_once(rule, m.face_room);
         let note_drop = matches!(rule, LineSpacing::Auto(n) if n != LINE)
-            .then_some(note_drop)
+            .then_some(m.note_drop)
             .unwrap_or(Length::ZERO);
-        let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room + centered_once;
+        let rise =
+            rise + note_drop + self.room_once(rule, m.shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);
-        let room = self.device.held_box_room(below_text(rule, excess, drop));
+        let room = self.device.held_box_room(below_text(rule, excess, m.drop));
         let (height, baseline) = line_box(
             &self.device,
             (ascent, descent, rise),
@@ -543,16 +537,16 @@ impl Layout<'_> {
         // down the page with it ([`Layout::whole_box`]).
         let whole = self.whole_box(
             (rule, text, excess),
-            (whole_single, whole_face_room, whole_rise),
+            (whole_single, whole_face_room, m.whole_rise),
             height,
         );
         let (mut height, rest) = whole.unwrap_or((height, 0));
         let mut text_height = height;
-        height += below_text(rule, excess, drop);
+        height += below_text(rule, excess, m.drop);
         self.adjust_at_least_drop(
             line,
             rule,
-            (ascent, descent, rise, excess, drop, spaced),
+            (ascent, descent, rise, excess, m.drop, spaced),
             (&mut height, &mut text_height, &mut baseline),
         );
         (height, baseline) = self.adjust_object_box(
@@ -593,9 +587,17 @@ impl Layout<'_> {
             props,
             (rule, mark.1, spaced, smartart_tall, whole_valid),
             (
-                ascent, descent, text, excess, drop, depth, room, after, border,
+                ascent, descent, text, excess, m.drop, depth, room, after, border,
             ),
-            (height, text_height, baseline, rest, grid_place, fit_room),
+            (
+                height,
+                text_height,
+                baseline,
+                rest,
+                grid_place,
+                fit_room,
+                turned_descent,
+            ),
         )
     }
 
@@ -615,12 +617,13 @@ impl Layout<'_> {
             Length,
             Length,
         ),
-        (height, text_height, baseline, rest, grid_place, fit_room): (
+        (height, text_height, baseline, rest, grid_place, fit_room, turned_descent): (
             Length,
             Length,
             Length,
             i64,
             Option<GridPlace>,
+            Length,
             Length,
         ),
     ) -> LineBox {
@@ -649,7 +652,7 @@ impl Layout<'_> {
             rest,
             twips: self.line_twips(rule, (height, text_height, rest), whole_valid),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
-            centered: self.centered_face(line, props, excess, grid_place.is_some()),
+            centered: self.centered_face(line, props, excess, grid_place.is_some(), turned_descent),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             fit_room,
@@ -2469,7 +2472,7 @@ impl Layout<'_> {
             top_room: self.held_borders.top,
             rest: 0,
             twips: height_twips(&self.device, height, 0),
-            centered: self.centered_face(line, props, Length::ZERO, false),
+            centered: self.centered_face(line, props, Length::ZERO, false, Length::ZERO),
             grid_place: None,
             fit_room: Length::ZERO,
         })
