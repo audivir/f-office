@@ -2517,9 +2517,20 @@ impl<'a> Shaper<'a> {
     }
 
     /// Whether `glyph` occupies a full East Asian cell based on its character class and unscaled
-    /// font-unit advance: true for [`CharacterClass::FullWidthCell`], and true for non-Latin-1
-    /// glyphs routed to the East Asian font side whose font advance equals one em (`units_per_em`).
+    /// font-unit advance: for an ideographic space (`U+3000`), true only when its resolved face is
+    /// not synthetically bolded and its font-unit advance equals one em (`units_per_em`, excluding
+    /// both synthetic-bold widening and proportional faces whose `U+3000` is narrower than one em);
+    /// otherwise true for [`CharacterClass::FullWidthCell`], and true for non-Latin-1 glyphs routed
+    /// to the East Asian font side whose font advance equals one em (`units_per_em`).
     pub(crate) fn is_full_width_cell(&self, glyph: &Glyph) -> bool {
+        if glyph.ch == '\u{3000}' {
+            return self.faces().get(glyph.face).is_some_and(|face| {
+                let em = face.metrics.units_per_em;
+                !face.standing.synthetic_bold
+                    && em > 0
+                    && self.advance_units(face.font, glyph.ch, glyph.id) == em
+            });
+        }
         if CharacterClass::FullWidthCell.contains(glyph.ch) {
             return true;
         }

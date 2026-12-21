@@ -9982,3 +9982,91 @@ fn cross_run_punctuation_kerning_classifies_each_glyph_under_its_own_script() {
     shaper.kern_across(&mut left_ja[0], &mut right_tw[0], None);
     assert_eq!(before, left_ja[0].advance);
 }
+
+#[test]
+fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
+    struct IdeoSpaceFonts;
+
+    impl crate::Fonts for IdeoSpaceFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.metrics.east_asian = true;
+            match family.as_str() {
+                "SynthEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(1);
+                    chosen.synthetic_bold = bold;
+                }
+                "TrueBoldEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(2);
+                    chosen.synthetic_bold = false;
+                }
+                "PropIdeoEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(3);
+                    chosen.synthetic_bold = false;
+                }
+                _ => return None,
+            }
+            Some(chosen)
+        }
+
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            if font == f_office_fonts::FontId::from_index(3) && glyph == u32::from('\u{3000}') {
+                Some(667)
+            } else {
+                Some(1000)
+            }
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let mut shaper = super::Shaper::new(&IdeoSpaceFonts, &theme, &table, &settings);
+
+    let make = |family: &str, bold: bool, spacing_pt: Option<i64>| RunProps {
+        font_ascii: Some(crate::props::FontRef::Name(family.into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name(family.into()))),
+        bold: Some(bold),
+        size: Some(24),
+        spacing: spacing_pt.map(|pt| Length::from_points(pt).unwrap()),
+        ..RunProps::default()
+    };
+
+    let cases = [
+        ("SynthEA", false, true, 4),
+        ("SynthEA", true, false, 2),
+        ("TrueBoldEA", true, true, 4),
+        ("PropIdeoEA", false, false, 2),
+    ];
+    for (family, bold, expected_full, expected_delta_pt) in cases {
+        let (mut plain, mut spaced) = (Vec::new(), Vec::new());
+        shaper.measure(&make(family, bold, None), "\u{3000}漢", &mut plain);
+        shaper.measure(&make(family, bold, Some(2)), "\u{3000}漢", &mut spaced);
+        assert_eq!(
+            shaper.is_full_width_cell(&spaced[0]),
+            expected_full,
+            "{family} bold={bold}"
+        );
+        assert!(
+            shaper.is_full_width_cell(&spaced[1]),
+            "kanji stays full cell for {family}"
+        );
+        assert_eq!(
+            spaced[0].advance - plain[0].advance,
+            Length::from_points(expected_delta_pt).unwrap(),
+            "{family} bold={bold}"
+        );
+        assert_eq!(
+            spaced[1].advance - plain[1].advance,
+            Length::from_points(4).unwrap(),
+            "kanji takes 2x spacing for {family} bold={bold}"
+        );
+    }
+}
