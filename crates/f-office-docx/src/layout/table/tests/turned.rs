@@ -1031,3 +1031,108 @@ fn aligns_turned_cell_indented_right_edge_from_column_edge() {
     }
     assert!(checked);
 }
+
+fn glyph_x_units(list: &f_office_paint::DisplayList, ch: char) -> i64 {
+    let mut runs = Vec::new();
+    collect_glyph_runs(list.pages()[0].items(), &mut runs);
+    runs.into_iter()
+        .flat_map(|run| {
+            run.glyphs
+                .iter()
+                .filter(move |g| run.glyph_text(g) == Some(&ch.to_string()))
+                .map(|g| g.x.units())
+        })
+        .next()
+        .unwrap()
+}
+
+#[test]
+fn tbrlv_auto_text_alignment_matches_center_and_honors_explicit_baseline() {
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(TurnedAcrossDots::PageDots)
+            .with_variant(crate::quirks::CenteredLine::MiddlesShared)
+            .with_variant(crate::quirks::CenteredMultiple::MiddleRounded)
+            .with_variant(crate::quirks::UprightAcross::DrawnDots)
+    });
+    let cell = |dir: &str, ta: Option<&str>, big: char, small: char| {
+        let ta_xml = ta.map_or_else(String::new, |v| format!(r#"<w:textAlignment w:val="{v}"/>"#));
+        format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="{dir}"/><w:vAlign w:val="center"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>{ta_xml}</w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="28"/></w:rPr><w:t>{big}</w:t></w:r>"#,
+                r#"<w:r><w:rPr><w:sz w:val="16"/></w:rPr><w:t>{small}</w:t></w:r></w:p>"#,
+            ),
+            dir = dir,
+            ta_xml = ta_xml,
+            big = big,
+            small = small,
+        )
+    };
+    let c_tbrl = cell("tbRl", None, 'A', 'a');
+    let c_auto = cell("tbRlV", None, 'B', 'b');
+    let c_center = cell("tbRlV", Some("center"), 'C', 'c');
+    let c_base = cell("tbRlV", Some("baseline"), 'D', 'd');
+    let body = table(
+        "",
+        &[1500, 1500, 1500, 1500],
+        &[(
+            r#"<w:trHeight w:val="1800" w:hRule="exact"/>"#,
+            &[&c_tbrl, &c_auto, &c_center, &c_base],
+        )],
+    );
+    let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
+
+    // `tbRl` (auto) and `tbRlV` (explicit baseline) keep both sizes on one baseline.
+    assert_eq!(glyph_x_units(&list, 'A'), glyph_x_units(&list, 'a'));
+    assert_eq!(glyph_x_units(&list, 'D'), glyph_x_units(&list, 'd'));
+
+    // `tbRlV` (auto) centers the smaller run identically to `tbRlV` (explicit center), shifting it
+    // right (+x = up toward line top in tbRlV) relative to the taller 14 pt run.
+    let auto_shift = glyph_x_units(&list, 'b') - glyph_x_units(&list, 'B');
+    let center_shift = glyph_x_units(&list, 'c') - glyph_x_units(&list, 'C');
+    assert!(auto_shift > 0, "smaller run in tbRlV auto must center (+x)");
+    assert_eq!(auto_shift, center_shift);
+}
+
+#[test]
+fn tbrlv_exact_spacing_centers_runs_by_pixel_middle() {
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(TurnedAcrossDots::PageDots)
+            .with_variant(crate::quirks::CenteredLine::MiddlesShared)
+            .with_variant(crate::quirks::CenteredMultiple::MiddleRounded)
+            .with_variant(crate::quirks::UprightAcross::DrawnDots)
+    });
+    let cell = |dir: &str, ch: char| {
+        format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="{dir}"/><w:vAlign w:val="center"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="exact"/></w:pPr>"#,
+                r#"<w:r><w:rPr><w:sz w:val="22"/></w:rPr><w:t>{ch}</w:t></w:r></w:p>"#,
+            ),
+            dir = dir,
+            ch = ch,
+        )
+    };
+    let c_tbrl = cell("tbRl", 'A');
+    let c_tbrlv = cell("tbRlV", 'B');
+    let body = table(
+        "",
+        &[1500, 1500],
+        &[(
+            r#"<w:trHeight w:val="1800" w:hRule="exact"/>"#,
+            &[&c_tbrl, &c_tbrlv],
+        )],
+    );
+    let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
+    let col_step = 1500 * Length::UNITS_PER_TWIP;
+    let dx = (glyph_x_units(&list, 'B') - col_step) - glyph_x_units(&list, 'A');
+    // Under exact spacing, `tbRlV`'s `auto -> center` shifts the run's baseline down its frame
+    // (-x on the page) by its pixel middle (~3-4 pt at 11 pt).
+    assert!(
+        dx < -2 * 25_400 && dx > -5 * 25_400,
+        "expected tbRlV exact line to shift -x by ~3-4 pt vs tbRl, got {dx}"
+    );
+}

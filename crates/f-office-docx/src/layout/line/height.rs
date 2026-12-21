@@ -513,11 +513,11 @@ impl Layout<'_> {
         let fit_room = decisions::fit_room(&self.context.quirks, || {
             self.fit_room(line, (ascent, descent), rule)
         });
-        let (ascent, descent, whole_single) =
-            self.turned_room(line, (ascent, descent, whole_single), turned_room);
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
         let (ascent, descent, whole_single, centered_once) =
             self.apply_centered_metrics(line, props, (ascent, descent, whole_single));
+        let (ascent, descent, whole_single) =
+            self.turned_room(line, (ascent, descent, whole_single), turned_room);
         let (ascent, rise, whole_single, lifted) =
             self.object_rise(line, rule, (ascent, descent), (rise, whole_single));
         let text = ascent + descent;
@@ -2146,6 +2146,7 @@ impl Layout<'_> {
             let (base, form) = placed_baseline_and_form(&self.device, at, size, rounding, rests);
             let unrounded = if form == BaselineForm::CenteredMiddle
                 && matches!(self.column.within, Within::TurnedFrame(..))
+                && size.grid_place.is_none()
                 && let Some(face) = size.centered
             {
                 size.baseline + face.pixels - face.middle

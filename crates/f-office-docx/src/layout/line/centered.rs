@@ -154,10 +154,10 @@ pub(in crate::layout) struct Centered {
     /// whose top extent (`ascent - shift`) grows or shrinks past the unaligned line top.
     /// `Length::ZERO` on exact-height lines and on lines with structured equations.
     pub(in crate::layout) ascent_delta: Length,
-    /// Signed change in line descent below the baseline when vertical alignment shifts the deepest
-    /// non-label piece higher or lower (`shifted_descent - baseline_descent`). `Length::ZERO` on
-    /// exact-height lines and on lines with structured equations.
-    pub(in crate::layout) descent_delta: Length,
+    /// Updated line descent below the baseline when vertical alignment shifts the deepest
+    /// non-label piece higher or lower (`max(descent + shift)`). `None` when the line keeps its
+    /// unaligned descent (including all exact-height lines and lines with structured equations).
+    pub(in crate::layout) descent: Option<Length>,
 }
 
 /// The face of a centered line of automatic multiple spacing above single spacing whose pieces
@@ -324,13 +324,12 @@ impl Layout<'_> {
             (ascent, descent, whole_single, Length::ZERO),
             |centered| {
                 let new_ascent = (ascent + centered.ascent_delta).max(Length::ZERO);
-                let new_descent = (descent + centered.descent_delta).max(Length::ZERO);
+                let new_descent = centered.descent.unwrap_or(descent);
                 let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
                 let once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
                     .then_some((new_ascent + new_descent) - (ascent + descent))
                     .unwrap_or(Length::ZERO);
-                let whole = (centered.ascent_delta == Length::ZERO
-                    && centered.descent_delta == Length::ZERO)
+                let whole = (centered.ascent_delta == Length::ZERO && centered.descent.is_none())
                     .then_some(whole_single)
                     .flatten();
                 (new_ascent, new_descent, whole, once)
@@ -367,7 +366,7 @@ impl Layout<'_> {
         Some(Centered {
             middle: CenteredMiddle { anchor, lock_math },
             ascent_delta: Length::ZERO,
-            descent_delta: Length::ZERO,
+            descent: None,
         })
     }
 
@@ -518,9 +517,9 @@ impl Layout<'_> {
         pieces: &[AlignedPiece],
         middle: CenteredMiddle,
         rule: LineSpacing,
-    ) -> (Length, Length) {
+    ) -> (Length, Option<Length>) {
         if pieces.iter().any(|p| p.math) {
-            return (Length::ZERO, Length::ZERO);
+            return (Length::ZERO, None);
         }
         let baseline_top = pieces
             .iter()
@@ -550,7 +549,8 @@ impl Layout<'_> {
             .max()
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO);
-        (ascent_delta, shifted_descent - baseline_descent)
+        let descent = (shifted_descent != baseline_descent).then_some(shifted_descent);
+        (ascent_delta, descent)
     }
 
     /// Shared-line alignment for non-exact lines under `top`, `center`, or `bottom`.
@@ -587,11 +587,11 @@ impl Layout<'_> {
             TextAlignment::Auto | TextAlignment::Baseline => return None,
         };
         let middle = CenteredMiddle { anchor, lock_math };
-        let (ascent_delta, descent_delta) = self.aligned_box_deltas(&pieces, middle, rule);
+        let (ascent_delta, descent) = self.aligned_box_deltas(&pieces, middle, rule);
         Some(Centered {
             middle,
             ascent_delta,
-            descent_delta,
+            descent,
         })
     }
 }
