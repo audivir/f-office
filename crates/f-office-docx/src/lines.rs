@@ -2915,7 +2915,10 @@ impl Breaker<'_> {
     fn stop_of(&self, piece: &Piece, absolute: Length, at_implicit: bool, end: Length) -> TabStop {
         let stop = match piece {
             Piece::PositionTab(_, stop) => *stop,
-            Piece::LabelTab(_) => self.frame.tabs.next_stop_from(absolute, true).0,
+            Piece::LabelTab(_) => TabStop {
+                kind: TabKind::Left,
+                ..self.frame.tabs.next_stop_from(absolute, true).0
+            },
             _ => {
                 self.frame
                     .tabs
@@ -9669,6 +9672,45 @@ mod tests {
                 (vec!["1.a".into()], twips(1000)),
             )
         );
+    }
+
+    #[test]
+    fn label_tab_treats_aligned_custom_stops_as_left_while_keeping_leader() {
+        let twips = |n: i64| Length::from_units(n * Length::UNITS_PER_TWIP);
+        let glyph = |ch: char, adv: i64, label: bool| {
+            let mut g = Glyph::plain(FaceIndex::nth(0), ch);
+            g.advance = twips(adv);
+            g.label = label;
+            Piece::Glyph(g)
+        };
+        let pieces = vec![
+            glyph('1', 120, true),
+            glyph('.', 80, true),
+            Piece::LabelTab(None),
+            glyph('a', 120, false),
+            glyph('b', 120, false),
+            glyph('.', 80, false),
+            glyph('5', 120, false),
+        ];
+        for kind in [TabKind::Right, TabKind::Center, TabKind::Decimal] {
+            let f = Frame {
+                tabs: Tabs::new(
+                    [TabStop {
+                        position: twips(2160),
+                        kind,
+                        leader: Some(TabLeader::Dot),
+                    }],
+                    twips(720),
+                    None,
+                ),
+                ..frame(twips(9360))
+            };
+            let lines = break_lines(&pieces, &f);
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].placed[2].tab, Some(TabKind::Left));
+            assert_eq!(lines[0].placed[2].leader, Some(TabLeader::Dot));
+            assert_eq!(lines[0].placed[3].x, twips(2160), "kind={kind:?}");
+        }
     }
 
     #[test]
