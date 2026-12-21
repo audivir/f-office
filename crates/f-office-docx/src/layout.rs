@@ -2030,6 +2030,45 @@ impl Column {
             in_fixed_table: false,
         }
     }
+
+    /// The dot of the text edge of an upright table cell, which the cell's text lines start
+    /// from ([`Self::text_dot_in_cell`]), `None` outside such a cell.
+    fn cell_text_dot(&self, device: crate::grid::Device) -> Option<Length> {
+        match self.within {
+            Within::Cell(parts, border_half, _) => {
+                Some(self.text_dot_in_cell(device, parts, border_half))
+            }
+            Within::Page | Within::TurnedFrame(..) => None,
+        }
+    }
+
+    /// The dot of the column's left edge, the text edge of an upright table cell of the parts
+    /// `parts` whose own left border's whole-twip half is `border_half`: the sum of the page
+    /// column's edge, the cell's edge past it, that border half, and the rest of the cell's
+    /// left margin inside that half, as `Device::parts_dot` adds them; in a centered table that
+    /// keeps its outer edge in fixed-point points, the sum of that edge, the text edge's
+    /// distance from it less the margin, that border half, and the margin's rest
+    /// (`Device::parts_dot_from`).
+    fn text_dot_in_cell(
+        &self,
+        device: crate::grid::Device,
+        parts: CellEdgeParts,
+        border_half: Length,
+    ) -> Length {
+        let inner = parts.inner;
+        let rest = inner - border_half;
+        // quirk: CenteredTablePlace::FixedPointHalf (src/quirks.rs)
+        if let Some(outer) = parts.outer {
+            return device
+                .parts_dot_from(outer, [self.left - inner - outer.exact, border_half, rest]);
+        }
+        device.parts_dot([
+            self.origin,
+            self.left - inner - self.origin,
+            border_half,
+            rest,
+        ])
+    }
 }
 
 impl<'a> Layout<'a> {

@@ -2910,9 +2910,9 @@ pub enum RightToLeftTableLineDots {
 }
 quirk!(RightToLeftTableLineDots: AsFromLeft, FromTrailingLineInColumnParts);
 
-/// From which place the target draws the lines of a table with cell spacing whose cells run
-/// from left to right: its outline and each cell's own box, their fills and the fills of the
-/// spacing. The text of the cells keeps its place.
+/// From which place the target draws the lines of a left-aligned table with cell spacing whose
+/// cells run from left to right: its outline and each cell's own box, their fills and the fills
+/// of the spacing. The text of the cells keeps its place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SpacedLineOrigin {
     /// From the table's exact edge: each line's place in whole twips past the exact grid line.
@@ -2921,26 +2921,48 @@ pub enum SpacedLineOrigin {
     /// - status: derived
     #[default]
     ExactEdge,
-    /// A nested table from its line dot, the dot from which the target draws the vertical
-    /// lines of a table without cell spacing: each line's place moves by what that rounding
-    /// moves the edge. A table in the text keeps `ExactEdge`.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    NestedLineDot,
-    /// Every such table from its line dot, as `NestedLineDot` says of a nested table.
+    /// From its line dot, the dot from which the target draws the vertical lines of a table
+    /// without cell spacing: each line's place moves by what that rounding moves the edge.
     ///
     /// - class: undocumented
     /// - status: unknown
     LineDot,
-    /// Every such table from the nearest dot of its leftmost grid line, as a right-to-left table
-    /// with cell spacing does: each line's place moves by what that rounding moves the grid line.
+}
+quirk!(SpacedLineOrigin: ExactEdge, LineDot);
+
+/// Which dot the column edge of a table nested in a cell takes, as the dot from which the table
+/// draws its vertical lines, where that edge lies on exactly half a dot. Off the half every
+/// variant takes the nearest dot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NestedEdgeHalves {
+    /// The dot below, as `TableLines` gives a column edge without the halves of
+    /// `TableEdgeHalves`.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    HalfDown,
+    /// The dot of the cell's text edge, which the cell's text lines start from: the sum of the
+    /// page column's edge, the cell's edge past it, the half of the cell's left border and the
+    /// rest of its left margin, each in fixed-point points.
     ///
     /// - class: undocumented
     /// - status: unknown
-    TableEdgeDot,
+    CellTextParts,
+    /// The sum of two parts in fixed-point points: the page column's edge and the nested
+    /// column's edge past it.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    ColumnParts,
+    /// The edge as one length in fixed-point points, as `TableEdgeHalves::FixedPoint` gives the
+    /// page column's edge.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FixedPointEdge,
 }
-quirk!(SpacedLineOrigin: ExactEdge, NestedLineDot, LineDot, TableEdgeDot);
+quirk!(NestedEdgeHalves: HalfDown, CellTextParts, ColumnParts, FixedPointEdge);
 
 /// How side borders constrain a cell's explicitly set horizontal margins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11179,6 +11201,8 @@ pub struct Quirks {
     pub(crate) right_to_left_table_line_dots: RightToLeftTableLineDots,
     /// See [`SpacedLineOrigin`].
     pub(crate) spaced_line_origin: SpacedLineOrigin,
+    /// See [`NestedEdgeHalves`].
+    pub(crate) nested_edge_halves: NestedEdgeHalves,
     /// See [`CellTextRoom`].
     pub(crate) cell_text_room: CellTextRoom,
     /// See [`UnsetCellMargins`].
@@ -12092,6 +12116,7 @@ pub const NAMES: &[&str] = &[
     RightToLeftEdge::NAME,
     RightToLeftTableLineDots::NAME,
     SpacedLineOrigin::NAME,
+    NestedEdgeHalves::NAME,
     HiddenLastMark::NAME,
     HiddenHeaderFooterEnd::NAME,
     ExactRowMargin::NAME,
@@ -12600,6 +12625,7 @@ impl Quirks {
             right_to_left_edge: one(variant)?,
             right_to_left_table_line_dots: one(variant)?,
             spaced_line_origin: one(variant)?,
+            nested_edge_halves: one(variant)?,
             hidden_last_mark: one(variant)?,
             hidden_header_footer_end: one(variant)?,
             exact_row_margin: one(variant)?,
@@ -13076,6 +13102,7 @@ impl Quirks {
             |quirks| chosen(quirks.right_to_left_edge),
             |quirks| chosen(quirks.right_to_left_table_line_dots),
             |quirks| chosen(quirks.spaced_line_origin),
+            |quirks| chosen(quirks.nested_edge_halves),
             |quirks| chosen(quirks.hidden_last_mark),
             |quirks| chosen(quirks.hidden_header_footer_end),
             |quirks| chosen(quirks.exact_row_margin),

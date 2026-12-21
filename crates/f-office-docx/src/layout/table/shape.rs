@@ -613,13 +613,11 @@ impl<'t> TableGrid<'t> {
         let total: Length = widths.iter().copied().sum();
         let start = self.start(column, total, rules);
         // The lines of a left-aligned table are drawn from the column edge rounded to the
-        // device grid: to the nearest dot, a half as the target's quirks `TableLines` and
-        // `TableEdgeHalves` say.
+        // device grid ([`Self::line_edge`]).
         match self.props.alignment {
             Some(TableAlignment::Start) | None => {
                 let left = column.left;
-                let rounded = device.table_line_edge(left, self.takes_edge_halves(column));
-                self.rounding = Some(left - rounded);
+                self.rounding = Some(left - self.line_edge(device, column));
                 if !self.right_to_left() {
                     let shift = self.edge_shift(rules);
                     self.twip_rest = shift.up_to_whole(Length::UNITS_PER_TWIP) - shift;
@@ -649,9 +647,10 @@ impl<'t> TableGrid<'t> {
 
     /// How the table's lines are drawn once its grid lines lie at their places in `column`: a
     /// right-to-left table's grid mirrored, in a section that runs from right to left
-    /// (`right_to_left`) or not, with the dots of its lines ([`Self::lay_mirrored_lines`]); a
-    /// table whose cells run from left to right with the shift of the lines that it draws where
-    /// it has cell spacing ([`TableRules::spaced_line_shift`]), from `rules`' mode.
+    /// (`right_to_left`) or not, with the dots of its lines ([`Self::lay_mirrored_lines`]) where
+    /// it is left-aligned; a left-aligned table whose cells run from left to right with the shift
+    /// of the lines that it draws where it has cell spacing ([`TableRules::spaced_line_shift`]),
+    /// from `rules`' mode.
     fn lay_drawn_lines(
         &mut self,
         device: &crate::grid::Device,
@@ -660,18 +659,33 @@ impl<'t> TableGrid<'t> {
     ) {
         self.extra_dot = ExtraDot::Left;
         self.drawn_shift = Length::ZERO;
+        let left_aligned = matches!(self.props.alignment, Some(TableAlignment::Start) | None);
         if !self.right_to_left() {
-            self.drawn_shift = self.table_rules.spaced_line_shift(
-                device,
-                (self.rounding, self.left_edge()),
-                column.cell.is_some(),
-            );
+            if left_aligned {
+                self.drawn_shift = self.table_rules.spaced_line_shift(self.rounding);
+            }
             return;
         }
         self.mirror(column, rules, right_to_left);
-        if matches!(self.props.alignment, Some(TableAlignment::Start) | None) {
+        if left_aligned {
             self.lay_mirrored_lines(device, column, rules);
         }
+    }
+
+    /// The dot from which a left-aligned table in `column` draws its vertical lines: the column
+    /// edge rounded to the device grid, a half as the target's quirks `TableLines` and
+    /// `TableEdgeHalves` say, and for a nested table as `NestedEdgeHalves` says.
+    fn line_edge(&self, device: crate::grid::Device, column: &Column) -> Length {
+        let nested = column.cell.is_some().then(|| {
+            self.table_rules.nested_edge_dot(
+                device,
+                (column.origin, column.left),
+                column.cell_text_dot(device),
+            )
+        });
+        nested
+            .flatten()
+            .unwrap_or_else(|| device.table_line_edge(column.left, self.takes_edge_halves(column)))
     }
 
     /// The dots of the vertical lines of a right-to-left table in the text at its leading edge,

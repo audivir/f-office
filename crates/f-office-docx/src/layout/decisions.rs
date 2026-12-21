@@ -77,7 +77,6 @@ use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
-use crate::quirks::SpacedLineOrigin;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
@@ -124,6 +123,7 @@ use crate::quirks::{
     TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
     VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
+use crate::quirks::{NestedEdgeHalves, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
 use crate::styles::{Justification, OutsidePageBorder, Settings, SoftBreakLines};
 use crate::text::EastAsianDefault;
@@ -2011,27 +2011,37 @@ impl TableRules {
         }
     }
 
-    /// How far the target draws the outline and the cells' boxes of a table with cell spacing
-    /// whose cells run from left to right from their exact places ([`SpacedLineOrigin`]): by what
-    /// the rounding to its line dot moves the edge (`rounding`, the exact edge less its dot), for
-    /// a nested table (`nested`) or for every table; by what the rounding to its nearest dot
-    /// moves its leftmost grid line `edge`; or not at all.
-    pub(in crate::layout) fn spaced_line_shift(
-        self,
-        device: &Device,
-        (rounding, edge): (Option<Length>, Length),
-        nested: bool,
-    ) -> Length {
-        let from_line_dot = || -rounding.unwrap_or(Length::ZERO);
+    /// How far the target draws the outline and the cells' boxes of a left-aligned table with
+    /// cell spacing whose cells run from left to right from their exact places
+    /// ([`SpacedLineOrigin`]): by what the rounding to its line dot moves the edge (`rounding`,
+    /// the exact edge less its dot), or not at all.
+    pub(in crate::layout) fn spaced_line_shift(self, rounding: Option<Length>) -> Length {
         match self.0.spaced_line_origin {
             SpacedLineOrigin::ExactEdge => Length::ZERO,
-            // quirk: SpacedLineOrigin::NestedLineDot (src/quirks.rs)
-            SpacedLineOrigin::NestedLineDot if nested => from_line_dot(),
-            SpacedLineOrigin::NestedLineDot => Length::ZERO,
             // quirk: SpacedLineOrigin::LineDot (src/quirks.rs)
-            SpacedLineOrigin::LineDot => from_line_dot(),
-            // quirk: SpacedLineOrigin::TableEdgeDot (src/quirks.rs)
-            SpacedLineOrigin::TableEdgeDot => device.snap(edge) - edge,
+            SpacedLineOrigin::LineDot => -rounding.unwrap_or(Length::ZERO),
+        }
+    }
+
+    /// The dot that the column edge `left` of a table nested in a cell takes as the dot from
+    /// which the table draws its vertical lines ([`NestedEdgeHalves`]), `None` where the target
+    /// takes it as the column edge of a table in the text without the halves of
+    /// `TableEdgeHalves`. `origin` is the page column's edge and `text_dot` the dot of the
+    /// cell's text edge, which the cell's text lines start from.
+    pub(in crate::layout) fn nested_edge_dot(
+        self,
+        device: Device,
+        (origin, left): (Length, Length),
+        text_dot: Option<Length>,
+    ) -> Option<Length> {
+        match self.0.nested_edge_halves {
+            NestedEdgeHalves::HalfDown => None,
+            // quirk: NestedEdgeHalves::CellTextParts (src/quirks.rs)
+            NestedEdgeHalves::CellTextParts => text_dot,
+            // quirk: NestedEdgeHalves::ColumnParts (src/quirks.rs)
+            NestedEdgeHalves::ColumnParts => Some(device.parts_dot([origin, left - origin])),
+            // quirk: NestedEdgeHalves::FixedPointEdge (src/quirks.rs)
+            NestedEdgeHalves::FixedPointEdge => Some(device.table_line_edge(left, true)),
         }
     }
 

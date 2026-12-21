@@ -1455,6 +1455,11 @@ value = "AsFromLeft"
 [quirks.SpacedLineOrigin]
 value = "ExactEdge"
 
+# The column edge of a nested table on exactly half a dot takes the dot below as the dot from
+# which the table draws its vertical lines.
+[quirks.NestedEdgeHalves]
+value = "HalfDown"
+
 # Every page takes the same steps of the page form of `writer.offset`, whatever its size: the
 # writer writes no place in steps of the page form.
 [quirks.PageOffsetSizes]

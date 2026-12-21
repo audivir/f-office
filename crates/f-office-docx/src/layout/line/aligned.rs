@@ -10,12 +10,8 @@ use crate::params;
 use crate::props::Alignment;
 
 impl Layout<'_> {
-    /// The dot of the column's left edge. The text edge of a table cell is the sum of the page
-    /// column's edge, the cell's edge past it, the whole-twip half of the cell's own left border,
-    /// and the rest of the cell's left margin inside that half, as `Device::parts_dot` adds them;
-    /// in a centered table that keeps its outer edge in fixed-point points, the sum of that edge,
-    /// the text edge's distance from it less the margin, that border half, and the margin's rest
-    /// (`Device::parts_dot_from`). A later column of the page whose edge goes by its parts
+    /// The dot of the column's left edge. The text edge of a table cell is the sum of its parts
+    /// (`Column::cell_text_dot`). A later column of the page whose edge goes by its parts
     /// ([`Self::column_parts`]) is the sum of those parts. Another column of the page and a
     /// turned cell take the dot of their edge as one length, with the halves of
     /// `Device::line_start`: an edge of 1,134 twips, 472.5 dots, lies on dot 472 where that
@@ -23,22 +19,8 @@ impl Layout<'_> {
     pub(in crate::layout) fn column_dot(&self) -> Length {
         match self.column.within {
             Within::Cell(parts, border_half, _) => {
-                let inner = parts.inner;
-                let rest = inner - border_half;
-                // quirk: CenteredTablePlace::FixedPointHalf (src/quirks.rs)
-                if let Some(outer) = parts.outer {
-                    return self.device.parts_dot_from(
-                        outer,
-                        [self.column.left - inner - outer.exact, border_half, rest],
-                    );
-                }
-                let origin = self.column.origin;
-                self.device.parts_dot([
-                    origin,
-                    self.column.left - inner - origin,
-                    border_half,
-                    rest,
-                ])
+                self.column
+                    .text_dot_in_cell(self.device, parts, border_half)
             }
             Within::Page => match self.column_parts() {
                 Some(parts) => self.device.parts_dot(parts),
