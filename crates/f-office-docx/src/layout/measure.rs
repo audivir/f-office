@@ -2421,7 +2421,8 @@ impl Layout<'_> {
             return;
         };
         let stretches = snap_cells::stretches(pieces, |glyph| {
-            snaps_to_grid(glyph, off_grid) && self.shaper.is_full_width_cell(glyph)
+            snaps_to_grid(glyph, off_grid)
+                && (glyph.ch == '\u{3000}' || self.shaper.is_full_width_cell(glyph))
         });
         for stretch in stretches {
             self.snap_stretch(pieces, stretch, cell);

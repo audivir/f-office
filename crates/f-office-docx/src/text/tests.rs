@@ -10004,6 +10004,10 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
                     chosen.font = f_office_fonts::FontId::from_index(3);
                     chosen.synthetic_bold = false;
                 }
+                "PropPunctEA" => {
+                    chosen.font = f_office_fonts::FontId::from_index(4);
+                    chosen.synthetic_bold = false;
+                }
                 _ => return None,
             }
             Some(chosen)
@@ -10016,6 +10020,10 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
         fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
             if font == f_office_fonts::FontId::from_index(3) && glyph == u32::from('\u{3000}') {
                 Some(667)
+            } else if font == f_office_fonts::FontId::from_index(4)
+                && glyph == u32::from('\u{300C}')
+            {
+                Some(500)
             } else {
                 Some(1000)
             }
@@ -10044,6 +10052,7 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
         ("SynthEA", true, false, 2),
         ("TrueBoldEA", true, true, 4),
         ("PropIdeoEA", false, false, 2),
+        ("PropPunctEA", false, false, 2),
     ];
     for (family, bold, expected_full, expected_delta_pt) in cases {
         let (mut plain, mut spaced) = (Vec::new(), Vec::new());
