@@ -269,6 +269,9 @@ impl Package {
     /// Indexes the ZIP central directory of `backing` without inflating any entries.
     fn open_backing(backing: Arc<Backing>, limits: &Limits) -> Result<Self, Error> {
         work::opened();
+        if let Some(kind) = compound_file(BackingReader::new(Arc::clone(&backing))) {
+            return Err(Error::CompoundFile(kind));
+        }
         let reader = BackingReader::new(backing);
         let mut archive = zip::ZipArchive::new(reader.clone()).map_err(|_| unreadable(reader))?;
         if archive.len() > limits.max_entries {
@@ -552,16 +555,25 @@ impl Package {
     }
 }
 
-/// The error of bytes that do not read as a ZIP file, by how they start: an OLE compound file
-/// by what its directory holds, a ZIP file that is cut short or corrupt, or another file.
-fn unreadable(mut reader: BackingReader) -> Error {
+/// Returns the compound-file kind when `reader` starts with the OLE2 signature.
+/// Checked before opening a ZIP archive so an OLE2 file that embeds a ZIP stream (such as a Word
+/// 97-2003 `.doc` with an Office theme or XML data store inside its table stream) is not mistaken
+/// for an OOXML ZIP package via ZIP's backward end-of-central-directory scan.
+fn compound_file(mut reader: BackingReader) -> Option<CompoundFile> {
     let mut head = [0; 8];
+    if reader.read_exact(&mut head).is_ok() && head == compound::SIGNATURE {
+        let len = reader.seek(std::io::SeekFrom::End(0)).unwrap_or(0);
+        return Some(compound::kind(&mut reader, len));
+    }
+    None
+}
+
+/// The error of bytes that do not read as a ZIP file (after OLE compound files have been ruled
+/// out): a ZIP file that is cut short or corrupt, or another file.
+fn unreadable(mut reader: BackingReader) -> Error {
+    let mut head = [0; 4];
     if reader.read_exact(&mut head).is_err() {
         return Error::Zip(ZipFault::NotZip);
-    }
-    if head == compound::SIGNATURE {
-        let len = reader.seek(std::io::SeekFrom::End(0)).unwrap_or(0);
-        return Error::CompoundFile(compound::kind(&mut reader, len));
     }
     let zip_signatures: [&[u8]; 3] = [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"];
     if zip_signatures
@@ -996,6 +1008,15 @@ mod tests {
         compound.resize(4096, 0);
         assert_eq!(
             Package::open(&compound, &Limits::default()).unwrap_err(),
+            Error::CompoundFile(CompoundFile::Corrupt)
+        );
+        // An OLE2 file that embeds a valid ZIP archive (such as a Word 97-2003 `.doc` containing
+        // an Office theme ZIP) must still be identified as a compound file, not opened as a ZIP.
+        let mut ole_with_zip = compound::SIGNATURE.to_vec();
+        ole_with_zip.resize(4096, 0);
+        ole_with_zip.extend_from_slice(&whole);
+        assert_eq!(
+            Package::open(&ole_with_zip, &Limits::default()).unwrap_err(),
             Error::CompoundFile(CompoundFile::Corrupt)
         );
     }
