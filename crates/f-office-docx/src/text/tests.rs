@@ -9813,3 +9813,105 @@ fn decomposed_arabic_cluster_marks_extra_glyphs_and_preserves_trailing_character
         ]
     );
 }
+
+#[test]
+fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning() {
+    struct PropPunctFonts;
+
+    impl crate::Fonts for PropPunctFonts {
+        fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
+            let mut chosen = Joining.face(family, bold, italic)?;
+            chosen.font = if family.as_str() == "PropCJK" {
+                f_office_fonts::FontId::from_index(1)
+            } else {
+                f_office_fonts::FontId::from_index(2)
+            };
+            Some(chosen)
+        }
+        fn glyph(&self, _: f_office_fonts::FontId, ch: char) -> Option<u32> {
+            Some(u32::from(ch))
+        }
+        fn advance(&self, font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+            // In `PropCJK`, `「` (`U+300C`) is half-em (500) while `（`/`）` and `一` are full-em
+            // (1000), matching `Yu Gothic UI` and `Malgun Gothic`. In `FullCJK`, all are 1000.
+            if font == f_office_fonts::FontId::from_index(1) && glyph == u32::from('\u{300C}') {
+                Some(500)
+            } else {
+                Some(1000)
+            }
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.punctuation_kerning = crate::styles::PunctuationKerning::On;
+    settings.east_asian_script = Some(crate::props::EastAsianScript::Japanese);
+    let mut shaper = super::Shaper::new(&PropPunctFonts, &theme, &table, &settings);
+
+    let make_props = |family: &str| RunProps {
+        font_ascii: Some(crate::props::FontRef::Name(family.into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name(family.into()))),
+        east_asian_language: Some(crate::props::EastAsianLanguage::of("ja-JP")),
+        size: Some(24),
+        kern: Some(2),
+        ..RunProps::default()
+    };
+
+    let mut prop_glyphs = Vec::new();
+    shaper.measure(&make_props("PropCJK"), "（（））", &mut prop_glyphs);
+    assert!(
+        prop_glyphs
+            .iter()
+            .all(|g| g.punctuation_half == super::PunctuationHalf::Absent),
+        "proportional punctuation font must mark punctuation_half as Absent"
+    );
+    assert!(
+        prop_glyphs
+            .iter()
+            .all(|g| g.advance == Length::from_points(12).unwrap()),
+        "proportional punctuation font must not kern even full-em parens: {prop_glyphs:?}"
+    );
+
+    let mut full_glyphs = Vec::new();
+    shaper.measure(&make_props("FullCJK"), "（（））", &mut full_glyphs);
+    assert_eq!(full_glyphs[0].advance, Length::from_points(6).unwrap());
+    assert_eq!(full_glyphs[2].advance, Length::from_points(6).unwrap());
+}
+
+#[test]
+fn cross_run_punctuation_kerning_classifies_each_glyph_under_its_own_script() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut settings = super::ShaperSettings::base();
+    settings.punctuation_kerning = crate::styles::PunctuationKerning::On;
+    let mut shaper = super::Shaper::new(&Joining, &theme, &table, &settings);
+    let run_props = |lang: &str| RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Any".into())),
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name("Any".into()))),
+        east_asian_language: Some(crate::props::EastAsianLanguage::of(lang)),
+        size: Some(24),
+        kern: Some(2),
+        ..RunProps::default()
+    };
+
+    // `zh-TW ）` + `ja-JP ・`: `）` is closing and `・` is Middle in Japanese -> kerns left.
+    let (mut left_tw, mut right_ja) = (Vec::new(), Vec::new());
+    shaper.measure(&run_props("zh-TW"), "）", &mut left_tw);
+    shaper.measure(&run_props("ja-JP"), "・", &mut right_ja);
+    let before = left_tw[0].advance;
+    shaper.kern_across(&mut left_tw[0], &mut right_ja[0], None);
+    assert_eq!(before - left_tw[0].advance, Length::from_points(6).unwrap());
+
+    // `ja-JP ）` + `zh-TW ・`: `・` is NOT a kerned mark in Traditional Chinese -> no kerning.
+    let (mut left_ja, mut right_tw) = (Vec::new(), Vec::new());
+    shaper.measure(&run_props("ja-JP"), "）", &mut left_ja);
+    shaper.measure(&run_props("zh-TW"), "・", &mut right_tw);
+    let before = left_ja[0].advance;
+    shaper.kern_across(&mut left_ja[0], &mut right_tw[0], None);
+    assert_eq!(before, left_ja[0].advance);
+}

@@ -5570,11 +5570,12 @@ pub(crate) enum KernedMark {
 }
 
 /// Which mark of the pair `(left, right)` gives up its blank half when a kerned run closes up
-/// the pair of East Asian punctuation marks by half an em under the run's East Asian `script`
-/// (`w:lang w:eastAsia`), or `None` when the pair does not kern: `left` has a blank right half or
-/// `right` is an opening bracket, and both are marks for that script.
+/// the pair of East Asian punctuation marks by half an em under each glyph's own East Asian
+/// script (`left_script`, `right_script`, from `w:lang w:eastAsia`), or `None` when the pair does
+/// not kern: `left` has a blank right half or `right` is an opening bracket, and both are marks
+/// for their own scripts.
 ///
-/// - Opening and closing brackets always qualify, even when `script` is `None`.
+/// - Opening and closing brackets always qualify, even when the script is `None`.
 /// - Curly quotation marks (`‘`, `’`, `“`, `”`) qualify as opening/closing in Simplified Chinese
 ///   and Japanese (callers also exclude marks whose `punctuation_half` is `Absent`, such as
 ///   narrow proportional or non-East-Asian-side quotes).
@@ -5592,7 +5593,8 @@ pub(crate) enum KernedMark {
 pub(crate) fn kerned_pair(
     left: char,
     right: char,
-    script: Option<crate::props::EastAsianScript>,
+    left_script: Option<crate::props::EastAsianScript>,
+    right_script: Option<crate::props::EastAsianScript>,
 ) -> Option<KernedMark> {
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Kind {
@@ -5600,7 +5602,7 @@ pub(crate) fn kerned_pair(
         Closing,
         Middle,
     }
-    let kind = |ch: char| -> Option<Kind> {
+    let kind = |ch: char, script: Option<crate::props::EastAsianScript>| -> Option<Kind> {
         use crate::props::EastAsianScript::{Japanese, Simplified, Traditional};
         if matches!(
             ch,
@@ -5647,7 +5649,7 @@ pub(crate) fn kerned_pair(
             _ => None,
         }
     };
-    match (kind(left), kind(right)) {
+    match (kind(left, left_script), kind(right, right_script)) {
         (Some(Kind::Closing), Some(_)) => Some(KernedMark::Left),
         (Some(_), Some(Kind::Opening)) => Some(KernedMark::Right),
         _ => None,
@@ -8902,7 +8904,8 @@ mod tests {
         let check = |script, yes: &[&str], no: &[&str]| {
             let kerned = |pair: &str| {
                 let mut chars = pair.chars();
-                super::kerned_pair(chars.next().unwrap(), chars.next().unwrap(), script).is_some()
+                super::kerned_pair(chars.next().unwrap(), chars.next().unwrap(), script, script)
+                    .is_some()
             };
             assert!(yes.iter().all(|pair| kerned(pair)));
             assert!(no.iter().all(|pair| !kerned(pair)));
@@ -9787,21 +9790,38 @@ mod tests {
 
     #[test]
     fn kerned_pair_includes_simplified_middle_dot() {
-        use super::EastAsianScript::{Simplified, Traditional};
+        use super::EastAsianScript::{Japanese, Simplified, Traditional};
         assert_eq!(
-            super::kerned_pair('）', '\u{00B7}', Some(Simplified)),
+            super::kerned_pair('）', '\u{00B7}', Some(Simplified), Some(Simplified)),
             Some(super::KernedMark::Left)
         );
         assert_eq!(
-            super::kerned_pair('\u{00B7}', '（', Some(Simplified)),
+            super::kerned_pair('\u{00B7}', '（', Some(Simplified), Some(Simplified)),
             Some(super::KernedMark::Right)
         );
         assert_eq!(
-            super::kerned_pair('）', '\u{00B7}', Some(Traditional)),
+            super::kerned_pair('）', '\u{00B7}', Some(Traditional), Some(Traditional)),
             None
         );
         assert_eq!(
-            super::kerned_pair('\u{00B7}', '（', Some(Traditional)),
+            super::kerned_pair('\u{00B7}', '（', Some(Traditional), Some(Traditional)),
+            None
+        );
+        // Cross-run pairs classify each mark under its own East Asian script.
+        assert_eq!(
+            super::kerned_pair('）', '・', Some(Traditional), Some(Japanese)),
+            Some(super::KernedMark::Left)
+        );
+        assert_eq!(
+            super::kerned_pair('）', '・', Some(Japanese), Some(Traditional)),
+            None
+        );
+        assert_eq!(
+            super::kerned_pair('：', '。', Some(Simplified), Some(Japanese)),
+            Some(super::KernedMark::Left)
+        );
+        assert_eq!(
+            super::kerned_pair('：', '。', Some(Japanese), Some(Simplified)),
             None
         );
     }

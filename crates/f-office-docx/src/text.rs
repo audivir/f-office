@@ -3803,6 +3803,7 @@ impl<'a> Shaper<'a> {
                 .keeps_arabic_neutral(' ', all_complex, east_asia_non_default);
         // The font of the run's East Asian face, found when a character first asks for it.
         let mut east_asian: Option<Option<FontId>> = None;
+        let mut last_punct_face: Option<(FaceIndex, bool)> = None;
         for glyph in measured.iter_mut() {
             glyph.direction = direction;
             glyph.east_asian_language = props.east_asian_language;
@@ -3822,15 +3823,10 @@ impl<'a> Shaper<'a> {
                 (split_latin, split_complex),
                 has_glyph,
             );
-            let face_size = self
-                .faces()
-                .get(face)
-                .map_or(Length::ZERO, |entry| entry.size);
-            if lacks_punctuation_half(
-                (glyph.ch, glyph.side, glyph.advance),
+            if self.glyph_lacks_punctuation_half(
+                glyph,
                 props.east_asian_language,
-                self.settings.east_asian_script,
-                face_size,
+                &mut last_punct_face,
             ) {
                 glyph.punctuation_half = PunctuationHalf::Absent;
             }
@@ -3838,6 +3834,62 @@ impl<'a> Shaper<'a> {
         if split_complex {
             side_spaces_by_complex_script(measured);
         }
+    }
+
+    /// Whether `glyph` carries no compressible East Asian punctuation blank half, either because
+    /// its face uses proportional East Asian punctuation (`「` narrower than `一`) or because of
+    /// its character, font side, advance, and East Asian script ([`lacks_punctuation_half`]).
+    fn glyph_lacks_punctuation_half(
+        &self,
+        glyph: &Glyph,
+        east_asian_language: Option<crate::props::EastAsianLanguage>,
+        last_punct_face: &mut Option<(FaceIndex, bool)>,
+    ) -> bool {
+        let Some(entry) = self.faces().get(glyph.face) else {
+            return lacks_punctuation_half(
+                (glyph.ch, glyph.side, glyph.advance),
+                east_asian_language,
+                self.settings.east_asian_script,
+                Length::ZERO,
+            );
+        };
+        let proportional = match *last_punct_face {
+            Some((cached, prop)) if cached == glyph.face => prop,
+            _ => {
+                let prop = self.has_proportional_punctuation(entry.font);
+                *last_punct_face = Some((glyph.face, prop));
+                prop
+            }
+        };
+        proportional
+            || lacks_punctuation_half(
+                (glyph.ch, glyph.side, glyph.advance),
+                east_asian_language,
+                self.settings.east_asian_script,
+                entry.size,
+            )
+    }
+
+    /// Whether `font` uses proportional East Asian punctuation rather than full-em marks, tested
+    /// by checking whether `「` (`U+300C`) advances less than the full-width ideograph `一`
+    /// (`U+4E00`). Word disables both East Asian punctuation kerning and justified punctuation
+    /// compression for every mark shaped in such a face, even marks whose own glyph is full-em.
+    fn has_proportional_punctuation(&self, font: FontId) -> bool {
+        let Some(open) = self
+            .fonts
+            .glyph(font, '\u{300C}')
+            .and_then(|id| self.fonts.advance(font, id))
+        else {
+            return false;
+        };
+        let Some(ideograph) = self
+            .fonts
+            .glyph(font, '\u{4E00}')
+            .and_then(|id| self.fonts.advance(font, id))
+        else {
+            return false;
+        };
+        open < ideograph
     }
 
     /// Applies the run's direction, font sides, optional ligatures and spacing to its measured
@@ -5055,7 +5107,9 @@ impl<'a> Shaper<'a> {
         let (Some(l), Some(r)) = (self.faces().get(left.face), self.faces().get(right.face)) else {
             return;
         };
-        let Some(closed) = crate::lines::kerned_pair(left.ch, right.ch, l.east_asian_script) else {
+        let Some(closed) =
+            crate::lines::kerned_pair(left.ch, right.ch, l.east_asian_script, r.east_asian_script)
+        else {
             return;
         };
         let (mark_size, mark_spacing) = match closed {
