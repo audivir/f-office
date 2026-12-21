@@ -525,7 +525,7 @@ fn emit_run_char(
     state: &mut EmitState,
 ) {
     match pc.ch {
-        '\t' | '\x0B' | '\x0C' => {
+        '\t' | '\x0B' | '\x0C' | '\x0E' | '\x1E' | '\x1F' => {
             open_run(xml, rpr, opened);
             flush_text(xml, pending, is_del);
             emit_control_elem(xml, pc.ch);
@@ -537,7 +537,7 @@ fn emit_run_char(
             emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {
-            emit_float_at(xml, doc, pc.cp, (opened, pending), state, in_main_story);
+            emit_float_at(xml, doc, (pc.cp, rpr), (opened, pending), state, in_main_story);
         }
         CHAR_NOTE_REF if in_main_story => {
             emit_note_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
@@ -611,6 +611,9 @@ fn emit_control_elem(xml: &mut String, ch: char) {
         '\t' => xml.push_str("<w:tab/>"),
         '\x0B' => xml.push_str("<w:br/>"),
         '\x0C' => xml.push_str("<w:br w:type=\"page\"/>"),
+        '\x0E' => xml.push_str("<w:br w:type=\"column\"/>"),
+        '\x1E' => xml.push_str("<w:noBreakHyphen/>"),
+        '\x1F' => xml.push_str("<w:softHyphen/>"),
         _ => {}
     }
 }
@@ -633,7 +636,7 @@ fn emit_inline_pic_at(
 fn emit_float_at(
     xml: &mut String,
     doc: &DocModel,
-    cp: u32,
+    (cp, rpr): (u32, &str),
     (opened, pending): (&mut bool, &mut String),
     state: &mut EmitState,
     in_main_story: bool,
@@ -646,7 +649,7 @@ fn emit_float_at(
     };
     if let Some(a) = anchor {
         close_open_run(xml, opened, pending);
-        emit_floating_anchor(xml, doc, a, state, in_main_story);
+        emit_floating_anchor(xml, doc, a, rpr, state, in_main_story);
     }
 }
 

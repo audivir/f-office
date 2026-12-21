@@ -44,11 +44,12 @@ pub(crate) fn emit_inline_picture(
     xml.push_str("</wp:inline></w:drawing></w:r>");
 }
 
-/// Emits a floating picture, basic shape, or textbox anchored at `anchor`.
+/// Emits a floating (or `fPseudoInline`) picture, basic shape, or textbox anchored at `anchor`.
 pub(crate) fn emit_floating_anchor(
     xml: &mut String,
     doc: &DocModel,
     anchor: &FloatAnchor,
+    rpr: &str,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
@@ -57,6 +58,49 @@ pub(crate) fn emit_floating_anchor(
     let s = shape.unwrap_or(&default_shape);
     let blip = shape.and_then(|sp| resolve_shape_blip(doc, sp));
     let doc_pr_id = state.next_doc_pr_id();
+    let name = if blip.is_some() {
+        format!("Picture {doc_pr_id}")
+    } else {
+        format!("Shape {doc_pr_id}")
+    };
+
+    if s.anchor.pseudo_inline {
+        let _ = write!(
+            xml,
+            "<w:r>{rpr}<w:drawing><wp:inline xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+             <wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
+             <wp:docPr id=\"{doc_pr_id}\" name=\"{name}\"/><wp:cNvGraphicFramePr/>",
+            anchor.cx_emu, anchor.cy_emu
+        );
+        emit_anchor_graphic(
+            xml,
+            doc,
+            (anchor, s, blip, doc_pr_id),
+            state,
+            in_main_story,
+        );
+        xml.push_str("</wp:inline></w:drawing></w:r>");
+        return;
+    }
+
+    emit_anchor_open(xml, anchor, s, doc_pr_id, &name);
+    emit_anchor_graphic(
+        xml,
+        doc,
+        (anchor, s, blip, doc_pr_id),
+        state,
+        in_main_story,
+    );
+    xml.push_str("</wp:anchor></w:drawing></w:r>");
+}
+
+fn emit_anchor_open(
+    xml: &mut String,
+    anchor: &FloatAnchor,
+    s: &ShapeProps,
+    doc_pr_id: usize,
+    name: &str,
+) {
     let behind = u8::from(s.anchor.behind_doc.unwrap_or(anchor.behind_doc));
     let layout_in_cell = u8::from(s.anchor.layout_in_cell.unwrap_or(true));
     let allow_overlap = u8::from(s.anchor.allow_overlap.unwrap_or(true));
@@ -66,11 +110,6 @@ pub(crate) fn emit_floating_anchor(
     let dist_r = s.anchor.dist_r.unwrap_or(114_300);
     let rel_h = s.anchor.rel_h.unwrap_or(anchor.rel_h);
     let rel_v = s.anchor.rel_v.unwrap_or(anchor.rel_v);
-    let name = if blip.is_some() {
-        format!("Picture {doc_pr_id}")
-    } else {
-        format!("Shape {doc_pr_id}")
-    };
 
     let _ = write!(
         xml,
@@ -97,7 +136,15 @@ pub(crate) fn emit_floating_anchor(
         xml,
         "<wp:docPr id=\"{doc_pr_id}\" name=\"{name}\"/><wp:cNvGraphicFramePr/>"
     );
+}
 
+fn emit_anchor_graphic(
+    xml: &mut String,
+    doc: &DocModel,
+    (anchor, s, blip, doc_pr_id): (&FloatAnchor, &ShapeProps, Option<&BlipData>, usize),
+    state: &mut EmitState,
+    in_main_story: bool,
+) {
     if let Some(blip_data) = blip {
         let rid = state.add_media(blip_data);
         emit_pic_graphic(
@@ -113,7 +160,6 @@ pub(crate) fn emit_floating_anchor(
         let txbx = find_textbox_story(doc, s, in_main_story);
         emit_shape_graphic(xml, doc, s, txbx, (anchor.cx_emu, anchor.cy_emu), state);
     }
-    xml.push_str("</wp:anchor></w:drawing></w:r>");
 }
 
 fn emit_anchor_pos(xml: &mut String, tag: &str, rel: &str, align: Option<&str>, offset_emu: i64) {

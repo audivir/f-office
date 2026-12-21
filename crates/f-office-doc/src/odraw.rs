@@ -120,6 +120,7 @@ pub(crate) struct AnchorOverrides {
     pub(crate) layout_in_cell: Option<bool>,
     pub(crate) allow_overlap: Option<bool>,
     pub(crate) behind_doc: Option<bool>,
+    pub(crate) pseudo_inline: bool,
 }
 
 /// Decoded floating shape properties from `OfficeArtSpContainer`.
@@ -649,20 +650,21 @@ fn apply_fopt_anchor_prop(a: &mut AnchorOverrides, pid: u16, val: u32) -> bool {
         0x0391 => a.align_v = odraw_pos_v(val),
         0x0392 => a.rel_v = odraw_rel_v(val),
         0x03BF => apply_anchor_bool_flags(a, val),
+        0x053F if (val & 0x0001_0000) != 0 => a.pseudo_inline = (val & 0x0001) != 0,
         _ => return false,
     }
     true
 }
 
 fn apply_anchor_bool_flags(a: &mut AnchorOverrides, val: u32) {
-    if (val & 0x0002_0000) != 0 {
-        a.allow_overlap = Some((val & 0x0002) != 0);
+    if (val & 0x0200_0000) != 0 {
+        a.allow_overlap = Some((val & 0x0200) != 0);
     }
     if (val & 0x0020_0000) != 0 {
         a.behind_doc = Some((val & 0x0020) != 0);
     }
-    if (val & 0x0080_0000) != 0 {
-        a.layout_in_cell = Some((val & 0x0080) != 0);
+    if (val & 0x8000_0000) != 0 {
+        a.layout_in_cell = Some((val & 0x8000) != 0);
     }
 }
 

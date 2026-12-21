@@ -11,13 +11,19 @@ const FLAG_FACING_PAGES: u8 = 1 << 0;
 const FLAG_MIRROR_MARGINS: u8 = 1 << 1;
 const FLAG_HAS_COPTS_EXT: u8 = 1 << 2;
 const FLAG_USE_FE_LAYOUT: u8 = 1 << 3;
+const FLAG_AUTO_HYPHEN: u8 = 1 << 4;
+const FLAG_DO_NOT_HYPHENATE_CAPS: u8 = 1 << 5;
 
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocProps {
     /// Default tab stop width in twips (`DopBase.dxaTab`, default 720 = 0.5 in).
     pub(crate) dxa_tab: u16,
-    /// Bitmask of `FLAG_FACING_PAGES`, `FLAG_MIRROR_MARGINS`, `FLAG_HAS_COPTS_EXT`, `FLAG_USE_FE_LAYOUT`.
+    /// Hyphenation zone in twips (`DopBase.dxaHotZ`).
+    pub(crate) dxa_hot_z: u16,
+    /// Consecutive hyphenation limit (`DopBase.cConsecHypLim`, 0 = unlimited).
+    pub(crate) c_consec_hyp_lim: u16,
+    /// Bitmask of `FLAG_*` document booleans.
     flags: u8,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
     pub(crate) copts80: u32,
@@ -31,6 +37,8 @@ impl Default for DocProps {
     fn default() -> Self {
         Self {
             dxa_tab: 720,
+            dxa_hot_z: 0,
+            c_consec_hyp_lim: 0,
             flags: 0,
             copts80: 0,
             copts_ext1: 0,
@@ -55,6 +63,17 @@ impl DocProps {
             FLAG_FACING_PAGES,
             (data.first().copied().unwrap_or(0) & 0x01) != 0,
         );
+        let flags_off4 = read_u16(data, 4, "DopBase flags4").unwrap_or(0);
+        set_bit_flag(
+            &mut props.flags,
+            FLAG_AUTO_HYPHEN,
+            (flags_off4 & 0x1000) != 0,
+        );
+        set_bit_flag(
+            &mut props.flags,
+            FLAG_DO_NOT_HYPHENATE_CAPS,
+            (flags_off4 & 0x0800) == 0,
+        );
         let flags_off6 = read_u16(data, 6, "DopBase flags6").unwrap_or(0);
         set_bit_flag(
             &mut props.flags,
@@ -65,6 +84,10 @@ impl DocProps {
         let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if dxa_tab > 0 {
             props.dxa_tab = dxa_tab;
+        }
+        if data.len() >= 18 {
+            props.dxa_hot_z = read_u16(data, 14, "DopBase dxaHotZ").unwrap_or(0);
+            props.c_consec_hyp_lim = read_u16(data, 16, "DopBase cConsecHypLim").unwrap_or(0);
         }
         props.copts80 = u32::from(copts60);
         props.parse_extended(data, copts60);
@@ -115,6 +138,7 @@ impl DocProps {
             xml.push_str("<w:evenAndOddHeaders/>");
         }
         let _ = write!(xml, "<w:defaultTabStop w:val=\"{}\"/>", self.dxa_tab);
+        self.emit_hyphenation_settings(&mut xml);
         xml.push_str("<w:compat>");
         self.emit_compat_flags(&mut xml);
         xml.push_str(
@@ -123,6 +147,25 @@ impl DocProps {
              </w:compat></w:settings>",
         );
         xml
+    }
+
+    fn emit_hyphenation_settings(&self, xml: &mut String) {
+        if self.has_flag(FLAG_AUTO_HYPHEN) {
+            xml.push_str("<w:autoHyphenation/>");
+        }
+        if self.c_consec_hyp_lim > 0 {
+            let _ = write!(
+                xml,
+                "<w:consecutiveHyphenLimit w:val=\"{}\"/>",
+                self.c_consec_hyp_lim
+            );
+        }
+        if self.dxa_hot_z > 0 {
+            let _ = write!(xml, "<w:hyphenationZone w:val=\"{}\"/>", self.dxa_hot_z);
+        }
+        if self.has_flag(FLAG_DO_NOT_HYPHENATE_CAPS) {
+            xml.push_str("<w:doNotHyphenateCaps/>");
+        }
     }
 
     /// Emits OOXML `<w:compat>` child flags strictly in ECMA-376 `CT_Compat` schema order.

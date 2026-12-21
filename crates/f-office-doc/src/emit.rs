@@ -788,9 +788,16 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
     if let Some(wc) = props.widow_control {
         let _ = write!(inner, "<w:widowControl w:val=\"{}\"/>", u8::from(wc));
     }
-    if let Some(ilfo) = props.ilfo
-        && numbering.has_num_id(ilfo)
-    {
+    emit_num_pr(inner, props, numbering);
+}
+
+fn emit_num_pr(inner: &mut String, props: &ParaProps, numbering: &NumberingTable) {
+    let Some(ilfo) = props.ilfo else {
+        return;
+    };
+    if ilfo == 0 {
+        inner.push_str("<w:numPr><w:numId w:val=\"0\"/></w:numPr>");
+    } else if numbering.has_num_id(ilfo) {
         let ilvl = props.ilvl.unwrap_or(0).min(8);
         let _ = write!(
             inner,
