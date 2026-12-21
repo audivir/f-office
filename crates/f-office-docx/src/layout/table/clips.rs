@@ -53,12 +53,14 @@ fn is_raster_picture_item(item: &Item) -> bool {
 
 /// The clip of a merged region's first cell, before the row that ends the region gives its
 /// bottom: the page that the region starts on, its text/fill clip rectangle (when not a spaced
-/// table), and its picture clip rectangle.
+/// table), its picture clip rectangle, and the first cell's bottom margin, which the clip's
+/// bottom keeps above the region's bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RegionClip {
     page: usize,
     rect: Option<Edges<Length>>,
     picture_rect: Edges<Length>,
+    bottom_margin: Length,
 }
 
 impl Layout<'_> {
@@ -137,7 +139,7 @@ impl Layout<'_> {
             (None, self.snapped_edges(inner_box))
         } else {
             let rect = Edges {
-                bottom: self.clip_bottom((shape, index), slot, bottom),
+                bottom: self.clip_bottom((shape, index), slot, (bottom, slot.margins.bottom)),
                 ..self.clip_sides(slot, (top, inner))
             };
             (Some(rect), self.snapped_edges(rect))
@@ -163,7 +165,7 @@ impl Layout<'_> {
             };
             (None, picture_rect)
         } else {
-            let bottom_edge = self.clip_bottom((shape, index), slot, bottom);
+            let bottom_edge = self.clip_bottom((shape, index), slot, (bottom, clip.bottom_margin));
             let rect = clip.rect.map(|r| Edges {
                 bottom: bottom_edge,
                 ..r
@@ -197,14 +199,15 @@ impl Layout<'_> {
                     page: self.output.pages.len(),
                     rect,
                     picture_rect,
+                    bottom_margin: slot.margins.bottom,
                 }
             })
     }
 
     /// The sides of the clip of `slot`'s cell but its bottom, in a row from `top` whose cells'
     /// top lines end at `inner`: across, the inner edges of the cell's lines as they are
-    /// drawn, or its grid lines where it has none; down, the top of its text area when it has
-    /// a top margin, else the inner edge of its top line, or the row's top.
+    /// drawn, or its grid lines where it has none; down, the top of its text area on the device
+    /// grid when it has a top margin, else the inner edge of its top line, or the row's top.
     fn clip_sides(&self, slot: &Slot, (top, inner): (RowTop, Length)) -> Edges<Length> {
         let left = slot.sides.edge(CellSide::Left, LineEdge::Inner);
         let right = slot.sides.edge(CellSide::Right, LineEdge::Inner);
@@ -212,7 +215,7 @@ impl Layout<'_> {
         Edges {
             left: left.unwrap_or(slot.left),
             top: if slot.margins.top > Length::ZERO {
-                inner + slot.margins.top
+                self.device.snap(inner + slot.margins.top)
             } else {
                 line
             },
@@ -221,12 +224,22 @@ impl Layout<'_> {
         }
     }
 
-    /// The bottom of the clip of `slot`'s cell in row `index`, which ends at `bottom`: the top
-    /// of the line that the cell draws below itself, in the last row and above no cell, as it
-    /// is drawn; else, with a line below the cell, where the next row's top line starts, on the
-    /// device grid; and without a line, the row's bottom itself, off the device grid, as Word's
-    /// clips show.
-    fn clip_bottom(&self, (shape, index): (&Shape, usize), slot: &Slot, bottom: Length) -> Length {
+    /// The bottom of the clip of `slot`'s cell in row `index`, which ends at `bottom`, where the
+    /// cell (or the merged region that it ends) has the bottom margin `margin`. With a margin,
+    /// the bottom of the cell's text area: the row's bottom less the margin, on the device
+    /// grid. Without one, the top of the line that the cell draws below itself, in the last row
+    /// and above no cell, as it is drawn; else, with a line below the cell, where the next row's
+    /// top line starts, on the device grid; and without a line, the row's bottom itself, off
+    /// the device grid, as Word's clips show.
+    fn clip_bottom(
+        &self,
+        (shape, index): (&Shape, usize),
+        slot: &Slot,
+        (bottom, margin): (Length, Length),
+    ) -> Length {
+        if margin > Length::ZERO {
+            return self.device.snap(bottom - margin);
+        }
         let Some(border) = slot.borders.bottom else {
             return bottom;
         };

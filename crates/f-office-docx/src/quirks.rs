@@ -6847,8 +6847,9 @@ pub enum CellClip {
     /// far as [`CellClipStart`] puts them inside), but not a VML picture or the picture of an
     /// OLE object in line. The sides
     /// lie on the inner edges of the cell's lines, or on the cell's grid line where a side has
-    /// no line, and the top at the top of the cell's text area when the cell has a top margin.
-    /// The rectangle spans every row of a merged cell and every column of a spanned cell.
+    /// no line, the top at the top of the cell's text area when the cell has a top margin and
+    /// the bottom at the bottom of its text area when it has a bottom margin, both on the device
+    /// grid. The rectangle spans every row of a merged cell and every column of a spanned cell.
     ///
     /// - class: undocumented
     /// - status: derived

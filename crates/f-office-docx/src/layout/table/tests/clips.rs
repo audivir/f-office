@@ -98,6 +98,49 @@ fn cut_on_the_inner_edges(list: &DisplayList) {
     )));
 }
 
+/// The table of [`cut_cell`] with margins of 144 twips, 30 dots, at the top and the bottom of
+/// its cell and no line below it, on a target that cuts each cell.
+fn cut_cell_with_margins() -> DisplayList {
+    let props = concat!(
+        r#"<w:tblBorders><w:top w:val="single" w:sz="6"/><w:left w:val="single" w:sz="6"/>"#,
+        r#"<w:right w:val="single" w:sz="6"/></w:tblBorders><w:tblCellMar>"#,
+        r#"<w:top w:w="144" w:type="dxa"/><w:bottom w:w="144" w:type="dxa"/></w:tblCellMar>"#,
+    );
+    let cell = p("a") + &p("b") + &p("c");
+    let row = r#"<w:trHeight w:val="400" w:hRule="exact"/>"#;
+    let body = table(props, &[2880], &[(row, &[&cell])]) + &p("d");
+    let (device, quirks) = on_base_with(|p| {
+        p.with_variant(CellClip::InsideLines)
+            .with_variant(TableLines::RoundsStarts)
+    });
+    pass_with(
+        &body,
+        ("", None),
+        None,
+        Numbering::default(),
+        (device, quirks),
+    )
+    .list
+}
+
+#[test]
+fn a_cut_cell_with_margins_keeps_its_clip_to_its_text_area() {
+    let list = cut_cell_with_margins();
+    let groups = clipped_groups(&list);
+    assert_eq!(groups.len(), 1);
+    let (_, top, _, bottom) = clip_box(groups[0]);
+    let lines = rects(&list, 0);
+    let top_line = lines.iter().filter(|r| r.2 > r.3).min_by_key(|r| r.1);
+    let left_line = lines.iter().filter(|r| r.3 > r.2).min_by_key(|r| r.0);
+    // The clip runs from the top line's inner edge plus the top margin down to the row's
+    // bottom, where the left line ends, less the bottom margin.
+    let margin = 30;
+    assert_eq!(top, top_line.map(|r| r.1 + r.3 + margin).unwrap());
+    assert_eq!(bottom, left_line.map(|r| r.1 + r.3 - margin).unwrap());
+    let (_, _, c) = find_all(&list, 'c')[0];
+    assert!(c > bottom);
+}
+
 #[test]
 fn a_target_that_does_not_cut_a_cell_draws_its_content_without_a_clip() {
     let cut = cut_cell(CellClip::InsideLines, TableLines::RoundsStarts);
