@@ -7,7 +7,7 @@ use f_office_units::Length;
 use f_office_units::scale::LINE;
 
 use crate::grid::Rounding;
-use crate::layout::{Layout, decisions};
+use crate::layout::{Layout, TurnedGlyphs, Within, decisions};
 use crate::lines::{Line, Piece};
 use crate::props::{LineSpacing, ParaProps, TextAlignment};
 use crate::text::{Face, FaceIndex, MathRoom};
@@ -88,7 +88,7 @@ impl Layout<'_> {
                 exact,
             } => {
                 let pixels = pels_u16.and_then(|pels| {
-                    if exact {
+                    if exact || self.is_east_asian_upright_frame() {
                         self.shaper.whole_pixel_heights(index, pels)
                     } else {
                         self.shaper
@@ -154,10 +154,10 @@ pub(in crate::layout) struct Centered {
     /// whose top extent (`ascent - shift`) grows or shrinks past the unaligned line top.
     /// `Length::ZERO` on exact-height lines and on lines with structured equations.
     pub(in crate::layout) ascent_delta: Length,
-    /// Updated line descent below the baseline when vertical alignment shifts the deepest
-    /// non-label piece higher or lower (`max(descent + shift)`). `None` when the line keeps its
-    /// unaligned descent (including all exact-height lines and lines with structured equations).
-    pub(in crate::layout) descent: Option<Length>,
+    /// Signed change in line descent below the baseline when vertical alignment shifts the deepest
+    /// non-label piece higher or lower (`shifted_descent - baseline_descent`). `Length::ZERO` on
+    /// exact-height lines and on lines with structured equations.
+    pub(in crate::layout) descent_delta: Length,
 }
 
 /// The face of a centered line of automatic multiple spacing above single spacing whose pieces
@@ -241,10 +241,32 @@ impl AlignedPiece {
 }
 
 impl Layout<'_> {
+    /// Whether the layout is currently inside a turned frame whose East Asian glyphs stand
+    /// upright (`tbRlV`, `eaVert`, or vertical `tbRl` sections), where `w:textAlignment="auto"`
+    /// resolves to `center`.
+    fn is_east_asian_upright_frame(&self) -> bool {
+        matches!(
+            self.column.within,
+            Within::TurnedFrame(_, _, TurnedGlyphs::EastAsianUpright(_))
+        )
+    }
+
+    /// The effective vertical text alignment of `props` in the current frame: explicit values
+    /// win; `auto` (or unset) resolves to `center` inside an East Asian upright vertical frame
+    /// (`tbRlV`, `eaVert`, vertical `tbRl`) and stays `auto` elsewhere.
+    fn effective_text_alignment(&self, props: &ParaProps) -> TextAlignment {
+        match props.text_alignment.as_ref().map(|set| set.value) {
+            Some(a) if a != TextAlignment::Auto => a,
+            _ if self.is_east_asian_upright_frame() => TextAlignment::Center,
+            _ => TextAlignment::Auto,
+        }
+    }
+
     /// The vertical alignment of `line` in a paragraph of the properties `props`, where the
     /// target shares alignment lines across pieces (`CenteredLine::MiddlesShared`):
     ///
-    /// - `auto` and `baseline` keep pieces on one baseline (`None`).
+    /// - `auto` (outside East Asian upright vertical frames) and `baseline` keep pieces on one
+    ///   baseline (`None`).
     /// - For exact line spacing (`LineSpacing::Exact(h)`), `top`, `center`, and `bottom` shift
     ///   each piece relative to the exact reference box (`top`/`center` honor `w:spaceForUL`,
     ///   while `bottom` anchors at `0` below the exact baseline regardless of `w:spaceForUL`).
@@ -258,11 +280,10 @@ impl Layout<'_> {
         line: &Line,
         props: &ParaProps,
     ) -> Option<Centered> {
-        let alignment = props
-            .text_alignment
-            .as_ref()
-            .map(|set| set.value)
-            .filter(|a| a.off_baseline())?;
+        let alignment = self.effective_text_alignment(props);
+        if !alignment.off_baseline() {
+            return None;
+        }
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         decisions::shared_middles(&self.context.quirks, || {
             let lock_math = self.has_structured_math(line);
@@ -303,12 +324,13 @@ impl Layout<'_> {
             (ascent, descent, whole_single, Length::ZERO),
             |centered| {
                 let new_ascent = (ascent + centered.ascent_delta).max(Length::ZERO);
-                let new_descent = centered.descent.unwrap_or(descent);
+                let new_descent = (descent + centered.descent_delta).max(Length::ZERO);
                 let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
                 let once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
                     .then_some((new_ascent + new_descent) - (ascent + descent))
                     .unwrap_or(Length::ZERO);
-                let whole = (centered.ascent_delta == Length::ZERO && centered.descent.is_none())
+                let whole = (centered.ascent_delta == Length::ZERO
+                    && centered.descent_delta == Length::ZERO)
                     .then_some(whole_single)
                     .flatten();
                 (new_ascent, new_descent, whole, once)
@@ -345,7 +367,7 @@ impl Layout<'_> {
         Some(Centered {
             middle: CenteredMiddle { anchor, lock_math },
             ascent_delta: Length::ZERO,
-            descent: None,
+            descent_delta: Length::ZERO,
         })
     }
 
@@ -496,9 +518,9 @@ impl Layout<'_> {
         pieces: &[AlignedPiece],
         middle: CenteredMiddle,
         rule: LineSpacing,
-    ) -> (Length, Option<Length>) {
+    ) -> (Length, Length) {
         if pieces.iter().any(|p| p.math) {
-            return (Length::ZERO, None);
+            return (Length::ZERO, Length::ZERO);
         }
         let baseline_top = pieces
             .iter()
@@ -528,8 +550,7 @@ impl Layout<'_> {
             .max()
             .unwrap_or(Length::ZERO)
             .max(Length::ZERO);
-        let descent = (shifted_descent != baseline_descent).then_some(shifted_descent);
-        (ascent_delta, descent)
+        (ascent_delta, shifted_descent - baseline_descent)
     }
 
     /// Shared-line alignment for non-exact lines under `top`, `center`, or `bottom`.
@@ -566,11 +587,11 @@ impl Layout<'_> {
             TextAlignment::Auto | TextAlignment::Baseline => return None,
         };
         let middle = CenteredMiddle { anchor, lock_math };
-        let (ascent_delta, descent) = self.aligned_box_deltas(&pieces, middle, rule);
+        let (ascent_delta, descent_delta) = self.aligned_box_deltas(&pieces, middle, rule);
         Some(Centered {
             middle,
             ascent_delta,
-            descent,
+            descent_delta,
         })
     }
 }
@@ -592,7 +613,7 @@ impl Layout<'_> {
         let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
         let supported = matches!(rule, LineSpacing::Auto(n) if n >= LINE)
             || matches!(rule, LineSpacing::AtLeast(_));
-        if props.text_alignment.as_ref().map(|set| set.value) != Some(TextAlignment::Center)
+        if self.effective_text_alignment(props) != TextAlignment::Center
             || !supported
             || excess > Length::ZERO
         {

@@ -2309,7 +2309,19 @@ impl Layout<'_> {
                 items.push(Item::Glyphs(stood));
             }
             (Some(axis), Within::TurnedFrame(_, turn, kind)) => {
-                items.extend(self.stand_upright(glyphs, face, (axis, turn, kind), upright_places));
+                let upright_axis =
+                    if decisions::shared_middles(&self.context.quirks, || Some(())).is_some() {
+                    let descent = face.scale(i64::from(face.metrics.descent));
+                    (face.win_top() - descent).div_toward_zero(2)
+                } else {
+                    axis
+                };
+                items.extend(self.stand_upright(
+                    glyphs,
+                    face,
+                    (upright_axis, turn, kind),
+                    upright_places,
+                ));
             }
             (_, Within::Cell(_, _, CellGlyphs::EastAsianTurned))
                 if glyphs.glyphs.iter().any(|glyph| {

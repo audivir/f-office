@@ -2144,7 +2144,15 @@ impl Layout<'_> {
             (base, form, offset)
         } else {
             let (base, form) = placed_baseline_and_form(&self.device, at, size, rounding, rests);
-            (base, form, size.baseline)
+            let unrounded = if form == BaselineForm::CenteredMiddle
+                && matches!(self.column.within, Within::TurnedFrame(..))
+                && let Some(face) = size.centered
+            {
+                size.baseline + face.pixels - face.middle
+            } else {
+                size.baseline
+            };
+            (base, form, unrounded)
         }
     }
 
