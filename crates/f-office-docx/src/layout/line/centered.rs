@@ -16,12 +16,17 @@ use crate::text::{Face, FaceIndex, MathRoom};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CenteredAnchor {
     /// Pieces' win lines share one middle: the baseline of `face` moves by
-    /// `snap(tallest / 2 - top) + dots((ascent - descent + 1) / 2)`.
+    /// `snap(tallest / 2 - top) + dots((ascent - descent + 1) / 2)` when pixel heights apply
+    /// (`whole_pixel_heights` on `exact` lines, `VDMX`-only on non-exact multi-height lines so
+    /// non-`VDMX` tallest pieces keep zero shift on the line baseline).
     Middle {
         /// The tallest win line of the line's pieces (or the exact line's alignment box height).
         tallest: Length,
         /// The highest win top above the line's baseline (or the exact line's alignment box top).
         top: Length,
+        /// Whether this anchor comes from `LineSpacing::Exact` (where `tallest == top` is the
+        /// exact alignment box rather than the tallest piece's win box).
+        exact: bool,
     },
     /// Pieces' win tops share one line `top` above the line's baseline: the baseline of `face`
     /// moves by `dots(ascent) - snap(top)`.
@@ -77,8 +82,20 @@ impl Layout<'_> {
         let pels = self.device.count(face.line_size, Rounding::HalfUp);
         let pels_u16 = u16::try_from(pels).ok();
         match middle.anchor {
-            CenteredAnchor::Middle { tallest, top } => {
-                let pixels = pels_u16.and_then(|pels| self.shaper.whole_pixel_heights(index, pels));
+            CenteredAnchor::Middle {
+                tallest,
+                top,
+                exact,
+            } => {
+                let pixels = pels_u16.and_then(|pels| {
+                    if exact {
+                        self.shaper.whole_pixel_heights(index, pels)
+                    } else {
+                        self.shaper
+                            .pixel_heights(index, pels)
+                            .map(|(y_max, y_min)| (i64::from(y_max), -i64::from(y_min)))
+                    }
+                });
                 match pixels {
                     Some((ascent, descent)) => {
                         self.device.snap(tallest.div_round(2) - top)
@@ -119,7 +136,7 @@ impl Layout<'_> {
         height: Length,
     ) -> Length {
         match middle.anchor {
-            CenteredAnchor::Middle { tallest, top } => {
+            CenteredAnchor::Middle { tallest, top, .. } => {
                 self.device.snap((tallest + height).div_round(2) - top)
             }
             CenteredAnchor::Top { top } => self.device.snap(height - top),
@@ -314,7 +331,11 @@ impl Layout<'_> {
             Length::ZERO
         };
         let anchor = match alignment {
-            TextAlignment::Center => CenteredAnchor::Middle { tallest: top, top },
+            TextAlignment::Center => CenteredAnchor::Middle {
+                tallest: top,
+                top,
+                exact: true,
+            },
             TextAlignment::Top => CenteredAnchor::Top { top },
             TextAlignment::Bottom => CenteredAnchor::Bottom {
                 bottom: Length::ZERO,
@@ -534,7 +555,11 @@ impl Layout<'_> {
             .map(|p| p.bottom)?;
         let anchor = match alignment {
             TextAlignment::Top => CenteredAnchor::Top { top },
-            TextAlignment::Center => CenteredAnchor::Middle { tallest, top },
+            TextAlignment::Center => CenteredAnchor::Middle {
+                tallest,
+                top,
+                exact: false,
+            },
             TextAlignment::Bottom => CenteredAnchor::Bottom {
                 bottom: tallest_bottom,
             },

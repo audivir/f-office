@@ -603,6 +603,26 @@ fn exact_centered_non_vdmx_uses_whole_pixel_heights() {
             "space_for_ul={space_for_ul}"
         );
     }
+
+    // By contrast, on a non-exact multi-height line, the tallest non-VDMX piece stays on the
+    // line's baseline (zero shift) instead of double-rounding snap(-M) + K.
+    let small = r#"<w:r><w:rPr><w:rFonts w:ascii="EastAsian" w:hAnsi="EastAsian" w:eastAsia="EastAsian"/><w:sz w:val="18"/></w:rPr><w:t>s</w:t></w:r>"#;
+    let multi = |align: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/><w:textAlignment w:val="{align}"/></w:pPr>{small}{run}</w:p>"#
+        )
+    };
+    let multi_auto = lay_out_with_fonts(&MixedMetricFonts, &multi("auto"), false, |p| {
+        p.with_variant(CenteredLine::MiddlesShared)
+    });
+    let multi_center = lay_out_with_fonts(&MixedMetricFonts, &multi("center"), false, |p| {
+        p.with_variant(CenteredLine::MiddlesShared)
+    });
+    assert_eq!(
+        baseline(&multi_center, 'e'),
+        baseline(&multi_auto, 'e'),
+        "tallest non-VDMX piece keeps zero shift on non-exact centered line"
+    );
 }
 
 #[test]
