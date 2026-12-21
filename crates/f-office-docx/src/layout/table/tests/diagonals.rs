@@ -442,16 +442,20 @@ fn unmerged_last_row_diagonal_ends_at_drawn_bottom_border_while_vmerge_uses_snap
            <w:tcBorders><w:tl2br w:val="single" w:sz="12" w:color="C00000"/></w:tcBorders></w:tcPr>{}"#,
         p("unmerged")
     );
+    let side = |tag: &str, sz: u32, color: &str| {
+        format!(r#"<w:{tag} w:val="single" w:sz="{sz}" w:color="{color}"/>"#)
+    };
+    let tbl_pr = format!(
+        r#"<w:tblW w:w="3600" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders>"#,
+        side("top", 6, "404040"),
+        side("left", 6, "404040"),
+        side("bottom", 6, "404040"),
+        side("right", 6, "404040"),
+        side("insideH", 4, "A6A6A6"),
+        side("insideV", 4, "A6A6A6"),
+    );
     let xml = table(
-        r#"<w:tblW w:w="3600" w:type="dxa"/>
-           <w:tblBorders>
-             <w:top w:val="single" w:sz="6" w:color="404040"/>
-             <w:left w:val="single" w:sz="6" w:color="404040"/>
-             <w:bottom w:val="single" w:sz="6" w:color="404040"/>
-             <w:right w:val="single" w:sz="6" w:color="404040"/>
-             <w:insideH w:val="single" w:sz="4" w:color="A6A6A6"/>
-             <w:insideV w:val="single" w:sz="4" w:color="A6A6A6"/>
-           </w:tblBorders>"#,
+        &tbl_pr,
         &[1800, 1800],
         &[
             (
