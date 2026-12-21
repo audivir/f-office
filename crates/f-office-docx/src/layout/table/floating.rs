@@ -20,6 +20,10 @@ enum Start {
     NextPage,
 }
 
+/// The style of the paragraph before a floating table, which the table took with that
+/// paragraph's space after before it moved to a new page.
+struct TakenPrevStyle(Option<String>);
+
 impl Layout<'_> {
     /// Lays out a floating table at its place without moving the text, and keeps the text
     /// away from the table's box and the distances around it.
@@ -40,7 +44,7 @@ impl Layout<'_> {
         table: &Table,
         style: TableStyle,
         place: TablePlacement,
-        moved: Option<Option<String>>,
+        moved: Option<TakenPrevStyle>,
     ) {
         let early = place.vertical != Anchor::Text
             && self.column.cell.is_none()
@@ -112,7 +116,7 @@ impl Layout<'_> {
         // (unless contextual spacing removes it before the first cell paragraph) so the following
         // paragraph keeps its own space before and does not collapse spacing across the table.
         let table_prev = match moved {
-            Some(table_prev) => table_prev,
+            Some(TakenPrevStyle(table_prev)) => table_prev,
             None => self.advance_before_table(table),
         };
         if no_side_room {
@@ -129,18 +133,12 @@ impl Layout<'_> {
             (x - before, x + total + after),
             (no_side_room, pinned.as_ref().map(|u| u.y)),
         );
-        let (top, start_shift) =
-            match self.kept_on_page(&mut shape, (top, flow), place, outer.cell.is_some()) {
-                Start::Here(top, shift) => (top, shift),
-                Start::NextPage => {
-                    let style = shape.grid.style.clone();
-                    self.column = outer;
-                    self.release_parts(held);
-                    self.new_page();
-                    self.previous = None;
-                    return self.floating_table_from(table, style, place, Some(table_prev));
-                }
-            };
+        let Start::Here(top, start_shift) =
+            self.kept_on_page(&mut shape, (top, flow), place, outer.cell.is_some())
+        else {
+            let next = (shape.grid.style.clone(), place);
+            return self.floating_table_on_next_page(table, next, outer, (held, table_prev));
+        };
         let outer_table_prev = std::mem::replace(&mut self.table_prev_style, table_prev);
         let (start_page, end_top, bottom, broke, start_part_bottom) =
             self.placed_rows(&mut shape, (top, flow, start_shift), outer, place);
@@ -158,6 +156,24 @@ impl Layout<'_> {
             (upward_slot, pinned),
         );
         self.release_parts(held);
+    }
+
+    /// Lays out a floating table of the body on the next page, where its rows break in the flow
+    /// below a line of the current page: `outer` is the column that the table started from,
+    /// `held` the parts that it held and `taken` the style of the paragraph before it, whose
+    /// space after the table took.
+    fn floating_table_on_next_page(
+        &mut self,
+        table: &Table,
+        (style, place): (TableStyle, TablePlacement),
+        outer: Column,
+        (held, taken): (Option<Length>, Option<String>),
+    ) {
+        self.column = outer;
+        self.release_parts(held);
+        self.new_page();
+        self.previous = None;
+        self.floating_table_from(table, style, place, Some(TakenPrevStyle(taken)));
     }
 
     /// Consumes the preceding paragraph's space-after before `table` (unless contextual spacing
