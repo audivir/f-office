@@ -633,6 +633,7 @@ impl Styles {
             out.add_regions(&style.regions);
         }
         out.table.right_to_left = None;
+        out.table.known_style = style.is_some_and(|id| self.style(id).is_some());
         out
     }
 
@@ -4170,5 +4171,7 @@ mod tests {
         let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
         assert_eq!(styles.table(Some("BidiStyle")).table.right_to_left, None);
         assert_eq!(styles.table(Some("ChildBidi")).table.right_to_left, None);
+        assert!(styles.table(Some("BidiStyle")).table.known_style);
+        assert!(!styles.table(Some("Missing")).table.known_style);
     }
 }

@@ -581,6 +581,12 @@ pub struct TableProps {
     pub shading: Option<TableShading>,
     /// The stripe or cross shading pattern of `w:shd`, paired with [`Self::shading`].
     pub(crate) shading_pattern: Option<ShadingPattern>,
+    /// Direct properties read inside `w:tblPr` before the last `w:tblStyle`; Word discards them
+    /// when that named style resolves in `styles.xml` and keeps them otherwise.
+    pub(crate) before_style: Option<Box<Self>>,
+    /// Set on a resolved table style's [`Self`] when the table's named `w:tblStyle` exists in
+    /// `styles.xml`, telling [`Self::apply`] to discard `other.before_style`.
+    pub(crate) known_style: bool,
 }
 
 /// A resolved whole-table shading entry (`w:tblPr/w:shd` or `w:tblPrEx/w:shd`).
@@ -661,7 +667,14 @@ impl TableProps {
             right_to_left,
             shading,
             shading_pattern,
+            before_style,
+            known_style: _,
         } = other;
+        if !self.known_style
+            && let Some(prior) = before_style.as_deref()
+        {
+            self.apply(prior);
+        }
         overlay(&mut self.placement, placement.as_ref());
         overlay(&mut self.width, width.as_ref());
         overlay(&mut self.layout, layout.as_ref());
@@ -707,10 +720,14 @@ impl TableProps {
             };
             match element.name.local {
                 "tblStyle" => {
-                    props = Self {
-                        style: val(doc, child).map(str::to_owned),
-                        ..Self::default()
-                    };
+                    let mut prior = std::mem::take(&mut props);
+                    let earlier = prior.before_style.take();
+                    let mut merged = earlier.map_or_else(Self::default, |p| *p);
+                    merged.apply(&prior);
+                    props.style = val(doc, child).map(str::to_owned);
+                    if merged != Self::default() {
+                        props.before_style = Some(Box::new(merged));
+                    }
                 }
                 "tblInd" => props.indent = width(reader, child),
                 "tblW" => props.width = preferred(reader, child),
@@ -2102,19 +2119,50 @@ mod tests {
             r#"<w:tblPr><w:bidiVisual/><w:jc w:val="right"/><w:tblInd w:w="720" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="12" w:color="FF0000"/></w:tblBorders><w:tblStyle w:val="Grid"/><w:tblW w:w="5400" w:type="dxa"/></w:tblPr>"#,
         )
         .props;
-        assert_eq!(before.style.as_deref(), Some("Grid"));
-        assert_eq!(before.right_to_left, None);
-        assert_eq!(before.alignment, None);
-        assert_eq!(before.indent, None);
-        assert_eq!(before.borders, super::TableBorders::default());
-        assert_eq!(before.width, twips(5400).map(super::PreferredWidth::Length));
+        assert_eq!(
+            (
+                before.style.as_deref(),
+                before.right_to_left,
+                before.alignment,
+                before.indent,
+                before.borders == super::TableBorders::default(),
+                before.width,
+            ),
+            (
+                Some("Grid"),
+                None,
+                None,
+                None,
+                true,
+                twips(5400).map(super::PreferredWidth::Length),
+            )
+        );
+
+        let mut known = super::TableProps {
+            known_style: true,
+            ..super::TableProps::default()
+        };
+        known.apply(&before);
+        assert_eq!((known.right_to_left, known.indent), (None, None));
+
+        let mut unknown = super::TableProps::default();
+        unknown.apply(&before);
+        assert_eq!(
+            (unknown.right_to_left, unknown.indent, unknown.alignment),
+            (Some(true), twips(720), Some(super::TableAlignment::End))
+        );
 
         let after = table(
             r#"<w:tblPr><w:tblStyle w:val="Grid"/><w:tblInd w:w="720" w:type="dxa"/><w:bidiVisual/><w:tblW w:w="5400" w:type="dxa"/></w:tblPr>"#,
         )
         .props;
-        assert_eq!(after.right_to_left, Some(true));
-        assert_eq!(after.indent, twips(720));
-        assert_eq!(after.width, twips(5400).map(super::PreferredWidth::Length));
+        assert_eq!(
+            (after.right_to_left, after.indent, after.width),
+            (
+                Some(true),
+                twips(720),
+                twips(5400).map(super::PreferredWidth::Length)
+            )
+        );
     }
 }
