@@ -349,6 +349,8 @@ const SECT_FLAG_TITLE_PAGE: u8 = 1 << 0;
 const SECT_FLAG_PGN_RESTART: u8 = 1 << 1;
 const SECT_FLAG_UNEVEN_COLS: u8 = 1 << 2;
 const SECT_FLAG_BIDI: u8 = 1 << 3;
+const SECT_FLAG_RTL_GUTTER: u8 = 1 << 4;
+const SECT_FLAG_LINE_BETWEEN: u8 = 1 << 5;
 
 /// Decoded section properties (`SEPX`, `[MS-DOC]` section 2.6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -392,6 +394,8 @@ pub(crate) struct SectProps {
     pub(crate) dxa_lnn: Option<u16>,
     pub(crate) lnc: Option<u8>,
     pub(crate) lnn_min: Option<u16>,
+    /// Section text flow (`sprmSTextFlow`, `0x5033`: 0=lrTb, 1=tbRl, 3=btLr, 4=lrTbV, 5=tbRlV).
+    pub(crate) text_flow: Option<u16>,
 }
 
 impl Default for SectProps {
@@ -425,6 +429,7 @@ impl Default for SectProps {
             dxa_lnn: None,
             lnc: None,
             lnn_min: None,
+            text_flow: None,
         }
     }
 }
@@ -444,6 +449,14 @@ impl SectProps {
 
     pub(crate) const fn bidi(&self) -> bool {
         (self.flags & SECT_FLAG_BIDI) != 0
+    }
+
+    pub(crate) const fn rtl_gutter(&self) -> bool {
+        (self.flags & SECT_FLAG_RTL_GUTTER) != 0
+    }
+
+    pub(crate) const fn line_between(&self) -> bool {
+        (self.flags & SECT_FLAG_LINE_BETWEEN) != 0
     }
 }
 
@@ -872,9 +885,20 @@ impl ApplySprm for SectProps {
             ),
             0x3019 => set_bit_flag(
                 &mut self.flags,
+                SECT_FLAG_LINE_BETWEEN,
+                read_u8(op, 0, "sprmSLBetween").is_ok_and(|b| b != 0),
+            ),
+            0x3228 => set_bit_flag(
+                &mut self.flags,
                 SECT_FLAG_BIDI,
                 read_u8(op, 0, "sprmSFBiDi").is_ok_and(|b| b != 0),
             ),
+            0x322A => set_bit_flag(
+                &mut self.flags,
+                SECT_FLAG_RTL_GUTTER,
+                read_u8(op, 0, "sprmSFRTLGutter").is_ok_and(|b| b != 0),
+            ),
+            0x5033 => self.text_flow = read_u16(op, 0, "sprmSTextFlow").ok(),
             0x501C => self.pgn_start = read_u16(op, 0, "sprmSPgnStart97").ok(),
             0x5015 => self.lnn_mod = read_u16(op, 0, "sprmSNLnnMod").ok(),
             0x9016 => self.dxa_lnn = read_u16(op, 0, "sprmSDxaLnn").ok(),

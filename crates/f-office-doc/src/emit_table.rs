@@ -147,10 +147,12 @@ fn emit_tbl_pr(
                 shd.fill
             );
         }
-        if let Some(autofit) = p.autofit {
-            let mode = if autofit { "autofit" } else { "fixed" };
-            let _ = write!(xml, "<w:tblLayout w:type=\"{mode}\"/>");
-        }
+        let layout_mode = if p.autofit == Some(true) {
+            "autofit"
+        } else {
+            "fixed"
+        };
+        let _ = write!(xml, "<w:tblLayout w:type=\"{layout_mode}\"/>");
         emit_table_cell_margins(xml, p);
     }
     xml.push_str("</w:tblPr>");

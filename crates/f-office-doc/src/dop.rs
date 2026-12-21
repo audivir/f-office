@@ -14,6 +14,7 @@ const FLAG_USE_FE_LAYOUT: u8 = 1 << 3;
 const FLAG_AUTO_HYPHEN: u8 = 1 << 4;
 const FLAG_DO_NOT_HYPHENATE_CAPS: u8 = 1 << 5;
 const FLAG_GUTTER_AT_TOP: u8 = 1 << 6;
+const FLAG_HAS_DOP2003: u8 = 1 << 7;
 
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +131,10 @@ impl DocProps {
         if let Ok(c2) = read_u32(data, 516, "Dop2000 copts[2]") {
             self.copts_ext2 = c2;
         }
+        // Word 2003 (`Dop2003`, >= 616 bytes) introduced `copts[1]` bits 18..31, including
+        // `fSplitPgBreakAndParaMark` (bit 27). Earlier Word 97/2000/2002 `Dop` records always
+        // split a lone page break from its trailing paragraph mark.
+        set_bit_flag(&mut self.flags, FLAG_HAS_DOP2003, data.len() >= 616);
     }
 
     /// Emits a schema-valid `word/settings.xml` preserving `dxaTab`, `CT_Compat` flags in
@@ -245,7 +250,10 @@ impl DocProps {
             ("autofitToFirstFixedWidthCell", b1(24)),
             ("underlineTabInNumList", b1(25)),
             ("displayHangulFixedWidth", b1(26)),
-            ("splitPgBreakAndParaMark", b1(27)),
+            (
+                "splitPgBreakAndParaMark",
+                !self.has_flag(FLAG_HAS_DOP2003) || b1(27),
+            ),
             ("doNotVertAlignCellWithSp", b1(28)),
             ("doNotBreakConstrainedForcedTable", b1(29)),
             ("doNotVertAlignInTxbx", b1(30)),

@@ -1031,11 +1031,27 @@ fn emit_sect_pr(
     if sect.title_page() {
         xml.push_str("<w:titlePg/>");
     }
+    if let Some(dir) = sect.text_flow.and_then(ooxml_sect_text_flow) {
+        let _ = write!(xml, "<w:textDirection w:val=\"{dir}\"/>");
+    }
     if sect.bidi() {
         xml.push_str("<w:bidi/>");
     }
+    if sect.rtl_gutter() {
+        xml.push_str("<w:rtlGutter/>");
+    }
     emit_doc_grid(xml, sect);
     xml.push_str("</w:sectPr>");
+}
+
+const fn ooxml_sect_text_flow(flow: u16) -> Option<&'static str> {
+    match flow {
+        1 => Some("tbRl"),
+        3 => Some("btLr"),
+        4 => Some("lrTbV"),
+        5 => Some("tbRlV"),
+        _ => None,
+    }
 }
 
 fn emit_sect_page_geom(xml: &mut String, sect: &SectProps) {
@@ -1140,10 +1156,15 @@ fn emit_sect_pg_num_type(xml: &mut String, sect: &SectProps) {
 }
 
 fn emit_sect_cols(xml: &mut String, sect: &SectProps) {
+    let sep = if sect.line_between() {
+        " w:sep=\"1\""
+    } else {
+        ""
+    };
     if sect.col_count > 1 && sect.uneven_cols() && !sect.col_defs.is_empty() {
         let _ = write!(
             xml,
-            "<w:cols w:num=\"{}\" w:space=\"{}\" w:equalWidth=\"0\">",
+            "<w:cols w:num=\"{}\" w:space=\"{}\"{sep} w:equalWidth=\"0\">",
             sect.col_count, sect.col_space
         );
         let n = usize::from(sect.col_count);
@@ -1161,11 +1182,11 @@ fn emit_sect_cols(xml: &mut String, sect: &SectProps) {
     } else if sect.col_count > 1 {
         let _ = write!(
             xml,
-            "<w:cols w:num=\"{}\" w:space=\"{}\"/>",
+            "<w:cols w:num=\"{}\" w:space=\"{}\"{sep}/>",
             sect.col_count, sect.col_space
         );
     } else {
-        let _ = write!(xml, "<w:cols w:space=\"{}\"/>", sect.col_space);
+        let _ = write!(xml, "<w:cols w:space=\"{}\"{sep}/>", sect.col_space);
     }
 }
 
