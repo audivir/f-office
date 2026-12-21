@@ -380,17 +380,10 @@ impl TableRowProps {
     fn apply_shd_80(&mut self, op: &[u8]) {
         let count = op.len() / 2;
         for i in 0..count {
-            if let Ok(raw) = read_u16(op, i * 2, "Shd80")
+            if let Some(shd) = parse_shd80(op, i * 2)
                 && let Some(cell) = self.cells.get_mut(i)
             {
-                let ico_back = usize::from((raw >> 5) & 0x1F);
-                if let Some(&hex) = ICO_HEX.get(ico_back)
-                    && hex != "auto"
-                {
-                    cell.shading = Some(ShadingDef {
-                        fill: hex.to_owned(),
-                    });
-                }
+                cell.shading = Some(shd);
             }
         }
     }
@@ -399,11 +392,10 @@ impl TableRowProps {
         // Each Shd record is 10 bytes: cvFore (4) + cvBack (4) + ipat (2).
         let count = op.len() / 10;
         for i in 0..count {
-            if let Ok(cv_back) = read_u32(op, i * 10 + 4, "Shd cvBack")
+            if let Some(shd) = parse_shd_new(op, i * 10)
                 && let Some(cell) = self.cells.get_mut(i)
-                && let Some(hex) = colorref_hex(cv_back)
             {
-                cell.shading = Some(ShadingDef { fill: hex });
+                cell.shading = Some(shd);
             }
         }
     }
@@ -538,7 +530,22 @@ fn parse_table_borders_new(op: &[u8]) -> Option<TableBorders> {
     })
 }
 
-fn parse_brc80(data: &[u8], off: usize) -> Option<BorderDef> {
+pub(crate) fn parse_shd80(data: &[u8], off: usize) -> Option<ShadingDef> {
+    let raw = read_u16(data, off, "Shd80").ok()?;
+    let ico_back = usize::from((raw >> 5) & 0x1F);
+    let hex = *ICO_HEX.get(ico_back)?;
+    (hex != "auto").then(|| ShadingDef {
+        fill: hex.to_owned(),
+    })
+}
+
+pub(crate) fn parse_shd_new(data: &[u8], off: usize) -> Option<ShadingDef> {
+    let cv_back = read_u32(data, off + 4, "Shd cvBack").ok()?;
+    let hex = colorref_hex(cv_back)?;
+    Some(ShadingDef { fill: hex })
+}
+
+pub(crate) fn parse_brc80(data: &[u8], off: usize) -> Option<BorderDef> {
     let raw = read_u32(data, off, "Brc80").ok()?;
     if raw == 0 || raw == 0xFFFF_FFFF {
         return None;
@@ -557,7 +564,7 @@ fn parse_brc80(data: &[u8], off: usize) -> Option<BorderDef> {
     })
 }
 
-fn parse_brc_new(data: &[u8], off: usize) -> Option<BorderDef> {
+pub(crate) fn parse_brc_new(data: &[u8], off: usize) -> Option<BorderDef> {
     let cv = read_u32(data, off, "Brc cv").ok()?;
     let sz = read_u8(data, off + 4, "Brc dptLineWidth").ok()?;
     let brc_type = read_u8(data, off + 5, "Brc brcType").ok()?;

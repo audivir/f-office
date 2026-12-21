@@ -530,6 +530,9 @@ fn emit_run_char(
             flush_text(xml, pending, is_del);
             emit_control_elem(xml, pc.ch);
         }
+        '(' if props.spec && !is_del && props.symbol.is_some() => {
+            emit_symbol_char(xml, doc, (rpr, props.symbol), (opened, pending), is_del);
+        }
         CHAR_INLINE_PIC if props.spec && !is_del => {
             emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
@@ -540,17 +543,46 @@ fn emit_run_char(
             emit_note_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
         }
         CHAR_NOTE_REF => {
-            if let Some(tag) = state.note_ref_tag {
-                open_run(xml, rpr, opened);
-                flush_text(xml, pending, is_del);
-                xml.push_str(tag);
-            }
+            emit_story_note_ref(xml, state.note_ref_tag, rpr, (opened, pending), is_del);
         }
         CHAR_COMMENT_REF if in_main_story => {
             emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
         }
         c if is_valid_xml_text_char(c) => pending.push(c),
         _ => {}
+    }
+}
+
+fn emit_symbol_char(
+    xml: &mut String,
+    doc: &DocModel,
+    (rpr, symbol): (&str, Option<(u16, u16)>),
+    (opened, pending): (&mut bool, &mut String),
+    is_del: bool,
+) {
+    if let Some((ftc, ch_code)) = symbol {
+        open_run(xml, rpr, opened);
+        flush_text(xml, pending, is_del);
+        let font = doc.fonts.name(ftc).unwrap_or("Symbol");
+        let _ = write!(
+            xml,
+            "<w:sym w:font=\"{}\" w:char=\"{ch_code:04X}\"/>",
+            escaped(font)
+        );
+    }
+}
+
+fn emit_story_note_ref(
+    xml: &mut String,
+    tag: Option<&str>,
+    rpr: &str,
+    (opened, pending): (&mut bool, &mut String),
+    is_del: bool,
+) {
+    if let Some(el) = tag {
+        open_run(xml, rpr, opened);
+        flush_text(xml, pending, is_del);
+        xml.push_str(el);
     }
 }
 
@@ -766,11 +798,29 @@ fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles
         let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
     }
     emit_rpr_metrics(inner, props);
+    emit_rpr_decor(inner, props, base);
+}
+
+fn emit_rpr_decor(inner: &mut String, props: &CharProps, base: InheritedToggles) {
     if let Some(hl) = props.highlight {
         let _ = write!(inner, "<w:highlight w:val=\"{hl}\"/>");
     }
     if let Some(u) = props.kul.and_then(ooxml_underline) {
         let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
+    }
+    if let Some(ref b) = props.border {
+        let _ = write!(
+            inner,
+            "<w:bdr w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
+            b.val, b.sz, b.space, b.color
+        );
+    }
+    if let Some(ref shd) = props.shading {
+        let _ = write!(
+            inner,
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+            shd.fill
+        );
     }
     emit_vert_align(inner, props.iss);
     if props
@@ -784,6 +834,11 @@ fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles
 fn emit_rpr_metrics(inner: &mut String, props: &CharProps) {
     if let Some(sp) = props.dxa_space {
         let _ = write!(inner, "<w:spacing w:val=\"{sp}\"/>");
+    }
+    if let Some(w) = props.char_scale
+        && w != 100
+    {
+        let _ = write!(inner, "<w:w w:val=\"{w}\"/>");
     }
     if let Some(kern) = props.kern {
         let _ = write!(inner, "<w:kern w:val=\"{kern}\"/>");

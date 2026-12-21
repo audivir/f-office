@@ -18,11 +18,12 @@ use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, oox
 use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
-    CharProps, FrameProps, LineSpacing, ParaProps, SectProps, TabStop, ooxml_doc_grid_type,
-    ooxml_jc, ooxml_sect_type,
+    CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, SectProps, TabStop,
+    ooxml_doc_grid_type, ooxml_jc, ooxml_pgn_fmt, ooxml_sect_type, ooxml_sect_vjc,
 };
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
+use crate::table::{BorderDef, CellBorders};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const R_NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -669,18 +670,18 @@ fn emit_ppr(
         let _ = write!(inner, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }
     emit_ppr_flags(&mut inner, props, numbering);
-    emit_tabs(&mut inner, &props.tabs);
-    if props.bidi == Some(true) {
-        inner.push_str("<w:bidi/>");
+    emit_para_borders(&mut inner, &props.borders);
+    if let Some(ref shd) = props.shading {
+        let _ = write!(
+            inner,
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
+            shd.fill
+        );
     }
-    emit_spacing(
-        &mut inner,
-        props.dya_before,
-        props.dya_after,
-        (props.before_auto, props.after_auto),
-        props.line_spacing,
-    );
-    emit_indent(&mut inner, props.dxa_left, props.dxa_right, props.dxa_left1);
+    emit_tabs(&mut inner, &props.tabs);
+    emit_ppr_text_flags(&mut inner, props);
+    emit_spacing(&mut inner, props);
+    emit_indent(&mut inner, props);
     emit_ppr_tail(
         &mut inner,
         props,
@@ -693,6 +694,48 @@ fn emit_ppr(
         xml.push_str("<w:pPr>");
         xml.push_str(&inner);
         xml.push_str("</w:pPr>");
+    }
+}
+
+fn emit_ppr_text_flags(inner: &mut String, props: &ParaProps) {
+    if props.suppress_auto_hyphens == Some(true) {
+        inner.push_str("<w:suppressAutoHyphens/>");
+    }
+    if let Some(v) = props.snap_to_grid {
+        let _ = write!(inner, "<w:snapToGrid w:val=\"{}\"/>", u8::from(v));
+    }
+    if props.bidi == Some(true) {
+        inner.push_str("<w:bidi/>");
+    }
+    if let Some(v) = props.auto_space_de {
+        let _ = write!(inner, "<w:autoSpaceDE w:val=\"{}\"/>", u8::from(v));
+    }
+    if let Some(v) = props.auto_space_dn {
+        let _ = write!(inner, "<w:autoSpaceDN w:val=\"{}\"/>", u8::from(v));
+    }
+}
+
+fn emit_para_borders(inner: &mut String, b: &ParaBorders) {
+    if b.is_empty() {
+        return;
+    }
+    inner.push_str("<w:pBdr>");
+    emit_opt_border(inner, "w:top", b.top.as_ref());
+    emit_opt_border(inner, "w:left", b.left.as_ref());
+    emit_opt_border(inner, "w:bottom", b.bottom.as_ref());
+    emit_opt_border(inner, "w:right", b.right.as_ref());
+    emit_opt_border(inner, "w:between", b.between.as_ref());
+    emit_opt_border(inner, "w:bar", b.bar.as_ref());
+    inner.push_str("</w:pBdr>");
+}
+
+fn emit_opt_border(xml: &mut String, tag: &str, border: Option<&BorderDef>) {
+    if let Some(b) = border {
+        let _ = write!(
+            xml,
+            "<{tag} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
+            b.val, b.sz, b.space, b.color
+        );
     }
 }
 
@@ -865,35 +908,35 @@ fn emit_frame_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &s
     }
 }
 
-fn emit_spacing(
-    xml: &mut String,
-    before: Option<u16>,
-    after: Option<u16>,
-    (before_auto, after_auto): (Option<bool>, Option<bool>),
-    line: Option<LineSpacing>,
-) {
-    if before.is_none()
-        && after.is_none()
-        && before_auto.is_none()
-        && after_auto.is_none()
-        && line.is_none()
-    {
+fn emit_spacing(xml: &mut String, props: &ParaProps) {
+    let any = props.dya_before.is_some()
+        || props.dya_after.is_some()
+        || props.dyl_before.is_some()
+        || props.dyl_after.is_some()
+        || props.before_auto.is_some()
+        || props.after_auto.is_some()
+        || props.line_spacing.is_some();
+    if !any {
         return;
     }
     xml.push_str("<w:spacing");
-    if let Some(b) = before {
-        let _ = write!(xml, " w:before=\"{b}\"");
+    for (attr, val) in [
+        ("w:before", props.dya_before),
+        ("w:beforeLines", props.dyl_before),
+        ("w:after", props.dya_after),
+        ("w:afterLines", props.dyl_after),
+    ] {
+        if let Some(v) = val {
+            let _ = write!(xml, " {attr}=\"{v}\"");
+        }
     }
-    if let Some(ba) = before_auto {
+    if let Some(ba) = props.before_auto {
         let _ = write!(xml, " w:beforeAutospacing=\"{}\"", u8::from(ba));
     }
-    if let Some(a) = after {
-        let _ = write!(xml, " w:after=\"{a}\"");
-    }
-    if let Some(aa) = after_auto {
+    if let Some(aa) = props.after_auto {
         let _ = write!(xml, " w:afterAutospacing=\"{}\"", u8::from(aa));
     }
-    if let Some(ls) = line {
+    if let Some(ls) = props.line_spacing {
         emit_line_spacing(xml, ls);
     }
     xml.push_str("/>");
@@ -911,25 +954,40 @@ fn emit_line_spacing(xml: &mut String, ls: LineSpacing) {
     }
 }
 
-fn emit_indent(xml: &mut String, left: Option<i16>, right: Option<i16>, left1: Option<i16>) {
-    if left.is_none() && right.is_none() && left1.is_none() {
+fn emit_indent(xml: &mut String, props: &ParaProps) {
+    let any = props.dxa_left.is_some()
+        || props.dxa_right.is_some()
+        || props.dxa_left1.is_some()
+        || props.dxc_left.is_some()
+        || props.dxc_right.is_some()
+        || props.dxc_left1.is_some();
+    if !any {
         return;
     }
     xml.push_str("<w:ind");
-    if let Some(l) = left {
-        let _ = write!(xml, " w:left=\"{l}\"");
-    }
-    if let Some(r) = right {
-        let _ = write!(xml, " w:right=\"{r}\"");
-    }
-    if let Some(f) = left1 {
-        if f < 0 {
-            let _ = write!(xml, " w:hanging=\"{}\"", f.unsigned_abs());
-        } else {
-            let _ = write!(xml, " w:firstLine=\"{f}\"");
+    for (attr, val) in [
+        ("w:left", props.dxa_left),
+        ("w:leftChars", props.dxc_left),
+        ("w:right", props.dxa_right),
+        ("w:rightChars", props.dxc_right),
+    ] {
+        if let Some(v) = val {
+            let _ = write!(xml, " {attr}=\"{v}\"");
         }
     }
+    emit_first_line_indent(xml, props.dxa_left1, "w:firstLine", "w:hanging");
+    emit_first_line_indent(xml, props.dxc_left1, "w:firstLineChars", "w:hangingChars");
     xml.push_str("/>");
+}
+
+fn emit_first_line_indent(xml: &mut String, val: Option<i16>, pos_attr: &str, neg_attr: &str) {
+    if let Some(f) = val {
+        if f < 0 {
+            let _ = write!(xml, " {neg_attr}=\"{}\"", f.unsigned_abs());
+        } else {
+            let _ = write!(xml, " {pos_attr}=\"{f}\"");
+        }
+    }
 }
 
 fn emit_sect_pr(
@@ -948,6 +1006,24 @@ fn emit_sect_pr(
             ooxml_sect_type(sect.break_code)
         );
     }
+    emit_sect_page_geom(xml, sect);
+    emit_page_borders(xml, &sect.page_borders);
+    emit_sect_pg_num_type(xml, sect);
+    emit_sect_cols(xml, sect);
+    if let Some(va) = sect.vjc.and_then(ooxml_sect_vjc) {
+        let _ = write!(xml, "<w:vAlign w:val=\"{va}\"/>");
+    }
+    if sect.title_page() {
+        xml.push_str("<w:titlePg/>");
+    }
+    if sect.bidi() {
+        xml.push_str("<w:bidi/>");
+    }
+    emit_doc_grid(xml, sect);
+    xml.push_str("</w:sectPr>");
+}
+
+fn emit_sect_page_geom(xml: &mut String, sect: &SectProps) {
     if sect.orientation == 2 {
         let _ = write!(
             xml,
@@ -972,11 +1048,56 @@ fn emit_sect_pr(
         sect.dya_hdr_bottom,
         sect.dza_gutter
     );
-    if sect.pgn_restart {
-        let start = sect.pgn_start.unwrap_or(1);
-        let _ = write!(xml, "<w:pgNumType w:start=\"{start}\"/>");
+}
+
+fn emit_page_borders(xml: &mut String, b: &CellBorders) {
+    if b.top.is_none() && b.left.is_none() && b.bottom.is_none() && b.right.is_none() {
+        return;
     }
-    if sect.col_count > 1 {
+    xml.push_str("<w:pgBorders>");
+    emit_opt_border(xml, "w:top", b.top.as_ref());
+    emit_opt_border(xml, "w:left", b.left.as_ref());
+    emit_opt_border(xml, "w:bottom", b.bottom.as_ref());
+    emit_opt_border(xml, "w:right", b.right.as_ref());
+    xml.push_str("</w:pgBorders>");
+}
+
+fn emit_sect_pg_num_type(xml: &mut String, sect: &SectProps) {
+    let fmt = sect.nfc_pgn.and_then(ooxml_pgn_fmt);
+    let start = sect.pgn_restart().then(|| sect.pgn_start.unwrap_or(1));
+    if fmt.is_none() && start.is_none() {
+        return;
+    }
+    xml.push_str("<w:pgNumType");
+    if let Some(f) = fmt {
+        let _ = write!(xml, " w:fmt=\"{f}\"");
+    }
+    if let Some(s) = start {
+        let _ = write!(xml, " w:start=\"{s}\"");
+    }
+    xml.push_str("/>");
+}
+
+fn emit_sect_cols(xml: &mut String, sect: &SectProps) {
+    if sect.col_count > 1 && sect.uneven_cols() && !sect.col_defs.is_empty() {
+        let _ = write!(
+            xml,
+            "<w:cols w:num=\"{}\" w:space=\"{}\" w:equalWidth=\"0\">",
+            sect.col_count, sect.col_space
+        );
+        let n = usize::from(sect.col_count);
+        for i in 0..n {
+            let col = sect.col_defs.get(i).copied().unwrap_or_default();
+            if col.width > 0 {
+                let _ = write!(
+                    xml,
+                    "<w:col w:w=\"{}\" w:space=\"{}\"/>",
+                    col.width, col.space
+                );
+            }
+        }
+        xml.push_str("</w:cols>");
+    } else if sect.col_count > 1 {
         let _ = write!(
             xml,
             "<w:cols w:num=\"{}\" w:space=\"{}\"/>",
@@ -985,11 +1106,6 @@ fn emit_sect_pr(
     } else {
         let _ = write!(xml, "<w:cols w:space=\"{}\"/>", sect.col_space);
     }
-    if sect.title_page {
-        xml.push_str("<w:titlePg/>");
-    }
-    emit_doc_grid(xml, sect);
-    xml.push_str("</w:sectPr>");
 }
 
 fn emit_sect_hf_refs(xml: &mut String, section_idx: usize, state: &EmitState) {
@@ -1012,7 +1128,7 @@ fn emit_sect_hf_refs(xml: &mut String, section_idx: usize, state: &EmitState) {
 
 fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
     let grid_type = sect.clm.and_then(ooxml_doc_grid_type);
-    if grid_type.is_none() && sect.dya_line_pitch.is_none() {
+    if grid_type.is_none() && sect.dya_line_pitch.is_none() && sect.dxt_char_space.is_none() {
         return;
     }
     xml.push_str("<w:docGrid");
@@ -1021,6 +1137,9 @@ fn emit_doc_grid(xml: &mut String, sect: &SectProps) {
     }
     if let Some(pitch) = sect.dya_line_pitch {
         let _ = write!(xml, " w:linePitch=\"{pitch}\"");
+    }
+    if let Some(cs) = sect.dxt_char_space {
+        let _ = write!(xml, " w:charSpace=\"{cs}\"");
     }
     xml.push_str("/>");
 }
@@ -1080,12 +1199,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
     let mut ppr = String::new();
     emit_tabs(&mut ppr, &lvl.para.tabs);
-    emit_indent(
-        &mut ppr,
-        lvl.para.dxa_left,
-        lvl.para.dxa_right,
-        lvl.para.dxa_left1,
-    );
+    emit_indent(&mut ppr, &lvl.para);
     if !ppr.is_empty() {
         xml.push_str("<w:pPr>");
         xml.push_str(&ppr);
