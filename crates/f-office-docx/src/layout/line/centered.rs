@@ -253,8 +253,7 @@ impl Layout<'_> {
 
     /// Applies any ascent or descent change from [`Self::centered_line`] to a line's unaligned
     /// `(ascent, descent, whole_single)`, returning the updated triple and the unscaled single-line
-    /// height delta (`(new_ascent + new_descent) - (ascent + descent)`) that multiple line spacing
-    /// adds once rather than scaling.
+    /// height delta to add once under `Auto(n)` multiple spacing (`n > LINE`).
     pub(in crate::layout) fn apply_centered_metrics(
         &self,
         line: &Line,
@@ -266,11 +265,14 @@ impl Layout<'_> {
             |centered| {
                 let new_ascent = (ascent + centered.ascent_delta).max(Length::ZERO);
                 let new_descent = centered.descent.unwrap_or(descent);
-                let delta = (new_ascent + new_descent) - (ascent + descent);
+                let rule = props.line.unwrap_or(LineSpacing::Auto(LINE));
+                let once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
+                    .then_some((new_ascent + new_descent) - (ascent + descent))
+                    .unwrap_or(Length::ZERO);
                 let whole = (centered.ascent_delta == Length::ZERO && centered.descent.is_none())
                     .then_some(whole_single)
                     .flatten();
-                (new_ascent, new_descent, whole, delta)
+                (new_ascent, new_descent, whole, once)
             },
         )
     }

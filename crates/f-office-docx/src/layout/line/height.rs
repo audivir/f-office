@@ -511,11 +511,8 @@ impl Layout<'_> {
         });
         let (ascent, descent, whole_single) =
             self.turned_room(line, (ascent, descent, whole_single), turned_room);
-        // On an aligned line (`w:textAlignment`), vertical shifts may grow or shrink the line's
-        // ascent and non-label descent; multiple line spacing adds the resulting single-line
-        // height delta once rather than scaling it.
         // quirk: CenteredLine::MiddlesShared (src/quirks.rs)
-        let (ascent, descent, whole_single, centered_delta) =
+        let (ascent, descent, whole_single, centered_once) =
             self.apply_centered_metrics(line, props, (ascent, descent, whole_single));
         let (ascent, rise, whole_single, lifted) =
             self.object_rise(line, rule, (ascent, descent), (rise, whole_single));
@@ -523,9 +520,6 @@ impl Layout<'_> {
         let (face_room, whole_face_room) = self.face_room_once(rule, face_room);
         let note_drop = matches!(rule, LineSpacing::Auto(n) if n != LINE)
             .then_some(note_drop)
-            .unwrap_or(Length::ZERO);
-        let centered_once = matches!(rule, LineSpacing::Auto(n) if n > LINE)
-            .then_some(centered_delta)
             .unwrap_or(Length::ZERO);
         let rise = rise + note_drop + self.room_once(rule, shift_room) + face_room + centered_once;
         let excess = self.object_excess(line, rule, ascent, descent);

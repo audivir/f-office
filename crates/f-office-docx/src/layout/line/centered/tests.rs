@@ -499,80 +499,72 @@ impl crate::Fonts for MixedMetricFonts {
     }
 }
 
-#[test]
-fn aligned_ascent_and_descent_deltas_apply_once_unscaled_across_spacings() {
+fn render_mixed_metrics(align: &str, spacing: &str) -> DisplayList {
     let run = |face: &str, half_pt: u32, text: &str| {
         format!(
             r#"<w:r><w:rPr><w:rFonts w:ascii="{face}" w:hAnsi="{face}" w:eastAsia="{face}"/><w:sz w:val="{half_pt}"/></w:rPr><w:t>{text}</w:t></w:r>"#
         )
     };
-    let doc = |align: &str, spacing: &str| {
-        format!(
-            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/><w:textAlignment w:val="{align}"/></w:pPr>{}{}</w:p>"#,
-            run("EastAsian", 48, "e"),
-            run("TallWin", 48, "t"),
-        ) + &format!(
-            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/></w:pPr>{}</w:p>"#,
-            run("TallWin", 20, "r"),
-        )
-    };
-    let render = |align: &str, spacing: &str| {
-        lay_out_with_fonts(&MixedMetricFonts, &doc(align, spacing), false, |p| {
-            p.with_variant(CenteredLine::MiddlesShared)
-        })
-    };
+    let doc = format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/><w:textAlignment w:val="{align}"/></w:pPr>{}{}</w:p>"#,
+        run("EastAsian", 48, "e"),
+        run("TallWin", 48, "t"),
+    ) + &format!(
+        r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {SINGLE}/></w:pPr>{}</w:p>"#,
+        run("TallWin", 20, "r"),
+    );
+    lay_out_with_fonts(&MixedMetricFonts, &doc, false, |p| {
+        p.with_variant(CenteredLine::MiddlesShared)
+    })
+}
 
+fn check_mixed_spacing(spacing: &str, dot: i64) -> i64 {
+    let base = render_mixed_metrics("baseline", spacing);
+    let top = render_mixed_metrics("top", spacing);
+    let center = render_mixed_metrics("center", spacing);
+    let bottom = render_mixed_metrics("bottom", spacing);
+    let top_dh = baseline(&top, 'r') - baseline(&base, 'r');
+    assert_eq!(
+        (
+            baseline(&top, 't') > baseline(&base, 't'),
+            top_dh > 0,
+            baseline(&center, 't') < baseline(&base, 't'),
+            baseline(&bottom, 't') < baseline(&base, 't'),
+            baseline(&bottom, 't') <= baseline(&center, 't'),
+            (baseline(&center, 'r') - baseline(&base, 'r')).abs() <= dot,
+            (baseline(&bottom, 'r') - baseline(&base, 'r')).abs() <= dot,
+        ),
+        (true, true, true, true, true, true, true),
+        "{spacing}"
+    );
+    top_dh
+}
+
+#[test]
+fn aligned_ascent_and_descent_deltas_apply_once_unscaled_across_spacings() {
     let dot = crate::grid::base_device().dots(1).units();
-    // Under `top`, lifting EastAsian to TallWin's win top grows ascent and shrinks descent;
-    // the resulting height delta is added once (unscaled) across 1.0x, 1.079x, 1.5x, and 2.0x.
-    let mut top_height_deltas = Vec::new();
-    for spacing in [
+    let deltas = [
         r#"w:line="240" w:lineRule="auto""#,
         r#"w:line="259" w:lineRule="auto""#,
         r#"w:line="360" w:lineRule="auto""#,
         r#"w:line="480" w:lineRule="auto""#,
-    ] {
-        let base = render("baseline", spacing);
-        let top = render("top", spacing);
-        let center = render("center", spacing);
-        let bottom = render("bottom", spacing);
-
-        // `top` pushes the line baseline down (larger ascent) and grows line height.
-        assert!(baseline(&top, 't') > baseline(&base, 't'), "{spacing}");
-        let top_dh = baseline(&top, 'r') - baseline(&base, 'r');
-        assert!(top_dh > 0, "{spacing}");
-        top_height_deltas.push(top_dh);
-
-        // `center` and `bottom` shift EastAsian down, shrinking ascent and growing descent by the
-        // same amount, so the baseline moves up while total line height stays unchanged.
-        assert!(baseline(&center, 't') < baseline(&base, 't'), "{spacing}");
-        assert!(baseline(&bottom, 't') < baseline(&base, 't'), "{spacing}");
-        assert!(
-            baseline(&bottom, 't') <= baseline(&center, 't'),
-            "{spacing}"
-        );
-        assert!(
-            (baseline(&center, 'r') - baseline(&base, 'r')).abs() <= dot,
-            "{spacing}"
-        );
-        assert!(
-            (baseline(&bottom, 'r') - baseline(&base, 'r')).abs() <= dot,
-            "{spacing}"
-        );
-    }
-    // Unscaled delta: 2.0x top height growth stays within 1 dot of 1.0x (not 2x larger).
-    let (dh_single, dh_double) = (top_height_deltas[0], top_height_deltas[3]);
+    ]
+    .map(|spacing| check_mixed_spacing(spacing, dot));
     assert!(
-        (dh_double - dh_single).abs() <= dot,
-        "expected unscaled top height delta: single={dh_single}, double={dh_double}"
+        (deltas[3] - deltas[0]).abs() <= dot,
+        "expected unscaled top height delta: single={}, double={}",
+        deltas[0],
+        deltas[3]
     );
+}
 
-    // Under AtLeast taller than the single line, descent growth under `bottom` lifts the baseline.
+#[test]
+fn aligned_descent_growth_shifts_at_least_baseline() {
     let at_least = r#"w:line="720" w:lineRule="atLeast""#;
-    let base_al = render("baseline", at_least);
-    let bot_al = render("bottom", at_least);
-    assert!(baseline(&bot_al, 't') < baseline(&base_al, 't'));
-    assert_eq!(baseline(&bot_al, 'r'), baseline(&base_al, 'r'));
+    let base = render_mixed_metrics("baseline", at_least);
+    let bottom = render_mixed_metrics("bottom", at_least);
+    assert!(baseline(&bottom, 't') < baseline(&base, 't'));
+    assert_eq!(baseline(&bottom, 'r'), baseline(&base, 'r'));
 }
 
 #[test]
