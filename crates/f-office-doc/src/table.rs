@@ -486,20 +486,13 @@ fn parse_tc80(op: &[u8], off: usize, width: i16) -> CellDef {
         _ => VertMerge::None,
     };
     cell.vert_align = u8::try_from((grf >> 7) & 0x0003).unwrap_or(0);
+    // [MS-DOC] section 2.9.298 TCGRF bits 9..11 (`ftsWidth`): record explicit `auto` (`1`) cells
+    // so autofit auto-width tables let layout size columns from content rather than freezing
+    // `rgdxaCenter` as fixed `dxa` preferred widths.
     let fts_width = (grf >> 9) & 0x0007;
-    let w_width = read_u16(op, off + 2, "TC80 wWidth").unwrap_or(0);
-    cell.pref_width = match fts_width {
-        1 => Some(TableWidth { w: 0, kind: "auto" }),
-        2 if w_width > 0 => Some(TableWidth {
-            w: w_width,
-            kind: "pct",
-        }),
-        3 if w_width > 0 => Some(TableWidth {
-            w: w_width,
-            kind: "dxa",
-        }),
-        _ => None,
-    };
+    if fts_width == 1 {
+        cell.pref_width = Some(TableWidth { w: 0, kind: "auto" });
+    }
     cell.fit_text = (grf & 0x1000) != 0;
     cell.no_wrap = (grf & 0x2000) != 0;
     cell.text_dir = match (grf >> 2) & 0x0007 {

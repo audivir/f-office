@@ -1125,7 +1125,7 @@ pub(crate) const fn ooxml_underline(kul: u8) -> Option<&'static str> {
     }
 }
 
-/// Maps `[MS-DOC]` paragraph justification `jc` to an OOXML `w:jc/@w:val`.
+/// Maps `[MS-DOC]` paragraph justification `jc` (`sprmPJc` `0x2461`) to an OOXML `w:jc/@w:val`.
 pub(crate) const fn ooxml_jc(jc: u8) -> Option<&'static str> {
     match jc {
         0 => Some("left"),
@@ -1133,6 +1133,10 @@ pub(crate) const fn ooxml_jc(jc: u8) -> Option<&'static str> {
         2 => Some("right"),
         3 => Some("both"),
         4 => Some("distribute"),
+        5 => Some("mediumKashida"),
+        7 => Some("highKashida"),
+        8 => Some("lowKashida"),
+        9 => Some("thaiDistribute"),
         _ => None,
     }
 }

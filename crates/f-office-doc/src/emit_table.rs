@@ -552,6 +552,8 @@ fn emit_row(
     let bounds = compute_row_grid_bounds(&row.props, grid_edges);
     emit_tr_pr(xml, &row.props, &bounds);
 
+    let auto_table = base_props
+        .is_some_and(|p| p.autofit == Some(true) && p.width.is_none_or(|w| w.kind == "auto"));
     let cell_defs = &row.props.cells;
     let total = row.cells.len().max(cell_defs.len());
     let mut i = 0usize;
@@ -570,7 +572,7 @@ fn emit_row(
             doc,
             cell_paras,
             def,
-            (grid_span, width_sum),
+            (grid_span, width_sum, auto_table),
             (depth, in_main_story),
             state,
         );
@@ -676,12 +678,12 @@ fn emit_cell(
     doc: &DocModel,
     cell_paras: &[ParaEntry<'_>],
     def: Option<&CellDef>,
-    (span, width): (usize, Option<u32>),
+    (span, width, auto_table): (usize, Option<u32>, bool),
     (depth, in_main_story): (u32, bool),
     state: &mut EmitState,
 ) {
     xml.push_str("<w:tc>");
-    emit_tc_pr(xml, def, span, width);
+    emit_tc_pr(xml, def, span, width, auto_table);
 
     let mut idx = 0usize;
     let mut ended_with_para = false;
@@ -705,10 +707,19 @@ fn emit_cell(
     xml.push_str("</w:tc>");
 }
 
-fn emit_tc_pr(xml: &mut String, def: Option<&CellDef>, span: usize, width: Option<u32>) {
+fn emit_tc_pr(
+    xml: &mut String,
+    def: Option<&CellDef>,
+    span: usize,
+    width: Option<u32>,
+    auto_table: bool,
+) {
     let mut inner = String::new();
+    let pref = def
+        .and_then(|d| d.pref_width)
+        .filter(|pw| pw.kind != "auto" || auto_table);
     if span == 1
-        && let Some(pw) = def.and_then(|d| d.pref_width)
+        && let Some(pw) = pref
     {
         let _ = write!(inner, "<w:tcW w:w=\"{}\" w:type=\"{}\"/>", pw.w, pw.kind);
     } else if let Some(w) = width {
