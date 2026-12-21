@@ -7,47 +7,63 @@ use crate::bytes::{read_u16, read_u32};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
+const FLAG_FACING_PAGES: u8 = 1 << 0;
+const FLAG_MIRROR_MARGINS: u8 = 1 << 1;
+const FLAG_HAS_COPTS_EXT: u8 = 1 << 2;
+const FLAG_USE_FE_LAYOUT: u8 = 1 << 3;
+
 /// Parsed `[MS-DOC]` Document Properties subset for `word/settings.xml`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DocProps {
     /// Default tab stop width in twips (`DopBase.dxaTab`, default 720 = 0.5 in).
     pub(crate) dxa_tab: u16,
-    /// Different odd and even page headers/footers (`DopBase.fFacingPages`, byte 0 bit 0).
-    pub(crate) facing_pages: bool,
+    /// Bitmask of `FLAG_FACING_PAGES`, `FLAG_MIRROR_MARGINS`, `FLAG_HAS_COPTS_EXT`, `FLAG_USE_FE_LAYOUT`.
+    flags: u8,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
     pub(crate) copts80: u32,
     /// Word 2000–2003 extended compatibility bitmask (`Copts` bytes 4..8, offset 512).
     pub(crate) copts_ext1: u32,
     /// Word 2003 extended compatibility bitmask (`Copts` bytes 8..12, offset 516).
     pub(crate) copts_ext2: u32,
-    /// Whether `Copts` (Word 2000+) bytes were present in `Dop`.
-    pub(crate) has_copts_ext: bool,
-    /// `Dop2000.fMaybeFEL` East Asian layout hint (offset 506, bit 13).
-    pub(crate) use_fe_layout: bool,
 }
 
 impl Default for DocProps {
     fn default() -> Self {
         Self {
             dxa_tab: 720,
-            facing_pages: false,
+            flags: 0,
             copts80: 0,
             copts_ext1: 0,
             copts_ext2: 0,
-            has_copts_ext: false,
-            use_fe_layout: false,
         }
     }
 }
 
 impl DocProps {
+    const fn has_flag(&self, bit: u8) -> bool {
+        (self.flags & bit) != 0
+    }
+
+    fn set_flag(&mut self, bit: u8, on: bool) {
+        if on {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
+    }
+
     /// Parses `[MS-DOC]` `Dop` bytes from the table stream (`fcDop`/`lcbDop`).
     pub(crate) fn parse(data: &[u8]) -> Self {
         let mut props = Self::default();
         if data.len() < 12 {
             return props;
         }
-        props.facing_pages = (data.first().copied().unwrap_or(0) & 0x01) != 0;
+        props.set_flag(
+            FLAG_FACING_PAGES,
+            (data.first().copied().unwrap_or(0) & 0x01) != 0,
+        );
+        let flags_off6 = read_u16(data, 6, "DopBase flags6").unwrap_or(0);
+        props.set_flag(FLAG_MIRROR_MARGINS, (flags_off6 & 0x0020) != 0);
         let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
         let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if dxa_tab > 0 {
@@ -68,14 +84,14 @@ impl DocProps {
             return;
         }
         if let Ok(flags2k) = read_u16(data, 506, "Dop2000 flags") {
-            self.use_fe_layout = (flags2k & (1 << 13)) != 0;
+            self.set_flag(FLAG_USE_FE_LAYOUT, (flags2k & (1 << 13)) != 0);
         }
         if let Ok(c0) = read_u32(data, 508, "Dop2000 copts[0]") {
             self.copts80 |= c0;
         }
         if let Ok(c1) = read_u32(data, 512, "Dop2000 copts[1]") {
             self.copts_ext1 = c1;
-            self.has_copts_ext = true;
+            self.set_flag(FLAG_HAS_COPTS_EXT, true);
         }
         if let Ok(c2) = read_u32(data, 516, "Dop2000 copts[2]") {
             self.copts_ext2 = c2;
@@ -89,13 +105,15 @@ impl DocProps {
         let _ = write!(
             xml,
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-             <w:settings xmlns:w=\"{W_NS}\">\
-             <w:defaultTabStop w:val=\"{}\"/>",
-            self.dxa_tab
+             <w:settings xmlns:w=\"{W_NS}\">"
         );
-        if self.facing_pages {
+        if self.has_flag(FLAG_MIRROR_MARGINS) {
+            xml.push_str("<w:mirrorMargins/>");
+        }
+        if self.has_flag(FLAG_FACING_PAGES) {
             xml.push_str("<w:evenAndOddHeaders/>");
         }
+        let _ = write!(xml, "<w:defaultTabStop w:val=\"{}\"/>", self.dxa_tab);
         xml.push_str("<w:compat>");
         self.emit_compat_flags(&mut xml);
         xml.push_str(
@@ -108,9 +126,10 @@ impl DocProps {
 
     /// Emits OOXML `<w:compat>` child flags strictly in ECMA-376 `CT_Compat` schema order.
     fn emit_compat_flags(&self, xml: &mut String) {
+        let has_ext = self.has_flag(FLAG_HAS_COPTS_EXT);
         let b80 = |bit: u32| (self.copts80 & (1u32 << bit)) != 0;
-        let b1 = |bit: u32| self.has_copts_ext && (self.copts_ext1 & (1u32 << bit)) != 0;
-        let b2 = |bit: u32| self.has_copts_ext && (self.copts_ext2 & (1u32 << bit)) != 0;
+        let b1 = |bit: u32| has_ext && (self.copts_ext1 & (1u32 << bit)) != 0;
+        let b2 = |bit: u32| has_ext && (self.copts_ext2 & (1u32 << bit)) != 0;
 
         let flags: &[(&str, bool)] = &[
             ("noTabHangInd", b80(0)),
@@ -144,7 +163,7 @@ impl DocProps {
             ("alignTablesRowByRow", b1(6)),
             ("forgetLastTabAlignment", b1(4)),
             // OOXML adjustLineHeightInTable is the inverse of fDontAdjustLineHeightInTable (b1(3)).
-            ("adjustLineHeightInTable", self.has_copts_ext && !b1(3)),
+            ("adjustLineHeightInTable", has_ext && !b1(3)),
             ("autoSpaceLikeWord95", b1(5)),
             ("noSpaceRaiseLower", b80(1)),
             ("doNotUseHTMLParagraphAutoSpacing", b1(2)),
@@ -159,7 +178,7 @@ impl DocProps {
             ("doNotUseEastAsianBreakRules", b1(15)),
             ("useWord2002TableStyleRules", b1(16)),
             ("growAutofit", b1(17)),
-            ("useFELayout", self.use_fe_layout),
+            ("useFELayout", self.has_flag(FLAG_USE_FE_LAYOUT)),
             ("useNormalStyleForList", b1(18)),
             ("doNotUseIndentAsNumberingTabStop", b1(19)),
             ("useAltKinsokuLineBreakRules", b1(20)),

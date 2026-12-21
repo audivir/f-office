@@ -531,13 +531,20 @@ fn emit_run_char(
             emit_control_elem(xml, pc.ch);
         }
         CHAR_INLINE_PIC if props.spec && !is_del => {
-            emit_inline_pic_at(xml, doc, props, (opened, pending), state);
+            emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {
             emit_float_at(xml, doc, pc.cp, (opened, pending), state, in_main_story);
         }
         CHAR_NOTE_REF if in_main_story => {
             emit_note_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
+        }
+        CHAR_NOTE_REF => {
+            if let Some(tag) = state.note_ref_tag {
+                open_run(xml, rpr, opened);
+                flush_text(xml, pending, is_del);
+                xml.push_str(tag);
+            }
         }
         CHAR_COMMENT_REF if in_main_story => {
             emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
@@ -579,15 +586,15 @@ fn emit_control_elem(xml: &mut String, ch: char) {
 fn emit_inline_pic_at(
     xml: &mut String,
     doc: &DocModel,
-    props: &CharProps,
+    (rpr, props): (&str, &CharProps),
     (opened, pending): (&mut bool, &mut String),
     state: &mut EmitState,
 ) {
     if let Some(loc) = props.pic_location
-        && let Some(pic) = parse_inline_picture(&doc.data_stream, loc)
+        && let Some(pic) = parse_inline_picture(&doc.data_stream, &doc.word_doc, loc)
     {
         close_open_run(xml, opened, pending);
-        emit_inline_picture(xml, &pic, state);
+        emit_inline_picture(xml, &pic, rpr, state);
     }
 }
 

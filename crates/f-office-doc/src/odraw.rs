@@ -75,11 +75,21 @@ pub(crate) struct BlipData {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// OOXML `<a:srcRect>` crop fractions in 1/1000 of a percent (`100_000` = 100%).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CropRect {
+    pub(crate) l: i32,
+    pub(crate) t: i32,
+    pub(crate) r: i32,
+    pub(crate) b: i32,
+}
+
 /// Decoded inline picture (`PICF` + `OfficeArtInlineSpContainer` in the `Data` stream).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlinePicture {
     pub(crate) cx_emu: u64,
     pub(crate) cy_emu: u64,
+    pub(crate) src_rect: Option<CropRect>,
     pub(crate) blip: BlipData,
 }
 
@@ -177,17 +187,22 @@ impl DrawingStore {
 }
 
 /// Parses an inline `PICF` + `OfficeArtInlineSpContainer` at `pic_loc` in the `Data` stream.
-pub(crate) fn parse_inline_picture(data_stream: &[u8], pic_loc: u32) -> Option<InlinePicture> {
+pub(crate) fn parse_inline_picture(
+    data_stream: &[u8],
+    word_doc: &[u8],
+    pic_loc: u32,
+) -> Option<InlinePicture> {
     let rec = slice_picf_record(data_stream, pic_loc)?;
     let cb_header = usize::from(read_u16(rec, 4, "PICF cbHeader").ok()?);
     let mm = read_i16(rec, 6, "PICF mm").ok()?;
-    let (width_emu, height_emu) = compute_picf_extents(rec);
+    let (width_emu, height_emu, src_rect) = compute_picf_extents(rec);
     let payload = picf_payload(rec, cb_header, mm)?;
-    let blip = extract_picf_blip(payload, mm)?;
+    let blip = extract_picf_blip(payload, word_doc, mm)?;
 
     Some(InlinePicture {
         cx_emu: width_emu,
         cy_emu: height_emu,
+        src_rect,
         blip,
     })
 }
@@ -213,7 +228,7 @@ fn picf_payload(rec: &[u8], cb_header: usize, mm: i16) -> Option<&[u8]> {
     rec.get(off..)
 }
 
-fn extract_picf_blip(payload: &[u8], mm: i16) -> Option<BlipData> {
+fn extract_picf_blip(payload: &[u8], word_doc: &[u8], mm: i16) -> Option<BlipData> {
     if mm == 0x0008 && payload.len() >= 18 {
         return Some(BlipData {
             kind: ImageKind::Wmf,
@@ -221,10 +236,10 @@ fn extract_picf_blip(payload: &[u8], mm: i16) -> Option<BlipData> {
         });
     }
     let mut budget = MAX_ODRAW_RECORDS;
-    find_first_blip(payload, 0, &mut budget)
+    find_first_blip(payload, word_doc, 0, &mut budget)
 }
 
-fn compute_picf_extents(rec: &[u8]) -> (u64, u64) {
+fn compute_picf_extents(rec: &[u8]) -> (u64, u64, Option<CropRect>) {
     let dxa = i64::from(read_u16(rec, 28, "dxaGoal").unwrap_or(1440));
     let dya = i64::from(read_u16(rec, 30, "dyaGoal").unwrap_or(1440));
     let mx = i64::from(read_u16(rec, 32, "mx").unwrap_or(1000)).max(1);
@@ -234,15 +249,28 @@ fn compute_picf_extents(rec: &[u8]) -> (u64, u64) {
     let crop_r = i64::from(read_i16(rec, 40, "cropR").unwrap_or(0));
     let crop_b = i64::from(read_i16(rec, 42, "cropB").unwrap_or(0));
 
-    let w_twips = ((dxa * mx) / 1000 - crop_l - crop_r).max(20);
-    let h_twips = ((dya * my) / 1000 - crop_t - crop_b).max(20);
+    let scaled_w = (dxa * mx) / 1000;
+    let scaled_h = (dya * my) / 1000;
+    let w_twips = (scaled_w - crop_l - crop_r).max(20);
+    let h_twips = (scaled_h - crop_t - crop_b).max(20);
     let cx = u64::try_from(w_twips)
         .unwrap_or(1440)
         .saturating_mul(EMU_PER_TWIP);
     let cy = u64::try_from(h_twips)
         .unwrap_or(1440)
         .saturating_mul(EMU_PER_TWIP);
-    (cx, cy)
+    let src_rect = if (crop_l | crop_t | crop_r | crop_b) != 0 && scaled_w > 0 && scaled_h > 0 {
+        let pct = |c: i64, total: i64| i32::try_from((c * 100_000) / total).unwrap_or(0);
+        Some(CropRect {
+            l: pct(crop_l, scaled_w),
+            t: pct(crop_t, scaled_h),
+            r: pct(crop_r, scaled_w),
+            b: pct(crop_b, scaled_h),
+        })
+    } else {
+        None
+    };
+    (cx, cy, src_rect)
 }
 
 /// Parses `PlcSpaMom` or `PlcSpaHdr` (`FSPA`, 26 bytes per entry) into [`FloatAnchor`] entries.
@@ -445,7 +473,7 @@ fn parse_fbse(payload: &[u8], word_doc: &[u8], budget: &mut usize) -> Option<Bli
     let embedded_off = 36usize.saturating_add(cb_name);
     if let Some(rest) = payload.get(embedded_off..)
         && rest.len() >= 8
-        && let Some(blip) = find_first_blip(rest, 0, budget)
+        && let Some(blip) = find_first_blip(rest, word_doc, 0, budget)
     {
         return Some(blip);
     }
@@ -547,7 +575,12 @@ fn decode_odraw_color(val: u32) -> Option<String> {
     Some(format!("{r:02X}{g:02X}{b:02X}"))
 }
 
-fn find_first_blip(data: &[u8], depth: usize, budget: &mut usize) -> Option<BlipData> {
+fn find_first_blip(
+    data: &[u8],
+    word_doc: &[u8],
+    depth: usize,
+    budget: &mut usize,
+) -> Option<BlipData> {
     if depth >= MAX_ODRAW_DEPTH {
         return None;
     }
@@ -562,8 +595,13 @@ fn find_first_blip(data: &[u8], depth: usize, budget: &mut usize) -> Option<Blip
         {
             return Some(blip);
         }
+        if hdr.rec_type == REC_FBSE
+            && let Some(blip) = parse_fbse(payload, word_doc, budget)
+        {
+            return Some(blip);
+        }
         if hdr.ver == 0x0F
-            && let Some(blip) = find_first_blip(payload, depth + 1, budget)
+            && let Some(blip) = find_first_blip(payload, word_doc, depth + 1, budget)
         {
             return Some(blip);
         }

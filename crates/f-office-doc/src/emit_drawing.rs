@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, FloatAnchor, InlinePicture, ShapeProps, TextboxStory, msospt_to_prst,
+    BlipData, CropRect, FloatAnchor, InlinePicture, ShapeProps, TextboxStory, msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -13,20 +13,25 @@ const A_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
 const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 
-/// Emits an inline picture (`<w:r><w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
-pub(crate) fn emit_inline_picture(xml: &mut String, pic: &InlinePicture, state: &mut EmitState) {
+/// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
+pub(crate) fn emit_inline_picture(
+    xml: &mut String,
+    pic: &InlinePicture,
+    rpr: &str,
+    state: &mut EmitState,
+) {
     let rid = state.add_media(&pic.blip);
     let doc_pr_id = state.next_doc_pr_id();
     let _ = write!(
         xml,
-        "<w:r><w:drawing><wp:inline xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
+        "<w:r>{rpr}<w:drawing><wp:inline xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\">\
          <wp:extent cx=\"{}\" cy=\"{}\"/>\
          <wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>\
          <wp:docPr id=\"{doc_pr_id}\" name=\"Picture {doc_pr_id}\"/>\
          <wp:cNvGraphicFramePr/>",
         pic.cx_emu, pic.cy_emu
     );
-    emit_pic_graphic(xml, &rid, doc_pr_id, pic.cx_emu, pic.cy_emu);
+    emit_pic_graphic(xml, &rid, doc_pr_id, pic.cx_emu, pic.cy_emu, pic.src_rect);
     xml.push_str("</wp:inline></w:drawing></w:r>");
 }
 
@@ -67,7 +72,7 @@ pub(crate) fn emit_floating_anchor(
 
     if let Some(blip_data) = blip {
         let rid = state.add_media(blip_data);
-        emit_pic_graphic(xml, &rid, doc_pr_id, anchor.cx_emu, anchor.cy_emu);
+        emit_pic_graphic(xml, &rid, doc_pr_id, anchor.cx_emu, anchor.cy_emu, None);
     } else {
         let default_shape = ShapeProps::default();
         let s = shape.unwrap_or(&default_shape);
@@ -113,13 +118,31 @@ fn emit_wrap_element(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
     }
 }
 
-fn emit_pic_graphic(xml: &mut String, rid: &str, id: usize, cx: u64, cy: u64) {
+fn emit_pic_graphic(
+    xml: &mut String,
+    rid: &str,
+    id: usize,
+    cx: u64,
+    cy: u64,
+    src_rect: Option<CropRect>,
+) {
     let _ = write!(
         xml,
         "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{PIC_NS}\">\
          <pic:pic xmlns:pic=\"{PIC_NS}\">\
          <pic:nvPicPr><pic:cNvPr id=\"{id}\" name=\"Image {id}\"/><pic:cNvPicPr/></pic:nvPicPr>\
-         <pic:blipFill><a:blip r:embed=\"{rid}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
+         <pic:blipFill><a:blip r:embed=\"{rid}\"/>"
+    );
+    if let Some(c) = src_rect {
+        let _ = write!(
+            xml,
+            "<a:srcRect l=\"{}\" t=\"{}\" r=\"{}\" b=\"{}\"/>",
+            c.l, c.t, c.r, c.b
+        );
+    }
+    let _ = write!(
+        xml,
+        "<a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
          <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
          <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
          </pic:pic></a:graphicData></a:graphic>"

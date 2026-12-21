@@ -86,6 +86,8 @@ pub(crate) struct EmitState {
     sect_hf_refs: Vec<SectionHfRef>,
     /// Active cross-paragraph field nesting stack (`false` = in instruction, `true` = in result).
     pub(crate) field_stack: Vec<bool>,
+    /// Active note-story reference mark (`<w:footnoteRef/>` or `<w:endnoteRef/>`) for `\x02`.
+    pub(crate) note_ref_tag: Option<&'static str>,
 }
 
 struct DocRel {
@@ -132,6 +134,7 @@ impl EmitState {
             ],
             sect_hf_refs: Vec::new(),
             field_stack: Vec::new(),
+            note_ref_tag: None,
         };
         s.add_internal_rel("styles", "styles.xml");
         s.add_internal_rel("fontTable", "fontTable.xml");
@@ -492,6 +495,12 @@ fn build_notes_xml(
         "<{item_tag} w:type=\"separator\" w:id=\"-1\"><w:p><w:r><w:separator/></w:r></w:p></{item_tag}>\
          <{item_tag} w:type=\"continuationSeparator\" w:id=\"0\"><w:p><w:r><w:continuationSeparator/></w:r></w:p></{item_tag}>"
     );
+    let ref_tag = if item_tag == "w:endnote" {
+        "<w:endnoteRef/>"
+    } else {
+        "<w:footnoteRef/>"
+    };
+    state.note_ref_tag = Some(ref_tag);
     for note in notes {
         let chars = doc
             .pieces
@@ -506,6 +515,7 @@ fn build_notes_xml(
         }
         let _ = write!(xml, "</{item_tag}>");
     }
+    state.note_ref_tag = None;
     let _ = write!(xml, "</{root_tag}>");
     Ok(xml)
 }
