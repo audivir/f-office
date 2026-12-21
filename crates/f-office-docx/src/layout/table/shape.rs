@@ -13,7 +13,7 @@ use super::{
     line_room, own_or_held_shading, own_or_style_shading, shading_fill, width,
 };
 use crate::layout::Column;
-use crate::layout::decisions::{RowAlignmentSource, TableRules};
+use crate::layout::decisions::{MirroredDots, RowAlignmentSource, TableRules};
 use crate::mode::ModeRules;
 use crate::props::{Border, Color, ShadingFill, ShadingPattern};
 use crate::styles::TableStyle;
@@ -94,6 +94,10 @@ pub(super) struct TableGrid<'t> {
     /// line whose center lies left of it on exactly half a dot takes the dot below. A center
     /// on exactly half a dot takes the dot above in every other case.
     pub(super) halves_away_from: Option<Length>,
+    /// For a right-to-left table at its leading edge on a target that lays its lines on the
+    /// device grid as the mirror of a table from the left, how they lie there; any other table
+    /// has none.
+    pub(super) mirrored_lines: Option<MirroredLines>,
     /// What the start of its cells' text takes from the table.
     pub(super) text_start: TextStart,
     /// For a centered table from mode 15 whose cells run from left to right, under
@@ -136,6 +140,49 @@ pub(super) struct Shape<'t> {
     follows_column: bool,
     /// Whether the grid lines moved from the column where the table started.
     moved: bool,
+}
+
+/// How the vertical lines of a right-to-left table lie on the device grid where the target lays
+/// them as the mirror of a table from the left ([`TableRules::right_to_left_table_line_dots`]): each
+/// line an odd number of dots wide takes its extra dot on the right, and each center the nearest
+/// dot, but for the grid lines here, whose centers take the dot at or left of their places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct MirroredLines {
+    down: [Option<Length>; 2],
+}
+
+impl MirroredLines {
+    /// The lines of a table whose mirrored grid lines are `lines`, from its leading edge, the
+    /// right, to its far end, as `dots` lays them.
+    fn of(dots: MirroredDots, lines: &[Length]) -> Self {
+        let leading = lines.first().copied();
+        let inside = lines
+            .len()
+            .checked_sub(2)
+            .filter(|&index| index > 0)
+            .and_then(|index| lines.get(index))
+            .copied();
+        let down = match dots {
+            MirroredDots::Nearest
+            | MirroredDots::FromTrailingLine
+            | MirroredDots::TrailingOrNestedLeadingDown => [None, None],
+            MirroredDots::LeadingDown => [leading, None],
+            MirroredDots::EdgesDown => [leading, inside],
+        };
+        Self { down }
+    }
+
+    /// The same lines when the table's grid lines move right by `shift`.
+    pub(super) fn shifted(self, shift: Length) -> Self {
+        Self {
+            down: self.down.map(|x| x.map(|x| x + shift)),
+        }
+    }
+
+    /// Whether a line on the grid line `x` takes the dot at or left of its place.
+    pub(super) fn takes_dot_below(self, x: Length) -> bool {
+        self.down.contains(&Some(x))
+    }
 }
 
 /// What the start of a cell's text takes from its table.
@@ -234,6 +281,7 @@ pub(super) fn cell_styles_and_margins(
         rounding: None,
         twip_rest: Length::ZERO,
         halves_away_from: None,
+        mirrored_lines: None,
         text_start: TextStart::default(),
         outer_place: None,
         table_rules: context.table_rules,
@@ -283,6 +331,7 @@ pub(super) fn cell_style_and_margins(
         rounding: None,
         twip_rest: Length::ZERO,
         halves_away_from: None,
+        mirrored_lines: None,
         text_start: TextStart::default(),
         outer_place: None,
         table_rules: context.table_rules,
@@ -550,6 +599,7 @@ impl<'t> TableGrid<'t> {
             rounding: None,
             twip_rest: Length::ZERO,
             halves_away_from: None,
+            mirrored_lines: None,
             text_start: TextStart::default(),
             outer_place: None,
             table_rules,
@@ -608,7 +658,12 @@ impl<'t> TableGrid<'t> {
         // `TableEdgeHalves` say.
         match self.props.alignment {
             Some(TableAlignment::Start) | None => {
-                let left = column.left;
+                let left = if self.right_to_left() {
+                    self.table_rules
+                        .right_to_left_table_line_edge(column.left, column.left + column.width)
+                } else {
+                    column.left
+                };
                 let rounded = device.table_line_edge(left, self.takes_edge_halves(column));
                 self.rounding = Some(left - rounded);
                 if !self.right_to_left() {
@@ -635,8 +690,26 @@ impl<'t> TableGrid<'t> {
                 Some(*x)
             }))
             .collect();
+        self.mirrored_lines = None;
         if self.right_to_left() {
             self.mirror(column, rules, right_to_left);
+            if matches!(self.props.alignment, Some(TableAlignment::Start) | None) {
+                let dots = match self.table_rules.right_to_left_table_line_dots() {
+                    Some(MirroredDots::TrailingOrNestedLeadingDown) if column.cell.is_some() => {
+                        Some(MirroredDots::LeadingDown)
+                    }
+                    Some(MirroredDots::TrailingOrNestedLeadingDown) => {
+                        Some(MirroredDots::FromTrailingLine)
+                    }
+                    dots => dots,
+                };
+                if dots == Some(MirroredDots::FromTrailingLine) && rules.aligns_table_edge() {
+                    let far = self.left_edge();
+                    self.rounding = Some(far - device.snap(far));
+                    self.twip_rest = Length::ZERO;
+                }
+                self.mirrored_lines = dots.map(|dots| MirroredLines::of(dots, &self.lines));
+            }
         }
     }
 
@@ -1251,6 +1324,7 @@ impl<'t> TableGrid<'t> {
                     rounding: self.rounding,
                     twip_rest: self.twip_rest,
                     halves_away_from: self.halves_away_from,
+                    mirrored_lines: self.mirrored_lines.map(|lines| lines.shifted(shift)),
                     text_start: self.text_start,
                     outer_place: self.outer_place,
                     margins,

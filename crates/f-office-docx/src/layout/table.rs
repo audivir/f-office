@@ -164,6 +164,9 @@ struct Slot<'t> {
     /// The dot that a line's center on exactly half a dot is rounded away from (see
     /// `TableGrid::halves_away_from`).
     halves_away_from: Option<Length>,
+    /// How the lines of a right-to-left table lie on the device grid as the mirror of a table
+    /// from the left (see `TableGrid::mirrored_lines`).
+    mirrored_lines: Option<shape::MirroredLines>,
     /// What the start of the cell's text takes from its table (see `TableGrid::text_start`).
     text_start: shape::TextStart,
     /// The outer edge of the table in fixed-point points (see `TableGrid::outer_place`).

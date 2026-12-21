@@ -2555,6 +2555,17 @@ fn around(device: &Device, dot: Length, thick: Length) -> Length {
     dot - device.dots((dots + 1) / 2)
 }
 
+/// The start of a line `thick` wide around the dot `dot` in the cell of `slot`: the extra dot of
+/// an odd width on the left ([`around`]), or on the right in a table whose lines lie as the
+/// mirror of a table from the left (`slot.mirrored_lines`).
+fn slot_around(device: &Device, slot: &Slot, dot: Length, thick: Length) -> Length {
+    if slot.mirrored_lines.is_none() {
+        return around(device, dot, thick);
+    }
+    let dots = device.count(thick, Rounding::TowardZero);
+    dot - device.dots(dots / 2)
+}
+
 /// One line of a border across its width, on the device grid: where it starts and how thick it
 /// is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2623,7 +2634,7 @@ impl SideLines {
                 .div_toward_zero(2)
                 .down_to_whole(Length::UNITS_PER_TWIP)
         };
-        let fill_end = |x, inset| center_dot(device, slot, line_place(slot, x) + inset);
+        let fill_end = |x, inset| center_dot(device, slot, x, line_place(slot, x) + inset);
         Self {
             left,
             right,
@@ -2704,9 +2715,16 @@ fn line_place(slot: &Slot, middle: Length) -> Length {
     middle + slot.twip_rest - slot.rounding.unwrap_or(Length::ZERO)
 }
 
-/// The dot of a line's center `center` under `TableLines::RoundsCenters`: the nearest dot, an
-/// exact half up, or down for a center left of the dot `slot.halves_away_from`.
-fn center_dot(device: &Device, slot: &Slot, center: Length) -> Length {
+/// The dot of a line's center `center` on the grid line `x` under `TableLines::RoundsCenters`:
+/// the dot at or left of it for a line that `slot.mirrored_lines` puts there, else the nearest
+/// dot, an exact half up, or down for a center left of the dot `slot.halves_away_from`.
+fn center_dot(device: &Device, slot: &Slot, x: Length, center: Length) -> Length {
+    if slot
+        .mirrored_lines
+        .is_some_and(|lines| lines.takes_dot_below(x))
+    {
+        return device.dots(device.count(center, Rounding::Down));
+    }
     match slot.halves_away_from {
         Some(edge) if center < edge => device.snap_half_down(center),
         _ => device.snap(center),
@@ -2758,9 +2776,10 @@ fn vertical_side(
     let exact_left = x - width(Some(border)).div_toward_zero(2);
     let band_start = device
         .centered_table_line(|| {
-            around(
+            slot_around(
                 device,
-                center_dot(device, slot, line_place(slot, x)),
+                slot,
+                center_dot(device, slot, x, line_place(slot, x)),
                 total_w,
             )
         })
@@ -2782,9 +2801,10 @@ fn vertical_parts(device: &Device, border: Border, x: Length, slot: &Slot) -> Ve
     // at `exact`.
     let start_of = |middle: Length, exact: Length, thick: Length| {
         let around_center = || {
-            around(
+            slot_around(
                 device,
-                center_dot(device, slot, line_place(slot, middle)),
+                slot,
+                center_dot(device, slot, x, line_place(slot, middle)),
                 thick,
             )
         };

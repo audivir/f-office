@@ -2882,6 +2882,78 @@ pub enum RightToLeftEdge {
 }
 quirk!(RightToLeftEdge: BetweenCells, LeadingAndInside);
 
+/// From which edge of the text column the lines of a right-to-left table (`w:bidiVisual`) at its
+/// leading edge are measured onto the device grid, where the target measures the lines of a table
+/// from the left from the column's left edge rounded to the grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightToLeftTableLineEdge {
+    /// The column's left edge, as for a table from the left.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    FromLeftEdge,
+    /// The column's right edge, the table's leading edge, rounded to the device grid as the left
+    /// edge of a table from the left is.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FromLeadingEdge,
+}
+quirk!(RightToLeftTableLineEdge: FromLeftEdge, FromLeadingEdge);
+
+/// Which dot the center of each vertical line of a right-to-left table (`w:bidiVisual`) at its
+/// leading edge takes, and on which side a line an odd number of dots wide takes its extra dot,
+/// where the target centers the lines of a table on their places on the device grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightToLeftTableLineDots {
+    /// As in a table from the left: every center the nearest dot, the extra dot on the left.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    AsFromLeft,
+    /// The mirror of a table from the left: every center the nearest dot, the extra dot of an
+    /// odd width on the right.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    MirroredNearest,
+    /// As `MirroredNearest`, but the line at the leading edge, the right, takes the dot at or
+    /// left of its place.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    MirroredLeadingDown,
+    /// As `MirroredLeadingDown`, and the line between the last two grid columns, at the left,
+    /// takes the dot at or left of its place too.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    MirroredEdgesDown,
+    /// As `MirroredNearest` before mode 15; from mode 15, and in a nested table, the grid line
+    /// at the far end, the left, takes the nearest dot, and the center of every other line
+    /// lies on that dot plus its distance from that grid line rounded to the nearest dot.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FromTrailingLine,
+    /// As `FromTrailingLine` in a table that is not nested; a nested table's lines lie as
+    /// `MirroredLeadingDown` says.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FromTrailingLineNestedLeadingDown,
+}
+quirk!(
+    RightToLeftTableLineDots: AsFromLeft,
+    MirroredNearest,
+    MirroredLeadingDown,
+    MirroredEdgesDown,
+    FromTrailingLine,
+    FromTrailingLineNestedLeadingDown
+);
+
 /// How side borders constrain a cell's explicitly set horizontal margins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CellTextRoom {
@@ -11089,6 +11161,10 @@ pub struct Quirks {
     pub(crate) half_line_text: HalfLineText,
     /// See [`RightToLeftEdge`].
     pub(crate) right_to_left_edge: RightToLeftEdge,
+    /// See [`RightToLeftTableLineEdge`].
+    pub(crate) right_to_left_table_line_edge: RightToLeftTableLineEdge,
+    /// See [`RightToLeftTableLineDots`].
+    pub(crate) right_to_left_table_line_dots: RightToLeftTableLineDots,
     /// See [`CellTextRoom`].
     pub(crate) cell_text_room: CellTextRoom,
     /// See [`UnsetCellMargins`].
@@ -11998,6 +12074,8 @@ pub const NAMES: &[&str] = &[
     FixedTableColumns::NAME,
     HalfLineText::NAME,
     RightToLeftEdge::NAME,
+    RightToLeftTableLineEdge::NAME,
+    RightToLeftTableLineDots::NAME,
     HiddenLastMark::NAME,
     HiddenHeaderFooterEnd::NAME,
     ExactRowMargin::NAME,
@@ -12503,6 +12581,8 @@ impl Quirks {
             fixed_table_columns: one(variant)?,
             half_line_text: one(variant)?,
             right_to_left_edge: one(variant)?,
+            right_to_left_table_line_edge: one(variant)?,
+            right_to_left_table_line_dots: one(variant)?,
             hidden_last_mark: one(variant)?,
             hidden_header_footer_end: one(variant)?,
             exact_row_margin: one(variant)?,
@@ -12976,6 +13056,8 @@ impl Quirks {
             |quirks| chosen(quirks.fixed_table_columns),
             |quirks| chosen(quirks.half_line_text),
             |quirks| chosen(quirks.right_to_left_edge),
+            |quirks| chosen(quirks.right_to_left_table_line_edge),
+            |quirks| chosen(quirks.right_to_left_table_line_dots),
             |quirks| chosen(quirks.hidden_last_mark),
             |quirks| chosen(quirks.hidden_header_footer_end),
             |quirks| chosen(quirks.exact_row_margin),

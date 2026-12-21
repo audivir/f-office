@@ -1440,6 +1440,17 @@ value = "Exact"
 [quirks.RightToLeftEdge]
 value = "BetweenCells"
 
+# The lines of a right-to-left table at its leading edge are measured onto the device grid from
+# the text column's left edge, as those of a table from the left are.
+[quirks.RightToLeftTableLineEdge]
+value = "FromLeftEdge"
+
+# The lines of a right-to-left table at its leading edge lie on the device grid as those of a
+# table from the left do: each center on the nearest dot, the extra dot of an odd width on the
+# left.
+[quirks.RightToLeftTableLineDots]
+value = "AsFromLeft"
+
 # Every page takes the same steps of the page form of `writer.offset`, whatever its size: the
 # writer writes no place in steps of the page form.
 [quirks.PageOffsetSizes]

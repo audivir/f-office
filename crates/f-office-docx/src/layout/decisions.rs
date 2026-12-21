@@ -74,6 +74,8 @@ use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PercentRest;
 use crate::quirks::RightToLeftCheckBoxPlace;
+use crate::quirks::RightToLeftTableLineDots;
+use crate::quirks::RightToLeftTableLineEdge;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
 use crate::quirks::SpacedOutlineOrder;
@@ -1670,6 +1672,28 @@ pub(in crate::layout) enum ClipOpening {
     AfterLead,
 }
 
+/// How the vertical lines of a right-to-left table lie on the device grid where the target lays
+/// them as the mirror of a table from the left (`TableRules::right_to_left_table_line_dots`): each
+/// line an odd number of dots wide takes its extra dot on the right, and each center the nearest
+/// dot but for the lines that take the dot at or left of their places.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum MirroredDots {
+    /// Every center takes the nearest dot.
+    Nearest,
+    /// The line at the leading edge, the right, takes the dot at or left of its place.
+    LeadingDown,
+    /// The line at the leading edge and the line between the last two grid columns take the dot
+    /// at or left of their places.
+    EdgesDown,
+    /// Every center takes the nearest dot before mode 15; from mode 15, the grid line at the far
+    /// end takes the nearest dot, and every other line's center that dot plus its distance from
+    /// that grid line rounded to the nearest dot.
+    FromTrailingLine,
+    /// As `FromTrailingLine` in a table that is not nested, and as `LeadingDown` in a nested
+    /// table.
+    TrailingOrNestedLeadingDown,
+}
+
 impl TableRules {
     /// The rules of the target whose resolved quirks are `quirks`.
     pub(in crate::layout) const fn of(quirks: &Quirks) -> Self {
@@ -1994,6 +2018,43 @@ impl TableRules {
             FixedTableColumns::SavedGrid => false,
             // quirk: FixedTableColumns::RowNeeds (src/quirks.rs)
             FixedTableColumns::RowNeeds => true,
+        }
+    }
+
+    /// The edge of a text column, from `left` to `right`, from which the lines of a right-to-left
+    /// table at its leading edge are measured onto the device grid: `left`, as for a table from
+    /// the left (`RightToLeftTableLineEdge::FromLeftEdge`), or `right`, its leading edge
+    /// (`FromLeadingEdge`).
+    pub(in crate::layout) const fn right_to_left_table_line_edge(
+        self,
+        left: Length,
+        right: Length,
+    ) -> Length {
+        match self.0.right_to_left_table_line_edge {
+            RightToLeftTableLineEdge::FromLeftEdge => left,
+            // quirk: RightToLeftTableLineEdge::FromLeadingEdge (src/quirks.rs)
+            RightToLeftTableLineEdge::FromLeadingEdge => right,
+        }
+    }
+
+    /// How the vertical lines of a right-to-left table at its leading edge lie on the device
+    /// grid: as in a table from the left (`RightToLeftTableLineDots::AsFromLeft`, `None`), or as
+    /// its mirror, with the lines that take the dot at or left of their places.
+    pub(in crate::layout) const fn right_to_left_table_line_dots(self) -> Option<MirroredDots> {
+        match self.0.right_to_left_table_line_dots {
+            RightToLeftTableLineDots::AsFromLeft => None,
+            // quirk: RightToLeftTableLineDots::MirroredNearest (src/quirks.rs)
+            RightToLeftTableLineDots::MirroredNearest => Some(MirroredDots::Nearest),
+            // quirk: RightToLeftTableLineDots::MirroredLeadingDown (src/quirks.rs)
+            RightToLeftTableLineDots::MirroredLeadingDown => Some(MirroredDots::LeadingDown),
+            // quirk: RightToLeftTableLineDots::MirroredEdgesDown (src/quirks.rs)
+            RightToLeftTableLineDots::MirroredEdgesDown => Some(MirroredDots::EdgesDown),
+            // quirk: RightToLeftTableLineDots::FromTrailingLine (src/quirks.rs)
+            RightToLeftTableLineDots::FromTrailingLine => Some(MirroredDots::FromTrailingLine),
+            // quirk: RightToLeftTableLineDots::FromTrailingLineNestedLeadingDown (src/quirks.rs)
+            RightToLeftTableLineDots::FromTrailingLineNestedLeadingDown => {
+                Some(MirroredDots::TrailingOrNestedLeadingDown)
+            }
         }
     }
 
