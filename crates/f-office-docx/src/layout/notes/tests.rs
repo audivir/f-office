@@ -801,7 +801,11 @@ fn laid_out_continuous_sections(
         r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#,
         r#"</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
     );
-    let ww8_xml = if ww8 { "<w:footnoteLayoutLikeWW8/>" } else { "" };
+    let ww8_xml = if ww8 {
+        "<w:footnoteLayoutLikeWW8/>"
+    } else {
+        ""
+    };
     let settings = format!(
         concat!(
             r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>"#,
@@ -932,10 +936,16 @@ fn continuous_section_flushes_beneath_text_footnotes_before_mode_15() {
     );
     let off = laid_out_continuous_sections(11, false, &body, notes);
     let on = laid_out_continuous_sections(11, true, &body, notes);
-    assert_eq!((find(&off, 'f').0, find(&off, 'B').0, find(&off, 'C').0), (0, 0, 0));
+    assert_eq!(
+        (find(&off, 'f').0, find(&off, 'B').0, find(&off, 'C').0),
+        (0, 0, 0)
+    );
     assert!(find(&off, 'f').2 < find(&off, 'B').2);
     assert!(find(&off, 'g').2 > find(&off, 'C').2 * 3);
-    assert_eq!((find(&on, 'f').0, find(&on, 'B').0, find(&on, 'C').0), (0, 0, 1));
+    assert_eq!(
+        (find(&on, 'f').0, find(&on, 'B').0, find(&on, 'C').0),
+        (0, 0, 1)
+    );
     assert!(find(&on, 'f').2 < find(&on, 'B').2);
 }
 
@@ -960,8 +970,18 @@ fn continuous_section_after_splitting_footnote_finishes_continuation_page_first(
     let notes = format!(r#"<w:footnote w:id="1">{note_ps}</w:footnote>"#);
     for (mode, ww8) in [(11, true), (11, false), (15, false)] {
         let list = laid_out_continuous_sections(mode, ww8, &body, &notes);
-        let q_p0 = find_all(&list, 'q').into_iter().filter(|g| g.0 == 0).count();
-        let q_p1 = find_all(&list, 'q').into_iter().filter(|g| g.0 == 1).count();
-        assert_eq!((q_p0, q_p1, find(&list, 'B').0), (5, 3, 2), "mode={mode} ww8={ww8}");
+        let q_p0 = find_all(&list, 'q')
+            .into_iter()
+            .filter(|g| g.0 == 0)
+            .count();
+        let q_p1 = find_all(&list, 'q')
+            .into_iter()
+            .filter(|g| g.0 == 1)
+            .count();
+        assert_eq!(
+            (q_p0, q_p1, find(&list, 'B').0),
+            (5, 3, 2),
+            "mode={mode} ww8={ww8}"
+        );
     }
 }
