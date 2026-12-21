@@ -326,11 +326,19 @@ impl Layout<'_> {
         {
             return out;
         }
-        let mut order: Vec<usize> = (0..slots.len()).collect();
-        order.sort_by_key(|&i| slots[i].left.min(slots[i].right));
+        let mut order: Vec<(usize, Length)> = slots
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| (i, slot.left.min(slot.right)))
+            .collect();
+        order.sort_by_key(|&(_, left)| left);
         for pair in order.windows(2) {
-            let (li, ri) = (pair[0], pair[1]);
-            let (left_slot, right_slot) = (&slots[li], &slots[ri]);
+            let [(li, _), (ri, _)] = *pair else {
+                continue;
+            };
+            let (Some(left_slot), Some(right_slot)) = (slots.get(li), slots.get(ri)) else {
+                continue;
+            };
             let (Some(left_h), Some(right_h)) = (left_slot.borders.top, right_slot.borders.top)
             else {
                 continue;
@@ -365,22 +373,26 @@ impl Layout<'_> {
             let right_wins = right_height > left_height
                 || (right_height == left_height
                     && decisions::darker(right_h.color.drawn(), left_h.color.drawn()));
-            let left_cur = out[li].unwrap_or_else(|| {
+            let left_cur = out.get(li).copied().flatten().unwrap_or_else(|| {
                 let (a, b) = Self::across_ends(left_slot, left_h);
                 (a.min(b), a.max(b))
             });
-            let right_cur = out[ri].unwrap_or_else(|| {
+            let right_cur = out.get(ri).copied().flatten().unwrap_or_else(|| {
                 let (a, b) = Self::across_ends(right_slot, right_h);
                 (a.min(b), a.max(b))
             });
-            if right_wins {
-                out[li] = Some((left_cur.0, v_left));
-                out[ri] = Some((v_left, right_cur.1));
+            let (new_left, new_right) = if right_wins {
+                ((left_cur.0, v_left), (v_left, right_cur.1))
             } else {
                 let reach = (v_right - v_left).max(left_height);
                 let spill = (v_left + reach).min(right_cur.1);
-                out[li] = Some((left_cur.0, spill));
-                out[ri] = Some((v_right, right_cur.1));
+                ((left_cur.0, spill), (v_right, right_cur.1))
+            };
+            if let Some(slot_out) = out.get_mut(li) {
+                *slot_out = Some(new_left);
+            }
+            if let Some(slot_out) = out.get_mut(ri) {
+                *slot_out = Some(new_right);
             }
         }
         out
