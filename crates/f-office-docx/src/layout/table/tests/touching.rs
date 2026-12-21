@@ -269,3 +269,16 @@ fn joins_tables_that_take_one_style_and_keeps_tables_of_two_styles_apart() {
         assert_eq!(tops_of(&list, 255).is_empty(), joins, "{pair:?}");
     }
 }
+
+#[test]
+fn takes_no_part_in_a_join_with_a_table_without_rows() {
+    // A table whose rows all go, which a view without markup leaves without rows and without
+    // properties, holds no rows to join: the table in its own grid and indent after it lays out
+    // as it does where the target keeps touching tables apart.
+    let own = r#"<w:tblInd w:w="720" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="24" w:color="FF0000"/><w:insideV w:val="single" w:sz="4" w:color="404040"/></w:tblBorders>"#;
+    let after = table(own, &[1000, 3000], &[("", &[&p("a"), &p("b")])]);
+    let body = format!("{}<w:tbl/>{after}<w:tbl/>{}", p("x"), p("y"));
+    let apart = lay_out_pair(&body, NORMAL, TouchingTables::Apart);
+    let joined = lay_out_pair(&body, NORMAL, TouchingTables::OneStyleJoined);
+    assert_eq!(joined, apart);
+}

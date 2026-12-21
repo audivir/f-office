@@ -762,7 +762,9 @@ impl Layout<'_> {
     /// Word joins floating tables with the same properties and grid that follow each other
     /// directly, and, on a target that joins touching tables
     /// ([`TableRules::joins_touching_tables`]), tables in the flow that follow each other
-    /// directly and take the same table style.
+    /// directly and take the same table style. A table without rows, such as one whose rows
+    /// all go in a view without markup, holds nothing to join and takes no part in a join of
+    /// tables in the flow.
     pub(super) fn goes_on(&self, table: &Table, next: Option<&crate::body::Block>) -> bool {
         let Some(crate::body::Block::Table(next)) = next else {
             return false;
@@ -771,6 +773,8 @@ impl Layout<'_> {
             return next.props.lays_out_as(&table.props) && next.grid == table.grid;
         }
         next.props.placement.is_none()
+            && !table.rows.is_empty()
+            && !next.rows.is_empty()
             && TableRules::of(&self.context.quirks).joins_touching_tables()
             && self
                 .styles
