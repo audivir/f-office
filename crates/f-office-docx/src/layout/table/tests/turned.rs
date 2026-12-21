@@ -920,6 +920,20 @@ fn lrtbv_synthetic_bold_applies_turned_advance_shrink_and_origin_shift() {
     assert!(b1 - b0 < p1 - p0);
 }
 
+fn glyph_y_units(list: &f_office_paint::DisplayList, ch: char) -> i64 {
+    let mut runs = Vec::new();
+    collect_glyph_runs(list.pages()[0].items(), &mut runs);
+    runs.into_iter()
+        .flat_map(|run| {
+            run.glyphs
+                .iter()
+                .filter(move |g| run.glyph_text(g) == Some(&ch.to_string()))
+                .map(|g| g.y.units())
+        })
+        .next()
+        .unwrap()
+}
+
 #[test]
 fn starts_turned_cell_lines_on_page_vertical_dots_without_horizontal_offset() {
     let target = on_base_with(|profile| profile.with_variant(TurnedAcrossDots::PageDots));
@@ -942,9 +956,9 @@ fn starts_turned_cell_lines_on_page_vertical_dots_without_horizontal_offset() {
             )],
         );
         let list = pass_with(&body, ("", Some(15)), None, Numbering::default(), target).list;
-        let ya = find(&list, 'a').2;
-        let yb = find(&list, 'b').2;
-        let yc = find(&list, 'c').2;
+        let ya = glyph_y_units(&list, 'a');
+        let yb = glyph_y_units(&list, 'b');
+        let yc = glyph_y_units(&list, 'c');
         assert_eq!(
             ya, yb,
             "{dir}: col 2 y ({yb}) must match col 1 y ({ya}) regardless of horizontal column dot"
@@ -954,4 +968,66 @@ fn starts_turned_cell_lines_on_page_vertical_dots_without_horizontal_offset() {
             "{dir}: col 3 y ({yc}) must match col 1 y ({ya}) regardless of horizontal column dot"
         );
     }
+}
+
+#[test]
+fn aligns_turned_cell_indented_right_edge_from_column_edge() {
+    // Under PageDots + OnDots + FromColumnEdge on a 600-dpi device, a turned cell's frame starts
+    // at 0 with width `along`. With `trHeight=1835` and `sz=6` top/bottom borders (`along = 1820
+    // twips = 758 + 4/12 dots`) and `w:ind left="115" right="115"` (`47 + 11/12 dots` each):
+    // - `start = snap(115 twips) = 48 dots`
+    // - FromColumnEdge: `edge = difference_dot(1820, 115) = snap(1705 twips) = 710 dots`
+    // - Start + snapped width: `48 + snap(1590 twips) = 48 + 663 = 711 dots` (1 dot too far!)
+    // A right-aligned line in `btLr` must land 1 dot lower (larger y) with `ind=115` than with
+    // `ind=113` (where `difference_dot(1820, 113) = snap(1707 twips) = 711 dots`).
+    let cell = |ind: u32, ch: char| {
+        format!(
+            concat!(
+                r#"<w:tcPr><w:textDirection w:val="btLr"/></w:tcPr>"#,
+                r#"<w:p><w:pPr><w:ind w:left="{ind}" w:right="{ind}"/><w:jc w:val="right"/></w:pPr>"#,
+                r#"<w:r><w:t>{ch}</w:t></w:r></w:p>"#,
+            ),
+            ind = ind,
+            ch = ch,
+        )
+    };
+    let c113 = cell(113, 'a');
+    let c115 = cell(115, 'b');
+    let body = table(
+        r#"<w:tblBorders><w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tblBorders>"#,
+        &[1500, 1500],
+        &[(
+            r#"<w:trHeight w:val="1835" w:hRule="exact"/>"#,
+            &[&c113, &c115],
+        )],
+    );
+    let mut checked = false;
+    for target in crate::Target::all() {
+        let profile = crate::profile::Profile::of(target).unwrap();
+        let quirks = profile.quirks();
+        if quirks.turned_across_dots != TurnedAcrossDots::PageDots
+            || quirks.aligned_ends != crate::quirks::AlignedEnds::OnDots
+            || quirks.aligned_line_edge != crate::quirks::AlignedLineEdge::FromColumnEdge
+        {
+            continue;
+        }
+        let device = profile.device();
+        let list = pass_with(
+            &body,
+            ("", Some(15)),
+            None,
+            Numbering::default(),
+            (device, quirks),
+        )
+        .list;
+        let ya = glyph_y_units(&list, 'a');
+        let yb = glyph_y_units(&list, 'b');
+        assert_eq!(
+            yb - ya,
+            device.dots(1).units(),
+            "{target}: btLr right-aligned ind=115 ({yb}) must lie 1 dot below ind=113 ({ya})"
+        );
+        checked = true;
+    }
+    assert!(checked);
 }

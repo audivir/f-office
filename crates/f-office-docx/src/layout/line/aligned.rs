@@ -154,15 +154,21 @@ impl Layout<'_> {
     }
 
     /// The edges of the column of a line that starts at `origin` in a space `width` wide, a
-    /// column of the page or the text area of an upright table cell, from which the space's
-    /// right edge can take its dot; a turned cell, whose lines run down or up the page, gives
-    /// none.
+    /// column of the page, the text area of an upright table cell, or a turned table cell whose
+    /// lines lie on the page's vertical dots (`TurnedAcrossDots::PageDots`, where the frame starts
+    /// at zero and spans `along`), from which the space's right edge can take its dot; other
+    /// turned frames give none.
     fn column_edges(&self, origin: &Origin, width: Length) -> Option<ColumnEdges> {
-        (!matches!(self.column.within, Within::TurnedFrame(..))).then(|| ColumnEdges {
-            left: self.column_dot(),
-            width: self.column.width,
-            inset: self.column.width - origin.start - width,
-        })
+        let turned_cell_on_page_dots = self.column.cell.is_some()
+            && matches!(self.column.within, Within::TurnedFrame(..))
+            && decisions::page_dots_turn(&self.context.quirks, ()).is_some();
+        (!matches!(self.column.within, Within::TurnedFrame(..)) || turned_cell_on_page_dots).then(
+            || ColumnEdges {
+                left: self.column_dot(),
+                width: self.column.width,
+                inset: self.column.width - origin.start - width,
+            },
+        )
     }
 
     /// The exact left edge of `line`, a centered line that ends its right-to-left paragraph, that
