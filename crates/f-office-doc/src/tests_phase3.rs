@@ -1067,3 +1067,378 @@ fn emits_cs_font_hint_lang_text_align_cjk_flags_and_rtl_logical_jc() -> Result<(
     }
     Ok(())
 }
+
+fn build_checkbox_ffdata(checked: u16, hps: u16) -> Vec<u8> {
+    // 68-byte PICF header + FFData (version=0xFFFFFFFF, bits=iType 1 | iRes=checked<<2, hps)
+    let mut data = vec![0u8; 68];
+    data.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    let bits: u16 = 0x0001 | ((checked & 0x1F) << 2);
+    data.extend_from_slice(&bits.to_le_bytes());
+    data.extend_from_slice(&0u16.to_le_bytes()); // cch
+    data.extend_from_slice(&hps.to_le_bytes()); // hps
+    // xstzName: cch=3 ("Chk") + null
+    data.extend_from_slice(&3u16.to_le_bytes());
+    for u in "Chk".encode_utf16().chain(std::iter::once(0)) {
+        data.extend_from_slice(&u.to_le_bytes());
+    }
+    // wDef (u16) + xstzFormat.. (empty)
+    data.extend_from_slice(&checked.to_le_bytes());
+    data
+}
+
+fn build_colored_shaded_row_papx() -> Vec<u8> {
+    let mut tdef = vec![1u8];
+    tdef.extend_from_slice(&0i16.to_le_bytes());
+    tdef.extend_from_slice(&3000i16.to_le_bytes());
+    tdef.resize(tdef.len() + 20, 0);
+    for side in 0..4usize {
+        let off = 5 + 4 + side * 4;
+        if let Some(slot) = tdef.get_mut(off..off + 4) {
+            slot.copy_from_slice(&[6, 1, 0, 0]);
+        }
+    }
+    let mut row_papx = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    row_papx.extend_from_slice(&0xD608u16.to_le_bytes());
+    row_papx.extend_from_slice(&u16::try_from(tdef.len() + 1).unwrap_or(0).to_le_bytes());
+    row_papx.extend_from_slice(&tdef);
+    row_papx.extend_from_slice(&[0x1A, 0xD6, 4, 0x33, 0x22, 0x11, 0x00]); // sprmTCellTopColor
+    row_papx.extend_from_slice(&[0x70, 0xD6, 10, 0, 0, 0, 0xFF, 0xEE, 0xFF, 0xEE, 0, 0, 0]); // sprmTDefTableShdRaw
+    row_papx.extend_from_slice(&[0x60, 0xD6, 10, 0, 0, 0, 0xFF, 0xDD, 0xEE, 0xFF, 0, 0, 0]); // sprmTSetShdTable
+    row_papx.extend_from_slice(&[0x35, 0xD6, 5, 0, 1, 3, 0x60, 0x09]); // sprmTCellWidth
+    row_papx.extend_from_slice(&[0x42, 0xD6, 3, 0, 1, 1]); // sprmTCellFitText
+    row_papx
+}
+
+#[test]
+fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -> Result<(), String>
+{
+    let mut text = b"\x13 FORMCHECKBOX \x01\x15(".to_vec();
+    text.push(b'\r');
+    text.extend_from_slice(b"A\x07\x07");
+
+    let pgb_prop: u16 = (1 << 0) | (1 << 3) | (1 << 5);
+    let mut sepx = vec![0x2B, 0x70, 0x08, 0x01, 0x00, 0x00];
+    sepx.extend_from_slice(&0x522Fu16.to_le_bytes());
+    sepx.extend_from_slice(&pgb_prop.to_le_bytes());
+
+    let b = DocBuilder {
+        fonts: vec!["Times New Roman".to_owned(), "Wingdings".to_owned()],
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 19,
+                istd: 0,
+                grpprl: vec![0x47, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 19,
+                rel_end: 21,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 21,
+                rel_end: 22,
+                istd: 0,
+                grpprl: build_colored_shaded_row_papx(),
+            },
+        ],
+        chpx_runs: vec![
+            ChpxSpec {
+                rel_start: 0,
+                rel_end: 15,
+                grpprl: vec![0x43, 0x4A, 16, 0],
+            },
+            ChpxSpec {
+                rel_start: 15,
+                rel_end: 16,
+                grpprl: vec![0x55, 0x08, 1, 0x03, 0x6A, 0, 0, 0, 0],
+            },
+            ChpxSpec {
+                rel_start: 16,
+                rel_end: 17,
+                grpprl: vec![0x43, 0x4A, 16, 0],
+            },
+            ChpxSpec {
+                rel_start: 17,
+                rel_end: 18,
+                grpprl: vec![0x09, 0x6A, 1, 0, 0xFE, 0x00],
+            },
+            ChpxSpec {
+                rel_start: 18,
+                rel_end: 22,
+                grpprl: Vec::new(),
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 22,
+            grpprl: sepx,
+        }],
+        extra: ExtraStories {
+            data_stream: build_checkbox_ffdata(1, 20),
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:mirrorIndents/>",
+        "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"begin\"><w:ffData><w:checkBox><w:sizeAuto/><w:default w:val=\"1\"/><w:checked w:val=\"1\"/></w:checkBox></w:ffData></w:fldChar></w:r>",
+        "<w:r><w:rPr><w:sz w:val=\"16\"/></w:rPr><w:fldChar w:fldCharType=\"end\"/></w:r>",
+        "<w:sym w:font=\"Wingdings\" w:char=\"00FE\"/>",
+        "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"DDEEFF\"/>",
+        "<w:tcW w:w=\"2400\" w:type=\"dxa\"/>",
+        "<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"332211\"/>",
+        "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEFFEE\"/>",
+        "<w:tcFitText/>",
+        "<w:pgBorders w:zOrder=\"back\" w:display=\"firstPage\" w:offsetFrom=\"page\">",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
+
+#[test]
+fn emits_list_pstyle_is_lgl_restart_legacy_and_extended_msonfc_formats() -> Result<(), String> {
+    // PlfLst with 1 multi-level LSTF: rgistdPara[0]=1 (Heading1), LVL 0 nfc=39 (chineseCounting) + fLegal + fWord6 + fNoRestart
+    let mut plf_lst = Vec::new();
+    plf_lst.extend_from_slice(&1u16.to_le_bytes()); // cLst = 1
+    let mut lstf = vec![0u8; 28];
+    lstf[0..4].copy_from_slice(&42u32.to_le_bytes()); // lsid
+    lstf[8..10].copy_from_slice(&1u16.to_le_bytes()); // rgistdPara[0] = 1
+    for i in 1..9usize {
+        let off = 8 + i * 2;
+        lstf[off..off + 2].copy_from_slice(&0x0FFFu16.to_le_bytes());
+    }
+    lstf[26] = 0x00; // fSimpleList = 0 (9 levels)
+    plf_lst.extend_from_slice(&lstf);
+
+    let nfcs = [37u8, 53, 58, 0, 0, 0, 0, 0, 0]; // chineseCounting, thaiLetters, russianLower
+    for (lvl_idx, &nfc) in nfcs.iter().enumerate() {
+        let mut lvlf = vec![0u8; 28];
+        lvlf[0..4].copy_from_slice(&1u32.to_le_bytes()); // iStartAt = 1
+        lvlf[4] = nfc;
+        if lvl_idx == 0 {
+            // jc=0 | fLegal(0x04) | fWord6(0x20)
+            lvlf[5] = 0x04 | 0x20;
+            lvlf[16..20].copy_from_slice(&360i32.to_le_bytes()); // dxaSpace
+            lvlf[20..24].copy_from_slice(&720i32.to_le_bytes()); // dxaIndent
+            lvlf[26] = 1; // ilvlRestartLim = 1 (explicit restart)
+        }
+        plf_lst.extend_from_slice(&lvlf);
+        plf_lst.extend_from_slice(&0u16.to_le_bytes()); // empty xst
+    }
+
+    // PlfLfo with 1 LFO referencing lsid=42
+    let mut plf_lfo = Vec::new();
+    plf_lfo.extend_from_slice(&1u32.to_le_bytes());
+    let mut lfo = vec![0u8; 16];
+    lfo[0..4].copy_from_slice(&42u32.to_le_bytes());
+    plf_lfo.extend_from_slice(&lfo);
+    plf_lfo.extend_from_slice(&0u32.to_le_bytes()); // LFOData.cp
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Item\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        styles: vec![
+            crate::builder::StyleSpec {
+                name: "Normal".to_owned(),
+                is_paragraph: true,
+                based_on: None,
+                next: Some(0),
+                papx: Vec::new(),
+                chpx: Vec::new(),
+            },
+            crate::builder::StyleSpec {
+                name: "Heading 1".to_owned(),
+                is_paragraph: true,
+                based_on: Some(0),
+                next: Some(0),
+                papx: Vec::new(),
+                chpx: Vec::new(),
+            },
+        ],
+        extra: ExtraStories {
+            raw_tables: vec![(73, plf_lst), (74, plf_lfo)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let num_xml = read_part(&docx, "word/numbering.xml")?;
+    for needle in [
+        "<w:numFmt w:val=\"chineseCounting\"/>",
+        "<w:numFmt w:val=\"thaiLetters\"/>",
+        "<w:numFmt w:val=\"russianLower\"/>",
+        "<w:pStyle w:val=\"Heading1\"/>",
+        "<w:isLgl/>",
+        "<w:lvlRestart w:val=\"1\"/>",
+        "<w:legacy w:legacy=\"1\" w:legacySpace=\"360\" w:legacyIndent=\"720\"/>",
+    ] {
+        assert!(num_xml.contains(needle), "missing {needle} in {num_xml}");
+    }
+    Ok(())
+}
+
+fn append_std_record(dst: &mut Vec<u8>, istd: u16, stk: u16, name: &str, upxs: &[&[u8]]) {
+    let mut s = vec![0u8; 10];
+    s[0..2].copy_from_slice(&istd.to_le_bytes());
+    s[2..4].copy_from_slice(&(stk | (0x0FFFu16 << 4)).to_le_bytes());
+    let cupx = u16::try_from(upxs.len()).unwrap_or(0);
+    s[4..6].copy_from_slice(&(cupx | (istd << 4)).to_le_bytes());
+    let units: Vec<u16> = name.encode_utf16().collect();
+    s.extend_from_slice(&u16::try_from(units.len()).unwrap_or(0).to_le_bytes());
+    for u in units {
+        s.extend_from_slice(&u.to_le_bytes());
+    }
+    s.extend_from_slice(&0u16.to_le_bytes());
+    for upx in upxs {
+        s.extend_from_slice(&u16::try_from(upx.len()).unwrap_or(0).to_le_bytes());
+        s.extend_from_slice(upx);
+        if !upx.len().is_multiple_of(2) {
+            s.push(0);
+        }
+    }
+    dst.extend_from_slice(&u16::try_from(s.len()).unwrap_or(0).to_le_bytes());
+    dst.extend_from_slice(&s);
+}
+
+fn build_stsh_with_table_style() -> Vec<u8> {
+    let mut stsh = Vec::new();
+    let mut stshi = vec![0u8; 20];
+    stshi[0..2].copy_from_slice(&3u16.to_le_bytes());
+    stshi[2..4].copy_from_slice(&10u16.to_le_bytes());
+    stshi[18..20].copy_from_slice(&1u16.to_le_bytes());
+    stsh.extend_from_slice(&20u16.to_le_bytes());
+    stsh.extend_from_slice(&stshi);
+    append_std_record(&mut stsh, 0, 1, "Normal", &[&[0, 0], &[]]);
+    append_std_record(&mut stsh, 1, 2, "Default Paragraph Font", &[&[]]);
+    let tapx = [0x60, 0xD6, 10, 0, 0, 0, 0xFF, 0xFA, 0xFA, 0xFA, 0, 0, 0];
+    append_std_record(&mut stsh, 2, 3, "Table Grid", &[&tapx, &[2, 0], &[]]);
+    stsh
+}
+
+fn build_ffn_with_panose_and_sig() -> Vec<u8> {
+    let mut ffn = Vec::new();
+    ffn.extend_from_slice(&2u16.to_le_bytes());
+    ffn.extend_from_slice(&0u16.to_le_bytes());
+    for (idx, name) in ["Times New Roman", "Arial"].iter().enumerate() {
+        let mut body = vec![0u8; 39];
+        body[0] = if idx == 0 { 0x12 } else { 0x22 };
+        if idx == 0 {
+            body[5..15].copy_from_slice(&[2, 2, 6, 3, 5, 4, 5, 2, 3, 4]);
+            body[15..19].copy_from_slice(&0xE000_2EFFu32.to_le_bytes());
+            body[31..35].copy_from_slice(&0x0000_01FFu32.to_le_bytes());
+        }
+        for u in name.encode_utf16().chain(std::iter::once(0)) {
+            body.extend_from_slice(&u.to_le_bytes());
+        }
+        ffn.push(u8::try_from(body.len()).unwrap_or(0));
+        ffn.extend_from_slice(&body);
+    }
+    ffn
+}
+
+#[test]
+fn emits_gutter_at_top_line_numbers_stsh_table_style_and_ffn_panose_sig() -> Result<(), String> {
+    let mut dop = vec![0u8; 84];
+    dop[10..12].copy_from_slice(&720u16.to_le_bytes());
+    dop[82..84].copy_from_slice(&0x8000u16.to_le_bytes());
+
+    let mut sepx = Vec::new();
+    sepx.extend_from_slice(&0x5015u16.to_le_bytes());
+    sepx.extend_from_slice(&5u16.to_le_bytes());
+    sepx.extend_from_slice(&0x9016u16.to_le_bytes());
+    sepx.extend_from_slice(&360u16.to_le_bytes());
+    sepx.extend_from_slice(&[0x13, 0x30, 2]);
+    sepx.extend_from_slice(&0x501Bu16.to_le_bytes());
+    sepx.extend_from_slice(&9u16.to_le_bytes());
+
+    let mut row_papx = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    row_papx.extend_from_slice(&0x563Au16.to_le_bytes());
+    row_papx.extend_from_slice(&2u16.to_le_bytes());
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"NoNum\rC\x07\x07".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 6,
+                istd: 0,
+                grpprl: vec![0x0C, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 6,
+                rel_end: 8,
+                istd: 0,
+                grpprl: vec![0x16, 0x24, 1],
+            },
+            crate::builder::PapxSpec {
+                rel_start: 8,
+                rel_end: 9,
+                istd: 0,
+                grpprl: row_papx,
+            },
+        ],
+        sections: vec![SectionSpec {
+            cp_end: 9,
+            grpprl: sepx,
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![
+                (1, build_stsh_with_table_style()),
+                (15, build_ffn_with_panose_and_sig()),
+                (31, dop),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let styles_xml = read_part(&docx, "word/styles.xml")?;
+    let settings_xml = read_part(&docx, "word/settings.xml")?;
+    let fonts_xml = read_part(&docx, "word/fontTable.xml")?;
+
+    let checks: &[(&str, &str)] = &[
+        (&doc_xml, "<w:suppressLineNumbers/>"),
+        (&doc_xml, "<w:tblStyle w:val=\"TableGrid\"/>"),
+        (
+            &doc_xml,
+            "<w:lnNumType w:countBy=\"5\" w:start=\"9\" w:distance=\"360\" w:restart=\"continuous\"/>",
+        ),
+        (&styles_xml, "w:cs=\"Arial\""),
+        (
+            &styles_xml,
+            "<w:style w:type=\"table\" w:styleId=\"TableGrid\">",
+        ),
+        (
+            &styles_xml,
+            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"FAFAFA\"/>",
+        ),
+        (&settings_xml, "<w:gutterAtTop/>"),
+        (&fonts_xml, "<w:panose1 w:val=\"02020603050405020304\"/>"),
+        (&fonts_xml, "<w:pitch w:val=\"variable\"/>"),
+        (
+            &fonts_xml,
+            "<w:sig w:usb0=\"E0002EFF\" w:usb1=\"00000000\" w:usb2=\"00000000\" w:usb3=\"00000000\" w:csb0=\"000001FF\" w:csb1=\"00000000\"/>",
+        ),
+    ];
+    for &(haystack, needle) in checks {
+        assert!(haystack.contains(needle), "missing {needle} in {haystack}");
+    }
+    Ok(())
+}
