@@ -238,7 +238,7 @@ export async function renderAndExport(
   await init();
 
   const renderer = new Renderer();
-  // Default: verified https://cdn.compatifont.com/v0.3.0
+  // Default: verified Compatifont CDN (cdn.compatifont.com)
   // Self-hosted mirror: createCompatifontFetcher({ baseUrl: "/fonts" })
   const fontFetcher = createCompatifontFetcher();
   await loadFontsFor(renderer, docxBytes, fontFetcher);
@@ -389,7 +389,7 @@ connect-src 'self' blob: https://cdn.compatifont.com;
 
 ### Fonts
 
-- **Default CDN:** `@f-office/docs-react`, `@f-office/docs`, `@f-office/docs-editor`, `@f-office/convert`, and `createCompatifontFetcher()` default to `https://cdn.compatifont.com/v0.3.0` with SHA-256 verification.
+- **Default CDN:** `@f-office/docs-react`, `@f-office/docs`, `@f-office/docs-editor`, `@f-office/convert`, and `createCompatifontFetcher()` default to the verified Compatifont CDN (`cdn.compatifont.com`) with SHA-256 verification.
 - **Self-hosted open fonts:** Serve `@compatifont/fonts` (its `catalog.json` and font files) from your own origin and pass `fontCdnUrl="/fonts"` to `<DocsApp />`, `fontCdnUrl: "/fonts"` to `createDocsEditor()`, `fontBaseUrl: "/fonts"` to `createBatchConverter()`, or `createCompatifontFetcher({ baseUrl: "/fonts" })` to `@f-office/core`.
 - **Corporate or licensed fonts:** Combine local device fonts with `installedFonts` / `installedSource` from `@f-office/docs` or load your licensed `.ttf`/`.otf` files in a custom `FontFetcher`. See [Fonts & Open Fonts](fonts.md) for font matching details.
 

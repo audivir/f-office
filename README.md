@@ -111,11 +111,10 @@ By default, `foffice` bundles open metric-compatible fonts from [Compatifont](ht
 
 The library itself does not ship fonts. Pass your own font files or open metric-compatible fonts from [Compatifont](https://github.com/compatifont/compatifont).
 
-Add `f-office` to your `Cargo.toml`:
+Add `f-office` to your project:
 
-```toml
-[dependencies]
-f-office = "0.12"
+```sh
+cargo add f-office
 ```
 
 ```rust
