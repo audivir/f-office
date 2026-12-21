@@ -706,7 +706,12 @@ impl TableProps {
                 continue;
             };
             match element.name.local {
-                "tblStyle" => props.style = val(doc, child).map(str::to_owned),
+                "tblStyle" => {
+                    props = Self {
+                        style: val(doc, child).map(str::to_owned),
+                        ..Self::default()
+                    };
+                }
                 "tblInd" => props.indent = width(reader, child),
                 "tblW" => props.width = preferred(reader, child),
                 "tblLayout" => props.layout = reader.enumeration(child, "type", TABLE_LAYOUT),
@@ -2089,5 +2094,27 @@ mod tests {
             super::style_regions(&props, corner_only, (4, 4), 3, 3, (3, 4)),
             vec![Region::WholeTable, Region::Band1Horz, Region::Band1Vert]
         );
+    }
+
+    #[test]
+    fn tbl_style_discards_preceding_tbl_pr_children_while_keeping_later_out_of_order_ones() {
+        let before = table(
+            r#"<w:tblPr><w:bidiVisual/><w:jc w:val="right"/><w:tblInd w:w="720" w:type="dxa"/><w:tblBorders><w:top w:val="single" w:sz="12" w:color="FF0000"/></w:tblBorders><w:tblStyle w:val="Grid"/><w:tblW w:w="5400" w:type="dxa"/></w:tblPr>"#,
+        )
+        .props;
+        assert_eq!(before.style.as_deref(), Some("Grid"));
+        assert_eq!(before.right_to_left, None);
+        assert_eq!(before.alignment, None);
+        assert_eq!(before.indent, None);
+        assert_eq!(before.borders, super::TableBorders::default());
+        assert_eq!(before.width, twips(5400).map(super::PreferredWidth::Length));
+
+        let after = table(
+            r#"<w:tblPr><w:tblStyle w:val="Grid"/><w:tblInd w:w="720" w:type="dxa"/><w:bidiVisual/><w:tblW w:w="5400" w:type="dxa"/></w:tblPr>"#,
+        )
+        .props;
+        assert_eq!(after.right_to_left, Some(true));
+        assert_eq!(after.indent, twips(720));
+        assert_eq!(after.width, twips(5400).map(super::PreferredWidth::Length));
     }
 }

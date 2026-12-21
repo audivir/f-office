@@ -632,6 +632,7 @@ impl Styles {
             out.cell_borders.apply(&style.cell_borders);
             out.add_regions(&style.regions);
         }
+        out.table.right_to_left = None;
         out
     }
 
@@ -4151,5 +4152,23 @@ mod tests {
                 Length::from_twips(180)
             )
         );
+    }
+
+    #[test]
+    fn table_style_does_not_inherit_bidi_visual() {
+        let xml = format!(
+            r#"<w:styles xmlns:w="{W}">
+            <w:style w:type="table" w:styleId="BidiStyle">
+                <w:tblPr><w:bidiVisual/></w:tblPr>
+            </w:style>
+            <w:style w:type="table" w:styleId="ChildBidi">
+                <w:basedOn w:val="BidiStyle"/>
+            </w:style>
+            </w:styles>"#
+        );
+        let doc = parse(&xml);
+        let styles = Styles::read(&mut PartReader::new(&doc), doc.root().unwrap());
+        assert_eq!(styles.table(Some("BidiStyle")).table.right_to_left, None);
+        assert_eq!(styles.table(Some("ChildBidi")).table.right_to_left, None);
     }
 }
