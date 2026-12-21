@@ -1214,7 +1214,7 @@ impl Layout<'_> {
         }
     }
 
-    /// Records a [`Warning::BorderPiecesNotDrawn`] warning for a missing piece border mask.
+    /// Records a [`crate::Warning::BorderPiecesNotDrawn`] warning for a missing piece border mask.
     fn push_missing_pieces(&mut self, style: PieceStyle, size: u32) {
         self.output
             .warnings

@@ -96,6 +96,11 @@ pub(super) fn piece_items(
     missing
 }
 
+/// Converts `length` to whole device dots rounded half up.
+fn dots_of(device: &Device, length: Length) -> i64 {
+    device.count(length, Rounding::HalfUp)
+}
+
 /// Draws a single horizontal or vertical strip (or corner square) of a piece border (`side`)
 /// covering `rect` on `device`, wrapped in a [`GroupPlaces::Points`] group. Returns `None` if
 /// `pictures` lacks a mask for any piece in the strip.
@@ -106,12 +111,19 @@ pub(super) fn piece_strip(
     device: &Device,
     pictures: &ArtPictures,
 ) -> Option<Item> {
-    let dots = |length: Length| device.count(length, Rounding::HalfUp);
     let (band, tile) = side.style.band_and_tile(side.size);
     let (start, end, cross) = if across {
-        (dots(rect.left), dots(rect.right), dots(rect.top))
+        (
+            dots_of(device, rect.left),
+            dots_of(device, rect.right),
+            dots_of(device, rect.top),
+        )
     } else {
-        (dots(rect.top), dots(rect.bottom), dots(rect.left))
+        (
+            dots_of(device, rect.top),
+            dots_of(device, rect.bottom),
+            dots_of(device, rect.left),
+        )
     };
     if end <= start {
         return None;
@@ -162,12 +174,11 @@ fn piece_runs(
     (edges, width): (Edges<Length>, Edges<Length>),
     device: &Device,
 ) -> Vec<PieceRun> {
-    let dots = |length: Length| device.count(length, Rounding::HalfUp);
     let bands =
         sides.map(|side| side.map(|side| (side.style, side.style.band_and_tile(side.size))));
     let end = |this: Option<PieceSide>, (other, outer, wide): (Option<Band>, Length, Length)| End {
-        outer: dots(outer),
-        width: dots(wide),
+        outer: dots_of(device, outer),
+        width: dots_of(device, wide),
         same: other.is_some()
             && this.map(|side| (side.style, side.style.band_and_tile(side.size))) == other,
     };
@@ -220,7 +231,7 @@ fn piece_runs(
             side,
             band_and_tile: side.style.band_and_tile(side.size),
             across,
-            outer: (dots(outer), after),
+            outer: (dots_of(device, outer), after),
             ends,
             owns,
         })

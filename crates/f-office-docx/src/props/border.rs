@@ -784,13 +784,13 @@ impl PieceStyle {
         }
     }
 
-    /// The layout width of a piece border style in twips, derived from its 600-dpi band width
-    /// rounded up to the next quarter point (`25 dots -> 3.00 pt`, `31 dots -> 3.75 pt`,
+    /// The layout width of a piece border style, derived from its 600-dpi band width rounded up
+    /// to the next quarter point (`25 dots -> 3.00 pt`, `31 dots -> 3.75 pt`,
     /// `43 dots -> 5.25 pt`).
     pub(crate) fn layout_width(self, eighths: u32) -> Length {
-        let band_dots = self.band_and_tile(eighths).0;
-        let quarter_pts = (band_dots * 12 + 24) / 25;
-        Length::from_twips(quarter_pts * 5).unwrap_or(Length::ZERO)
+        let band = self.band_and_tile(eighths).0 * params::PIECE_BAND_DOT.units();
+        let step = params::PIECE_LAYOUT_STEP.units();
+        Length::from_units(((band + step - 1) / step) * step)
     }
 }
 

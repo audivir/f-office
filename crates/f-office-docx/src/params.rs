@@ -2922,6 +2922,20 @@ pub const DASH_DOT_STROKED_PIECE_BAND_DOTS: i64 = 25;
 /// - status: measured
 pub const DASH_DOT_STROKED_PIECE_TILE_DOTS: i64 = 48;
 
+/// One device dot of the 600-dpi grid on which piece borders (`wave`, `doubleWave`,
+/// `dashDotStroked`) are measured: `72 / 600 = 0.12 pt`.
+///
+/// - unit: hundredths of a point
+/// - status: derived
+pub const PIECE_BAND_DOT: Length = point_parts(12, PERCENT);
+
+/// The quarter-point step to which a piece table border's 600-dpi band width rounds up for
+/// layout (`25 dots -> 3.00 pt`, `31 dots -> 3.75 pt`, `43 dots -> 5.25 pt`).
+///
+/// - unit: hundredths of a point
+/// - status: derived
+pub const PIECE_LAYOUT_STEP: Length = point_parts(25, PERCENT);
+
 /// How many times a target that draws the pieces of a page border's side
 /// (`PicturePageBorders::Pieces`) draws the picture of each corner square, one on the other, which
 /// darkens the edges of its strokes.
