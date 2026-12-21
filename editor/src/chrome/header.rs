@@ -26,6 +26,7 @@ use gpui_component::{
 
 use super::command::Command;
 use super::command_table::{CONTEXT, RunCommand, label_for, theme_label_for};
+use super::connect_agent_popover::agent_live_dot_color;
 use super::icons::Icon;
 use super::{ChromeState, EditorShell, tagged};
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
@@ -453,6 +454,10 @@ impl EditorShell {
             self.render_theme_button_with_size(state.view.theme, true, cx),
         ));
 
+        if let Some(agents_box) = self.render_agents_button(state, true, cx) {
+            right = right.child(agents_box);
+        }
+
         let content = div()
             .id("unified-titlebar-content")
             .debug_selector(|| "unified-titlebar".to_owned())
@@ -788,7 +793,6 @@ impl EditorShell {
     /// The right side of the header, in the order of f-office.org's cloud bar: the sync
     /// indicator, Files, Share, the theme button, and Connect agent or the agents, always last.
     fn render_cloud_bar(&self, state: &ChromeState, cx: &mut Context<Self>) -> impl IntoElement {
-        let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
         let bar = div().debug_selector(|| "cloud-bar".to_owned()).flex();
         let mut bar = if rtl {
@@ -827,38 +831,81 @@ impl EditorShell {
             self.render_theme_button(state.view.theme, cx),
         ));
 
-        let agents = Command::Host(HostAction::ConnectAgent);
-        if self.available(&agents, cx) {
-            let label = agents_label(state.agents, Catalog::global(cx));
-            let agents_box = div().debug_selector(|| "header-agents".to_owned());
-            let agents_box = if rtl {
-                agents_box.mr(px(CLOUD_GAP))
-            } else {
-                agents_box.ml(px(CLOUD_GAP))
-            };
-            bar = bar.child(agents_box.child(if state.agents == 0 {
-                self.pill("connect-agent", agents, label, cx)
-                    .primary()
-                    .tooltip(t(cx, MessageKey::EditorHeaderConnectAgentTooltip))
-            } else {
-                let muted = palette.muted_foreground.hsla();
-                self.pill(
-                    "connect-agent",
-                    agents,
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(dot(muted))
-                        .child(label),
-                    cx,
-                )
-                .ghost()
-                .tooltip(t(cx, MessageKey::EditorHeaderAgents))
-            }));
+        if let Some(agents_box) = self.render_agents_button(state, false, cx) {
+            bar = bar.child(agents_box);
         }
         bar
+    }
+
+    /// Top-right `Connect agent` / `N agent(s)` pill button shared between the unified desktop
+    /// title bar (`compact = true`) and classic cloud bar (`compact = false`).
+    fn render_agents_button(
+        &self,
+        state: &ChromeState,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        let agents = Command::Host(HostAction::ConnectAgent);
+        if !self.available(&agents, cx) {
+            return None;
+        }
+        let palette = ChromeTheme::palette(cx);
+        let rtl = Catalog::global(cx).is_rtl();
+        let label = agents_label(state.agents, Catalog::global(cx));
+        let height = if compact { size::BUTTON } else { size::PILL };
+        let h_pad = if compact { 10.0 } else { PILL_PADDING };
+        let base_btn = self
+            .header_button("connect-agent", agents, cx)
+            .h(px(height))
+            .px(px(h_pad))
+            .rounded(ButtonRounded::Size(px(height / 2.0)));
+
+        let content = if state.agents == 0 {
+            let mut inner = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label);
+            if compact {
+                inner = inner.text_size(px(12.5));
+            }
+            base_btn
+                .primary()
+                .tooltip(t(cx, MessageKey::EditorHeaderConnectAgentTooltip))
+                .child(inner)
+        } else {
+            let green = agent_live_dot_color(cx);
+            let mut inner = div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .font_weight(FontWeight::MEDIUM)
+                .child(dot(green))
+                .child(label);
+            if compact {
+                inner = inner.text_size(px(12.5));
+            }
+            let btn = base_btn
+                .ghost()
+                .tooltip(t(cx, MessageKey::EditorHeaderAgents))
+                .child(inner);
+            if compact {
+                btn.border_1().border_color(palette.border.hsla())
+            } else {
+                btn
+            }
+        };
+
+        let box_div = div().debug_selector(|| "header-agents".to_owned());
+        let box_div = if rtl {
+            box_div.mr(px(CLOUD_GAP))
+        } else {
+            box_div.ml(px(CLOUD_GAP))
+        };
+        Some(box_div.child(content))
     }
 
     /// The sync indicator: where the document lives and how its saving stands. A file on this

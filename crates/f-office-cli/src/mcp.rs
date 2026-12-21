@@ -7,7 +7,7 @@
 mod tools;
 
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,9 +16,9 @@ use base64::Engine as _;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::schema_for_output;
 use rmcp::model::{
-    CacheScope, CallToolResult, ContentBlock, DiscoverResult, Implementation, JsonObject,
-    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, Resource,
-    ServerCapabilities, ServerConfig,
+    CacheScope, CallToolResult, ContentBlock, DiscoverResult, Implementation,
+    InitializeRequestParams, InitializeResult, JsonObject, ListToolsResult, PaginatedRequestParams,
+    ProgressNotificationParam, ProtocolVersion, Resource, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::{RequestContext, ServerInitializeError};
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt as _, tool_handler};
@@ -29,6 +29,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::args::Cli;
 use crate::context::Context;
+use crate::desktop_bridge::DesktopBridgeClient;
 use crate::failure::{ErrorKind, Failure};
 use crate::output::{Notes, Out};
 use crate::tools::{Answer, Block, ImageLabel, WarningLine, error_text};
@@ -119,6 +120,9 @@ pub(crate) struct Server {
     instructions: Arc<str>,
     /// The tools.
     tool_router: ToolRouter<Self>,
+    /// Optional local desktop bridge client reporting live presence and tool activity over Unix
+    /// domain socket (`agent.sock`); silent no-op when no F-Office desktop GUI is running.
+    bridge: Option<Arc<DesktopBridgeClient>>,
 }
 
 impl Server {
@@ -134,6 +138,30 @@ impl Server {
             context,
             places: Arc::new(Semaphore::new(MAX_PARALLEL_CALLS)),
             tool_router: Self::tool_router(),
+            bridge: None,
+        })
+    }
+
+    /// Attaches a persistent desktop bridge client to this MCP server instance.
+    fn with_bridge(mut self, bridge: Arc<DesktopBridgeClient>) -> Self {
+        self.bridge = Some(bridge);
+        self
+    }
+
+    /// Reports tool start over the desktop bridge and returns a guard that reports completion on
+    /// drop (including errors or cancellation).
+    fn start_activity_guard(
+        &self,
+        tool_name: &'static str,
+        target_path: Option<PathBuf>,
+    ) -> Option<ActivityGuard> {
+        let bridge = self.bridge.clone()?;
+        let observed_path = target_path.map(|path| resolve_observed_path(&self.context, &path));
+        bridge.on_activity(tool_name, observed_path.as_deref(), true);
+        Some(ActivityGuard {
+            bridge,
+            tool_name,
+            path: observed_path,
         })
     }
 
@@ -141,12 +169,16 @@ impl Server {
     /// its result.
     async fn call<W>(
         &self,
+        tool_name: &'static str,
+        target_path: Option<PathBuf>,
         request: RequestContext<RoleServer>,
         work: W,
     ) -> Result<CallToolResult, ErrorData>
     where
         W: FnOnce(&Context, &mut CallNotes) -> Result<Answer, Failure> + Send + 'static,
     {
+        let _activity_guard = self.start_activity_guard(tool_name, target_path);
+
         let ct = request.ct.clone();
         let place = tokio::select! {
             place = Arc::clone(&self.places).acquire_owned() => place
@@ -199,6 +231,24 @@ impl Server {
                 Ok(result(answer, warnings).unwrap_or_else(|failure| error_result(&failure)))
             }
         }
+    }
+}
+
+/// Emits `Activity { state: "done" }` when an MCP tool call finishes or is cancelled.
+struct ActivityGuard {
+    bridge: Arc<DesktopBridgeClient>,
+    tool_name: &'static str,
+    path: Option<PathBuf>,
+}
+
+impl Drop for ActivityGuard {
+    fn drop(&mut self) {
+        let final_path = self
+            .path
+            .as_deref()
+            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+        self.bridge
+            .on_activity(self.tool_name, final_path.as_deref(), false);
     }
 }
 
@@ -341,6 +391,18 @@ impl Notes for CallNotes {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Server {
+    fn initialize(
+        &self,
+        request: InitializeRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> impl Future<Output = Result<InitializeResult, ErrorData>> + Send + '_ {
+        if let Some(bridge) = &self.bridge {
+            bridge.on_initialize(&request.client_info.name, &request.client_info.version);
+        }
+        context.peer.set_peer_info(request.clone());
+        std::future::ready(self.negotiate_initialize(&request))
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("foffice", env!("CARGO_PKG_VERSION")))
@@ -378,6 +440,15 @@ impl ServerHandler for Server {
     }
 }
 
+/// Resolves `path` to an absolute path for desktop bridge notifications, matching `context.files()`.
+fn resolve_observed_path(context: &Context, path: &Path) -> PathBuf {
+    let abs = context
+        .files()
+        .resolve(path)
+        .unwrap_or_else(|_| path.to_path_buf());
+    std::fs::canonicalize(&abs).unwrap_or(abs)
+}
+
 /// Serves MCP on the process's stdin and stdout until stdin ends, and returns the exit code 0.
 /// The configuration and the fonts are made first, with their warnings and errors on the stderr
 /// of `out`.
@@ -408,7 +479,8 @@ pub(crate) fn serve(
     let _ = args;
     context.layered()?;
     context.fonts(out)?;
-    let server = Server::new(Arc::new(context))?;
+    let bridge = Arc::new(DesktopBridgeClient::spawn_default());
+    let server = Server::new(Arc::new(context))?.with_bridge(Arc::clone(&bridge));
     let runtime = runtime().map_err(|error| {
         Failure::new(
             ErrorKind::Usage,
@@ -435,6 +507,7 @@ pub(crate) fn serve(
         })
     });
     runtime.shutdown_timeout(SHUTDOWN_WAIT);
+    drop(bridge);
     outcome.map(|()| 0)
 }
 

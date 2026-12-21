@@ -808,6 +808,67 @@ fn default_report_endpoint() -> String {
     String::from(DEFAULT_ENDPOINT)
 }
 
+impl ReportArguments {
+    /// Primary file path targeted by this tool call.
+    #[cfg(feature = "mcp")]
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.file.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl NewArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.file.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl ReadArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.file.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl EditArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        if self.dry_run {
+            self.file.clone()
+        } else {
+            self.out.clone().unwrap_or_else(|| self.file.clone())
+        }
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl RedlineArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.out.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl CheckArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.file.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl DiffArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.after.clone()
+    }
+}
+
+#[cfg(feature = "mcp")]
+impl ConvertArguments {
+    pub(crate) fn observed_path(&self) -> PathBuf {
+        self.out.clone().unwrap_or_else(|| self.file.clone())
+    }
+}
+
 /// The arguments of `report`.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]

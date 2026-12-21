@@ -138,6 +138,11 @@ pub(crate) struct EditPages {
 /// When [`execute`] fails.
 pub(crate) fn run(args: &EditArgs, context: &Context, out: &mut Out<'_>) -> Result<(), Failure> {
     let done = execute(&EditRequest::of_args(args), context, out)?;
+    if done.reply.written
+        && let Some(written_path) = &done.reply.file
+    {
+        crate::desktop_bridge::notify_file_written("edit", written_path);
+    }
     print(&done.reply, out);
     if let Some(next) = &done.next {
         out.next(next.command_line());

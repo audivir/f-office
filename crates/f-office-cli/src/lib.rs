@@ -28,6 +28,7 @@ mod configuration;
 mod context;
 mod convert;
 mod convert_batch;
+mod desktop_bridge;
 mod detach;
 mod diff;
 mod document;

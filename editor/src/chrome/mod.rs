@@ -17,6 +17,7 @@ pub mod browser_keys;
 mod cached_bars;
 pub mod command;
 pub mod command_table;
+mod connect_agent_popover;
 pub mod dialogs;
 mod documents_panel;
 pub mod find_bar;
@@ -87,6 +88,10 @@ pub struct ChromeConfig {
     /// (`HostAction::OpenDocumentList`) to open the in-app Documents overlay and exposes
     /// `File -> Open Recent` in menus. Always `false` for web / embedded builds.
     pub in_app_documents_panel: bool,
+    /// Desktop in-app Connect Agent popover: intercepts the top-right `Connect agent` header
+    /// button (`HostAction::ConnectAgent`) to show live connected MCP agents and local setup
+    /// commands. Always `false` for web / embedded builds.
+    pub in_app_connect_agent_popover: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -130,6 +135,7 @@ impl ChromeConfig {
             paper_only: false,
             unified_titlebar: false,
             in_app_documents_panel: false,
+            in_app_connect_agent_popover: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -275,6 +281,36 @@ pub struct FolderListing {
     pub entries: Vec<FolderEntry>,
     /// Human-readable error message if reading the folder failed.
     pub error: Option<SharedString>,
+}
+
+/// Live presence and latest activity for one locally connected MCP agent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectedAgentInfo {
+    /// Stable connection identifier assigned by the agent bridge client.
+    pub agent_id: SharedString,
+    /// MCP client display name from `initialize` `clientInfo.name`.
+    pub name: SharedString,
+    /// MCP client version from `initialize` `clientInfo.version`.
+    pub version: SharedString,
+    /// OS process ID of the connected `f-office mcp` bridge process.
+    pub pid: u32,
+    /// Name of the most recent tool invoked by this agent, if any.
+    pub last_tool: Option<SharedString>,
+    /// Target document path of the most recent tool invocation, if any.
+    pub last_path: Option<SharedString>,
+    /// Whether a tool call is currently executing.
+    pub active: bool,
+}
+
+/// Snapshot of data displayed inside the desktop Connect Agent popover.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentPopoverInfo {
+    /// Currently connected local MCP agents.
+    pub agents: Vec<ConnectedAgentInfo>,
+    /// Stable desktop binary path used in one-click MCP setup commands.
+    pub mcp_executable: SharedString,
+    /// On-disk path of the currently open document, if saved.
+    pub current_file_path: Option<SharedString>,
 }
 
 /// The fonts that the font list offers, in the order of Word's list.
@@ -501,6 +537,12 @@ pub trait ChromeTarget: Render + Focusable {
     fn list_folder(&self, _folder: Option<&str>) -> FolderListing {
         FolderListing::default()
     }
+
+    /// Returns live connected local agents, MCP binary path, and current file path for the
+    /// in-app Connect Agent popover.
+    fn agent_popover_info(&self, _cx: &App) -> AgentPopoverInfo {
+        AgentPopoverInfo::default()
+    }
 }
 
 /// Reads the view's state for the chrome.
@@ -527,6 +569,8 @@ type RecentRemover = Rc<dyn Fn(&str, &mut App)>;
 type RecentClearer = Rc<dyn Fn(&mut App)>;
 /// Lists a folder for the in-app Files explorer.
 type FolderLister = Rc<dyn Fn(Option<&str>, &App) -> FolderListing>;
+/// Reads live Connect Agent popover data from the host.
+type AgentInfoReader = Rc<dyn Fn(&App) -> AgentPopoverInfo>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -545,6 +589,7 @@ struct Target {
     remove_recent: RecentRemover,
     clear_recent: RecentClearer,
     list_folder: FolderLister,
+    agent_popover_info: AgentInfoReader,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -648,6 +693,10 @@ impl Target {
             let entity = entity.clone();
             Rc::new(move |folder: Option<&str>, cx: &App| entity.read(cx).list_folder(folder))
         };
+        let agent_popover_info = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &App| entity.read(cx).agent_popover_info(cx))
+        };
         Target {
             view: entity.into(),
             focus,
@@ -663,6 +712,7 @@ impl Target {
             remove_recent,
             clear_recent,
             list_folder,
+            agent_popover_info,
             config,
         }
     }
@@ -699,6 +749,29 @@ struct KeysBound;
 
 impl Global for KeysBound {}
 
+/// Shared open/focus state for top-right anchored chrome popovers (Files, Connect Agent).
+pub(super) struct PopoverFocus {
+    pub(super) open: bool,
+    pub(super) focus: FocusHandle,
+}
+
+impl PopoverFocus {
+    pub(super) fn new(cx: &mut Context<EditorShell>) -> Self {
+        Self {
+            open: false,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    pub(super) const fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
+        self.open && self.focus.contains_focused(window, cx)
+    }
+}
+
 /// The editor's window: the chrome's rows around the document view.
 pub struct EditorShell {
     target: Target,
@@ -715,6 +788,7 @@ pub struct EditorShell {
     table_picker: Entity<table_picker::TablePicker>,
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
+    connect_agent_popover: connect_agent_popover::ConnectAgentPopoverState,
     toast: toast::ToastState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
@@ -756,6 +830,7 @@ impl EditorShell {
         let table_picker = cx.new(|cx| table_picker::TablePicker::new(shell_weak.clone(), cx));
         let dialogs = dialogs::DialogsState::new(window, cx);
         let documents_panel = documents_panel::DocumentsPanelState::new(cx);
+        let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
         let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
         let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
@@ -771,6 +846,7 @@ impl EditorShell {
             table_picker,
             dialogs,
             documents_panel,
+            connect_agent_popover,
             toast: toast::ToastState::default(),
             bars,
             cached_state: None,
@@ -925,10 +1001,20 @@ impl EditorShell {
             Command::Host(HostAction::OpenDocumentList)
                 if self.target.config.in_app_documents_panel =>
             {
-                if self.documents_panel.is_open() {
+                if self.documents_panel.popover().is_open() {
                     self.close_documents_panel(window, cx);
                 } else {
                     self.open_documents_panel(window, cx);
+                }
+                None
+            }
+            Command::Host(HostAction::ConnectAgent)
+                if self.target.config.in_app_connect_agent_popover =>
+            {
+                if self.connect_agent_popover.popover().is_open() {
+                    self.close_connect_agent_popover(window, cx);
+                } else {
+                    self.open_connect_agent_popover(window, cx);
                 }
                 None
             }
@@ -1029,7 +1115,10 @@ impl EditorShell {
     }
 
     fn on_run_command(&mut self, action: &RunCommand, window: &mut Window, cx: &mut Context<Self>) {
-        if dialogs::is_modal(self.dialog) || self.documents_panel.is_open() {
+        if dialogs::is_modal(self.dialog)
+            || self.documents_panel.popover().is_open()
+            || self.connect_agent_popover.popover().is_open()
+        {
             cx.propagate();
             return;
         }
@@ -1070,7 +1159,8 @@ impl EditorShell {
         if !self.target.config.menu_bar
             || self.state(cx).view.compact_chrome
             || dialogs::is_modal(self.dialog)
-            || self.documents_panel.is_open()
+            || self.documents_panel.popover().is_open()
+            || self.connect_agent_popover.popover().is_open()
         {
             return;
         }
@@ -1084,7 +1174,8 @@ impl EditorShell {
             || self.find_bar.has_focus(window, cx)
             || self.link_popover.has_focus(window, cx)
             || self.dialogs.has_focus(window, cx)
-            || self.documents_panel.has_focus(window, cx)
+            || self.documents_panel.popover().has_focus(window, cx)
+            || self.connect_agent_popover.popover().has_focus(window, cx)
     }
 }
 
@@ -1168,8 +1259,11 @@ impl Render for EditorShell {
         if let Some(dialog) = dialog.filter(|dialog| dialogs::is_modal(Some(*dialog))) {
             root = root.child(self.render_dialog(dialog, &state, window, cx));
         }
-        if self.documents_panel.is_open() {
+        if self.documents_panel.popover().is_open() {
             root = root.child(self.render_documents_panel(cx));
+        }
+        if self.connect_agent_popover.popover().is_open() {
+            root = root.child(self.render_connect_agent_popover(cx));
         }
         root
     }

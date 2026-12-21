@@ -20,6 +20,7 @@
 //!   the open document against a revised `.docx` off the UI thread via `f_office::redline` and
 //!   opens the resulting tracked-changes `.docx` in a new window.
 
+pub mod agent_ipc;
 pub mod atomic;
 pub mod config;
 pub mod dialog;
@@ -98,8 +99,8 @@ use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
-    ChromeConfig, EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing,
-    RecentDocument,
+    AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell, FolderCrumb, FolderEntry,
+    FolderEntryKind, FolderListing, RecentDocument,
 };
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
@@ -452,6 +453,7 @@ pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     let mut config = ChromeConfig::full();
     config.unified_titlebar = true;
     config.in_app_documents_panel = true;
+    config.in_app_connect_agent_popover = true;
     if is_mac {
         config.menu_bar = false;
     }
@@ -1385,7 +1387,7 @@ impl DocHost for DesktopHost {
     fn capabilities(&self) -> HostCapabilities {
         HostCapabilities {
             share: false,
-            connect_agent: false,
+            connect_agent: true,
             open_document_list: true,
             print: true,
             move_to_trash: false,
@@ -2244,6 +2246,132 @@ struct DesktopWindowEntry {
 
 impl Global for DesktopWindows {}
 
+/// Application-wide registry of locally connected MCP agents received over `agent.sock`.
+#[derive(Default)]
+struct ConnectedAgentsGlobal {
+    agents: Vec<ConnectedAgentInfo>,
+}
+
+impl Global for ConnectedAgentsGlobal {}
+
+fn connected_agents_snapshot(cx: &App) -> Vec<ConnectedAgentInfo> {
+    if cx.has_global::<ConnectedAgentsGlobal>() {
+        cx.global::<ConnectedAgentsGlobal>().agents.clone()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Applies one event from [`agent_ipc::AgentBridgeServer`] to the desktop app state:
+/// - Updates live connected agent presence and notifies every open desktop window so its header
+///   (`Connect agent` vs green dot + `N agent(s)`) and open popover update immediately.
+/// - When an agent finishes a tool call (`AgentActivityState::Done`) targeting a file open in a
+///   desktop window, triggers an immediate disk check/reload on that window without waiting for
+///   the 2-second poll timer.
+pub fn apply_agent_bridge_event(event: agent_ipc::AgentBridgeEvent, cx: &mut App) {
+    if !cx.has_global::<ConnectedAgentsGlobal>() {
+        cx.set_global(ConnectedAgentsGlobal::default());
+    }
+    let finished_path = {
+        let registry = cx.global_mut::<ConnectedAgentsGlobal>();
+        match event {
+            agent_ipc::AgentBridgeEvent::Connected {
+                agent_id,
+                name,
+                version,
+                pid,
+            } => {
+                if let Some(existing) = registry
+                    .agents
+                    .iter_mut()
+                    .find(|entry| entry.agent_id.as_ref() == agent_id)
+                {
+                    existing.name = SharedString::from(name);
+                    existing.version = SharedString::from(version);
+                    existing.pid = pid;
+                } else {
+                    registry.agents.push(ConnectedAgentInfo {
+                        agent_id: SharedString::from(agent_id),
+                        name: SharedString::from(name),
+                        version: SharedString::from(version),
+                        pid,
+                        last_tool: None,
+                        last_path: None,
+                        active: false,
+                    });
+                }
+                None
+            }
+            agent_ipc::AgentBridgeEvent::Activity {
+                agent_id,
+                tool,
+                path,
+                state,
+            } => {
+                let is_running = state == agent_ipc::AgentActivityState::Running;
+                if let Some(existing) = registry
+                    .agents
+                    .iter_mut()
+                    .find(|entry| entry.agent_id.as_ref() == agent_id)
+                {
+                    existing.last_tool = Some(SharedString::from(tool));
+                    if let Some(p) = path.as_ref() {
+                        existing.last_path = Some(SharedString::from(p.clone()));
+                    }
+                    existing.active = is_running;
+                }
+                if state == agent_ipc::AgentActivityState::Done {
+                    path.map(PathBuf::from)
+                } else {
+                    None
+                }
+            }
+            agent_ipc::AgentBridgeEvent::Disconnected { agent_id } => {
+                registry
+                    .agents
+                    .retain(|entry| entry.agent_id.as_ref() != agent_id);
+                None
+            }
+        }
+    };
+
+    let target_canonical = finished_path
+        .as_deref()
+        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()));
+
+    let entries: Vec<DesktopWindowEntry> = if cx.has_global::<DesktopWindows>() {
+        let state = cx.global_mut::<DesktopWindows>();
+        state
+            .entries
+            .retain(|entry| entry.hosted.upgrade().is_some());
+        state.entries.clone()
+    } else {
+        Vec::new()
+    };
+
+    for entry in entries {
+        let Some(hosted) = entry.hosted.upgrade() else {
+            continue;
+        };
+        let matches_target = target_canonical.as_deref().is_some_and(|target| {
+            hosted.read(cx).host().path.as_deref().is_some_and(|open| {
+                let open_canon = std::fs::canonicalize(open).unwrap_or_else(|_| open.to_path_buf());
+                open_canon == target
+            })
+        });
+        if matches_target {
+            let _ = entry.window.update(cx, |_, window, cx| {
+                hosted.update(cx, |hosted, cx| {
+                    hosted.host_mut().trigger_disk_check(window, cx);
+                    cx.notify();
+                });
+            });
+        } else {
+            hosted.update(cx, |_, cx| cx.notify());
+        }
+    }
+}
+
 fn register_desktop_window(
     window: AnyWindowHandle,
     hosted: WeakEntity<HostedView<DesktopHost>>,
@@ -2677,6 +2805,25 @@ impl AppHost for DesktopHost {
         self.build_folder_listing(folder)
     }
 
+    fn live_agent_count(&self, cx: &App) -> usize {
+        if cx.has_global::<ConnectedAgentsGlobal>() {
+            cx.global::<ConnectedAgentsGlobal>().agents.len()
+        } else {
+            0
+        }
+    }
+
+    fn agent_popover_info(&self, cx: &App) -> AgentPopoverInfo {
+        AgentPopoverInfo {
+            agents: connected_agents_snapshot(cx),
+            mcp_executable: SharedString::from(agent_ipc::resolve_foffice_command()),
+            current_file_path: self
+                .path
+                .as_deref()
+                .map(|p| SharedString::from(p.to_string_lossy().into_owned())),
+        }
+    }
+
     fn unit_changed(&mut self, unit: MeasurementUnit) {
         self.config
             .update(|cfg| cfg.unit = Some(ConfigUnit::from(unit)));
@@ -2811,6 +2958,10 @@ impl AppHost for DesktopHost {
                 // Handled in-app by `EditorShell`'s Documents panel when
                 // `ChromeConfig::in_app_documents_panel` is enabled.
             }
+            HostAction::ConnectAgent => {
+                // Handled in-app by `EditorShell`'s Connect Agent popover when
+                // `ChromeConfig::in_app_connect_agent_popover` is enabled.
+            }
             HostAction::RenameDocument { title } => {
                 self.rename(title);
                 window.set_window_title(&self.title);
@@ -2853,7 +3004,7 @@ impl AppHost for DesktopHost {
                 })
                 .detach();
             }
-            HostAction::Share | HostAction::ConnectAgent | HostAction::MoveToTrash => return false,
+            HostAction::Share | HostAction::MoveToTrash => return false,
         }
         true
     }
@@ -2925,7 +3076,7 @@ mod tests {
     }
 
     #[test]
-    fn the_desktop_draws_print_but_no_share_agents_or_trash() {
+    fn the_desktop_draws_print_and_connect_agent_but_no_share_or_trash() {
         let host = DesktopHost::new(
             f_office_fonts::FontDb::new(),
             0,
@@ -2934,15 +3085,12 @@ mod tests {
         );
         assert_eq!(host.document_title(), "Quarterly plan");
         let capabilities = host.capabilities();
-        for kind in [
-            HostActionKind::Share,
-            HostActionKind::ConnectAgent,
-            HostActionKind::MoveToTrash,
-        ] {
+        for kind in [HostActionKind::Share, HostActionKind::MoveToTrash] {
             assert!(!capabilities.supports(kind), "{kind:?}");
         }
         assert!(capabilities.supports(HostActionKind::Print));
         assert!(capabilities.supports(HostActionKind::OpenDocumentList));
+        assert!(capabilities.supports(HostActionKind::ConnectAgent));
     }
 
     #[test]
@@ -4461,6 +4609,166 @@ mod tests {
         assert_eq!(
             cx.read(|cx| hosted_blank.read(cx).host().document_title().to_owned()),
             "Scratchpad"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn agent_bridge_events_update_presence_and_trigger_immediate_disk_reload(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        use super::agent_ipc::{AgentActivityState, AgentBridgeEvent};
+        use super::platform::TempDesktopPlatform;
+        use super::{
+            DesktopConfigStore, DesktopWindows, apply_agent_bridge_event, init_desktop_app,
+            open_window_with_platform,
+        };
+        use crate::chrome::ChromeTarget as _;
+
+        static DIR_ID: AtomicU64 = AtomicU64::new(0);
+        let id = DIR_ID.fetch_add(1, Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("f-office-agent-reload-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create dir");
+        let doc_path = dir.join("live.docx");
+
+        let fonts = f_office_fonts::FontDb::new();
+        let make_docx = |text: &str| {
+            let doc = DocSession::new(fonts.clone(), 0, vec![text.to_owned()]).expect("doc");
+            DocxExportJob::capture(doc.session())
+                .expect("capture")
+                .bytes
+        };
+        std::fs::write(&doc_path, make_docx("Initial content")).expect("write v1");
+
+        cx.update(init_desktop_app);
+        let store = DesktopConfigStore::ephemeral();
+        let platform: Arc<dyn super::platform::DesktopPlatform> =
+            Arc::new(TempDesktopPlatform::new(dir.clone()));
+
+        cx.update(|cx| {
+            open_window_with_platform(
+                &fonts,
+                0,
+                Some(doc_path.clone()),
+                store.clone(),
+                Arc::clone(&platform),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+
+        let (hosted, view) = cx.read(|cx| {
+            let entry = cx
+                .global::<DesktopWindows>()
+                .entries
+                .last()
+                .expect("window");
+            (
+                entry.hosted.upgrade().expect("hosted"),
+                entry.view.upgrade().expect("view"),
+            )
+        });
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).chrome_state(cx).agents),
+            0,
+            "starts with 0 connected agents"
+        );
+
+        // 1. Agent connects -> live header count becomes 1 and popover info lists it.
+        cx.update(|cx| {
+            apply_agent_bridge_event(
+                AgentBridgeEvent::Connected {
+                    agent_id: "mcp-live-1".to_owned(),
+                    name: "claude-code".to_owned(),
+                    version: "2.1.0".to_owned(),
+                    pid: 9999,
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| hosted.read(cx).chrome_state(cx).agents), 1);
+        let info = cx.read(|cx| hosted.read(cx).agent_popover_info(cx));
+        assert_eq!(info.agents.len(), 1);
+        assert_eq!(info.agents[0].name.as_ref(), "claude-code");
+
+        // 2. Agent writes new bytes on disk and emits Activity::Done -> triggers immediate reload
+        //    without waiting for the 2-second poll timer.
+        std::fs::write(&doc_path, make_docx("Updated by local MCP agent")).expect("write v2");
+        cx.update(|cx| {
+            apply_agent_bridge_event(
+                AgentBridgeEvent::Activity {
+                    agent_id: "mcp-live-1".to_owned(),
+                    tool: "edit".to_owned(),
+                    path: Some(doc_path.to_string_lossy().into_owned()),
+                    state: AgentActivityState::Done,
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let reloaded_text = cx.read(|cx| {
+            let flat = view.read(cx).doc().flat_text();
+            flat.get(0..flat.len()).unwrap_or_default()
+        });
+        assert!(
+            reloaded_text.contains("Updated by local MCP agent"),
+            "Activity::Done must trigger immediate disk reload, got {reloaded_text:?}"
+        );
+        let updated_info = cx.read(|cx| hosted.read(cx).agent_popover_info(cx));
+        assert_eq!(updated_info.agents[0].last_tool.as_deref(), Some("edit"));
+        assert!(!updated_info.agents[0].active);
+
+        // 3. Agent disconnects -> count drops to 0 immediately (zero ghost agents).
+        cx.update(|cx| {
+            apply_agent_bridge_event(
+                AgentBridgeEvent::Disconnected {
+                    agent_id: "mcp-live-1".to_owned(),
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.read(|cx| hosted.read(cx).chrome_state(cx).agents), 0);
+        assert!(
+            cx.read(|cx| hosted.read(cx).agent_popover_info(cx))
+                .agents
+                .is_empty()
+        );
+
+        // 4. One-shot CLI `foffice edit` ping (Activity::Done without prior Hello) reloads
+        //    immediately while keeping agent count at 0 (no ghost agent entry).
+        std::fs::write(&doc_path, make_docx("Updated by one-shot CLI ping")).expect("write v3");
+        cx.update(|cx| {
+            apply_agent_bridge_event(
+                AgentBridgeEvent::Activity {
+                    agent_id: "cli-4242".to_owned(),
+                    tool: "edit".to_owned(),
+                    path: Some(doc_path.to_string_lossy().into_owned()),
+                    state: AgentActivityState::Done,
+                },
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        let reloaded_cli = cx.read(|cx| {
+            let flat = view.read(cx).doc().flat_text();
+            flat.get(0..flat.len()).unwrap_or_default()
+        });
+        assert!(
+            reloaded_cli.contains("Updated by one-shot CLI ping"),
+            "one-shot CLI Activity::Done must trigger immediate reload, got {reloaded_cli:?}"
+        );
+        assert_eq!(
+            cx.read(|cx| hosted.read(cx).chrome_state(cx).agents),
+            0,
+            "one-shot CLI ping must not register a ghost connected agent"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

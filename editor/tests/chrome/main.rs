@@ -18,9 +18,9 @@ use f_office_editor::chrome::palette::ThemeColors;
 use f_office_editor::chrome::rulers::{Handle, RulerGeometry, drag_command};
 use f_office_editor::chrome::toolbar::{Control, ToolbarGroup};
 use f_office_editor::chrome::{
-    ChromeConfig, ChromeState, ChromeTarget, CustomItem, EditorShell, FindStatus, FolderCrumb,
-    FolderEntry, FolderEntryKind, FolderListing, FontChoices, PageStatus, RecentDocument,
-    WordCountStatus, bind_keys,
+    AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, ConnectedAgentInfo, CustomItem,
+    EditorShell, FindStatus, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, FontChoices,
+    PageStatus, RecentDocument, WordCountStatus, bind_keys,
 };
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CellBorderSides, CommandOutcome, EditRefusal,
@@ -77,6 +77,8 @@ struct TestDoc {
     folders: BTreeMap<String, FolderListing>,
     /// Starting folder key returned when `list_folder(None)` is requested.
     default_folder: Option<String>,
+    /// Live Connect Agent popover metadata returned by `agent_popover_info`.
+    agent_info: AgentPopoverInfo,
 }
 
 /// A host that carries out every host action, as the web host does.
@@ -199,6 +201,7 @@ impl TestDoc {
             cleared_recent: 0,
             folders: BTreeMap::new(),
             default_folder: None,
+            agent_info: AgentPopoverInfo::default(),
         }
     }
 }
@@ -392,6 +395,10 @@ impl ChromeTarget for TestDoc {
             .or(self.default_folder.as_deref());
         key.and_then(|k| self.folders.get(k).cloned())
             .unwrap_or_default()
+    }
+
+    fn agent_popover_info(&self, _: &App) -> AgentPopoverInfo {
+        self.agent_info.clone()
     }
 }
 
@@ -3094,4 +3101,148 @@ fn file_menu_open_recent_in_macos_and_in_window_menus(cx: &mut TestAppContext) {
     vcx.dispatch_action(ClearRecentFiles);
     vcx.run_until_parked();
     assert_eq!(doc.read_with(vcx, |doc, _| doc.cleared_recent), 1);
+}
+
+#[gpui::test]
+fn connect_agent_popover_tabs_copy_live_agents_dismiss_and_web_isolation(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+
+    let desktop_caps = HostCapabilities {
+        share: false,
+        connect_agent: true,
+        open_document_list: true,
+        print: true,
+        move_to_trash: false,
+    };
+    let mut desktop_config = ChromeConfig::full();
+    desktop_config.unified_titlebar = true;
+    desktop_config.menu_bar = false;
+    desktop_config.in_app_documents_panel = true;
+    desktop_config.in_app_connect_agent_popover = true;
+
+    let doc_slot: Rc<RefCell<Option<Entity<TestDoc>>>> = Rc::default();
+    let doc_slot_init = doc_slot.clone();
+    let (shell, vcx) = cx.add_window_view(|window, cx| {
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(desktop_caps, Vec::new(), cx);
+            doc.state.title = "Contract".into();
+            doc.state.sync = SyncStatus::Local {
+                path: Some("/home/u/Docs/Contract.docx".to_owned()),
+                modified: false,
+            };
+            doc.state.auto_save = Some(false);
+            doc.state.agents = 0;
+            doc.config = desktop_config;
+            doc.agent_info = AgentPopoverInfo {
+                agents: Vec::new(),
+                mcp_executable: "foffice".into(),
+                current_file_path: Some("/home/u/Docs/Contract.docx".into()),
+            };
+            doc
+        });
+        *doc_slot_init.borrow_mut() = Some(doc.clone());
+        EditorShell::new(doc, window, cx)
+    });
+    vcx.update(|window, _| window.activate_window());
+    let doc = doc_slot.borrow().clone().expect("doc");
+    vcx.update(|_, cx| bind_keys(&doc, cx).expect("bind keys"));
+    vcx.run_until_parked();
+
+    assert!(!shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+    assert!(vcx.debug_bounds("header-agents").is_some());
+
+    // Opening via HostAction::ConnectAgent opens the anchored popover and closes competing panels.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_documents_panel(window, cx);
+    });
+    vcx.run_until_parked();
+    assert!(shell.read_with(vcx, |s, _| s.documents_panel_open()));
+
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.run(Command::Host(HostAction::ConnectAgent), window, cx);
+    });
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |s, _| s.documents_panel_open()));
+    assert!(shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+    assert!(vcx.debug_bounds("connect-agent-popover").is_some());
+    assert!(vcx.debug_bounds("agent-popover-connected-list").is_none());
+
+    // Clicking Codex tab and Copy setup writes exact command to clipboard.
+    let codex_tab = vcx
+        .debug_bounds("agent-tab-codex")
+        .expect("Codex tab button");
+    vcx.simulate_click(codex_tab.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let copy_mcp = vcx
+        .debug_bounds("agent-copy-mcp")
+        .expect("Copy setup button");
+    vcx.simulate_click(copy_mcp.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let copied_mcp = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("clipboard MCP setup");
+    assert_eq!(copied_mcp, "codex mcp add f-office -- foffice mcp");
+
+    // Clicking CLI Copy writes the open file's foffice command to clipboard.
+    let copy_cli = vcx.debug_bounds("agent-copy-cli").expect("Copy CLI button");
+    vcx.simulate_click(copy_cli.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let copied_cli = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("clipboard CLI");
+    assert_eq!(copied_cli, "foffice edit /home/u/Docs/Contract.docx --help");
+
+    // Live agent connects -> popover shows connected list immediately.
+    doc.update(vcx, |doc, cx| {
+        doc.state.agents = 1;
+        doc.agent_info.agents.push(ConnectedAgentInfo {
+            agent_id: "mcp-1".into(),
+            name: "claude-code".into(),
+            version: "2.1.0".into(),
+            pid: 4242,
+            last_tool: Some("edit".into()),
+            last_path: Some("/home/u/Docs/Contract.docx".into()),
+            active: true,
+        });
+        cx.notify();
+    });
+    vcx.run_until_parked();
+    vcx.refresh().expect("refresh");
+    vcx.run_until_parked();
+    assert!(vcx.debug_bounds("agent-popover-connected-list").is_some());
+    assert!(vcx.debug_bounds("connected-agent-row-0").is_some());
+
+    // Escape dismisses cleanly.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+
+    // Outside click dismisses cleanly too.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_connect_agent_popover(window, cx);
+    });
+    vcx.run_until_parked();
+    assert!(shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+    vcx.simulate_mouse_down(
+        point(px(20.0), px(200.0)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+
+    // Web config (`in_app_connect_agent_popover = false`) still forwards ConnectAgent to host.
+    let (web_shell, web_doc, web_vcx) = open(cx, 1280.0, ALL_HOST);
+    web_shell.update_in(web_vcx, |shell, window, cx| {
+        shell.run(Command::Host(HostAction::ConnectAgent), window, cx);
+    });
+    web_vcx.run_until_parked();
+    assert!(!web_shell.read_with(web_vcx, |s, _| s.connect_agent_popover_open()));
+    assert!(
+        web_doc
+            .read_with(web_vcx, |d, _| d.log.clone())
+            .contains(&Command::Host(HostAction::ConnectAgent))
+    );
 }

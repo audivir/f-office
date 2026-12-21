@@ -1328,13 +1328,32 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
     );
     reached_host_actions.insert(HostActionKind::OpenUrl);
 
-    // 7. Non-desktop HostActions (`Share`, `ConnectAgent`, `MoveToTrash`): verify capability is
-    //    false and direct dispatch is a safe non-panicking no-op.
-    for action in [
-        HostAction::Share,
-        HostAction::ConnectAgent,
-        HostAction::MoveToTrash,
-    ] {
+    // 6b. `ConnectAgent`: desktop supports the in-app Connect Agent popover; verify opening via
+    //     `EditorShell::run` and dismissing cleanly with `Escape`.
+    assert!(desktop_caps.supports(HostActionKind::ConnectAgent));
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(Command::Host(HostAction::ConnectAgent), window, cx);
+        });
+    });
+    rig.drain(cx);
+    assert!(
+        rig.shell
+            .read_with(cx, |shell, _| shell.connect_agent_popover_open()),
+        "ConnectAgent should open the desktop Connect Agent popover"
+    );
+    cx.simulate_keystrokes("escape");
+    rig.drain(cx);
+    assert!(
+        !rig.shell
+            .read_with(cx, |shell, _| shell.connect_agent_popover_open()),
+        "Escape should dismiss the desktop Connect Agent popover"
+    );
+    reached_host_actions.insert(HostActionKind::ConnectAgent);
+
+    // 7. Non-desktop HostActions (`Share`, `MoveToTrash`): verify capability is false and direct
+    //    dispatch is a safe non-panicking no-op.
+    for action in [HostAction::Share, HostAction::MoveToTrash] {
         assert!(!desktop_caps.supports(action.kind()));
         cx.update(|window, cx| {
             rig.hosted.update(cx, |hosted, cx| {

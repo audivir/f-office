@@ -31,8 +31,8 @@ use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
-    ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus, FolderListing, FontChoices,
-    PageStatus, RecentDocument, WordCountStatus, bind_keys,
+    AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus,
+    FolderListing, FontChoices, PageStatus, RecentDocument, WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -205,6 +205,18 @@ pub trait AppHost: DocHost + 'static {
     /// explorer. Web and [`NullHost`] return an empty listing.
     fn list_folder(&self, _folder: Option<&str>) -> FolderListing {
         FolderListing::default()
+    }
+
+    /// Number of connected agents visible to this window (defaults to
+    /// [`DocHost::connected_agent_count`]; desktop overrides this to read the live global agent
+    /// bridge registry).
+    fn live_agent_count(&self, _cx: &App) -> usize {
+        self.connected_agent_count()
+    }
+
+    /// Live connected agents and local setup metadata for the in-app Connect Agent popover.
+    fn agent_popover_info(&self, _cx: &App) -> AgentPopoverInfo {
+        AgentPopoverInfo::default()
     }
 
     /// Stores `file`, the DOCX file of one committed revision, as Save asks of a host that does
@@ -981,7 +993,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             title: SharedString::from(self.host.document_title().to_owned()),
             sync: self.host.sync_status(),
             auto_save: self.host.auto_save_enabled(),
-            agents: self.host.connected_agent_count(),
+            agents: self.host.live_agent_count(cx),
             drawing_font: format
                 .font_family
                 .as_deref()
@@ -1137,6 +1149,10 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn list_folder(&self, folder: Option<&str>) -> FolderListing {
         self.host.list_folder(folder)
+    }
+
+    fn agent_popover_info(&self, cx: &App) -> AgentPopoverInfo {
+        self.host.agent_popover_info(cx)
     }
 }
 

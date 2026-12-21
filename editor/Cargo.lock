@@ -2128,6 +2128,7 @@ dependencies = [
  "image",
  "image-compare",
  "js-sys",
+ "nix",
  "rfd",
  "serde",
  "serde_json",
@@ -4645,6 +4646,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases",
  "libc",
+ "memoffset",
 ]
 
 [[package]]

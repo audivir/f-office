@@ -71,6 +71,7 @@ pub(crate) struct RedlineReply {
 /// When [`execute`] fails.
 pub(crate) fn run(args: &RedlineArgs, context: &Context, out: &mut Out<'_>) -> Result<(), Failure> {
     let done = execute(&RedlineRequest::of_args(args), context, out)?;
+    crate::desktop_bridge::notify_file_written("redline", &done.reply.file);
     print(&done.reply, out);
     if let Some(next) = &done.next {
         out.next(next.command_line());

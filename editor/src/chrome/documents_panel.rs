@@ -11,9 +11,9 @@
 //! backend can plug into the exact same list and breadcrumb UI once desktop user accounts land.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, FocusHandle, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px,
+    AnyElement, ClickEvent, Context, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
@@ -28,8 +28,8 @@ use super::command_table::{CONTEXT, RunCommand, label_for};
 use super::dialogs;
 use super::icons::Icon;
 use super::{
-    EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, RecentDocument, surface,
-    tagged,
+    EditorShell, FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, PopoverFocus,
+    RecentDocument, surface, tagged,
 };
 use crate::contract::HostAction;
 use crate::i18n::{Catalog, MessageKey, t};
@@ -57,9 +57,8 @@ pub(super) enum DocumentsTab {
 
 /// State of the top-right Files popover.
 pub(super) struct DocumentsPanelState {
-    open: bool,
+    popover: PopoverFocus,
     tab: DocumentsTab,
-    focus: FocusHandle,
     recent: Vec<RecentDocument>,
     folder: FolderListing,
     folder_loaded: bool,
@@ -68,21 +67,16 @@ pub(super) struct DocumentsPanelState {
 impl DocumentsPanelState {
     pub(super) fn new(cx: &mut Context<EditorShell>) -> Self {
         Self {
-            open: false,
+            popover: PopoverFocus::new(cx),
             tab: DocumentsTab::Recent,
-            focus: cx.focus_handle(),
             recent: Vec::new(),
             folder: FolderListing::default(),
             folder_loaded: false,
         }
     }
 
-    pub(super) const fn is_open(&self) -> bool {
-        self.open
-    }
-
-    pub(super) fn has_focus(&self, window: &Window, cx: &App) -> bool {
-        self.open && self.focus.contains_focused(window, cx)
+    pub(super) const fn popover(&self) -> &PopoverFocus {
+        &self.popover
     }
 }
 
@@ -104,7 +98,7 @@ impl EditorShell {
     /// Whether the in-app Files popover is currently open.
     #[must_use]
     pub fn documents_panel_open(&self) -> bool {
-        self.documents_panel.is_open()
+        self.documents_panel.popover.is_open()
     }
 
     /// Opens the top-right Files popover on the **Recent** tab, refreshing recent files from the
@@ -112,18 +106,21 @@ impl EditorShell {
     pub fn open_documents_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu_bar.close();
         self.close_toolbar_popups(cx);
+        if self.connect_agent_popover.popover().is_open() {
+            self.close_connect_agent_popover(window, cx);
+        }
         self.documents_panel.recent = (self.target.recent_documents)(cx);
         self.documents_panel.tab = DocumentsTab::Recent;
         self.documents_panel.folder_loaded = false;
-        self.documents_panel.open = true;
-        self.documents_panel.focus.focus(window, cx);
+        self.documents_panel.popover.open = true;
+        self.documents_panel.popover.focus.focus(window, cx);
         self.bars.notify_header(cx);
         cx.notify();
     }
 
     /// Opens the top-right Files popover directly on the **Files** folder explorer tab.
     pub fn open_documents_files_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.documents_panel.open {
+        if !self.documents_panel.popover.open {
             self.open_documents_panel(window, cx);
         }
         self.set_documents_tab(DocumentsTab::Files, cx);
@@ -131,17 +128,17 @@ impl EditorShell {
 
     /// Closes the top-right Files popover and returns keyboard focus to the document view.
     pub fn close_documents_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.documents_panel.open {
+        if !self.documents_panel.popover.open {
             return;
         }
-        self.documents_panel.open = false;
+        self.documents_panel.popover.open = false;
         self.focus_document(window, cx);
         cx.notify();
     }
 
     /// Refreshes the cached lists shown inside an open Files popover.
     pub(super) fn refresh_documents_panel(&mut self, cx: &mut Context<Self>) {
-        if !self.documents_panel.open {
+        if !self.documents_panel.popover.open {
             return;
         }
         self.documents_panel.recent = (self.target.recent_documents)(cx);
@@ -203,7 +200,7 @@ impl EditorShell {
                 cx.stop_propagation();
             })
             .key_context(dialogs::CONTEXT)
-            .track_focus(&self.documents_panel.focus)
+            .track_focus(&self.documents_panel.popover.focus)
             .on_action(cx.listener(|shell, _: &Escape, window, cx| {
                 shell.close_documents_panel(window, cx);
             }))

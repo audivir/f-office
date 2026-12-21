@@ -41,7 +41,8 @@ impl Server {
         Parameters(arguments): Parameters<NewArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("new", path, request, move |context, notes| {
             tools::new(&arguments, context, notes)
         })
         .await
@@ -69,7 +70,8 @@ impl Server {
         Parameters(arguments): Parameters<ReadArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("read", path, request, move |context, notes| {
             tools::read(arguments, context, notes)
         })
         .await
@@ -93,7 +95,8 @@ impl Server {
         Parameters(arguments): Parameters<EditArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("edit", path, request, move |context, notes| {
             tools::edit(arguments, context, notes)
         })
         .await
@@ -117,7 +120,8 @@ impl Server {
         Parameters(arguments): Parameters<RedlineArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("redline", path, request, move |context, notes| {
             tools::redline(arguments, context, notes)
         })
         .await
@@ -143,7 +147,8 @@ impl Server {
         Parameters(arguments): Parameters<CheckArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, _notes| {
+        let path = Some(arguments.observed_path());
+        self.call("check", path, request, move |context, _notes| {
             tools::check(&arguments, context)
         })
         .await
@@ -171,7 +176,8 @@ impl Server {
         Parameters(arguments): Parameters<DiffArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("diff", path, request, move |context, notes| {
             tools::diff(&arguments, context, notes)
         })
         .await
@@ -198,7 +204,8 @@ impl Server {
         Parameters(arguments): Parameters<ConvertArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("convert", path, request, move |context, notes| {
             tools::convert(&arguments, context, notes)
         })
         .await
@@ -223,7 +230,8 @@ impl Server {
         Parameters(arguments): Parameters<ReportArguments>,
         request: RequestContext<RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.call(request, move |context, notes| {
+        let path = Some(arguments.observed_path());
+        self.call("report", path, request, move |context, notes| {
             tools::report(&arguments, context, notes)
         })
         .await

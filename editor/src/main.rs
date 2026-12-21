@@ -12,6 +12,7 @@
 fn main() -> anyhow::Result<()> {
     use std::path::PathBuf;
 
+    use f_office_editor::host::desktop::agent_ipc;
     use f_office_editor::host::desktop::config::DesktopConfigStore;
     use f_office_editor::host::desktop::ipc;
     use futures::StreamExt as _;
@@ -54,6 +55,16 @@ fn main() -> anyhow::Result<()> {
                 ));
                 None
             }
+        }
+    };
+
+    // Bind the user-only local MCP agent bridge socket on both Linux and macOS.
+    #[cfg(unix)]
+    let agent_server = match agent_ipc::AgentBridgeServer::bind(agent_ipc::default_socket_path()) {
+        Ok((server, rx)) => Some((server, rx)),
+        Err(error) => {
+            f_office_editor::host::log_error(&format!("agent bridge socket unavailable: {error}"));
+            None
         }
     };
 
@@ -154,6 +165,19 @@ fn main() -> anyhow::Result<()> {
                                 &fonts, face_count, batch, config, cx,
                             );
                         }
+                    });
+                }
+            })
+            .detach();
+        }
+        // Listen for live MCP agent presence & tool-completion events on Linux and macOS.
+        #[cfg(unix)]
+        if let Some((server, mut rx)) = agent_server {
+            cx.spawn(async move |cx| {
+                let _server = server;
+                while let Some(event) = rx.next().await {
+                    cx.update(|cx| {
+                        f_office_editor::host::desktop::apply_agent_bridge_event(event, cx);
                     });
                 }
             })
