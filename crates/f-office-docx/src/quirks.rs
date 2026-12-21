@@ -2955,6 +2955,14 @@ pub enum RightToLeftTableLineDots {
     /// - class: undocumented
     /// - status: unknown
     FromTrailingLineInFixedPoint,
+    /// As `FromTrailingLineInFixedPoint`, but the sum has three parts: the text column's left
+    /// edge, the column's width, and the grid line's distance from the column's right edge, a
+    /// negative length of whole twips with the half of a line that the table's place takes from
+    /// its edge rounded up.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FromTrailingLineInColumnParts,
 }
 quirk!(
     RightToLeftTableLineDots: AsFromLeft,
@@ -2963,7 +2971,8 @@ quirk!(
     MirroredEdgesDown,
     FromTrailingLine,
     FromTrailingLineNestedLeadingDown,
-    FromTrailingLineInFixedPoint
+    FromTrailingLineInFixedPoint,
+    FromTrailingLineInColumnParts
 );
 
 /// How side borders constrain a cell's explicitly set horizontal margins.

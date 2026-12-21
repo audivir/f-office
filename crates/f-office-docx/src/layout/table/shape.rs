@@ -166,7 +166,8 @@ impl MirroredLines {
             MirroredDots::Nearest
             | MirroredDots::FromTrailingLine
             | MirroredDots::TrailingOrNestedLeadingDown
-            | MirroredDots::TrailingInFixedPoint => [None, None],
+            | MirroredDots::TrailingInFixedPoint
+            | MirroredDots::TrailingInColumnParts => [None, None],
             MirroredDots::LeadingDown => [leading, None],
             MirroredDots::EdgesDown => [leading, inside],
         };
@@ -716,16 +717,26 @@ impl<'t> TableGrid<'t> {
                 Some(MirroredDots::LeadingDown)
             }
             Some(MirroredDots::TrailingOrNestedLeadingDown) => Some(MirroredDots::FromTrailingLine),
-            Some(MirroredDots::TrailingInFixedPoint) if nested => None,
+            Some(MirroredDots::TrailingInFixedPoint | MirroredDots::TrailingInColumnParts)
+                if nested =>
+            {
+                None
+            }
             dots => dots,
         };
         let far = self.left_edge();
+        let right = column.left + column.width;
         let far_dot = match dots {
             _ if !rules.aligns_table_edge() => None,
             Some(MirroredDots::FromTrailingLine) => Some(device.snap(far)),
             Some(MirroredDots::TrailingInFixedPoint) => Some(device.parts_dot([
                 column.left,
                 (far - column.left).down_to_whole(Length::UNITS_PER_TWIP),
+            ])),
+            Some(MirroredDots::TrailingInColumnParts) => Some(device.parts_dot([
+                column.left,
+                column.width,
+                (far - right).down_to_whole(Length::UNITS_PER_TWIP),
             ])),
             _ => None,
         };
