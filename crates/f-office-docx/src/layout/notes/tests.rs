@@ -384,11 +384,14 @@ fn laid_out_footnotes(
     laid_out_footnotes_with_notice(mode, body_xml, footnotes_xml, false)
 }
 
-fn laid_out_footnotes_with_notice(
+/// Lays out a complete DOCX body (including its own `w:sectPr`) with listed exact-240-twip
+/// footnote separators, optional extra listed special footnote XML, and `w:compat` settings.
+fn laid_out_notes_package(
     mode: u32,
     body_xml: &str,
     footnotes_xml: &str,
-    list_notice: bool,
+    extra_footnote_pr: &str,
+    extra_compat: &str,
 ) -> f_office_paint::DisplayList {
     use crate::layout::testing::Fake;
     use crate::testing::{WordParts, docx};
@@ -402,23 +405,17 @@ fn laid_out_footnotes_with_notice(
         r#"</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
     );
     let notes = format!("{sep}{footnotes_xml}");
-    let notice_ref = if list_notice {
-        r#"<w:footnote w:id="1"/>"#
-    } else {
-        ""
-    };
     let settings = format!(
         concat!(
-            r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/>{notice_ref}</w:footnotePr>"#,
-            r#"<w:compat><w:compatSetting w:name="compatibilityMode" "#,
+            r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/>{extra_footnote_pr}</w:footnotePr>"#,
+            r#"<w:compat>{extra_compat}<w:compatSetting w:name="compatibilityMode" "#,
             r#"w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#,
         ),
-        notice_ref = notice_ref,
+        extra_footnote_pr = extra_footnote_pr,
+        extra_compat = extra_compat,
         mode = mode,
     );
-    let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
-    let full_body = format!("{body_xml}{sect}");
-    let bytes = docx(&full_body)
+    let bytes = docx(body_xml)
         .plain_styles()
         .word_part("t0", "footnotes", "footnotes.xml", "footnotes", &notes)
         .word_part("t1", "settings", "settings.xml", "settings", &settings)
@@ -433,6 +430,27 @@ fn laid_out_footnotes_with_notice(
     .unwrap()
     .value
     .list
+}
+
+fn laid_out_footnotes_with_notice(
+    mode: u32,
+    body_xml: &str,
+    footnotes_xml: &str,
+    list_notice: bool,
+) -> f_office_paint::DisplayList {
+    let notice_ref = if list_notice {
+        r#"<w:footnote w:id="1"/>"#
+    } else {
+        ""
+    };
+    let sect = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#;
+    laid_out_notes_package(
+        mode,
+        &format!("{body_xml}{sect}"),
+        footnotes_xml,
+        notice_ref,
+        "",
+    )
 }
 
 /// Builds a body with one exact 240-twip spacer paragraph with `before = spacer_before` twips,
@@ -785,57 +803,19 @@ fn omits_unlisted_or_unsplit_footnote_continuation_notice() {
     );
 }
 
-/// Lays out a two-section body with custom `compat` XML and footnotes under exact 240-twip lines.
+/// Lays out a two-section body with optional `footnoteLayoutLikeWW8` and footnotes.
 fn laid_out_continuous_sections(
     mode: u32,
     ww8: bool,
     body_xml: &str,
     footnotes_xml: &str,
 ) -> f_office_paint::DisplayList {
-    use crate::testing::WordParts as _;
-    let sep = concat!(
-        r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr>"#,
-        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#,
-        r#"</w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#,
-        r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr>"#,
-        r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#,
-        r#"</w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
-    );
     let ww8_xml = if ww8 {
         "<w:footnoteLayoutLikeWW8/>"
     } else {
         ""
     };
-    let settings = format!(
-        concat!(
-            r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>"#,
-            r#"<w:compat>{ww8_xml}<w:compatSetting w:name="compatibilityMode" "#,
-            r#"w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#,
-        ),
-        ww8_xml = ww8_xml,
-        mode = mode,
-    );
-    let bytes = crate::testing::docx(body_xml)
-        .plain_styles()
-        .word_part(
-            "t0",
-            "footnotes",
-            "footnotes.xml",
-            "footnotes",
-            &format!("{sep}{footnotes_xml}"),
-        )
-        .word_part("t1", "settings", "settings.xml", "settings", &settings)
-        .zip()
-        .unwrap();
-    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-    crate::layout_with_fonts(
-        &package,
-        (&crate::layout::testing::Fake, &crate::ArtPictures::new()),
-        &crate::Options::base(),
-    )
-    .unwrap()
-    .value
-    .list
+    laid_out_notes_package(mode, body_xml, footnotes_xml, "", ww8_xml)
 }
 
 #[test]
