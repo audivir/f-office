@@ -1274,6 +1274,13 @@ value = "PageFoot"
 [quirks.TouchingTables]
 value = "OneStyleJoined"
 
+# A later table row whose first paragraph has w:pageBreakBefore starts a new page, below the
+# header rows that repeat there, except from mode 15 below a row kept with it by w:keepNext. Below
+# mode 15 a chain of kept rows ends before such a row, and from mode 15 header rows above it move
+# to the next page.
+[quirks.RowPageBreaks]
+value = "RowStarts"
+
 # Each part of a row that splits paints the bands of a whole row, and a cell that goes on with a
 # merged cell at the top of a page fills from below its top line and paints its band in its own
 # fill.

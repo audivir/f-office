@@ -48,18 +48,24 @@ impl Layout<'_> {
         if index < shape.grid.headers && index + 1 < shape.grid.table.rows.len() && modern {
             return (true, true);
         }
+        (self.row_kept_by_paragraph(shape, index), modern)
+    }
+
+    /// Whether row `index` is kept with the next row by its own paragraph: the first paragraph
+    /// of its first cell, in the order of the markup, has `w:keepNext`, from the paragraph or
+    /// from its style, also when it is empty. A first cell that starts with a table does not
+    /// keep its row.
+    pub(super) fn row_kept_by_paragraph(&self, shape: &Shape, index: usize) -> bool {
         let Some((cell, style)) = shape.grid.first_cell(index) else {
-            return (false, modern);
+            return false;
         };
         let Some(Block::Paragraph(paragraph)) = cell.blocks.first() else {
-            return (false, modern);
+            return false;
         };
-        let kept = self
-            .styles
+        self.styles
             .paragraph_properties_without_list_level(&paragraph.props, Some(&style))
             .flags()
-            .keep_next;
-        (kept, modern)
+            .keep_next
     }
 
     /// Whether row `index`, about to be laid out at the current position, starts a chain of
@@ -133,6 +139,15 @@ impl Layout<'_> {
                 break self.after_breaks(end, around);
             }
             if !self.row_kept(shape, at) {
+                // A row that starts a new page by the page break before it ends a chain whose
+                // last row is kept by its own `w:keepNext`, and the chain stays on its page, as
+                // before a paragraph with the page break. A chain of header rows, which mode 15
+                // keeps with the row below them, moves to the next page.
+                if self.breaks_before_row(shape, at) {
+                    break at
+                        .checked_sub(1)
+                        .is_some_and(|above| !self.row_kept_by_paragraph(shape, above));
+                }
                 break !self.row_starts(shape, (at, y), &mut merges);
             }
             y += self.row_at(shape, at, y, &mut merges, false);

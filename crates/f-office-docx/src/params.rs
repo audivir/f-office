@@ -4512,6 +4512,16 @@ pub const FLOATING_ROW_BOTTOM_MODE: CompatibilityMode = CompatibilityMode::Mode1
 /// - status: measured
 pub const HEADER_ROWS_KEPT_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
+/// The compatibility mode of Word 2013, from which a table row kept with the next row by the
+/// `w:keepNext` of its first paragraph holds that row on its page: the page break before the
+/// next row's first paragraph (`w:pageBreakBefore`) then starts no page
+/// (`RowPageBreaks::RowStarts`). In modes 14 and 12 the next row starts a new page, and the kept
+/// row stays where it is.
+///
+/// - unit: compatibility mode
+/// - status: measured
+pub const KEPT_ROW_BREAK_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+
 /// The compatibility mode of Word 2013, from which the row below the header rows that repeat
 /// at the top of a page keeps the room of the line between it and the row before it in the
 /// table, where the line drawn above it is the last header row's bottom line or its own top

@@ -1312,6 +1312,11 @@ value = "RowBottom"
 [quirks.TouchingTables]
 value = "Apart"
 
+# Only a table's first paragraph with w:pageBreakBefore starts a new page, the table's; the
+# paragraphs of later rows start no page.
+[quirks.RowPageBreaks]
+value = "FirstRowOnly"
+
 # A part of a row that splits paints no band, and a cell that goes on with a merged cell takes the
 # merged cell's fill from the row's top.
 [quirks.PartTopBand]

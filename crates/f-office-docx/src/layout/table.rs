@@ -10,6 +10,7 @@ mod frames;
 mod keeps;
 mod merges;
 mod nested;
+mod row_breaks;
 mod row_flow;
 mod row_starts;
 mod rows;
@@ -728,36 +729,6 @@ impl Layout<'_> {
         }
     }
 
-    /// Starts a page before a table of the body whose first paragraph has a page break before
-    /// it, as that paragraph would outside a table, unless the page holds no line yet.
-    fn break_page_before_table(&mut self, table: &Table) {
-        if self.column.cell.is_none() && self.breaks_before_table(table) && !self.page_has_no_line()
-        {
-            self.new_page();
-            self.previous = None;
-        }
-    }
-
-    /// Whether the table's first paragraph, in its first cell or in a table nested at the
-    /// start of that cell, has a page break before it (`w:pageBreakBefore`).
-    fn breaks_before_table(&self, table: &Table) -> bool {
-        let first = table
-            .rows
-            .first()
-            .and_then(|r| r.cells.first())
-            .and_then(|c| c.blocks.first());
-        match first {
-            Some(crate::body::Block::Paragraph(paragraph)) => {
-                self.styles
-                    .paragraph_properties_without_list_level(&paragraph.props, None)
-                    .flags()
-                    .page_break_before
-            }
-            Some(crate::body::Block::Table(nested)) => self.breaks_before_table(nested),
-            _ => false,
-        }
-    }
-
     /// Whether the block `next` is a table that goes on the table `table` as more rows of it:
     /// Word joins floating tables with the same properties and grid that follow each other
     /// directly, and, on a target that joins touching tables
@@ -1434,6 +1405,11 @@ impl Layout<'_> {
     ) {
         let paginate = merges.paginate;
         for index in first..shape.grid.table.rows.len() {
+            // A row whose first paragraph has a page break before it starts a new page.
+            self.break_page_before_row(shape, index, merges);
+            if self.row_starts.stopped() {
+                return;
+            }
             // A chain of kept rows that does not fit starts the next page.
             if let Some(around) = around
                 && self.chain_moves(shape, index, around)

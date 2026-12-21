@@ -26,6 +26,9 @@ pub(crate) enum RowVia {
     /// The row did not fit at the foot of the page before and did not split there: it stands
     /// where the page starts, or splits there when no line stands above it.
     Moved,
+    /// The page break before the row's first paragraph started the page before the row was
+    /// laid out: the row is laid out from its start on the page.
+    Break,
 }
 
 /// The place of the text column of the body that holds a table: what the layout of its rows
@@ -381,7 +384,7 @@ impl Layout<'_> {
         let outer = self.enter_table_rows(Some(Rc::clone(frame)));
         self.start_row_part(&mut shape, start.row, &mut merges);
         match start.via {
-            RowVia::Chain => self.row(&mut shape, start.row, true, &mut merges),
+            RowVia::Chain | RowVia::Break => self.row(&mut shape, start.row, true, &mut merges),
             RowVia::Moved => self.row_on_new_page(&mut shape, start.row, true, &mut merges),
         }
         if !self.row_starts.stopped() {

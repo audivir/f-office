@@ -42,6 +42,7 @@ mod outside_cell;
 mod own_row_spacing;
 mod own_shading;
 mod pages;
+mod row_breaks;
 mod spaced_box;
 mod spaced_breaks;
 mod spaced_order;

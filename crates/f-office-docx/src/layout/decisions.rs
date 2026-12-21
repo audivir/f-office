@@ -114,7 +114,7 @@ use crate::quirks::{
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
     RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
+    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
     SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
     TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
     TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
@@ -1756,6 +1756,17 @@ impl TableRules {
             TouchingTables::Apart => false,
             // quirk: TouchingTables::OneStyleJoined (src/quirks.rs)
             TouchingTables::OneStyleJoined => true,
+        }
+    }
+
+    /// Whether a paragraph with `w:pageBreakBefore` at the start of a table row after the first
+    /// puts that row on a new page (`RowPageBreaks::RowStarts`), rather than only at the start
+    /// of the table.
+    pub(in crate::layout) fn breaks_before_rows(self) -> bool {
+        match self.0.row_page_breaks {
+            RowPageBreaks::FirstRowOnly => false,
+            // quirk: RowPageBreaks::RowStarts (src/quirks.rs)
+            RowPageBreaks::RowStarts => true,
         }
     }
 

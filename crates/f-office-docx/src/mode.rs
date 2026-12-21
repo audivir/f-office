@@ -428,6 +428,13 @@ impl ModeRules {
         self.holds_from(params::HEADER_ROWS_KEPT_MODE)
     }
 
+    /// Whether a table row kept with the next row by its own `w:keepNext` holds the next row on
+    /// its page against that row's page break before (`KEPT_ROW_BREAK_MODE`).
+    #[must_use]
+    pub fn kept_rows_hold_row_breaks(self) -> bool {
+        self.holds_from(params::KEPT_ROW_BREAK_MODE)
+    }
+
     /// Whether the row below the header rows that repeat at the top of a page gets the room of
     /// the line drawn above it, which only the modes below `HEADER_LINE_ROOM_MODE` give it.
     #[must_use]

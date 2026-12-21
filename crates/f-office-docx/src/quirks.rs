@@ -3314,6 +3314,29 @@ pub enum TouchingTables {
 }
 quirk!(TouchingTables: Apart, OneStyleJoined);
 
+/// Which table rows a paragraph with `w:pageBreakBefore` puts on a new page
+/// (`layout/table.rs`, `layout/table/keeps.rs`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowPageBreaks {
+    /// Only the table's first row, whose first paragraph starts the table on a new page. A
+    /// paragraph with the property in a later row starts no page.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FirstRowOnly,
+    /// Also a later row whose first paragraph, in its first cell or in a table nested at the
+    /// start of that cell, has the property: the row starts a new page unless the page holds no
+    /// line yet, and the header rows repeat above it. From `KEPT_ROW_BREAK_MODE`, the property
+    /// is ignored where the row above is kept with it by its own `w:keepNext`. Below that mode a
+    /// chain of kept rows ends before such a row, and from it a chain of header rows above the
+    /// row moves to the next page.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RowStarts,
+}
+quirk!(RowPageBreaks: FirstRowOnly, RowStarts);
+
 /// How a filled cell's part at the top of a page or below a row on it, in a row that splits
 /// between pages or in a cell that goes on with a merged cell (`w:vMerge`) where a page starts,
 /// paints its fill and the band of its top margin (`layout/table/borders.rs`).
@@ -11006,6 +11029,8 @@ pub struct Quirks {
     pub(crate) split_part_foot: SplitPartFoot,
     /// See [`TouchingTables`].
     pub(crate) touching_tables: TouchingTables,
+    /// See [`RowPageBreaks`].
+    pub(crate) row_page_breaks: RowPageBreaks,
     /// See [`PartTopBand`].
     pub(crate) part_top_band: PartTopBand,
     /// See [`CellPaintOrder`].
@@ -11838,6 +11863,7 @@ pub const NAMES: &[&str] = &[
     SplitRowFills::NAME,
     SplitPartFoot::NAME,
     TouchingTables::NAME,
+    RowPageBreaks::NAME,
     PartTopBand::NAME,
     CellPaintOrder::NAME,
     PagePartJunctions::NAME,
@@ -12338,6 +12364,7 @@ impl Quirks {
             split_row_fills: one(variant)?,
             split_part_foot: one(variant)?,
             touching_tables: one(variant)?,
+            row_page_breaks: one(variant)?,
             part_top_band: one(variant)?,
             cell_paint_order: one(variant)?,
             page_part_junctions: one(variant)?,
@@ -12806,6 +12833,7 @@ impl Quirks {
             |quirks| chosen(quirks.split_row_fills),
             |quirks| chosen(quirks.split_part_foot),
             |quirks| chosen(quirks.touching_tables),
+            |quirks| chosen(quirks.row_page_breaks),
             |quirks| chosen(quirks.part_top_band),
             |quirks| chosen(quirks.cell_paint_order),
             |quirks| chosen(quirks.page_part_junctions),
