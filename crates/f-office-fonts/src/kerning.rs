@@ -17,25 +17,38 @@ use crate::{FontDb, FontId};
 
 const KERN: Tag = Tag::new(b"kern");
 
+/// Cached `GPOS` `kern` lookup indices for a face: `latin` holds lookups under the `latn` script
+/// only (used by [`FontDb::kerning_source`] and [`FontDb::kerning`]), while `all` falls back to
+/// `DFLT` when `latn` has no `kern` feature (used by [`FontDb::kerning_from`] with
+/// [`KerningSource::Gpos`], matching Word's OpenType shaping path).
+#[derive(Default)]
+pub(crate) struct KernLookups {
+    pub(crate) latin: Vec<u16>,
+    pub(crate) all: Vec<u16>,
+}
+
 /// Where a face's pair kerning comes from, as [`FontDb::kerning`] reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KerningSource {
-    /// The `kern` feature of `GPOS`: a GPOS-kerned face, which may have a `kern` table too.
+    /// The `kern` feature of `GPOS` under the Latin script: a GPOS-kerned face, which may have a
+    /// `kern` table too.
     Gpos,
-    /// The `kern` table, when the face has one: a face without the `kern` feature of `GPOS`,
-    /// a legacy-kern face when it has the table. An unknown face counts here too.
+    /// The `kern` table, when the face has one: a face without a Latin-script `GPOS` `kern`
+    /// feature (including faces whose `GPOS` `kern` exists only under `DFLT`), a legacy-kern
+    /// face when it has the table. An unknown face counts here too.
     KernTable,
 }
 
 impl FontDb {
     /// Returns where the pair kerning of a face comes from: [`KerningSource::Gpos`] when its
-    /// `GPOS` table has a `kern` feature for the default language of the Latin script, or of
-    /// the default script, with at least one lookup, and [`KerningSource::KernTable`]
-    /// otherwise.
+    /// `GPOS` table has a `kern` feature for the default language of the Latin script with at
+    /// least one lookup, and [`KerningSource::KernTable`] otherwise (including when `GPOS` `kern`
+    /// exists only under `DFLT`, where Word falls back to the legacy `kern` table unless OpenType
+    /// shaping features such as `w14:ligatures` are active).
     #[must_use]
     pub fn kerning_source(&self, id: FontId) -> KerningSource {
         match self.face(id).and_then(kern_lookups) {
-            Some(lookups) if !lookups.is_empty() => KerningSource::Gpos,
+            Some(lookups) if !lookups.latin.is_empty() => KerningSource::Gpos,
             _ => KerningSource::KernTable,
         }
     }
@@ -44,10 +57,10 @@ impl FontDb {
     /// glyph closer.
     ///
     /// When the font's `GPOS` table has a `kern` feature for the default language of the Latin
-    /// script, or of the default script, the value is the sum of the horizontal advance
-    /// adjustments that its pair lookups give the left glyph, in lookup order, where the first
-    /// subtable of a lookup that covers the pair applies. Otherwise it is the sum of the
-    /// horizontal subtables of the font's `kern` table.
+    /// script, the value is the sum of the horizontal advance adjustments that its pair lookups
+    /// give the left glyph, in lookup order, where the first subtable of a lookup that covers
+    /// the pair applies. Otherwise it is the sum of the horizontal subtables of the font's
+    /// `kern` table.
     ///
     /// Returns 0 for an unknown face, a font without either table or a pair that the font does
     /// not list. Cross-stream and state machine subtables of the `kern` table, the lookup
@@ -58,9 +71,9 @@ impl FontDb {
     }
 
     /// Returns the kerning between two glyphs in font units from one kerning source of the
-    /// face, whatever its other source holds: the `kern` feature of `GPOS` as
-    /// [`FontDb::kerning`] reads it, 0 when the face has none, or the sum of the horizontal
-    /// subtables of the `kern` table, 0 when the face has none.
+    /// face, whatever its other source holds: the `kern` feature of `GPOS` (for the Latin script,
+    /// falling back to `DFLT` when `latn` has no `kern` feature), 0 when the face has none, or
+    /// the sum of the horizontal subtables of the `kern` table, 0 when the face has none.
     #[must_use]
     pub fn kerning_from(&self, id: FontId, left: u32, right: u32, source: KerningSource) -> i32 {
         let Some(face) = self.face(id) else {
@@ -73,12 +86,12 @@ impl FontDb {
                 let Some((font, lookups)) = face.font().zip(kern_lookups(face)) else {
                     return 0;
                 };
-                if lookups.is_empty() {
+                if lookups.all.is_empty() {
                     return 0;
                 }
                 font.tables()
                     .gpos()
-                    .and_then(|gpos| gpos_kerning(&gpos, lookups, left, right))
+                    .and_then(|gpos| gpos_kerning(&gpos, &lookups.all, left, right))
                     .unwrap_or(0)
             }
         }
@@ -101,9 +114,9 @@ impl FontDb {
     }
 }
 
-/// The indices of the pair lookups of the `kern` feature of `GPOS` in `face`, read once, or
-/// none; `None` when the face's file did not load.
-fn kern_lookups(face: &Face) -> Option<&[u16]> {
+/// The cached `GPOS` `kern` lookup indices in `face`, read once, or `None` when the face's file
+/// did not load.
+fn kern_lookups(face: &Face) -> Option<&KernLookups> {
     let font = face.font()?;
     let lookups = face
         .kern_lookups
@@ -111,15 +124,18 @@ fn kern_lookups(face: &Face) -> Option<&[u16]> {
     Some(lookups)
 }
 
-/// The indices of the pair lookups of the `kern` feature of `GPOS`, or none.
-fn gpos_kern_lookups(font: &Font) -> Result<Vec<u16>, ReadError> {
+/// The `GPOS` `kern` lookup indices for `latn` alone and for `latn` with `DFLT` fallback.
+fn gpos_kern_lookups(font: &Font) -> Result<KernLookups, ReadError> {
     let gpos = font.tables().gpos()?;
-    feature_lookups(
-        &gpos.script_list()?,
-        &gpos.feature_list()?,
-        KERN,
-        &[LATIN, DEFAULT],
-    )
+    let scripts = gpos.script_list()?;
+    let features = gpos.feature_list()?;
+    let latin = feature_lookups(&scripts, &features, KERN, &[LATIN])?;
+    let all = if latin.is_empty() {
+        feature_lookups(&scripts, &features, KERN, &[DEFAULT])?
+    } else {
+        latin.clone()
+    };
+    Ok(KernLookups { latin, all })
 }
 
 fn kern_table(face: &Face, left: GlyphId, right: GlyphId) -> i32 {
@@ -199,6 +215,7 @@ impl FontDb {
             let list = gpos.and_then(|gpos| gpos.lookup_list());
             for subtable in list.iter().flat_map(|list| {
                 lookups
+                    .all
                     .iter()
                     .filter_map(|&index| pair_subtables(list, index).ok())
                     .flatten()

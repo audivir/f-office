@@ -10079,3 +10079,65 @@ fn ideographic_space_is_full_width_cell_only_when_unemboldened_full_em() {
         );
     }
 }
+
+#[test]
+fn open_type_shaping_routes_kerning_to_gpos_feature_in_open_type_regime() {
+    use crate::KerningTable;
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::quirks::KerningTableRead;
+
+    let m15 = ModeRules::of(CompatibilityMode::Mode15);
+    let m14_legacy = ModeRules::of(CompatibilityMode::Mode14);
+    let m14_ot = ModeRules::of(CompatibilityMode::Mode14).with_open_type_features(true);
+
+    assert_eq!(
+        KerningTableRead::KernTableBeforeMode.for_pair(
+            m15,
+            ('A', 'V'),
+            (true, true),
+            (true, true),
+            (false, false),
+        ),
+        Some(KerningTable::FaceSource)
+    );
+    assert_eq!(
+        KerningTableRead::KernTableBeforeMode.for_pair(
+            m15,
+            ('A', 'V'),
+            (true, true),
+            (true, true),
+            (true, false),
+        ),
+        Some(KerningTable::KernFeature)
+    );
+    assert_eq!(
+        KerningTableRead::KernTableBeforeMode.for_pair(
+            m14_ot,
+            ('A', 'V'),
+            (true, true),
+            (true, true),
+            (true, false),
+        ),
+        Some(KerningTable::KernFeature)
+    );
+    assert_eq!(
+        KerningTableRead::KernTableBeforeMode.for_pair(
+            m14_legacy,
+            ('A', 'V'),
+            (true, true),
+            (true, true),
+            (true, false),
+        ),
+        Some(KerningTable::KernTable)
+    );
+    assert_eq!(
+        KerningTableRead::FaceSource.for_pair(
+            m15,
+            ('A', 'V'),
+            (true, true),
+            (true, true),
+            (true, false),
+        ),
+        Some(KerningTable::FaceSource)
+    );
+}

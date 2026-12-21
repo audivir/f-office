@@ -722,7 +722,7 @@ impl ShaperSettings {
         (left, right): (char, char),
         sizes: (bool, bool),
         same_runs: (bool, bool),
-        open_type_legacy_face: bool,
+        open_type: (bool, bool),
     ) -> Option<crate::KerningTable> {
         // quirk: KerningTableRead (src/quirks.rs), whose variant the document's mode takes.
         self.quirks.kerning_table_read.for_pair(
@@ -730,7 +730,7 @@ impl ShaperSettings {
             (self.shown_char(left), self.shown_char(right)),
             sizes,
             same_runs,
-            open_type_legacy_face,
+            open_type,
         )
     }
 

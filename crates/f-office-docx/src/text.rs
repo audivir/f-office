@@ -5098,18 +5098,17 @@ impl<'a> Shaper<'a> {
         right: &Glyph,
         same_runs: (bool, bool),
     ) -> i32 {
-        let suppress_open_type = (left_face.ligatures
-            && self.fonts.kerning_source(left_face.font)
-                == f_office_fonts::KerningSource::KernTable)
-            || self.skips_east_asian_pair_kerning(left_face, left, right);
+        let skip_open_type = self.skips_east_asian_pair_kerning(left_face, left, right);
         let sizes = (
             left_face.size == right_face.size,
             left_face.line_size == right_face.line_size && left_face.rise == right_face.rise,
         );
-        let Some(table) =
-            self.settings
-                .kerning_table((left.ch, right.ch), sizes, same_runs, suppress_open_type)
-        else {
+        let Some(table) = self.settings.kerning_table(
+            (left.ch, right.ch),
+            sizes,
+            same_runs,
+            (left_face.ligatures, skip_open_type),
+        ) else {
             return 0;
         };
         self.fonts.kerning(left_face.font, left.id, right.id, table)

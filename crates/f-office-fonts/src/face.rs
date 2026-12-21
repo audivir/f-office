@@ -239,9 +239,9 @@ pub(crate) struct Face {
     pub(crate) scaler: OnceLock<Option<ScalerFont>>,
     /// The standard ligature lookups, read when they are first needed.
     pub(crate) ligatures: OnceLock<Lookups>,
-    /// The indices of the `GPOS` lookups of the `kern` feature, read when they are first
-    /// needed.
-    pub(crate) kern_lookups: OnceLock<Vec<u16>>,
+    /// The indices of the `GPOS` lookups of the `kern` feature (Latin-only and Latin-or-default),
+    /// read when they are first needed.
+    pub(crate) kern_lookups: OnceLock<crate::kerning::KernLookups>,
     /// The lookups of the `ssty` feature, read when they are first needed.
     pub(crate) script_glyphs: OnceLock<ScriptGlyphs>,
     /// The lookups of the `flac` feature, read when they are first needed.

@@ -1065,6 +1065,69 @@ fn tells_whether_a_face_has_a_kern_table_whatever_its_gpos_holds() {
     assert!(!both.has_kern_table(FontId::from_index(7)));
 }
 
+/// A copy of `font` whose `GPOS` script tag `latn` is replaced with `DFLT` (dropping any existing
+/// `DFLT` tag first) and whose `ScriptList` records are re-sorted by tag, producing a `DFLT`-only
+/// `GPOS` `kern` table.
+fn with_dflt_only_gpos_kern(font: &[u8]) -> Vec<u8> {
+    let mut data = font.to_vec();
+    let count = usize::from(read_u16(font, 4));
+    for index in 0..count {
+        let at = 12 + 16 * index;
+        if &data[at..at + 4] == b"GPOS" {
+            let gpos = usize::try_from(u32::from_be_bytes(
+                data[at + 8..at + 12].try_into().unwrap(),
+            ))
+            .unwrap();
+            let script_list = gpos + usize::from(read_u16(&data, gpos + 4));
+            let scripts = usize::from(read_u16(&data, script_list));
+            let mut records: Vec<[u8; 6]> = (0..scripts)
+                .map(|i| {
+                    let mut rec: [u8; 6] = data[script_list + 2 + i * 6..script_list + 8 + i * 6]
+                        .try_into()
+                        .unwrap();
+                    if &rec[0..4] == b"DFLT" {
+                        rec[0..4].copy_from_slice(b"xflt");
+                    } else if &rec[0..4] == b"latn" {
+                        rec[0..4].copy_from_slice(b"DFLT");
+                    }
+                    rec
+                })
+                .collect();
+            records.sort_by_key(|rec| [rec[0], rec[1], rec[2], rec[3]]);
+            for (i, rec) in records.iter().enumerate() {
+                data[script_list + 2 + i * 6..script_list + 8 + i * 6].copy_from_slice(rec);
+            }
+            break;
+        }
+    }
+    data
+}
+
+#[test]
+fn dflt_only_gpos_kern_falls_back_to_kern_table_for_default_source_but_reads_under_gpos() {
+    let id = FontId::from_index(0);
+    let base = database(&[CARLITO.to_vec()]);
+    let a = base.glyph_id(id, 'A').unwrap();
+    let v = base.glyph_id(id, 'V').unwrap();
+    let pair = (u16::try_from(a).unwrap(), u16::try_from(v).unwrap(), -120);
+
+    let dflt_no_kern = database(&[with_dflt_only_gpos_kern(CARLITO)]);
+    assert_eq!(dflt_no_kern.kerning_source(id), KerningSource::KernTable);
+    assert_eq!(dflt_no_kern.kerning(id, a, v), 0);
+    assert_eq!(
+        dflt_no_kern.kerning_from(id, a, v, KerningSource::Gpos),
+        -89
+    );
+
+    let dflt_with_kern = database(&[with_dflt_only_gpos_kern(&with_kern(&[pair]))]);
+    assert_eq!(dflt_with_kern.kerning_source(id), KerningSource::KernTable);
+    assert_eq!(dflt_with_kern.kerning(id, a, v), -120);
+    assert_eq!(
+        dflt_with_kern.kerning_from(id, a, v, KerningSource::Gpos),
+        -89
+    );
+}
+
 /// The ligatures of `text` in Carlito as (start, length, advance of the ligature).
 fn carlito_ligatures(fonts: &FontDb, text: &str) -> Vec<(usize, usize, Option<u16>)> {
     let id = FontId::from_index(0);
