@@ -95,20 +95,16 @@ fn emit_tbl_pr(xml: &mut String, first: Option<&TableRowProps>) {
         if let Some(jc) = p.jc.and_then(ooxml_tbl_jc) {
             let _ = write!(xml, "<w:jc w:val=\"{jc}\"/>");
         }
-        // In [MS-DOC], `centers[0]` is the left border edge; adding the cell left margin
-        // (`dxaGapHalf`, default 108 twips) produces OOXML's `<w:tblInd>` for left-aligned tables.
+        // In [MS-DOC], `centers[0]` is offset by `dxaGapHalf` (default 108 twips) from the
+        // paragraph text margin. Always emit `<w:tblInd>` (including `0`) for left-aligned tables
+        // because Word 97-2003 (compatibilityMode 11) distinguishes explicit `tblInd="0"` (text
+        // aligned to margin) from an absent `tblInd` (grid edge aligned to margin).
         let gap_half = p.dxa_gap_half.unwrap_or(108);
-        let left_margin = p
-            .cell_margins
-            .left
-            .map_or(gap_half, |m| i16::try_from(m).unwrap_or(gap_half));
         if p.jc.unwrap_or(0) == 0
             && let Some(raw_left) = p.dxa_left.or(p.left_edge)
         {
-            let ind = raw_left.saturating_add(left_margin);
-            if ind != 0 {
-                let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
-            }
+            let ind = raw_left.saturating_add(gap_half);
+            let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
         }
         if let Some(ref borders) = p.borders {
             emit_table_borders(xml, borders);

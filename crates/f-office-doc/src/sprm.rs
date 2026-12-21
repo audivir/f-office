@@ -137,6 +137,38 @@ pub(crate) struct TabStop {
     pub(crate) leader: Option<&'static str>,
 }
 
+/// Paragraph positioning frame properties (`<w:framePr>`, `[MS-DOC]` section 2.6.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FrameProps {
+    /// Positioning anchor code (`sprmPPc`, `0x261B`: bits 4..=5 = vert, bits 6..=7 = horz).
+    pub(crate) pc: Option<u8>,
+    /// Horizontal position (`sprmPDxaAbs`, `0x8418`).
+    pub(crate) dxa_abs: Option<i16>,
+    /// Vertical position (`sprmPDyaAbs`, `0x8419`).
+    pub(crate) dya_abs: Option<i16>,
+    /// Frame width in twips (`sprmPDxaWidth`, `0x841A`).
+    pub(crate) dxa_width: Option<u16>,
+    /// Frame height word (`sprmPWHeightAbs`, `0x442B`).
+    pub(crate) w_height: Option<u16>,
+    /// Horizontal distance from text (`sprmPDxaFromText`, `0x842F`).
+    pub(crate) dxa_from_text: Option<u16>,
+    /// Vertical distance from text (`sprmPDyaFromText`, `0x842E`).
+    pub(crate) dya_from_text: Option<u16>,
+    /// Text wrapping mode (`sprmPWr`, `0x2423`).
+    pub(crate) wrap: Option<u8>,
+}
+
+impl FrameProps {
+    /// Returns `true` when at least one frame positioning SPRM was set.
+    pub(crate) const fn is_active(&self) -> bool {
+        self.pc.is_some()
+            || self.dxa_abs.is_some()
+            || self.dya_abs.is_some()
+            || self.dxa_width.is_some()
+            || self.w_height.is_some()
+    }
+}
+
 /// Decoded paragraph properties (`PAPX`, `[MS-DOC]` section 2.6.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParaProps {
@@ -148,6 +180,9 @@ pub(crate) struct ParaProps {
     pub(crate) dxa_left1: Option<i16>,
     pub(crate) dya_before: Option<u16>,
     pub(crate) dya_after: Option<u16>,
+    pub(crate) before_auto: Option<bool>,
+    pub(crate) after_auto: Option<bool>,
+    pub(crate) contextual_spacing: Option<bool>,
     pub(crate) line_spacing: Option<LineSpacing>,
     pub(crate) keep_lines: Option<bool>,
     pub(crate) keep_next: Option<bool>,
@@ -155,6 +190,7 @@ pub(crate) struct ParaProps {
     pub(crate) widow_control: Option<bool>,
     pub(crate) bidi: Option<bool>,
     pub(crate) outline_lvl: Option<u8>,
+    pub(crate) frame: FrameProps,
     /// Custom tab stops added or cleared by `sprmPChgTabsPapx` / `sprmPChgTabs`.
     pub(crate) tabs: Vec<TabStop>,
     /// Bitmask of table-membership SPRM flags (`FLAG_IN_TABLE`, `FLAG_TTP`, `FLAG_INNER_CELL`, `FLAG_INNER_TTP`).
@@ -462,6 +498,21 @@ impl ApplySprm for ParaProps {
             0x8411 | 0x8460 => self.dxa_left1 = read_i16(op, 0, "sprmPDxaLeft1").ok(),
             0xA413 => self.dya_before = read_u16(op, 0, "sprmPDyaBefore").ok(),
             0xA414 => self.dya_after = read_u16(op, 0, "sprmPDyaAfter").ok(),
+            0x245B => self.before_auto = read_u8(op, 0, "sprmPFBeforeAuto").ok().map(|b| b != 0),
+            0x245C => self.after_auto = read_u8(op, 0, "sprmPFAfterAuto").ok().map(|b| b != 0),
+            0x246D => {
+                self.contextual_spacing = read_u8(op, 0, "sprmPFContextualSpacing")
+                    .ok()
+                    .map(|b| b != 0);
+            }
+            0x261B => self.frame.pc = read_u8(op, 0, "sprmPPc").ok(),
+            0x8418 => self.frame.dxa_abs = read_i16(op, 0, "sprmPDxaAbs").ok(),
+            0x8419 => self.frame.dya_abs = read_i16(op, 0, "sprmPDyaAbs").ok(),
+            0x841A => self.frame.dxa_width = read_u16(op, 0, "sprmPDxaWidth").ok(),
+            0x442B => self.frame.w_height = read_u16(op, 0, "sprmPWHeightAbs").ok(),
+            0x842E => self.frame.dya_from_text = read_u16(op, 0, "sprmPDyaFromText").ok(),
+            0x842F => self.frame.dxa_from_text = read_u16(op, 0, "sprmPDxaFromText").ok(),
+            0x2423 => self.frame.wrap = read_u8(op, 0, "sprmPWr").ok(),
             0x6412 => {
                 if let (Ok(dya_line), Ok(f_mult)) = (
                     read_i16(op, 0, "LSPD dyaLine"),

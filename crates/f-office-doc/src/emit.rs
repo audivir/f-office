@@ -18,8 +18,8 @@ use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, oox
 use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
-    CharProps, LineSpacing, ParaProps, SectProps, TabStop, ooxml_doc_grid_type, ooxml_jc,
-    ooxml_sect_type,
+    CharProps, FrameProps, LineSpacing, ParaProps, SectProps, TabStop, ooxml_doc_grid_type,
+    ooxml_jc, ooxml_sect_type,
 };
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{StyleDef, StyleKind, StyleSheet, make_style_id};
@@ -669,9 +669,13 @@ fn emit_ppr(
         &mut inner,
         props.dya_before,
         props.dya_after,
+        (props.before_auto, props.after_auto),
         props.line_spacing,
     );
     emit_indent(&mut inner, props.dxa_left, props.dxa_right, props.dxa_left1);
+    if props.contextual_spacing == Some(true) {
+        inner.push_str("<w:contextualSpacing/>");
+    }
     if let Some(jc) = props.jc.and_then(ooxml_jc) {
         let _ = write!(inner, "<w:jc w:val=\"{jc}\"/>");
     }
@@ -719,6 +723,9 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
     if props.page_break_before == Some(true) {
         inner.push_str("<w:pageBreakBefore/>");
     }
+    if props.frame.is_active() {
+        emit_frame_pr(inner, &props.frame);
+    }
     if let Some(wc) = props.widow_control {
         let _ = write!(inner, "<w:widowControl w:val=\"{}\"/>", u8::from(wc));
     }
@@ -733,21 +740,113 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
     }
 }
 
+fn emit_frame_pr(xml: &mut String, f: &FrameProps) {
+    xml.push_str("<w:framePr");
+    if let Some(w) = f.dxa_width
+        && w > 0
+    {
+        let _ = write!(xml, " w:w=\"{w}\"");
+    }
+    if let Some(wh) = f.w_height {
+        let h = wh & 0x7FFF;
+        if h > 0 {
+            let rule = if (wh & 0x8000) != 0 {
+                "exact"
+            } else {
+                "atLeast"
+            };
+            let _ = write!(xml, " w:h=\"{h}\" w:hRule=\"{rule}\"");
+        }
+    }
+    if let Some(v) = f.dya_from_text {
+        let _ = write!(xml, " w:vSpace=\"{v}\"");
+    }
+    if let Some(h) = f.dxa_from_text {
+        let _ = write!(xml, " w:hSpace=\"{h}\"");
+    }
+    if let Some(wrap) = f.wrap {
+        let val = match wrap {
+            1 => "notBeside",
+            3 => "none",
+            4 => "tight",
+            5 => "through",
+            _ => "around",
+        };
+        let _ = write!(xml, " w:wrap=\"{val}\"");
+    }
+    if let Some(pc) = f.pc {
+        let h_anchor = match (pc >> 6) & 0x03 {
+            0 => "text",
+            1 => "margin",
+            _ => "page",
+        };
+        let v_anchor = match (pc >> 4) & 0x03 {
+            0 => "margin",
+            1 => "page",
+            _ => "text",
+        };
+        let _ = write!(xml, " w:hAnchor=\"{h_anchor}\" w:vAnchor=\"{v_anchor}\"");
+    }
+    if let Some(x) = f.dxa_abs {
+        match x {
+            0 => xml.push_str(" w:xAlign=\"left\""),
+            -4 => xml.push_str(" w:xAlign=\"center\""),
+            -8 => xml.push_str(" w:xAlign=\"right\""),
+            -12 => xml.push_str(" w:xAlign=\"inside\""),
+            -16 => xml.push_str(" w:xAlign=\"outside\""),
+            v if v > 0 => {
+                let _ = write!(xml, " w:x=\"{}\"", v - 1);
+            }
+            v => {
+                let _ = write!(xml, " w:x=\"{v}\"");
+            }
+        }
+    }
+    if let Some(y) = f.dya_abs {
+        match y {
+            -4 => xml.push_str(" w:yAlign=\"top\""),
+            -8 => xml.push_str(" w:yAlign=\"center\""),
+            -12 => xml.push_str(" w:yAlign=\"bottom\""),
+            -16 => xml.push_str(" w:yAlign=\"inside\""),
+            -20 => xml.push_str(" w:yAlign=\"outside\""),
+            v if v > 0 => {
+                let _ = write!(xml, " w:y=\"{}\"", v - 1);
+            }
+            v => {
+                let _ = write!(xml, " w:y=\"{v}\"");
+            }
+        }
+    }
+    xml.push_str("/>");
+}
+
 fn emit_spacing(
     xml: &mut String,
     before: Option<u16>,
     after: Option<u16>,
+    (before_auto, after_auto): (Option<bool>, Option<bool>),
     line: Option<LineSpacing>,
 ) {
-    if before.is_none() && after.is_none() && line.is_none() {
+    if before.is_none()
+        && after.is_none()
+        && before_auto.is_none()
+        && after_auto.is_none()
+        && line.is_none()
+    {
         return;
     }
     xml.push_str("<w:spacing");
     if let Some(b) = before {
         let _ = write!(xml, " w:before=\"{b}\"");
     }
+    if let Some(ba) = before_auto {
+        let _ = write!(xml, " w:beforeAutospacing=\"{}\"", u8::from(ba));
+    }
     if let Some(a) = after {
         let _ = write!(xml, " w:after=\"{a}\"");
+    }
+    if let Some(aa) = after_auto {
+        let _ = write!(xml, " w:afterAutospacing=\"{}\"", u8::from(aa));
     }
     if let Some(ls) = line {
         if ls.mult_linespace {
