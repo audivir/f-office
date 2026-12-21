@@ -199,7 +199,7 @@ impl Layout<'_> {
             }
             return true;
         }
-        if ww8 {
+        if ww8 && self.columns.len() <= 1 {
             self.page_notes.prior_section = true;
             return true;
         }

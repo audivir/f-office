@@ -84,6 +84,47 @@ impl Layout<'_> {
         !chained && self.row_chain_breaks(shape, (index, self.y), around)
     }
 
+    /// Whether any row of `table` that fits on the current page (starting at `top`, up to
+    /// `bottom`, before any row page break) references a footnote while
+    /// [`Self::blocks_section_footnotes_on_page`] holds.
+    pub(super) fn table_footnote_lands_on_page(
+        &mut self,
+        table: &Table,
+        top: Length,
+        bottom: Length,
+    ) -> bool {
+        if !self.blocks_section_footnotes_on_page()
+            || table.rows.is_empty()
+            || !super::super::notes::table_has_footnote(table)
+        {
+            return false;
+        }
+        let style = self.styles.table(table.props.style.as_deref());
+        let column = self.column.clone();
+        let least = self.least_widths_for(table, &style);
+        let shape = Shape::new(table, style, &column, &self.shape_context(), &least);
+        let mark = self.mark();
+        let mut merges = Merges::default();
+        let mut y = top;
+        let mut collides = false;
+        for (idx, row) in table.rows.iter().enumerate() {
+            if idx > 0 && self.breaks_before_row(&shape, idx) {
+                break;
+            }
+            let height = self.row_at(&shape, idx, y, &mut merges, false);
+            if y + height + shape.foot_border(idx) > bottom {
+                break;
+            }
+            if super::super::notes::row_has_footnote(row) {
+                collides = true;
+                break;
+            }
+            y += height;
+        }
+        self.rewind(&mark);
+        collides
+    }
+
     /// Whether a table with its top at `top` does not start on this page as the chain of kept
     /// paragraphs before it needs, with `bottom` the lowest bottom there. When the table's
     /// first row is kept, the chain goes on through the table's kept rows; otherwise the first
@@ -98,8 +139,7 @@ impl Layout<'_> {
         if table.rows.is_empty() {
             return false;
         }
-        if self.blocks_section_footnotes_on_page() && super::super::notes::table_has_footnote(table)
-        {
+        if self.table_footnote_lands_on_page(table, top, bottom) {
             return true;
         }
         let style = self.styles.table(table.props.style.as_deref());

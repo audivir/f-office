@@ -41,8 +41,7 @@ impl Layout<'_> {
     pub(super) fn break_page_before_table(&mut self, table: &Table) {
         if self.column.cell.is_none()
             && ((self.breaks_before_table(table) && !self.page_has_no_line())
-                || (self.blocks_section_footnotes_on_page()
-                    && super::super::notes::table_has_footnote(table)))
+                || self.table_footnote_lands_on_page(table, self.y, self.body_end()))
         {
             self.new_page();
             self.previous = None;

@@ -1298,11 +1298,15 @@ impl Layout<'_> {
             self.y + gap_parts(self.previous.as_ref(), &resolved_paragraph.props).after;
         let floating_pushes = !self.page_has_no_line()
             && self.floating_overflows_page(paragraph, resolved_paragraph, None, drawings_top);
-        let section_note_pushes = self.blocks_section_footnotes_on_page()
-            && super::notes::paragraph_has_footnote(paragraph);
+        let section_note_pushes =
+            self.paragraph_footnote_lands_on_page(paragraph, resolved_paragraph);
         let keep_breaks = self.keep_breaks(paragraphs, &state.resolved, (index, chained), rest);
         if self.column.cell.is_none() && (keep_breaks || floating_pushes || section_note_pushes) {
-            if section_note_pushes || (keep_breaks && self.blocks_section_footnotes_on_page()) {
+            if section_note_pushes
+                || (keep_breaks
+                    && self.blocks_section_footnotes_on_page()
+                    && self.columns.len() <= 1)
+            {
                 self.new_page();
             } else {
                 self.next_column();
@@ -1370,6 +1374,66 @@ impl Layout<'_> {
             previous.after = Length::ZERO;
             previous.after_auto = false;
         }
+    }
+
+    /// Whether `paragraph` would place a footnote on the current page while an earlier continuous
+    /// section already occupies this page's footnote area under `footnoteLayoutLikeWW8` (below
+    /// mode 15). Lines past an explicit page break or past the current page's bottom land on a
+    /// fresh page and do not collide.
+    fn paragraph_footnote_lands_on_page(&mut self, paragraph: &Paragraph, r: &Resolved) -> bool {
+        if !self.blocks_section_footnotes_on_page()
+            || !super::notes::paragraph_has_footnote(paragraph)
+        {
+            return false;
+        }
+        let gap = if let Some(end) = self
+            .section_previous
+            .as_ref()
+            .filter(|p| p.next_space == NewPageSpace::Stays)
+        {
+            gap_parts(Some(end), &r.props).own()
+        } else {
+            gap_parts(self.previous.as_ref(), &r.props).total()
+        };
+        let (lines, mark, _) = self.prepare(paragraph, r);
+        self.lines_footnote_lands_on_page(&lines, r, mark, self.y + gap, self.body_end())
+    }
+
+    /// Whether any line of `lines` starting at `y` that fits above `bottom` (before an explicit
+    /// page break) references a footnote while [`Self::blocks_section_footnotes_on_page`] holds.
+    fn lines_footnote_lands_on_page(
+        &self,
+        lines: &[Line],
+        r: &Resolved,
+        mark: Option<FaceIndex>,
+        mut y: Length,
+        bottom: Length,
+    ) -> bool {
+        if !self.blocks_section_footnotes_on_page() {
+            return false;
+        }
+        for (n, line) in lines.iter().enumerate() {
+            let last = n + 1 == lines.len();
+            if line.starts_with_page_break(n, last) {
+                return false;
+            }
+            let size = self.line_box_of(line, (mark, last), &r.props);
+            if y + needed_room(&size, Length::ZERO, self.body_notes()) > bottom {
+                return false;
+            }
+            if line
+                .placed
+                .iter()
+                .any(|placed| matches!(placed.piece, Piece::Note(..)))
+            {
+                return true;
+            }
+            if line.end == LineEnd::PageBreak {
+                return false;
+            }
+            y += size.height;
+        }
+        false
     }
 
     /// Whether a paragraph that is kept with the next one must start a new page, because
@@ -1547,12 +1611,10 @@ impl Layout<'_> {
         (mut y, mut space_before): (Length, Length),
         (bottom, whole): (Length, bool),
     ) -> Option<(Length, bool)> {
-        if self.blocks_section_footnotes_on_page()
-            && super::notes::paragraph_has_footnote(paragraph)
-        {
+        let (lines, mark, _) = self.prepare(paragraph, r);
+        if self.lines_footnote_lands_on_page(&lines, r, mark, y, bottom) {
             return None;
         }
-        let (lines, mark, _) = self.prepare(paragraph, r);
         if self.floating_overflows_page(paragraph, r, Some(&lines), y - space_before) {
             return None;
         }

@@ -860,17 +860,30 @@ fn footnote_layout_like_ww8_moves_later_section_footnote_blocks_to_next_page() {
         r#"<w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:tc></w:tr>"#,
         r#"</w:tbl>"#,
     );
+    // An explicit page break before footnote 2 keeps text before the break on page 0.
+    let break_before_note = r#"<w:p><w:r><w:t>B</w:t><w:br w:type="page"/><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
     let checks = [
         (11, plain_and_note, (0, 1)),
         (15, plain_and_note, (0, 0)),
         (11, kept_and_note, (1, 1)),
         (11, table_with_note, (1, 1)),
+        (11, break_before_note, (0, 1)),
     ];
     for (mode, s2, expected) in checks {
         let list =
             laid_out_continuous_sections(mode, true, &two_section_body("", s2), TWO_SHORT_NOTES);
         assert_eq!((find(&list, 'B').0, find(&list, 'C').0), expected);
     }
+
+    // A multi-column section with pageBottom footnotes breaks to a new page even with ww8=ON.
+    let two_col = r#"<w:cols w:num="2" w:space="720"/>"#;
+    let list = laid_out_continuous_sections(
+        14,
+        true,
+        &two_section_body(two_col, r"<w:p><w:r><w:t>B</w:t></w:r></w:p>"),
+        TWO_SHORT_NOTES,
+    );
+    assert_eq!(find(&list, 'B').0, 1);
 }
 
 #[test]

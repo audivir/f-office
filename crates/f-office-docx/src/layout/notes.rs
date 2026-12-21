@@ -957,12 +957,15 @@ pub(super) fn paragraph_has_footnote(paragraph: &Paragraph) -> bool {
     })
 }
 
-/// Whether `table` (including any nested tables) references a footnote in any non-vanished run.
+/// Whether `table` (including any nested tables) references a footnote in any non-hidden run.
 pub(super) fn table_has_footnote(table: &Table) -> bool {
-    table
-        .rows
+    table.rows.iter().any(row_has_footnote)
+}
+
+/// Whether `row` (including any nested tables) references a footnote in any non-hidden run.
+pub(super) fn row_has_footnote(row: &crate::table::Row) -> bool {
+    row.cells
         .iter()
-        .flat_map(|row| &row.cells)
         .any(|cell| blocks_have_footnote(&cell.blocks))
 }
 
