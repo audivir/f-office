@@ -2625,10 +2625,11 @@ impl Layout<'_> {
             breaking: crate::lines::LineBreaking {
                 page_break_mark: self.settings.page_break_mark(),
                 dash_break: if !self.uses_width_share_mode()
-                    && self.settings.punctuation == crate::styles::Punctuation::Compressed
+                    && self.settings.character_spacing == crate::styles::Punctuation::Compressed
                     && self
                         .shaper
                         .names_east_asian_default(self.styles.default_run())
+                    && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
                 {
                     crate::lines::DashBreak::HyphenAndEnDash
                 } else {
@@ -6724,5 +6725,99 @@ mod tests {
         // Preceded by non-w:rtl run in w:bidi paragraph: inherits LTR.
         let after_ltr = format!(r"<w:r><w:t>/</w:t></w:r>{page_plain}");
         assert_eq!(field_rtl_for(&after_ltr, true), [false, false]);
+    }
+
+    #[test]
+    fn dash_break_follows_character_spacing_without_use_fe_layout_and_excludes_korean() {
+        use crate::lines::DashBreak;
+        use crate::mode::{CompatibilityMode, ModeRules};
+        use crate::styles::Punctuation;
+
+        let dash_break_for = |mode: CompatibilityMode,
+                              character_spacing: Punctuation,
+                              east_asian_script: Option<EastAsianScript>,
+                              ea_default: bool|
+         -> DashBreak {
+            let styles_xml = if ea_default {
+                format!(
+                    r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:eastAsiaTheme="minorEastAsia"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+                )
+            } else {
+                format!(r#"<w:styles xmlns:w="{W}"/>"#)
+            };
+            let sdoc = Document::parse(styles_xml.as_bytes(), &Limits::default()).unwrap();
+            let styles = Styles::read(&mut PartReader::new(&sdoc), sdoc.root().unwrap());
+            let settings = Settings {
+                mode_rules: ModeRules::of(mode),
+                punctuation: Punctuation::Kept, // w:useFELayout absent
+                character_spacing,
+                east_asian_script,
+                ..Settings::default()
+            };
+            let (theme, table) = (Theme::default(), FontTable::default());
+            let context = base_context(&styles, &settings);
+            let shaper = ShaperSettings::of(&settings, &context.quirks, context.device.dot_size());
+            let stories = context.for_stories();
+            let section = Section::default();
+            let sections = Sections::one(SectionLayout::plain(&section, 1));
+            let mut layout = Layout::new(
+                (&context, &stories),
+                &sections,
+                Shaper::new(&EastAsianWidthFonts, &theme, &table, &shaper),
+            );
+            let resolved = layout.resolve(&Paragraph::default());
+            layout.frame(&resolved).breaking.dash_break
+        };
+
+        for (mode, cs, script, ea, expected) in [
+            (
+                CompatibilityMode::Below14,
+                Punctuation::Compressed,
+                Some(EastAsianScript::Simplified),
+                true,
+                DashBreak::HyphenAndEnDash,
+            ),
+            (
+                CompatibilityMode::Mode14,
+                Punctuation::Compressed,
+                Some(EastAsianScript::Japanese),
+                true,
+                DashBreak::HyphenAndEnDash,
+            ),
+            (
+                CompatibilityMode::Mode15,
+                Punctuation::Compressed,
+                Some(EastAsianScript::Simplified),
+                true,
+                DashBreak::All,
+            ),
+            (
+                CompatibilityMode::Below14,
+                Punctuation::Kept,
+                Some(EastAsianScript::Simplified),
+                true,
+                DashBreak::All,
+            ),
+            (
+                CompatibilityMode::Below14,
+                Punctuation::Compressed,
+                Some(EastAsianScript::Korean),
+                true,
+                DashBreak::All,
+            ),
+            (
+                CompatibilityMode::Below14,
+                Punctuation::Compressed,
+                Some(EastAsianScript::Simplified),
+                false,
+                DashBreak::All,
+            ),
+        ] {
+            assert_eq!(
+                dash_break_for(mode, cs, script, ea),
+                expected,
+                "mode={mode:?} cs={cs:?} script={script:?} ea={ea}"
+            );
+        }
     }
 }
