@@ -13,7 +13,7 @@ use crate::dop::DocProps;
 use crate::emit_inline::{emit_inline_body, emit_rpr};
 use crate::emit_table::{emit_border, emit_style_tbl_pr, emit_table_at_depth};
 use crate::fkp::{ChpxTable, PapxTable, SectionRange};
-use crate::fonts::{FontTable, ooxml_family};
+use crate::fonts::{FontTable, ooxml_family, ooxml_pitch};
 use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, ooxml_num_fmt};
 use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
@@ -1410,8 +1410,26 @@ fn build_font_table_xml(fonts: &FontTable) -> String {
         if let Some(ref alt) = entry.alt_name {
             let _ = write!(xml, "<w:altName w:val=\"{}\"/>", escaped(alt));
         }
+        if let Some(panose) = entry.panose {
+            xml.push_str("<w:panose1 w:val=\"");
+            for b in panose {
+                let _ = write!(xml, "{b:02X}");
+            }
+            xml.push_str("\"/>");
+        }
         let _ = write!(xml, "<w:charset w:val=\"{:02X}\"/>", entry.charset);
         let _ = write!(xml, "<w:family w:val=\"{}\"/>", ooxml_family(entry.family));
+        if let Some(pitch) = ooxml_pitch(entry.pitch) {
+            let _ = write!(xml, "<w:pitch w:val=\"{pitch}\"/>");
+        }
+        if let Some(sig) = entry.sig {
+            let _ = write!(
+                xml,
+                "<w:sig w:usb0=\"{:08X}\" w:usb1=\"{:08X}\" w:usb2=\"{:08X}\" \
+                 w:usb3=\"{:08X}\" w:csb0=\"{:08X}\" w:csb1=\"{:08X}\"/>",
+                sig.usb[0], sig.usb[1], sig.usb[2], sig.usb[3], sig.csb[0], sig.csb[1],
+            );
+        }
         xml.push_str("</w:font>");
     }
     xml.push_str("</w:fonts>");

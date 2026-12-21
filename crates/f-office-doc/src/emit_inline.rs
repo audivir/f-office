@@ -49,14 +49,14 @@ pub(crate) fn emit_inline_body(
             i = end_idx + 1;
             continue;
         }
-        if handle_cross_para_field_char(xml, pc.ch, state) {
+        if handle_cross_para_field_char(xml, doc, pc, para_istd, state) {
             i += 1;
             continue;
         }
         let next = find_plain_segment_end(body, i, doc, state, in_main_story);
         let seg = body.get(i..next).unwrap_or(&[]);
         if state.field_stack.last() == Some(&false) {
-            emit_field_instr_segment(xml, seg);
+            emit_field_instr_segment(xml, doc, seg, para_istd);
         } else {
             emit_plain_segment(xml, doc, seg, para_istd, state, in_main_story);
         }
@@ -64,39 +64,49 @@ pub(crate) fn emit_inline_body(
     }
 }
 
-fn handle_cross_para_field_char(xml: &mut String, ch: char, state: &mut EmitState) -> bool {
-    match ch {
+fn handle_cross_para_field_char(
+    xml: &mut String,
+    doc: &DocModel,
+    pc: PieceChar,
+    para_istd: u16,
+    state: &mut EmitState,
+) -> bool {
+    let fld_type = match pc.ch {
         CHAR_FIELD_BEGIN => {
             state.field_stack.push(false);
-            xml.push_str("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>");
-            true
+            "begin"
         }
         CHAR_FIELD_SEP if !state.field_stack.is_empty() => {
             if let Some(top) = state.field_stack.last_mut() {
                 *top = true;
             }
-            xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
-            true
+            "separate"
         }
         CHAR_FIELD_END if !state.field_stack.is_empty() => {
             state.field_stack.pop();
-            xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
-            true
+            "end"
         }
-        _ => false,
-    }
+        _ => return false,
+    };
+    let rpr = rpr_for_char(doc, Some(pc), para_istd);
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:fldChar w:fldCharType=\"{fld_type}\"/></w:r>"
+    );
+    true
 }
 
-fn emit_field_instr_segment(xml: &mut String, seg: &[PieceChar]) {
+fn emit_field_instr_segment(xml: &mut String, doc: &DocModel, seg: &[PieceChar], para_istd: u16) {
     let text: String = seg
         .iter()
         .map(|pc| pc.ch)
         .filter(|&c| is_valid_xml_text_char(c))
         .collect();
     if !text.is_empty() {
+        let rpr = rpr_for_char(doc, seg.first().copied(), para_istd);
         let _ = write!(
             xml,
-            "<w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+            "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
             escaped(&text)
         );
     }
