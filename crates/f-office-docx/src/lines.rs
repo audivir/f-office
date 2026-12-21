@@ -9698,17 +9698,17 @@ mod tests {
                     [TabStop {
                         position: twips(2160),
                         kind,
-                        leader: Some(TabLeader::Dot),
+                        leader: Some('.'),
                     }],
                     twips(720),
                     None,
                 ),
-                ..frame(twips(9360))
+                ..frame(9360 * Length::UNITS_PER_TWIP)
             };
             let lines = break_lines(&pieces, &f);
             assert_eq!(lines.len(), 1);
             assert_eq!(lines[0].placed[2].tab, Some(TabKind::Left));
-            assert_eq!(lines[0].placed[2].leader, Some(TabLeader::Dot));
+            assert_eq!(lines[0].placed[2].leader, Some('.'));
             assert_eq!(lines[0].placed[3].x, twips(2160), "kind={kind:?}");
         }
     }
