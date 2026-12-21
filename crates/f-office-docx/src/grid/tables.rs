@@ -163,6 +163,9 @@ impl Device {
     /// zero-width touching gaps of 3-D borders at zero); `None` otherwise.
     #[must_use]
     pub fn whole_table_border(self, border: &crate::props::Border) -> Option<Vec<Length>> {
+        if let Some((style, size)) = border.piece {
+            return Some(vec![self.dots(style.band_and_tile(size).0)]);
+        }
         match self.quirks.compound_table_lines {
             CompoundTableLines::EachLine => None,
             // quirk: CompoundTableLines::WholeBorder (src/quirks.rs)

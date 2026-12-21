@@ -1145,6 +1145,16 @@ impl<'t> TableGrid<'t> {
         }
     }
 
+    /// Widest cell top border in a spaced row, or zero for a collapsed row.
+    fn spaced_max_top(spacing: Option<Length>, own: &[Sides<Option<Border>>]) -> Length {
+        spacing.map_or(Length::ZERO, |_| {
+            own.iter()
+                .map(|b| width(b.top))
+                .max()
+                .unwrap_or(Length::ZERO)
+        })
+    }
+
     /// Builds the slots of a row that stands at the page's edges `edges`.
     pub(super) fn build_slots(&self, row: usize, edges: PageEdges) -> Vec<Slot<'t>> {
         let spans = self.spans(row);
@@ -1155,6 +1165,7 @@ impl<'t> TableGrid<'t> {
             .collect();
         let spacing = self.row_spacing(row);
         let edge = spans.len().saturating_sub(1);
+        let row_max_top = Self::spaced_max_top(spacing, &own);
         let largest = self.largest_margins(row, spans, &own);
         let closing_start = self.closing_start(row, spans);
         spans
@@ -1246,7 +1257,8 @@ impl<'t> TableGrid<'t> {
                         // line, and those of a part that a page's top starts one spacing below
                         // the line that opens the part there, if any.
                         top: if row == 0 { s * 2 } else { s }
-                            + width(self.opening_line(row, edges.above)),
+                            + width(self.opening_line(row, edges.above))
+                            + row_max_top.saturating_sub(width(mine.top)),
                         bottom: s,
                         closing: self.closing_gap(row, s),
                         spacing: s,

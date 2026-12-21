@@ -152,3 +152,32 @@ fn draws_each_piece_as_a_picture_in_a_group_that_the_writer_places() {
         )
     );
 }
+
+#[test]
+fn piece_strip_tiles_across_and_down_and_returns_none_when_masks_missing() {
+    let device = base_device();
+    let mut pictures = ArtPictures::new();
+    pictures
+        .add(b"f-office border pieces 1\nstyle doubleWave 43\nmask across 0 43 2 2 90\nmask down 0 43 2 2 60\n")
+        .unwrap();
+    let ps = side(PieceStyle::DoubleWave);
+    let h = super::piece_strip(ps, dots(&device, (0, 0, 86, 43)), true, &device, &pictures);
+    let v = super::piece_strip(ps, dots(&device, (0, 0, 43, 86)), false, &device, &pictures);
+    for item in [h, v] {
+        let Some(Item::Group(group)) = item else {
+            panic!("expected tiled piece group");
+        };
+        assert_eq!(group.places, GroupPlaces::Points);
+        assert_eq!(group.items.len(), 2);
+    }
+    assert!(
+        super::piece_strip(
+            ps,
+            dots(&device, (0, 0, 86, 43)),
+            true,
+            &device,
+            &ArtPictures::new(),
+        )
+        .is_none()
+    );
+}

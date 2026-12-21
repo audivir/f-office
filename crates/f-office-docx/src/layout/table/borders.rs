@@ -6,6 +6,7 @@ use f_office_paint::{Item, Point, Rect, Rgb};
 use f_office_units::{Edges, Length};
 
 use super::{ClosingStart, Gaps, Shape, Sides, Slot, TopPart, width};
+use crate::body::PieceSide;
 use crate::grid::{Device, Rounding};
 use crate::layout::dashes::{Direction, along, drawn_piece, span};
 use crate::layout::line::height::{BoxTop, SpaceBefore, row_line_dot};
@@ -15,8 +16,8 @@ use crate::layout::paragraph::box_corners::{
     self, Band, bottom_shadow_items, depth_pieces, ordered, over_pieces, piece_colors,
 };
 use crate::layout::pattern_fills::shading_fill_item;
-use crate::layout::{Layout, decisions};
-use crate::props::{Border, DashStyle, ShadingFill};
+use crate::layout::{Layout, decisions, piece_borders};
+use crate::props::{Border, Color, DashStyle, PieceStyle, ShadingFill};
 
 mod diagonals;
 mod joints;
@@ -932,6 +933,14 @@ impl Layout<'_> {
     /// top band with its corners, bottom band with its corners, then left and right bands between
     /// the inner edges of top and bottom.
     fn box_pieces(&mut self, place: &BoxPlace, [top, left, bottom, right]: &[Option<Band>; 4]) {
+        if [top, left, bottom, right]
+            .iter()
+            .filter_map(|b| b.as_ref())
+            .any(|b| b.border().piece.is_some())
+        {
+            self.box_pieces_with_art(place, [top, left, bottom, right]);
+            return;
+        }
         let (left_ref, right_ref) = (left.as_ref(), right.as_ref());
         for across in [top.as_ref(), bottom.as_ref()].into_iter().flatten() {
             let number = self.items.len();
@@ -1129,6 +1138,125 @@ impl Layout<'_> {
         }
     }
 
+    /// Paints a spaced cell box that has at least one piece border (`wave`, `doubleWave`,
+    /// `dashDotStroked`): delegates the piece sides to [`piece_borders::piece_items`] and draws any
+    /// remaining non-piece sides cleanly around them.
+    fn box_pieces_with_art(
+        &mut self,
+        place: &BoxPlace,
+        [top, left, bottom, right]: [&Option<Band>; 4],
+    ) {
+        let piece_of = |band: &Option<Band>| {
+            let border = band.as_ref()?.border();
+            let (style, size) = border.piece?;
+            Some(PieceSide {
+                style,
+                size,
+                space: border.space,
+                color: border.color,
+            })
+        };
+        let sides = Edges {
+            left: piece_of(left),
+            top: piece_of(top),
+            right: piece_of(right),
+            bottom: piece_of(bottom),
+        };
+        let edges = Edges {
+            left: left.as_ref().map_or(place.left, Band::start),
+            top: top.as_ref().map_or(place.top, Band::start),
+            right: right.as_ref().map_or(place.right, Band::end),
+            bottom: bottom.as_ref().map_or(place.bottom, Band::end),
+        };
+        let widths = Edges {
+            left: left.as_ref().map_or(Length::ZERO, Band::width),
+            top: top.as_ref().map_or(Length::ZERO, Band::width),
+            right: right.as_ref().map_or(Length::ZERO, Band::width),
+            bottom: bottom.as_ref().map_or(Length::ZERO, Band::width),
+        };
+        let mut piece_out = Vec::new();
+        let missing = piece_borders::piece_items(
+            &sides,
+            (edges, widths),
+            &self.device,
+            self.context.art,
+            &mut piece_out,
+        );
+        for item in piece_out {
+            self.items.push(item);
+        }
+        for (style, size) in missing {
+            self.push_missing_pieces(style, size);
+        }
+        let (left_ref, right_ref) = (left.as_ref(), right.as_ref());
+        for across in [top.as_ref(), bottom.as_ref()]
+            .into_iter()
+            .flatten()
+            .filter(|b| b.border().piece.is_none())
+        {
+            let number = self.items.len();
+            self.band_across_left_and_middle(
+                (across, number),
+                (edges.left, edges.right),
+                (left_ref, right_ref),
+                &[],
+            );
+            self.band_across_right((across, number), right_ref);
+        }
+        let from = top.as_ref().map_or(edges.top, Band::end);
+        let to = bottom.as_ref().map_or(edges.bottom, Band::start);
+        for side in [left_ref, right_ref]
+            .into_iter()
+            .flatten()
+            .filter(|b| b.border().piece.is_none())
+        {
+            self.box_band_side(side, (from, to));
+        }
+    }
+
+    /// Records a [`Warning::BorderPiecesNotDrawn`] warning for a missing piece border mask.
+    fn push_missing_pieces(&mut self, style: PieceStyle, size: u32) {
+        self.output
+            .warnings
+            .push(crate::Warning::BorderPiecesNotDrawn {
+                style: style.name(),
+                size,
+            });
+    }
+
+    /// Pushes one strip of a piece border (`style`, `eighths`) covering `piece` in `direction`, or
+    /// records a missing-piece warning when the mask store lacks it.
+    fn push_piece_rect(
+        &mut self,
+        border: Border,
+        (style, eighths): (PieceStyle, u32),
+        piece: &Rect,
+        direction: Direction,
+    ) {
+        let edges = Edges {
+            left: piece.x,
+            top: piece.y,
+            right: piece.x + piece.width,
+            bottom: piece.y + piece.height,
+        };
+        let side = PieceSide {
+            style,
+            size: eighths,
+            space: border.space,
+            color: border.color,
+        };
+        match piece_borders::piece_strip(
+            side,
+            edges,
+            direction == Direction::Across,
+            &self.device,
+            self.context.art,
+        ) {
+            Some(item) => self.items.push(item),
+            None => self.push_missing_pieces(style, eighths),
+        }
+    }
+
     /// Pushes one piece of a spaced box or outline band, dashing it in `direction` when the target
     /// draws table dashes for `border.dash`. Solid pieces deduplicate when `dedup` is true.
     fn push_box_piece(
@@ -1138,6 +1266,10 @@ impl Layout<'_> {
         direction: Direction,
         dedup: bool,
     ) {
+        if let Some(spec) = border.piece {
+            self.push_piece_rect(border, spec, &piece, direction);
+            return;
+        }
         let dash = decisions::table_dash(&self.context.quirks, border.dash);
         if dash.is_none() {
             if dedup {
@@ -1173,6 +1305,10 @@ impl Layout<'_> {
     /// Adds a solid corner rectangle unconditionally (without line deduplication, since crossed
     /// corners paint the same square once per meeting side).
     fn push_corner_rect(&mut self, border: Border, rect: Rect, number: usize) {
+        if let Some(spec) = border.piece {
+            self.push_piece_rect(border, spec, &rect, Direction::Across);
+            return;
+        }
         let mark = LineMark {
             dash: None,
             side: Some((number, border)),
@@ -2176,6 +2312,51 @@ impl Layout<'_> {
     }
 
     /// Splits the lines from item `from` on at their junctions, as
+    /// Paints one kept cut segment `piece` of `line` in `direction`, either as a tiled piece
+    /// border strip or as a solid/dashed rectangle; returns `true` when the dashed-items limit
+    /// was reached.
+    fn emit_split_piece(
+        &mut self,
+        (line, piece, direction): (&DrawnLine, Edges<Length>, Direction),
+        (cell_cuts, lead): (&[CellCut], Option<Length>),
+        (held, painted_so_far): (usize, &mut usize),
+        placed: &mut Vec<(Edges<Length>, Direction, Item)>,
+    ) -> bool {
+        if let Some((style, size)) = line.piece() {
+            let ps = PieceSide {
+                style,
+                size,
+                space: Length::ZERO,
+                color: Color::Rgb([line.color.r, line.color.g, line.color.b]),
+            };
+            match piece_borders::piece_strip(
+                ps,
+                piece,
+                direction == Direction::Across,
+                &self.device,
+                self.context.art,
+            ) {
+                Some(item) => {
+                    *painted_so_far += painted(&item);
+                    placed.push((piece, direction, item));
+                }
+                None => self.push_missing_pieces(style, size),
+            }
+            return false;
+        }
+        let piece = started(piece, (line, direction), (cell_cuts, lead));
+        let (item, limited) = drawn_piece(
+            piece,
+            (line.dash, line.color),
+            direction,
+            held + *painted_so_far,
+        );
+        *painted_so_far += painted(&item);
+        placed.push((piece, direction, item));
+        limited
+    }
+
+    /// Splits a row's borders at crossings and draws them in Word's order. Same as
     /// [`Self::split_at_junctions`] does, where the items from `down` on are ends of vertical
     /// lines through a line across, which run down whatever their shape ([`by_direction`]).
     fn split_lines_at_junctions(
@@ -2209,11 +2390,8 @@ impl Layout<'_> {
         let order = SquareOrder::of(&squares);
         let rooms: Vec<Junction> = cell_cuts.iter().map(|cell_cut| cell_cut.room).collect();
         let dashed_order = SquareOrder::of(&[squares.as_slice(), &rooms].concat());
-        // The items of the page before the row's lines, for the limit of the dashes.
         let held = self.items.count_before(from);
-        // Each piece and square with its edges and the way its line runs.
         let mut placed: Vec<(Edges<Length>, Direction, Item)> = Vec::new();
-        // The items that the pieces so far paint, for the limit of the dashes.
         let mut painted_so_far = 0;
         let mut whole = false;
         for (lines, direction) in [(&horizontal, Direction::Across), (&drawn, Direction::Down)] {
@@ -2224,20 +2402,16 @@ impl Layout<'_> {
                     &order
                 };
                 let side = line.side.map(|(number, _)| number);
-                let kept = cut(line.edges, order, direction)
+                for piece in cut(line.edges, order, direction)
                     .into_iter()
-                    .filter(|&piece| joints::keeps(&joints, side, piece));
-                for piece in kept {
-                    let piece = started(piece, (line, direction), (&cell_cuts, lead));
-                    let (item, limited) = drawn_piece(
-                        piece,
-                        (line.dash, line.color),
-                        direction,
-                        held + painted_so_far,
+                    .filter(|&piece| joints::keeps(&joints, side, piece))
+                {
+                    whole |= self.emit_split_piece(
+                        (line, piece, direction),
+                        (&cell_cuts, lead),
+                        (held, &mut painted_so_far),
+                        &mut placed,
                     );
-                    whole |= limited;
-                    painted_so_far += painted(&item);
-                    placed.push((piece, direction, item));
                 }
             }
         }
@@ -2247,7 +2421,16 @@ impl Layout<'_> {
                 limit: crate::warnings::Limit::DashedItems,
             });
         }
-        placed.extend(placed_squares(&squares, &cell_cuts, &joints));
+        let mut missing_pieces = Vec::new();
+        placed.extend(placed_squares(
+            &squares,
+            &cell_cuts,
+            &joints,
+            (&self.device, self.context.art, &mut missing_pieces),
+        ));
+        for (style, size) in missing_pieces {
+            self.push_missing_pieces(style, size);
+        }
         if owned {
             in_drawing_order(&mut placed);
         }
@@ -2632,6 +2815,12 @@ struct DrawnLine {
     closing: bool,
 }
 
+impl DrawnLine {
+    fn piece(self) -> Option<(PieceStyle, u32)> {
+        self.side.and_then(|(_, border)| border.piece)
+    }
+}
+
 /// A cut of a dashed line across where it passes from one cell to the next ([`cell_cuts`]): the
 /// room that [`cut`] cuts the line at, and the square drawn for it, at whose end the piece after
 /// the pass starts ([`started`]).
@@ -2649,6 +2838,7 @@ struct Junction {
     color: Rgb,
     count: usize,
     sides: (Option<usize>, Option<usize>),
+    piece: Option<(PieceStyle, u32, bool)>,
 }
 
 /// The lines across and the lines down of `lines`, the rectangles of the items from `from` on
@@ -2711,8 +2901,8 @@ fn joined(mut lines: Vec<DrawnLine>) -> Vec<DrawnLine> {
         let b = line.edges;
         match out.last_mut() {
             Some(last)
-                if (last.color, last.dash, last.closing)
-                    == (line.color, line.dash, line.closing)
+                if (last.color, last.dash, last.closing, last.piece())
+                    == (line.color, line.dash, line.closing, line.piece())
                     && (last.edges.top, last.edges.bottom) == (b.top, b.bottom)
                     && b.left <= last.edges.right =>
             {
@@ -2737,7 +2927,7 @@ fn drawn_once(lines: &[DrawnLine]) -> Vec<DrawnLine> {
     for &line in lines {
         let b = line.edges;
         let places = alike
-            .entry((b.left, b.right, line.color, line.dash))
+            .entry((b.left, b.right, line.color, line.dash, line.piece()))
             .or_default();
         let on = places
             .iter()
@@ -2843,6 +3033,7 @@ fn cell_cuts(
                 color: after.color,
                 count: 1,
                 sides: (None, None),
+                piece: None,
             };
             let shift = lead.filter(|_| after.closing).unwrap_or(Length::ZERO);
             let square = Junction {
@@ -2922,10 +3113,10 @@ fn junctions(
             });
             let v_ends = (j.top <= v.top && !runs_on) || j.bottom >= v.bottom;
             let ends = usize::from(h_ends) + usize::from(v_ends);
-            let (edges, color) = if single_across && single {
+            let (edges, color, piece) = if single_across && single {
                 owned_square((line, down), j, (h_ends, v_ends))
             } else {
-                (j, line.color)
+                (j, line.color, line.piece().map(|(s, sz)| (s, sz, true)))
             };
             squares.push(Junction {
                 edges,
@@ -2935,6 +3126,7 @@ fn junctions(
                     line.side.map(|(number, _)| number),
                     down.side.map(|(number, _)| number),
                 ),
+                piece,
             });
         }
     }
@@ -2944,30 +3136,47 @@ fn junctions(
 /// The junction squares `squares`, and the square of each cut at a cell of `cell_cuts`, which
 /// has no sides and keeps its line's color, each with its edges as often as it is drawn, but
 /// none that the joints `joints` of a nested table leave out ([`joints::square_color`]).
-fn placed_squares<'a>(
-    squares: &'a [Junction],
-    cell_cuts: &'a [CellCut],
-    joints: &'a [joints::Joint],
-) -> impl Iterator<Item = (Edges<Length>, Direction, Item)> + 'a {
-    squares
+fn placed_squares(
+    squares: &[Junction],
+    cell_cuts: &[CellCut],
+    joints: &[joints::Joint],
+    (device, art, missing): (&Device, &crate::ArtPictures, &mut Vec<(PieceStyle, u32)>),
+) -> Vec<(Edges<Length>, Direction, Item)> {
+    let mut out = Vec::new();
+    for square in squares
         .iter()
         .chain(cell_cuts.iter().map(|cell_cut| &cell_cut.square))
-        .filter_map(|square| {
-            let color = joints::square_color(joints, square)?;
-            let b = square.edges;
-            let rect = Item::Rect(Rect {
+    {
+        let Some(color) = joints::square_color(joints, square) else {
+            continue;
+        };
+        let b = square.edges;
+        let item = if let Some((style, size, across)) = square.piece {
+            let ps = PieceSide {
+                style,
+                size,
+                space: Length::ZERO,
+                color: Color::Rgb([color.r, color.g, color.b]),
+            };
+            let Some(item) = piece_borders::piece_strip(ps, b, across, device, art) else {
+                missing.push((style, size));
+                continue;
+            };
+            item
+        } else {
+            Item::Rect(Rect {
                 x: b.left,
                 y: b.top,
                 width: b.width(),
                 height: b.height(),
                 color,
-            });
-            Some(std::iter::repeat_n(
-                (b, Direction::Across, rect),
-                square.count,
-            ))
-        })
-        .flatten()
+            })
+        };
+        for _ in 0..square.count {
+            out.push((b, Direction::Across, item.clone()));
+        }
+    }
+    out
 }
 
 /// Puts the pieces and the junction squares of a row's lines `placed`, each with its edges and
@@ -3013,7 +3222,7 @@ fn owned_square(
     (across, down): (&DrawnLine, &DrawnLine),
     crossing: Edges<Length>,
     (across_ends, down_ends): (bool, bool),
-) -> (Edges<Length>, Rgb) {
+) -> (Edges<Length>, Rgb, Option<(PieceStyle, u32, bool)>) {
     let thick = across.edges.height();
     let wide = down.edges.width();
     let down_owns = match (across_ends, down_ends) {
@@ -3022,12 +3231,24 @@ fn owned_square(
         _ => false,
     };
     if down_owns {
-        (crossing, down.color)
+        (
+            crossing,
+            down.color,
+            down.piece().map(|(s, sz)| (s, sz, false)),
+        )
     } else if across_ends {
-        (crossing, across.color)
+        (
+            crossing,
+            across.color,
+            across.piece().map(|(s, sz)| (s, sz, true)),
+        )
     } else {
         let right = (crossing.left + thick).min(across.edges.right);
-        (Edges { right, ..crossing }, across.color)
+        (
+            Edges { right, ..crossing },
+            across.color,
+            across.piece().map(|(s, sz)| (s, sz, true)),
+        )
     }
 }
 
@@ -3170,6 +3391,9 @@ fn table_band_width(device: &Device, border: Border) -> Length {
 /// outline: each rounded to whole device dots via [`Device::table_line_thickness`], keeping
 /// zero-width touching gaps of 3-D borders at zero.
 fn table_drawn_parts(device: &Device, border: Border) -> Vec<Length> {
+    if let Some((style, size)) = border.piece {
+        return vec![device.dots(style.band_and_tile(size).0)];
+    }
     let touches = border.touches();
     border
         .parts

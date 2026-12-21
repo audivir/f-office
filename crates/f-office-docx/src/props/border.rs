@@ -36,6 +36,9 @@ pub struct Border {
     /// two shades ([`Border::in_shade`]): `None` for every other style, and for a side that is
     /// read without it, such as a paragraph's.
     pub(crate) depth: Option<Depth>,
+    /// Piece border style and original `w:sz` (in eighths of a point) for `wave`, `doubleWave`,
+    /// or `dashDotStroked` on a target that draws piece borders (`PicturePageBorders::Pieces`).
+    pub(crate) piece: Option<(PieceStyle, u32)>,
 }
 
 /// The style of a side of a border (`ST_Border`) as F-Office reads it: the style of its dashes
@@ -144,6 +147,7 @@ impl Border {
             dash: None,
             shadow: false,
             depth: None,
+            piece: None,
         }
     }
 
@@ -181,10 +185,14 @@ impl Border {
     /// (`BorderWidthUnit::WholeTwips`).
     #[must_use]
     pub fn in_whole_twips(self) -> Self {
+        if self.piece.is_some() {
+            return self;
+        }
         Self {
             dash: self.dash,
             shadow: self.shadow,
             depth: self.depth,
+            piece: self.piece,
             ..Self::new(self.parts.in_whole_twips(), self.space, self.color)
         }
     }
@@ -253,6 +261,7 @@ impl Border {
     pub(crate) fn draws_like(&self, other: &Border) -> bool {
         self.parts.line == other.parts.line
             && self.parts.style.unturned() == other.parts.style.unturned()
+            && self.piece == other.piece
     }
 
     /// Whether the side has the same line style as `other`, its lines and gaps across its width
@@ -318,6 +327,7 @@ impl Border {
                 dash: self.dash,
                 shadow: self.shadow,
                 depth: self.depth,
+                piece: self.piece,
                 ..Self::new(BorderParts::single(self.parts.line), self.space, self.color)
             }
         } else {
@@ -773,6 +783,15 @@ impl PieceStyle {
             ),
         }
     }
+
+    /// The layout width of a piece border style in twips, derived from its 600-dpi band width
+    /// rounded up to the next quarter point (`25 dots -> 3.00 pt`, `31 dots -> 3.75 pt`,
+    /// `43 dots -> 5.25 pt`).
+    pub(crate) fn layout_width(self, eighths: u32) -> Length {
+        let band_dots = self.band_and_tile(eighths).0;
+        let quarter_pts = (band_dots * 12 + 24) / 25;
+        Length::from_twips(quarter_pts * 5).unwrap_or(Length::ZERO)
+    }
 }
 
 /// The line styles of `ST_Border` that F-Office draws as their own lines. A target may draw
@@ -1194,8 +1213,27 @@ pub(crate) fn read_line_style(
 }
 
 /// Reads one side of a table's or a cell's borders, as [`read_border`] does, with the dashes,
-/// shadow flag, and depth of its style.
+/// shadow flag, piece style (`wave`, `doubleWave`, `dashDotStroked`), and depth of its style.
 pub(crate) fn read_table_border(reader: &mut PartReader, side: NodeId) -> Option<Border> {
+    if reader.border_styles().draws_pieces()
+        && let Some(style) = reader
+            .doc
+            .attribute(side, Some(W), "val")
+            .and_then(PieceStyle::of_name)
+    {
+        let eighths = u32::try_from(reader.whole_number(side, "sz").unwrap_or(0)).unwrap_or(0);
+        let line = Length::from_eighth_points(i64::from(eighths))?;
+        let space = Length::from_points(reader.whole_number(side, "space").unwrap_or(0))?;
+        let color = reader
+            .doc
+            .attribute(side, Some(W), "color")
+            .map_or(Color::Auto, super::color::parse_color);
+        let parts = BorderParts::new(LineStyle::Single, line, &[style.layout_width(eighths)]);
+        return Some(Border {
+            piece: Some((style, eighths)),
+            ..Border::new(parts, space, color)
+        });
+    }
     let dash = dash_of(reader.doc, side);
     let shadow = reader
         .doc

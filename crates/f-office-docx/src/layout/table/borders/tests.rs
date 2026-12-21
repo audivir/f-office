@@ -191,6 +191,7 @@ fn the_squares_near_a_line_hold_every_square_on_it() {
         color: Rgb::default(),
         count: 1,
         sides: (None, None),
+        piece: None,
     };
     let squares = [
         square(0, 0, 4),
@@ -863,4 +864,98 @@ fn spaced_table_with_shadowed_outline_and_cell_draws_black_shadows() {
         black_rects >= 6,
         "expected >= 6 black shadow rects, got {black_rects}"
     );
+}
+
+#[test]
+fn piece_table_borders_use_band_layout_widths_and_align_spaced_mixed_tops() {
+    use crate::layout::testing::{NORMAL, find, p, pass_with, table};
+    use crate::numbering::Numbering;
+    use crate::props::PieceStyle;
+
+    let widths = [
+        PieceStyle::Wave.layout_width(6),
+        PieceStyle::Wave.layout_width(12),
+        PieceStyle::Wave.layout_width(18),
+        PieceStyle::DoubleWave.layout_width(12),
+        PieceStyle::DashDotStroked.layout_width(18),
+    ];
+    let expected = [60, 75, 60, 105, 60].map(|t| Length::from_twips(t).unwrap());
+    assert_eq!(widths, expected);
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (profile.device(), profile.quirks());
+    let tc = |val: &str, sz: u32, label: &str| {
+        format!(
+            concat!(
+                r#"<w:tcPr><w:tcBorders>"#,
+                r#"<w:top w:val="{val}" w:sz="{sz}" w:space="0" w:color="2F5496"/>"#,
+                r#"<w:left w:val="{val}" w:sz="{sz}" w:space="0" w:color="2F5496"/>"#,
+                r#"<w:bottom w:val="{val}" w:sz="{sz}" w:space="0" w:color="2F5496"/>"#,
+                r#"<w:right w:val="{val}" w:sz="{sz}" w:space="0" w:color="2F5496"/>"#,
+                r#"</w:tcBorders></w:tcPr>{}"#
+            ),
+            p(label),
+            val = val,
+            sz = sz,
+        )
+    };
+    let c1 = tc("wave", 12, "A");
+    let c2 = tc("doubleWave", 12, "B");
+    let c3 = tc("dashDotStroked", 18, "C");
+    let body = table(
+        r#"<w:tblCellSpacing w:w="100" w:type="dxa"/>"#,
+        &[2800, 2800, 2800],
+        &[("", &[&c1, &c2, &c3])],
+    );
+    let out = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        target,
+    );
+    let ys = ['A', 'B', 'C'].map(|ch| find(&out.list, ch).2);
+    assert_eq!(ys[0], ys[1]);
+    assert_eq!(ys[1], ys[2]);
+    let missing = out
+        .warnings
+        .iter()
+        .filter(|(w, _)| matches!(w, crate::Warning::BorderPiecesNotDrawn { .. }))
+        .count();
+    assert_eq!(missing, 3);
+}
+
+#[test]
+fn piece_table_borders_widen_collapsed_rows_over_single_borders() {
+    use crate::layout::testing::{NORMAL, find, p, pass_with, table};
+    use crate::numbering::Numbering;
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let target = (profile.device(), profile.quirks());
+    let run = |val: &str| {
+        let bdr = format!(
+            concat!(
+                r#"<w:tblBorders>"#,
+                r#"<w:top w:val="{val}" w:sz="12" w:space="0" w:color="7030A0"/>"#,
+                r#"<w:left w:val="{val}" w:sz="12" w:space="0" w:color="7030A0"/>"#,
+                r#"<w:bottom w:val="{val}" w:sz="12" w:space="0" w:color="7030A0"/>"#,
+                r#"<w:right w:val="{val}" w:sz="12" w:space="0" w:color="7030A0"/>"#,
+                r#"</w:tblBorders>"#,
+            ),
+            val = val,
+        );
+        let body = table(&bdr, &[4000], &[("", &[&p("A")])]) + &p("Z");
+        pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list
+    };
+    let single = run("single");
+    let double_wave = run("doubleWave");
+    assert!(find(&double_wave, 'A').1 > find(&single, 'A').1);
+    assert!(find(&double_wave, 'Z').2 > find(&single, 'Z').2);
 }

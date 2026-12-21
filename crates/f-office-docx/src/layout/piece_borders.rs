@@ -96,6 +96,62 @@ pub(super) fn piece_items(
     missing
 }
 
+/// Draws a single horizontal or vertical strip (or corner square) of a piece border (`side`)
+/// covering `rect` on `device`, wrapped in a [`GroupPlaces::Points`] group. Returns `None` if
+/// `pictures` lacks a mask for any piece in the strip.
+pub(super) fn piece_strip(
+    side: PieceSide,
+    rect: Edges<Length>,
+    across: bool,
+    device: &Device,
+    pictures: &ArtPictures,
+) -> Option<Item> {
+    let dots = |length: Length| device.count(length, Rounding::HalfUp);
+    let (band, tile) = side.style.band_and_tile(side.size);
+    let (start, end, cross) = if across {
+        (dots(rect.left), dots(rect.right), dots(rect.top))
+    } else {
+        (dots(rect.top), dots(rect.bottom), dots(rect.left))
+    };
+    if end <= start {
+        return None;
+    }
+    let run = PieceRun {
+        side,
+        band_and_tile: (band, tile),
+        across,
+        outer: (cross, true),
+        ends: (
+            End {
+                outer: start,
+                width: 0,
+                same: false,
+            },
+            End {
+                outer: end,
+                width: 0,
+                same: false,
+            },
+        ),
+        owns: (false, false),
+    };
+    let items: Option<Vec<Item>> = tiles((start, end), tile)
+        .map(|piece| {
+            let mask = pictures.piece_mask(&run.key(piece))?;
+            Some(run.item(piece, mask, device))
+        })
+        .collect();
+    let items = items?;
+    (!items.is_empty()).then(|| {
+        Item::Group(Group {
+            items,
+            clip: None,
+            places: GroupPlaces::Points,
+            opacity: Opacity::FULL,
+        })
+    })
+}
+
 /// A side's style with its band and full piece in device dots.
 type Band = (PieceStyle, (i64, i64));
 
