@@ -156,12 +156,17 @@ fn find_plain_segment_end(
 }
 
 fn has_comment_boundary(doc: &DocModel, cp: u32) -> bool {
-    doc.comments
-        .iter()
-        .any(|c| c.range_start_cp == cp || c.range_end_cp == cp)
+    doc.bookmark_cps.binary_search(&cp).is_ok()
+        || doc
+            .comments
+            .iter()
+            .any(|c| c.range_start_cp == cp || c.range_end_cp == cp)
 }
 
 fn emit_comment_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
+    if doc.bookmark_cps.binary_search(&cp).is_ok() {
+        emit_bookmark_boundaries(xml, doc, cp);
+    }
     for c in &doc.comments {
         if c.range_end_cp == cp && c.range_start_cp < cp {
             let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
@@ -177,7 +182,31 @@ fn emit_comment_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
     }
 }
 
+fn emit_bookmark_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
+    for b in &doc.bookmarks {
+        if b.end_cp == cp && b.start_cp < cp {
+            let _ = write!(xml, "<w:bookmarkEnd w:id=\"{}\"/>", b.id);
+        }
+    }
+    for b in &doc.bookmarks {
+        if b.start_cp == cp {
+            let _ = write!(
+                xml,
+                "<w:bookmarkStart w:id=\"{}\" w:name=\"{}\"/>",
+                b.id,
+                escaped(&b.name)
+            );
+            if b.end_cp == cp {
+                let _ = write!(xml, "<w:bookmarkEnd w:id=\"{}\"/>", b.id);
+            }
+        }
+    }
+}
+
 pub(crate) fn emit_comment_ends_at(xml: &mut String, doc: &DocModel, cp: u32) {
+    if doc.bookmark_cps.binary_search(&cp).is_ok() {
+        emit_bookmark_boundaries(xml, doc, cp);
+    }
     for c in &doc.comments {
         if c.range_end_cp == cp && c.range_start_cp < cp {
             let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
@@ -680,9 +709,15 @@ fn emit_run_char(
             emit_control_elem(xml, pc.ch);
         }
         '(' if !is_del && props.symbol.is_some() => {
-            emit_symbol_char(xml, doc, (rpr, props.symbol), (opened, pending), is_del);
+            emit_symbol_char(
+                xml,
+                doc,
+                (pc.cp, rpr, props.symbol),
+                (opened, pending),
+                (is_del, in_main_story),
+            );
         }
-        CHAR_INLINE_PIC if props.spec && !is_del => {
+        CHAR_INLINE_PIC if props.spec && !is_del && props.vanish != Some(ToggleVal::On) => {
             emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {
@@ -735,10 +770,13 @@ fn emit_plain_run_char(
 fn emit_symbol_char(
     xml: &mut String,
     doc: &DocModel,
-    (rpr, symbol): (&str, Option<(u16, u16)>),
+    (cp, rpr, symbol): (u32, &str, Option<(u16, u16)>),
     (opened, pending): (&mut bool, &mut String),
-    is_del: bool,
+    (is_del, in_main_story): (bool, bool),
 ) {
+    if in_main_story && !is_del {
+        emit_note_ref(xml, doc, cp, true, (opened, pending), rpr, false);
+    }
     if let Some((ftc, ch_code)) = symbol {
         open_run(xml, rpr, opened);
         flush_text(xml, pending, is_del);

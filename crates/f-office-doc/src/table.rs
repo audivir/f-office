@@ -77,6 +77,7 @@ pub(crate) struct CellDef {
     pub(crate) vert_align: u8,
     pub(crate) no_wrap: bool,
     pub(crate) fit_text: bool,
+    pub(crate) hide_mark: bool,
     pub(crate) pref_width: Option<TableWidth>,
     pub(crate) text_dir: Option<&'static str>,
     pub(crate) margins: CellMargins,
@@ -280,7 +281,7 @@ impl TableRowProps {
             0xD61A..=0xD61D => self.apply_cell_border_colors(sprm.opcode, op),
             0xD620 | 0xD62F => push_cell_border_op(borders, sprm.opcode == 0xD62F, op),
             0xD635 => self.apply_cell_width(op),
-            0xD642 => self.apply_cell_fit_text(op),
+            0xD642 => self.apply_cell_hide_mark(op),
             0xD660 => self.shading = parse_shd_new(op, 0),
             0xD609 => self.apply_shd_80(op),
             0xD612 | 0xD60C | 0xD670 => self.apply_shd_new(op),
@@ -332,18 +333,18 @@ impl TableRowProps {
         }
     }
 
-    fn apply_cell_fit_text(&mut self, op: &[u8]) {
+    fn apply_cell_hide_mark(&mut self, op: &[u8]) {
         let (Ok(first), Ok(lim), Ok(val)) = (
-            read_u8(op, 0, "TCellFitText itcFirst"),
-            read_u8(op, 1, "TCellFitText itcLim"),
-            read_u8(op, 2, "TCellFitText fFitText"),
+            read_u8(op, 0, "TCellFHideMark itcFirst"),
+            read_u8(op, 1, "TCellFHideMark itcLim"),
+            read_u8(op, 2, "TCellFHideMark fHideMark"),
         ) else {
             return;
         };
         let start = usize::from(first);
         let end = usize::from(lim).min(self.cells.len());
         for cell in self.cells.get_mut(start..end).into_iter().flatten() {
-            cell.fit_text = val != 0;
+            cell.hide_mark = val != 0;
         }
     }
 
@@ -485,6 +486,7 @@ fn parse_tc80(op: &[u8], off: usize, width: i16) -> CellDef {
         _ => VertMerge::None,
     };
     cell.vert_align = u8::try_from((grf >> 7) & 0x0003).unwrap_or(0);
+    cell.fit_text = (grf & 0x1000) != 0;
     cell.no_wrap = (grf & 0x2000) != 0;
     cell.text_dir = match (grf >> 2) & 0x0007 {
         0x01 => Some("tbRl"),

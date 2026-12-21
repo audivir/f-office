@@ -642,6 +642,9 @@ fn emit_tc_def_props(inner: &mut String, d: &CellDef) {
     if let Some(va) = ooxml_valign(d.vert_align) {
         let _ = write!(inner, "<w:vAlign w:val=\"{va}\"/>");
     }
+    if d.hide_mark {
+        inner.push_str("<w:hideMark/>");
+    }
 }
 
 fn emit_table_borders(xml: &mut String, b: &TableBorders) {

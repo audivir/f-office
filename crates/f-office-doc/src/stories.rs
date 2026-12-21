@@ -276,6 +276,51 @@ pub(crate) fn parse_comments(
     Ok(out)
 }
 
+/// One document bookmark range (`SttbfBkmk` + `PlcfBkf` + `PlcfBkl`, `[MS-DOC]` section 2.8.8).
+#[derive(Clone, Debug)]
+pub(crate) struct BookmarkEntry {
+    pub(crate) id: usize,
+    pub(crate) name: String,
+    pub(crate) start_cp: u32,
+    pub(crate) end_cp: u32,
+}
+
+/// Parses document bookmarks from `SttbfBkmk`, `PlcfBkf`, and `PlcfBkl`.
+pub(crate) fn parse_bookmarks(
+    sttbf_bkmk: &[u8],
+    starts: &[u8],
+    ends: &[u8],
+) -> Result<Vec<BookmarkEntry>, Error> {
+    let names = parse_sttbf_rmark(sttbf_bkmk)?;
+    if names.is_empty() || starts.len() < 4 + 4 + BKF_SIZE {
+        return Ok(Vec::new());
+    }
+    let stride = 4 + BKF_SIZE;
+    if !(starts.len() - 4).is_multiple_of(stride) {
+        return Ok(Vec::new());
+    }
+    let count = (starts.len() - 4) / stride;
+    let bkf_base = (count + 1) * 4;
+    let end_cps = parse_plc_cps(ends, 0)?;
+
+    let mut out = Vec::with_capacity(count.min(names.len()));
+    for (i, name) in names.into_iter().take(count).enumerate() {
+        if name.is_empty() {
+            continue;
+        }
+        let start_cp = read_u32(starts, i * 4, "PlcfBkf cp")?;
+        let ibkl = usize::from(read_u16(starts, bkf_base + i * BKF_SIZE, "FBKF ibkl")?);
+        let end_cp = end_cps.get(ibkl).copied().unwrap_or(start_cp).max(start_cp);
+        out.push(BookmarkEntry {
+            id: out.len(),
+            name,
+            start_cp,
+            end_cp,
+        });
+    }
+    Ok(out)
+}
+
 fn parse_atrd_initials(atrd: &[u8]) -> Result<String, Error> {
     let cch = usize::from(read_u16(atrd, 0, "ATRD initials cch")?).min(9);
     let raw = slice(atrd, 2, cch * 2, "ATRD initials chars")?;

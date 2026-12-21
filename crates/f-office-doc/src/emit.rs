@@ -22,7 +22,7 @@ use crate::sprm::{
     ooxml_doc_grid_type, ooxml_jc, ooxml_pgn_fmt, ooxml_sect_type, ooxml_sect_vjc,
     ooxml_text_alignment,
 };
-use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
+use crate::stories::{BookmarkEntry, CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
 use crate::table::CellBorders;
 
@@ -53,6 +53,8 @@ pub(crate) struct DocModel {
     pub(crate) footnotes: Vec<NoteEntry>,
     pub(crate) endnotes: Vec<NoteEntry>,
     pub(crate) comments: Vec<CommentEntry>,
+    pub(crate) bookmarks: Vec<BookmarkEntry>,
+    pub(crate) bookmark_cps: Vec<u32>,
     pub(crate) rmark_authors: Vec<String>,
     pub(crate) dop: DocProps,
     pub(crate) drawings: DrawingStore,

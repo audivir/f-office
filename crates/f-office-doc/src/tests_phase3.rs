@@ -1091,6 +1091,8 @@ fn build_colored_shaded_row_papx() -> Vec<u8> {
     tdef.extend_from_slice(&0i16.to_le_bytes());
     tdef.extend_from_slice(&3000i16.to_le_bytes());
     tdef.resize(tdef.len() + 20, 0);
+    // Set TC80.tcgrf bit 12 (0x1000 = fFitText) on cell 0
+    tdef[5..7].copy_from_slice(&0x1000u16.to_le_bytes());
     for side in 0..4usize {
         let off = 5 + 4 + side * 4;
         if let Some(slot) = tdef.get_mut(off..off + 4) {
@@ -1197,6 +1199,7 @@ fn emits_formcheckbox_field_rpr_spec_free_sym_and_table_border_shading_sprms() -
         "<w:top w:val=\"single\" w:sz=\"6\" w:space=\"0\" w:color=\"332211\"/>",
         "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"EEFFEE\"/>",
         "<w:tcFitText/>",
+        "<w:hideMark/>",
         "<w:pgBorders w:zOrder=\"back\" w:display=\"firstPage\" w:offsetFrom=\"page\">",
     ] {
         assert!(xml.contains(needle), "missing {needle} in {xml}");

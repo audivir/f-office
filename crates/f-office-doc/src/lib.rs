@@ -54,8 +54,8 @@ use lists::NumberingTable;
 use odraw::{DrawingStore, FloatAnchor, TextboxStory, parse_plc_spa, parse_plc_txbx};
 use piece::PieceTable;
 use stories::{
-    CommentEntry, HeaderFooterStory, NoteEntry, parse_atn_owners, parse_comments, parse_notes,
-    parse_plcf_hdd, parse_sttbf_rmark,
+    BookmarkEntry, CommentEntry, HeaderFooterStory, NoteEntry, parse_atn_owners, parse_bookmarks,
+    parse_comments, parse_notes, parse_plcf_hdd, parse_sttbf_rmark,
 };
 use styles::StyleSheet;
 
@@ -123,6 +123,8 @@ fn parse_doc_model(
         footnotes: aux.footnotes,
         endnotes: aux.endnotes,
         comments: aux.comments,
+        bookmarks: aux.bookmarks,
+        bookmark_cps: aux.bookmark_cps,
         rmark_authors: aux.rmark_authors,
         dop: media.dop,
         drawings: media.drawings,
@@ -186,6 +188,8 @@ struct ParsedAux {
     footnotes: Vec<NoteEntry>,
     endnotes: Vec<NoteEntry>,
     comments: Vec<CommentEntry>,
+    bookmarks: Vec<BookmarkEntry>,
+    bookmark_cps: Vec<u32>,
     rmark_authors: Vec<String>,
 }
 
@@ -228,6 +232,18 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
     } else {
         Vec::new()
     };
+    let bookmarks = parse_bookmarks(
+        a.sttbf_bkmk.slice(table_stm, "FIB SttbfBkmk range")?,
+        a.plcf_bkf.slice(table_stm, "FIB PlcfBkf range")?,
+        a.plcf_bkl.slice(table_stm, "FIB PlcfBkl range")?,
+    )?;
+    let mut bookmark_cps = Vec::with_capacity(bookmarks.len() * 2);
+    for b in &bookmarks {
+        bookmark_cps.push(b.start_cp);
+        bookmark_cps.push(b.end_cp);
+    }
+    bookmark_cps.sort_unstable();
+    bookmark_cps.dedup();
     let rmark_authors = parse_sttbf_rmark(a.sttbf_rmark.slice(table_stm, "FIB SttbfRMark range")?)?;
     Ok(ParsedAux {
         numbering,
@@ -235,6 +251,8 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
         footnotes,
         endnotes,
         comments,
+        bookmarks,
+        bookmark_cps,
         rmark_authors,
     })
 }
