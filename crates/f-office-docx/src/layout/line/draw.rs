@@ -2210,9 +2210,10 @@ impl Layout<'_> {
             + self.centered_middle.map_or(Length::ZERO, |middle| {
                 self.centered_shift(middle, run.face, &face)
             });
-        let span = run.span().unwrap_or((Length::ZERO, Length::ZERO));
+        let marked = self.marked_span(&run);
+        let span = marked.unwrap_or((Length::ZERO, Length::ZERO));
         if let Some(marks) = marks {
-            self.record_run_marks(&run, &face, origin, baseline, marks);
+            self.record_run_marks(&run, marked, &face, origin, baseline, marks);
             let strikes = rules::strike_lines(&self.device, &face, span, baseline);
             self.items.extend(strikes.into_iter().map(Item::Rect));
         }
@@ -2387,33 +2388,54 @@ impl Layout<'_> {
             .collect()
     }
 
-    /// Records `run`'s background fill and underline segments into `marks`. The underline also
-    /// runs under the run's spaces at the line's end where the target and the document's
-    /// settings say so ([`decisions::trailing_space_underline`]).
+    /// The span of `run`'s fills and lines: its extent, or, where the target and the document's
+    /// settings draw them under the spaces at the line's end
+    /// ([`decisions::trailing_space_underline`]), on to the end of its last space, but no
+    /// further than [`Self::trailing_space_limit`]. A run of such spaces alone that starts at
+    /// that limit or past it has none.
+    fn marked_span(&self, run: &RunBuilder) -> Option<(Length, Length)> {
+        let span = run.span();
+        if !decisions::trailing_space_underline(&self.context.quirks, self.settings.ul_trail_space)
+        {
+            return span;
+        }
+        let Some((first, last)) = run.lined_span() else {
+            return span;
+        };
+        let end = last.min(self.trailing_space_limit());
+        match span {
+            Some((start, visible)) => Some((start, visible.max(end))),
+            None => (self.device.snap(end) > self.device.snap(first)).then_some((first, end)),
+        }
+    }
+
+    /// How far right the fills and lines under the spaces at a line's end reach: to the inner
+    /// right edge of the table cell that holds the line, where its paragraphs' shading stops, or
+    /// else to the right edge of the line's column.
+    fn trailing_space_limit(&self) -> Length {
+        self.column
+            .cell_fill_edges
+            .map_or(self.column.left + self.column.width, |(_, right)| right)
+    }
+
+    /// Records `run`'s background fill and underline segments over `marked`, the span of its
+    /// fills and lines ([`Self::marked_span`]), and its border over its extent into `marks`.
     fn record_run_marks(
         &self,
         run: &RunBuilder,
+        marked: Option<(Length, Length)>,
         face: &Face,
         origin: &Origin,
         baseline: Length,
         marks: &mut rules::LineMarks,
     ) {
-        let lined = decisions::trailing_space_underline(
-            &self.context.quirks,
-            self.settings.ul_trail_space,
-        )
-        .then(|| run.lined_span())
-        .flatten();
-        let Some(span) = run.span() else {
-            // A run of spaces at the line's end only.
-            if let Some(lined) = lined {
-                self.record_run_underline(run, face, (lined, baseline), marks);
-            }
+        let Some(marked) = marked else {
             return;
         };
         let band = self.run_background_band(origin, baseline, face);
-        marks.push_background(face.background_fill(), span, band);
-        if let Some(id) = face.border_spec
+        marks.push_background(face.background_fill(), marked, band);
+        if let Some(span) = run.span()
+            && let Some(id) = face.border_spec
             && let Some(border) = self.shaper.run_border(id)
         {
             let descent = self.device.ceil(face.descent());
@@ -2436,7 +2458,7 @@ impl Layout<'_> {
         } else {
             marks.break_run_border();
         }
-        self.record_run_underline(run, face, (lined.unwrap_or(span), baseline), marks);
+        self.record_run_underline(run, face, (marked, baseline), marks);
     }
 
     /// Records the underline of `run` over `span` into `marks`, or its words' underlines, or a
