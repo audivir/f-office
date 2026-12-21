@@ -2186,7 +2186,7 @@ impl Layout<'_> {
         {
             self.top_bands(slots, (top, inner), from);
         }
-        self.part_diagonals(slots, span);
+        self.part_diagonals(slots, span, last);
         lines
     }
 

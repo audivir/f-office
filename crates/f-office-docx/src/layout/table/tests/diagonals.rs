@@ -1,11 +1,14 @@
 //! Table cell diagonal borders (`w:tl2br` and `w:tr2bl`).
 
-use f_office_paint::{Item, PathCommand, Point, Rgb};
+use f_office_paint::{
+    DisplayList, GroupPlaces, Item, Offset, PathCommand, Point, Rgb, Writer, WriterOffset,
+};
 use f_office_units::Length;
 
 use crate::layout::testing::{NORMAL, on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
 use crate::params;
+use crate::quirks::CheckBoxStrokes::MiddleLines;
 use crate::quirks::TableLines::RoundsCenters;
 
 const PURPLE: Rgb = Rgb {
@@ -83,13 +86,18 @@ fn layout_items(xml: &str, styles: &str) -> Vec<Item> {
     list.pages()[0].items().to_vec()
 }
 
-/// All `Item::Path` entries matching `color`, with their index in the display list.
+/// All diagonal `Item::Path` entries matching `color`, with their top-level index in the display
+/// list (unwrapping the placement group emitted by `stroke_diagonal`).
 fn paths_of(items: &[Item], color: Rgb) -> Vec<(usize, &[PathCommand])> {
     items
         .iter()
         .enumerate()
         .filter_map(|(idx, item)| match item {
             Item::Path(path) if path.color == color => Some((idx, path.commands.as_slice())),
+            Item::Group(group) => group.items.iter().find_map(|inner| match inner {
+                Item::Path(path) if path.color == color => Some((idx, path.commands.as_slice())),
+                _ => None,
+            }),
             _ => None,
         })
         .collect()
@@ -338,5 +346,148 @@ fn spaced_table_diagonal_connects_spaced_cell_inner_corners() {
         span_x > Length::from_points(158).expect("158 pt")
             && span_x < Length::from_points(166).expect("166 pt"),
         "expected spaced inner width ~161 pt"
+    );
+}
+
+#[test]
+fn diagonal_groups_take_page_offsets_on_middle_lines_target() {
+    let c0 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/>
+           <w:tcBorders><w:tl2br w:val="single" w:sz="12" w:color="C00000"/></w:tcBorders></w:tcPr>{}"#,
+        p("solid")
+    );
+    let c1 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/>
+           <w:tcBorders><w:tr2bl w:val="dashed" w:sz="12" w:color="2E75B6"/></w:tcBorders></w:tcPr>{}"#,
+        p("dashed")
+    );
+    let xml = table(
+        r#"<w:tblW w:w="3600" w:type="dxa"/>"#,
+        &[1800, 1800],
+        &[(r#"<w:trHeight w:val="400" w:hRule="exact"/>"#, &[&c0, &c1])],
+    );
+    let target = on_base_with(|profile| profile.with_variant(RoundsCenters).with_variant(MiddleLines));
+    let raw = pass_with(&xml, (NORMAL, None), None, Numbering::default(), target).list;
+    let raw_items = raw.pages()[0].items();
+    let solid_group = raw_items
+        .iter()
+        .find_map(|it| match it {
+            Item::Group(g) if matches!(g.places, GroupPlaces::MiddleLines { .. }) => Some(g),
+            _ => None,
+        })
+        .expect("solid diagonal in GroupPlaces::MiddleLines");
+    let dashed_group = raw_items
+        .iter()
+        .find_map(|it| match it {
+            Item::Group(g) if g.places == GroupPlaces::Points => Some(g),
+            _ => None,
+        })
+        .expect("dashed diagonal in GroupPlaces::Points");
+    assert_eq!(solid_group.items.len(), 1);
+    assert_eq!(dashed_group.items.len(), 1);
+    // Solid middle line has 2 endpoints before Writer::finish expands it.
+    let Item::Path(raw_solid) = &solid_group.items[0] else {
+        panic!("expected path inside MiddleLines group");
+    };
+    assert_eq!(raw_solid.commands.len(), 2);
+
+    // Writer::finish shifts both solid and dashed diagonals by the page offsets and expands
+    // the solid middle line to a 4-corner butt-capped quad.
+    let shift = Length::from_points(1).expect("1 pt");
+    let offset = WriterOffset::EveryPage(Offset::Share {
+        share: i64::MAX,
+        bias: shift.units(),
+        step: 1,
+    });
+    let mut unshifted = DisplayList::new(raw.pages().to_vec());
+    Writer::new(Length::from_units(1))
+        .expect("writer")
+        .finish(&mut unshifted);
+    let mut shifted = DisplayList::new(raw.pages().to_vec());
+    Writer::new(Length::from_units(1))
+        .expect("writer")
+        .with_horizontal_offset(offset)
+        .with_vertical_offset(offset)
+        .finish(&mut shifted);
+    let (u_min_x, u_min_y, _, _) = path_bounds(paths_of(unshifted.pages()[0].items(), RED)[0].1);
+    let (s_min_x, s_min_y, _, _) = path_bounds(paths_of(shifted.pages()[0].items(), RED)[0].1);
+    assert_eq!(s_min_x - u_min_x, shift);
+    assert_eq!(s_min_y - u_min_y, shift);
+    let (du_min_x, du_min_y, _, _) =
+        path_bounds(paths_of(unshifted.pages()[0].items(), BLUE)[0].1);
+    let (ds_min_x, ds_min_y, _, _) = path_bounds(paths_of(shifted.pages()[0].items(), BLUE)[0].1);
+    assert_eq!(ds_min_x - du_min_x, shift);
+    assert_eq!(ds_min_y - du_min_y, shift);
+}
+
+#[test]
+fn unmerged_last_row_diagonal_ends_at_drawn_bottom_border_while_vmerge_uses_snapped_bottom() {
+    // Choose a fractional exact height (447 twips = 22.35 pt) where snap(bottom) rounds to one
+    // device dot while bottom_parts(single sz=6) starts one dot lower (0.12 pt).
+    let r1c0 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:vMerge w:val="restart"/>
+           <w:tcBorders><w:tl2br w:val="single" w:sz="12" w:color="2E75B6"/></w:tcBorders></w:tcPr>{}"#,
+        p("vm")
+    );
+    let r1c1 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/></w:tcPr>{}"#,
+        p("r1c1")
+    );
+    let r2c0 = r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/><w:vMerge/></w:tcPr><w:p/>"#;
+    let r2c1 = format!(
+        r#"<w:tcPr><w:tcW w:w="1800" w:type="dxa"/>
+           <w:tcBorders><w:tl2br w:val="single" w:sz="12" w:color="C00000"/></w:tcBorders></w:tcPr>{}"#,
+        p("unmerged")
+    );
+    let xml = table(
+        r#"<w:tblW w:w="3600" w:type="dxa"/>
+           <w:tblBorders>
+             <w:top w:val="single" w:sz="6" w:color="404040"/>
+             <w:left w:val="single" w:sz="6" w:color="404040"/>
+             <w:bottom w:val="single" w:sz="6" w:color="404040"/>
+             <w:right w:val="single" w:sz="6" w:color="404040"/>
+             <w:insideH w:val="single" w:sz="4" w:color="A6A6A6"/>
+             <w:insideV w:val="single" w:sz="4" w:color="A6A6A6"/>
+           </w:tblBorders>"#,
+        &[1800, 1800],
+        &[
+            (
+                r#"<w:trHeight w:val="447" w:hRule="exact"/>"#,
+                &[&r1c0, &r1c1],
+            ),
+            (
+                r#"<w:trHeight w:val="447" w:hRule="exact"/>"#,
+                &[&r2c0, &r2c1],
+            ),
+        ],
+    );
+    let target = on_base_with(|profile| profile.with_variant(RoundsCenters).with_variant(MiddleLines));
+    let items = pass_with(&xml, (NORMAL, None), None, Numbering::default(), target)
+        .list
+        .pages()[0]
+        .items()
+        .to_vec();
+    let bottom_border_top = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.width > Length::from_points(50).expect("50 pt") => Some(r.y),
+            _ => None,
+        })
+        .max()
+        .expect("bottom border rect");
+    let unmerged_end_y = match paths_of(&items, RED)[0].1[1] {
+        PathCommand::LineTo(pt) => pt.y,
+        other => panic!("expected LineTo, got {other:?}"),
+    };
+    let vmerge_end_y = match paths_of(&items, BLUE)[0].1[1] {
+        PathCommand::LineTo(pt) => pt.y,
+        other => panic!("expected LineTo, got {other:?}"),
+    };
+    assert_eq!(unmerged_end_y, bottom_border_top);
+    assert!(
+        vmerge_end_y <= unmerged_end_y,
+        "vMerge bottom ({}) must not exceed drawn bottom border top ({})",
+        vmerge_end_y.units(),
+        unmerged_end_y.units()
     );
 }

@@ -13,12 +13,12 @@
 //! compound styles as a single stroke at the snapped line width.
 
 use f_office_paint::stroke::{self, StrokeCap};
-use f_office_paint::{FillRule, Item, PathItem, Point};
+use f_office_paint::{FillRule, Group, GroupPlaces, Item, Opacity, PathCommand, PathItem, Point};
 use f_office_units::{Edges, Length};
 
 use super::super::merges::Open;
 use super::super::{Diagonals, MergeAbove, Shape, Slot, width};
-use super::{CellSide, LinePart, RowTop, ShadedBox};
+use super::{CellSide, LinePart, RowTop, ShadedBox, has_shadow_or_space};
 use crate::layout::paragraph::box_corners::Band;
 use crate::layout::{Layout, decisions};
 use crate::params;
@@ -84,13 +84,17 @@ impl Layout<'_> {
 
     /// The inner corner box of `slot`'s cell in a row with top `top`, inner top `inner` (below
     /// the row's top border band), and bottom `bottom`: the rectangle whose opposite corners
-    /// `w:tl2br` and `w:tr2bl` connect.
+    /// `w:tl2br` and `w:tr2bl` connect. When `draws_bottom` is true for an unmerged cell in a
+    /// collapsed table with a plain single bottom border, its inner bottom edge is the top of
+    /// that drawn bottom border (`bottom_parts`) so the diagonal meets the cell's vertical
+    /// borders on the device grid.
     pub(in crate::layout::table) fn cell_diagonal_box(
         &self,
         slot: &Slot,
         top: RowTop,
         inner: Length,
         bottom: Length,
+        draws_bottom: bool,
     ) -> Edges<Length> {
         let (left, right) = self.cell_horizontal_inner(slot);
         let (top_y, bottom_y) = if let Some(gaps) = slot.gaps {
@@ -113,10 +117,20 @@ impl Layout<'_> {
                 (place.top + width(b.top), place.bottom - width(b.bottom))
             }
         } else {
-            (
-                self.top_line_dot(top, inner - top.at),
-                self.device.snap(bottom),
-            )
+            let bottom_y = draws_bottom
+                .then_some(slot.borders.bottom)
+                .flatten()
+                .filter(|&border| {
+                    !has_shadow_or_space(border) && self.device.whole_table_border(&border).is_none()
+                })
+                .and_then(|border| {
+                    self.bottom_parts(border, bottom)
+                        .into_iter()
+                        .map(|part| part.start)
+                        .min()
+                })
+                .unwrap_or_else(|| self.device.snap(bottom));
+            (self.top_line_dot(top, inner - top.at), bottom_y)
         };
         Edges {
             left,
@@ -127,13 +141,16 @@ impl Layout<'_> {
     }
 
     /// Draws the diagonal borders of all unmerged cells in `slots` and of all vertically merged
-    /// regions in `closed` that end in this row.
+    /// regions in `closed` that end in row `index` of `shape`.
     pub(in crate::layout::table) fn row_diagonals(
         &mut self,
+        (shape, index): (&Shape, usize),
         slots: &[Slot],
         (top, inner, bottom): (RowTop, Length, Length),
         closed: &[Open],
     ) {
+        let last = index + 1 == shape.grid.table.rows.len();
+        let spaced_below = shape.grid.spaced_below(index);
         for slot in slots {
             if slot.diagonals.is_empty()
                 || slot.merged_below
@@ -141,19 +158,22 @@ impl Layout<'_> {
             {
                 continue;
             }
-            let edges = self.cell_diagonal_box(slot, top, inner, bottom);
+            let draws_bottom = last || spaced_below || shape.grid.open_below(index, slot);
+            let edges = self.cell_diagonal_box(slot, top, inner, bottom, draws_bottom);
             self.draw_diagonals(slot.diagonals, edges);
         }
         for open in closed {
             let Some(diag) = open.diagonal else {
                 continue;
             };
+            // Word paints a vertically merged cell's diagonal inside the cell's clip rect,
+            // ending at the snapped row bottom rather than the bottom border's drawn top.
             let bottom_y = slots
                 .iter()
                 .find(|slot| slot.first == open.first)
                 .map_or_else(
                     || self.device.snap(bottom),
-                    |slot| self.cell_diagonal_box(slot, top, inner, bottom).bottom,
+                    |slot| self.cell_diagonal_box(slot, top, inner, bottom, false).bottom,
                 );
             let edges = Edges {
                 left: diag.left,
@@ -171,9 +191,19 @@ impl Layout<'_> {
         &mut self,
         slots: &[Slot],
         (top, bottom): (RowTop, Length),
+        draws_bottom: bool,
     ) {
         let inner = top.at + Shape::top_part(slots);
-        self.row_diagonals(slots, (top, inner, bottom), &[]);
+        for slot in slots {
+            if slot.diagonals.is_empty()
+                || slot.merged_below
+                || slot.merge_above != MergeAbove::Unmerged
+            {
+                continue;
+            }
+            let edges = self.cell_diagonal_box(slot, top, inner, bottom, draws_bottom);
+            self.draw_diagonals(slot.diagonals, edges);
+        }
     }
 
     /// Draws `diagonals` across the opposite corners of `edges` (`tl2br` before `tr2bl`).
@@ -209,10 +239,15 @@ impl Layout<'_> {
         }
     }
 
-    /// Emits one diagonal border stroke from `from` to `to` as a filled path outline.
+    /// Emits one diagonal border stroke from `from` to `to`, placed by the page writer with
+    /// the page's offsets and rounding: when the target strokes middle lines
+    /// ([`decisions::check_box_strokes`]), solid and `double` diagonals emit a middle line in
+    /// [`GroupPlaces::MiddleLines`] (stroked after endpoint placement); otherwise solid,
+    /// `double`, and dashed diagonals emit filled outlines in [`GroupPlaces::Points`].
     fn stroke_diagonal(&mut self, border: Border, from: Point, to: Point) {
-        let points = [from, to];
-        let commands = if let Some(dash) = border.dash {
+        let color = border.color.drawn();
+        let (commands, places) = if let Some(dash) = border.dash {
+            let points = [from, to];
             let unit = Length::from_emus(params::DIAGONAL_DASH_WIDTH_EMU).unwrap_or(Length::ZERO);
             let half = unit.div_toward_zero(2);
             let units = match dash {
@@ -220,14 +255,15 @@ impl Layout<'_> {
                 other => other.pattern(),
             };
             let pattern: Vec<Length> = units.iter().map(|&n| unit * n).collect();
-            stroke::dashes(
+            let commands = stroke::dashes(
                 &points,
                 half,
                 &pattern,
                 StrokeCap::Flat,
                 params::MAX_DASHED_PAGE_ITEMS,
             )
-            .unwrap_or_else(|| stroke::flat_line(&points, half))
+            .unwrap_or_else(|| stroke::flat_line(&points, half));
+            (commands, GroupPlaces::Points)
         } else {
             let line = self.device.table_line_thickness(border.line_width());
             let thick = if matches!(border.style(), BorderStyle::Lines(LineStyle::Double)) {
@@ -235,13 +271,30 @@ impl Layout<'_> {
             } else {
                 line
             };
-            stroke::flat_line(&points, thick.div_toward_zero(2))
+            if thick <= Length::ZERO {
+                return;
+            }
+            match decisions::check_box_strokes(&self.context.quirks, thick) {
+                Some(places) => (
+                    vec![PathCommand::MoveTo(from), PathCommand::LineTo(to)],
+                    places,
+                ),
+                None => (
+                    stroke::flat_line(&[from, to], thick.div_toward_zero(2)),
+                    GroupPlaces::Points,
+                ),
+            }
         };
         if !commands.is_empty() {
-            self.items.push(Item::Path(PathItem {
-                commands,
-                color: border.color.drawn(),
-                fill_rule: FillRule::NonZero,
+            self.items.push(Item::Group(Group {
+                items: vec![Item::Path(PathItem {
+                    commands,
+                    color,
+                    fill_rule: FillRule::NonZero,
+                })],
+                clip: None,
+                places,
+                opacity: Opacity::FULL,
             }));
         }
     }
