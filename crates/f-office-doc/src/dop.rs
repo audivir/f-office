@@ -218,10 +218,7 @@ impl DocProps {
             2 => "compressPunctuationAndJapaneseKana",
             _ => "doNotCompress",
         };
-        let _ = write!(
-            xml,
-            "<w:characterSpacingControl w:val=\"{spacing_ctrl}\"/>"
-        );
+        let _ = write!(xml, "<w:characterSpacingControl w:val=\"{spacing_ctrl}\"/>");
         if ((typo >> 3) & 0x0003) == 1 {
             xml.push_str("<w:strictFirstAndLastChars/>");
         }

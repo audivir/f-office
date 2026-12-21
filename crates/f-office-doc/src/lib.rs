@@ -246,7 +246,7 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
     }
     bookmark_cps.sort_unstable();
     bookmark_cps.dedup();
-    let field_types = parse_all_field_tables(table_stm, fib)?;
+    let field_types = parse_all_field_tables(table_stm, fib);
     let rmark_authors = parse_sttbf_rmark(a.sttbf_rmark.slice(table_stm, "FIB SttbfRMark range")?)?;
     Ok(ParsedAux {
         numbering,
@@ -261,7 +261,7 @@ fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Err
     })
 }
 
-fn parse_all_field_tables(table_stm: &[u8], fib: &Fib) -> Result<Vec<(u32, u8)>, Error> {
+fn parse_all_field_tables(table_stm: &[u8], fib: &Fib) -> Vec<(u32, u8)> {
     let a = fib.aux;
     let s = fib.stories;
     let mut out = Vec::new();
@@ -285,7 +285,7 @@ fn parse_all_field_tables(table_stm: &[u8], fib: &Fib) -> Result<Vec<(u32, u8)>,
     }
     out.sort_unstable_by_key(|&(cp, _)| cp);
     out.dedup_by_key(|e| e.0);
-    Ok(out)
+    out
 }
 
 fn parse_aux_comments(table_stm: &[u8], fib: &Fib) -> Result<Vec<CommentEntry>, Error> {

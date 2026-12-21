@@ -1907,3 +1907,259 @@ fn emits_tbl_pr_ex_final_sect_type_auto_clear_istd_reset_tc80_auto_and_kashida_j
     );
     Ok(())
 }
+
+#[test]
+fn translates_inverted_copts_bits_wp_justification_and_dop_typography() -> Result<(), String> {
+    // Modern Dop2003 with all 5 negative-sense bits set (`0x0010_F000`) plus wpJustification
+    // (bit 30) & spacingInWholePoints (bit 17), facing pages, and DopTypography
+    // (fKerningPunct=1, iJustification=1 compressPunctuation, iLevelOfKinsoku=1 strict).
+    let mut modern_dop = vec![0u8; 620];
+    modern_dop[0] = 0x01; // fFacingPages -> evenAndOddHeaders
+    modern_dop[8..10].copy_from_slice(&0xF000u16.to_le_bytes());
+    modern_dop[10..12].copy_from_slice(&720u16.to_le_bytes());
+    modern_dop[14..16].copy_from_slice(&360u16.to_le_bytes());
+    let c80_modern: u32 = 0x0010_F000 | (1u32 << 30) | (1u32 << 17);
+    modern_dop[84..88].copy_from_slice(&c80_modern.to_le_bytes());
+    modern_dop[90..92].copy_from_slice(&0x000Bu16.to_le_bytes());
+    modern_dop[508..512].copy_from_slice(&c80_modern.to_le_bytes());
+
+    let modern_docx = to_docx(
+        &DocBuilder {
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Modern\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            extra: ExtraStories {
+                raw_tables: vec![(31, modern_dop)],
+                ..Default::default()
+            },
+            ..DocBuilder::default()
+        }
+        .build(),
+    )
+    .map_err(|e| e.to_string())?;
+    let modern_xml = read_part(&modern_docx, "word/settings.xml")?;
+    for present in [
+        "<w:evenAndOddHeaders/>",
+        "<w:characterSpacingControl w:val=\"compressPunctuation\"/>",
+        "<w:strictFirstAndLastChars/>",
+        "<w:wpJustification/>",
+        "<w:spacingInWholePoints/>",
+    ] {
+        assert!(
+            modern_xml.contains(present),
+            "missing {present} in {modern_xml}"
+        );
+    }
+    for absent in [
+        "<w:spaceForUL/>",
+        "<w:balanceSingleByteDoubleByteWidth/>",
+        "<w:doNotLeaveBackslashAlone/>",
+        "<w:ulTrailSpace/>",
+        "<w:doNotExpandShiftReturn/>",
+        "<w:noPunctuationKerning/>",
+    ] {
+        assert!(
+            !modern_xml.contains(absent),
+            "unexpected {absent} in {modern_xml}"
+        );
+    }
+    let hyph_pos = modern_xml
+        .find("<w:hyphenationZone")
+        .ok_or("missing hyphenationZone")?;
+    let even_pos = modern_xml
+        .find("<w:evenAndOddHeaders/>")
+        .ok_or("missing evenAndOddHeaders")?;
+    let csc_pos = modern_xml
+        .find("<w:characterSpacingControl")
+        .ok_or("missing characterSpacingControl")?;
+    assert!(
+        hyph_pos < even_pos && even_pos < csc_pos,
+        "CT_Settings order violated in {modern_xml}"
+    );
+
+    // Legacy Dop97 with all 5 negative-sense bits cleared (`0`) and DopTypography
+    // (fKerningPunct=0, iJustification=2 compressPunctuationAndJapaneseKana).
+    let mut legacy_dop = vec![0u8; 500];
+    legacy_dop[90..92].copy_from_slice(&0x0004u16.to_le_bytes());
+    let legacy_docx = to_docx(
+        &DocBuilder {
+            pieces: vec![PieceSpec {
+                encoding: PieceEncoding::CompressedCp1252(b"Legacy\r".to_vec()),
+                prc_grpprl: None,
+            }],
+            extra: ExtraStories {
+                raw_tables: vec![(31, legacy_dop)],
+                ..Default::default()
+            },
+            ..DocBuilder::default()
+        }
+        .build(),
+    )
+    .map_err(|e| e.to_string())?;
+    let legacy_xml = read_part(&legacy_docx, "word/settings.xml")?;
+    for present in [
+        "<w:noPunctuationKerning/>",
+        "<w:characterSpacingControl w:val=\"compressPunctuationAndJapaneseKana\"/>",
+        "<w:spaceForUL/>",
+        "<w:balanceSingleByteDoubleByteWidth/>",
+        "<w:doNotLeaveBackslashAlone/>",
+        "<w:ulTrailSpace/>",
+        "<w:doNotExpandShiftReturn/>",
+    ] {
+        assert!(
+            legacy_xml.contains(present),
+            "missing {present} in {legacy_xml}"
+        );
+    }
+    Ok(())
+}
+
+fn build_single_plcflld(begin_cp: u32, sep_cp: u32, end_cp: u32, flt: u8) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 * 4 + 3 * 2);
+    for cp in [begin_cp, sep_cp, end_cp, end_cp + 1] {
+        buf.extend_from_slice(&cp.to_le_bytes());
+    }
+    buf.extend_from_slice(&[0x13, flt, 0x14, 0xFF, 0x15, 0x80]);
+    buf
+}
+
+fn build_doc7_floating_and_field_doc() -> Vec<u8> {
+    // Body:
+    //   CP 0..15:  "\x13 SEC Item \x141\x15\x07" (floating table cell 0, dup frame SPRMs)
+    //   CP 15..16: "\x07" (row 0 mark with sprmTPc + sprmTDyaAbs)
+    //   CP 16..18: "\x08\r" (anchor for default-fill/stroke shape + standalone framePr)
+    // Header/Footer (PlcfHdd): default footer (slot 3 => PlcfHdd index 9..10):
+    //   "\x13PÁGINA \x1411\x15\r\r" (cp_rel 0..13)
+    let main_text = "\x13 SEC Item \x141\x15\x07\x07\x08\r";
+    let main_len = u32::try_from(main_text.encode_utf16().count()).unwrap_or(0);
+    let ftr_text = "\x13P\u{00C1}GINA \x1411\x15\r\r";
+    let ftr_len = u32::try_from(ftr_text.encode_utf16().count()).unwrap_or(0);
+    let mut full_text = String::with_capacity(main_text.len() + ftr_text.len());
+    full_text.push_str(main_text);
+    full_text.push_str(ftr_text);
+
+    // PlcfHdd: 6 separator stories + 6 section-0 stories (slot 3 = DefaultFooter = index 9) + 1 guard
+    let mut plcf_hdd = Vec::new();
+    for i in 0..=12u32 {
+        let cp = if i <= 9 { 0 } else { ftr_len };
+        plcf_hdd.extend_from_slice(&cp.to_le_bytes());
+    }
+
+    let plcf_fld_mom = build_single_plcflld(0, 11, 13, 12); // flt=12 (SEQ)
+    let plcf_fld_hdr = build_single_plcflld(0, 8, 11, 33); // flt=33 (PAGE)
+
+    // Minimal ODRAW shape (spid=1025, msospt=202 textbox, no explicit fill/line FOPT).
+    let fsp = odraw_record(0x0002, 202, 0xF00A, &[1, 4, 0, 0, 0, 0x0A, 0, 0]);
+    let sp_container = odraw_record(0x000F, 0, 0xF004, &fsp);
+    let dg_container = odraw_record(0x000F, 0, 0xF002, &sp_container);
+    let mut dgg_info = Vec::new();
+    dgg_info.push(0x00); // main drawing group marker
+    dgg_info.extend_from_slice(&dg_container);
+
+    // PlcSpaMom: anchor at CP 16 -> spid 1025 (0x0401)
+    let mut plc_spa = Vec::new();
+    plc_spa.extend_from_slice(&16u32.to_le_bytes());
+    plc_spa.extend_from_slice(&17u32.to_le_bytes());
+    let mut fspa = vec![0u8; 26];
+    fspa[0..4].copy_from_slice(&1025i32.to_le_bytes());
+    fspa[12..16].copy_from_slice(&1440i32.to_le_bytes());
+    fspa[16..20].copy_from_slice(&720i32.to_le_bytes());
+    plc_spa.extend_from_slice(&fspa);
+
+    // Cell paragraph: in-table + duplicated frame SPRMs (sprmPPc=0x261B, sprmPDyaAbs=0x8419)
+    let mut cell_papx = vec![0x16, 0x24, 1];
+    cell_papx.extend_from_slice(&[0x1B, 0x26, 0x40, 0x19, 0x84]);
+    cell_papx.extend_from_slice(&2336i16.to_le_bytes());
+
+    // Row mark: in-table + TTP + sprmTPc (0x360D) + sprmTDyaAbs (0x940F) + 1-col TDefTable
+    let mut row_papx = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+    row_papx.extend_from_slice(&[0x0D, 0x36, 0x40, 0x0F, 0x94]);
+    row_papx.extend_from_slice(&2336i16.to_le_bytes());
+    row_papx.extend_from_slice(&[0x08, 0xD6, 0x19, 0x00, 1]);
+    row_papx.extend_from_slice(&0i16.to_le_bytes());
+    row_papx.extend_from_slice(&2880i16.to_le_bytes());
+    row_papx.extend_from_slice(&[0u8; 20]);
+
+    // Standalone framed paragraph at CP 16..18
+    let mut frame_papx = vec![0x1B, 0x26, 0x40, 0x19, 0x84];
+    frame_papx.extend_from_slice(&500i16.to_le_bytes());
+
+    DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::Utf16(full_text),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![
+            crate::builder::PapxSpec {
+                rel_start: 0,
+                rel_end: 30,
+                istd: 0,
+                grpprl: cell_papx,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 30,
+                rel_end: 32,
+                istd: 0,
+                grpprl: row_papx,
+            },
+            crate::builder::PapxSpec {
+                rel_start: 32,
+                rel_end: 36,
+                istd: 0,
+                grpprl: frame_papx,
+            },
+        ],
+        extra: ExtraStories {
+            ccp_text_override: Some(main_len),
+            ccp_hdd: ftr_len,
+            raw_tables: vec![
+                (11, plcf_hdd),
+                (16, plcf_fld_mom),
+                (17, plcf_fld_hdr),
+                (40, plc_spa),
+                (50, dgg_info),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    }
+    .build()
+}
+
+#[test]
+fn normalizes_localized_plcflld_keywords_default_odraw_fill_stroke_and_floating_table_frames()
+-> Result<(), String> {
+    let docx = to_docx(&build_doc7_floating_and_field_doc()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let ftr_xml = read_part(&docx, "word/footer1.xml")?;
+
+    assert!(
+        doc_xml.contains("<w:instrText xml:space=\"preserve\"> SEQ Item </w:instrText>"),
+        "PlcfFldMom flt=12 must normalize localized SEC -> SEQ: {doc_xml}"
+    );
+    assert!(
+        ftr_xml.contains("<w:instrText xml:space=\"preserve\">PAGE </w:instrText>"),
+        "PlcfFldHdr flt=33 must normalize localized PÁGINA -> PAGE: {ftr_xml}"
+    );
+    assert!(
+        doc_xml.contains("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>")
+            && doc_xml.contains(
+                "<a:ln w=\"9525\"><a:solidFill><a:srgbClr val=\"000000\"/></a:solidFill></a:ln>"
+            ),
+        "default ODRAW closed shape must emit white fill and 9525-EMU black stroke: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains("<w:tblpPr") && doc_xml.contains("w:tblpY=\"2335\""),
+        "floating table must emit tblpPr: {doc_xml}"
+    );
+    assert!(
+        !doc_xml.contains("w:y=\"2335\""),
+        "floating table must suppress duplicated cell framePr: {doc_xml}"
+    );
+    assert!(
+        doc_xml.contains("<w:framePr") && doc_xml.contains("w:y=\"499\""),
+        "non-table framed paragraph must preserve framePr: {doc_xml}"
+    );
+    Ok(())
+}
