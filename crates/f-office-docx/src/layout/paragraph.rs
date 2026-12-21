@@ -1277,6 +1277,11 @@ impl Layout<'_> {
             } else {
                 previous.after
             });
+        } else if self.column.cell.is_some()
+            && rest.is_end()
+            && !previous.keeps_after_at_cell_end(&self.context.quirks)
+        {
+            self.following_after = Some(Length::ZERO);
         }
         self.kept_tail = self.kept_tail(paragraphs, &state.resolved, index, rest);
         self.begin_align_block();

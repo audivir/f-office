@@ -576,6 +576,35 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     };
     assert_eq!(make_at_least(0), 366);
     assert_eq!(make_at_least(5), 365);
+
+    // At the end of a table cell under HTML automatic spacing, `afterAutospacing="1"` is dropped
+    // so the grid baseline matches `after = 0` rather than shifting by the 14 pt automatic space.
+    let cell_baseline = |para_xml: &str| {
+        let body = format!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="6000" w:type="dxa"/></w:tblPr><w:tblGrid><w:gridCol w:w="6000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:tcW w:w="6000" w:type="dxa"/></w:tcPr>{para_xml}</w:tc></w:tr></w:tbl><w:sectPr><w:docGrid w:type="lines" w:linePitch="310"/></w:sectPr>"#
+        );
+        let settings = r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:compat><w:adjustLineHeightInTable/></w:compat></w:settings>"#;
+        let list = pass_with(
+            &body,
+            (NORMAL, None),
+            Some(settings),
+            Numbering::default(),
+            target,
+        )
+        .list;
+        at(&list, 'a').1
+    };
+    let no_after = cell_baseline(
+        r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="0"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+    );
+    let auto_last = cell_baseline(
+        r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="100" w:afterAutospacing="1"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p>"#,
+    );
+    let auto_before_second = cell_baseline(
+        r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="100" w:afterAutospacing="1"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:p><w:r><w:t>b</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(auto_last, no_after);
+    assert_eq!(auto_before_second, no_after - 1);
 }
 
 #[test]

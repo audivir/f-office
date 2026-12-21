@@ -563,13 +563,11 @@ impl Layout<'_> {
         ) {
             return short;
         }
-        let centered = self.centered_face(line, props, excess);
-        let grid_after = centered.map_or(after, |_| Length::ZERO);
         let (height, baseline, grid_place) = self.on_grid(
             line,
             rule,
             (ascent, descent),
-            (excess, grid_after, depth),
+            (excess, after, depth),
             (height, baseline, rest),
         );
         let (single, multiple, text_bottom, after_ok, dots_baseline) = self.line_box_tail(
@@ -600,7 +598,7 @@ impl Layout<'_> {
             // it goes on below it.
             twips: self.line_twips(rule, (height, text_height, rest), whole.is_some()),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
-            centered,
+            centered: self.centered_face(line, props, excess),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             fit_room,
