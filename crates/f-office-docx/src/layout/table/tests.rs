@@ -1620,6 +1620,7 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
             r#"<w:p><w:pPr><w:spacing w:before="160" w:after="240" w:line="240" w:lineRule="exact"/><w:contextualSpacing/></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
         )
     };
+    let row_para = r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>r</w:t></w:r></w:p>"#;
     let body = format!(
         "{}{}{}",
         ctx_para("o"),
@@ -1629,7 +1630,7 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
             &[4000],
             &[
                 ("", &[&format!("{}{}", ctx_para("a"), ctx_para("b"))]),
-                ("", &[&p("r")]),
+                ("", &[row_para]),
             ],
         )
     );
@@ -1660,19 +1661,20 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
         .value
         .list;
         (
-            at(&list, 'p').1 - at(&list, 'o').1,
-            at(&list, 'b').1 - at(&list, 'a').1,
-            at(&list, 'r').1 - at(&list, 'b').1,
+            find(&list, 'p').2 - find(&list, 'o').2,
+            find(&list, 'b').2 - find(&list, 'a').2,
+            find(&list, 'r').2 - find(&list, 'b').2,
         )
     };
     let off = measure(Some(11), false);
+    let space_after = du(240);
     for mode in [None, Some(11), Some(14)] {
         let on = measure(mode, true);
         // Body contextual spacing stays collapsed; in-cell inter-paragraph and cell-end spacing
         // both keep their 240-twip space after.
         assert_eq!(on.0, off.0, "body mode={mode:?}");
-        assert_eq!(on.1 - off.1, du(240), "in-cell mode={mode:?}");
-        assert_eq!(on.2 - off.2, du(240), "cell-end mode={mode:?}");
+        assert_eq!(on.1 - off.1, space_after, "in-cell mode={mode:?}");
+        assert_eq!(on.2 - off.2, space_after, "cell-end mode={mode:?}");
     }
     // Compatibility mode 15 ignores w:allowSpaceOfSameStyleInTable.
     assert_eq!(measure(Some(15), true), off);
