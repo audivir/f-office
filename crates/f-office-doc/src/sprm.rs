@@ -82,6 +82,14 @@ pub(crate) struct CharProps {
     pub(crate) caps: Option<ToggleVal>,
     pub(crate) vanish: Option<ToggleVal>,
     pub(crate) rtl: Option<ToggleVal>,
+    /// Complex-script formatting flag (`sprmCFComplexScripts`, `0x0882`).
+    pub(crate) cs: Option<ToggleVal>,
+    /// Font slot hint (`sprmCFIdctHint`, `0x286F`: `0=default`, `1=eastAsia`, `2=cs`).
+    pub(crate) font_hint: Option<u8>,
+    /// Language IDs (`sprmCRgLid0`, `sprmCRgLid1`, `sprmCLidBi`).
+    pub(crate) lid: Option<u16>,
+    pub(crate) lid_fe: Option<u16>,
+    pub(crate) lid_bi: Option<u16>,
     /// Underline style (`Kul`, `[MS-DOC]` section 2.9.126).
     pub(crate) kul: Option<u8>,
     /// Font size in half-points (`sprmCHps`).
@@ -206,10 +214,18 @@ impl ParaBorders {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParaProps {
     pub(crate) istd: u16,
-    /// Paragraph justification (`0=left`, `1=center`, `2=right`, `3=both`, `4=distribute`).
+    /// Logical paragraph justification (`sprmPJc`, `0x2461`).
     pub(crate) jc: Option<u8>,
+    /// Legacy physical paragraph justification (`sprmPJc80`, `0x2403`).
+    pub(crate) jc_80: Option<u8>,
+    /// Logical start indent (`sprmPDxaLeft`, `0x845E`).
     pub(crate) dxa_left: Option<i16>,
+    /// Legacy physical left indent (`sprmPDxaLeft80`, `0x840F`).
+    pub(crate) dxa_left_80: Option<i16>,
+    /// Logical end indent (`sprmPDxaRight`, `0x845D`).
     pub(crate) dxa_right: Option<i16>,
+    /// Legacy physical right indent (`sprmPDxaRight80`, `0x840E`).
+    pub(crate) dxa_right_80: Option<i16>,
     pub(crate) dxa_left1: Option<i16>,
     pub(crate) dxc_left: Option<i16>,
     pub(crate) dxc_right: Option<i16>,
@@ -227,10 +243,17 @@ pub(crate) struct ParaProps {
     pub(crate) page_break_before: Option<bool>,
     pub(crate) widow_control: Option<bool>,
     pub(crate) suppress_auto_hyphens: Option<bool>,
+    pub(crate) kinsoku: Option<bool>,
+    pub(crate) word_wrap: Option<bool>,
+    pub(crate) overflow_punct: Option<bool>,
+    pub(crate) top_line_punct: Option<bool>,
     pub(crate) auto_space_de: Option<bool>,
     pub(crate) auto_space_dn: Option<bool>,
+    pub(crate) adjust_right_ind: Option<bool>,
     pub(crate) snap_to_grid: Option<bool>,
     pub(crate) bidi: Option<bool>,
+    /// Vertical font alignment on line (`sprmPWAlignFont`, `0x4439`).
+    pub(crate) text_align: Option<u16>,
     pub(crate) outline_lvl: Option<u8>,
     pub(crate) borders: ParaBorders,
     pub(crate) shading: Option<ShadingDef>,
@@ -263,6 +286,42 @@ impl ParaProps {
 
     pub(crate) const fn is_inner_ttp(&self) -> bool {
         (self.table_flags & FLAG_INNER_TTP) != 0
+    }
+
+    /// Resolves logical OOXML justification, flipping legacy physical `sprmPJc80` under `bidi`.
+    pub(crate) const fn resolved_jc(&self, is_bidi: bool) -> Option<u8> {
+        if self.jc.is_some() {
+            return self.jc;
+        }
+        match (self.jc_80, is_bidi) {
+            (Some(0), true) => Some(2),
+            (Some(2), true) => Some(0),
+            (jc, _) => jc,
+        }
+    }
+
+    /// Resolves logical start indent (`w:ind/@w:left`), swapping legacy physical indents under `bidi`.
+    pub(crate) const fn resolved_dxa_left(&self, is_bidi: bool) -> Option<i16> {
+        if self.dxa_left.is_some() {
+            return self.dxa_left;
+        }
+        if is_bidi {
+            self.dxa_right_80
+        } else {
+            self.dxa_left_80
+        }
+    }
+
+    /// Resolves logical end indent (`w:ind/@w:right`), swapping legacy physical indents under `bidi`.
+    pub(crate) const fn resolved_dxa_right(&self, is_bidi: bool) -> Option<i16> {
+        if self.dxa_right.is_some() {
+            return self.dxa_right;
+        }
+        if is_bidi {
+            self.dxa_left_80
+        } else {
+            self.dxa_right_80
+        }
     }
 
     /// Effective table nesting depth (`0` outside tables, `1` outer table, `2+` nested).
@@ -499,6 +558,10 @@ impl ApplySprm for CharProps {
             0x4A50 => self.ftc_fe = read_u16(op, 0, "sprmCRgFtc1").ok(),
             0x4A51 => self.ftc_other = read_u16(op, 0, "sprmCRgFtc2").ok(),
             0x4A5E => self.ftc_bi = read_u16(op, 0, "sprmCFtcBi").ok(),
+            0x286F => self.font_hint = read_u8(op, 0, "sprmCFIdctHint").ok(),
+            0x4A41 | 0x486D | 0x4873 => self.lid = read_u16(op, 0, "sprmCRgLid0").ok(),
+            0x486E | 0x4874 => self.lid_fe = read_u16(op, 0, "sprmCRgLid1").ok(),
+            0x485F => self.lid_bi = read_u16(op, 0, "sprmCLidBi").ok(),
             0x8840 => self.dxa_space = read_i16(op, 0, "sprmCDxaSpace").ok(),
             0x4852 => self.char_scale = read_u16(op, 0, "sprmCCharScale").ok(),
             0x6A09 => {
@@ -539,6 +602,7 @@ impl CharProps {
             0x083B => &mut self.caps,
             0x083C => &mut self.vanish,
             0x085A => &mut self.rtl,
+            0x0882 => &mut self.cs,
             _ => return false,
         };
         if let Ok(b) = read_u8(sprm.operand, 0, "sprm toggle") {
@@ -594,7 +658,9 @@ impl ApplySprm for ParaProps {
                     self.istd = istd;
                 }
             }
-            0x2403 | 0x2461 => self.jc = read_u8(op, 0, "sprmPJc").ok(),
+            0x2403 => self.jc_80 = read_u8(op, 0, "sprmPJc80").ok(),
+            0x2461 => self.jc = read_u8(op, 0, "sprmPJc").ok(),
+            0x4439 => self.text_align = read_u16(op, 0, "sprmPWAlignFont").ok(),
             0x2640 => self.outline_lvl = read_u8(op, 0, "sprmPOutlineLvl").ok(),
             0x2416 | 0x2417 | 0x6649 | 0x244B | 0x244C | 0x260A | 0x460B => {
                 self.apply_table_list_sprm(sprm);
@@ -610,8 +676,10 @@ impl ParaProps {
     fn apply_indent_spacing_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let op = sprm.operand;
         match sprm.opcode {
-            0x840F | 0x845E => self.dxa_left = read_i16(op, 0, "sprmPDxaLeft").ok(),
-            0x840E | 0x845D => self.dxa_right = read_i16(op, 0, "sprmPDxaRight").ok(),
+            0x840F => self.dxa_left_80 = read_i16(op, 0, "sprmPDxaLeft80").ok(),
+            0x845E => self.dxa_left = read_i16(op, 0, "sprmPDxaLeft").ok(),
+            0x840E => self.dxa_right_80 = read_i16(op, 0, "sprmPDxaRight80").ok(),
+            0x845D => self.dxa_right = read_i16(op, 0, "sprmPDxaRight").ok(),
             0x8411 | 0x8460 => self.dxa_left1 = read_i16(op, 0, "sprmPDxaLeft1").ok(),
             0x4456 => self.dxc_left = read_i16(op, 0, "sprmPDxcLeft").ok(),
             0x4455 => self.dxc_right = read_i16(op, 0, "sprmPDxcRight").ok(),
@@ -673,9 +741,14 @@ impl ParaProps {
             0x2407 => &mut self.page_break_before,
             0x242A => &mut self.suppress_auto_hyphens,
             0x2431 => &mut self.widow_control,
+            0x2433 => &mut self.kinsoku,
+            0x2434 => &mut self.word_wrap,
+            0x2435 => &mut self.overflow_punct,
+            0x2436 => &mut self.top_line_punct,
             0x2437 => &mut self.auto_space_de,
             0x2438 => &mut self.auto_space_dn,
             0x2441 => &mut self.bidi,
+            0x2448 => &mut self.adjust_right_ind,
             0x245B => &mut self.before_auto,
             0x245C => &mut self.after_auto,
             0x246D => &mut self.contextual_spacing,
@@ -866,6 +939,91 @@ impl SectProps {
             *slot = v;
         }
         true
+    }
+}
+
+/// Maps `[MS-DOC]` `sprmCFIdctHint` (`0x286F`) to OOXML `w:rFonts/@w:hint`.
+pub(crate) const fn ooxml_font_hint(hint: u8) -> Option<&'static str> {
+    match hint {
+        0 => Some("default"),
+        1 => Some("eastAsia"),
+        2 => Some("cs"),
+        _ => None,
+    }
+}
+
+/// Maps `[MS-DOC]` `sprmPWAlignFont` (`0x4439`) to OOXML `w:textAlignment/@w:val`.
+pub(crate) const fn ooxml_text_alignment(val: u16) -> Option<&'static str> {
+    match val {
+        0 => Some("top"),
+        1 => Some("center"),
+        2 => Some("baseline"),
+        3 => Some("bottom"),
+        4 => Some("auto"),
+        _ => None,
+    }
+}
+
+/// Maps a Windows `LCID` (`[MS-LCID]`) to a BCP-47 tag for OOXML `<w:lang>`.
+pub(crate) const fn lcid_to_bcp47(lcid: u16) -> Option<&'static str> {
+    match lcid {
+        0x0401 => Some("ar-SA"),
+        0x0C01 => Some("ar-EG"),
+        0x0402 => Some("bg-BG"),
+        0x0404 => Some("zh-TW"),
+        0x0804 => Some("zh-CN"),
+        0x0C04 => Some("zh-HK"),
+        0x0405 => Some("cs-CZ"),
+        0x0406 => Some("da-DK"),
+        0x0407 => Some("de-DE"),
+        0x0408 => Some("el-GR"),
+        0x0409 => Some("en-US"),
+        0x0809 => Some("en-GB"),
+        0x0C09 => Some("en-AU"),
+        0x040A | 0x0C0A => Some("es-ES"),
+        0x040B => Some("fi-FI"),
+        0x040C => Some("fr-FR"),
+        0x040D => Some("he-IL"),
+        0x040E => Some("hu-HU"),
+        0x0410 => Some("it-IT"),
+        0x0411 => Some("ja-JP"),
+        0x0412 => Some("ko-KR"),
+        0x0413 => Some("nl-NL"),
+        0x0414 => Some("nb-NO"),
+        0x0415 => Some("pl-PL"),
+        0x0416 => Some("pt-BR"),
+        0x0816 => Some("pt-PT"),
+        0x0418 => Some("ro-RO"),
+        0x0419 => Some("ru-RU"),
+        0x041A => Some("hr-HR"),
+        0x041B => Some("sk-SK"),
+        0x041D => Some("sv-SE"),
+        0x041E => Some("th-TH"),
+        0x041F => Some("tr-TR"),
+        0x0420 => Some("ur-PK"),
+        0x0422 => Some("uk-UA"),
+        0x0424 => Some("sl-SI"),
+        0x0425 => Some("et-EE"),
+        0x0426 => Some("lv-LV"),
+        0x0427 => Some("lt-LT"),
+        0x0429 => Some("fa-IR"),
+        0x042A => Some("vi-VN"),
+        0x0439 => Some("hi-IN"),
+        _ => primary_lcid_to_bcp47(lcid & 0x03FF),
+    }
+}
+
+const fn primary_lcid_to_bcp47(primary: u16) -> Option<&'static str> {
+    match primary {
+        0x01 => Some("ar-SA"),
+        0x04 => Some("zh-CN"),
+        0x07 => Some("de-DE"),
+        0x09 => Some("en-US"),
+        0x0A => Some("es-ES"),
+        0x0C => Some("fr-FR"),
+        0x16 => Some("pt-PT"),
+        0x1A => Some("sr-Latn-RS"),
+        _ => None,
     }
 }
 

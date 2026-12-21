@@ -20,6 +20,7 @@ use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
     CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, SectProps, TabStop,
     ooxml_doc_grid_type, ooxml_jc, ooxml_pgn_fmt, ooxml_sect_type, ooxml_sect_vjc,
+    ooxml_text_alignment,
 };
 use crate::stories::{CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
 use crate::styles::{InheritedToggles, StyleDef, StyleKind, StyleSheet, make_style_id};
@@ -640,12 +641,14 @@ pub(crate) fn emit_paragraph_entry(
     in_main_story: bool,
 ) {
     xml.push_str("<w:p>");
+    let inherited_bidi = doc.styles.inherited_bidi(para.props.istd);
     emit_ppr(
         xml,
         &para.props,
         para.mark_rpr.as_ref(),
         (&doc.styles, &doc.fonts, &doc.numbering),
         para.ends_section,
+        inherited_bidi,
         state,
     );
     emit_inline_body(xml, doc, para.body, para.props.istd, state, in_main_story);
@@ -661,9 +664,11 @@ fn emit_ppr(
     mark_rpr: Option<&CharProps>,
     (styles, fonts, numbering): (&StyleSheet, &FontTable, &NumberingTable),
     sect_break: Option<(usize, &SectProps)>,
+    inherited_bidi: bool,
     state: &EmitState,
 ) {
     let mut inner = String::new();
+    let is_bidi = props.bidi.unwrap_or(inherited_bidi);
     if props.istd != 0
         && let Some(id) = styles.style_id(props.istd)
     {
@@ -681,12 +686,12 @@ fn emit_ppr(
     emit_tabs(&mut inner, &props.tabs);
     emit_ppr_text_flags(&mut inner, props);
     emit_spacing(&mut inner, props);
-    emit_indent(&mut inner, props);
+    emit_indent(&mut inner, props, is_bidi);
     emit_ppr_tail(
         &mut inner,
         props,
         mark_rpr,
-        (styles, fonts),
+        (styles, fonts, is_bidi),
         sect_break,
         state,
     );
@@ -698,20 +703,25 @@ fn emit_ppr(
 }
 
 fn emit_ppr_text_flags(inner: &mut String, props: &ParaProps) {
-    if props.suppress_auto_hyphens == Some(true) {
-        inner.push_str("<w:suppressAutoHyphens/>");
-    }
-    if let Some(v) = props.snap_to_grid {
-        let _ = write!(inner, "<w:snapToGrid w:val=\"{}\"/>", u8::from(v));
-    }
-    if props.bidi == Some(true) {
-        inner.push_str("<w:bidi/>");
-    }
-    if let Some(v) = props.auto_space_de {
-        let _ = write!(inner, "<w:autoSpaceDE w:val=\"{}\"/>", u8::from(v));
-    }
-    if let Some(v) = props.auto_space_dn {
-        let _ = write!(inner, "<w:autoSpaceDN w:val=\"{}\"/>", u8::from(v));
+    for (tag, flag) in [
+        ("w:suppressAutoHyphens", props.suppress_auto_hyphens),
+        ("w:kinsoku", props.kinsoku),
+        ("w:wordWrap", props.word_wrap),
+        ("w:overflowPunct", props.overflow_punct),
+        ("w:topLinePunct", props.top_line_punct),
+        ("w:autoSpaceDE", props.auto_space_de),
+        ("w:autoSpaceDN", props.auto_space_dn),
+        ("w:bidi", props.bidi),
+        ("w:adjustRightInd", props.adjust_right_ind),
+        ("w:snapToGrid", props.snap_to_grid),
+    ] {
+        if let Some(v) = flag {
+            if v {
+                let _ = write!(inner, "<{tag}/>");
+            } else {
+                let _ = write!(inner, "<{tag} w:val=\"0\"/>");
+            }
+        }
     }
 }
 
@@ -733,15 +743,18 @@ fn emit_ppr_tail(
     inner: &mut String,
     props: &ParaProps,
     mark_rpr: Option<&CharProps>,
-    (styles, fonts): (&StyleSheet, &FontTable),
+    (styles, fonts, is_bidi): (&StyleSheet, &FontTable, bool),
     sect_break: Option<(usize, &SectProps)>,
     state: &EmitState,
 ) {
     if props.contextual_spacing == Some(true) {
         inner.push_str("<w:contextualSpacing/>");
     }
-    if let Some(jc) = props.jc.and_then(ooxml_jc) {
+    if let Some(jc) = props.resolved_jc(is_bidi).and_then(ooxml_jc) {
         let _ = write!(inner, "<w:jc w:val=\"{jc}\"/>");
+    }
+    if let Some(ta) = props.text_align.and_then(ooxml_text_alignment) {
+        let _ = write!(inner, "<w:textAlignment w:val=\"{ta}\"/>");
     }
     if let Some(lvl) = props.outline_lvl
         && lvl < 9
@@ -951,9 +964,11 @@ fn emit_line_spacing(xml: &mut String, ls: LineSpacing) {
     }
 }
 
-fn emit_indent(xml: &mut String, props: &ParaProps) {
-    let any = props.dxa_left.is_some()
-        || props.dxa_right.is_some()
+fn emit_indent(xml: &mut String, props: &ParaProps, is_bidi: bool) {
+    let left = props.resolved_dxa_left(is_bidi);
+    let right = props.resolved_dxa_right(is_bidi);
+    let any = left.is_some()
+        || right.is_some()
         || props.dxa_left1.is_some()
         || props.dxc_left.is_some()
         || props.dxc_right.is_some()
@@ -963,9 +978,9 @@ fn emit_indent(xml: &mut String, props: &ParaProps) {
     }
     xml.push_str("<w:ind");
     for (attr, val) in [
-        ("w:left", props.dxa_left),
+        ("w:left", left),
         ("w:leftChars", props.dxc_left),
-        ("w:right", props.dxa_right),
+        ("w:right", right),
         ("w:rightChars", props.dxc_right),
     ] {
         if let Some(v) = val {
@@ -1196,7 +1211,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
     let mut ppr = String::new();
     emit_tabs(&mut ppr, &lvl.para.tabs);
-    emit_indent(&mut ppr, &lvl.para);
+    emit_indent(&mut ppr, &lvl.para, lvl.para.bidi.unwrap_or(false));
     if !ppr.is_empty() {
         xml.push_str("<w:pPr>");
         xml.push_str(&ppr);
@@ -1297,7 +1312,16 @@ fn emit_single_style(
     if style.kind == StyleKind::Paragraph {
         let mut ppr = style.para.clone();
         ppr.istd = 0;
-        emit_ppr(xml, &ppr, None, (styles, fonts, numbering), None, state);
+        let base_bidi = style.based_on.is_some_and(|b| styles.inherited_bidi(b));
+        emit_ppr(
+            xml,
+            &ppr,
+            None,
+            (styles, fonts, numbering),
+            None,
+            base_bidi,
+            state,
+        );
     }
     let mut rpr = style.char_props.clone();
     rpr.istd = None;

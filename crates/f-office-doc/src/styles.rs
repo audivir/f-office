@@ -147,6 +147,31 @@ impl StyleSheet {
             }
         }
     }
+
+    /// Resolves whether a paragraph style inherits right-to-left (`bidi`) direction.
+    pub(crate) fn inherited_bidi(&self, start_istd: u16) -> bool {
+        let mut chain = Vec::new();
+        let mut cur = Some(start_istd);
+        while let Some(id) = cur {
+            if chain.len() >= 32 || chain.contains(&id) {
+                break;
+            }
+            let Some(def) = self.styles.get(usize::from(id)).and_then(Option::as_ref) else {
+                break;
+            };
+            chain.push(id);
+            cur = def.based_on;
+        }
+        let mut bidi = false;
+        for id in chain.into_iter().rev() {
+            if let Some(def) = self.styles.get(usize::from(id)).and_then(Option::as_ref)
+                && let Some(v) = def.para.bidi
+            {
+                bidi = v;
+            }
+        }
+        bidi
+    }
 }
 
 /// Resolved boolean toggle bitmask inherited from the style chain (for `ToggleOperand` `0x81`).
@@ -164,6 +189,7 @@ impl InheritedToggles {
     pub(crate) const CAPS: u16 = 1 << 7;
     pub(crate) const VANISH: u16 = 1 << 8;
     pub(crate) const RTL: u16 = 1 << 9;
+    pub(crate) const CS: u16 = 1 << 10;
 
     pub(crate) const fn has(self, flag: u16) -> bool {
         (self.0 & flag) != 0
@@ -181,6 +207,7 @@ impl InheritedToggles {
             (Self::CAPS, c.caps),
             (Self::VANISH, c.vanish),
             (Self::RTL, c.rtl),
+            (Self::CS, c.cs),
         ];
         for (flag, toggle) in entries {
             if let Some(v) = toggle {

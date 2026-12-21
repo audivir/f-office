@@ -11,7 +11,7 @@ use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture};
 use crate::fonts::FontTable;
 use crate::odraw::parse_inline_picture;
 use crate::piece::PieceChar;
-use crate::sprm::{CharProps, ToggleVal, ooxml_underline};
+use crate::sprm::{CharProps, ToggleVal, lcid_to_bcp47, ooxml_font_hint, ooxml_underline};
 use crate::stories::decode_dttm;
 use crate::styles::{InheritedToggles, StyleSheet};
 
@@ -843,12 +843,29 @@ fn emit_rpr_decor(inner: &mut String, props: &CharProps, base: InheritedToggles)
         );
     }
     emit_vert_align(inner, props.iss);
-    if props
-        .rtl
-        .is_some_and(|v| v.resolve(base.has(InheritedToggles::RTL)))
-    {
-        inner.push_str("<w:rtl/>");
+    emit_toggle_tag(inner, "w:rtl", props.rtl, base.has(InheritedToggles::RTL));
+    emit_toggle_tag(inner, "w:cs", props.cs, base.has(InheritedToggles::CS));
+    emit_rpr_lang(inner, props);
+}
+
+fn emit_rpr_lang(inner: &mut String, props: &CharProps) {
+    let val = props.lid.and_then(lcid_to_bcp47);
+    let east_asia = props.lid_fe.and_then(lcid_to_bcp47);
+    let bidi = props.lid_bi.and_then(lcid_to_bcp47);
+    if val.is_none() && east_asia.is_none() && bidi.is_none() {
+        return;
     }
+    inner.push_str("<w:lang");
+    if let Some(tag) = val {
+        let _ = write!(inner, " w:val=\"{tag}\"");
+    }
+    if let Some(tag) = east_asia {
+        let _ = write!(inner, " w:eastAsia=\"{tag}\"");
+    }
+    if let Some(tag) = bidi {
+        let _ = write!(inner, " w:bidi=\"{tag}\"");
+    }
+    inner.push_str("/>");
 }
 
 fn emit_rpr_metrics(inner: &mut String, props: &CharProps) {
@@ -898,10 +915,19 @@ fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
     let east_asia = props.ftc_fe.and_then(|i| fonts.name(i));
     let h_ansi = props.ftc_other.and_then(|i| fonts.name(i)).or(ascii);
     let cs = props.ftc_bi.and_then(|i| fonts.name(i));
-    if ascii.is_none() && east_asia.is_none() && h_ansi.is_none() && cs.is_none() {
+    let hint = props.font_hint.and_then(ooxml_font_hint);
+    if ascii.is_none()
+        && east_asia.is_none()
+        && h_ansi.is_none()
+        && cs.is_none()
+        && hint.is_none()
+    {
         return;
     }
     xml.push_str("<w:rFonts");
+    if let Some(h) = hint {
+        let _ = write!(xml, " w:hint=\"{h}\"");
+    }
     if let Some(name) = ascii {
         let _ = write!(xml, " w:ascii=\"{}\"", escaped(name));
     }
