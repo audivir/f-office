@@ -168,6 +168,9 @@ struct Slot<'t> {
     /// The side on which a vertical line an odd number of dots wide takes its extra dot (see
     /// `TableGrid::extra_dot`).
     extra_dot: shape::ExtraDot,
+    /// How far right of their exact places a table with cell spacing draws its outline and its
+    /// cells' boxes (see `TableGrid::drawn_shift`).
+    drawn_shift: Length,
     /// What the start of the cell's text takes from its table (see `TableGrid::text_start`).
     text_start: shape::TextStart,
     /// The outer edge of the table in fixed-point points (see `TableGrid::outer_place`).
@@ -358,6 +361,18 @@ impl Slot<'_> {
         self.cell.direction.is_horizontal()
     }
 
+    /// The grid line on the slot's left as a table with cell spacing draws its lines from it,
+    /// the slot's `drawn_shift` right of its exact place.
+    fn drawn_left(&self) -> Length {
+        self.left + self.drawn_shift
+    }
+
+    /// The grid line on the slot's right as a table with cell spacing draws its lines from it,
+    /// the slot's `drawn_shift` right of its exact place.
+    fn drawn_right(&self) -> Length {
+        self.right + self.drawn_shift
+    }
+
     /// The text column of the cell, in the room that [`decisions::cell_text_room`] gives it.
     fn column(&self, quirks: &crate::quirks::Quirks) -> Column {
         let parts = CellParts {
@@ -446,8 +461,8 @@ impl Slot<'_> {
     fn fill(&self, quirks: &Quirks) -> (Length, Length) {
         match self.gaps {
             Some(gaps) => (
-                self.left + gaps.left + width(self.borders.left),
-                self.right - gaps.right - width(self.borders.right),
+                self.drawn_left() + gaps.left + width(self.borders.left),
+                self.drawn_right() - gaps.right - width(self.borders.right),
             ),
             None => decisions::fill_inside_lines(quirks, || self.sides.fill())
                 .unwrap_or((self.left, self.right)),

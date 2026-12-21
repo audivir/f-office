@@ -98,6 +98,11 @@ pub(super) struct TableGrid<'t> {
     /// right for a right-to-left table in the text at its leading edge on a target that lays
     /// its lines on the device grid as the mirror of a table from the left, else the left.
     pub(super) extra_dot: ExtraDot,
+    /// For a table whose cells run from left to right, how far the target draws its outline and
+    /// the boxes of its cells right of their exact places where it has cell spacing
+    /// ([`TableRules::spaced_line_shift`]); zero for a right-to-left table, whose own rule
+    /// places them.
+    pub(super) drawn_shift: Length,
     /// What the start of its cells' text takes from the table.
     pub(super) text_start: TextStart,
     /// For a centered table from mode 15 whose cells run from left to right, under
@@ -291,6 +296,7 @@ fn measure_grid<'t>(table: &'t Table, style: &TableStyle, context: &Context) -> 
         twip_rest: Length::ZERO,
         halves_away_from: None,
         extra_dot: ExtraDot::Left,
+        drawn_shift: Length::ZERO,
         text_start: TextStart::default(),
         outer_place: None,
         table_rules: context.table_rules,
@@ -552,6 +558,7 @@ impl<'t> TableGrid<'t> {
             twip_rest: Length::ZERO,
             halves_away_from: None,
             extra_dot: ExtraDot::Left,
+            drawn_shift: Length::ZERO,
             text_start: TextStart::default(),
             outer_place: None,
             table_rules,
@@ -637,12 +644,33 @@ impl<'t> TableGrid<'t> {
                 Some(*x)
             }))
             .collect();
+        self.lay_drawn_lines(&device, column, (rules, right_to_left));
+    }
+
+    /// How the table's lines are drawn once its grid lines lie at their places in `column`: a
+    /// right-to-left table's grid mirrored, in a section that runs from right to left
+    /// (`right_to_left`) or not, with the dots of its lines ([`Self::lay_mirrored_lines`]); a
+    /// table whose cells run from left to right with the shift of the lines that it draws where
+    /// it has cell spacing ([`TableRules::spaced_line_shift`]), from `rules`' mode.
+    fn lay_drawn_lines(
+        &mut self,
+        device: &crate::grid::Device,
+        column: &Column,
+        (rules, right_to_left): (ModeRules, bool),
+    ) {
         self.extra_dot = ExtraDot::Left;
-        if self.right_to_left() {
-            self.mirror(column, rules, right_to_left);
-            if matches!(self.props.alignment, Some(TableAlignment::Start) | None) {
-                self.lay_mirrored_lines(&device, column, rules);
-            }
+        self.drawn_shift = Length::ZERO;
+        if !self.right_to_left() {
+            self.drawn_shift = self.table_rules.spaced_line_shift(
+                device,
+                (self.rounding, self.left_edge()),
+                column.cell.is_some(),
+            );
+            return;
+        }
+        self.mirror(column, rules, right_to_left);
+        if matches!(self.props.alignment, Some(TableAlignment::Start) | None) {
+            self.lay_mirrored_lines(device, column, rules);
         }
     }
 
@@ -1291,6 +1319,7 @@ impl<'t> TableGrid<'t> {
                     twip_rest: self.twip_rest,
                     halves_away_from: self.halves_away_from,
                     extra_dot: self.extra_dot,
+                    drawn_shift: self.drawn_shift,
                     text_start: self.text_start,
                     outer_place: self.outer_place,
                     margins,

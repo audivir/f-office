@@ -77,6 +77,7 @@ use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
 use crate::quirks::SpacedBoxSides;
+use crate::quirks::SpacedLineOrigin;
 use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
@@ -2007,6 +2008,30 @@ impl TableRules {
             RightToLeftTableLineDots::AsFromLeft => false,
             // quirk: RightToLeftTableLineDots::FromTrailingLineInColumnParts (src/quirks.rs)
             RightToLeftTableLineDots::FromTrailingLineInColumnParts => true,
+        }
+    }
+
+    /// How far the target draws the outline and the cells' boxes of a table with cell spacing
+    /// whose cells run from left to right from their exact places ([`SpacedLineOrigin`]): by what
+    /// the rounding to its line dot moves the edge (`rounding`, the exact edge less its dot), for
+    /// a nested table (`nested`) or for every table; by what the rounding to its nearest dot
+    /// moves its leftmost grid line `edge`; or not at all.
+    pub(in crate::layout) fn spaced_line_shift(
+        self,
+        device: &Device,
+        (rounding, edge): (Option<Length>, Length),
+        nested: bool,
+    ) -> Length {
+        let from_line_dot = || -rounding.unwrap_or(Length::ZERO);
+        match self.0.spaced_line_origin {
+            SpacedLineOrigin::ExactEdge => Length::ZERO,
+            // quirk: SpacedLineOrigin::NestedLineDot (src/quirks.rs)
+            SpacedLineOrigin::NestedLineDot if nested => from_line_dot(),
+            SpacedLineOrigin::NestedLineDot => Length::ZERO,
+            // quirk: SpacedLineOrigin::LineDot (src/quirks.rs)
+            SpacedLineOrigin::LineDot => from_line_dot(),
+            // quirk: SpacedLineOrigin::TableEdgeDot (src/quirks.rs)
+            SpacedLineOrigin::TableEdgeDot => device.snap(edge) - edge,
         }
     }
 

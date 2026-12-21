@@ -1450,6 +1450,11 @@ value = "BetweenCells"
 [quirks.RightToLeftTableLineDots]
 value = "AsFromLeft"
 
+# The outline and the cells' boxes of a table with cell spacing are drawn from the table's exact
+# edge: each line's place in whole twips past its exact grid line.
+[quirks.SpacedLineOrigin]
+value = "ExactEdge"
+
 # Every page takes the same steps of the page form of `writer.offset`, whatever its size: the
 # writer writes no place in steps of the page form.
 [quirks.PageOffsetSizes]

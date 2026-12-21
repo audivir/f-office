@@ -701,8 +701,8 @@ impl Layout<'_> {
             (
                 b,
                 (
-                    inward(slot.left + gaps.left, true),
-                    inward(slot.right - gaps.right, false),
+                    inward(slot.drawn_left() + gaps.left, true),
+                    inward(slot.drawn_right() - gaps.right, false),
                 ),
             ),
             (
@@ -717,7 +717,7 @@ impl Layout<'_> {
                 gaps.right_to_left,
                 gaps.spacing > Length::ZERO,
                 true,
-            );
+            ) + slot.drawn_shift;
             place.take_inner_edges(&inner_edges_at(
                 &device,
                 (b, &slot.margins),
@@ -883,11 +883,12 @@ impl Layout<'_> {
             drawn.top = inner - reach(lines.top);
         }
         if lines.left != kept.left {
-            drawn.left =
-                (place.left + reach(kept.left) - reach(lines.left)).max(device.snap(slot.left));
+            drawn.left = (place.left + reach(kept.left) - reach(lines.left))
+                .max(device.snap(slot.drawn_left()));
         }
         if lines.right != kept.right {
-            drawn.right = (place.right_line + reach(lines.right)).min(device.snap(slot.right));
+            drawn.right =
+                (place.right_line + reach(lines.right)).min(device.snap(slot.drawn_right()));
             drawn.right_line = drawn.right - reach(lines.right);
         }
         if lines.bottom != kept.bottom {
@@ -1398,8 +1399,8 @@ impl Layout<'_> {
             spacing > Length::ZERO,
             inner_edges,
         );
-        let left_center = left_slot.left + left_slot.twip_rest + rtl_shift;
-        let right_center = right_slot.right + right_slot.twip_rest + rtl_shift;
+        let left_center = left_slot.drawn_left() + left_slot.twip_rest + rtl_shift;
+        let right_center = right_slot.drawn_right() + right_slot.twip_rest + rtl_shift;
         let mut x0 = left_center - width(lines.left).div_toward_zero(2);
         let mut x1 = right_center + width(lines.right).div_toward_zero(2);
         // Where the target places cell-box lines by their inner edges, the closing bottom outline
@@ -1586,7 +1587,7 @@ impl Layout<'_> {
             slots
                 .iter()
                 .take(interior)
-                .map(|slot| device.snap(slot.right))
+                .map(|slot| device.snap(slot.drawn_right()))
                 .collect()
         };
         if part == OutlinePart::Head {
@@ -1903,13 +1904,16 @@ impl Layout<'_> {
         let content_bottom = bottom - Shape::bottoms(slots);
         let min_left = slots.iter().map(|s| s.left).min().unwrap_or(Length::ZERO);
         let max_right = slots.iter().map(|s| s.right).max().unwrap_or(Length::ZERO);
+        // The table's lines are drawn their shift right of the exact grid lines.
+        let shift = slots.first().map_or(Length::ZERO, |slot| slot.drawn_shift);
+        let (drawn_left, drawn_right) = (min_left + shift, max_right + shift);
         let outer_left = table_left.map_or_else(
-            || device.snap(min_left),
-            |b| border_drawn_end(&device, b, min_left - b.width.div_toward_zero(2)),
+            || device.snap(drawn_left),
+            |b| border_drawn_end(&device, b, drawn_left - b.width.div_toward_zero(2)),
         );
         let outer_right = table_right.map_or_else(
-            || device.snap(max_right),
-            |b| device.snap(max_right - b.width.div_toward_zero(2)),
+            || device.snap(drawn_right),
+            |b| device.snap(drawn_right - b.width.div_toward_zero(2)),
         );
         let band = GutterBand {
             top,
@@ -1938,12 +1942,12 @@ impl Layout<'_> {
         let sx0 = if slot.left == band.min_left {
             band.outer_left
         } else {
-            device.snap(slot.left)
+            device.snap(slot.drawn_left())
         };
         let sx1 = if slot.right == band.max_right {
             band.outer_right
         } else {
-            device.snap(slot.right)
+            device.snap(slot.drawn_right())
         };
         let bx0 = device.snap(place.left);
         let bx1 = slot.borders.right.map_or_else(
