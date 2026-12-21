@@ -101,7 +101,7 @@ impl ModeRules {
     }
 
     /// Whether the document's mode is `first` or a later one.
-    fn holds_from(self, first: CompatibilityMode) -> bool {
+    pub(crate) fn holds_from(self, first: CompatibilityMode) -> bool {
         self.mode >= first
     }
 
@@ -573,13 +573,6 @@ impl ModeRules {
     #[must_use]
     pub fn drops_table_mark_default_size(self) -> bool {
         !self.holds_from(params::TABLE_MARK_DEFAULT_SIZE_STOP_MODE)
-    }
-
-    /// Whether footnotes from consecutive continuous sections share one footnote area on the page
-    /// (`CompatibilityMode::Mode15`), rather than belonging to each section separately.
-    #[must_use]
-    pub fn merges_continuous_section_footnotes(self) -> bool {
-        self.holds_from(CompatibilityMode::Mode15)
     }
 
     /// Whether vertical section alignment (`w:vAlign`) follows Word 2013 (`MODE_15_NUMBER`) rules

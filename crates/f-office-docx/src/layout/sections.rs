@@ -188,7 +188,7 @@ impl Layout<'_> {
         if self
             .settings
             .mode_rules
-            .merges_continuous_section_footnotes()
+            .holds_from(crate::mode::CompatibilityMode::Mode15)
             || !self.page_notes.has_page_notes()
         {
             return true;
