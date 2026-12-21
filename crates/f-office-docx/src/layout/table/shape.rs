@@ -1567,7 +1567,7 @@ impl<'t> TableGrid<'t> {
 
     /// The row before `row` whose cells' bottom lines meet the top of `row`'s cells: none for
     /// the first row and where the two rows do not meet ([`Self::rows_meet`]).
-    fn meeting_row_above(&self, row: usize) -> Option<usize> {
+    pub(super) fn meeting_row_above(&self, row: usize) -> Option<usize> {
         row.checked_sub(1)
             .filter(|&above| self.rows_meet(above, row))
     }

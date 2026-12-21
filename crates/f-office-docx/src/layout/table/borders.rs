@@ -271,6 +271,18 @@ impl Layout<'_> {
         (top, bottom): (RowTop, Length),
         last: bool,
     ) {
+        self.cell_borders_with_top_ends(slot, (top, bottom), last, None);
+    }
+
+    /// Draws the borders of a cell, optionally using pre-resolved `(x0, x1)` ends for its top
+    /// border at stepped interior vertical boundaries ([`Self::stepped_top_ends`]).
+    pub(super) fn cell_borders_with_top_ends(
+        &mut self,
+        slot: &Slot,
+        (top, bottom): (RowTop, Length),
+        last: bool,
+        top_ends: Option<(Length, Length)>,
+    ) {
         if let Some(gaps) = slot.gaps {
             self.cell_box(slot, gaps, (top.at, bottom));
             return;
@@ -278,7 +290,7 @@ impl Layout<'_> {
         let b = &slot.borders;
         if slot.top_parts.is_empty() {
             if let Some(border) = b.top {
-                let (x0, x1) = Self::across_ends(slot, border);
+                let (x0, x1) = top_ends.unwrap_or_else(|| Self::across_ends(slot, border));
                 self.row_top_border(border, (x0, x1), top);
             }
         } else {
@@ -289,6 +301,99 @@ impl Layout<'_> {
             self.bottom_line(slot, bottom);
         }
         self.cell_vertical_borders(slot, (top, bottom), last);
+    }
+
+    /// Resolves horizontal `(x0, x1)` ends for each slot's top border on `TableJunctionSquares::Owned`
+    /// where two different adjacent top borders meet a stepped interior vertical border (whose
+    /// style or width changes between the meeting row above and this row). At each stepped
+    /// boundary, the wider of the two vertical borders sets the junction span `[v_left, v_right]`,
+    /// and the thicker (or darker on a tie) horizontal border owns it; when the left border owns
+    /// the junction, it extends across `max(v_right - v_left, left_height)` from `v_left` while
+    /// the right border starts at `v_right`.
+    pub(super) fn stepped_top_ends(
+        &self,
+        slots: &[Slot],
+        above_slots: Option<&[Slot]>,
+        top: RowTop,
+    ) -> Vec<Option<(Length, Length)>> {
+        let mut out = vec![None; slots.len()];
+        let Some(above_slots) = above_slots else {
+            return out;
+        };
+        if !decisions::owned_junction_squares(&self.context.quirks)
+            || slots.iter().any(|slot| slot.gaps.is_some())
+            || slots.len() < 2
+        {
+            return out;
+        }
+        let mut order: Vec<usize> = (0..slots.len()).collect();
+        order.sort_by_key(|&i| slots[i].left.min(slots[i].right));
+        for pair in order.windows(2) {
+            let (li, ri) = (pair[0], pair[1]);
+            let (left_slot, right_slot) = (&slots[li], &slots[ri]);
+            let (Some(left_h), Some(right_h)) = (left_slot.borders.top, right_slot.borders.top)
+            else {
+                continue;
+            };
+            if !left_slot.top_parts.is_empty()
+                || !right_slot.top_parts.is_empty()
+                || has_shadow_or_space(left_h)
+                || has_shadow_or_space(right_h)
+                || left_h == right_h
+            {
+                continue;
+            }
+            let grid_x = left_slot.left.max(left_slot.right);
+            if right_slot.left.min(right_slot.right) != grid_x {
+                continue;
+            }
+            let bot_v = vertical_at_edge(left_slot, grid_x);
+            let top_v = above_slots.iter().find_map(|s| vertical_at_edge(s, grid_x));
+            let (Some((bot_b, bot_l, bot_r)), Some((top_b, top_l, top_r))) = (bot_v, top_v) else {
+                continue;
+            };
+            if has_shadow_or_space(bot_b)
+                || has_shadow_or_space(top_b)
+                || (bot_b.style(), bot_b.width) == (top_b.style(), top_b.width)
+            {
+                continue;
+            }
+            let v_left = top_l.min(bot_l);
+            let v_right = top_r.max(bot_r);
+            let left_height = self.top_border_span(left_h, top);
+            let right_height = self.top_border_span(right_h, top);
+            let right_wins = right_height > left_height
+                || (right_height == left_height
+                    && decisions::darker(right_h.color.drawn(), left_h.color.drawn()));
+            let left_cur = out[li].unwrap_or_else(|| {
+                let (a, b) = Self::across_ends(left_slot, left_h);
+                (a.min(b), a.max(b))
+            });
+            let right_cur = out[ri].unwrap_or_else(|| {
+                let (a, b) = Self::across_ends(right_slot, right_h);
+                (a.min(b), a.max(b))
+            });
+            if right_wins {
+                out[li] = Some((left_cur.0, v_left));
+                out[ri] = Some((v_left, right_cur.1));
+            } else {
+                let reach = (v_right - v_left).max(left_height);
+                let spill = (v_left + reach).min(right_cur.1);
+                out[li] = Some((left_cur.0, spill));
+                out[ri] = Some((v_right, right_cur.1));
+            }
+        }
+        out
+    }
+
+    /// Total drawn height of a row's top border `border` from its first line's top to its last
+    /// line's bottom on the device grid.
+    fn top_border_span(&self, border: Border, top: RowTop) -> Length {
+        let parts = self.top_parts(border, top);
+        let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
+            return Length::ZERO;
+        };
+        last.end() - first.start
     }
 
     /// Draws the left and right vertical borders (plus any shadow and `w:space` corner
@@ -3358,16 +3463,45 @@ fn placed_squares(
 /// bottom line, from left to right, each piece of a line down before the square at its foot.
 /// Pieces and squares at one place keep their order.
 fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)]) {
-    let first_down = placed
+    let max_down_height = placed
         .iter()
         .filter(|(_, direction, _)| *direction == Direction::Down)
+        .map(|(edges, ..)| edges.height())
+        .max()
+        .unwrap_or(Length::ZERO);
+    let min_body_height = max_down_height.div_toward_zero(2);
+    let top_band_end = placed
+        .iter()
+        .filter(|(edges, direction, _)| {
+            *direction == Direction::Down && edges.height() >= min_body_height
+        })
         .map(|(edges, ..)| edges.top)
-        .min();
+        .max();
     placed.sort_by_key(|(edges, direction, _)| {
         let down = *direction == Direction::Down;
-        let top_line = !down && first_down.is_none_or(|top| edges.bottom <= top);
-        (!top_line, edges.left, !down)
+        let top_line = !down && top_band_end.is_none_or(|top| edges.bottom <= top);
+        (!top_line, edges.left, !down, edges.right)
     });
+}
+
+/// The vertical border and its snapped outer `(left, right)` x edges on the side of `slot` that
+/// lies on the grid line `grid_x`, if any.
+fn vertical_at_edge(slot: &Slot, grid_x: Length) -> Option<(Border, Length, Length)> {
+    let side = if slot.left == grid_x {
+        CellSide::Left
+    } else if slot.right == grid_x {
+        CellSide::Right
+    } else {
+        return None;
+    };
+    let border = match side {
+        CellSide::Left => slot.borders.left?,
+        CellSide::Right => slot.borders.right?,
+    };
+    let parts = slot.sides.parts(side);
+    let left = parts.iter().map(|p| p.start).min()?;
+    let right = parts.iter().copied().map(LinePart::end).max()?;
+    Some((border, left, right))
 }
 
 /// Whether `line` is the line of a side of one line (solid or dashed).

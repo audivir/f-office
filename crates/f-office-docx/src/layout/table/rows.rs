@@ -945,7 +945,13 @@ impl Layout<'_> {
         let lines_from = self.items.len();
         // The bottom lines below the row round a half dot by the rests at its end.
         self.table_twips.row_end = end.filter(|_| slots.iter().all(|slot| slot.gaps.is_none()));
-        self.row_borders(shape, index, slots, (place.top, bottom));
+        self.row_borders(
+            shape,
+            index,
+            slots,
+            (place.top, bottom),
+            place.edges.above == Above::Row,
+        );
         // The lines of the cells meet at junctions, unless cell spacing gives each cell a box
         // of its own.
         let above = std::mem::take(&mut merges.lines);
@@ -1213,11 +1219,21 @@ impl Layout<'_> {
         index: usize,
         slots: &[Slot],
         (top, bottom): (RowTop, Length),
+        meets_above: bool,
     ) {
         let last = index + 1 == shape.grid.table.rows.len();
         let spaced_below = shape.grid.spaced_below(index);
-        for slot in slots {
-            self.cell_borders(slot, (top, bottom), last);
+        let above_slots = meets_above
+            .then(|| {
+                shape
+                    .grid
+                    .meeting_row_above(index)
+                    .map(|prev| shape.slots(prev))
+            })
+            .flatten();
+        let top_ends = self.stepped_top_ends(slots, above_slots, top);
+        for (slot, ends) in slots.iter().zip(top_ends) {
+            self.cell_borders_with_top_ends(slot, (top, bottom), last, ends);
             if !last && slot.gaps.is_none() && (spaced_below || shape.grid.open_below(index, slot))
             {
                 self.inner_bottom_line(slot, bottom);

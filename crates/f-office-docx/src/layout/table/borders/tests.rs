@@ -1,6 +1,6 @@
 //! Tests of the border line list, on a layout without a document.
 
-use f_office_paint::{Item, Rect};
+use f_office_paint::{Item, Rect, Rgb};
 use f_office_units::Length;
 
 use super::Direction;
@@ -1054,4 +1054,210 @@ fn piece_table_borders_widen_collapsed_rows_over_single_borders() {
     let double_wave = run("doubleWave");
     assert!(find(&double_wave, 'A').1 > find(&single, 'A').1);
     assert!(find(&double_wave, 'Z').2 > find(&single, 'Z').2);
+}
+
+fn stepped_border_test_items(rows: &[(&str, &[&str])], cols: &[i64]) -> Vec<Item> {
+    use crate::layout::testing::{NORMAL, drawn_items, on_base_with, pass_with, table};
+    use crate::numbering::Numbering;
+    use crate::quirks::{TableJoints, TableJunctionSquares, TableLines};
+
+    let side = |tag: &str, sz: u32, color: &str| {
+        format!(r#"<w:{tag} w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>"#)
+    };
+    let width: i64 = cols.iter().sum();
+    let tbl_pr = format!(
+        r#"<w:tblW w:w="{width}" w:type="dxa"/><w:tblBorders>{}{}{}{}{}{}</w:tblBorders>"#,
+        side("top", 6, "404040"),
+        side("left", 6, "404040"),
+        side("bottom", 6, "404040"),
+        side("right", 6, "404040"),
+        side("insideH", 4, "A6A6A6"),
+        side("insideV", 4, "A6A6A6"),
+    );
+    let xml = table(&tbl_pr, cols, rows);
+    let target = on_base_with(|profile| {
+        profile
+            .with_variant(TableLines::RoundsCenters)
+            .with_variant(TableJunctionSquares::Owned)
+            .with_variant(TableJoints::Nested)
+    });
+    let list = pass_with(&xml, (NORMAL, Some(15)), None, Numbering::default(), target).list;
+    drawn_items(&list.pages()[0])
+}
+
+#[test]
+fn stepped_vertical_border_lets_thicker_top_border_own_junction_and_spill_right() {
+    use crate::layout::testing::p;
+
+    let side = |tag: &str, val: &str, sz: u32, color: &str| {
+        format!(r#"<w:{tag} w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color}"/>"#)
+    };
+    let cell = |borders: &str, text: &str| {
+        format!(
+            r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:tcBorders>{borders}</w:tcBorders></w:tcPr>{}"#,
+            p(text)
+        )
+    };
+    let r0 = [
+        cell(&side("right", "double", 6, "2F5496"), "a"),
+        cell(&side("right", "single", 12, "375623"), "b"),
+        cell("", "c"),
+    ];
+    let r1 = [
+        cell(&side("top", "single", 12, "BF8F00"), "d"),
+        cell(&side("top", "triple", 6, "7030A0"), "e"),
+        cell("", "f"),
+    ];
+    let items = stepped_border_test_items(
+        &[
+            ("", &[&r0[0], &r0[1], &r0[2]]),
+            ("", &[&r1[0], &r1[1], &r1[2]]),
+        ],
+        &[3000, 3000, 3000],
+    );
+    let rgb = |r, g, b| Rgb { r, g, b };
+    let (gold, purple, blue, green, gray) = (
+        rgb(0xBF, 0x8F, 0x00),
+        rgb(0x70, 0x30, 0xA0),
+        rgb(0x2F, 0x54, 0x96),
+        rgb(0x37, 0x56, 0x23),
+        rgb(0xA6, 0xA6, 0xA6),
+    );
+    let span_of = |color: Rgb| {
+        items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Rect(r) if r.color == color => Some((r.x, r.x + r.width)),
+                _ => None,
+            })
+            .fold(
+                (Length::from_units(i64::MAX), Length::from_units(i64::MIN)),
+                |(lo, hi), (a, b)| (lo.min(a), hi.max(b)),
+            )
+    };
+    let (blue_left, _) = span_of(blue);
+    let (green_left, green_right) = span_of(green);
+    let (_, gold_right) = span_of(gold);
+    let (purple_left, purple_right) = span_of(purple);
+    // Gold stops at row 0's double vertical left edge; purple owns the junction from there.
+    assert_eq!(gold_right, blue_left);
+    assert_eq!(purple_left, blue_left);
+    // Purple triple 6 (5 * 0.72 = 3.60 pt) spills 3.60 pt right of green's left edge.
+    let triple_h = Length::from_units(360 * (Length::UNITS_PER_POINT / 100));
+    assert_eq!(purple_right, green_left + triple_h);
+    // Col 2 gray top border starts at green's right edge and paints after purple's spill.
+    let purple_spill_idx = items
+        .iter()
+        .rposition(
+            |it| matches!(it, Item::Rect(r) if r.color == purple && r.x + r.width == purple_right),
+        )
+        .expect("purple spill");
+    let gray_top_idx = items
+        .iter()
+        .position(|it| {
+            matches!(
+                it,
+                Item::Rect(r)
+                    if r.color == gray
+                        && r.x == green_right
+                        && r.width > Length::from_points(50).expect("50 pt")
+            )
+        })
+        .expect("gray col2 top");
+    assert!(purple_spill_idx < gray_top_idx);
+}
+
+#[test]
+fn stepped_vertical_border_equal_width_top_tie_prefers_darker_and_uniform_vertical_does_not_spill()
+{
+    use crate::layout::testing::p;
+
+    let side = |tag: &str, val: &str, sz: u32, color: &str| {
+        format!(r#"<w:{tag} w:val="{val}" w:sz="{sz}" w:space="0" w:color="{color}"/>"#)
+    };
+    let cell = |borders: &str, text: &str| {
+        format!(
+            r#"<w:tcPr><w:tcW w:w="3000" w:type="dxa"/><w:tcBorders>{borders}</w:tcBorders></w:tcPr>{}"#,
+            p(text)
+        )
+    };
+    let r0_step = [
+        cell(&side("right", "single", 18, "375623"), "a"),
+        cell("", "b"),
+    ];
+    let r1_step = [
+        cell(&side("top", "single", 12, "BF8F00"), "c"),
+        cell(&side("top", "single", 12, "1F4E79"), "d"),
+    ];
+    let stepped = stepped_border_test_items(
+        &[
+            ("", &[&r0_step[0], &r0_step[1]]),
+            ("", &[&r1_step[0], &r1_step[1]]),
+        ],
+        &[3000, 3000],
+    );
+    let min_x = |items: &[Item], r, g, b| {
+        items
+            .iter()
+            .filter_map(|it| match it {
+                Item::Rect(rect) if rect.color == Rgb { r, g, b } => Some(rect.x),
+                _ => None,
+            })
+            .min()
+            .expect("rect of color")
+    };
+    assert_eq!(
+        min_x(&stepped, 0x1F, 0x4E, 0x79),
+        min_x(&stepped, 0x37, 0x56, 0x23)
+    );
+
+    // Uniform vertical (single 4 above and below): triple 6 does not spill past the vertical line.
+    let r0_uni = [cell("", "a"), cell("", "b")];
+    let r1_uni = [
+        cell(&side("top", "triple", 6, "7030A0"), "c"),
+        cell("", "d"),
+    ];
+    let uniform = stepped_border_test_items(
+        &[
+            ("", &[&r0_uni[0], &r0_uni[1]]),
+            ("", &[&r1_uni[0], &r1_uni[1]]),
+        ],
+        &[3000, 3000],
+    );
+    let purple_right = uniform
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r)
+                if r.color
+                    == Rgb {
+                        r: 0x70,
+                        g: 0x30,
+                        b: 0xA0,
+                    } =>
+            {
+                Some(r.x + r.width)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("purple triple");
+    let gray_v_right = uniform
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r)
+                if r.color
+                    == Rgb {
+                        r: 0xA6,
+                        g: 0xA6,
+                        b: 0xA6,
+                    }
+                    && r.height > Length::from_points(5).expect("5 pt") =>
+            {
+                Some(r.x + r.width)
+            }
+            _ => None,
+        })
+        .min()
+        .expect("gray insideV");
+    assert!(purple_right <= gray_v_right);
 }
