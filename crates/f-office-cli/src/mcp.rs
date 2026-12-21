@@ -148,6 +148,23 @@ impl Server {
         self
     }
 
+    /// Records the client identity from MCP 2026-07-28 inline `_meta` (`clientInfo`) or legacy
+    /// session peer info so the desktop bridge emits `Hello` even when a client skips `initialize`.
+    fn observe_request_client(&self, context: &RequestContext<RoleServer>) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        if let Some(info) = context
+            .meta
+            .client_info()
+            .or_else(|| context.peer.peer_info().map(|p| p.client_info.clone()))
+        {
+            bridge.on_initialize(&info.name, &info.version);
+        } else {
+            bridge.ensure_default_identity();
+        }
+    }
+
     /// Reports tool start over the desktop bridge and returns a guard that reports completion on
     /// drop (including errors or cancellation).
     fn start_activity_guard(
@@ -177,6 +194,7 @@ impl Server {
     where
         W: FnOnce(&Context, &mut CallNotes) -> Result<Answer, Failure> + Send + 'static,
     {
+        self.observe_request_client(&request);
         let _activity_guard = self.start_activity_guard(tool_name, target_path);
 
         let ct = request.ct.clone();
@@ -414,6 +432,7 @@ impl ServerHandler for Server {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send + '_ {
+        self.observe_request_client(&context);
         let mut result = ListToolsResult::with_all_items(self.tool_router.list_all());
         if context
             .protocol_version()
@@ -428,8 +447,9 @@ impl ServerHandler for Server {
 
     fn discover(
         &self,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<DiscoverResult, ErrorData>> + Send + '_ {
+        self.observe_request_client(&context);
         // The instructions name the target, a start option, so the answer is private.
         std::future::ready(Ok(DiscoverResult::from_server_info(
             self.supported_protocol_versions().into_owned(),

@@ -167,7 +167,102 @@ fn call_mcp_new_and_assert_activities(
         Some(true)
     );
     assert!(out_docx.is_file());
+    assert_activity_pair(ev_rx, agent_id, "new", out_docx)
+}
 
+#[test]
+fn foffice_mcp_streams_hello_activity_and_disconnect_eof_to_desktop_socket() -> TestResult {
+    let dir = private_temp_dir("mcp")?;
+    let sock = dir.join("agent.sock");
+    let out_docx = dir.join("created.docx");
+    let (ev_rx, server) = spawn_persistent_reader(bind_private_socket(&sock)?);
+    let (mut child, mut stdin, mut stdout) = spawn_mcp_process(&sock)?;
+
+    let agent_id = initialize_mcp_client(&mut stdin, &mut stdout, &ev_rx, child.id())?;
+    call_mcp_new_and_assert_activities(&mut stdin, &mut stdout, &ev_rx, &agent_id, &out_docx)?;
+
+    drop(stdin);
+    assert!(child.wait()?.success());
+    assert!(ev_rx.recv_timeout(Duration::from_secs(5))?.is_none());
+    let _ = server.join();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+fn spawn_mcp_process(
+    sock: &Path,
+) -> TestResult<(std::process::Child, ChildStdin, BufReader<ChildStdout>)> {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_foffice"))
+        .args(["mcp", "--standalone"])
+        .env("F_OFFICE_AGENT_SOCKET", sock)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| io::Error::other("stdin"))?;
+    let stdout = BufReader::new(
+        child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("stdout"))?,
+    );
+    Ok((child, stdin, stdout))
+}
+
+fn inline_meta(client_info: Option<(&str, &str)>) -> Value {
+    let mut meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    if let Some((name, version)) = client_info
+        && let Some(map) = meta.as_object_mut()
+    {
+        map.insert(
+            "io.modelcontextprotocol/clientInfo".to_owned(),
+            json!({ "name": name, "version": version }),
+        );
+    }
+    meta
+}
+
+fn send_inline_request(
+    stdin: &mut ChildStdin,
+    stdout: &mut BufReader<ChildStdout>,
+    id: u64,
+    method: &str,
+    mut params: Value,
+    client_info: Option<(&str, &str)>,
+) -> TestResult<Value> {
+    if let Some(map) = params.as_object_mut() {
+        map.insert("_meta".to_owned(), inline_meta(client_info));
+    }
+    send_json_line(
+        stdin,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        }),
+    )?;
+    let resp = read_json_line(stdout)?;
+    assert_eq!(resp.get("id").and_then(Value::as_u64), Some(id));
+    assert!(
+        resp.get("error").is_none(),
+        "unexpected JSON-RPC error: {resp}"
+    );
+    Ok(resp)
+}
+
+fn assert_activity_pair(
+    ev_rx: &mpsc::Receiver<Option<Value>>,
+    agent_id: &str,
+    tool: &str,
+    expected_path: &Path,
+) -> TestResult {
     let running = recv_event(ev_rx)?;
     assert_eq!(
         (
@@ -179,7 +274,7 @@ fn call_mcp_new_and_assert_activities(
         (
             Some("activity"),
             Some(agent_id),
-            Some("new"),
+            Some(tool),
             Some("running")
         )
     );
@@ -191,38 +286,136 @@ fn call_mcp_new_and_assert_activities(
             field_str(&done, "tool"),
             field_str(&done, "state"),
         ),
-        (Some("activity"), Some(agent_id), Some("new"), Some("done"))
+        (Some("activity"), Some(agent_id), Some(tool), Some("done"))
     );
-    assert_same_path(field_str(&done, "path"), out_docx)
+    assert_same_path(field_str(&done, "path"), expected_path)
+}
+
+fn assert_hello(
+    ev_rx: &mpsc::Receiver<Option<Value>>,
+    expected_name: &str,
+    expected_version: &str,
+    expected_pid: Option<u32>,
+    expected_agent_id: Option<&str>,
+) -> TestResult<String> {
+    let hello = recv_event(ev_rx)?;
+    assert_eq!(
+        (
+            field_str(&hello, "type"),
+            field_str(&hello, "name"),
+            field_str(&hello, "version"),
+        ),
+        (Some("hello"), Some(expected_name), Some(expected_version))
+    );
+    if let Some(pid) = expected_pid {
+        assert_eq!(
+            hello.get("pid").and_then(Value::as_u64),
+            Some(u64::from(pid))
+        );
+    }
+    let agent_id = field_str(&hello, "agent_id")
+        .ok_or_else(|| io::Error::other("missing agent_id"))?
+        .to_owned();
+    if let Some(expected) = expected_agent_id {
+        assert_eq!(agent_id, expected);
+    }
+    Ok(agent_id)
 }
 
 #[test]
-fn foffice_mcp_streams_hello_activity_and_disconnect_eof_to_desktop_socket() -> TestResult {
-    let dir = private_temp_dir("mcp")?;
+fn foffice_mcp_inline_metadata_session_emits_single_hello_before_activity() -> TestResult {
+    let dir = private_temp_dir("mcp-inline")?;
     let sock = dir.join("agent.sock");
-    let out_docx = dir.join("created.docx");
+    let out_docx = dir.join("inline.docx");
     let (ev_rx, server) = spawn_persistent_reader(bind_private_socket(&sock)?);
+    let (mut child, mut stdin, mut stdout) = spawn_mcp_process(&sock)?;
+    let client = Some(("claude-code", "2.1.76"));
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_foffice"))
-        .args(["mcp", "--standalone"])
-        .env("F_OFFICE_AGENT_SOCKET", &sock)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("stdin"))?;
-    let mut stdout = BufReader::new(
-        child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("stdout"))?,
+    // MCP 2026-07-28 flow: discover -> tools/list -> tools/call (NO legacy initialize).
+    let discover = send_inline_request(
+        &mut stdin,
+        &mut stdout,
+        1,
+        "server/discover",
+        json!({}),
+        client,
+    )?;
+    assert!(
+        discover
+            .pointer("/result/supportedVersions")
+            .and_then(Value::as_array)
+            .is_some_and(|versions| !versions.is_empty()),
+        "unexpected server/discover result: {discover}"
     );
+    let agent_id = assert_hello(&ev_rx, "claude-code", "2.1.76", Some(child.id()), None)?;
 
-    let agent_id = initialize_mcp_client(&mut stdin, &mut stdout, &ev_rx, child.id())?;
-    call_mcp_new_and_assert_activities(&mut stdin, &mut stdout, &ev_rx, &agent_id, &out_docx)?;
+    let _ = send_inline_request(&mut stdin, &mut stdout, 2, "tools/list", json!({}), client)?;
+    let _ = send_inline_request(
+        &mut stdin,
+        &mut stdout,
+        3,
+        "tools/call",
+        json!({ "name": "new", "arguments": { "file": out_docx.to_string_lossy() } }),
+        client,
+    )?;
+    // If tools/list or tools/call had emitted a duplicate Hello, assert_activity_pair would fail.
+    assert_activity_pair(&ev_rx, &agent_id, "new", &out_docx)?;
+
+    let _ = send_inline_request(
+        &mut stdin,
+        &mut stdout,
+        4,
+        "tools/call",
+        json!({ "name": "check", "arguments": { "file": out_docx.to_string_lossy() } }),
+        client,
+    )?;
+    assert_activity_pair(&ev_rx, &agent_id, "check", &out_docx)?;
+
+    drop(stdin);
+    assert!(child.wait()?.success());
+    assert!(ev_rx.recv_timeout(Duration::from_secs(5))?.is_none());
+    let _ = server.join();
+    let _ = fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn foffice_mcp_missing_client_info_uses_default_hello_and_upgrades_later() -> TestResult {
+    let dir = private_temp_dir("mcp-fallback")?;
+    let sock = dir.join("agent.sock");
+    let out_docx = dir.join("fallback.docx");
+    let (ev_rx, server) = spawn_persistent_reader(bind_private_socket(&sock)?);
+    let (mut child, mut stdin, mut stdout) = spawn_mcp_process(&sock)?;
+
+    // First call omits clientInfo entirely -> seeds fallback "MCP Agent" Hello before Activity.
+    let _ = send_inline_request(
+        &mut stdin,
+        &mut stdout,
+        1,
+        "tools/call",
+        json!({ "name": "new", "arguments": { "file": out_docx.to_string_lossy() } }),
+        None,
+    )?;
+    let agent_id = assert_hello(&ev_rx, "MCP Agent", "", Some(child.id()), None)?;
+    assert_activity_pair(&ev_rx, &agent_id, "new", &out_docx)?;
+
+    // Second call supplies real clientInfo -> upgrades Hello cleanly before next Activity.
+    let _ = send_inline_request(
+        &mut stdin,
+        &mut stdout,
+        2,
+        "tools/call",
+        json!({ "name": "check", "arguments": { "file": out_docx.to_string_lossy() } }),
+        Some(("claude-code", "2.1.76")),
+    )?;
+    let _ = assert_hello(
+        &ev_rx,
+        "claude-code",
+        "2.1.76",
+        Some(child.id()),
+        Some(&agent_id),
+    )?;
+    assert_activity_pair(&ev_rx, &agent_id, "check", &out_docx)?;
 
     drop(stdin);
     assert!(child.wait()?.success());

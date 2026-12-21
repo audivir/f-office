@@ -288,23 +288,34 @@ impl DesktopBridgeClient {
         }
     }
 
-    /// Reports MCP client identity from `initialize` (`clientInfo`).
+    #[cfg(unix)]
+    fn build_hello(&self, client_name: &str, client_version: &str) -> WireMessage {
+        let name = if client_name.trim().is_empty() {
+            "MCP Agent".to_owned()
+        } else {
+            client_name.trim().to_owned()
+        };
+        WireMessage::Hello {
+            agent_id: self.agent_id.clone(),
+            name,
+            version: client_version.trim().to_owned(),
+            pid: self.pid,
+        }
+    }
+
+    /// Reports MCP client identity from `initialize` or MCP 2026-07-28 inline `clientInfo`.
+    ///
+    /// Idempotent for identical client identity so repeated per-request metadata does not emit
+    /// duplicate `Hello` frames, while still upgrading a fallback `"MCP Agent"` identity once
+    /// real `clientInfo` arrives.
     pub(crate) fn on_initialize(&self, client_name: &str, client_version: &str) {
         #[cfg(unix)]
         {
-            let name = if client_name.trim().is_empty() {
-                "MCP Agent".to_owned()
-            } else {
-                client_name.trim().to_owned()
-            };
-            let hello = WireMessage::Hello {
-                agent_id: self.agent_id.clone(),
-                name,
-                version: client_version.trim().to_owned(),
-                pid: self.pid,
-            };
+            let hello = self.build_hello(client_name, client_version);
             let (lock, cvar) = &*self.shared;
-            if let Ok(mut guard) = lock.lock() {
+            if let Ok(mut guard) = lock.lock()
+                && guard.hello.as_ref() != Some(&hello)
+            {
                 guard.hello = Some(hello);
                 guard.hello_dirty = true;
                 cvar.notify_all();
@@ -316,7 +327,26 @@ impl DesktopBridgeClient {
         }
     }
 
+    /// Ensures the bridge has at least a fallback `"MCP Agent"` `Hello` identity queued so
+    /// clients that omit `clientInfo` still register cleanly with the desktop GUI.
+    pub(crate) fn ensure_default_identity(&self) {
+        #[cfg(unix)]
+        {
+            let (lock, cvar) = &*self.shared;
+            if let Ok(mut guard) = lock.lock()
+                && guard.hello.is_none()
+            {
+                guard.hello = Some(self.build_hello("", ""));
+                guard.hello_dirty = true;
+                cvar.notify_all();
+            }
+        }
+    }
+
     /// Reports tool start or completion over the persistent desktop socket.
+    ///
+    /// Seeds a fallback `"MCP Agent"` `Hello` if no client identity has been registered yet so
+    /// `Hello` is guaranteed to precede `Activity` on a fresh connection.
     pub(crate) fn on_activity(&self, tool: &str, path: Option<&Path>, running: bool) {
         #[cfg(unix)]
         {
@@ -332,6 +362,10 @@ impl DesktopBridgeClient {
             };
             let (lock, cvar) = &*self.shared;
             if let Ok(mut guard) = lock.lock() {
+                if guard.hello.is_none() {
+                    guard.hello = Some(self.build_hello("", ""));
+                    guard.hello_dirty = true;
+                }
                 if guard.pending_activities.len() >= MAX_PENDING_ACTIVITIES {
                     guard.pending_activities.remove(0);
                 }
@@ -450,7 +484,9 @@ fn run_client_loop(
         if stream.is_none() && batch.has_identity {
             if let Ok(connected) = connect_verified(socket_path, PERSISTENT_WRITE_TIMEOUT) {
                 stream = Some(connected);
-                if let Ok(mut guard) = shared.0.lock() {
+                if let Ok(mut guard) = shared.0.lock()
+                    && guard.hello == batch.hello
+                {
                     guard.hello_dirty = false;
                 }
             } else {
@@ -645,6 +681,75 @@ mod tests {
         assert_eq!(
             lines.get(2).map(|v| (&v["tool"], &v["state"])),
             Some((&Value::from("edit"), &Value::from("done")))
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[cfg(feature = "mcp")]
+    #[test]
+    fn activity_without_init_seeds_default_hello_and_initialize_is_idempotent_until_changed()
+    -> Result<(), Box<dyn Error>> {
+        use super::DesktopBridgeClient;
+
+        let dir = private_temp_dir("fallback-upgrade")?;
+        let sock = dir.join("agent.sock");
+        let listener = UnixListener::bind(&sock)?;
+        fs::set_permissions(&sock, fs::Permissions::from_mode(0o600))?;
+        let reader_thread = std::thread::spawn(move || read_json_lines(&listener));
+
+        let client = DesktopBridgeClient::spawn(sock, Duration::from_millis(20));
+        // Activity with no prior initialize seeds fallback "MCP Agent" Hello first.
+        client.on_activity("new", Some(Path::new("/tmp/a.docx")), true);
+        std::thread::sleep(Duration::from_millis(60));
+        // Calling ensure_default_identity after identity exists does not emit another Hello.
+        client.ensure_default_identity();
+        // Real clientInfo upgrades the fallback identity once; repeating it is idempotent.
+        client.on_initialize("claude-code", "2.1.76");
+        std::thread::sleep(Duration::from_millis(60));
+        client.on_initialize("claude-code", "2.1.76");
+        client.on_activity("new", Some(Path::new("/tmp/a.docx")), false);
+        std::thread::sleep(Duration::from_millis(60));
+        drop(client);
+
+        let lines = reader_thread
+            .join()
+            .map_err(|_| std::io::Error::other("reader thread failed"))?
+            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        let hellos: Vec<&Value> = lines.iter().filter(|v| v["type"] == "hello").collect();
+        assert_eq!(
+            hellos.len(),
+            2,
+            "expected fallback + upgraded hello: {lines:?}"
+        );
+        assert_eq!(
+            lines
+                .first()
+                .map(|v| (&v["type"], &v["name"], &v["version"])),
+            Some((
+                &Value::from("hello"),
+                &Value::from("MCP Agent"),
+                &Value::from("")
+            ))
+        );
+        assert_eq!(
+            lines.get(1).map(|v| (&v["type"], &v["state"])),
+            Some((&Value::from("activity"), &Value::from("running")))
+        );
+        assert_eq!(
+            lines
+                .get(2)
+                .map(|v| (&v["type"], &v["name"], &v["version"])),
+            Some((
+                &Value::from("hello"),
+                &Value::from("claude-code"),
+                &Value::from("2.1.76")
+            ))
+        );
+        assert_eq!(
+            lines.get(3).map(|v| (&v["type"], &v["state"])),
+            Some((&Value::from("activity"), &Value::from("done")))
         );
 
         let _ = fs::remove_dir_all(&dir);
