@@ -537,7 +537,14 @@ fn emit_run_char(
             emit_inline_pic_at(xml, doc, (rpr, props), (opened, pending), state);
         }
         CHAR_FLOAT_DRAWING if !is_del => {
-            emit_float_at(xml, doc, (pc.cp, rpr), (opened, pending), state, in_main_story);
+            emit_float_at(
+                xml,
+                doc,
+                (pc.cp, rpr),
+                (opened, pending),
+                state,
+                in_main_story,
+            );
         }
         CHAR_NOTE_REF if in_main_story => {
             emit_note_ref(xml, doc, pc.cp, false, (opened, pending), rpr, is_del);
@@ -549,7 +556,14 @@ fn emit_run_char(
             emit_comment_ref(xml, doc, pc.cp, opened, pending, rpr, is_del);
         }
         c if is_valid_xml_text_char(c) => {
-            emit_plain_run_char(xml, doc, pc, rpr, (is_del, in_main_story), (opened, pending));
+            emit_plain_run_char(
+                xml,
+                doc,
+                pc,
+                rpr,
+                (is_del, in_main_story),
+                (opened, pending),
+            );
         }
         _ => {}
     }
@@ -916,11 +930,7 @@ fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
     let h_ansi = props.ftc_other.and_then(|i| fonts.name(i)).or(ascii);
     let cs = props.ftc_bi.and_then(|i| fonts.name(i));
     let hint = props.font_hint.and_then(ooxml_font_hint);
-    if ascii.is_none()
-        && east_asia.is_none()
-        && h_ansi.is_none()
-        && cs.is_none()
-        && hint.is_none()
+    if ascii.is_none() && east_asia.is_none() && h_ansi.is_none() && cs.is_none() && hint.is_none()
     {
         return;
     }

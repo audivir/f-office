@@ -158,7 +158,14 @@ fn emit_anchor_graphic(
     in_main_story: bool,
 ) {
     if let Some(grp) = group {
-        emit_group_graphic(xml, doc, grp, (anchor.cx_emu, anchor.cy_emu), state, in_main_story);
+        emit_group_graphic(
+            xml,
+            doc,
+            grp,
+            (anchor.cx_emu, anchor.cy_emu),
+            state,
+            in_main_story,
+        );
     } else if let Some(blip_data) = blip {
         let rid = state.add_media(blip_data);
         emit_pic_graphic(
@@ -189,7 +196,13 @@ fn emit_group_graphic(
         "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{WPG_NS}\">\
          <wpg:wgp xmlns:wpg=\"{WPG_NS}\"><wpg:cNvGrpSpPr/><wpg:grpSpPr>"
     );
-    emit_group_xfrm(xml, (0, 0, cx, cy), grp.rcg_bounds, grp.head.rot_60k, grp.head.flip_flags);
+    emit_group_xfrm(
+        xml,
+        (0, 0, cx, cy),
+        grp.rcg_bounds,
+        grp.head.rot_60k,
+        grp.head.flip_flags,
+    );
     xml.push_str("</wpg:grpSpPr>");
     for child in &grp.children {
         emit_group_child(xml, doc, child, state, in_main_story);
@@ -208,7 +221,13 @@ fn emit_group_child(
         GroupChild::Group(sub) => {
             let box_rect = rect_to_off_ext(sub.head.child_anchor.unwrap_or([0, 0, 1, 1]));
             xml.push_str("<wpg:grpSp><wpg:cNvGrpSpPr/><wpg:grpSpPr>");
-            emit_group_xfrm(xml, box_rect, sub.rcg_bounds, sub.head.rot_60k, sub.head.flip_flags);
+            emit_group_xfrm(
+                xml,
+                box_rect,
+                sub.rcg_bounds,
+                sub.head.rot_60k,
+                sub.head.flip_flags,
+            );
             xml.push_str("</wpg:grpSpPr>");
             for grand in &sub.children {
                 emit_group_child(xml, doc, grand, state, in_main_story);
@@ -220,7 +239,14 @@ fn emit_group_child(
             if let Some(blip) = resolve_shape_blip(doc, sp) {
                 let rid = state.add_media(blip);
                 let id = state.next_doc_pr_id();
-                emit_pic_element(xml, &rid, id, box_rect, sp.src_rect, (sp.rot_60k, sp.flip_flags));
+                emit_pic_element(
+                    xml,
+                    &rid,
+                    id,
+                    box_rect,
+                    sp.src_rect,
+                    (sp.rot_60k, sp.flip_flags),
+                );
             } else {
                 let txbx = find_textbox_story(doc, sp, in_main_story);
                 emit_wsp_element(xml, doc, sp, txbx, box_rect, state);

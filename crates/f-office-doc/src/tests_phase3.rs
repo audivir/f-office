@@ -865,3 +865,205 @@ fn emits_odraw_body_pr_anchor_overrides_and_para_char_sect_sprms() -> Result<(),
     }
     Ok(())
 }
+
+#[test]
+fn emits_hyphens_col_break_list_suppress_pseudo_inline_and_dop_hyphenation() -> Result<(), String> {
+    let sp = build_sp_container(
+        3000,
+        202,
+        &[
+            (0x03BF, 0x8200_8000), // layoutInCell=1, allowOverlap=0
+            (0x053F, 0x0001_0001), // fPseudoInline=1
+        ],
+    );
+    let dg = odraw_record(0x0F, 0, 0xF002, &sp);
+    let fspa = build_fspa(3000, (0, 0, 2000, 1000), 0x0060);
+
+    let mut dop = vec![0u8; 20];
+    dop[4..6].copy_from_slice(&0x1000u16.to_le_bytes()); // fAutoHyphen=1, fHyphCapitals=0
+    dop[10..12].copy_from_slice(&720u16.to_le_bytes());
+    dop[14..16].copy_from_slice(&425u16.to_le_bytes()); // dxaHotZ
+    dop[16..18].copy_from_slice(&2u16.to_le_bytes()); // cConsecHypLim
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"a\x1fb\x1ec\x0ed\x08\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![crate::builder::PapxSpec {
+            rel_start: 0,
+            rel_end: 9,
+            istd: 0,
+            grpprl: vec![0x0B, 0x46, 0x00, 0x00], // sprmPIlfo = 0
+        }],
+        extra: ExtraStories {
+            raw_tables: vec![(31, dop), (40, build_plc(&[7, 9], &[fspa])), (50, dg)],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let settings_xml = read_part(&docx, "word/settings.xml")?;
+    for needle in [
+        "<w:numPr><w:numId w:val=\"0\"/></w:numPr>",
+        "<w:softHyphen/>",
+        "<w:noBreakHyphen/>",
+        "<w:br w:type=\"column\"/>",
+        "<wp:inline ",
+        "cx=\"1270000\" cy=\"635000\"",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    for needle in [
+        "<w:autoHyphenation/>",
+        "<w:consecutiveHyphenLimit w:val=\"2\"/>",
+        "<w:hyphenationZone w:val=\"425\"/>",
+        "<w:doNotHyphenateCaps/>",
+    ] {
+        assert!(
+            settings_xml.contains(needle),
+            "missing {needle} in {settings_xml}"
+        );
+    }
+    Ok(())
+}
+
+fn build_grouped_shape_dgg() -> Vec<u8> {
+    let mut pat_hdr = Vec::new();
+    pat_hdr.extend_from_slice(&1024u32.to_le_bytes());
+    pat_hdr.extend_from_slice(&0x05u32.to_le_bytes()); // fGroup | fPatriarch
+    let pat_sp = odraw_record(0x0F, 0, 0xF004, &odraw_record(0x02, 0, 0xF00A, &pat_hdr));
+
+    let mut spgr_bounds = Vec::new();
+    for v in [100i32, 200, 1100, 700] {
+        spgr_bounds.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut grp_hdr = Vec::new();
+    grp_hdr.extend_from_slice(&1027u32.to_le_bytes());
+    grp_hdr.extend_from_slice(&0x201u32.to_le_bytes()); // fGroup
+    let mut grp_head_body = odraw_record(0x01, 0, 0xF009, &spgr_bounds);
+    grp_head_body.extend_from_slice(&odraw_record(0x02, 0, 0xF00A, &grp_hdr));
+    let grp_head = odraw_record(0x0F, 0, 0xF004, &grp_head_body);
+
+    let mut child_hdr = Vec::new();
+    child_hdr.extend_from_slice(&1028u32.to_le_bytes());
+    child_hdr.extend_from_slice(&0xA02u32.to_le_bytes());
+    let mut child_anchor = Vec::new();
+    for v in [150i32, 250, 950, 650] {
+        child_anchor.extend_from_slice(&v.to_le_bytes());
+    }
+    let mut child_body = odraw_record(0x02, 202, 0xF00A, &child_hdr);
+    child_body.extend_from_slice(&odraw_record(0x00, 0, 0xF00F, &child_anchor));
+    let child_sp = odraw_record(0x0F, 0, 0xF004, &child_body);
+
+    let mut user_grp_body = grp_head;
+    user_grp_body.extend_from_slice(&child_sp);
+    let user_grp = odraw_record(0x0F, 0, 0xF003, &user_grp_body);
+
+    let mut pat_body = pat_sp;
+    pat_body.extend_from_slice(&user_grp);
+    let root_spgr = odraw_record(0x0F, 0, 0xF003, &pat_body);
+    odraw_record(0x0F, 0, 0xF002, &root_spgr)
+}
+
+#[test]
+fn emits_odraw_grouped_shapes_and_custom_footnote_mark() -> Result<(), String> {
+    let fspa = build_fspa(1027, (0, 0, 1440, 720), 0x0060);
+    let mut ftxbxs = vec![0u8; 22];
+    ftxbxs[14..18].copy_from_slice(&1028u32.to_le_bytes());
+
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"Hi*\x08\rNote\rGrp\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        extra: ExtraStories {
+            ccp_text_override: Some(5),
+            ccp_ftn: 5,
+            ccp_txbx: 4,
+            raw_tables: vec![
+                (2, build_plc(&[2, 5], &[vec![0, 0]])), // PlcffndRef: ref_cp=2 ('*'), frd=0
+                (3, build_plc(&[0, 5], &[])),           // PlcffndTxt
+                (40, build_plc(&[3, 5], &[fspa])),
+                (50, build_grouped_shape_dgg()),
+                (56, build_plc(&[0, 4], &[ftxbxs])),
+            ],
+            ..Default::default()
+        },
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:footnoteReference w:customMarkFollows=\"1\" w:id=\"1\"/><w:t xml:space=\"preserve\">*</w:t>",
+        "<wpg:wgp xmlns:wpg=\"http://schemas.microsoft.com/office/word/2010/wordprocessingGroup\">",
+        "<a:chOff x=\"100\" y=\"200\"/><a:chExt cx=\"1000\" cy=\"500\"/>",
+        "<a:off x=\"150\" y=\"250\"/><a:ext cx=\"800\" cy=\"400\"/>",
+        "<w:t xml:space=\"preserve\">Grp</w:t>",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
+
+#[test]
+fn emits_cs_font_hint_lang_text_align_cjk_flags_and_rtl_logical_jc() -> Result<(), String> {
+    let papx = vec![
+        0x41, 0x24, 1, // sprmPFBiDi = 1
+        0x03, 0x24, 2, // sprmPJc80 = 2 (physical right -> logical left in RTL!)
+        0x0F, 0x84, 0xA0,
+        0x00, // sprmPDxaLeft80 = 160 (physical left -> logical right in RTL!)
+        0x0E, 0x84, 0x50,
+        0x00, // sprmPDxaRight80 = 80 (physical right -> logical left in RTL!)
+        0x39, 0x44, 1, 0, // sprmPWAlignFont = 1 (center)
+        0x33, 0x24, 0, // sprmPFKinsoku = 0
+        0x34, 0x24, 1, // sprmPFWordWrap = 1
+    ];
+    let chpx = vec![
+        0x82, 0x08, 1, // sprmCFComplexScripts = 1
+        0x5A, 0x08, 0, // sprmCFBiDi = 0 (explicit rtl=0)
+        0x6F, 0x28, 1, // sprmCFIdctHint = 1 (eastAsia)
+        0x73, 0x48, 0x09, 0x04, // en-US
+        0x74, 0x48, 0x04, 0x08, // zh-CN
+        0x5F, 0x48, 0x29, 0x04, // fa-IR
+    ];
+    let b = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(b"RTL\r".to_vec()),
+            prc_grpprl: None,
+        }],
+        papx_runs: vec![crate::builder::PapxSpec {
+            rel_start: 0,
+            rel_end: 4,
+            istd: 0,
+            grpprl: papx,
+        }],
+        chpx_runs: vec![ChpxSpec {
+            rel_start: 0,
+            rel_end: 4,
+            grpprl: chpx,
+        }],
+        ..DocBuilder::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:bidi/>",
+        "<w:kinsoku w:val=\"0\"/>",
+        "<w:wordWrap/>",
+        "<w:ind w:left=\"80\" w:right=\"160\"/>",
+        "<w:jc w:val=\"left\"/>",
+        "<w:textAlignment w:val=\"center\"/>",
+        "<w:rFonts w:hint=\"eastAsia\"/>",
+        "<w:rtl w:val=\"0\"/>",
+        "<w:cs/>",
+        "<w:lang w:val=\"en-US\" w:eastAsia=\"zh-CN\" w:bidi=\"fa-IR\"/>",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}

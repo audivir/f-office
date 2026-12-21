@@ -554,7 +554,9 @@ fn walk_shapes(store: &mut DrawingStore, data: &[u8], depth: usize, budget: &mut
         return;
     }
     let mut pos = 0usize;
-    while pos + 8 <= data.len() && *budget > 0 && store.shapes.len() + store.groups.len() < MAX_SHAPES
+    while pos + 8 <= data.len()
+        && *budget > 0
+        && store.shapes.len() + store.groups.len() < MAX_SHAPES
     {
         *budget -= 1;
         let Some((hdr, payload, next)) = read_record(data, pos) else {
@@ -680,7 +682,10 @@ fn read_rect_i32(body: &[u8]) -> Option<[i32; 4]> {
     ])
 }
 
-fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<(ShapeProps, Option<[i32; 4]>, u32)> {
+fn parse_sp_container(
+    payload: &[u8],
+    budget: &mut usize,
+) -> Option<(ShapeProps, Option<[i32; 4]>, u32)> {
     let mut shape = ShapeProps::default();
     let mut spgr_bounds = None;
     let mut fsp_grf = 0u32;
