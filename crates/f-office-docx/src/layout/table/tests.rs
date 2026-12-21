@@ -1634,16 +1634,17 @@ fn allow_space_of_same_style_in_table_keeps_cell_spacing_below_mode_15() {
         )
     );
     let measure = |mode: Option<u32>, allow: bool| {
-        let mut compat = String::new();
-        if allow {
-            compat.push_str("<w:allowSpaceOfSameStyleInTable/>");
-        }
-        if let Some(m) = mode {
-            compat.push_str(&format!(
+        let flag_xml = if allow {
+            "<w:allowSpaceOfSameStyleInTable/>"
+        } else {
+            ""
+        };
+        let mode_xml = mode.map_or_else(String::new, |m| {
+            format!(
                 r#"<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{m}"/>"#
-            ));
-        }
-        let settings = format!("<w:compat>{compat}</w:compat>");
+            )
+        });
+        let settings = format!("<w:compat>{flag_xml}{mode_xml}</w:compat>");
         let bytes = docx(&body)
             .plain_styles()
             .word_part("s", "settings", "settings.xml", "settings", &settings)

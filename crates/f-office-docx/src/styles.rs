@@ -2387,6 +2387,32 @@ fn find_compat_setting(
         .find(|node| doc.attribute(*node, Some(W), "name") == Some(name))
 }
 
+/// Reads the compatibility mode, table-style override, and OpenType figure settings from
+/// `w:compat` (or directly under `w:settings`).
+fn read_compat_mode(
+    reader: &mut PartReader,
+    compat: Option<NodeId>,
+    root: NodeId,
+) -> (ModeRules, TableStyleOverride, OpenTypeFigures) {
+    let doc = reader.doc;
+    let compat_flag = |name: &str| read_compat_flag(doc, compat, root, name);
+    let compatibility_mode = CompatibilityMode::read(
+        find_compat_setting(doc, compat, root, "compatibilityMode")
+            .and_then(|node| reader.number(node, "val", numbers::ANY)),
+    );
+    let open_type_setting = compat_flag("enableOpenTypeFeatures");
+    let table_style_override =
+        if compat_flag("overrideTableStyleFontSizeAndJustification") == Some(true) {
+            TableStyleOverride::On
+        } else {
+            TableStyleOverride::Off
+        };
+    let mode_rules =
+        ModeRules::of(compatibility_mode).with_open_type_features(open_type_setting == Some(true));
+    let open_type_figures = OpenTypeFigures::read(mode_rules, open_type_setting);
+    (mode_rules, table_style_override, open_type_figures)
+}
+
 impl Settings {
     /// Reads `word/settings.xml`.
     pub(crate) fn read(reader: &mut PartReader, root: NodeId) -> Self {
@@ -2407,21 +2433,8 @@ impl Settings {
         };
         let use_fe_layout = compat_on("useFELayout");
         // Word also reads the mode outside `w:compat`.
-        let compat_flag = |name: &str| read_compat_flag(doc, compat, root, name);
-        let compatibility_mode = CompatibilityMode::read(
-            find_compat_setting(doc, compat, root, "compatibilityMode")
-                .and_then(|node| reader.number(node, "val", numbers::ANY)),
-        );
-        let open_type_setting = compat_flag("enableOpenTypeFeatures");
-        let table_style_override =
-            if compat_flag("overrideTableStyleFontSizeAndJustification") == Some(true) {
-                TableStyleOverride::On
-            } else {
-                TableStyleOverride::Off
-            };
-        let mode_rules = ModeRules::of(compatibility_mode)
-            .with_open_type_features(open_type_setting == Some(true));
-        let open_type_figures = OpenTypeFigures::read(mode_rules, open_type_setting);
+        let (mode_rules, table_style_override, open_type_figures) =
+            read_compat_mode(reader, compat, root);
         let compressed = doc
             .child(root, W, "characterSpacingControl")
             .and_then(|node| reader.enumeration(node, "val", CHARACTER_SPACING))
