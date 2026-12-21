@@ -803,6 +803,21 @@ fn omits_unlisted_or_unsplit_footnote_continuation_notice() {
     );
 }
 
+const LETTER_PAGE: &str = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
+
+const TWO_SHORT_NOTES: &str = concat!(
+    r#"<w:footnote w:id="1"><w:p><w:r><w:t>f</w:t></w:r></w:p></w:footnote>"#,
+    r#"<w:footnote w:id="2"><w:p><w:r><w:t>g</w:t></w:r></w:p></w:footnote>"#,
+);
+
+/// Builds a two-section body whose first section has paragraph `A` referencing footnote 1 (with
+/// optional `s1_sect_extra` inside its `w:sectPr`), followed by continuous section 2 holding `s2`.
+fn two_section_body(s1_sect_extra: &str, s2: &str) -> String {
+    format!(
+        r#"<w:p><w:pPr><w:sectPr>{s1_sect_extra}{LETTER_PAGE}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>{s2}<w:sectPr><w:type w:val="continuous"/>{LETTER_PAGE}</w:sectPr>"#
+    )
+}
+
 /// Lays out a two-section body with optional `footnoteLayoutLikeWW8` and footnotes.
 fn laid_out_continuous_sections(
     mode: u32,
@@ -821,101 +836,51 @@ fn laid_out_continuous_sections(
 #[test]
 fn continuous_section_with_page_bottom_footnotes_breaks_without_ww8_before_mode_15() {
     use crate::layout::testing::find;
-    let pg = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
-    let body = format!(
-        concat!(
-            r#"<w:p><w:pPr><w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
-        ),
-        pg = pg,
-    );
-    let notes = r#"<w:footnote w:id="1"><w:p><w:r><w:t>f</w:t></w:r></w:p></w:footnote>"#;
-    let m11_off = laid_out_continuous_sections(11, false, &body, notes);
-    let m14_off = laid_out_continuous_sections(14, false, &body, notes);
-    let m11_on = laid_out_continuous_sections(11, true, &body, notes);
-    let m15_off = laid_out_continuous_sections(15, false, &body, notes);
-    assert_eq!(find(&m11_off, 'B').0, 1);
-    assert_eq!(find(&m14_off, 'B').0, 1);
-    assert_eq!(find(&m11_on, 'B').0, 0);
-    assert_eq!(find(&m15_off, 'B').0, 0);
+    let body = two_section_body("", r#"<w:p><w:r><w:t>B</w:t></w:r></w:p>"#);
+    let cases = [
+        (11, false, 1),
+        (14, false, 1),
+        (11, true, 0),
+        (15, false, 0),
+    ];
+    for (mode, ww8, expected_page) in cases {
+        let list = laid_out_continuous_sections(mode, ww8, &body, TWO_SHORT_NOTES);
+        assert_eq!(find(&list, 'B').0, expected_page, "mode={mode} ww8={ww8}");
+    }
 }
 
 #[test]
 fn footnote_layout_like_ww8_moves_later_section_footnote_blocks_to_next_page() {
     use crate::layout::testing::find;
-    let pg = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
-    let notes = concat!(
-        r#"<w:footnote w:id="1"><w:p><w:r><w:t>f</w:t></w:r></w:p></w:footnote>"#,
-        r#"<w:footnote w:id="2"><w:p><w:r><w:t>g</w:t></w:r></w:p></w:footnote>"#,
+    let plain_and_note = r#"<w:p><w:r><w:t>B</w:t></w:r></w:p><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
+    let kept_and_note = r#"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>B</w:t></w:r></w:p><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
+    let table_with_note = concat!(
+        r#"<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>"#,
+        r#"<w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>"#,
+        r#"<w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:tc></w:tr>"#,
+        r#"</w:tbl>"#,
     );
-    // Plain paragraph stays on page 0; paragraph referencing footnote 2 moves whole to page 1.
-    let body_paras = format!(
-        concat!(
-            r#"<w:p><w:pPr><w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
-        ),
-        pg = pg,
-    );
-    let m11 = laid_out_continuous_sections(11, true, &body_paras, notes);
-    let m15 = laid_out_continuous_sections(15, true, &body_paras, notes);
-    assert_eq!((find(&m11, 'B').0, find(&m11, 'C').0), (0, 1));
-    assert_eq!((find(&m15, 'B').0, find(&m15, 'C').0), (0, 0));
-
-    // keepNext pulls the preceding plain paragraph onto page 1 with the footnote paragraph.
-    let body_keep = format!(
-        concat!(
-            r#"<w:p><w:pPr><w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
-            r#"<w:p><w:pPr><w:keepNext/></w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
-        ),
-        pg = pg,
-    );
-    let kept = laid_out_continuous_sections(11, true, &body_keep, notes);
-    assert_eq!((find(&kept, 'B').0, find(&kept, 'C').0), (1, 1));
-
-    // A table whose later row references a footnote moves whole to page 1.
-    let body_tbl = format!(
-        concat!(
-            r#"<w:p><w:pPr><w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
-            r#"<w:tbl><w:tblGrid><w:gridCol w:w="9360"/></w:tblGrid>"#,
-            r#"<w:tr><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr>"#,
-            r#"<w:tr><w:tc><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p></w:tc></w:tr>"#,
-            r#"</w:tbl>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
-        ),
-        pg = pg,
-    );
-    let tbl = laid_out_continuous_sections(11, true, &body_tbl, notes);
-    assert_eq!((find(&tbl, 'B').0, find(&tbl, 'C').0), (1, 1));
+    let checks = [
+        (11, plain_and_note, (0, 1)),
+        (15, plain_and_note, (0, 0)),
+        (11, kept_and_note, (1, 1)),
+        (11, table_with_note, (1, 1)),
+    ];
+    for (mode, s2, expected) in checks {
+        let list =
+            laid_out_continuous_sections(mode, true, &two_section_body("", s2), TWO_SHORT_NOTES);
+        assert_eq!((find(&list, 'B').0, find(&list, 'C').0), expected);
+    }
 }
 
 #[test]
 fn continuous_section_flushes_beneath_text_footnotes_before_mode_15() {
     use crate::layout::testing::find;
-    let pg = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
     let beneath = r#"<w:footnotePr><w:pos w:val="beneathText"/></w:footnotePr>"#;
-    let notes = concat!(
-        r#"<w:footnote w:id="1"><w:p><w:r><w:t>f</w:t></w:r></w:p></w:footnote>"#,
-        r#"<w:footnote w:id="2"><w:p><w:r><w:t>g</w:t></w:r></w:p></w:footnote>"#,
-    );
-    // S1=beneathText, S2=pageBottom: S1 flushes 'f' above 'B'; without ww8 'C' stays on page 0
-    // with 'g' at pageBottom, while with ww8 'C' moves to page 1.
-    let body = format!(
-        concat!(
-            r#"<w:p><w:pPr><w:sectPr>{beneath}{pg}</w:sectPr></w:pPr><w:r><w:t>A</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
-        ),
-        beneath = beneath,
-        pg = pg,
-    );
-    let off = laid_out_continuous_sections(11, false, &body, notes);
-    let on = laid_out_continuous_sections(11, true, &body, notes);
+    let s2 = r#"<w:p><w:r><w:t>B</w:t></w:r></w:p><w:p><w:r><w:t>C</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>"#;
+    let body = two_section_body(beneath, s2);
+    let off = laid_out_continuous_sections(11, false, &body, TWO_SHORT_NOTES);
+    let on = laid_out_continuous_sections(11, true, &body, TWO_SHORT_NOTES);
     assert_eq!(
         (find(&off, 'f').0, find(&off, 'B').0, find(&off, 'C').0),
         (0, 0, 0)
@@ -932,34 +897,30 @@ fn continuous_section_flushes_beneath_text_footnotes_before_mode_15() {
 #[test]
 fn continuous_section_after_splitting_footnote_finishes_continuation_page_first() {
     use crate::layout::testing::{find, find_all};
-    let pg = r#"<w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>"#;
     let exact = r#"<w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/>"#;
     // Room below ref line = 1440 twips (separator 240 + 5 lines of footnote 1); 8-line footnote
     // splits 5 lines on page 0 and 3 lines on page 1. Continuous section 2 starts on page 2.
     let body = format!(
         concat!(
             r#"<w:p><w:pPr><w:spacing w:before="11040" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
-            r#"<w:p><w:pPr>{exact}<w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            r#"<w:p><w:pPr>{exact}<w:sectPr>{LETTER_PAGE}</w:sectPr></w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
             r#"<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
+            r#"<w:sectPr><w:type w:val="continuous"/>{LETTER_PAGE}</w:sectPr>"#,
         ),
         exact = exact,
-        pg = pg,
     );
     let note_ps = format!("<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>q</w:t></w:r></w:p>").repeat(8);
     let notes = format!(r#"<w:footnote w:id="1">{note_ps}</w:footnote>"#);
     for (mode, ww8) in [(11, true), (11, false), (15, false)] {
         let list = laid_out_continuous_sections(mode, ww8, &body, &notes);
-        let q_p0 = find_all(&list, 'q')
-            .into_iter()
-            .filter(|g| g.0 == 0)
-            .count();
-        let q_p1 = find_all(&list, 'q')
-            .into_iter()
-            .filter(|g| g.0 == 1)
-            .count();
+        let on_page = |pg| {
+            find_all(&list, 'q')
+                .into_iter()
+                .filter(|g| g.0 == pg)
+                .count()
+        };
         assert_eq!(
-            (q_p0, q_p1, find(&list, 'B').0),
+            (on_page(0), on_page(1), find(&list, 'B').0),
             (5, 3, 2),
             "mode={mode} ww8={ww8}"
         );
