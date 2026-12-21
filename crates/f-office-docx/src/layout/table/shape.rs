@@ -940,10 +940,23 @@ impl<'t> TableGrid<'t> {
 
     /// How far the leftmost grid line of a floating table placed at an offset from its anchor
     /// lies right of that offset (`rules`): [`Self::floating_inside_shift`] for a right-to-left
-    /// table where the target takes it, else [`Self::edge_shift`].
+    /// table where the target takes it; before mode 15, where the target takes the offset plus
+    /// the table's indent as an explicit indent, that indent and [`Self::edge_shift_for`] such
+    /// an indent; else [`Self::edge_shift`].
     pub(super) fn offset_shift(&self, rules: ModeRules) -> Length {
-        self.floating_inside_shift(rules)
-            .unwrap_or_else(|| self.edge_shift(rules))
+        if let Some(shift) = self.floating_inside_shift(rules) {
+            return shift;
+        }
+        let indent = (!rules.aligns_table_edge())
+            .then(|| {
+                self.table_rules
+                    .offset_indent(|| self.props.indent.unwrap_or(Length::ZERO))
+            })
+            .flatten();
+        match indent {
+            Some(indent) => indent + self.edge_shift_for(rules, true),
+            None => self.edge_shift(rules),
+        }
     }
 
     /// How far the leftmost grid line of a floating right-to-left table placed at an offset lies
@@ -1059,6 +1072,11 @@ impl<'t> TableGrid<'t> {
     /// [`TableGrid::new`] asks for it before the grid lines are set; it reads none of the
     /// fields of the first row's slots that the lines give.
     pub(super) fn edge_shift(&self, rules: ModeRules) -> Length {
+        self.edge_shift_for(rules, self.props.indent.is_some())
+    }
+
+    /// [`Self::edge_shift`] of a table whose indent is explicit (`explicit`) or absent.
+    fn edge_shift_for(&self, rules: ModeRules, explicit: bool) -> Length {
         match self.build_slots(0, PageEdges::default()).first() {
             Some(slot) if rules.aligns_table_edge() => width(slot.borders.left).div_toward_zero(2),
             // An explicit indent fixes the first cell text start; an absent indent fixes
@@ -1069,9 +1087,10 @@ impl<'t> TableGrid<'t> {
                     self.table_rules.fixed_text_start(slot, slot.gaps.is_some())
                     && slot.left_margin_set =>
             {
-                match self.props.indent {
-                    None => Length::ZERO,
-                    Some(_) => -self.text_room(slot, false),
+                if explicit {
+                    -self.text_room(slot, false)
+                } else {
+                    Length::ZERO
                 }
             }
             Some(slot) => -slot.margins.left,

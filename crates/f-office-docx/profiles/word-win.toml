@@ -1049,6 +1049,11 @@ value = "TwipHigher"
 [quirks.FloatingTableLeft]
 value = "TwipLeft"
 
+# Before mode 15, a floating table placed at an offset across starts its first cell's text at
+# its place plus its indent, as an explicit indent there starts a table in the text.
+[quirks.FloatingOffsetText]
+value = "AtPlace"
+
 # The text beside a floating table stops at the outer edge of the table's lines on that side,
 # half the widest line out from the grid line, or 15 twips out on a side without a line that is
 # not nil (on the right, and on the left before mode 15), and then the distance from the text,

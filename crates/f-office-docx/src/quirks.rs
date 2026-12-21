@@ -4570,6 +4570,28 @@ pub enum FloatingTableLeft {
 }
 quirk!(FloatingTableLeft: AtOffset, TwipLeft);
 
+/// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
+/// with `w:tblpX` and no alignment across) starts its first cell's text. From that mode every
+/// variant puts the outer edge of the table's left line at its place and leaves its indent out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingOffsetText {
+    /// An indent that the table, its style or the default table style sets, whatever its value,
+    /// starts the first cell's text at the place; without one the first grid line lies there.
+    /// This is F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    IndentSet,
+    /// The place plus the table's indent, which counts as 0 where nothing sets it, is an
+    /// explicit indent: the first cell's text starts there, and the first grid line lies the
+    /// room of that text left of it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AtPlace,
+}
+quirk!(FloatingOffsetText: IndentSet, AtPlace);
+
 /// Where the text beside a floating table (`w:tblpPr`) stops on each side of the table: how far
 /// from its outer grid line, with its distance from the text on that side (`w:leftFromText`,
 /// `w:rightFromText`).
@@ -11213,6 +11235,8 @@ pub struct Quirks {
     pub(crate) floating_table_top: FloatingTableTop,
     /// See [`FloatingTableLeft`].
     pub(crate) floating_table_left: FloatingTableLeft,
+    /// See [`FloatingOffsetText`].
+    pub(crate) floating_offset_text: FloatingOffsetText,
     /// See [`FloatingTableWrap`].
     pub(crate) floating_table_wrap: FloatingTableWrap,
     /// See [`FloatingTableUpward`].
@@ -12012,6 +12036,7 @@ pub const NAMES: &[&str] = &[
     BandHeight::NAME,
     FloatingTableTop::NAME,
     FloatingTableLeft::NAME,
+    FloatingOffsetText::NAME,
     FloatingTableWrap::NAME,
     FloatingTableUpward::NAME,
     FrameLeft::NAME,
@@ -12516,6 +12541,7 @@ impl Quirks {
             band_height: one(variant)?,
             floating_table_top: one(variant)?,
             floating_table_left: one(variant)?,
+            floating_offset_text: one(variant)?,
             floating_table_wrap: one(variant)?,
             floating_table_upward: one(variant)?,
             frame_left: one(variant)?,
@@ -12988,6 +13014,7 @@ impl Quirks {
             |quirks| chosen(quirks.band_height),
             |quirks| chosen(quirks.floating_table_top),
             |quirks| chosen(quirks.floating_table_left),
+            |quirks| chosen(quirks.floating_offset_text),
             |quirks| chosen(quirks.floating_table_wrap),
             |quirks| chosen(quirks.floating_table_upward),
             |quirks| chosen(quirks.frame_left),

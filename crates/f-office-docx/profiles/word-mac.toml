@@ -567,6 +567,11 @@ value = "AtOffset"
 [quirks.FloatingTableLeft]
 value = "AtOffset"
 
+# Before mode 15, a set indent starts the first cell's text of a floating table placed at an
+# offset across at its place, and without one its first grid line lies there.
+[quirks.FloatingOffsetText]
+value = "IndentSet"
+
 # The text beside a floating table stops at its distance from the table's outer grid line.
 [quirks.FloatingTableWrap]
 value = "GridLines"

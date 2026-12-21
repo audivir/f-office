@@ -1,10 +1,11 @@
-//! The place across the page of a table that floats at an offset (quirk `FloatingTableLeft`).
+//! The place across the page of a table that floats at an offset (quirks `FloatingTableLeft` and
+//! `FloatingOffsetText`).
 
 use f_office_units::Length;
 
 use crate::layout::testing::{on_base_with, p, pass_with, table};
 use crate::numbering::Numbering;
-use crate::quirks::FloatingTableLeft;
+use crate::quirks::{FloatingOffsetText, FloatingTableLeft};
 
 /// The left edge of the column of the first cell line of a table that floats with the place
 /// properties `place`, on a device whose floating tables take `rule`.
@@ -108,5 +109,62 @@ fn keeps_the_dot_below_for_a_centered_table_on_half_a_dot() {
             left_line(place, width, TableEdgeHalves::FixedPoint),
             "{width}"
         );
+    }
+}
+
+/// The left edge of the first cell's text of a table that floats from the page at the offset
+/// 2,003 twips with the further table properties `more`, in compatibility mode `mode`, on a
+/// device whose first cells take their text start from an explicit indent before mode 15, whose
+/// unset cell margins take their default, and whose offset tables take `rule`.
+fn offset_text_left(more: &str, mode: u32, rule: FloatingOffsetText) -> Option<Length> {
+    use crate::quirks::{TableIndent, UnsetCellMargins};
+    let properties = format!(
+        r#"<w:tblpPr w:vertAnchor="page" w:tblpY="2000" w:horzAnchor="page" w:tblpX="2003"/><w:tblW w:w="3000" w:type="dxa"/>{more}"#
+    );
+    let body = table(&properties, &[3000], &[("", &[&p("a")])]) + &p("z");
+    let target = on_base_with(|p| {
+        p.with_variant(rule)
+            .with_variant(FloatingTableLeft::AtOffset)
+            .with_variant(TableIndent::SpacedTextStart)
+            .with_variant(UnsetCellMargins::DefaultSides)
+    });
+    let pass = pass_with(&body, ("", Some(mode)), None, Numbering::default(), target);
+    pass.lines
+        .iter()
+        .find(|line| line.cell.is_some())
+        .map(|line| line.column_left)
+}
+
+/// `twips` as a length.
+fn twips(twips: i64) -> Option<Length> {
+    Some(Length::from_units(twips * Length::UNITS_PER_TWIP))
+}
+
+#[test]
+fn starts_the_first_cell_text_of_a_table_at_an_offset_at_its_place_before_mode_15() {
+    let own = r#"<w:tblCellMar><w:left w:w="200" w:type="dxa"/></w:tblCellMar>"#;
+    // A margin of the table's own, and the default side margin of 10 twips of a cell whose
+    // margin nothing sets.
+    for (more, margin) in [(own, 200), ("", 10)] {
+        let set = offset_text_left(more, 14, FloatingOffsetText::IndentSet);
+        assert_eq!(set, twips(2003 + margin), "{margin}");
+        let at = offset_text_left(more, 14, FloatingOffsetText::AtPlace);
+        assert_eq!(at, twips(2003), "{margin}");
+    }
+}
+
+#[test]
+fn starts_the_text_at_the_place_plus_the_indent_before_mode_15_only() {
+    let more = r#"<w:tblInd w:w="300" w:type="dxa"/><w:tblCellMar><w:left w:w="200" w:type="dxa"/></w:tblCellMar>"#;
+    let set = offset_text_left(more, 14, FloatingOffsetText::IndentSet);
+    assert_eq!(set, twips(2003));
+    let at = offset_text_left(more, 14, FloatingOffsetText::AtPlace);
+    assert_eq!(at, twips(2303));
+    // From mode 15 the outer edge of the left line lies at the place, and the indent counts
+    // for nothing.
+    for more in [more, ""] {
+        let set = offset_text_left(more, 15, FloatingOffsetText::IndentSet);
+        assert!(set.is_some());
+        assert_eq!(set, offset_text_left(more, 15, FloatingOffsetText::AtPlace));
     }
 }

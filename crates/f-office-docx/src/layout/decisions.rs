@@ -105,7 +105,7 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
     ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingTableBreaks, FloatingTableLeft, FloatingTableTop, FloatingTableUpward,
+    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableTop, FloatingTableUpward,
     FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom,
     HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows,
     LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent,
@@ -1799,6 +1799,19 @@ impl TableRules {
     pub(in crate::layout) fn fixed_text_start<T>(self, cell: T, spaced: bool) -> Option<T> {
         // quirk: TableIndent::SpacedTextStart (src/quirks.rs)
         self.0.table_indent.fixes_text_start(spaced).then_some(cell)
+    }
+
+    /// The indent `indent` of a floating table placed at an offset across, before the
+    /// edge-aligned mode, where the target starts the table's first cell's text where an
+    /// explicit indent of the place plus that indent would start it
+    /// (`FloatingOffsetText::AtPlace`). `None` where a set indent starts that text at the place
+    /// and the first grid line lies there without one (`FloatingOffsetText::IndentSet`).
+    pub(in crate::layout) fn offset_indent<T>(self, indent: impl FnOnce() -> T) -> Option<T> {
+        match self.0.floating_offset_text {
+            FloatingOffsetText::IndentSet => None,
+            // quirk: FloatingOffsetText::AtPlace (src/quirks.rs)
+            FloatingOffsetText::AtPlace => Some(indent()),
+        }
     }
 
     /// Half the first cell's left line in whole twips, `whole`, where an explicit indent or a
