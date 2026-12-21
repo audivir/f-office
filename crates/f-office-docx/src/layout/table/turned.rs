@@ -94,21 +94,8 @@ impl Layout<'_> {
         let row_bottom = bottom - slot.margins.bottom;
         let along = (row_bottom - row_top).max(Length::ZERO);
         let line_dots = decisions::page_dots_turn(&self.context.quirks, ()).is_some();
-        let frame_left = if line_dots {
-            if turn == UP {
-                let mirror = self.device.ceil(row_bottom + along);
-                mirror - row_bottom
-            } else {
-                row_top
-            }
-        } else {
-            left
-        };
-        let glyphs = if stands {
-            TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, frame_left))
-        } else {
-            TurnedGlyphs::WithLine
-        };
+        let (frame_left, along_origin, glyphs) =
+            self.turned_along_frame((turn, stands, line_dots), (left, row_top, row_bottom));
         let dots = self.turned_dots(turn, slot.align());
         let tie = self.turned_side_rest(&upright, true);
         // For text that reads up, the frame's top side turns to the cell's text start.
@@ -168,9 +155,9 @@ impl Layout<'_> {
         // The frame's top side lies at the cell's text start for text that reads up, and at
         // its text end for text that reads down; its start lies at the cell's bottom or top.
         let origin = if turn == UP {
-            (left, row_bottom)
+            (left, along_origin)
         } else {
-            (left + across, row_top)
+            (left + across, along_origin)
         };
         let from = (frame_left, frame_top - down);
         if line_dots {
@@ -186,6 +173,31 @@ impl Layout<'_> {
             self.place_turned_lines((start, lines), &frame);
         }
         self.turn_onto_cell((start, lines), (from, origin), turn, line_dots);
+    }
+
+    /// The upright frame's left edge, the page-y origin it maps onto, and the turned-glyph mode.
+    /// Under `TurnedAcrossDots::PageDots`, anchoring the frame at `0` and placing `origin.y` on
+    /// `device.top_dot` keeps rotated lines on the page's vertical dot grid independent of the
+    /// cell's horizontal `left` and keeps `column.left == column_dot() == 0` for RTL lines.
+    fn turned_along_frame(
+        &self,
+        (turn, stands, line_dots): (Turn, bool, bool),
+        (left, row_top, row_bottom): (Length, Length, Length),
+    ) -> (Length, Length, TurnedGlyphs) {
+        let edge = if turn == UP { row_bottom } else { row_top };
+        let (frame_left, along_origin) = if line_dots {
+            (Length::ZERO, self.device.top_dot(edge))
+        } else {
+            (left, edge)
+        };
+        let glyphs = if !stands {
+            TurnedGlyphs::WithLine
+        } else if line_dots {
+            TurnedGlyphs::EastAsianUpright(Length::ZERO)
+        } else {
+            TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, left))
+        };
+        (frame_left, along_origin, glyphs)
     }
 
     /// Turns the items of a turned cell's frame, from the item `start`, and the records of its
