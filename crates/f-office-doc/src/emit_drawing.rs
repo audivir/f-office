@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, CropRect, FloatAnchor, InlinePicture, ShapeProps, TextboxStory, msospt_to_prst,
+    BlipData, CropRect, FloatAnchor, InlinePicture, ShapeProps, TextboxBodyProps, TextboxStory,
+    msospt_to_prst,
 };
 
 const WP_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
@@ -31,7 +32,15 @@ pub(crate) fn emit_inline_picture(
          <wp:cNvGraphicFramePr/>",
         pic.cx_emu, pic.cy_emu
     );
-    emit_pic_graphic(xml, &rid, doc_pr_id, pic.cx_emu, pic.cy_emu, pic.src_rect);
+    emit_pic_graphic(
+        xml,
+        &rid,
+        doc_pr_id,
+        pic.cx_emu,
+        pic.cy_emu,
+        pic.src_rect,
+        (None, 0),
+    );
     xml.push_str("</wp:inline></w:drawing></w:r>");
 }
 
@@ -44,9 +53,19 @@ pub(crate) fn emit_floating_anchor(
     in_main_story: bool,
 ) {
     let shape = doc.drawings.shape_by_spid(anchor.spid);
-    let blip = shape.and_then(|s| resolve_shape_blip(doc, s));
+    let default_shape = ShapeProps::default();
+    let s = shape.unwrap_or(&default_shape);
+    let blip = shape.and_then(|sp| resolve_shape_blip(doc, sp));
     let doc_pr_id = state.next_doc_pr_id();
-    let behind = u8::from(anchor.behind_doc);
+    let behind = u8::from(s.anchor.behind_doc.unwrap_or(anchor.behind_doc));
+    let layout_in_cell = u8::from(s.anchor.layout_in_cell.unwrap_or(true));
+    let allow_overlap = u8::from(s.anchor.allow_overlap.unwrap_or(true));
+    let dist_t = s.anchor.dist_t.unwrap_or(0);
+    let dist_b = s.anchor.dist_b.unwrap_or(0);
+    let dist_l = s.anchor.dist_l.unwrap_or(114_300);
+    let dist_r = s.anchor.dist_r.unwrap_or(114_300);
+    let rel_h = s.anchor.rel_h.unwrap_or(anchor.rel_h);
+    let rel_v = s.anchor.rel_v.unwrap_or(anchor.rel_v);
     let name = if blip.is_some() {
         format!("Picture {doc_pr_id}")
     } else {
@@ -55,14 +74,23 @@ pub(crate) fn emit_floating_anchor(
 
     let _ = write!(
         xml,
-        "<w:r><w:drawing><wp:anchor xmlns:wp=\"{WP_NS}\" distT=\"0\" distB=\"0\" distL=\"114300\" distR=\"114300\" \
-         simplePos=\"0\" relativeHeight=\"{doc_pr_id}\" behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"1\" allowOverlap=\"1\">\
-         <wp:simplePos x=\"0\" y=\"0\"/>\
-         <wp:positionH relativeFrom=\"{}\"><wp:posOffset>{}</wp:posOffset></wp:positionH>\
-         <wp:positionV relativeFrom=\"{}\"><wp:posOffset>{}</wp:posOffset></wp:positionV>\
-         <wp:extent cx=\"{}\" cy=\"{}\"/>\
-         <wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>",
-        anchor.rel_h, anchor.left_emu, anchor.rel_v, anchor.top_emu, anchor.cx_emu, anchor.cy_emu
+        "<w:r><w:drawing><wp:anchor xmlns:wp=\"{WP_NS}\" distT=\"{dist_t}\" distB=\"{dist_b}\" \
+         distL=\"{dist_l}\" distR=\"{dist_r}\" simplePos=\"0\" relativeHeight=\"{doc_pr_id}\" \
+         behindDoc=\"{behind}\" locked=\"0\" layoutInCell=\"{layout_in_cell}\" allowOverlap=\"{allow_overlap}\">\
+         <wp:simplePos x=\"0\" y=\"0\"/>"
+    );
+    emit_anchor_pos(
+        xml,
+        "wp:positionH",
+        rel_h,
+        s.anchor.align_h,
+        anchor.left_emu,
+    );
+    emit_anchor_pos(xml, "wp:positionV", rel_v, s.anchor.align_v, anchor.top_emu);
+    let _ = write!(
+        xml,
+        "<wp:extent cx=\"{}\" cy=\"{}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/>",
+        anchor.cx_emu, anchor.cy_emu
     );
     emit_wrap_element(xml, anchor.wrap_mode, anchor.wrap_side);
     let _ = write!(
@@ -72,14 +100,30 @@ pub(crate) fn emit_floating_anchor(
 
     if let Some(blip_data) = blip {
         let rid = state.add_media(blip_data);
-        emit_pic_graphic(xml, &rid, doc_pr_id, anchor.cx_emu, anchor.cy_emu, None);
+        emit_pic_graphic(
+            xml,
+            &rid,
+            doc_pr_id,
+            anchor.cx_emu,
+            anchor.cy_emu,
+            s.src_rect,
+            (s.rot_60k, s.flip_flags),
+        );
     } else {
-        let default_shape = ShapeProps::default();
-        let s = shape.unwrap_or(&default_shape);
         let txbx = find_textbox_story(doc, s, in_main_story);
         emit_shape_graphic(xml, doc, s, txbx, (anchor.cx_emu, anchor.cy_emu), state);
     }
     xml.push_str("</wp:anchor></w:drawing></w:r>");
+}
+
+fn emit_anchor_pos(xml: &mut String, tag: &str, rel: &str, align: Option<&str>, offset_emu: i64) {
+    let _ = write!(xml, "<{tag} relativeFrom=\"{rel}\">");
+    if let Some(a) = align {
+        let _ = write!(xml, "<wp:align>{a}</wp:align>");
+    } else {
+        let _ = write!(xml, "<wp:posOffset>{offset_emu}</wp:posOffset>");
+    }
+    let _ = write!(xml, "</{tag}>");
 }
 
 fn resolve_shape_blip<'a>(doc: &'a DocModel, shape: &'a ShapeProps) -> Option<&'a BlipData> {
@@ -125,6 +169,7 @@ fn emit_pic_graphic(
     cx: u64,
     cy: u64,
     src_rect: Option<CropRect>,
+    (rot_60k, flip_flags): (Option<i32>, u8),
 ) {
     let _ = write!(
         xml,
@@ -140,12 +185,30 @@ fn emit_pic_graphic(
             c.l, c.t, c.r, c.b
         );
     }
+    xml.push_str("<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr>");
+    emit_xfrm(xml, cx, cy, rot_60k, flip_flags);
+    xml.push_str(
+        "<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
+         </pic:pic></a:graphicData></a:graphic>",
+    );
+}
+
+fn emit_xfrm(xml: &mut String, cx: u64, cy: u64, rot_60k: Option<i32>, flip_flags: u8) {
+    xml.push_str("<a:xfrm");
+    if let Some(rot) = rot_60k
+        && rot != 0
+    {
+        let _ = write!(xml, " rot=\"{rot}\"");
+    }
+    if (flip_flags & 0x40) != 0 {
+        xml.push_str(" flipH=\"1\"");
+    }
+    if (flip_flags & 0x80) != 0 {
+        xml.push_str(" flipV=\"1\"");
+    }
     let _ = write!(
         xml,
-        "<a:stretch><a:fillRect/></a:stretch></pic:blipFill>\
-         <pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
-         <a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr>\
-         </pic:pic></a:graphicData></a:graphic>"
+        "><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>"
     );
 }
 
@@ -166,18 +229,24 @@ fn emit_shape_graphic(
     let _ = write!(
         xml,
         "<a:graphic xmlns:a=\"{A_NS}\"><a:graphicData uri=\"{WPS_NS}\">\
-         <wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/>\
-         <wps:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm>\
-         <a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom>"
+         <wps:wsp xmlns:wps=\"{WPS_NS}\"><wps:cNvSpPr{tx_attr}/><wps:spPr>"
     );
+    emit_xfrm(xml, cx, cy, shape.rot_60k, shape.flip_flags);
+    let _ = write!(xml, "<a:prstGeom prst=\"{prst}\"><a:avLst/></a:prstGeom>");
     emit_shape_fill_and_line(xml, shape);
     xml.push_str("</wps:spPr>");
 
     if let Some(story) = txbx
-        && let Ok(chars) = doc
+        && let Ok(mut chars) = doc
             .pieces
             .extract_range(&doc.word_doc, story.cp_start, story.cp_end)
     {
+        if chars.len() >= 2
+            && chars.last().is_some_and(|pc| pc.ch == '\r')
+            && chars.get(chars.len() - 2).is_some_and(|pc| pc.ch == '\r')
+        {
+            chars.pop();
+        }
         xml.push_str("<wps:txbx><w:txbxContent>");
         let saved_fields = std::mem::take(&mut state.field_stack);
         let paras = split_story_paragraphs(doc, &chars, false);
@@ -189,7 +258,36 @@ fn emit_shape_graphic(
         xml.push_str("</w:txbxContent></wps:txbx>");
     }
 
-    xml.push_str("<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>");
+    emit_body_pr(xml, &shape.body);
+    xml.push_str("</wps:wsp></a:graphicData></a:graphic>");
+}
+
+fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {
+    xml.push_str("<wps:bodyPr");
+    for (attr, val) in [
+        ("lIns", b.l_ins),
+        ("tIns", b.t_ins),
+        ("rIns", b.r_ins),
+        ("bIns", b.b_ins),
+    ] {
+        if let Some(v) = val {
+            let _ = write!(xml, " {attr}=\"{v}\"");
+        }
+    }
+    if b.wrap_none {
+        xml.push_str(" wrap=\"none\"");
+    }
+    if let Some(a) = b.anchor {
+        let _ = write!(xml, " anchor=\"{a}\"");
+    }
+    if let Some(v) = b.vert {
+        let _ = write!(xml, " vert=\"{v}\"");
+    }
+    if b.auto_fit {
+        xml.push_str("><a:spAutoFit/></wps:bodyPr>");
+    } else {
+        xml.push_str("/>");
+    }
 }
 
 fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {

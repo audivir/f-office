@@ -93,20 +93,57 @@ pub(crate) struct InlinePicture {
     pub(crate) blip: BlipData,
 }
 
+/// Textbox body properties parsed from `OfficeArtFOPT` (`0x0081..=0x0088`, `0x00BF`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct TextboxBodyProps {
+    pub(crate) l_ins: Option<u32>,
+    pub(crate) t_ins: Option<u32>,
+    pub(crate) r_ins: Option<u32>,
+    pub(crate) b_ins: Option<u32>,
+    pub(crate) wrap_none: bool,
+    pub(crate) auto_fit: bool,
+    pub(crate) anchor: Option<&'static str>,
+    pub(crate) vert: Option<&'static str>,
+}
+
+/// Floating anchor positioning & wrap overrides from `OfficeArtFOPT` / `TertiaryFOPT` (`0x0384..=0x0392`, `0x03BF`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AnchorOverrides {
+    pub(crate) dist_l: Option<u32>,
+    pub(crate) dist_t: Option<u32>,
+    pub(crate) dist_r: Option<u32>,
+    pub(crate) dist_b: Option<u32>,
+    pub(crate) align_h: Option<&'static str>,
+    pub(crate) rel_h: Option<&'static str>,
+    pub(crate) align_v: Option<&'static str>,
+    pub(crate) rel_v: Option<&'static str>,
+    pub(crate) layout_in_cell: Option<bool>,
+    pub(crate) allow_overlap: Option<bool>,
+    pub(crate) behind_doc: Option<bool>,
+}
+
 /// Decoded floating shape properties from `OfficeArtSpContainer`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ShapeProps {
     pub(crate) spid: u32,
     pub(crate) shape_type: u16,
+    /// `FSP.grfPersistent` flip bits (`0x40 = flipH`, `0x80 = flipV`).
+    pub(crate) flip_flags: u8,
+    /// Rotation in 60,000ths of a degree (from fixed 16.16 `OPID 0x0004`).
+    pub(crate) rot_60k: Option<i32>,
     /// 1-based blip store index (`pib`, `OPID 0x0104`).
     pub(crate) pib: Option<u32>,
     /// Textbox story identifier (`lTxid`, `OPID 0x0080`).
     pub(crate) txid: Option<u32>,
+    /// Image crop fractions from `OPID 0x0100..=0x0103` (fixed 16.16).
+    pub(crate) src_rect: Option<CropRect>,
     pub(crate) fill_rgb: Option<String>,
     pub(crate) filled: Option<bool>,
     pub(crate) line_rgb: Option<String>,
     pub(crate) line_width_emu: Option<u32>,
     pub(crate) stroked: Option<bool>,
+    pub(crate) body: TextboxBodyProps,
+    pub(crate) anchor: AnchorOverrides,
     /// Blip embedded directly inside this shape container (rare fallback).
     pub(crate) embedded_blip: Option<BlipData>,
 }
@@ -523,6 +560,8 @@ fn parse_sp_container(payload: &[u8], budget: &mut usize) -> Option<ShapeProps> 
         match hdr.rec_type {
             REC_FSP if body.len() >= 8 => {
                 shape.spid = read_u32(body, 0, "FSP spid").unwrap_or(0);
+                let grf = read_u32(body, 4, "FSP grfPersistent").unwrap_or(0);
+                shape.flip_flags = u8::try_from(grf & 0xC0).unwrap_or(0);
                 shape.shape_type = hdr.instance;
                 has_fsp = true;
             }
@@ -552,7 +591,14 @@ fn apply_fopt(shape: &mut ShapeProps, count: u16, body: &[u8]) {
 }
 
 fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
+    if apply_fopt_text_prop(&mut shape.body, pid, val)
+        || apply_fopt_anchor_prop(&mut shape.anchor, pid, val)
+        || apply_fopt_crop_prop(&mut shape.src_rect, pid, val)
+    {
+        return;
+    }
     match pid {
+        0x0004 => shape.rot_60k = Some(fixed16_to_rot60k(val)),
         0x0080 => shape.txid = Some(val),
         0x0104 => shape.pib = Some(val),
         0x0181 => shape.fill_rgb = decode_odraw_color(val),
@@ -561,6 +607,144 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
         0x01CB => shape.line_width_emu = Some(val),
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
         _ => {}
+    }
+}
+
+fn apply_fopt_text_prop(body: &mut TextboxBodyProps, pid: u16, val: u32) -> bool {
+    match pid {
+        0x0081 => body.l_ins = Some(val),
+        0x0082 => body.t_ins = Some(val),
+        0x0083 => body.r_ins = Some(val),
+        0x0084 => body.b_ins = Some(val),
+        0x0085 => body.wrap_none = val == 2,
+        0x0087 => {
+            body.anchor = match val {
+                0 | 3 => Some("t"),
+                1 | 4 => Some("ctr"),
+                2 | 5 => Some("b"),
+                _ => None,
+            };
+        }
+        0x0088 => {
+            body.vert = match val {
+                1 | 3 => Some("eaVert"),
+                2 => Some("vert270"),
+                _ => None,
+            };
+        }
+        0x00BF if (val & 0x0002_0000) != 0 => body.auto_fit = (val & 0x0002) != 0,
+        _ => return false,
+    }
+    true
+}
+
+fn apply_fopt_anchor_prop(a: &mut AnchorOverrides, pid: u16, val: u32) -> bool {
+    match pid {
+        0x0384 => a.dist_l = Some(val),
+        0x0385 => a.dist_t = Some(val),
+        0x0386 => a.dist_r = Some(val),
+        0x0387 => a.dist_b = Some(val),
+        0x038F => a.align_h = odraw_pos_h(val),
+        0x0390 => a.rel_h = odraw_rel_h(val),
+        0x0391 => a.align_v = odraw_pos_v(val),
+        0x0392 => a.rel_v = odraw_rel_v(val),
+        0x03BF => apply_anchor_bool_flags(a, val),
+        _ => return false,
+    }
+    true
+}
+
+fn apply_anchor_bool_flags(a: &mut AnchorOverrides, val: u32) {
+    if (val & 0x0002_0000) != 0 {
+        a.allow_overlap = Some((val & 0x0002) != 0);
+    }
+    if (val & 0x0020_0000) != 0 {
+        a.behind_doc = Some((val & 0x0020) != 0);
+    }
+    if (val & 0x0080_0000) != 0 {
+        a.layout_in_cell = Some((val & 0x0080) != 0);
+    }
+}
+
+fn apply_fopt_crop_prop(slot: &mut Option<CropRect>, pid: u16, val: u32) -> bool {
+    let pct = fixed16_to_pct100k(val);
+    let rect = slot.get_or_insert(CropRect {
+        l: 0,
+        t: 0,
+        r: 0,
+        b: 0,
+    });
+    match pid {
+        0x0100 => rect.t = pct,
+        0x0101 => rect.b = pct,
+        0x0102 => rect.l = pct,
+        0x0103 => rect.r = pct,
+        _ => {
+            if *rect
+                == (CropRect {
+                    l: 0,
+                    t: 0,
+                    r: 0,
+                    b: 0,
+                })
+            {
+                *slot = None;
+            }
+            return false;
+        }
+    }
+    true
+}
+
+fn fixed16_to_pct100k(val: u32) -> i32 {
+    let signed = i64::from(val.cast_signed());
+    i32::try_from((signed * 100_000) / 65_536).unwrap_or(0)
+}
+
+fn fixed16_to_rot60k(val: u32) -> i32 {
+    let signed = i64::from(val.cast_signed());
+    i32::try_from((signed * 60_000) / 65_536).unwrap_or(0)
+}
+
+const fn odraw_pos_h(val: u32) -> Option<&'static str> {
+    match val {
+        1 => Some("left"),
+        2 => Some("center"),
+        3 => Some("right"),
+        4 => Some("inside"),
+        5 => Some("outside"),
+        _ => None,
+    }
+}
+
+const fn odraw_pos_v(val: u32) -> Option<&'static str> {
+    match val {
+        1 => Some("top"),
+        2 => Some("center"),
+        3 => Some("bottom"),
+        4 => Some("inside"),
+        5 => Some("outside"),
+        _ => None,
+    }
+}
+
+const fn odraw_rel_h(val: u32) -> Option<&'static str> {
+    match val {
+        0 => Some("margin"),
+        1 => Some("page"),
+        2 => Some("column"),
+        3 => Some("character"),
+        _ => None,
+    }
+}
+
+const fn odraw_rel_v(val: u32) -> Option<&'static str> {
+    match val {
+        0 => Some("margin"),
+        1 => Some("page"),
+        2 => Some("paragraph"),
+        3 => Some("line"),
+        _ => None,
     }
 }
 
