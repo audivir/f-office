@@ -2,7 +2,8 @@
 """Builds the macOS F-Office.app bundle, Info.plist, and .icns icon container.
 
 Pure Python (standard library only): works identically on macOS and Linux CI without requiring
-Apple's iconutil binary. Reads PNG icons rendered in editor/packaging/linux/icons/hicolor/.
+Apple's iconutil binary. Reads squircle-padded PNG icons from editor/packaging/macos/icons/ by
+default (including 1024x1024 ic10 Retina).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import tarfile
 from pathlib import Path
 
 MACOS_DIR = Path(__file__).resolve().parent
+MACOS_ICONS_DIR = MACOS_DIR / "icons"
 LINUX_ICONS_DIR = MACOS_DIR.parent / "linux" / "icons" / "hicolor"
 
 BUNDLE_NAME = "F-Office"
@@ -27,18 +29,19 @@ ICON_FILE_STEM = "F-Office"
 MIN_MACOS_VERSION = "12.0"
 DEFAULT_EPOCH = 1766246400
 
-# Modern Apple ICNS PNG chunk types (macOS 10.7+): standard + Retina @2x sizes.
+# Modern Apple ICNS PNG chunk types (macOS 10.7+): standard + Retina @2x sizes (including ic10 1024px).
 ICNS_PNG_CHUNKS: list[tuple[bytes, int]] = [
-    (b"icp4", 16),   # 16x16
-    (b"icp5", 32),   # 32x32
-    (b"icp6", 64),   # 64x64
-    (b"ic07", 128),  # 128x128
-    (b"ic08", 256),  # 256x256
-    (b"ic09", 512),  # 512x512
-    (b"ic11", 32),   # 16x16@2x
-    (b"ic12", 64),   # 32x32@2x
-    (b"ic13", 256),  # 128x128@2x
-    (b"ic14", 512),  # 256x256@2x
+    (b"icp4", 16),    # 16x16
+    (b"icp5", 32),    # 32x32
+    (b"icp6", 64),    # 64x64
+    (b"ic07", 128),   # 128x128
+    (b"ic08", 256),   # 256x256
+    (b"ic09", 512),   # 512x512
+    (b"ic10", 1024),  # 512x512@2x (Retina)
+    (b"ic11", 32),    # 16x16@2x
+    (b"ic12", 64),    # 32x32@2x
+    (b"ic13", 256),   # 128x128@2x
+    (b"ic14", 512),   # 256x256@2x
 ]
 
 
@@ -72,11 +75,22 @@ def render_info_plist(version: str, build_version: str | None = None) -> bytes:
     )
 
 
-def build_icns(icons_dir: Path = LINUX_ICONS_DIR) -> bytes:
-    """Packs hicolor PNG icons into a valid Apple ICNS container."""
+def _resolve_icon_png(icons_dir: Path, size: int) -> Path:
+    """Finds the PNG for `size` in macOS flat layout (`icon_<N>x<N>.png`) or hicolor layout."""
+    flat = icons_dir / f"icon_{size}x{size}.png"
+    if flat.is_file():
+        return flat
+    hicolor = icons_dir / f"{size}x{size}" / "apps" / "f-office.png"
+    if hicolor.is_file():
+        return hicolor
+    return flat
+
+
+def build_icns(icons_dir: Path = MACOS_ICONS_DIR) -> bytes:
+    """Packs macOS squircle PNG icons into a valid Apple ICNS container (with 1024px ic10)."""
     chunks = bytearray()
     for tag, size in ICNS_PNG_CHUNKS:
-        png_path = icons_dir / f"{size}x{size}" / "apps" / "f-office.png"
+        png_path = _resolve_icon_png(icons_dir, size)
         png_bytes = png_path.read_bytes()
         if png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
             raise ValueError(f"not a PNG image: {png_path}")
@@ -100,7 +114,7 @@ def build_app_bundle(
     out_dir: Path,
     *,
     build_version: str | None = None,
-    icons_dir: Path = LINUX_ICONS_DIR,
+    icons_dir: Path = MACOS_ICONS_DIR,
 ) -> Path:
     """Assembles F-Office.app inside out_dir and returns the path to F-Office.app."""
     binary_bytes = binary_path.read_bytes()

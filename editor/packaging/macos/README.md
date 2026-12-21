@@ -1,12 +1,15 @@
 # F-Office macOS packaging
 
-This folder assembles `F-Office.app` (with `Info.plist` `.docx` file association and `.icns` icon container), signs and notarizes `F-Office.dmg` and `F-Office.app` on macOS, packs the signed+notarized+stapled updater archive, and generates Ed25519-signed release manifests (`../release_manifest.py`) for the desktop updater.
+This folder assembles `F-Office.app` (with `Info.plist` `.docx` and `.doc` file associations and an Apple HIG squircle `.icns` icon container including `1024x1024` `ic10` Retina), builds the default drag-and-drop installer `F-Office.dmg`, signs and notarizes `F-Office.dmg` and `F-Office.app` on macOS, packs the signed+notarized+stapled updater archive, and generates Ed25519-signed release manifests (`../release_manifest.py`) for the desktop updater.
 
 ## Contents
 
-- `build_macos.py` — pure-Python builder for `F-Office.icns`, `Info.plist` (`org.foffice.FOffice`, `.docx` `CFBundleDocumentTypes` + `UTImportedTypeDeclarations`), `F-Office.app`, and `--pack-only` `.tar.gz` update archives (refuses to pack unsigned or un-stapled bundles unless `--allow-unsigned` is explicitly passed for offline tests).
+- `icons/` — Apple HIG squircle-padded macOS app icon PNGs (`icon_16x16.png` through `icon_1024x1024.png`, ~80.5% safe-area squircle tile with subtle drop shadow rendered from `assets/logo/icon.svg`).
+- `dmg_background.png` — Retina `1200x800` (`600x400@2x`, 144 DPI) drag-and-drop installer background with centered right-pointing arrow between `F-Office.app` and `Applications`.
+- `build_macos.py` — pure-Python builder for `F-Office.icns` (`icp4`..`ic14` including `ic10` 1024px Retina from `icons/`), `Info.plist` (`org.foffice.FOffice`, `.docx` and `.doc` `CFBundleDocumentTypes` + `UTImportedTypeDeclarations`), `F-Office.app`, and `--pack-only` `.tar.gz` update archives (refuses to pack unsigned or un-stapled bundles unless `--allow-unsigned` is explicitly passed for offline tests).
+- `create_dmg.sh` — default macOS drag-and-drop DMG installer builder (stages `F-Office.app`, `/Applications` symlink, hidden `.background/background.png`, and `.VolumeIcon.icns` into a `UDRW` image, styles the `600x400` Finder icon view via AppleScript with a non-fatal headless fallback, and converts to compressed `UDZO` with `zlib-level=9`). Invoked by default from `sign_and_notarize.sh` and usable standalone for unsigned local Mac testing.
 - `entitlements.plist` — minimal hardened-runtime entitlements (`codesign --options runtime`).
-- `sign_and_notarize.sh` — signs `F-Office.app`, builds and signs `F-Office.dmg` with an `Applications` symlink, submits to Apple `notarytool` (via App Store Connect API key env vars or Keychain profile), staples **both** `F-Office.dmg` and `F-Office.app`, verifies the mounted DMG, and (when an archive path is supplied) packs the signed+notarized+stapled `F-Office.app` into the `.tar.gz` updater archive and round-trip verifies the extracted bundle (`codesign`, `stapler validate`, `spctl`, `--self-check`, optional `--version`).
+- `sign_and_notarize.sh` — signs `F-Office.app`, builds the drag-and-drop `F-Office.dmg` via `create_dmg.sh`, signs the DMG, submits to Apple `notarytool` (via App Store Connect API key env vars or Keychain profile), staples **both** `F-Office.dmg` and `F-Office.app`, verifies the mounted DMG, and (when an archive path is supplied) packs the signed+notarized+stapled `F-Office.app` into the `.tar.gz` updater archive and round-trip verifies the extracted bundle (`codesign`, `stapler validate`, `spctl`, `--self-check`, optional `--version`).
 - `../release_manifest.py` — creates and verifies Ed25519-signed `releases.json` + `releases.json.sig` atomically.
 
 ## Safe build, sign, notarize, and archive order (macOS)
@@ -18,6 +21,14 @@ python3 editor/packaging/macos/build_macos.py \
   --binary editor/target/release/f-office-editor \
   --version 0.12.3 \
   --out-dir dist/macos
+```
+
+For quick local unsigned drag-and-drop DMG testing on macOS without signing credentials:
+
+```sh
+bash editor/packaging/macos/create_dmg.sh \
+  dist/macos/F-Office.app \
+  dist/macos/F-Office-unsigned.dmg
 ```
 
 2. Sign, build `.dmg`, notarize, staple both `.dmg` and `.app`, pack the updater `.tar.gz` from the stapled `.app`, and verify both deliverables before generating checksums:

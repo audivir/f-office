@@ -36,6 +36,7 @@ ARCHIVE_PATH="${3:-}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENTITLEMENTS="$SCRIPT_DIR/entitlements.plist"
 BUILD_MACOS="$SCRIPT_DIR/build_macos.py"
+CREATE_DMG="$SCRIPT_DIR/create_dmg.sh"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "error: sign_and_notarize.sh must run on macOS" >&2
@@ -77,7 +78,6 @@ if [[ -n "${MACOS_KEYCHAIN:-}" ]]; then
   CODESIGN_KEYCHAIN_ARGS=(--keychain "$MACOS_KEYCHAIN")
 fi
 
-STAGING="$(mktemp -d -t f-office-dmg-XXXXXX)"
 MOUNT_DIR="$(mktemp -d -t f-office-mnt-XXXXXX)"
 EXTRACT_DIR="$(mktemp -d -t f-office-ext-XXXXXX)"
 MOUNTED=0
@@ -85,7 +85,7 @@ cleanup() {
   if [[ "$MOUNTED" -eq 1 ]]; then
     hdiutil detach "$MOUNT_DIR" -quiet || true
   fi
-  rm -rf "$STAGING" "$MOUNT_DIR" "$EXTRACT_DIR"
+  rm -rf "$MOUNT_DIR" "$EXTRACT_DIR"
 }
 trap cleanup EXIT
 
@@ -135,19 +135,8 @@ codesign --force --deep --options runtime --timestamp \
 
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
-echo "=== 2. Creating and signing compressed DMG ==="
-cp -R "$APP_PATH" "$STAGING/F-Office.app"
-ln -s /Applications "$STAGING/Applications"
-
-mkdir -p "$(dirname "$DMG_PATH")"
-rm -f "$DMG_PATH"
-
-hdiutil create \
-  -volname "F-Office" \
-  -srcfolder "$STAGING" \
-  -ov \
-  -format UDZO \
-  "$DMG_PATH"
+echo "=== 2. Creating and signing drag-and-drop installer DMG ==="
+bash "$CREATE_DMG" "$APP_PATH" "$DMG_PATH" "F-Office"
 
 codesign --force --timestamp \
   "${CODESIGN_KEYCHAIN_ARGS[@]}" \
@@ -173,6 +162,14 @@ hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_DIR" -quiet
 MOUNTED=1
 if [[ ! -L "$MOUNT_DIR/Applications" || "$(readlink "$MOUNT_DIR/Applications")" != "/Applications" ]]; then
   echo "error: mounted DMG missing /Applications symlink" >&2
+  exit 1
+fi
+if [[ ! -f "$MOUNT_DIR/.background/background.png" ]]; then
+  echo "error: mounted DMG missing .background/background.png" >&2
+  exit 1
+fi
+if [[ ! -f "$MOUNT_DIR/.VolumeIcon.icns" ]]; then
+  echo "error: mounted DMG missing .VolumeIcon.icns" >&2
   exit 1
 fi
 verify_app_bundle "$MOUNT_DIR/F-Office.app" "mounted DMG F-Office.app" "no"
