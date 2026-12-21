@@ -44,24 +44,51 @@ const ICO_HIGHLIGHT: [Option<&str>; 17] = [
     Some("lightGray"),
 ];
 
+/// Decoded `[MS-DOC]` `ToggleOperand` (section 2.2.2): explicit `Off` (`0x00`), explicit `On`
+/// (`0x01`), or `Invert` (`0x81`, opposite of the inherited style value). `0x80` clears back to
+/// `None` (inherit from style).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToggleVal {
+    Off,
+    On,
+    Invert,
+}
+
+impl ToggleVal {
+    /// Resolves this toggle against the boolean `inherited` from the style chain.
+    pub(crate) const fn resolve(self, inherited: bool) -> bool {
+        match self {
+            Self::Off => false,
+            Self::On => true,
+            Self::Invert => !inherited,
+        }
+    }
+}
+
 /// Decoded character run properties (`CHPX`, `[MS-DOC]` section 2.6.2).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CharProps {
     pub(crate) istd: Option<u16>,
-    pub(crate) bold: Option<bool>,
-    pub(crate) italic: Option<bool>,
-    pub(crate) strike: Option<bool>,
-    pub(crate) dstrike: Option<bool>,
-    pub(crate) small_caps: Option<bool>,
-    pub(crate) caps: Option<bool>,
-    pub(crate) vanish: Option<bool>,
-    pub(crate) rtl: Option<bool>,
+    pub(crate) bold: Option<ToggleVal>,
+    pub(crate) bold_bi: Option<ToggleVal>,
+    pub(crate) italic: Option<ToggleVal>,
+    pub(crate) italic_bi: Option<ToggleVal>,
+    pub(crate) strike: Option<ToggleVal>,
+    pub(crate) dstrike: Option<ToggleVal>,
+    pub(crate) small_caps: Option<ToggleVal>,
+    pub(crate) caps: Option<ToggleVal>,
+    pub(crate) vanish: Option<ToggleVal>,
+    pub(crate) rtl: Option<ToggleVal>,
     /// Underline style (`Kul`, `[MS-DOC]` section 2.9.126).
     pub(crate) kul: Option<u8>,
     /// Font size in half-points (`sprmCHps`).
     pub(crate) hps: Option<u16>,
     /// Complex-script font size in half-points (`sprmCHpsBi`).
     pub(crate) hps_bi: Option<u16>,
+    /// Minimum font size for kerning in half-points (`sprmCKern`, `0x484B`).
+    pub(crate) kern: Option<u16>,
+    /// Vertical position offset in half-points (`sprmCHpsPos`, `0x4845`).
+    pub(crate) pos_hps: Option<i16>,
     /// Superscript/subscript code (`Iss`: 0=normal, 1=super, 2=sub).
     pub(crate) iss: Option<u8>,
     /// RGB hex string (`RRGGBB`) from `sprmCCv` or `sprmCIco`.
@@ -301,12 +328,20 @@ fn chg_tabs_extended_span(grpprl: &[u8], pos: usize) -> Option<(usize, usize)> {
     Some((pos + 1, total))
 }
 
-/// Decodes a `[MS-DOC]` `ToggleOperand` byte (`0` = false, `1` = true, `128`/`129` = inherit/toggle).
-fn apply_toggle(slot: &mut Option<bool>, byte: u8) {
+/// Decodes a `[MS-DOC]` `ToggleOperand` byte (`0` = off, `1` = on, `128` = inherit, `129` = invert).
+fn apply_toggle(slot: &mut Option<ToggleVal>, byte: u8) {
     match byte {
-        0 => *slot = Some(false),
-        1 => *slot = Some(true),
-        129 => *slot = Some(!slot.unwrap_or(false)),
+        0 => *slot = Some(ToggleVal::Off),
+        1 => *slot = Some(ToggleVal::On),
+        128 => *slot = None,
+        129 => {
+            *slot = match *slot {
+                None => Some(ToggleVal::Invert),
+                Some(ToggleVal::Invert) => None,
+                Some(ToggleVal::On) => Some(ToggleVal::Off),
+                Some(ToggleVal::Off) => Some(ToggleVal::On),
+            };
+        }
         _ => {}
     }
 }
@@ -335,6 +370,8 @@ impl ApplySprm for CharProps {
             0x2A3E => self.kul = read_u8(op, 0, "sprmCKul").ok(),
             0x4A43 => self.hps = read_u16(op, 0, "sprmCHps").ok(),
             0x4A61 => self.hps_bi = read_u16(op, 0, "sprmCHpsBi").ok(),
+            0x484B => self.kern = read_u16(op, 0, "sprmCKern").ok(),
+            0x4845 => self.pos_hps = read_i16(op, 0, "sprmCHpsPos").ok(),
             0x2A48 => self.iss = read_u8(op, 0, "sprmCIss").ok(),
             0x2A42 => self.apply_ico(op),
             0x6870 => self.apply_cv(op),
@@ -361,7 +398,9 @@ impl CharProps {
     fn apply_toggle_sprm(&mut self, sprm: Sprm<'_>) -> bool {
         let slot = match sprm.opcode {
             0x0835 => &mut self.bold,
+            0x085C => &mut self.bold_bi,
             0x0836 => &mut self.italic,
+            0x085D => &mut self.italic_bi,
             0x0837 => &mut self.strike,
             0x2A53 => &mut self.dstrike,
             0x083A => &mut self.small_caps,

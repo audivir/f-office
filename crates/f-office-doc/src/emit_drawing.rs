@@ -156,8 +156,10 @@ fn emit_shape_graphic(
             .extract_range(&doc.word_doc, story.cp_start, story.cp_end)
     {
         xml.push_str("<wps:txbx><w:txbxContent>");
+        let saved_fields = std::mem::take(&mut state.field_stack);
         let paras = split_story_paragraphs(doc, &chars, false);
         emit_block_sequence(xml, doc, &paras, state, false);
+        state.field_stack = saved_fields;
         if paras.is_empty() {
             xml.push_str("<w:p/>");
         }

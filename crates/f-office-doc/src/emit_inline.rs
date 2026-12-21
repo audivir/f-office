@@ -5,14 +5,15 @@ use std::fmt::Write as _;
 
 use f_office_xml::escaped;
 
+use crate::bytes::{read_u16, read_u32};
 use crate::emit::{DocModel, EmitState};
 use crate::emit_drawing::{emit_floating_anchor, emit_inline_picture};
 use crate::fonts::FontTable;
 use crate::odraw::parse_inline_picture;
 use crate::piece::PieceChar;
-use crate::sprm::{CharProps, ooxml_underline};
+use crate::sprm::{CharProps, ToggleVal, ooxml_underline};
 use crate::stories::decode_dttm;
-use crate::styles::StyleSheet;
+use crate::styles::{InheritedToggles, StyleSheet};
 
 const CHAR_INLINE_PIC: char = '\x01';
 const CHAR_NOTE_REF: char = '\x02';
@@ -27,6 +28,7 @@ pub(crate) fn emit_inline_body(
     xml: &mut String,
     doc: &DocModel,
     body: &[PieceChar],
+    para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
@@ -38,18 +40,65 @@ pub(crate) fn emit_inline_body(
         if in_main_story {
             emit_comment_boundaries(xml, doc, pc.cp);
         }
-        if pc.ch == CHAR_FIELD_BEGIN
+        if state.field_stack.is_empty()
+            && pc.ch == CHAR_FIELD_BEGIN
             && let Some(end_idx) = find_matching_field_end(body, i)
         {
             let slice = body.get(i..=end_idx).unwrap_or(&[]);
-            emit_field(xml, doc, slice, state, in_main_story);
+            emit_field(xml, doc, slice, para_istd, state, in_main_story);
             i = end_idx + 1;
             continue;
         }
-        let next = find_plain_segment_end(body, i, doc, in_main_story);
+        if handle_cross_para_field_char(xml, pc.ch, state) {
+            i += 1;
+            continue;
+        }
+        let next = find_plain_segment_end(body, i, doc, state, in_main_story);
         let seg = body.get(i..next).unwrap_or(&[]);
-        emit_plain_segment(xml, doc, seg, state, in_main_story);
+        if state.field_stack.last() == Some(&false) {
+            emit_field_instr_segment(xml, seg);
+        } else {
+            emit_plain_segment(xml, doc, seg, para_istd, state, in_main_story);
+        }
         i = next;
+    }
+}
+
+fn handle_cross_para_field_char(xml: &mut String, ch: char, state: &mut EmitState) -> bool {
+    match ch {
+        CHAR_FIELD_BEGIN => {
+            state.field_stack.push(false);
+            xml.push_str("<w:r><w:fldChar w:fldCharType=\"begin\"/></w:r>");
+            true
+        }
+        CHAR_FIELD_SEP if !state.field_stack.is_empty() => {
+            if let Some(top) = state.field_stack.last_mut() {
+                *top = true;
+            }
+            xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
+            true
+        }
+        CHAR_FIELD_END if !state.field_stack.is_empty() => {
+            state.field_stack.pop();
+            xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+            true
+        }
+        _ => false,
+    }
+}
+
+fn emit_field_instr_segment(xml: &mut String, seg: &[PieceChar]) {
+    let text: String = seg
+        .iter()
+        .map(|pc| pc.ch)
+        .filter(|&c| is_valid_xml_text_char(c))
+        .collect();
+    if !text.is_empty() {
+        let _ = write!(
+            xml,
+            "<w:r><w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+            escaped(&text)
+        );
     }
 }
 
@@ -74,14 +123,18 @@ fn find_plain_segment_end(
     body: &[PieceChar],
     start: usize,
     doc: &DocModel,
+    state: &EmitState,
     in_main_story: bool,
 ) -> usize {
     let mut j = start + 1;
+    let in_field = !state.field_stack.is_empty();
     while j < body.len() {
         let Some(&pc) = body.get(j) else {
             break;
         };
-        if pc.ch == CHAR_FIELD_BEGIN {
+        if pc.ch == CHAR_FIELD_BEGIN
+            || (in_field && matches!(pc.ch, CHAR_FIELD_SEP | CHAR_FIELD_END))
+        {
             break;
         }
         if in_main_story && has_comment_boundary(doc, pc.cp) {
@@ -126,6 +179,7 @@ fn emit_field(
     xml: &mut String,
     doc: &DocModel,
     field: &[PieceChar],
+    para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
@@ -148,7 +202,15 @@ fn emit_field(
     if let Some(target) = parse_hyperlink_instruction(&instr_text)
         && (in_main_story || matches!(target, HyperlinkTarget::Anchor(_)))
     {
-        emit_hyperlink(xml, doc, &target, result_slice, state, in_main_story);
+        emit_hyperlink(
+            xml,
+            doc,
+            &target,
+            result_slice,
+            para_istd,
+            state,
+            in_main_story,
+        );
         return;
     }
 
@@ -162,9 +224,83 @@ fn emit_field(
     }
     if sep_pos.is_some() {
         xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
-        emit_inline_body(xml, doc, result_slice, state, in_main_story);
+        emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
+    } else if instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN")
+        && let Some((selected, props)) = resolve_form_dropdown(doc, instr_slice)
+    {
+        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>");
+        let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
+        emit_rpr(xml, &props, &doc.fonts, &doc.styles, base);
+        let _ = write!(
+            xml,
+            "<w:t xml:space=\"preserve\">{}</w:t></w:r>",
+            escaped(&selected)
+        );
     }
     xml.push_str("<w:r><w:fldChar w:fldCharType=\"end\"/></w:r>");
+}
+
+fn resolve_form_dropdown(doc: &DocModel, instr_slice: &[PieceChar]) -> Option<(String, CharProps)> {
+    for &pc in instr_slice {
+        if pc.ch != CHAR_INLINE_PIC {
+            continue;
+        }
+        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
+        let props = doc.chpx.props_at(pc.fc, p_grp);
+        let loc = usize::try_from(props.pic_location?).ok()?;
+        if let Some(selected) = parse_ffdata_dropdown(&doc.data_stream, loc + 68) {
+            return Some((selected, props));
+        }
+    }
+    None
+}
+
+fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
+    if read_u32(data, start, "FFData version").ok()? != 0xFFFF_FFFF {
+        return None;
+    }
+    let bits = read_u16(data, start + 4, "FFData bits").ok()?;
+    let i_type = bits & 0x03;
+    let i_res = usize::from((bits >> 2) & 0x1F);
+    let has_listbox = (bits & 0x8000) != 0;
+    if i_type != 2 || !has_listbox {
+        return None;
+    }
+    let mut pos = start + 10; // version(4) + bits(2) + cch(2) + hps(2)
+    pos = skip_xstz(data, pos)?; // xstzName
+    let w_def = usize::from(read_u16(data, pos, "FFData wDef").ok()?);
+    pos += 2;
+    for _ in 0..5 {
+        pos = skip_xstz(data, pos)?; // format, help, stat, entryMcr, exitMcr
+    }
+    if read_u16(data, pos, "hsttbDropList fExtend").ok()? != 0xFFFF {
+        return None;
+    }
+    let c_data = usize::from(read_u16(data, pos + 2, "hsttbDropList cData").ok()?);
+    let cb_extra = usize::from(read_u16(data, pos + 4, "hsttbDropList cbExtra").ok()?);
+    pos += 6;
+    let target = if i_res == 25 { w_def } else { i_res };
+    for idx in 0..c_data {
+        let cch = usize::from(read_u16(data, pos, "dropList cch").ok()?);
+        pos += 2;
+        let byte_len = cch.checked_mul(2)?;
+        let raw = data.get(pos..pos.checked_add(byte_len)?)?;
+        pos += byte_len + cb_extra;
+        if idx == target {
+            let mut units = Vec::with_capacity(cch);
+            for k in 0..cch {
+                units.push(read_u16(raw, k * 2, "dropList char").ok()?);
+            }
+            return Some(String::from_utf16_lossy(&units));
+        }
+    }
+    None
+}
+
+fn skip_xstz(data: &[u8], pos: usize) -> Option<usize> {
+    let cch = usize::from(read_u16(data, pos, "xstz cch").ok()?);
+    let next = pos.checked_add(2)?.checked_add(cch.checked_mul(2)?)?.checked_add(2)?;
+    (next <= data.len()).then_some(next)
 }
 
 fn find_top_level_sep(inner: &[PieceChar]) -> Option<usize> {
@@ -214,6 +350,7 @@ fn emit_hyperlink(
     doc: &DocModel,
     target: &HyperlinkTarget,
     result_slice: &[PieceChar],
+    para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
@@ -226,7 +363,7 @@ fn emit_hyperlink(
             let _ = write!(xml, "<w:hyperlink w:anchor=\"{}\">", escaped(anchor));
         }
     }
-    emit_inline_body(xml, doc, result_slice, state, in_main_story);
+    emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
     xml.push_str("</w:hyperlink>");
 }
 
@@ -234,6 +371,7 @@ fn emit_plain_segment(
     xml: &mut String,
     doc: &DocModel,
     seg: &[PieceChar],
+    para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
@@ -245,7 +383,15 @@ fn emit_plain_segment(
         let props = doc.chpx.props_at(pc.fc, p_grp);
         if cur_props.as_ref() != Some(&props) {
             if let Some(prev) = cur_props.take() {
-                flush_styled_run(xml, doc, &prev, &run_chars, state, in_main_story);
+                flush_styled_run(
+                    xml,
+                    doc,
+                    &prev,
+                    &run_chars,
+                    para_istd,
+                    state,
+                    in_main_story,
+                );
                 run_chars.clear();
             }
             cur_props = Some(props);
@@ -253,7 +399,15 @@ fn emit_plain_segment(
         run_chars.push(pc);
     }
     if let Some(last) = cur_props {
-        flush_styled_run(xml, doc, &last, &run_chars, state, in_main_story);
+        flush_styled_run(
+            xml,
+            doc,
+            &last,
+            &run_chars,
+            para_istd,
+            state,
+            in_main_story,
+        );
     }
 }
 
@@ -262,11 +416,13 @@ fn flush_styled_run(
     doc: &DocModel,
     props: &CharProps,
     chars: &[PieceChar],
+    para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
     let mut rpr = String::new();
-    emit_rpr(&mut rpr, props, &doc.fonts, &doc.styles);
+    let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
+    emit_rpr(&mut rpr, props, &doc.fonts, &doc.styles, base);
 
     let rev_kind = if props.del_rmark {
         Some(RevKind::Del)
@@ -529,12 +685,14 @@ pub(crate) fn is_valid_xml_text_char(c: char) -> bool {
     (0x20..=0xD7FF).contains(&cp) || (0xE000..=0xFFFD).contains(&cp) || cp >= 0x10000
 }
 
-/// Emits `<w:rPr>` for `props` into `xml`.
+/// Emits `<w:rPr>` for `props` into `xml`, resolving `[MS-DOC]` `ToggleOperand` (`0x81` invert)
+/// against `inherited` from the style chain.
 pub(crate) fn emit_rpr(
     xml: &mut String,
     props: &CharProps,
     fonts: &FontTable,
     styles: &StyleSheet,
+    inherited: InheritedToggles,
 ) {
     let mut inner = String::new();
     if let Some(istd) = props.istd
@@ -543,8 +701,8 @@ pub(crate) fn emit_rpr(
         let _ = write!(inner, "<w:rStyle w:val=\"{}\"/>", escaped(&id));
     }
     emit_rfonts(&mut inner, props, fonts);
-    emit_rpr_toggles(&mut inner, props);
-    emit_rpr_values(&mut inner, props);
+    emit_rpr_toggles(&mut inner, props, inherited);
+    emit_rpr_values(&mut inner, props, inherited);
     if !inner.is_empty() {
         xml.push_str("<w:rPr>");
         xml.push_str(&inner);
@@ -552,22 +710,30 @@ pub(crate) fn emit_rpr(
     }
 }
 
-fn emit_rpr_toggles(inner: &mut String, props: &CharProps) {
-    emit_bool_tag(inner, "w:b", props.bold);
-    emit_bool_tag(inner, "w:i", props.italic);
-    emit_bool_tag(inner, "w:caps", props.caps);
-    emit_bool_tag(inner, "w:smallCaps", props.small_caps);
-    emit_bool_tag(inner, "w:strike", props.strike);
-    emit_bool_tag(inner, "w:dstrike", props.dstrike);
-    emit_bool_tag(inner, "w:vanish", props.vanish);
+fn emit_rpr_toggles(inner: &mut String, props: &CharProps, base: InheritedToggles) {
+    emit_toggle_tag(inner, "w:b", props.bold, base.bold);
+    emit_toggle_tag(inner, "w:bCs", props.bold_bi, base.bold_bi);
+    emit_toggle_tag(inner, "w:i", props.italic, base.italic);
+    emit_toggle_tag(inner, "w:iCs", props.italic_bi, base.italic_bi);
+    emit_toggle_tag(inner, "w:caps", props.caps, base.caps);
+    emit_toggle_tag(inner, "w:smallCaps", props.small_caps, base.small_caps);
+    emit_toggle_tag(inner, "w:strike", props.strike, base.strike);
+    emit_toggle_tag(inner, "w:dstrike", props.dstrike, base.dstrike);
+    emit_toggle_tag(inner, "w:vanish", props.vanish, base.vanish);
 }
 
-fn emit_rpr_values(inner: &mut String, props: &CharProps) {
+fn emit_rpr_values(inner: &mut String, props: &CharProps, base: InheritedToggles) {
     if let Some(ref rgb) = props.color_rgb {
         let _ = write!(inner, "<w:color w:val=\"{rgb}\"/>");
     }
     if let Some(sp) = props.dxa_space {
         let _ = write!(inner, "<w:spacing w:val=\"{sp}\"/>");
+    }
+    if let Some(kern) = props.kern {
+        let _ = write!(inner, "<w:kern w:val=\"{kern}\"/>");
+    }
+    if let Some(pos) = props.pos_hps {
+        let _ = write!(inner, "<w:position w:val=\"{pos}\"/>");
     }
     if let Some(hps) = props.hps {
         let _ = write!(inner, "<w:sz w:val=\"{hps}\"/>");
@@ -582,8 +748,18 @@ fn emit_rpr_values(inner: &mut String, props: &CharProps) {
         let _ = write!(inner, "<w:u w:val=\"{u}\"/>");
     }
     emit_vert_align(inner, props.iss);
-    if props.rtl == Some(true) {
+    if props.rtl.is_some_and(|v| v.resolve(base.rtl)) {
         inner.push_str("<w:rtl/>");
+    }
+}
+
+fn emit_toggle_tag(xml: &mut String, tag: &str, value: Option<ToggleVal>, inherited: bool) {
+    if let Some(v) = value {
+        if v.resolve(inherited) {
+            let _ = write!(xml, "<{tag}/>");
+        } else {
+            let _ = write!(xml, "<{tag} w:val=\"0\"/>");
+        }
     }
 }
 
@@ -618,16 +794,4 @@ fn emit_rfonts(xml: &mut String, props: &CharProps, fonts: &FontTable) {
         let _ = write!(xml, " w:cs=\"{}\"", escaped(name));
     }
     xml.push_str("/>");
-}
-
-fn emit_bool_tag(xml: &mut String, tag: &str, value: Option<bool>) {
-    match value {
-        Some(true) => {
-            let _ = write!(xml, "<{tag}/>");
-        }
-        Some(false) => {
-            let _ = write!(xml, "<{tag} w:val=\"0\"/>");
-        }
-        None => {}
-    }
 }

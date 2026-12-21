@@ -110,6 +110,93 @@ impl StyleSheet {
             .and_then(Option::as_ref)
             .cloned()
     }
+
+    /// Resolves inherited toggle booleans across the `based_on` style chain for a paragraph style
+    /// `para_istd` and optional character style `char_istd`.
+    pub(crate) fn inherited_toggles(
+        &self,
+        para_istd: Option<u16>,
+        char_istd: Option<u16>,
+    ) -> InheritedToggles {
+        let mut out = InheritedToggles::default();
+        if let Some(p) = para_istd {
+            self.apply_style_toggles(p, &mut out);
+        }
+        if let Some(c) = char_istd {
+            self.apply_style_toggles(c, &mut out);
+        }
+        out
+    }
+
+    fn apply_style_toggles(&self, start_istd: u16, out: &mut InheritedToggles) {
+        let mut chain = Vec::new();
+        let mut cur = Some(start_istd);
+        while let Some(id) = cur {
+            if chain.len() >= 32 || chain.contains(&id) {
+                break;
+            }
+            let Some(def) = self.styles.get(usize::from(id)).and_then(Option::as_ref) else {
+                break;
+            };
+            chain.push(id);
+            cur = def.based_on;
+        }
+        for id in chain.into_iter().rev() {
+            if let Some(def) = self.styles.get(usize::from(id)).and_then(Option::as_ref) {
+                out.apply(&def.char_props);
+            }
+        }
+    }
+}
+
+/// Resolved boolean toggle values inherited from the style chain (for `ToggleOperand` `0x81`).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct InheritedToggles {
+    pub(crate) bold: bool,
+    pub(crate) bold_bi: bool,
+    pub(crate) italic: bool,
+    pub(crate) italic_bi: bool,
+    pub(crate) strike: bool,
+    pub(crate) dstrike: bool,
+    pub(crate) small_caps: bool,
+    pub(crate) caps: bool,
+    pub(crate) vanish: bool,
+    pub(crate) rtl: bool,
+}
+
+impl InheritedToggles {
+    fn apply(&mut self, c: &CharProps) {
+        if let Some(v) = c.bold {
+            self.bold = v.resolve(self.bold);
+        }
+        if let Some(v) = c.bold_bi {
+            self.bold_bi = v.resolve(self.bold_bi);
+        }
+        if let Some(v) = c.italic {
+            self.italic = v.resolve(self.italic);
+        }
+        if let Some(v) = c.italic_bi {
+            self.italic_bi = v.resolve(self.italic_bi);
+        }
+        if let Some(v) = c.strike {
+            self.strike = v.resolve(self.strike);
+        }
+        if let Some(v) = c.dstrike {
+            self.dstrike = v.resolve(self.dstrike);
+        }
+        if let Some(v) = c.small_caps {
+            self.small_caps = v.resolve(self.small_caps);
+        }
+        if let Some(v) = c.caps {
+            self.caps = v.resolve(self.caps);
+        }
+        if let Some(v) = c.vanish {
+            self.vanish = v.resolve(self.vanish);
+        }
+        if let Some(v) = c.rtl {
+            self.rtl = v.resolve(self.rtl);
+        }
+    }
 }
 
 fn assign_unique_style_ids(styles: &[Option<StyleDef>]) -> Vec<Option<String>> {

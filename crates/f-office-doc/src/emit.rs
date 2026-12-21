@@ -84,6 +84,8 @@ pub(crate) struct EmitState {
     media_defaults: Vec<(&'static str, &'static str)>,
     content_overrides: Vec<(String, &'static str)>,
     sect_hf_refs: Vec<SectionHfRef>,
+    /// Active cross-paragraph field nesting stack (`false` = in instruction, `true` = in result).
+    pub(crate) field_stack: Vec<bool>,
 }
 
 struct DocRel {
@@ -129,6 +131,7 @@ impl EmitState {
                 ),
             ],
             sect_hf_refs: Vec::new(),
+            field_stack: Vec::new(),
         };
         s.add_internal_rel("styles", "styles.xml");
         s.add_internal_rel("fontTable", "fontTable.xml");
@@ -438,7 +441,9 @@ fn build_document_xml(doc: &DocModel, state: &mut EmitState) -> String {
     );
 
     let paras = split_story_paragraphs(doc, &doc.chars, true);
+    state.field_stack.clear();
     emit_block_sequence(&mut xml, doc, &paras, state, true);
+    state.field_stack.clear();
     if paras.is_empty() {
         xml.push_str("<w:p/>");
     }
@@ -465,7 +470,9 @@ fn build_story_part_xml(
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(xml, "<{root_tag} xmlns:w=\"{W_NS}\" xmlns:r=\"{R_NS}\">");
     let paras = split_story_paragraphs(doc, chars, false);
+    state.field_stack.clear();
     emit_block_sequence(&mut xml, doc, &paras, state, false);
+    state.field_stack.clear();
     if paras.is_empty() {
         xml.push_str("<w:p/>");
     }
@@ -493,7 +500,9 @@ fn build_notes_xml(
             .extract_range(&doc.word_doc, note.cp_start, note.cp_end)?;
         let _ = write!(xml, "<{item_tag} w:id=\"{}\">", note.id);
         let paras = split_story_paragraphs(doc, &chars, false);
+        state.field_stack.clear();
         emit_block_sequence(&mut xml, doc, &paras, state, false);
+        state.field_stack.clear();
         if paras.is_empty() {
             xml.push_str("<w:p/>");
         }
@@ -523,7 +532,9 @@ fn build_comments_xml(
             escaped(&c.initials)
         );
         let paras = split_story_paragraphs(doc, &chars, false);
+        state.field_stack.clear();
         emit_block_sequence(&mut xml, doc, &paras, state, false);
+        state.field_stack.clear();
         if paras.is_empty() {
             xml.push_str("<w:p/>");
         }
@@ -628,7 +639,7 @@ pub(crate) fn emit_paragraph_entry(
         para.ends_section,
         state,
     );
-    emit_inline_body(xml, doc, para.body, state, in_main_story);
+    emit_inline_body(xml, doc, para.body, para.props.istd, state, in_main_story);
     if in_main_story && let Some(end_cp) = para.end_cp {
         crate::emit_inline::emit_comment_ends_at(xml, doc, end_cp);
     }
@@ -670,7 +681,8 @@ fn emit_ppr(
         let _ = write!(inner, "<w:outlineLvl w:val=\"{lvl}\"/>");
     }
     if let Some(rpr) = mark_rpr {
-        emit_rpr(&mut inner, rpr, fonts, styles);
+        let base = styles.inherited_toggles(Some(props.istd), rpr.istd);
+        emit_rpr(&mut inner, rpr, fonts, styles, base);
     }
     if let Some((sect_idx, sect)) = sect_break {
         emit_sect_pr(&mut inner, sect, sect_idx, state, true);
@@ -927,7 +939,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
         xml.push_str(&ppr);
         xml.push_str("</w:pPr>");
     }
-    emit_rpr(xml, &lvl.char_props, fonts, styles);
+    emit_rpr(xml, &lvl.char_props, fonts, styles, Default::default());
     xml.push_str("</w:lvl>");
 }
 
@@ -1024,7 +1036,8 @@ fn emit_single_style(
     }
     let mut rpr = style.char_props.clone();
     rpr.istd = None;
-    emit_rpr(xml, &rpr, fonts, styles);
+    let base = styles.inherited_toggles(style.based_on, None);
+    emit_rpr(xml, &rpr, fonts, styles, base);
     xml.push_str("</w:style>");
 }
 
