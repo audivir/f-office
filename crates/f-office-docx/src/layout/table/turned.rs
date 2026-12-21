@@ -94,7 +94,7 @@ impl Layout<'_> {
         let row_bottom = bottom - slot.margins.bottom;
         let along = (row_bottom - row_top).max(Length::ZERO);
         let line_dots = decisions::page_dots_turn(&self.context.quirks, ()).is_some();
-        let (frame_left, along_origin, glyphs) =
+        let (frame_left, along_origin, along_shift, glyphs) =
             self.turned_along_frame((turn, stands, line_dots), (left, row_top, row_bottom));
         let dots = self.turned_dots(turn, slot.align());
         let tie = self.turned_side_rest(&upright, true);
@@ -172,23 +172,25 @@ impl Layout<'_> {
             };
             self.place_turned_lines((start, lines), &frame);
         }
-        self.turn_onto_cell((start, lines), (from, origin), turn, line_dots);
+        self.turn_onto_cell((start, lines), (from, origin), turn, line_dots, along_shift);
     }
 
-    /// The upright frame's left edge, the page-y origin it maps onto, and the turned-glyph mode.
-    /// Under `TurnedAcrossDots::PageDots`, anchoring the frame at `0` and placing `origin.y` on
-    /// `device.top_dot` keeps rotated lines on the page's vertical dot grid independent of the
-    /// cell's horizontal `left` and keeps `column.left == column_dot() == 0` for RTL lines.
+    /// The upright frame's left edge, the exact page-y origin it maps onto, the vertical dot
+    /// shift applied to rotated glyphs, and the turned-glyph mode. Under
+    /// `TurnedAcrossDots::PageDots`, anchoring the frame at `0` keeps `column.left == column_dot()
+    /// == 0` and keeps rotated lines on the page's vertical dot grid independent of the cell's
+    /// horizontal `left`, while keeping non-glyph items (such as upright inline pictures) on exact
+    /// cell coordinates.
     fn turned_along_frame(
         &self,
         (turn, stands, line_dots): (Turn, bool, bool),
         (left, row_top, row_bottom): (Length, Length, Length),
-    ) -> (Length, Length, TurnedGlyphs) {
+    ) -> (Length, Length, Length, TurnedGlyphs) {
         let edge = if turn == UP { row_bottom } else { row_top };
-        let (frame_left, along_origin) = if line_dots {
-            (Length::ZERO, self.device.top_dot(edge))
+        let (frame_left, along_shift) = if line_dots {
+            (Length::ZERO, self.device.top_dot(edge) - edge)
         } else {
-            (left, edge)
+            (left, Length::ZERO)
         };
         let glyphs = if !stands {
             TurnedGlyphs::WithLine
@@ -197,19 +199,21 @@ impl Layout<'_> {
         } else {
             TurnedGlyphs::EastAsianUpright(upright_shift(&self.device, row_top, left))
         };
-        (frame_left, along_origin, glyphs)
+        (frame_left, edge, along_shift, glyphs)
     }
 
     /// Turns the items of a turned cell's frame, from the item `start`, and the records of its
     /// lines, from the record `lines`, onto the cell, with the frame's point of `places` landing
-    /// on the cell's. With `line_dots`, the lines lie on the page's dots and their items take the
-    /// place across that the writer writes for a text object's start there.
+    /// on the cell's. With `line_dots`, the lines lie on the page's dots, their glyphs shift onto
+    /// `device.top_dot(edge)` along the page, and their items take the place across that the
+    /// writer writes for a text object's start there.
     fn turn_onto_cell(
         &mut self,
         (start, lines): (usize, usize),
         places: Places,
         turn: Turn,
         line_dots: bool,
+        along_shift: Length,
     ) {
         let images = if decisions::upright_picture(&self.context.quirks, ()).is_some() {
             TurnedImages::MoveUpright
@@ -222,7 +226,7 @@ impl Layout<'_> {
         if line_dots {
             let object = TextObject::of(&self.device);
             for item in self.items.items_mut_from(start) {
-                write_across(item, &object);
+                write_turned_glyphs(item, &object, along_shift);
             }
         }
         for line in self.output.placed.get_mut(lines..).unwrap_or_default() {
@@ -376,22 +380,29 @@ impl TurnedFrame {
 }
 
 /// Moves each glyph of an item that turned onto the page, across the page, to where `object`'s
-/// writer writes a text object's start at the glyph's place: the glyphs of a turned line share
-/// one place across.
-fn write_across(item: &mut Item, object: &TextObject) {
+/// writer writes a text object's start at the glyph's place (the glyphs of a turned line share
+/// one place across), and shifts it vertically by `along_shift` onto the page's vertical dot grid.
+fn write_turned_glyphs(item: &mut Item, object: &TextObject, along_shift: Length) {
     match item {
         Item::Glyphs(run) => {
             for glyph in &mut run.glyphs {
                 glyph.x = object.written_start_of(glyph.x);
+                glyph.y += along_shift;
             }
         }
         Item::Group(group) => {
             for item in &mut group.items {
-                write_across(item, object);
+                write_turned_glyphs(item, object, along_shift);
             }
         }
         Item::Rect(_) | Item::Path(_) | Item::Gradient(_) | Item::Tiling(_) | Item::Image(_) => {}
     }
+}
+
+/// Moves each glyph of a turned page's item across the page to where `object`'s writer writes a
+/// text object's start at the glyph's place.
+fn write_across(item: &mut Item, object: &TextObject) {
+    write_turned_glyphs(item, object, Length::ZERO);
 }
 
 /// Moves a point `(x, y)` of the upright frame that starts at `from` to the page: its offset
