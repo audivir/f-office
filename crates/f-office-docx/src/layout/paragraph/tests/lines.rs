@@ -579,7 +579,11 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     assert_eq!(make_at_least(398, 0), 366);
     assert_eq!(make_at_least(398, 5), 365);
     assert_eq!(make_at_least(400, 5), 366);
+}
 
+#[test]
+fn drops_cell_end_after_autospacing_in_grid_line_box() {
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
     // At the end of a table cell under HTML automatic spacing, `afterAutospacing="1"` is dropped
     // so the grid baseline matches `after = 0` rather than shifting by the 14 pt automatic space.
     let cell_baseline = |para_xml: &str| {
