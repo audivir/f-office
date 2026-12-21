@@ -792,19 +792,41 @@ pub(super) fn pass_on(
     fonts: &(&dyn Fonts, ShaperSettings),
 ) -> crate::layout::Pass {
     let read = (body, styles_and_mode, header);
-    in_passes(read, numbering, (device, quirks), *fonts, |pass| {
+    in_passes(read, numbering, (device, quirks), *fonts, &|_| {}, |pass| {
         pass(&earlier)
     })
 }
 
+/// Lays out a body with the table style [`NORMAL`] in compatibility mode `mode`, on the target
+/// `(device, quirks)`, with the document's settings that `change` makes from those of the mode.
+pub(super) fn pass_with_settings(
+    body: &str,
+    mode: Option<u32>,
+    change: &dyn Fn(&mut Settings),
+    (device, quirks): (crate::grid::Device, crate::quirks::Quirks),
+) -> crate::layout::Pass {
+    let read = (body, (NORMAL, mode), None);
+    let fonts = (&Fake as &dyn Fonts, ShaperSettings::base());
+    in_passes(
+        read,
+        Numbering::default(),
+        (device, quirks),
+        fonts,
+        change,
+        |pass| pass(&EarlierPass::default()),
+    )
+}
+
 /// Reads a body with its styles, its mode and its header once, and gives `run` a function that
 /// lays it out in a pass that shows what an earlier pass found, so that the passes of a test
-/// keep the paragraph IDs of one reading, as the library's passes do.
+/// keep the paragraph IDs of one reading, as the library's passes do. The document's settings
+/// are those of the mode, as `change` changes them.
 fn in_passes(
     (body, (styles, mode), header): (&str, (&str, Option<u32>), Option<&str>),
     numbering: Numbering,
     (device, quirks): (crate::grid::Device, crate::quirks::Quirks),
     (fonts, shaper): (&dyn Fonts, ShaperSettings),
+    change: &dyn Fn(&mut Settings),
     run: impl FnOnce(&dyn Fn(&EarlierPass) -> crate::layout::Pass) -> crate::layout::Pass,
 ) -> crate::layout::Pass {
     // The readers read shadings and border styles as the target does, as a part is read.
@@ -846,10 +868,11 @@ fn in_passes(
             .with_border_styles(border_styles),
         styles_doc.root().unwrap(),
     );
-    let settings = Settings {
+    let mut settings = Settings {
         mode_rules,
         ..Settings::default()
     };
+    change(&mut settings);
     let theme = Theme::default();
     let table = FontTable::default();
     let headers = Stories {
@@ -900,29 +923,36 @@ pub(super) fn passes_mode_on(
 ) -> crate::layout::Pass {
     let read = (body, (NORMAL, mode), None);
     let fonts = (&Fake as &dyn Fonts, ShaperSettings::base());
-    in_passes(read, Numbering::default(), target(), fonts, |pass| {
-        let first = pass(&EarlierPass::default());
-        let mut earlier = EarlierPass {
-            wraps: first.wraps,
-            later_anchors: first.later_anchors,
-            note_heights: first.note_heights,
-            ..EarlierPass::default()
-        };
-        let mut last = pass(&earlier);
-        for _ in 0..params::FURTHER_PASSES {
-            let moved = earlier.wraps.after(&last.wraps);
-            let grew = earlier.later_anchors.join(&last.later_anchors);
-            if moved.is_none() && !grew && !last.notes_missed {
-                break;
+    in_passes(
+        read,
+        Numbering::default(),
+        target(),
+        fonts,
+        &|_| {},
+        |pass| {
+            let first = pass(&EarlierPass::default());
+            let mut earlier = EarlierPass {
+                wraps: first.wraps,
+                later_anchors: first.later_anchors,
+                note_heights: first.note_heights,
+                ..EarlierPass::default()
+            };
+            let mut last = pass(&earlier);
+            for _ in 0..params::FURTHER_PASSES {
+                let moved = earlier.wraps.after(&last.wraps);
+                let grew = earlier.later_anchors.join(&last.later_anchors);
+                if moved.is_none() && !grew && !last.notes_missed {
+                    break;
+                }
+                if let Some(next) = moved {
+                    earlier.wraps = next;
+                }
+                earlier.note_heights.clone_from(&last.note_heights);
+                last = pass(&earlier);
             }
-            if let Some(next) = moved {
-                earlier.wraps = next;
-            }
-            earlier.note_heights.clone_from(&last.note_heights);
-            last = pass(&earlier);
-        }
-        last
-    })
+            last
+        },
+    )
 }
 
 /// The sections of a body, each with the headers `headers` and without footers.

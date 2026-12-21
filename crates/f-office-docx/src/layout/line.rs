@@ -255,6 +255,9 @@ struct Origin {
     /// edges from the column's exact right edge ([`crate::grid::Device::right_to_left_tab_stop`]),
     /// invariant to `aligned_start` shifts on right-edge-anchored right-to-left lines.
     rtl_tab_anchor: Option<(Length, Length)>,
+    /// The exact right edge of the line's room: its column's left edge, the line's start past it
+    /// and its width, so that the right indent and a drawing's wrap on its right stay outside.
+    room_right: Length,
 }
 
 /// The top of a line of `height` at `y` in the horizontal column span `(column_left, column_right)`
@@ -1422,6 +1425,7 @@ impl Layout<'_> {
             line_steps: LineSteps::for_paragraph(props, last, self.settings.mode_rules),
             rtl_far_edge: None,
             rtl_tab_anchor: None,
+            room_right: self.column.left + place.start + place.width,
         };
         let (free_space, free_rounding_thousandths) =
             self.free_space_and_rounding(line, &shift, origin.space_extra);

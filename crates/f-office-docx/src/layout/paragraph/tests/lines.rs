@@ -2758,3 +2758,72 @@ fn places_the_text_beside_a_taller_inline_shape_by_the_box_of_a_single_line() {
         "{rounded:?} {single:?}"
     );
 }
+
+/// The left and right ends, in dots, of the rectangles on the first page of `body` laid out in
+/// mode 15 on the base target with the variant `variant`, under the document setting
+/// `w:ulTrailSpace` as `flag`.
+fn trailing_marks(
+    body: &str,
+    variant: crate::quirks::TrailingSpaceUnderline,
+    flag: crate::styles::CompatFlag,
+) -> Vec<(i64, i64)> {
+    let target = on_base_with(|p| p.with_variant(variant));
+    let list = crate::layout::testing::pass_with_settings(
+        body,
+        Some(15),
+        &|settings| settings.ul_trail_space = flag,
+        target,
+    )
+    .list;
+    let mut spans: Vec<(i64, i64)> = rects(&list, 0)
+        .into_iter()
+        .map(|(x, _, width, _)| (x, x + width))
+        .collect();
+    spans.sort_unstable();
+    spans
+}
+
+/// A paragraph with the paragraph properties `ppr` of the plain letter "a" and then `count`
+/// spaces with the run properties `rpr`.
+fn trailing_spaces(ppr: &str, rpr: &str, count: usize) -> String {
+    format!(
+        r#"<w:p><w:pPr>{ppr}</w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:rPr>{rpr}</w:rPr><w:t xml:space="preserve">{}</w:t></w:r></w:p>"#,
+        " ".repeat(count)
+    )
+}
+
+#[test]
+fn underlines_the_spaces_at_a_line_s_end_only_where_the_target_and_the_document_say_so() {
+    use crate::quirks::TrailingSpaceUnderline::{BySetting, Never};
+    use crate::styles::CompatFlag::{Off, On};
+    let body = trailing_spaces("", r#"<w:u w:val="single"/>"#, 4);
+    let x = |ch: char| find(&lay_out(&body, NORMAL, Some(15)), ch).1 / DOT;
+    // The underline runs from the end of the letter over the four spaces' advances, only where
+    // the target follows the setting and the document sets it.
+    let spans = trailing_marks(&body, BySetting, On);
+    assert_eq!(spans.len(), 1);
+    assert!(spans[0].0 > x('a') && spans[0].1 > spans[0].0);
+    assert_eq!(trailing_marks(&body, BySetting, Off), []);
+    assert_eq!(trailing_marks(&body, Never, On), []);
+}
+
+#[test]
+fn stops_the_marks_of_the_spaces_at_a_line_s_end_at_the_right_edge_of_the_line_s_room() {
+    use crate::quirks::TrailingSpaceUnderline::BySetting;
+    use crate::styles::CompatFlag::On;
+    // The column ends 1 inch before the right edge of the page of 8.5 inches, at 540 pt; a
+    // right indent of 1 inch ends the line's room at 468 pt, and one of minus half an inch at
+    // 576 pt, however far the 300 spaces run.
+    let dots = |twips: i64| twips * Length::UNITS_PER_TWIP / DOT;
+    for (ppr, right) in [
+        ("", dots(12240 - 1440)),
+        (r#"<w:ind w:right="1440"/>"#, dots(12240 - 2880)),
+        (r#"<w:ind w:right="-720"/>"#, dots(12240 - 720)),
+    ] {
+        for rpr in [r#"<w:u w:val="single"/>"#, "<w:strike/>"] {
+            let spans = trailing_marks(&trailing_spaces(ppr, rpr, 300), BySetting, On);
+            assert_eq!(spans.len(), 1, "{ppr} {rpr}");
+            assert_eq!(spans[0].1, right, "{ppr} {rpr}");
+        }
+    }
+}

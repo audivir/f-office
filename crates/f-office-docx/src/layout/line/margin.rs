@@ -111,6 +111,8 @@ impl Layout<'_> {
             },
             rtl_far_edge: None,
             rtl_tab_anchor: None,
+            // A line number's room ends where the number does.
+            room_right: x + width,
         };
         // The numbers of empty paragraphs on the page that a page break began do not keep a
         // section from starting on it.
