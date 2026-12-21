@@ -592,9 +592,10 @@ def build_rpm(
         "application()",
         "application(f-office.desktop)",
         "mimehandler(application/vnd.openxmlformats-officedocument.wordprocessingml.document)",
+        "mimehandler(application/msword)",
     ]
-    provide_flags = [RPMSENSE_EQUAL, RPMSENSE_EQUAL, 0, 0, 0]
-    provide_versions = [evr, evr, "", "", ""]
+    provide_flags = [RPMSENSE_EQUAL, RPMSENSE_EQUAL, 0, 0, 0, 0]
+    provide_versions = [evr, evr, "", "", "", ""]
 
     require_names = [
         "/bin/sh",

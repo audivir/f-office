@@ -37,6 +37,10 @@ pub const CHECK_FOR_UPDATES_ITEM_ID: &str = "checkForUpdates";
 /// Default HTTPS release manifest URL on `f-office.org`.
 pub const DEFAULT_UPDATE_MANIFEST_URL: &str = "https://f-office.org/downloads/releases.json";
 
+/// Pinned production Ed25519 release signing public key (64 hex chars = 32 bytes).
+pub const DEFAULT_UPDATE_PUBKEY_HEX: &str =
+    "52428b9da968a905d28577b367d5d56f9f685112b1deb8edff3aab6de98369b2";
+
 /// Environment variable overriding the release manifest URL (used for offline localhost testing).
 pub const UPDATE_MANIFEST_URL_ENV: &str = "F_OFFICE_UPDATE_MANIFEST_URL";
 
@@ -416,11 +420,13 @@ pub fn validate_update_url(url: &str) -> Result<(), UpdateError> {
 
 /// Resolves the update manifest URL, signature URL, and pinned Ed25519 public key using `env`.
 ///
+/// Falls back to [`DEFAULT_UPDATE_MANIFEST_URL`] and [`DEFAULT_UPDATE_PUBKEY_HEX`] when the
+/// corresponding environment overrides are unset or blank.
+///
 /// # Errors
 ///
-/// Returns [`UpdateError::NotConfigured`] if no trusted Ed25519 public key is configured,
-/// [`UpdateError::InvalidPublicKey`] if the key hex is invalid, or [`UpdateError::Network`] if
-/// the manifest URL is invalid.
+/// Returns [`UpdateError::InvalidPublicKey`] if the key hex is invalid, or
+/// [`UpdateError::Network`] if the manifest URL is invalid.
 pub fn resolve_update_config_with(
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<UpdateConfig, UpdateError> {
@@ -433,11 +439,7 @@ pub fn resolve_update_config_with(
     let pubkey_hex = env(UPDATE_PUBKEY_HEX_ENV)
         .map(|val| val.trim().to_owned())
         .filter(|val| !val.is_empty())
-        .ok_or_else(|| {
-            UpdateError::NotConfigured(
-                "no release signing public key is configured for this build".to_owned(),
-            )
-        })?;
+        .unwrap_or_else(|| DEFAULT_UPDATE_PUBKEY_HEX.to_owned());
     let trusted_key = TrustedPublicKey::from_hex(&pubkey_hex)?;
     let signature_url = format!("{manifest_url}.sig");
     Ok(UpdateConfig {
@@ -1035,7 +1037,8 @@ mod tests {
     use ed25519_dalek::{Signer as _, SigningKey};
 
     use super::{
-        InstallKind, MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
+        DEFAULT_UPDATE_MANIFEST_URL, DEFAULT_UPDATE_PUBKEY_HEX, InstallKind,
+        MANIFEST_SCHEMA_VERSION, RecoveryAction, ReleaseArtifact, ReleaseManifest,
         TrustedPublicKey, UPDATE_MANIFEST_URL_ENV, UPDATE_PUBKEY_HEX_ENV, UpdateCheckOutcome,
         UpdateConfig, UpdateError, UpdatePaths, apply_verified_update, apply_verified_update_with,
         check_for_update, detect_install_kind, download_and_install_update, is_newer_version,
@@ -1422,10 +1425,33 @@ mod tests {
         let (signing, _) = test_keypair(0x55);
         let pub_hex = hex::encode(signing.verifying_key().to_bytes());
 
-        // Missing key returns NotConfigured cleanly.
+        // Unset environment falls back to the pinned production manifest URL and Ed25519 key.
+        let default_cfg = resolve_update_config_with(|_| None).expect("default pinned config");
+        assert_eq!(default_cfg.manifest_url, DEFAULT_UPDATE_MANIFEST_URL);
+        assert_eq!(
+            default_cfg.signature_url,
+            format!("{DEFAULT_UPDATE_MANIFEST_URL}.sig")
+        );
+        assert_eq!(
+            default_cfg.trusted_key,
+            TrustedPublicKey::from_hex(DEFAULT_UPDATE_PUBKEY_HEX).expect("valid pinned key")
+        );
+
+        // Blank overrides also fall back to the pinned production key.
+        let blank_cfg = resolve_update_config_with(|key| match key {
+            k if k == UPDATE_PUBKEY_HEX_ENV => Some("   ".to_owned()),
+            _ => None,
+        })
+        .expect("blank override falls back to pinned key");
+        assert_eq!(blank_cfg.trusted_key, default_cfg.trusted_key);
+
+        // Malformed explicit pubkey override is rejected cleanly.
         assert!(matches!(
-            resolve_update_config_with(|_| None),
-            Err(UpdateError::NotConfigured(_))
+            resolve_update_config_with(|key| match key {
+                k if k == UPDATE_PUBKEY_HEX_ENV => Some("not-hex".to_owned()),
+                _ => None,
+            }),
+            Err(UpdateError::InvalidPublicKey(_))
         ));
 
         // Remote plain HTTP and file:// URLs are refused; HTTPS and loopback HTTP are allowed.
@@ -1445,6 +1471,10 @@ mod tests {
         .expect("valid loopback config");
         assert_eq!(cfg.manifest_url, "http://127.0.0.1:4321/releases.json");
         assert_eq!(cfg.signature_url, "http://127.0.0.1:4321/releases.json.sig");
+        assert_eq!(
+            cfg.trusted_key,
+            TrustedPublicKey::from_hex(&pub_hex).expect("override key")
+        );
     }
 
     /// Minimal pure-std localhost HTTP fixture server for offline updater end-to-end tests.

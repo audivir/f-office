@@ -377,3 +377,562 @@ jobs:
           cd artifacts
           LC_ALL=C sha256sum foffice-*.tar.gz foffice-*.zip > SHA256SUMS.txt
           gh release upload "${{ needs.validate.outputs.tag }}" foffice-*.tar.gz foffice-*.zip SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+
+  build-desktop-macos:
+    name: Build, sign, and notarize macOS desktop
+    needs: validate
+    runs-on: macos-15
+    environment: release
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Validate macOS release signing credentials
+        env:
+          HAS_P12: ${{ secrets.P12_BASE64 != '' }}
+          HAS_P12_PASS: ${{ secrets.P12_PASSWORD != '' }}
+          HAS_ASC_KEY: ${{ secrets.ASC_API_KEY != '' }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_P12}" != "true" ] || [ "${HAS_P12_PASS}" != "true" ] || [ "${HAS_ASC_KEY}" != "true" ]; then
+            echo "Missing required macOS signing secrets (P12_BASE64, P12_PASSWORD, ASC_API_KEY)" >&2
+            exit 1
+          fi
+          if [ -z "${ASC_KEY_ID}" ] || [ -z "${ASC_ISSUER_ID}" ]; then
+            echo "Missing required macOS notarization variables (ASC_KEY_ID, ASC_ISSUER_ID)" >&2
+            exit 1
+          fi
+
+      - name: Ensure Rust target on pinned toolchain
+        run: |
+          rustc --version
+          cargo --version
+          rustup target add aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor -> target
+
+      - name: Build native f-office-editor binary (aarch64-apple-darwin)
+        run: |
+          cargo build \
+            --manifest-path editor/Cargo.toml \
+            --release \
+            --bin f-office-editor \
+            --target aarch64-apple-darwin
+
+      - name: Assemble unsigned F-Office.app bundle (without updater archive)
+        run: |
+          python3 editor/packaging/macos/build_macos.py \
+            --binary editor/target/aarch64-apple-darwin/release/f-office-editor \
+            --version "${{ needs.validate.outputs.version }}" \
+            --out-dir dist/macos
+
+      - name: Import signing certificate into ephemeral keychain and stage notary API key
+        id: creds
+        env:
+          P12_BASE64: ${{ secrets.P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="${RUNNER_TEMP}/f-office-signing.keychain-db"
+          P12_PATH="${RUNNER_TEMP}/signing-cert.p12"
+          P8_PATH="${RUNNER_TEMP}/AuthKey.p8"
+          KEYCHAIN_PASS="$(openssl rand -hex 24)"
+
+          umask 077
+          printf '%s' "${P12_BASE64}" | base64 --decode > "${P12_PATH}"
+          chmod 600 "${P12_PATH}"
+
+          if printf '%s' "${ASC_API_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "${ASC_API_KEY}" > "${P8_PATH}"
+          else
+            printf '%s' "${ASC_API_KEY}" | base64 --decode > "${P8_PATH}"
+          fi
+          chmod 600 "${P8_PATH}"
+          if ! grep -q "BEGIN PRIVATE KEY" "${P8_PATH}"; then
+            echo "ASC_API_KEY did not decode to a valid PKCS#8 PEM private key" >&2
+            exit 1
+          fi
+
+          security create-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security set-keychain-settings -lut 21600 "${KEYCHAIN_PATH}"
+          security unlock-keychain -p "${KEYCHAIN_PASS}" "${KEYCHAIN_PATH}"
+          security import "${P12_PATH}" \
+            -P "${P12_PASSWORD}" \
+            -t cert \
+            -f pkcs12 \
+            -k "${KEYCHAIN_PATH}" \
+            -T /usr/bin/codesign \
+            -T /usr/bin/security
+          DEFAULT_KEYCHAIN="$(security default-keychain -d user | sed 's/^[[:space:]]*"//; s/"[[:space:]]*$//')"
+          security list-keychains -d user -s "${KEYCHAIN_PATH}" "${DEFAULT_KEYCHAIN}"
+          security set-key-partition-list \
+            -S apple-tool:,apple:,codesign: \
+            -s \
+            -k "${KEYCHAIN_PASS}" \
+            "${KEYCHAIN_PATH}" >/dev/null
+
+          rm -f "${P12_PATH}"
+
+          IDENTITIES="$(security find-identity -v -p codesigning "${KEYCHAIN_PATH}" \
+            | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p')"
+          ID_COUNT="$(printf '%s\n' "${IDENTITIES}" | sed '/^$/d' | wc -l | tr -d ' ')"
+          if [ "${ID_COUNT}" -ne 1 ]; then
+            echo "Expected exactly 1 'Developer ID Application' identity in P12_BASE64, found ${ID_COUNT}" >&2
+            exit 1
+          fi
+
+          echo "keychain=${KEYCHAIN_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "p8_path=${P8_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "sign_identity=${IDENTITIES}" >> "${GITHUB_OUTPUT}"
+          echo "Using signing identity: ${IDENTITIES}"
+
+      - name: Sign, build DMG, notarize, staple, pack updater archive, and verify both
+        env:
+          MACOS_SIGN_IDENTITY: ${{ steps.creds.outputs.sign_identity }}
+          MACOS_KEYCHAIN: ${{ steps.creds.outputs.keychain }}
+          APPLE_NOTARY_KEY_PATH: ${{ steps.creds.outputs.p8_path }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          bash editor/packaging/macos/sign_and_notarize.sh \
+            dist/macos/F-Office.app \
+            "dist/macos/F-Office-${VERSION}-arm64.dmg" \
+            "dist/macos/F-Office-${VERSION}-macos-aarch64.tar.gz"
+
+      - name: Clean up ephemeral signing keychain and key material
+        if: always()
+        run: |
+          set +e
+          if [ -n "${{ steps.creds.outputs.keychain }}" ] && [ -f "${{ steps.creds.outputs.keychain }}" ]; then
+            security delete-keychain "${{ steps.creds.outputs.keychain }}" || true
+          fi
+          rm -f \
+            "${RUNNER_TEMP}/f-office-signing.keychain-db" \
+            "${RUNNER_TEMP}/signing-cert.p12" \
+            "${RUNNER_TEMP}/AuthKey.p8"
+
+      - name: Upload signed macOS desktop deliverables
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-macos
+          path: |
+            dist/macos/F-Office-${{ needs.validate.outputs.version }}-arm64.dmg
+            dist/macos/F-Office-${{ needs.validate.outputs.version }}-macos-aarch64.tar.gz
+
+  build-desktop-linux:
+    name: Build, package, sign, and verify Linux desktop
+    needs: validate
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Validate Linux GPG release signing credentials
+        env:
+          HAS_GPG_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY != '' }}
+          HAS_GPG_PASS: ${{ secrets.LINUX_GPG_PASSPHRASE != '' }}
+          LINUX_GPG_FINGERPRINT: ${{ vars.LINUX_GPG_FINGERPRINT }}
+          LINUX_GPG_SUBKEY_FINGERPRINT: ${{ vars.LINUX_GPG_SUBKEY_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          if [ "${HAS_GPG_KEY}" != "true" ] || [ "${HAS_GPG_PASS}" != "true" ]; then
+            echo "Missing required Linux GPG secrets (LINUX_GPG_PRIVATE_KEY, LINUX_GPG_PASSPHRASE)" >&2
+            exit 1
+          fi
+          if [ -z "${LINUX_GPG_FINGERPRINT}" ]; then
+            echo "Missing required Linux GPG variable (LINUX_GPG_FINGERPRINT)" >&2
+            exit 1
+          fi
+
+      - name: Install native Linux GPUI build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libwayland-dev \
+            gnupg
+
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: editor -> target
+
+      - name: Build native f-office-editor release binary (x86_64)
+        working-directory: editor
+        run: |
+          set -euo pipefail
+          cargo build --release --bin f-office-editor
+          VERSION_OUT="$(target/release/f-office-editor --version)"
+          SELF_CHECK_OUT="$(target/release/f-office-editor --self-check)"
+          echo "Binary version: ${VERSION_OUT}"
+          echo "Self-check: ${SELF_CHECK_OUT}"
+          EXPECTED="${{ needs.validate.outputs.version }}"
+          if [ "${VERSION_OUT}" != "f-office ${EXPECTED}" ]; then
+            echo "Expected --version 'f-office ${EXPECTED}', got '${VERSION_OUT}'" >&2
+            exit 1
+          fi
+          if [ "${SELF_CHECK_OUT}" != "ok ${EXPECTED}" ]; then
+            echo "Expected --self-check 'ok ${EXPECTED}', got '${SELF_CHECK_OUT}'" >&2
+            exit 1
+          fi
+
+      - name: Import production Linux GPG signing subkey into ephemeral GNUPGHOME
+        id: gpg
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          EXPECTED_FPR: ${{ vars.LINUX_GPG_FINGERPRINT }}
+          EXPECTED_SUBKEY_FPR: ${{ vars.LINUX_GPG_SUBKEY_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          GPG_HOME="${RUNNER_TEMP}/f-office-release-gnupg"
+          KEY_FILE="${RUNNER_TEMP}/linux-gpg-key.asc"
+          rm -rf "${GPG_HOME}" "${KEY_FILE}"
+          mkdir -p "${GPG_HOME}"
+          chmod 700 "${GPG_HOME}"
+
+          cat > "${GPG_HOME}/gpg-agent.conf" <<'EOF'
+          allow-loopback-pinentry
+          allow-preset-passphrase
+          default-cache-ttl 3600
+          max-cache-ttl 3600
+          EOF
+
+          if printf '%s' "${LINUX_GPG_PRIVATE_KEY}" | grep -q "BEGIN PGP PRIVATE KEY BLOCK"; then
+            printf '%s\n' "${LINUX_GPG_PRIVATE_KEY}" > "${KEY_FILE}"
+          else
+            printf '%s' "${LINUX_GPG_PRIVATE_KEY}" | base64 --decode > "${KEY_FILE}"
+          fi
+          chmod 600 "${KEY_FILE}"
+          GNUPGHOME="${GPG_HOME}" gpg --batch --import "${KEY_FILE}"
+          rm -f "${KEY_FILE}"
+
+          COLONS="$(GNUPGHOME="${GPG_HOME}" gpg --batch --with-colons --with-keygrip --list-secret-keys)"
+          read -r ACTUAL_FPR ACTUAL_SUBKEY_FPR KEYGRIP < <(python3 - "${COLONS}" "${EXPECTED_SUBKEY_FPR}" <<'PY'
+          import sys
+          colons, expected_sub = sys.argv[1], sys.argv[2].strip().upper()
+          primary_fpr = ""
+          sub_entries = []
+          cur_kind = ""
+          cur_fpr = ""
+          cur_grip = ""
+          for line in colons.splitlines():
+              parts = line.split(":")
+              rec = parts[0]
+              if rec in ("sec", "ssb"):
+                  if cur_kind == "ssb" and cur_fpr and cur_grip:
+                      sub_entries.append((cur_fpr, cur_grip))
+                  cur_kind, cur_fpr, cur_grip = rec, "", ""
+              elif rec == "fpr":
+                  if cur_kind == "sec" and not primary_fpr:
+                      primary_fpr = parts[9].upper()
+                  elif cur_kind == "ssb" and not cur_fpr:
+                      cur_fpr = parts[9].upper()
+              elif rec == "grp" and cur_kind == "ssb" and not cur_grip:
+                  cur_grip = parts[9].upper()
+          if cur_kind == "ssb" and cur_fpr and cur_grip:
+              sub_entries.append((cur_fpr, cur_grip))
+          if not primary_fpr:
+              sys.exit("No secret primary key fingerprint found after import")
+          chosen = None
+          if expected_sub:
+              for fpr, grip in sub_entries:
+                  if fpr == expected_sub:
+                      chosen = (fpr, grip)
+                      break
+              if chosen is None:
+                  sys.exit(f"Expected signing subkey {expected_sub} not found in imported key")
+          elif sub_entries:
+              chosen = sub_entries[0]
+          else:
+              sys.exit("No signing subkey keygrip found in imported GPG key")
+          print(primary_fpr, chosen[0], chosen[1])
+          PY
+          )
+
+          EXPECTED_NORM="$(printf '%s' "${EXPECTED_FPR}" | tr '[:lower:]' '[:upper:]')"
+          if [ "${ACTUAL_FPR}" != "${EXPECTED_NORM}" ]; then
+            echo "GPG primary fingerprint mismatch: expected ${EXPECTED_NORM}, got ${ACTUAL_FPR}" >&2
+            exit 1
+          fi
+
+          REPO_KEY_FPR="$(gpg --batch --with-colons --show-keys editor/packaging/linux/repo/f-office.gpg.asc | awk -F: '/^fpr:/ { print toupper($10); exit }')"
+          if [ "${REPO_KEY_FPR}" != "${EXPECTED_NORM}" ]; then
+            echo "Committed editor/packaging/linux/repo/f-office.gpg.asc fingerprint ${REPO_KEY_FPR} != ${EXPECTED_NORM}" >&2
+            exit 1
+          fi
+
+          # Warm up gpg-agent with our gpg-agent.conf and preset the signing subkey passphrase.
+          GNUPGHOME="${GPG_HOME}" gpgconf --launch gpg-agent
+          printf '%s' "${LINUX_GPG_PASSPHRASE}" | GNUPGHOME="${GPG_HOME}" /usr/lib/gnupg/gpg-preset-passphrase --preset "${KEYGRIP}"
+
+          echo "gnupghome=${GPG_HOME}" >> "${GITHUB_OUTPUT}"
+          echo "fingerprint=${ACTUAL_FPR}" >> "${GITHUB_OUTPUT}"
+          echo "Unlocked signing subkey ${ACTUAL_SUBKEY_FPR} for primary key ${ACTUAL_FPR}"
+
+      - name: Build .deb, GPG-signed .rpm, and signed apt/dnf repositories
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          FPR="${{ steps.gpg.outputs.fingerprint }}"
+          GPG_HOME="${{ steps.gpg.outputs.gnupghome }}"
+          PUB_ASC="editor/packaging/linux/repo/f-office.gpg.asc"
+
+          python3 editor/packaging/linux/build_packages.py \
+            --binary editor/target/release/f-office-editor \
+            --version "${VERSION}" \
+            --arch x86_64 \
+            --public-key "${PUB_ASC}" \
+            --out-dir dist/linux \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py apt \
+            --deb "dist/linux/f-office_${VERSION}_amd64.deb" \
+            --out-dir dist/linux/repos/apt \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py rpm \
+            --rpm "dist/linux/f-office-${VERSION}-1.x86_64.rpm" \
+            --out-dir dist/linux/repos/rpm/x86_64 \
+            --gpg-key "${FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+      - name: Run clean-container Ubuntu 24.04 & Fedora 41 verification
+        run: |
+          set -euo pipefail
+          bash editor/packaging/linux/verify_containers.sh
+
+      - name: Clean up ephemeral GPG key material
+        if: always()
+        run: |
+          set +e
+          GPG_HOME="${RUNNER_TEMP}/f-office-release-gnupg"
+          if [ -d "${GPG_HOME}" ]; then
+            GNUPGHOME="${GPG_HOME}" gpgconf --kill gpg-agent || true
+          fi
+          rm -rf "${GPG_HOME}" "${RUNNER_TEMP}/linux-gpg-key.asc"
+
+      - name: Upload signed Linux desktop packages and repositories
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-linux
+          path: |
+            dist/linux/f-office_${{ needs.validate.outputs.version }}_amd64.deb
+            dist/linux/f-office-${{ needs.validate.outputs.version }}-1.x86_64.rpm
+            dist/linux/repos/
+
+  publish-desktop-release:
+    name: Sign desktop manifest and publish release assets
+    needs: [validate, build-desktop-macos, build-desktop-linux, upload-release-assets]
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+
+      - name: Download signed macOS desktop deliverables
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-macos
+          path: dist/desktop/macos
+
+      - name: Download signed Linux desktop deliverables
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux
+          path: dist/desktop/linux
+
+      - name: Verify desktop deliverables and generate SHA256SUMS-desktop.txt
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          STAGE="dist/desktop/release-files"
+          mkdir -p "${STAGE}"
+          cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE}/"
+          cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE}/"
+          cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE}/"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE}/"
+          (
+            cd "${STAGE}"
+            LC_ALL=C sha256sum \
+              "F-Office-${VERSION}-arm64.dmg" \
+              "F-Office-${VERSION}-macos-aarch64.tar.gz" \
+              "f-office_${VERSION}_amd64.deb" \
+              "f-office-${VERSION}-1.x86_64.rpm" \
+              > ../SHA256SUMS-desktop.txt
+          )
+          cat dist/desktop/SHA256SUMS-desktop.txt
+
+      - name: Sign and verify Ed25519 desktop update manifest
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+          UPDATE_SIGNING_PUBKEY_HEX: ${{ vars.UPDATE_SIGNING_PUBKEY_HEX }}
+        run: |
+          set -euo pipefail
+          if [ -z "${UPDATE_SIGNING_KEY}" ] || [ -z "${UPDATE_SIGNING_PUBKEY_HEX}" ]; then
+            echo "Missing UPDATE_SIGNING_KEY secret or UPDATE_SIGNING_PUBKEY_HEX variable" >&2
+            exit 1
+          fi
+          VERSION="${{ needs.validate.outputs.version }}"
+          TAG="${{ needs.validate.outputs.tag }}"
+          KEY_PATH="${RUNNER_TEMP}/update-signing.pem"
+          PUB_PATH="${RUNNER_TEMP}/update-signing.pub.hex"
+
+          umask 077
+          if printf '%s' "${UPDATE_SIGNING_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
+            printf '%s\n' "${UPDATE_SIGNING_KEY}" > "${KEY_PATH}"
+          else
+            printf '%s' "${UPDATE_SIGNING_KEY}" | base64 --decode > "${KEY_PATH}"
+          fi
+          chmod 600 "${KEY_PATH}"
+
+          ACTUAL_PUB="$(python3 - "${KEY_PATH}" <<'PY'
+          import importlib.util, sys
+          from pathlib import Path
+          spec = importlib.util.spec_from_file_location("rm", Path("editor/packaging/release_manifest.py"))
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          print(mod.extract_raw_ed25519_pubkey(Path(sys.argv[1]), is_private=True).hex())
+          PY
+          )"
+          EXPECTED_PUB="$(printf '%s' "${UPDATE_SIGNING_PUBKEY_HEX}" | tr '[:upper:]' '[:lower:]')"
+          if [ "${ACTUAL_PUB}" != "${EXPECTED_PUB}" ]; then
+            echo "Ed25519 updater pubkey mismatch: expected ${EXPECTED_PUB}, got ${ACTUAL_PUB}" >&2
+            exit 1
+          fi
+
+          python3 editor/packaging/release_manifest.py build \
+            --version "${VERSION}" \
+            --private-key "${KEY_PATH}" \
+            --out-dir dist/desktop/manifest \
+            --notes-url "https://github.com/${{ github.repository }}/releases/tag/${TAG}" \
+            --artifact "macos-aarch64=dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-macos-aarch64.tar.gz"
+
+          printf '%s\n' "${EXPECTED_PUB}" > "${PUB_PATH}"
+          python3 editor/packaging/release_manifest.py verify \
+            --manifest dist/desktop/manifest/releases.json \
+            --sig dist/desktop/manifest/releases.json.sig \
+            --pubkey-hex "${PUB_PATH}"
+
+          rm -f "${KEY_PATH}" "${PUB_PATH}"
+
+      - name: Clean up temporary Ed25519 signing key material
+        if: always()
+        run: |
+          set +e
+          rm -f "${RUNNER_TEMP}/update-signing.pem" "${RUNNER_TEMP}/update-signing.pub.hex"
+
+      - name: Upload desktop deliverables, manifest, checksums, and GPG key to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          TAG="${{ needs.validate.outputs.tag }}"
+          gh release upload "${TAG}" \
+            "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" \
+            "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" \
+            "dist/desktop/linux/f-office_${VERSION}_amd64.deb" \
+            "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" \
+            "dist/desktop/SHA256SUMS-desktop.txt" \
+            "dist/desktop/manifest/releases.json" \
+            "dist/desktop/manifest/releases.json.sig" \
+            "editor/packaging/linux/repo/f-office.gpg.asc" \
+            --repo "${{ github.repository }}" \
+            --clobber
+
+      - name: Sync desktop downloads, updater manifest, and Linux repos to Cloudflare R2
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ACCOUNT_ID: ${{ vars.R2_ACCOUNT_ID }}
+          R2_DOWNLOADS_BUCKET: ${{ vars.R2_DOWNLOADS_BUCKET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${AWS_ACCESS_KEY_ID}" ] || [ -z "${AWS_SECRET_ACCESS_KEY}" ] || [ -z "${R2_ACCOUNT_ID}" ] || [ -z "${R2_DOWNLOADS_BUCKET}" ]; then
+            echo "Skipping R2 sync (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID, or R2_DOWNLOADS_BUCKET not configured)"
+            exit 0
+          fi
+
+          VERSION="${{ needs.validate.outputs.version }}"
+          ENDPOINT="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
+          BUCKET="s3://${R2_DOWNLOADS_BUCKET}"
+
+          STAGE_VER="dist/r2/v${VERSION}"
+          STAGE_LATEST="dist/r2/latest"
+          STAGE_REPO="dist/r2/repo"
+          mkdir -p "${STAGE_VER}" "${STAGE_LATEST}" "${STAGE_REPO}"
+
+          cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_VER}/"
+          cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_VER}/"
+          cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_VER}/"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_VER}/"
+          cp "dist/desktop/SHA256SUMS-desktop.txt" "${STAGE_VER}/SHA256SUMS.txt"
+
+          cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_LATEST}/F-Office-arm64.dmg"
+          cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-macos-aarch64.tar.gz"
+          cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_LATEST}/f-office_amd64.deb"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_LATEST}/f-office_x86_64.rpm"
+          (
+            cd "${STAGE_LATEST}"
+            LC_ALL=C sha256sum \
+              F-Office-arm64.dmg \
+              F-Office-macos-aarch64.tar.gz \
+              f-office_amd64.deb \
+              f-office_x86_64.rpm \
+              > SHA256SUMS.txt
+          )
+
+          cp "editor/packaging/linux/repo/f-office.gpg.asc" "${STAGE_REPO}/f-office.gpg.asc"
+          cp -r "dist/desktop/linux/repos/apt" "${STAGE_REPO}/apt"
+          cp -r "dist/desktop/linux/repos/rpm" "${STAGE_REPO}/rpm"
+
+          # Upload versioned deliverables first so updater URLs exist before releases.json updates.
+          aws s3 sync "${STAGE_VER}/" "${BUCKET}/downloads/v${VERSION}/" --endpoint-url "${ENDPOINT}"
+          aws s3 sync "${STAGE_LATEST}/" "${BUCKET}/downloads/latest/" --endpoint-url "${ENDPOINT}"
+
+          # Publish GPG key and Linux apt/dnf repositories (packages before metadata indexes).
+          aws s3 cp "${STAGE_REPO}/f-office.gpg.asc" "${BUCKET}/repo/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          aws s3 sync "${STAGE_REPO}/apt/pool/" "${BUCKET}/repo/apt/pool/" --endpoint-url "${ENDPOINT}"
+          aws s3 sync "${STAGE_REPO}/apt/dists/" "${BUCKET}/repo/apt/dists/" --endpoint-url "${ENDPOINT}" --delete
+          aws s3 cp "${STAGE_REPO}/apt/f-office.gpg" "${BUCKET}/repo/apt/f-office.gpg" --endpoint-url "${ENDPOINT}"
+          aws s3 cp "${STAGE_REPO}/apt/f-office.gpg.asc" "${BUCKET}/repo/apt/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          aws s3 sync "${STAGE_REPO}/rpm/x86_64/packages/" "${BUCKET}/repo/rpm/x86_64/packages/" --endpoint-url "${ENDPOINT}"
+          aws s3 sync "${STAGE_REPO}/rpm/x86_64/repodata/" "${BUCKET}/repo/rpm/x86_64/repodata/" --endpoint-url "${ENDPOINT}" --delete
+          aws s3 cp "${STAGE_REPO}/rpm/x86_64/f-office.gpg.asc" "${BUCKET}/repo/rpm/x86_64/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+
+          # Publish updater signature then manifest last so clients always see consistent state.
+          aws s3 cp dist/desktop/manifest/releases.json.sig "${BUCKET}/downloads/releases.json.sig" --endpoint-url "${ENDPOINT}"
+          aws s3 cp dist/desktop/manifest/releases.json "${BUCKET}/downloads/releases.json" --endpoint-url "${ENDPOINT}"
