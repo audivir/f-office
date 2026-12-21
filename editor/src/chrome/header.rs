@@ -200,9 +200,21 @@ impl HeaderState {
             return;
         }
         self.committed = state.title.clone();
-        let title = state.title.clone();
-        self.title
-            .update(cx, |input, cx| input.set_value(title, window, cx));
+        self.reset_title_display(state.title.clone(), window, cx);
+    }
+
+    /// Updates the title input text and resets its caret and horizontal scroll back to the start
+    /// so a long filename shows its beginning instead of staying scrolled to the tail.
+    fn reset_title_display(
+        &self,
+        title: SharedString,
+        window: &mut Window,
+        cx: &mut Context<EditorShell>,
+    ) {
+        self.title.update(cx, |input, cx| {
+            input.set_value(title, window, cx);
+            input.set_selected_range(0..0, cx);
+        });
     }
 
     /// Whether the title field has the focus.
@@ -233,6 +245,7 @@ impl EditorShell {
             self.cancel_title(window, cx);
             return;
         }
+        self.header.reset_title_display(title.clone(), window, cx);
         if title == self.header.committed {
             return;
         }
@@ -249,9 +262,7 @@ impl EditorShell {
     /// Puts the last title back and returns the focus to the document.
     fn cancel_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let title = self.header.committed.clone();
-        self.header
-            .title
-            .update(cx, |input, cx| input.set_value(title, window, cx));
+        self.header.reset_title_display(title, window, cx);
         self.focus_document(window, cx);
     }
 
@@ -1018,7 +1029,292 @@ impl EditorShell {
 
 #[cfg(test)]
 mod tests {
-    use super::{Catalog, agents_label, local_tooltip};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui::{
+        App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _,
+        IntoElement, Render, SharedString, TestAppContext, VisualTestContext, Window, div, px,
+    };
+
+    use super::{Catalog, EditorShell, agents_label, local_tooltip};
+    use crate::chrome::command::{Margins, Rgb, Twips};
+    use crate::chrome::palette::ThemeColors;
+    use crate::chrome::rulers::RulerGeometry;
+    use crate::chrome::{
+        ChromeConfig, ChromeState, ChromeTarget, FindStatus, FontChoices, PageStatus,
+        WordCountStatus,
+    };
+    use crate::contract::{
+        CommandOutcome, EditRefusal, EditorCommand, EditorViewState, HostAction, HostCapabilities,
+        MeasurementUnit, PageSetup, SelectionFormat, SyncStatus,
+    };
+
+    struct TitleTestDoc {
+        focus: FocusHandle,
+        state: ChromeState,
+        config: ChromeConfig,
+        renamed: Vec<String>,
+    }
+
+    impl TitleTestDoc {
+        fn new(title: &str, cx: &mut Context<Self>) -> Self {
+            let mut config = ChromeConfig::full();
+            config.unified_titlebar = true;
+            let state = ChromeState {
+                title: title.to_owned().into(),
+                sync: SyncStatus::Local {
+                    path: Some("/tmp/test.docx".to_owned()),
+                    modified: false,
+                },
+                auto_save: Some(false),
+                agents: 0,
+                drawing_font: None,
+                format: SelectionFormat::default(),
+                has_selection: false,
+                selection: None,
+                find_seed: None,
+                in_table: false,
+                cell_size: None,
+                can_undo: false,
+                can_redo: false,
+                has_copied_formatting: false,
+                view: EditorViewState::default(),
+                fonts: FontChoices::default(),
+                theme_colors: ThemeColors([Rgb(0); 10]),
+                ruler: RulerGeometry {
+                    unit: MeasurementUnit::Inches,
+                    page_left: 0.0,
+                    page_top: 0.0,
+                    scale: 96.0 / 1440.0,
+                    page_width: Twips(12240),
+                    page_height: Twips(15840),
+                    margins: Margins {
+                        left: Twips(1440),
+                        right: Twips(1440),
+                        top: Twips(1440),
+                        bottom: Twips(1440),
+                    },
+                    indents: None,
+                    tab_stops: Vec::new(),
+                },
+                page_setup: PageSetup::default(),
+                find: FindStatus::default(),
+                words: WordCountStatus::default(),
+                pages: PageStatus::default(),
+                link_text: String::new(),
+                link_range: None,
+                selection_bounds: None,
+                link_bounds: None,
+                refusal: None,
+            };
+            Self {
+                focus: cx.focus_handle(),
+                state,
+                config,
+                renamed: Vec::new(),
+            }
+        }
+    }
+
+    impl Focusable for TitleTestDoc {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl Render for TitleTestDoc {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().track_focus(&self.focus)
+        }
+    }
+
+    impl ChromeTarget for TitleTestDoc {
+        fn chrome_state(&self, _cx: &App) -> ChromeState {
+            self.state.clone()
+        }
+
+        fn supports(&self, _command: &EditorCommand) -> bool {
+            true
+        }
+
+        fn host_capabilities(&self) -> HostCapabilities {
+            HostCapabilities::default()
+        }
+
+        fn dispatch(
+            &mut self,
+            _command: EditorCommand,
+            _window: &mut Window,
+            _cx: &mut Context<Self>,
+        ) -> Result<CommandOutcome, EditRefusal> {
+            Ok(CommandOutcome::NoOp)
+        }
+
+        fn host_action(
+            &mut self,
+            action: HostAction,
+            _window: &mut Window,
+            cx: &mut Context<Self>,
+        ) {
+            if let HostAction::RenameDocument { title } = action {
+                self.state.title = title.clone().into();
+                self.renamed.push(title);
+                cx.notify();
+            }
+        }
+
+        fn clear_refusal(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+        fn chrome_config(&self) -> &ChromeConfig {
+            &self.config
+        }
+    }
+
+    /// Focuses the title input and moves the caret to the end of its text so the single-line
+    /// viewport scrolls horizontally past the left edge, returning the scrolled x offset.
+    fn focus_and_scroll_title_to_tail(
+        shell: &Entity<EditorShell>,
+        vcx: &mut VisualTestContext,
+    ) -> f32 {
+        shell.update_in(vcx, |shell, window, cx| {
+            shell.header.title.update(cx, |input, cx| {
+                input.focus(window, cx);
+                let end = input.value().len();
+                input.set_selected_range(end..end, cx);
+            });
+        });
+        vcx.run_until_parked();
+        vcx.refresh().expect("refresh test window");
+        vcx.run_until_parked();
+        let x: f32 = shell.read_with(vcx, |shell, cx| {
+            f32::from(shell.header.title.read(cx).scroll_offset().x)
+        });
+        assert!(
+            x < 0.0,
+            "precondition: long title should scroll past the start while editing its tail, got x={x}"
+        );
+        x
+    }
+
+    fn assert_title_at_start(
+        shell: &Entity<EditorShell>,
+        vcx: &mut VisualTestContext,
+        expected: &str,
+        context: &str,
+    ) {
+        // Render two frames so any one-frame deferred scroll override is consumed and the real
+        // steady-state horizontal scroll offset is verified.
+        vcx.run_until_parked();
+        vcx.refresh().expect("refresh test window");
+        vcx.run_until_parked();
+        vcx.refresh().expect("refresh test window");
+        vcx.run_until_parked();
+        let (value, scroll_x, selection, focused) = vcx.update(|window, cx| {
+            let shell = shell.read(cx);
+            let input = shell.header.title.read(cx);
+            (
+                input.value(),
+                input.scroll_offset().x,
+                input.selected_range(),
+                shell.header.has_focus(window, cx),
+            )
+        });
+        assert!(!focused, "{context}: title input should not retain focus");
+        assert_eq!(value.as_ref(), expected, "{context}: title value mismatch");
+        assert_eq!(
+            scroll_x,
+            px(0.0),
+            "{context}: horizontal scroll offset should reset to 0 (selection={selection:?}, focused={focused})"
+        );
+        assert_eq!(
+            selection,
+            0..0,
+            "{context}: caret/selection should reset to 0..0"
+        );
+    }
+
+    #[gpui::test]
+    fn long_title_resets_horizontal_scroll_on_commit_blur_cancel_and_sync(cx: &mut TestAppContext) {
+        cx.update(gpui_component::init);
+        let initial_long =
+            "Quarterly-Financial-Review-And-Operating-Plan-2026-Final-Revision-Desktop";
+        let renamed_long =
+            "Annual-Strategic-Board-Presentation-With-Appendix-Tables-And-Charts-2026";
+        let synced_long = "Synced-Long-Document-Filename-Loaded-From-Host-Filesystem-Archive-2026";
+
+        let doc_slot: Rc<RefCell<Option<Entity<TitleTestDoc>>>> = Rc::default();
+        let doc_slot_init = doc_slot.clone();
+        let (shell, vcx) = cx.add_window_view(|window, cx| {
+            let doc = cx.new(|cx| TitleTestDoc::new(initial_long, cx));
+            *doc_slot_init.borrow_mut() = Some(doc.clone());
+            EditorShell::new(doc, window, cx)
+        });
+        vcx.update(|window, _| window.activate_window());
+        vcx.run_until_parked();
+        let doc = doc_slot.borrow().clone().expect("doc");
+
+        // 1. Edit and commit a new long filename via Enter -> scroll resets to 0.
+        shell.update_in(vcx, |shell, window, cx| {
+            shell.header.title.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.set_value(SharedString::from(renamed_long), window, cx);
+                let end = input.value().len();
+                input.set_selected_range(end..end, cx);
+            });
+        });
+        vcx.run_until_parked();
+        vcx.refresh().expect("refresh test window");
+        vcx.run_until_parked();
+        let edited_x: f32 = shell.read_with(vcx, |shell, cx| {
+            f32::from(shell.header.title.read(cx).scroll_offset().x)
+        });
+        assert!(
+            edited_x < 0.0,
+            "precondition: typing a long title should scroll to its tail, got x={edited_x}"
+        );
+        vcx.simulate_keystrokes("enter");
+        assert_title_at_start(&shell, vcx, renamed_long, "after Enter commit");
+        assert_eq!(
+            doc.read_with(vcx, |doc, _| doc.renamed.clone()),
+            vec![renamed_long.to_owned()]
+        );
+
+        // 2. Focus, scroll to the tail without changing the title, then blur -> scroll resets to 0.
+        focus_and_scroll_title_to_tail(&shell, vcx);
+        shell.update_in(vcx, |shell, window, cx| {
+            shell.focus_document(window, cx);
+        });
+        assert_title_at_start(&shell, vcx, renamed_long, "after unchanged blur");
+
+        // 3. Focus, edit, scroll to the tail, then cancel via Escape -> scroll resets to 0.
+        shell.update_in(vcx, |shell, window, cx| {
+            shell.header.title.update(cx, |input, cx| {
+                input.focus(window, cx);
+                input.set_value(
+                    SharedString::from(format!("{renamed_long}-unsaved-draft-suffix")),
+                    window,
+                    cx,
+                );
+                let end = input.value().len();
+                input.set_selected_range(end..end, cx);
+            });
+        });
+        vcx.run_until_parked();
+        vcx.refresh().expect("refresh test window");
+        vcx.run_until_parked();
+        shell.update_in(vcx, |shell, window, cx| {
+            shell.cancel_title(window, cx);
+        });
+        assert_title_at_start(&shell, vcx, renamed_long, "after Escape cancel");
+
+        // 4. Host syncs a new long title while unfocused -> scroll and caret start at 0.
+        doc.update(vcx, |doc, cx| {
+            doc.state.title = synced_long.into();
+            cx.notify();
+        });
+        assert_title_at_start(&shell, vcx, synced_long, "after host sync");
+    }
 
     #[test]
     fn a_local_file_names_its_place_and_its_unsaved_changes() {
