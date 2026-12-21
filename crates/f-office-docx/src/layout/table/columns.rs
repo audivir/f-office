@@ -551,7 +551,7 @@ pub(super) fn intrinsic_table_bounds(
         rounding: None,
         twip_rest: Length::ZERO,
         halves_away_from: None,
-        mirrored_lines: None,
+        extra_dot: super::shape::ExtraDot::Left,
         text_start: super::shape::TextStart::default(),
         outer_place: None,
         table_rules: context.table_rules,

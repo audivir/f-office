@@ -1546,6 +1546,14 @@ value = "DownToTwip"
 [quirks.RightToLeftEdge]
 value = "LeadingAndInside"
 
+# The vertical lines of a right-to-left table in the text at its leading edge lie as the mirror
+# of a table from the left: a line an odd number of dots wide takes its extra dot on the right.
+# From mode 15 the grid line at the far end, the left, takes the nearest dot of the sum in
+# fixed-point points of the text column's left edge, its width and the line's distance from its
+# right edge in whole twips, and every other line lies on that dot plus its distance rounded.
+[quirks.RightToLeftTableLineDots]
+value = "FromTrailingLineInColumnParts"
+
 # The writer scales each page to a paper form. A page of one of the five sizes of
 # `params::PAGE_4961_7016_STEPS` and the others, in that size's orientation, takes that size's
 # steps across and down. A Letter page takes the steps across of

@@ -543,6 +543,67 @@ fn nested_right_to_left_table_shifts_by_leading_border_without_inside_v() {
 }
 
 #[test]
+fn lays_the_lines_of_a_right_to_left_table_from_its_far_grid_line_where_the_quirk_says() {
+    use crate::quirks::{LineStartHalves, RightToLeftTableLineDots, TableLines};
+    let line = r#"w:val="single" w:sz="8""#;
+    let props = format!(
+        r#"<w:bidiVisual/><w:tblInd w:w="11" w:type="dxa"/><w:tblBorders><w:top {line}/><w:left {line}/><w:bottom {line}/><w:right {line}/><w:insideH {line}/><w:insideV {line}/></w:tblBorders>"#
+    );
+    let section = r#"<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1443" w:bottom="1440" w:left="1449"/></w:sectPr>"#;
+    let rows: [(&str, &[&str]); 1] = [("", &[&p("a"), &p("b"), &p("c"), &p("d")])];
+    let body = table(&props, &[2200, 1300, 2700, 1800], &rows) + section;
+    // The left edges of the vertical lines in mode 15, in dots of 1/600 inch.
+    let starts = |dots: RightToLeftTableLineDots, halves: LineStartHalves| {
+        let target = crate::layout::testing::target_at(600, |configuration| {
+            configuration
+                .with_variant(RightToLeftEdge::LeadingAndInside)
+                .with_variant(TableLines::RoundsCenters)
+                .with_variant(halves)
+                .with_variant(dots)
+        });
+        let list = pass_with(
+            &body,
+            (NORMAL, Some(15)),
+            None,
+            Numbering::default(),
+            target,
+        )
+        .list;
+        let mut starts: Vec<i64> = (rects_600(&list).iter())
+            .filter(|rect| rect.3 > 4 * rect.2)
+            .map(|rect| rect.0)
+            .collect();
+        starts.sort_unstable();
+        starts.dedup();
+        starts
+    };
+    // The far grid line, the left, lies at 12,240 - 1,443 - 11 - 20 - 8,000 = 2,766 twips: the
+    // column's right edge less the indent, half the 1 pt leading line and half the 1 pt line
+    // between cells, and the grid. That is exactly half a dot, 1,152.5. The sum of the column's
+    // left edge, its width and the line's distance from its right edge in fixed-point points
+    // lies below it, so its center takes dot 1,152 and its 8 dots start at 1,148; every other
+    // line's center lies on that dot plus its distance from it rounded: 750, 1,875, 2,417 and
+    // 3,333 dots.
+    let rule = RightToLeftTableLineDots::FromTrailingLineInColumnParts;
+    assert_eq!(
+        starts(rule, LineStartHalves::FixedPoint),
+        [1148, 1898, 3023, 3565, 4481]
+    );
+    // The exact sum takes the dot above, and every line follows the far grid line.
+    assert_eq!(
+        starts(rule, LineStartHalves::Up),
+        [1149, 1899, 3024, 3566, 4482]
+    );
+    assert_ne!(
+        starts(
+            RightToLeftTableLineDots::AsFromLeft,
+            LineStartHalves::FixedPoint
+        ),
+        starts(rule, LineStartHalves::FixedPoint)
+    );
+}
+
+#[test]
 fn spaced_right_to_left_table_draws_mirrored_outer_outline_across_visual_span() {
     let props = concat!(
         r#"<w:bidiVisual/><w:tblCellSpacing w:w="80" w:type="dxa"/>"#,
