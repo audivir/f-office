@@ -10014,6 +10014,25 @@ pub enum EastAsianDefaultUse {
 }
 quirk!(EastAsianDefaultUse: Always, InDocument);
 
+/// What turns on the shrink of the blank halves of a line's punctuation marks, so that the line
+/// takes one more word, under `w:characterSpacingControl` `compressPunctuation` or
+/// `compressPunctuationAndJapaneseKana`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkShrinkSwitch {
+    /// The spacing control with the compatibility option `w:useFELayout`. This is F-Office's
+    /// earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WithEastAsianLayout,
+    /// The spacing control alone, whether `w:useFELayout` is on or off.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    SpacingControlAlone,
+}
+quirk!(MarkShrinkSwitch: WithEastAsianLayout, SpacingControlAlone);
+
 /// Which spacing the footnote separator that Word draws itself, when the settings list no
 /// separators, takes from the style `Normal` and the document defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12015,6 +12034,8 @@ pub struct Quirks {
     pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
+    /// See [`MarkShrinkSwitch`].
+    pub(crate) mark_shrink_switch: MarkShrinkSwitch,
 }
 
 /// The names of all quirks, as profiles name them. The list keeps no count of its own, so that
@@ -12484,6 +12505,7 @@ pub const NAMES: &[&str] = &[
     ArabicStretchNeutrals::NAME,
     OpeningHalfAfterTab::NAME,
     EastAsianDefaultUse::NAME,
+    MarkShrinkSwitch::NAME,
 ];
 
 /// A quirk that a profile does not name, or names with a variant that the registry lacks. It
@@ -12993,6 +13015,7 @@ impl Quirks {
             arabic_stretch_neutrals: one(variant)?,
             opening_half_after_tab: one(variant)?,
             east_asian_default_use: one(variant)?,
+            mark_shrink_switch: one(variant)?,
         })
     }
 }
@@ -13470,6 +13493,7 @@ impl Quirks {
             |quirks| chosen(quirks.arabic_stretch_neutrals),
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.east_asian_default_use),
+            |quirks| chosen(quirks.mark_shrink_switch),
         ];
         each.iter().map(|variant| variant(self)).collect()
     }

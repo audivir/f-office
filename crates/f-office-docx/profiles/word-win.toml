@@ -2801,6 +2801,11 @@ value = "LikeLineStart"
 [quirks.EastAsianDefaultUse]
 value = "InDocument"
 
+# Under compressPunctuation the blank halves of a line's punctuation marks shrink so that the line
+# takes one more word whether the compatibility option useFELayout is on or off.
+[quirks.MarkShrinkSwitch]
+value = "SpacingControlAlone"
+
 # What Word for Windows does with a file that has a fault of the package check, when it opens
 # the file without repair. Word refuses a part that is not XML, a
 # part in the folder `word` without a content type, a relationship to a comments part or a main

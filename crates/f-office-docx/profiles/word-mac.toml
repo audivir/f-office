@@ -2185,6 +2185,11 @@ value = "Counts"
 [quirks.EastAsianDefaultUse]
 value = "Always"
 
+# Under compressPunctuation the blank halves of a line's punctuation marks shrink so that the line
+# takes one more word only when the compatibility option useFELayout is on.
+[quirks.MarkShrinkSwitch]
+value = "WithEastAsianLayout"
+
 # What Word does with a file that has a fault of the package check, by the kind of the finding and
 # its subject: it opens the file ("opens") or does not ("refuses"). A finding takes the outcome of
 # its subject, else that of its kind; it is a warning when Word opens the file, and an error when

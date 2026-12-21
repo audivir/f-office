@@ -506,12 +506,16 @@ impl Layout<'_> {
     }
 
     /// Whether East Asian punctuation and automatic-space compression (`compressPunctuation`) is
-    /// active for this document: `w:characterSpacingControl` is compressed with `w:useFELayout`,
-    /// its justified lines justify as lines of East Asian text ([`Self::justifies_east_asian`]),
-    /// and the document's East Asian script is not Korean (`ko-KR`).
+    /// active for this document: `w:characterSpacingControl` is compressed, with `w:useFELayout`
+    /// where the target asks for it ([`decisions::shrinks_marks`]), its justified lines justify
+    /// as lines of East Asian text ([`Self::justifies_east_asian`]), and the document's East
+    /// Asian script is not Korean (`ko-KR`).
     pub(super) fn compresses_punctuation(&self) -> bool {
-        self.settings.punctuation == crate::styles::Punctuation::Compressed
-            && self.justifies_east_asian()
+        decisions::shrinks_marks(
+            &self.context.quirks,
+            self.settings.punctuation,
+            self.settings.character_spacing,
+        ) && self.justifies_east_asian()
             && self.east_asian_punctuation_script() != Some(EastAsianScript::Korean)
     }
 

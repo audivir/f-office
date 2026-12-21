@@ -65,6 +65,7 @@ use crate::quirks::InlinePictureClip;
 use crate::quirks::InlineTableWraps;
 use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
+use crate::quirks::MarkShrinkSwitch;
 use crate::quirks::NarrowBaseText;
 use crate::quirks::NestedCellFill;
 use crate::quirks::NestedPercentWidth;
@@ -598,6 +599,23 @@ pub(in crate::layout) fn justifies_east_asian(
             }
         }
     }
+}
+
+/// Whether the blank halves of a line's punctuation marks may shrink so that the line takes one
+/// more word: under `w:characterSpacingControl` `compressPunctuation` with the compatibility
+/// option `w:useFELayout` (`with_east_asian_layout`), or under the spacing control alone
+/// (`spacing_control`), as `MarkShrinkSwitch` says.
+pub(in crate::layout) fn shrinks_marks(
+    quirks: &Quirks,
+    with_east_asian_layout: crate::styles::Punctuation,
+    spacing_control: crate::styles::Punctuation,
+) -> bool {
+    let switch = match quirks.mark_shrink_switch {
+        MarkShrinkSwitch::WithEastAsianLayout => with_east_asian_layout,
+        // quirk: MarkShrinkSwitch::SpacingControlAlone (src/quirks.rs)
+        MarkShrinkSwitch::SpacingControlAlone => spacing_control,
+    };
+    switch == crate::styles::Punctuation::Compressed
 }
 
 /// What the target's line breaking does with tabs and footnote references, in a document of the

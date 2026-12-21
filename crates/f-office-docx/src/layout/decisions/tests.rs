@@ -7,9 +7,9 @@ use super::{
     fitted_box_height, floating_wrap_room, grid_single_parts, inline_picture_cut,
     justifies_east_asian, kept_end_spaces, kept_start_moves, lowered_picture_ascent,
     moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, screen_form_share, share_size, shrinks_marks_of_every_line, single_underline,
-    slice_stroke, top_band_rows, translucent_paint, upright_across, upright_along, upright_form,
-    vinculum_rounding, vml_metafile_shift, wraps_upward,
+    property_date, screen_form_share, share_size, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, upright_across,
+    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -25,7 +25,7 @@ use crate::quirks::{
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
     EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, FittedBoxHeight, FloatingTableOverlap,
     FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop, InlinePictureClip,
-    LoweredPictureAscent, MarkShrinkBefore15, MathBarDots, OpeningHalfAfterTab,
+    LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
     TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms,
     VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
@@ -553,6 +553,25 @@ fn an_opening_mark_first_after_a_tab_gives_no_half_only_under_like_line_start() 
         OpeningWithoutHalf::LineOrTabStart
     );
     assert_eq!(opening_without_half(&counts), OpeningWithoutHalf::LineStart);
+}
+
+#[test]
+fn marks_shrink_without_the_east_asian_layout_option_only_under_the_spacing_control_alone() {
+    use crate::styles::Punctuation::{Compressed, Kept};
+    let base = Profile::base();
+    let alone = base
+        .with_variant(MarkShrinkSwitch::SpacingControlAlone)
+        .quirks();
+    let with_option = base
+        .with_variant(MarkShrinkSwitch::WithEastAsianLayout)
+        .quirks();
+    // `compressPunctuation` without `w:useFELayout`, then with it, then `doNotCompress`.
+    assert!(shrinks_marks(&alone, Kept, Compressed));
+    assert!(!shrinks_marks(&with_option, Kept, Compressed));
+    for quirks in [&alone, &with_option] {
+        assert!(shrinks_marks(quirks, Compressed, Compressed));
+        assert!(!shrinks_marks(quirks, Kept, Kept));
+    }
 }
 
 #[test]
