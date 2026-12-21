@@ -940,14 +940,14 @@ impl<'t> TableGrid<'t> {
 
     /// How far the leftmost grid line of a floating table placed at an offset from its anchor
     /// lies right of that offset (`rules`): [`Self::floating_inside_shift`] for a right-to-left
-    /// table where the target takes it; before mode 15, where the target takes the offset plus
-    /// the table's indent as an explicit indent, that indent and [`Self::edge_shift_for`] such
-    /// an indent; else [`Self::edge_shift`].
+    /// table where the target takes it; before mode 15, for a table whose cells run from left to
+    /// right where the target takes the offset plus the table's indent as an explicit indent,
+    /// that indent and [`Self::edge_shift_for`] such an indent; else [`Self::edge_shift`].
     pub(super) fn offset_shift(&self, rules: ModeRules) -> Length {
         if let Some(shift) = self.floating_inside_shift(rules) {
             return shift;
         }
-        let indent = (!rules.aligns_table_edge())
+        let indent = (!rules.aligns_table_edge() && !self.right_to_left())
             .then(|| {
                 self.table_rules
                     .offset_indent(|| self.props.indent.unwrap_or(Length::ZERO))

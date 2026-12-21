@@ -4571,8 +4571,10 @@ pub enum FloatingTableLeft {
 quirk!(FloatingTableLeft: AtOffset, TwipLeft);
 
 /// Before the edge-aligned mode, where a floating table placed at an offset across (`w:tblpPr`
-/// with `w:tblpX` and no alignment across) starts its first cell's text. From that mode every
-/// variant puts the outer edge of the table's left line at its place and leaves its indent out.
+/// with `w:tblpX` and no alignment across), whose cells run from left to right, starts its first
+/// cell's text. A table whose cells run from right to left takes the first variant's place on
+/// every variant. From that mode every variant puts the outer edge of the table's left line at
+/// its place and leaves its indent out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingOffsetText {
     /// An indent that the table, its style or the default table style sets, whatever its value,
@@ -4587,7 +4589,7 @@ pub enum FloatingOffsetText {
     /// room of that text left of it.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     AtPlace,
 }
 quirk!(FloatingOffsetText: IndentSet, AtPlace);

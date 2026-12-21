@@ -168,3 +168,11 @@ fn starts_the_text_at_the_place_plus_the_indent_before_mode_15_only() {
         assert_eq!(set, offset_text_left(more, 15, FloatingOffsetText::AtPlace));
     }
 }
+
+#[test]
+fn keeps_the_place_of_a_right_to_left_table_at_an_offset_before_mode_15() {
+    let more = r#"<w:bidiVisual/><w:tblCellMar><w:left w:w="200" w:type="dxa"/></w:tblCellMar>"#;
+    let set = offset_text_left(more, 14, FloatingOffsetText::IndentSet);
+    assert!(set.is_some());
+    assert_eq!(set, offset_text_left(more, 14, FloatingOffsetText::AtPlace));
+}
