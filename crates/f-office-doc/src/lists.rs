@@ -1,7 +1,7 @@
 //! `[MS-DOC]` List Formatting (`PlfLst` section 2.8.15 and `PlfLfo` section 2.8.14) -> `word/numbering.xml`.
 
 use crate::Error;
-use crate::bytes::{read_i32, read_u8, read_u16, slice};
+use crate::bytes::{read_i32, read_u8, read_u16, read_u32, slice};
 use crate::sprm::{ApplySprm, CharProps, ParaProps};
 
 const LSTF_SIZE: usize = 28;
@@ -31,11 +31,20 @@ pub(crate) struct AbstractList {
     pub(crate) levels: Vec<ListLevel>,
 }
 
+/// One per-level override (`LFOLVL`, `[MS-DOC]` section 2.9.133) inside an `LFO`.
+#[derive(Clone, Debug)]
+pub(crate) struct ListLevelOverride {
+    pub(crate) ilvl: u8,
+    pub(crate) start_override: Option<i32>,
+    pub(crate) level: Option<ListLevel>,
+}
+
 /// One parsed list override (`LFO`, 1-based `ilfo` -> `abstract_num_id`).
 #[derive(Clone, Debug)]
 pub(crate) struct ListOverride {
     pub(crate) num_id: usize,
     pub(crate) abstract_num_id: usize,
+    pub(crate) level_overrides: Vec<ListLevelOverride>,
 }
 
 /// Parsed `[MS-DOC]` numbering definitions (`PlfLst` + `PlfLfo`).
@@ -169,7 +178,7 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
     }
     let lfo_mac_raw = read_i32(data, 0, "PlfLfo lfoMac")?;
     let lfo_mac = usize::try_from(lfo_mac_raw).map_err(|_| Error::Corrupt("negative lfoMac"))?;
-    let mut overrides = Vec::with_capacity(lfo_mac);
+    let mut meta = Vec::with_capacity(lfo_mac);
 
     for i in 0..lfo_mac {
         let off = 4 + i * LFO_SIZE;
@@ -177,13 +186,48 @@ fn parse_plf_lfo(data: &[u8], abstracts: &[AbstractList]) -> Result<Vec<ListOver
             break;
         }
         let lsid = read_i32(data, off, "LFO lsid")?;
+        let clfolvl = usize::from(read_u8(data, off + 12, "LFO clfolvl")?);
         let abstract_num_id = abstracts
             .iter()
             .find(|a| a.lsid == lsid)
             .map_or(0, |a| a.abstract_num_id);
+        meta.push((i + 1, abstract_num_id, clfolvl));
+    }
+
+    // LFOData records follow immediately after the lfoMac LFO entries (`[MS-DOC]` section 2.9.132).
+    let mut pos = 4 + meta.len() * LFO_SIZE;
+    let mut overrides = Vec::with_capacity(meta.len());
+    for (num_id, abstract_num_id, clfolvl) in meta {
+        let mut level_overrides = Vec::new();
+        if pos + 4 <= data.len() {
+            // Skip LFOData.cp (4 bytes).
+            pos += 4;
+            for _ in 0..clfolvl {
+                if pos + 8 > data.len() {
+                    break;
+                }
+                let start_at = read_i32(data, pos, "LFOLVL iStartAt")?;
+                let flags = read_u32(data, pos + 4, "LFOLVL flags")?;
+                pos += 8;
+                let ilvl = u8::try_from(flags & 0x0F).unwrap_or(0);
+                let f_start_at = (flags & 0x10) != 0;
+                let f_formatting = (flags & 0x20) != 0;
+                let level = if f_formatting && pos + LVLF_SIZE <= data.len() {
+                    parse_lvl(data, &mut pos, ilvl).ok()
+                } else {
+                    None
+                };
+                level_overrides.push(ListLevelOverride {
+                    ilvl,
+                    start_override: f_start_at.then_some(start_at),
+                    level,
+                });
+            }
+        }
         overrides.push(ListOverride {
-            num_id: i + 1,
+            num_id,
             abstract_num_id,
+            level_overrides,
         });
     }
     Ok(overrides)

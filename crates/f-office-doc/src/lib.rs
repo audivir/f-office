@@ -192,7 +192,7 @@ struct ParsedAux {
 fn parse_auxiliary_stories(table_stm: &[u8], fib: &Fib) -> Result<ParsedAux, Error> {
     let a = fib.aux;
     let numbering = NumberingTable::parse(
-        a.plf_lst.slice(table_stm, "FIB PlfLst range")?,
+        a.plf_lst.slice_to_end(table_stm, "FIB PlfLst range")?,
         a.plf_lfo.slice(table_stm, "FIB PlfLfo range")?,
     )?;
     let headers_footers = if fib.stories.hdd > 0 {

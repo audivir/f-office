@@ -3,7 +3,7 @@
 
 use crate::Error;
 use crate::bytes::{read_i32, read_u8, read_u16, read_u32, slice};
-use crate::sprm::{ApplySprm, CharProps, ParaProps, SectProps};
+use crate::sprm::{ApplySprm, CharProps, ParaProps, SectProps, iter_sprms};
 
 const FKP_SIZE: usize = 512;
 const BXPAP_SIZE: usize = 13;
@@ -90,8 +90,14 @@ impl PapxTable {
         Ok(Self { runs })
     }
 
-    /// Resolves [`ParaProps`] and raw `grpprl` covering the paragraph mark at `fc`.
-    pub(crate) fn lookup_at(&self, fc: u32, piece_grpprl: Option<&[u8]>) -> (ParaProps, Vec<u8>) {
+    /// Resolves [`ParaProps`] and raw `grpprl` covering the paragraph mark at `fc`, expanding any
+    /// `sprmPHugePapx` (`0x6645` / `0x6646`) out-of-line property lists from `data_stream`.
+    pub(crate) fn lookup_at(
+        &self,
+        fc: u32,
+        piece_grpprl: Option<&[u8]>,
+        data_stream: &[u8],
+    ) -> (ParaProps, Vec<u8>) {
         let mut props = ParaProps::default();
         let mut raw = Vec::new();
         let idx = self.runs.partition_point(|r| r.fc_start <= fc);
@@ -101,15 +107,35 @@ impl PapxTable {
             && fc < run.fc_end
         {
             props.istd = run.istd;
-            props.apply_grpprl(&run.grpprl);
-            raw.extend_from_slice(&run.grpprl);
+            append_expanded_papx(&run.grpprl, data_stream, &mut props, &mut raw);
         }
         if let Some(p_grp) = piece_grpprl {
-            props.apply_grpprl(p_grp);
-            raw.extend_from_slice(p_grp);
+            append_expanded_papx(p_grp, data_stream, &mut props, &mut raw);
         }
         (props, raw)
     }
+}
+
+fn append_expanded_papx(
+    grpprl: &[u8],
+    data_stream: &[u8],
+    props: &mut ParaProps,
+    raw: &mut Vec<u8>,
+) {
+    for sprm in iter_sprms(grpprl) {
+        if matches!(sprm.opcode, 0x6645 | 0x6646)
+            && let Ok(off_u32) = read_u32(sprm.operand, 0, "sprmPHugePapx offset")
+            && let Ok(off) = usize::try_from(off_u32)
+            && let Ok(cb_u16) = read_u16(data_stream, off, "HugePapx cb")
+            && let Ok(huge) = slice(data_stream, off + 2, usize::from(cb_u16), "HugePapx body")
+        {
+            props.apply_grpprl(huge);
+            raw.extend_from_slice(huge);
+        } else {
+            props.apply_sprm(sprm);
+        }
+    }
+    raw.extend_from_slice(grpprl);
 }
 
 fn parse_plc_bte(plc_bte: &[u8]) -> Result<Vec<u32>, Error> {

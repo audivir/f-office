@@ -29,6 +29,26 @@ impl FcLcb {
         let end = start.checked_add(len).ok_or(Error::Corrupt(ctx))?;
         stream.get(start..end).ok_or(Error::Corrupt(ctx))
     }
+
+    /// Extracts from `fc` to the end of `stream` after validating that `fc + lcb <= stream.len()`.
+    /// Used by `PlfLst`, whose `lcbPlfLst` covers only the `LSTF` header array while the `LVL`
+    /// records follow immediately after in the table stream (`[MS-DOC]` section 2.7.4).
+    pub(crate) fn slice_to_end<'a>(
+        self,
+        stream: &'a [u8],
+        ctx: &'static str,
+    ) -> Result<&'a [u8], Error> {
+        if self.lcb == 0 {
+            return Ok(&[]);
+        }
+        let start = usize::try_from(self.fc).map_err(|_| Error::Corrupt(ctx))?;
+        let len = usize::try_from(self.lcb).map_err(|_| Error::Corrupt(ctx))?;
+        let end = start.checked_add(len).ok_or(Error::Corrupt(ctx))?;
+        if end > stream.len() {
+            return Err(Error::Corrupt(ctx));
+        }
+        stream.get(start..).ok_or(Error::Corrupt(ctx))
+    }
 }
 
 /// Story character counts from `FibRgLw97` (`[MS-DOC]` section 2.5.4).

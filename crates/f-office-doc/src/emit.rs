@@ -569,7 +569,7 @@ pub(crate) fn split_story_paragraphs<'a>(
             with_sections && pc.ch == '\x0C' && section_break_at(&doc.sections, pc.cp).is_some();
         if is_para_end || sect_hit {
             let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
-            let (props, raw_grpprl) = doc.papx.lookup_at(pc.fc, p_grp);
+            let (props, raw_grpprl) = doc.papx.lookup_at(pc.fc, p_grp, &doc.data_stream);
             let mark_props = doc.chpx.props_at(pc.fc, p_grp);
             let ends_section = if sect_hit {
                 section_break_at(&doc.sections, pc.cp).filter(|&(si, _)| si + 1 < total_sections)
@@ -875,9 +875,20 @@ fn build_numbering_xml(
     for ov in &numbering.overrides {
         let _ = write!(
             xml,
-            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{}\"/></w:num>",
+            "<w:num w:numId=\"{}\"><w:abstractNumId w:val=\"{}\"/>",
             ov.num_id, ov.abstract_num_id
         );
+        for lvl_ov in &ov.level_overrides {
+            let _ = write!(xml, "<w:lvlOverride w:ilvl=\"{}\">", lvl_ov.ilvl);
+            if let Some(start) = lvl_ov.start_override {
+                let _ = write!(xml, "<w:startOverride w:val=\"{}\"/>", start.max(0));
+            }
+            if let Some(ref lvl) = lvl_ov.level {
+                emit_list_level(&mut xml, lvl, fonts, styles);
+            }
+            xml.push_str("</w:lvlOverride>");
+        }
+        xml.push_str("</w:num>");
     }
     xml.push_str("</w:numbering>");
     xml
@@ -904,6 +915,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     let jc = ooxml_jc(lvl.jc).unwrap_or("left");
     let _ = write!(xml, "<w:lvlJc w:val=\"{jc}\"/>");
     let mut ppr = String::new();
+    emit_tabs(&mut ppr, &lvl.para.tabs);
     emit_indent(
         &mut ppr,
         lvl.para.dxa_left,

@@ -89,14 +89,64 @@ fn split_table_rows<'a>(paras: &'a [ParaEntry<'a>], depth: u32) -> Vec<BuiltRow<
 fn emit_tbl_pr(xml: &mut String, first: Option<&TableRowProps>) {
     xml.push_str("<w:tblPr>");
     if let Some(p) = first {
+        if let Some(w) = p.width {
+            let _ = write!(xml, "<w:tblW w:w=\"{}\" w:type=\"{}\"/>", w.w, w.kind);
+        }
         if let Some(jc) = p.jc.and_then(ooxml_tbl_jc) {
             let _ = write!(xml, "<w:jc w:val=\"{jc}\"/>");
+        }
+        // In [MS-DOC], `centers[0]` is the left border edge; adding the cell left margin
+        // (`dxaGapHalf`, default 108 twips) produces OOXML's `<w:tblInd>` for left-aligned tables.
+        let gap_half = p.dxa_gap_half.unwrap_or(108);
+        let left_margin = p
+            .cell_margins
+            .left
+            .map_or(gap_half, |m| i16::try_from(m).unwrap_or(gap_half));
+        if p.jc.unwrap_or(0) == 0
+            && let Some(raw_left) = p.dxa_left.or(p.left_edge)
+        {
+            let ind = raw_left.saturating_add(left_margin);
+            if ind != 0 {
+                let _ = write!(xml, "<w:tblInd w:w=\"{ind}\" w:type=\"dxa\"/>");
+            }
         }
         if let Some(ref borders) = p.borders {
             emit_table_borders(xml, borders);
         }
+        if let Some(autofit) = p.autofit {
+            let mode = if autofit { "autofit" } else { "fixed" };
+            let _ = write!(xml, "<w:tblLayout w:type=\"{mode}\"/>");
+        }
+        emit_table_cell_margins(xml, p);
     }
     xml.push_str("</w:tblPr>");
+}
+
+fn emit_table_cell_margins(xml: &mut String, p: &TableRowProps) {
+    let default_lr = p
+        .dxa_gap_half
+        .map(|g| u16::try_from(g.max(0)).unwrap_or(108));
+    let top = p.cell_margins.top;
+    let left = p.cell_margins.left.or(default_lr);
+    let bottom = p.cell_margins.bottom;
+    let right = p.cell_margins.right.or(default_lr);
+    if top.is_none() && left.is_none() && bottom.is_none() && right.is_none() {
+        return;
+    }
+    xml.push_str("<w:tblCellMar>");
+    if let Some(v) = top {
+        let _ = write!(xml, "<w:top w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = left {
+        let _ = write!(xml, "<w:left w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = bottom {
+        let _ = write!(xml, "<w:bottom w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    if let Some(v) = right {
+        let _ = write!(xml, "<w:right w:w=\"{v}\" w:type=\"dxa\"/>");
+    }
+    xml.push_str("</w:tblCellMar>");
 }
 
 fn emit_tbl_grid(xml: &mut String, rows: &[BuiltRow<'_>]) {

@@ -79,11 +79,40 @@ pub(crate) struct CellDef {
     pub(crate) shading: Option<ShadingDef>,
 }
 
+/// Table preferred width (`sprmTTableWidth`, `0xF614`, `[MS-DOC]` section 2.9.98).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TableWidth {
+    pub(crate) w: u16,
+    /// OOXML `w:type` (`"nil"`, `"auto"`, `"pct"`, `"dxa"`).
+    pub(crate) kind: &'static str,
+}
+
+/// Table default cell margins (`sprmTCellPaddingDefault` `0xD634` / `sprmTDxaGapHalf` `0x9602`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CellMargins {
+    pub(crate) top: Option<u16>,
+    pub(crate) left: Option<u16>,
+    pub(crate) bottom: Option<u16>,
+    pub(crate) right: Option<u16>,
+}
+
 /// Decoded table row properties (`TAPX`) attached to a row-ending paragraph mark.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableRowProps {
     /// Table horizontal alignment (`0=left`, `1=center`, `2=right`).
     pub(crate) jc: Option<u8>,
+    /// Preferred table width (`sprmTTableWidth`, `0xF614`).
+    pub(crate) width: Option<TableWidth>,
+    /// Left edge of first cell from `sprmTDefTable` (`centers[0]`).
+    pub(crate) left_edge: Option<i16>,
+    /// Explicit table left edge from `sprmTDxaLeft` (`0x9601`).
+    pub(crate) dxa_left: Option<i16>,
+    /// Half horizontal cell gap from `sprmTDxaGapHalf` (`0x9602`, default 108 twips).
+    pub(crate) dxa_gap_half: Option<i16>,
+    /// Explicit default cell padding from `sprmTCellPaddingDefault` (`0xD634`).
+    pub(crate) cell_margins: CellMargins,
+    /// Table layout mode from `sprmTFAutofit` (`0x3615`): `Some(false)` = fixed, `Some(true)` = autofit.
+    pub(crate) autofit: Option<bool>,
     /// Row height in twips (`>0` = `atLeast`, `<0` = `exact`).
     pub(crate) dya_row_height: Option<i16>,
     /// Repeating table header row (`sprmTTableHeader`).
@@ -115,6 +144,11 @@ impl TableRowProps {
                     .and_then(|v| u8::try_from(v).ok());
             }
             0x9407 => self.dya_row_height = read_i16(op, 0, "sprmTDyaRowHeight").ok(),
+            0x9601 => self.dxa_left = read_i16(op, 0, "sprmTDxaLeft").ok(),
+            0x9602 => self.dxa_gap_half = read_i16(op, 0, "sprmTDxaGapHalf").ok(),
+            0x3615 => self.autofit = read_u8(op, 0, "sprmTFAutofit").ok().map(|b| b != 0),
+            0xF614 => self.apply_table_width(op),
+            0xD634 => self.apply_cell_padding_default(op),
             0x3404 => self.header = read_u8(op, 0, "sprmTTableHeader").is_ok_and(|b| b != 0),
             0x3403 | 0x3466 => {
                 self.cant_split = read_u8(op, 0, "sprmTCantSplit").is_ok_and(|b| b != 0);
@@ -141,6 +175,7 @@ impl TableRowProps {
             centers.push(val);
         }
         let tc_base = 1 + (count + 1) * 2;
+        self.left_edge = centers.first().copied();
         self.cells.clear();
         for i in 0..count {
             let left = centers.get(i).copied().unwrap_or(0);
@@ -148,6 +183,51 @@ impl TableRowProps {
             let width = right.saturating_sub(left).max(0);
             let cell = parse_tc80(op, tc_base + i * 20, width);
             self.cells.push(cell);
+        }
+    }
+
+    fn apply_table_width(&mut self, op: &[u8]) {
+        let (Ok(fts), Ok(w)) = (
+            read_u8(op, 0, "sprmTTableWidth fts"),
+            read_u16(op, 1, "sprmTTableWidth w"),
+        ) else {
+            return;
+        };
+        let kind = match fts {
+            0 => "nil",
+            1 => "auto",
+            2 => "pct",
+            3 => "dxa",
+            _ => return,
+        };
+        self.width = Some(TableWidth { w, kind });
+    }
+
+    fn apply_cell_padding_default(&mut self, op: &[u8]) {
+        // CSSA (6 bytes): itcFirst(1), itcLim(1), grfbrc(1), ftsWidth(1), wWidth(2).
+        let (Ok(grfbrc), Ok(fts), Ok(w)) = (
+            read_u8(op, 2, "CSSA grfbrc"),
+            read_u8(op, 3, "CSSA ftsWidth"),
+            read_u16(op, 4, "CSSA wWidth"),
+        ) else {
+            return;
+        };
+        let val = match fts {
+            0 => 0,
+            3 => w,
+            _ => return,
+        };
+        if (grfbrc & 0x01) != 0 {
+            self.cell_margins.top = Some(val);
+        }
+        if (grfbrc & 0x02) != 0 {
+            self.cell_margins.left = Some(val);
+        }
+        if (grfbrc & 0x04) != 0 {
+            self.cell_margins.bottom = Some(val);
+        }
+        if (grfbrc & 0x08) != 0 {
+            self.cell_margins.right = Some(val);
         }
     }
 
