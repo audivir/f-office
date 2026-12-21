@@ -518,7 +518,7 @@ impl Layout<'_> {
             self.apply_centered_metrics(line, props, (ascent, descent, whole_single));
         let (ascent, descent, whole_single) =
             self.turned_room(line, (ascent, descent, whole_single), turned_room);
-        let (ascent, rise, whole_single, lifted) =
+        let (mut ascent, rise, whole_single, lifted) =
             self.object_rise(line, rule, (ascent, descent), (rise, whole_single));
         let text = ascent + descent;
         let (face_room, whole_face_room) = self.face_room_once(rule, face_room);
@@ -565,13 +565,27 @@ impl Layout<'_> {
         ) {
             return short;
         }
-        let (height, baseline, grid_place) = self.on_grid(
+        let (mut height, mut baseline, mut grid_place) = self.on_grid(
             line,
             rule,
             (ascent, descent),
             (excess, after, depth),
             (height, baseline, rest),
         );
+        let mut whole_valid = whole.is_some();
+        if self.apply_emphasis_room(
+            line,
+            rule,
+            (&mut ascent, descent),
+            (
+                &mut height,
+                &mut text_height,
+                &mut baseline,
+                &mut grid_place,
+            ),
+        ) {
+            whole_valid = false;
+        }
         let (single, multiple, text_bottom, after_ok, dots_baseline) = self.line_box_tail(
             line,
             rule,
@@ -598,13 +612,139 @@ impl Layout<'_> {
             // A line whose height is whole 1/4096 pt, which nothing below its text grows, adds
             // that height without an error of its own, so the twips rest of the lengths above
             // it goes on below it.
-            twips: self.line_twips(rule, (height, text_height, rest), whole.is_some()),
+            twips: self.line_twips(rule, (height, text_height, rest), whole_valid),
             // quirk: CenteredMultiple::MiddleRounded (src/quirks.rs)
             centered: self.centered_face(line, props, excess, grid_place.is_some()),
             // quirk: GridSingleLine::PartsRounded (src/quirks.rs)
             grid_place,
             fit_room,
         }
+    }
+
+    /// Expands `(height, text_height, baseline, grid_place)` for any East Asian emphasis marks
+    /// (`w:em`) on `line`, reserving `1/4` of the single-line height (`EMPHASIS_LINE_ROOM_PARTS`)
+    /// above or below when `rule` does not already provide that slack. Returns `true` when the
+    /// line box was modified.
+    fn apply_emphasis_room(
+        &self,
+        line: &Line,
+        rule: LineSpacing,
+        (ascent, descent): (&mut Length, Length),
+        (height, text_height, baseline, grid_place): (
+            &mut Length,
+            &mut Length,
+            &mut Length,
+            &mut Option<GridPlace>,
+        ),
+    ) -> bool {
+        if matches!(rule, LineSpacing::Exact(_)) {
+            return false;
+        }
+        let faces = self.shaper.faces();
+        let (mut has_above, mut has_below) = (false, false);
+        for placed in &line.placed {
+            if is_blank(placed) {
+                continue;
+            }
+            if let Piece::Glyph(glyph) = placed.piece
+                && let Some(em) = faces.get(glyph.face).and_then(|f| f.emphasis)
+            {
+                if em.expands_below {
+                    has_below = true;
+                } else {
+                    has_above = true;
+                }
+            }
+        }
+        if !has_above && !has_below {
+            return false;
+        }
+        let single = *ascent + descent;
+        let em_room = single.div_round(params::EMPHASIS_LINE_ROOM_PARTS);
+        let extra = (*height - single).max(Length::ZERO);
+        let old_height = *height;
+        match rule {
+            LineSpacing::Exact(_) => return false,
+            LineSpacing::Auto(_) if grid_place.is_some() => {
+                if extra < em_room {
+                    if has_above {
+                        *ascent += em_room;
+                        *baseline += em_room;
+                        *height += em_room;
+                    }
+                    if has_below {
+                        *height += em_room;
+                    }
+                    *grid_place = None;
+                } else if has_below && !has_above {
+                    *baseline = self.device.snap(*ascent);
+                    *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                } else if has_above && !has_below {
+                    let min_base = self.device.snap(*ascent + em_room);
+                    if *baseline < min_base {
+                        *ascent += em_room;
+                        *baseline = min_base;
+                        *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                    }
+                } else {
+                    *ascent += em_room;
+                    *baseline = self.device.snap(*ascent);
+                    if extra < em_room * 2 {
+                        *height += em_room * 2 - extra;
+                        *grid_place = None;
+                    } else {
+                        *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                    }
+                }
+            }
+            LineSpacing::Auto(_) => {
+                if extra < em_room {
+                    if has_above {
+                        *ascent += em_room;
+                        *baseline += em_room;
+                        *height += em_room;
+                    }
+                    if has_below {
+                        *height += em_room;
+                    }
+                } else {
+                    if has_above {
+                        *ascent += em_room;
+                        *baseline += em_room;
+                    }
+                    if has_above && has_below && extra < em_room * 2 {
+                        *height += em_room * 2 - extra;
+                    }
+                }
+            }
+            LineSpacing::AtLeast(_) => {
+                if extra >= em_room {
+                    if has_below {
+                        *baseline -= em_room;
+                    }
+                    if has_above && has_below && extra < em_room * 2 {
+                        let grow = em_room * 2 - extra;
+                        *baseline += grow;
+                        *height += grow;
+                    }
+                } else {
+                    if has_above {
+                        let grow = em_room - extra;
+                        *ascent += grow;
+                        *baseline += grow;
+                        *height += grow;
+                    }
+                    if has_below {
+                        *baseline -= extra;
+                        *height += em_room - extra;
+                    }
+                }
+            }
+        }
+        if *height != old_height {
+            *text_height = *height;
+        }
+        true
     }
 
     /// The fit room of `line` of the spacing `rule`, whose own faces give it `ascent` and

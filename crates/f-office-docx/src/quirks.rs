@@ -1539,6 +1539,26 @@ pub enum ThemeEastAsian {
 }
 quirk!(ThemeEastAsian: RunLanguage, SettingsLanguage);
 
+/// Whether East Asian emphasis marks (`w:em`, ECMA-376 Part 1, 17.3.2.12) are drawn over or
+/// under each non-whitespace glyph and reserve line room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmphasisMarks {
+    /// Emphasis marks draw nothing and reserve no line room. This keeps F-Office's existing
+    /// behavior on targets where emphasis marks have not been measured.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    None,
+    /// Draws one upright regular mark glyph centered over or under each non-whitespace glyph in
+    /// the fixed mark font and offset of `(w:em, eastAsia language)` and reserves a quarter of
+    /// the single-line height above or below the text when the line spacing leaves less room.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Drawn,
+}
+quirk!(EmphasisMarks: None, Drawn);
+
 /// Which count the PDF writer rounds to a whole-thousandth adjustment.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WriterAdjustments {
@@ -11619,6 +11639,8 @@ pub struct Quirks {
     pub(crate) hinted_slot: HintedSlot,
     /// See [`ThemeEastAsian`].
     pub(crate) theme_east_asian: ThemeEastAsian,
+    /// See [`EmphasisMarks`].
+    pub(crate) emphasis_marks: EmphasisMarks,
     /// See [`WriterAdjustments`].
     pub(crate) writer_adjustments: WriterAdjustments,
     /// See [`PageWithoutSection`].
@@ -12340,6 +12362,7 @@ pub const NAMES: &[&str] = &[
     HintedFontSide::NAME,
     HintedSlot::NAME,
     ThemeEastAsian::NAME,
+    EmphasisMarks::NAME,
     WriterAdjustments::NAME,
     TemplateTheme::NAME,
     LinkedStyles::NAME,
@@ -12853,6 +12876,7 @@ impl Quirks {
             hinted_font_side: one(variant)?,
             hinted_slot: one(variant)?,
             theme_east_asian: one(variant)?,
+            emphasis_marks: one(variant)?,
             writer_adjustments: one(variant)?,
             template_theme: one(variant)?,
             linked_styles: one(variant)?,
@@ -13334,6 +13358,7 @@ impl Quirks {
             |quirks| chosen(quirks.hinted_font_side),
             |quirks| chosen(quirks.hinted_slot),
             |quirks| chosen(quirks.theme_east_asian),
+            |quirks| chosen(quirks.emphasis_marks),
             |quirks| chosen(quirks.writer_adjustments),
             |quirks| chosen(quirks.template_theme),
             |quirks| chosen(quirks.linked_styles),

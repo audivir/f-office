@@ -77,6 +77,7 @@ fn plain_face(metrics: crate::FaceMetrics, size: Length, line_height: LineHeight
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,
+        emphasis: None,
         standing: super::Standing::default(),
     }
 }
@@ -8996,6 +8997,7 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
         balance_bold_upm: None,
         math_symbol: None,
         color_emoji: super::ColorEmojiMode::Color,
+        emphasis: None,
     };
 
     for (target_em, ascent, descent, scale) in [

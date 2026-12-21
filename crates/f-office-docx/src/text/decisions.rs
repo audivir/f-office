@@ -5,7 +5,7 @@
 use f_office_fonts::{FamilyName, KerningSource};
 use f_office_units::Length;
 
-use super::face::{DrawnGlow, DrawnReflection, DrawnShadow, TextRelief};
+use super::face::{DrawnGlow, DrawnReflection, DrawnShadow, EmphasisStyle, TextRelief};
 use super::script::{InvisibleKind, invisible_kind, mirror};
 use super::{
     AUTOMATIC_HYPHEN, Edges, HintLanguage, HintedLatin, HintedSet, LINE_END_HYPHEN,
@@ -23,15 +23,15 @@ use crate::params::{
     OUTLINED_TEXT_SRGB_DROPS, SIX_WEB_HIGHLIGHT_COLORS, SYMBOL_AREA, SYMBOL_BULLET,
 };
 use crate::props::{
-    EastAsianScript, HighlightColor, OutlineColor, RunProps, Strike, TextGlow, TextReflection,
-    TextShadow, ThemeBidiScript, Underline,
+    EastAsianLanguage, EastAsianScript, EmphasisMark, HighlightColor, OutlineColor, RunProps,
+    Strike, TextGlow, TextReflection, TextShadow, ThemeBidiScript, Underline,
 };
 use crate::quirks::{
     ArabicStretchNeutrals, CharsetClassFaces, ComplexItalicFace, DeviceAdvance,
-    DisplayFractionRoom, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances, HelveticaLine,
-    HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters, KernedDeviceWidths,
-    LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit, LineHeight,
-    MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
+    DisplayFractionRoom, EmphasisMarks, ExactRows, FixedSpaceWidths, GlyphEdgeCheck, GridAdvances,
+    HelveticaLine, HighlightColors, HintedFontSide, HintedSlot, InvisibleCharacters,
+    KernedDeviceWidths, LatinAlternate, LeadingFont, LigatureSteps, LimitFont, LineFitUnit,
+    LineHeight, MirroredBracketText, MissingComplexFont, MissingComplexOthers, MissingFontFallback,
     MissingFontSets, MissingWhiteSpaceGlyph, NonBreakingHyphen, PreScriptBox, ScriptPlacement,
     ScriptRoom, ScriptSize, ShapedGlyphText, SubstituteFaces, SuffixedFontNames, SymbolText,
     SyntheticBoldWidth, TextOutlineColor, TextShadows, ThemeEastAsian, WrittenWidths,
@@ -1024,6 +1024,61 @@ impl ShaperSettings {
             ThemeEastAsian::SettingsLanguage => self
                 .east_asian_script
                 .map_or(ThemeScript::Unnamed, |script| ThemeScript::Of(Some(script))),
+        }
+    }
+
+    /// The mark font family, Unicode character, offset style, and line-expansion side of an
+    /// East Asian emphasis mark (`w:em`) for a run with `run_language`, or `None` when the
+    /// target does not draw emphasis marks (`EmphasisMarks::None`) or `mark` is `None`.
+    pub(super) fn emphasis_mark(
+        self,
+        mark: EmphasisMark,
+        run_language: Option<EastAsianLanguage>,
+    ) -> Option<(&'static str, char, EmphasisStyle, bool)> {
+        match self.quirks.emphasis_marks {
+            EmphasisMarks::None => None,
+            // quirk: EmphasisMarks::Drawn (src/quirks.rs)
+            EmphasisMarks::Drawn => {
+                let ea = match run_language {
+                    Some(lang) => lang.script(),
+                    None => self.east_asian_script,
+                };
+                match mark {
+                    EmphasisMark::None => None,
+                    EmphasisMark::UnderDot => {
+                        Some(("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true))
+                    }
+                    EmphasisMark::Comma => Some((
+                        "MS Mincho",
+                        '\u{3001}',
+                        EmphasisStyle::MsMinchoAbove,
+                        ea == Some(EastAsianScript::Simplified),
+                    )),
+                    EmphasisMark::Circle if ea == Some(EastAsianScript::Traditional) => {
+                        Some(("MingLiU", '\u{3002}', EmphasisStyle::MingLiuAbove, false))
+                    }
+                    EmphasisMark::Circle => Some((
+                        "Batang",
+                        '\u{02DA}',
+                        EmphasisStyle::BatangAbove,
+                        ea == Some(EastAsianScript::Simplified),
+                    )),
+                    EmphasisMark::Dot => Some(match ea {
+                        Some(EastAsianScript::Simplified) => {
+                            ("SimSun", '\u{FF0E}', EmphasisStyle::SimSunBelow, true)
+                        }
+                        Some(EastAsianScript::Traditional) => {
+                            ("MingLiU", '\u{2027}', EmphasisStyle::MingLiuAbove, false)
+                        }
+                        Some(EastAsianScript::Korean) => {
+                            ("Batang", '\u{02D9}', EmphasisStyle::BatangAbove, false)
+                        }
+                        Some(EastAsianScript::Japanese) | None => {
+                            ("MS Mincho", '\u{FF0E}', EmphasisStyle::MsMinchoAbove, false)
+                        }
+                    }),
+                }
+            }
         }
     }
 

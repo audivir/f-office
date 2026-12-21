@@ -7205,3 +7205,110 @@ fn drawn_line_number_resets_text_piece_count_on_next_line() {
         "expected split at end(line 2) + 256, got {splits:?}"
     );
 }
+
+#[test]
+fn emphasis_marks_draw_per_language_skip_spaces_and_expand_line_room() {
+    use f_office_paint::Painted;
+
+    let glyph_runs_as = |variant: crate::quirks::EmphasisMarks, body: &str, styles: &str| {
+        let (device, quirks) = super::testing::on_base_with(|p| p.with_variant(variant));
+        let shaper = crate::text::ShaperSettings::of(
+            &crate::styles::Settings::default(),
+            &quirks,
+            device.dot_size(),
+        );
+        let list = super::testing::pass_on(
+            body,
+            (styles, None),
+            None,
+            crate::numbering::Numbering::default(),
+            (device, quirks, super::EarlierPass::default()),
+            &(&super::testing::Fake, shaper),
+        )
+        .list;
+        list.pages()[0]
+            .painted()
+            .iter()
+            .filter_map(|item| match item {
+                Painted::Glyphs(run) => Some((*run).clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let glyph_runs =
+        |body: &str, styles: &str| glyph_runs_as(crate::quirks::EmphasisMarks::Drawn, body, styles);
+
+    // Under EmphasisMarks::None, no marks are drawn.
+    let off_runs = glyph_runs_as(
+        crate::quirks::EmphasisMarks::None,
+        r#"<w:p><w:r><w:rPr><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr><w:t>A</w:t></w:r></w:p>"#,
+        "",
+    );
+    assert!(off_runs.iter().all(|r| r.text != "\u{FF0E}"));
+
+    // Language-dependent mark glyphs & above/below placement, skipping whitespace, and inheriting
+    // run color (red) while keeping marks upright and regular under bold + italic.
+    let cases = [
+        ("zh-CN", "dot", "\u{FF0E}", true),
+        ("zh-TW", "dot", "\u{2027}", false),
+        ("zh-TW", "circle", "\u{3002}", false),
+        ("ja-JP", "dot", "\u{FF0E}", false),
+        ("ko-KR", "dot", "\u{02D9}", false),
+        ("zh-CN", "comma", "\u{3001}", false),
+        ("ja-JP", "underDot", "\u{FF0E}", true),
+    ];
+    for (lang, em, expected_mark, mark_below) in cases {
+        let body = format!(
+            r#"<w:p><w:r><w:rPr><w:lang w:eastAsia="{lang}"/><w:color w:val="C00000"/><w:b/><w:i/><w:em w:val="{em}"/></w:rPr><w:t xml:space="preserve">A B</w:t></w:r></w:p>"#
+        );
+        let runs = glyph_runs(&body, "");
+        let base = runs.iter().find(|r| r.text.contains('A')).unwrap();
+        let marks: Vec<_> = runs.iter().filter(|r| r.text == expected_mark).collect();
+        assert_eq!(marks.len(), 2, "{lang}/{em}: expected 2 marks (skip space)");
+        let base_y = base.glyphs[0].y;
+        for mk in marks {
+            assert_eq!(mk.color, f_office_paint::Rgb::from_hex("C00000").unwrap());
+            assert!(mk.outline.is_none());
+            assert!(mk.turn.is_none());
+            if mark_below {
+                assert!(mk.glyphs[0].y > base_y, "{lang}/{em} should be below");
+            } else {
+                assert!(mk.glyphs[0].y < base_y, "{lang}/{em} should be above");
+            }
+        }
+    }
+
+    // Character style inheritance and override with <w:em w:val="none"/>.
+    let styles = r#"<w:style w:type="character" w:styleId="Em"><w:rPr><w:lang w:eastAsia="zh-CN"/><w:em w:val="dot"/></w:rPr></w:style>"#;
+    let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="Em"/></w:rPr><w:t>A</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Em"/><w:em w:val="none"/></w:rPr><w:t>B</w:t></w:r></w:p>"#;
+    let runs = glyph_runs(body, styles);
+    let mark_count = runs.iter().filter(|r| r.text == "\u{FF0E}").count();
+    assert_eq!(mark_count, 1, "em='none' must clear inherited style mark");
+
+    // Line-height expansion: single spacing grows by 1/4 below for zh-CN and above for ja-JP;
+    // Exact spacing leaves baseline and line height unchanged.
+    let baseline_of = |runs: &[f_office_paint::GlyphRun], ch: char| {
+        runs.iter().find(|r| r.text.contains(ch)).unwrap().glyphs[0]
+            .y
+            .units()
+    };
+    let make_pair = |spacing: &str, lang: &str, em: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" {spacing}/></w:pPr><w:r><w:rPr><w:lang w:eastAsia="{lang}"/><w:em w:val="{em}"/></w:rPr><w:t>X</w:t></w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>Y</w:t></w:r></w:p>"#
+        )
+    };
+    let single = r#"w:line="240" w:lineRule="auto""#;
+    let plain = glyph_runs(&make_pair(single, "zh-CN", "none"), "");
+    let cn_dot = glyph_runs(&make_pair(single, "zh-CN", "dot"), "");
+    let jp_dot = glyph_runs(&make_pair(single, "ja-JP", "dot"), "");
+    assert_eq!(baseline_of(&cn_dot, 'X'), baseline_of(&plain, 'X'));
+    assert!(baseline_of(&cn_dot, 'Y') > baseline_of(&plain, 'Y'));
+    assert!(baseline_of(&jp_dot, 'X') > baseline_of(&plain, 'X'));
+    assert!(baseline_of(&jp_dot, 'Y') > baseline_of(&plain, 'Y'));
+
+    let exact = r#"w:line="240" w:lineRule="exact""#;
+    let ex_none = glyph_runs(&make_pair(exact, "zh-CN", "none"), "");
+    let ex_dot = glyph_runs(&make_pair(exact, "zh-CN", "dot"), "");
+    assert_eq!(baseline_of(&ex_dot, 'X'), baseline_of(&ex_none, 'X'));
+    assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
+}

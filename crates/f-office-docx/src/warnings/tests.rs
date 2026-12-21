@@ -2151,7 +2151,6 @@ fn warns_of_each_unsupported_run_property_with_its_feature() {
         UnsupportedProperty::Emboss => "<w:emboss/>".to_owned(),
         UnsupportedProperty::Imprint => "<w:imprint/>".to_owned(),
         UnsupportedProperty::DoubleStrike => "<w:dstrike/>".to_owned(),
-        UnsupportedProperty::Emphasis => r#"<w:em w:val="dot"/>"#.to_owned(),
         UnsupportedProperty::EastAsianLayout => {
             r#"<w:eastAsianLayout w:id="1" w:combine="1"/>"#.to_owned()
         }
@@ -2211,6 +2210,16 @@ fn fitted_cells_emit_no_unsupported_warning() {
     assert_eq!(run_feature_warnings(&two_fitted, "", ""), vec![]);
     let unfitted = table(&fitted(r#"<w:tcFitText w:val="0"/>"#).repeat(2));
     assert_eq!(run_feature_warnings(&unfitted, "", ""), vec![]);
+}
+
+#[test]
+fn emphasis_marks_emit_no_unsupported_warning() {
+    for mark in ["dot", "comma", "circle", "underDot", "none"] {
+        let body = format!(
+            r#"<w:p><w:r><w:rPr><w:em w:val="{mark}"/></w:rPr><w:t>{TEXT}</w:t></w:r></w:p>"#
+        );
+        assert_eq!(run_feature_warnings(&body, "", ""), vec![], "{mark}");
+    }
 }
 
 /// The warnings of missing hyphenation patterns of a document with the settings `settings`,

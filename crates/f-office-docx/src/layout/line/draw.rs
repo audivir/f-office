@@ -2265,6 +2265,7 @@ impl Layout<'_> {
             run.use_device_xs();
         }
         let pieces = std::mem::take(&mut run.pieces);
+        let advances = std::mem::take(&mut run.advances);
         let horizontal = std::mem::take(&mut run.horizontal);
         let pushed = run.device_xs.first().copied().unwrap_or(Length::ZERO);
         let upright_places = self.upright_places(&run);
@@ -2274,7 +2275,12 @@ impl Layout<'_> {
             .extend(places.filter_map(|(piece, glyph)| piece.map(|piece| (piece, glyph.x))));
         apply_relief_shift(&mut glyphs, &face);
         if emit_glyphs && !glyphs.glyphs.is_empty() {
+            let emphasis_marks = face
+                .emphasis
+                .map(|em| build_emphasis_marks(&self.device, &face, em, &glyphs, &advances))
+                .unwrap_or_default();
             self.emit_glyph_run(&face, glyphs, &horizontal, &upright_places, pushed);
+            self.items.extend(emphasis_marks);
         }
     }
 
@@ -2709,6 +2715,53 @@ impl Layout<'_> {
 }
 
 /// Shifts a run's main glyphs by `(-d, -d)` for `w:emboss` or `(+d, +d)` for `w:imprint`.
+/// Builds one upright, regular emphasis-mark [`Item::Glyphs`] per non-whitespace glyph in `run`
+/// for a face carrying `<w:em>` (`DrawnEmphasis`).
+fn build_emphasis_marks(
+    device: &Device,
+    face: &Face,
+    em: crate::text::DrawnEmphasis,
+    run: &GlyphRun,
+    advances: &[Length],
+) -> Vec<Item> {
+    let size = device.snap(em.size);
+    let pels = device.count(em.size, crate::grid::Rounding::HalfUp);
+    let ((x_num, x_den), (y_num, y_den)) = em.style.offsets();
+    let off_x = device.dots(f_office_units::div_round(pels * x_num, x_den));
+    let dy = device.dots(f_office_units::div_round(pels * y_num, y_den));
+    let text = em.ch.to_string();
+    let text_end = u32::try_from(text.len()).unwrap_or(u32::MAX);
+    run.glyphs
+        .iter()
+        .zip(advances)
+        .filter(|(glyph, _)| {
+            run.glyph_text(glyph)
+                .is_some_and(|slice| !slice.chars().all(char::is_whitespace))
+        })
+        .map(|(glyph, &adv)| {
+            let x = glyph.x + device.snap(adv.div_toward_zero(2)) - off_x;
+            let y = glyph.y + dy;
+            Item::Glyphs(GlyphRun {
+                font: em.font,
+                size,
+                color: face.color,
+                text: text.clone(),
+                glyphs: vec![PaintGlyph {
+                    id: em.glyph,
+                    x,
+                    y,
+                    text_start: 0,
+                    text_end,
+                }],
+                outline: None,
+                filled: true,
+                effect: false,
+                turn: None,
+            })
+        })
+        .collect()
+}
+
 fn apply_relief_shift(glyphs: &mut GlyphRun, face: &Face) {
     let Some(relief) = face.relief else {
         return;
@@ -3323,6 +3376,8 @@ struct RunBuilder {
     starts_with_space: bool,
     /// Whether the last non-trailing glyph in the run was white space.
     ends_with_space: bool,
+    /// For each glyph, its layout advance width (used to center East Asian emphasis marks).
+    advances: Vec<Length>,
     /// For each glyph, the index of its piece in the line, or none for a glyph of a tab's
     /// leader.
     pieces: Vec<Option<usize>>,
@@ -3348,6 +3403,7 @@ impl RunBuilder {
             in_word: false,
             starts_with_space: false,
             ends_with_space: false,
+            advances: Vec::new(),
             pieces: Vec::new(),
             horizontal: Vec::new(),
             split: (None, None),
@@ -3444,6 +3500,7 @@ impl RunBuilder {
         trailing: bool,
     ) {
         self.pieces.push(piece);
+        self.advances.push(placed.advance);
         self.device_xs.push(x);
         let text_start = u32::try_from(self.text.len()).unwrap_or(u32::MAX);
         self.text.push(text_ch);

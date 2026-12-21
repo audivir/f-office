@@ -214,6 +214,8 @@ pub struct RunProps {
     /// Whether the run is a horizontal run (`w:eastAsianLayout` with `w:vert` on), which stands
     /// upright across a vertical line, when its properties set `w:eastAsianLayout`.
     pub(crate) horizontal: Option<bool>,
+    /// East Asian emphasis mark (`w:rPr/w:em`, ECMA-376 Part 1, 17.3.2.12).
+    pub(crate) emphasis: Option<EmphasisMark>,
     /// Whether the run opts out of proofing (`w:noProof`). Breaks Legacy cross-run pair kerning
     /// on Word for Windows when adjacent runs differ.
     pub no_proof: Option<bool>,
@@ -221,6 +223,31 @@ pub struct RunProps {
     /// of where the run draws text.
     pub unsupported: UnsupportedProperties,
 }
+
+/// East Asian emphasis mark (`w:rPr/w:em`, `ST_Em`, ECMA-376 Part 1, 17.18.24).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum EmphasisMark {
+    /// No emphasis mark (`none`).
+    #[default]
+    None,
+    /// Dot emphasis mark (`dot`).
+    Dot,
+    /// Comma emphasis mark (`comma`).
+    Comma,
+    /// Circle emphasis mark (`circle`).
+    Circle,
+    /// Under-dot emphasis mark (`underDot`).
+    UnderDot,
+}
+
+/// `ST_Em` values for `w:rPr/w:em`.
+const EMPHASIS_MARK: &Values<EmphasisMark> = &Values::new(&[
+    own("none", EmphasisMark::None),
+    own("dot", EmphasisMark::Dot),
+    own("comma", EmphasisMark::Comma),
+    own("circle", EmphasisMark::Circle),
+    own("underDot", EmphasisMark::UnderDot),
+]);
 
 /// A target width that a run (or adjacent runs sharing [`Self::id`]) fits into (`w:rPr/w:fitText`,
 /// ECMA-376 Part 1, 17.3.2.14).
@@ -1532,6 +1559,7 @@ impl RunProps {
             border,
             fit_text,
             horizontal,
+            emphasis,
             no_proof,
         );
     }
@@ -1688,6 +1716,12 @@ impl RunProps {
         } else {
             other.horizontal
         };
+        let em = |props: &Self| props.emphasis.unwrap_or(EmphasisMark::None);
+        let emphasis = if em(self) == em(other) {
+            self.emphasis
+        } else {
+            other.emphasis
+        };
         if self.bidi_class == other.bidi_class
             && self.unsupported == other.unsupported
             && other.math == math
@@ -1695,6 +1729,7 @@ impl RunProps {
             && other.snap_to_grid == snap_to_grid
             && other.fit_text == fit_text
             && other.horizontal == horizontal
+            && other.emphasis == emphasis
         {
             return self == other;
         }
@@ -1706,6 +1741,7 @@ impl RunProps {
             snap_to_grid,
             fit_text,
             horizontal,
+            emphasis,
             ..other.clone()
         };
         *self == measured_alike
@@ -1820,6 +1856,11 @@ impl RunProps {
             }
             "fitText" => self.fit_text = read_fit_text(reader, child),
             "eastAsianLayout" => self.read_east_asian_layout(reader, child),
+            "em" => {
+                if let Some(mark) = reader.enumeration(child, "val", EMPHASIS_MARK) {
+                    self.emphasis = Some(mark);
+                }
+            }
             "lang" => {
                 if let Some(lang) = doc.attribute(child, Some(W), "eastAsia") {
                     self.east_asian_language = Some(EastAsianLanguage::of(lang));
@@ -2205,14 +2246,11 @@ pub(super) const RUN_V_ALIGN: &Values<VerticalAlign> = &Values::new(&[
     own("subscript", VerticalAlign::Subscript),
 ]);
 
-/// The marks of `ST_Em` that a run's emphasis mark (`w:em`) draws: every value but `none`.
-const EMPHASIS_MARKS: [&str; 4] = ["dot", "comma", "circle", "underDot"];
-
 /// The unsupported property of the run property `node`, a WordprocessingML element of the name
 /// `local`, if it is one, and whether it shows its feature: an outline, a shadow, an emboss or
 /// an imprint that is on (ECMA-376 Part 1, 17.3.2.23, 17.3.2.31, 17.3.2.13, 17.3.2.18), a
-/// double strike that is on where the part's target draws it as a single strike (17.3.2.9), an
-/// emphasis mark (17.3.2.12), and two lines in one (17.3.2.10).
+/// double strike that is on where the part's target draws it as a single strike (17.3.2.9), and
+/// two lines in one (17.3.2.10).
 fn unsupported_property(
     reader: &mut PartReader,
     node: NodeId,
@@ -2220,7 +2258,6 @@ fn unsupported_property(
 ) -> Option<(UnsupportedProperty, bool)> {
     let doc = reader.doc;
     let on = || off_also_for_none(doc, node);
-    let value = || doc.attribute(node, Some(W), "val");
     let unsupported = match local {
         "outline" => (UnsupportedProperty::Outline, on()),
         "shadow" => (UnsupportedProperty::Shadow, on()),
@@ -2229,10 +2266,6 @@ fn unsupported_property(
         "dstrike" => (
             UnsupportedProperty::DoubleStrike,
             on() && reader.line_kinds().drawn_strike(Strike::Double) != Strike::Double,
-        ),
-        "em" => (
-            UnsupportedProperty::Emphasis,
-            value().is_some_and(|mark| EMPHASIS_MARKS.contains(&mark)),
         ),
         "eastAsianLayout" => (
             UnsupportedProperty::EastAsianLayout,
@@ -2434,8 +2467,6 @@ pub enum UnsupportedProperty {
     /// A double strike (`w:dstrike`), which F-Office draws as a single strike on a target
     /// whose quirk `UnderlineForms` is `AllSingle`.
     DoubleStrike,
-    /// An emphasis mark (`w:em`).
-    Emphasis,
     /// Two lines in one (`w:eastAsianLayout` with `w:combine` on).
     EastAsianLayout,
     /// A horizontal run (`w:eastAsianLayout` with `w:vert` on), which F-Office draws only in a
@@ -2452,13 +2483,12 @@ pub enum UnsupportedProperty {
 impl UnsupportedProperty {
     /// Every unsupported property, which the tests read each of.
     #[cfg(test)]
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 14] = [
         Self::Outline,
         Self::Shadow,
         Self::Emboss,
         Self::Imprint,
         Self::DoubleStrike,
-        Self::Emphasis,
         Self::EastAsianLayout,
         Self::HorizontalRun,
         Self::Effect(TextEffect::Glow),
@@ -2478,9 +2508,7 @@ impl UnsupportedProperty {
                 Feature::TextEffect
             }
             Self::DoubleStrike => Feature::DoubleStrike,
-            Self::Emphasis | Self::EastAsianLayout | Self::HorizontalRun => {
-                Feature::EastAsianLayout
-            }
+            Self::EastAsianLayout | Self::HorizontalRun => Feature::EastAsianLayout,
             Self::TextFill => Feature::TextFill,
             Self::TextOutlineFill => Feature::TextOutlineFill,
         }

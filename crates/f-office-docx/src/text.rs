@@ -823,6 +823,7 @@ mod accent;
 mod bar;
 mod decisions;
 mod face;
+pub(crate) use face::DrawnEmphasis;
 mod look;
 mod radical;
 mod script;
@@ -3202,14 +3203,52 @@ impl<'a> Shaper<'a> {
                 .then(|| self.symbol_font(props))
                 .flatten(),
             color_emoji: face::ColorEmojiMode::Color,
+            emphasis: None,
             standing: Standing {
                 synthetic_bold: chosen.synthetic_bold,
                 synthetic_italic: chosen.synthetic_italic,
                 font: origin != FaceOrigin::Own,
             },
         };
+        face.emphasis = self.resolve_emphasis(props, &face);
         self.apply_face_effects(&mut face, props);
         self.intern(&face)
+    }
+
+    /// Resolves `<w:em>` (`props.emphasis`) into the mark font, glyph, size, offset geometry, and
+    /// line-expansion side that the target uses for `(mark, east_asian_language)`.
+    fn resolve_emphasis(&self, props: &RunProps, face: &Face) -> Option<face::DrawnEmphasis> {
+        use crate::props::VerticalAlign;
+        let mark = props.emphasis?;
+        let (family, ch, style, expands_below) = self
+            .settings
+            .emphasis_mark(mark, props.east_asian_language)?;
+        let chosen = self
+            .fonts
+            .face(&f_office_fonts::FamilyName::new(family), false, false);
+        let (font, mark_metrics) =
+            chosen.map_or((face.font, face.metrics), |c| (c.font, c.metrics));
+        let glyph = self.fonts.glyph(font, ch)?;
+        let size = if matches!(
+            props.vertical,
+            Some(VerticalAlign::Superscript | VerticalAlign::Subscript)
+        ) && props.math != Some(true)
+        {
+            let scale = self
+                .settings
+                .script_scale(|| ScriptScale::of_face(&mark_metrics, props.vertical));
+            scale.size(full_size(props))
+        } else {
+            face.size
+        };
+        Some(face::DrawnEmphasis {
+            font,
+            glyph,
+            ch,
+            size,
+            style,
+            expands_below,
+        })
     }
 
     /// Resolves and interns the inline character border state of `props` for a [`Face`].

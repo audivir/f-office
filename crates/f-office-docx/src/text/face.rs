@@ -105,8 +105,66 @@ pub struct Face {
     /// Whether color-font glyphs (`COLR`/`CPAL`, `CBDT`/`CBLC`, `sbix`) render in color or fall
     /// back to monochrome outlines in [`Self::color`].
     pub(crate) color_emoji: ColorEmojiMode,
+    /// Resolved East Asian emphasis mark (`w:rPr/w:em`) drawn over or under each non-whitespace
+    /// glyph of this face, if any.
+    pub(crate) emphasis: Option<DrawnEmphasis>,
     /// How the face stands in for the one that the run asks for.
     pub standing: Standing,
+}
+
+/// Which of Word's four emphasis-mark font geometries places a [`DrawnEmphasis`] mark.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum EmphasisStyle {
+    /// `SimSun` `U+FF0E` below the baseline (`zh-CN` `dot`, all `underDot`).
+    SimSunBelow,
+    /// `MS Mincho` `U+3001`/`U+FF0E` above the baseline (`comma`, `ja-JP`/default `dot`).
+    MsMinchoAbove,
+    /// `Batang` `U+02DA`/`U+02D9` above the baseline (non-`zh-TW` `circle`, `ko-KR` `dot`).
+    BatangAbove,
+    /// `MingLiU` `U+2027`/`U+3002` above the baseline (`zh-TW` `dot`, `zh-TW` `circle`).
+    MingLiuAbove,
+}
+
+impl EmphasisStyle {
+    /// Measured `(x_offset_share, y_offset_share)` as `(num, den)` of the mark's device pel size.
+    pub(crate) const fn offsets(self) -> ((i64, i64), (i64, i64)) {
+        match self {
+            Self::SimSunBelow => (
+                crate::params::EMPHASIS_SIMSUN_X,
+                crate::params::EMPHASIS_SIMSUN_Y,
+            ),
+            Self::MsMinchoAbove => (
+                crate::params::EMPHASIS_MINCHO_X,
+                crate::params::EMPHASIS_MINCHO_Y,
+            ),
+            Self::BatangAbove => (
+                crate::params::EMPHASIS_BATANG_X,
+                crate::params::EMPHASIS_BATANG_Y,
+            ),
+            Self::MingLiuAbove => (
+                crate::params::EMPHASIS_MINGLIU_X,
+                crate::params::EMPHASIS_MINGLIU_Y,
+            ),
+        }
+    }
+}
+
+/// Resolved East Asian emphasis mark attached to a [`Face`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct DrawnEmphasis {
+    /// Font used to draw the emphasis mark glyph.
+    pub(crate) font: FontId,
+    /// Glyph ID of [`Self::ch`] in [`Self::font`].
+    pub(crate) glyph: u32,
+    /// Unicode character of the emphasis mark.
+    pub(crate) ch: char,
+    /// Font size at which the mark glyph is drawn.
+    pub(crate) size: Length,
+    /// Offset geometry for this mark font.
+    pub(crate) style: EmphasisStyle,
+    /// Whether this mark expands line room below the baseline (`underDot` or `zh-CN`) rather
+    /// than above.
+    pub(crate) expands_below: bool,
 }
 
 /// Whether a [`Face`] belongs to a phonetic guide's guide text (`w:ruby/w:rt`).
@@ -1730,6 +1788,7 @@ impl Face {
             border: RunBorder::None,
             border_room: Length::ZERO,
             border_spec: None,
+            emphasis: None,
             balance_width: BalanceWidth::AverageWidth,
             balance_bold_upm: None,
             math_symbol: None,

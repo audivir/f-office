@@ -99,7 +99,7 @@ impl ScriptScale {
     }
 
     /// The size of a script of a run of the size `full`.
-    fn size(self, full: Length) -> Length {
+    pub(super) fn size(self, full: Length) -> Length {
         match self {
             Self::TwoThirds => {
                 let (part, whole) = crate::params::SCRIPT_SIZE;
@@ -279,7 +279,7 @@ impl MathStyle {
     /// The size of a part in this style, for an equation of the size `full`: a script takes
     /// [`crate::params::MATH_SCRIPT_PERCENT`] of it and a script inside a script
     /// [`crate::params::MATH_SCRIPT_SCRIPT_PERCENT`], each rounded down to whole half-points.
-    fn size(self, full: Length) -> Length {
+    pub(super) fn size(self, full: Length) -> Length {
         let percent = match self {
             Self::Display | Self::Text => return full,
             Self::Script => crate::params::MATH_SCRIPT_PERCENT,

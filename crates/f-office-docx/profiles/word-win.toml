@@ -511,6 +511,11 @@ value = "Symbols"
 [quirks.ThemeEastAsian]
 value = "SettingsLanguage"
 
+# East Asian emphasis marks (w:em) draw one upright regular mark glyph in the fixed mark font
+# of (w:em, eastAsia language) and reserve one quarter of the single-line height when needed.
+[quirks.EmphasisMarks]
+value = "Drawn"
+
 # The baseline of a single line whose height, or the height of its box with the space before,
 # rounds down sits the exact descent, rounded, above the rounded height on the first line of a
 # paragraph that sets space before, and takes the centered form on every other line.

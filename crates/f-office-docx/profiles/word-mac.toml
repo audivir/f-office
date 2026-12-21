@@ -995,6 +995,10 @@ value = "Punctuation"
 [quirks.ThemeEastAsian]
 value = "RunLanguage"
 
+# Emphasis marks (w:em) draw nothing and reserve no line room.
+[quirks.EmphasisMarks]
+value = "None"
+
 # Word for Mac gives a document whose body has no section properties at all a US Letter page.
 [quirks.PageWithoutSection]
 value = "Letter"
