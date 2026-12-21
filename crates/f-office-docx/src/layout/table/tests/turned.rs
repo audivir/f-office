@@ -1056,7 +1056,9 @@ fn tbrlv_auto_text_alignment_matches_center_and_honors_explicit_baseline() {
             .with_variant(crate::quirks::UprightAcross::DrawnDots)
     });
     let cell = |dir: &str, ta: Option<&str>, big: char, small: char| {
-        let ta_xml = ta.map_or_else(String::new, |v| format!(r#"<w:textAlignment w:val="{v}"/>"#));
+        let ta_xml = ta.map_or_else(String::new, |v| {
+            format!(r#"<w:textAlignment w:val="{v}"/>"#)
+        });
         format!(
             concat!(
                 r#"<w:tcPr><w:textDirection w:val="{dir}"/><w:vAlign w:val="center"/></w:tcPr>"#,
