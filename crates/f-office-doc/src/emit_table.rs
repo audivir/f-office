@@ -63,6 +63,10 @@ pub(crate) fn emit_table_at_depth(
                     .iter()
                     .all(|c| c.pref_width.is_some_and(|w| w.kind == "auto"))
         });
+    let prev_suppress_frame = state.suppress_frame_pr;
+    if first_props.is_some_and(|p| p.floating.is_active()) {
+        state.suppress_frame_pr = true;
+    }
     for row in &rows {
         emit_row(
             xml,
@@ -74,6 +78,7 @@ pub(crate) fn emit_table_at_depth(
             state,
         );
     }
+    state.suppress_frame_pr = prev_suppress_frame;
     xml.push_str("</w:tbl>");
     end
 }

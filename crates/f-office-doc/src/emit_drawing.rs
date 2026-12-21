@@ -493,15 +493,21 @@ fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {
 }
 
 fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
+    let is_open_line = shape.shape_type == 20 || (32..=40).contains(&shape.shape_type);
     if shape.filled == Some(false) {
         xml.push_str("<a:noFill/>");
     } else if let Some(ref hex) = shape.fill_rgb {
         let _ = write!(xml, "<a:solidFill><a:srgbClr val=\"{hex}\"/></a:solidFill>");
+    } else if !is_open_line {
+        // [MS-ODRAW] section 2.3.7.43: closed shapes default to `fFilled = true` (white).
+        xml.push_str("<a:solidFill><a:srgbClr val=\"FFFFFF\"/></a:solidFill>");
     }
 
     if shape.stroked == Some(false) {
         xml.push_str("<a:ln><a:noFill/></a:ln>");
-    } else if shape.line_rgb.is_some() || shape.line_width_emu.is_some() {
+    } else {
+        // [MS-ODRAW] sections 2.3.8.2 & 2.3.8.8: shapes default to `fLine = true`,
+        // `lineWidth = 9525` EMU (0.75 pt), `lineColor = 000000` (black).
         let w = shape.line_width_emu.unwrap_or(9525);
         let color = shape.line_rgb.as_deref().unwrap_or("000000");
         let _ = write!(

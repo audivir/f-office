@@ -33,6 +33,8 @@ pub(crate) struct DocProps {
     pub(crate) c_consec_hyp_lim: u16,
     /// Bitmask of `FLAG_*` document booleans.
     flags: u8,
+    /// `DopTypography` flags (`[MS-DOC]` section 2.7.10, offset 90) when `Dop97+` is present.
+    dop_typo: Option<u16>,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
     pub(crate) copts80: u32,
     /// Word 2000–2003 extended compatibility bitmask (`Copts` bytes 4..8, offset 512).
@@ -48,6 +50,7 @@ impl Default for DocProps {
             dxa_hot_z: 0,
             c_consec_hyp_lim: 0,
             flags: 0,
+            dop_typo: None,
             copts80: DEFAULT_COPTS80,
             copts_ext1: 0,
             copts_ext2: 0,
@@ -117,6 +120,11 @@ impl DocProps {
         {
             self.copts80 = c80 | u32::from(copts60);
         }
+        if data.len() >= 92
+            && let Ok(typo) = read_u16(data, 90, "Dop97 DopTypography flags")
+        {
+            self.dop_typo = Some(typo);
+        }
         if data.len() < 520 {
             return;
         }
@@ -158,11 +166,12 @@ impl DocProps {
         if self.has_flag(FLAG_GUTTER_AT_TOP) {
             xml.push_str("<w:gutterAtTop/>");
         }
+        let _ = write!(xml, "<w:defaultTabStop w:val=\"{}\"/>", self.dxa_tab);
+        self.emit_hyphenation_settings(&mut xml);
         if self.has_flag(FLAG_FACING_PAGES) {
             xml.push_str("<w:evenAndOddHeaders/>");
         }
-        let _ = write!(xml, "<w:defaultTabStop w:val=\"{}\"/>", self.dxa_tab);
-        self.emit_hyphenation_settings(&mut xml);
+        self.emit_typography_settings(&mut xml);
         xml.push_str("<w:compat>");
         self.emit_compat_flags(&mut xml);
         xml.push_str(
@@ -189,6 +198,32 @@ impl DocProps {
         }
         if self.has_flag(FLAG_DO_NOT_HYPHENATE_CAPS) {
             xml.push_str("<w:doNotHyphenateCaps/>");
+        }
+    }
+
+    fn emit_typography_settings(&self, xml: &mut String) {
+        let Some(typo) = self.dop_typo else {
+            return;
+        };
+        // [MS-DOC] section 2.7.10 `DopTypography`:
+        // bit 0 = `fKerningPunct` (0 => `<w:noPunctuationKerning/>`),
+        // bits 1..=2 = `iJustification` (0=doNotCompress, 1=compressPunctuation,
+        // 2=compressPunctuationAndJapaneseKana),
+        // bits 3..=4 = `iLevelOfKinsoku` (1 => `<w:strictFirstAndLastChars/>`).
+        if (typo & 0x0001) == 0 {
+            xml.push_str("<w:noPunctuationKerning/>");
+        }
+        let spacing_ctrl = match (typo >> 1) & 0x0003 {
+            1 => "compressPunctuation",
+            2 => "compressPunctuationAndJapaneseKana",
+            _ => "doNotCompress",
+        };
+        let _ = write!(
+            xml,
+            "<w:characterSpacingControl w:val=\"{spacing_ctrl}\"/>"
+        );
+        if ((typo >> 3) & 0x0003) == 1 {
+            xml.push_str("<w:strictFirstAndLastChars/>");
         }
     }
 

@@ -103,6 +103,8 @@ pub(crate) struct EmitState {
     pub(crate) field_stack: Vec<(bool, Option<u32>)>,
     /// Active note-story reference mark (`<w:footnoteRef/>` or `<w:endnoteRef/>`) for `\x02`.
     pub(crate) note_ref_tag: Option<&'static str>,
+    /// Suppresses duplicated paragraph `<w:framePr>` inside a floating table (`<w:tblpPr>`).
+    pub(crate) suppress_frame_pr: bool,
 }
 
 struct DocRel {
@@ -150,6 +152,7 @@ impl EmitState {
             sect_hf_refs: Vec::new(),
             field_stack: Vec::new(),
             note_ref_tag: None,
+            suppress_frame_pr: false,
         };
         s.add_internal_rel("styles", "styles.xml");
         s.add_internal_rel("fontTable", "fontTable.xml");
@@ -688,7 +691,7 @@ fn emit_ppr(
     {
         let _ = write!(inner, "<w:pStyle w:val=\"{}\"/>", escaped(&id));
     }
-    emit_ppr_flags(&mut inner, props, numbering);
+    emit_ppr_flags(&mut inner, props, numbering, state.suppress_frame_pr);
     emit_para_borders(&mut inner, &props.borders);
     if let Some(ref shd) = props.shading {
         let _ = write!(
@@ -801,7 +804,12 @@ fn emit_tabs(inner: &mut String, tabs: &[TabStop]) {
     inner.push_str("</w:tabs>");
 }
 
-fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTable) {
+fn emit_ppr_flags(
+    inner: &mut String,
+    props: &ParaProps,
+    numbering: &NumberingTable,
+    suppress_frame_pr: bool,
+) {
     if props.keep_next == Some(true) {
         inner.push_str("<w:keepNext/>");
     }
@@ -811,7 +819,7 @@ fn emit_ppr_flags(inner: &mut String, props: &ParaProps, numbering: &NumberingTa
     if props.page_break_before == Some(true) {
         inner.push_str("<w:pageBreakBefore/>");
     }
-    if props.frame.is_active() {
+    if !suppress_frame_pr && props.frame.is_active() {
         emit_frame_pr(inner, &props.frame);
     }
     if let Some(wc) = props.widow_control {
