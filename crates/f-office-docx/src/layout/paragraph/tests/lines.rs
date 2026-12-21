@@ -2781,6 +2781,100 @@ fn fit_text_preserves_prefitted_scale_spacing_and_stops_at_tab() {
     assert_eq!(tabbed[3].1 - tabbed[2].1, pt(5));
 }
 
+#[test]
+fn fit_text_preserves_negative_tail_spacing_and_mismatched_scale_fallback() {
+    let pt = |v: i64| v * 25_400;
+
+    // 1. Pre-fitted span with w:w="80" (4 pt/char), positive inner w:spacing="40" (+2 pt) on 3
+    // chars, and negative tail w:spacing="-20" (-1 pt) on 4th char -> 4*4 + 3*2 - 1 = 21 pt ==
+    // w:val="420" (21 pt): preserved intact instead of stripping -20 and misfitting.
+    let prefitted = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="40"/><w:fitText w:val="420" w:id="30"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="-20"/><w:fitText w:val="420" w:id="30"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(prefitted[1].1 - prefitted[0].1, pt(6));
+    assert_eq!(prefitted[4].1 - prefitted[0].1, pt(21));
+
+    // 2. When w:w < 100 + negative tail spacing does not match target (target = 15 pt < prefit =
+    // 21 pt < unscaled = 20 pt, or prefit = 17 pt < target = 18 pt < unscaled = 20 pt), fitText
+    // discards the mismatched pre-fit and compresses from unscaled width (20 pt) to target.
+    let mismatch_narrow = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="40"/><w:fitText w:val="300" w:id="31"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:w w:val="80"/><w:spacing w:val="-20"/><w:fitText w:val="300" w:id="31"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(mismatch_narrow[4].1 - mismatch_narrow[0].1, pt(15));
+
+    let mismatch_between = fit_text_glyph_xs(
+        r#"<w:p><w:r><w:rPr><w:w w:val="70"/><w:spacing w:val="20"/><w:fitText w:val="360" w:id="32"/></w:rPr><w:t>abc</w:t></w:r><w:r><w:rPr><w:w w:val="70"/><w:spacing w:val="-20"/><w:fitText w:val="360" w:id="32"/></w:rPr><w:t>d</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+    );
+    assert_eq!(mismatch_between[4].1 - mismatch_between[0].1, pt(18));
+    assert_eq!(
+        mismatch_between[1].1 - mismatch_between[0].1,
+        45 * 25_400 / 10
+    );
+}
+
+#[test]
+fn fit_text_weights_full_em_east_asian_symbols_as_double_cells() {
+    use f_office_fonts::{FamilyName, FontId};
+
+    struct FullEmEastAsian;
+    impl crate::Fonts for FullEmEastAsian {
+        fn face(
+            &self,
+            family: &FamilyName,
+            bold: bool,
+            italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            crate::layout::testing::Fake.face(family, bold, italic)
+        }
+        fn glyph(&self, font: FontId, ch: char) -> Option<u32> {
+            crate::layout::testing::Fake.glyph(font, ch)
+        }
+        fn advance(&self, _font: FontId, glyph: u32) -> Option<u16> {
+            Some(if glyph > 0xFF { 1000 } else { 500 })
+        }
+    }
+
+    let styles = format!(
+        r#"<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{EAST_ASIAN_FAKE}" w:eastAsia="{EAST_ASIAN_FAKE}" w:hAnsi="{EAST_ASIAN_FAKE}"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr></w:rPrDefault><w:pPrDefault/></w:docDefaults>{NORMAL}"#
+    );
+    // Both `●` (with hint="eastAsia") and Cyrillic `А` (without hint="eastAsia") are full-em
+    // glyphs in the East Asian face and must share expansion gaps equally (1:1) with CJK `漢`/`Ｆ`.
+    let body = concat!(
+        r#"<w:p><w:r><w:rPr><w:rFonts w:hint="eastAsia"/><w:fitText w:val="1440" w:id="1"/></w:rPr><w:t>漢●字</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>"#,
+        "<w:p><w:r><w:rPr><w:fitText w:val=\"1440\" w:id=\"2\"/></w:rPr><w:t>Ｆ\u{0410}Ｘ</w:t></w:r><w:r><w:t>|</w:t></w:r></w:p>",
+    );
+    let (device, quirks) = crate::layout::testing::on_base();
+    let mut shaper = crate::text::ShaperSettings::base();
+    shaper.full_width_spacing = crate::styles::FullWidthSpacing::Twice;
+    let list = crate::layout::testing::pass_on(
+        body,
+        (&styles, None),
+        None,
+        Numbering::default(),
+        (device, quirks, crate::layout::EarlierPass::default()),
+        &(&FullEmEastAsian as &dyn crate::Fonts, shaper),
+    )
+    .list;
+    let mut xs_by_line: Vec<Vec<i64>> = Vec::new();
+    let mut last_y: Option<i64> = None;
+    for item in list.pages()[0].items() {
+        if let Item::Glyphs(run) = item {
+            for g in &run.glyphs {
+                if last_y != Some(g.y.units()) {
+                    xs_by_line.push(Vec::new());
+                    last_y = Some(g.y.units());
+                }
+                xs_by_line.last_mut().expect("line").push(g.x.units());
+            }
+        }
+    }
+    assert_eq!(xs_by_line.len(), 2);
+    for line in &xs_by_line {
+        assert_eq!(line[1] - line[0], line[2] - line[1]);
+        assert_eq!(line[3] - line[0], 72 * 25_400);
+    }
+}
+
 /// The run of an inline rectangle filled black, 1 inch wide and `high` twips high.
 fn black_box_run(high: i64) -> String {
     let cy = high * 635;
