@@ -7484,7 +7484,10 @@ fn asks_the_face_of_the_side_for_a_hinted_letter() {
 
 /// [`Joining`] with a second kerning table: the face's kerning source kerns every pair by -20
 /// units and its `kern` table by -50.
-struct TwoTables;
+struct TwoTables {
+    face_source: i32,
+    kern_feature: i32,
+}
 
 impl crate::Fonts for TwoTables {
     fn face(&self, family: &FamilyName, bold: bool, italic: bool) -> Option<crate::ChosenFace> {
@@ -7507,7 +7510,8 @@ impl crate::Fonts for TwoTables {
         table: crate::KerningTable,
     ) -> i32 {
         match table {
-            crate::KerningTable::FaceSource | crate::KerningTable::KernFeature => -20,
+            crate::KerningTable::FaceSource => self.face_source,
+            crate::KerningTable::KernFeature => self.kern_feature,
             crate::KerningTable::KernTable => -50,
         }
     }
@@ -7577,7 +7581,11 @@ fn kerns_by_the_kern_table_before_mode_15_where_the_target_does() {
             mode_rules: rules.with_open_type_features(open_type),
             ..super::ShaperSettings::base_with(|p| p.with_variant(read))
         };
-        let shaper = super::Shaper::new(&TwoTables, &theme, &table, &settings);
+        let fonts = TwoTables {
+            face_source: -20,
+            kern_feature: -20,
+        };
+        let shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
         let metrics = crate::FaceMetrics::default();
         let face = plain_face(metrics, Length::from_units(1000), LineHeight::TakesHheaLine);
         let left = kern_test_glyph('A', 1, super::FontSide::Other);
@@ -7606,8 +7614,8 @@ fn kerns_by_the_kern_table_before_mode_15_where_the_target_does() {
 fn open_type_features_suppress_legacy_kern_fallback_in_open_type_regimes() {
     use crate::mode::{CompatibilityMode, ModeRules};
     use crate::quirks::KerningTableRead::{FaceSource, KernTableBeforeMode};
-    // `TwoTables` defaults `kerning_source` to `KerningSource::KernTable` (legacy-kern face).
-    let units = |read, mode, open_type, ligatures| {
+
+    let units = |gpos_dflt, read, mode, open_type, ligatures| {
         let theme = crate::styles::Theme::default();
         let table = crate::styles::FontTable::default();
         let rules = ModeRules::of(CompatibilityMode::read(mode));
@@ -7615,7 +7623,11 @@ fn open_type_features_suppress_legacy_kern_fallback_in_open_type_regimes() {
             mode_rules: rules.with_open_type_features(open_type),
             ..super::ShaperSettings::base_with(|p| p.with_variant(read))
         };
-        let shaper = super::Shaper::new(&TwoTables, &theme, &table, &settings);
+        let fonts = TwoTables {
+            face_source: -50,
+            kern_feature: gpos_dflt,
+        };
+        let shaper = super::Shaper::new(&fonts, &theme, &table, &settings);
         let mut face = plain_face(
             crate::FaceMetrics::default(),
             Length::from_units(1000),
@@ -7626,14 +7638,25 @@ fn open_type_features_suppress_legacy_kern_fallback_in_open_type_regimes() {
         let right = kern_test_glyph('V', 2, super::FontSide::Other);
         shaper.kerning_units((&face, &face), &left, &right, (true, true))
     };
-    // In Mode 15 or Mode 14 + enableOpenTypeFeatures, active OpenType features suppress legacy
-    // `kern`-table fallback under `KernTableBeforeMode`, while Mode 14 without it keeps kerning.
-    assert_eq!(units(KernTableBeforeMode, Some(15), false, false), -20);
-    assert_eq!(units(KernTableBeforeMode, Some(15), false, true), 0);
-    assert_eq!(units(KernTableBeforeMode, Some(14), true, false), -20);
-    assert_eq!(units(KernTableBeforeMode, Some(14), true, true), 0);
-    assert_eq!(units(KernTableBeforeMode, Some(14), false, true), -50);
-    assert_eq!(units(FaceSource, Some(15), false, true), -20);
+    let cases = [
+        // Legacy-only face (`gpos_dflt == 0`): active OpenType features suppress legacy
+        // `kern`-table fallback in Mode 15 / Mode 14 + enableOpenTypeFeatures.
+        (0, KernTableBeforeMode, Some(15), false, false, -50),
+        (0, KernTableBeforeMode, Some(15), false, true, 0),
+        (0, KernTableBeforeMode, Some(14), true, false, -50),
+        (0, KernTableBeforeMode, Some(14), true, true, 0),
+        (0, KernTableBeforeMode, Some(14), false, true, -50),
+        (0, FaceSource, Some(15), false, true, -50),
+        // DFLT-only GPOS face (`gpos_dflt == -20`): plain runs fall back to the legacy `kern`
+        // table (-50), while active OpenType features read DFLT GPOS (-20) in OpenType regimes.
+        (-20, KernTableBeforeMode, Some(15), false, false, -50),
+        (-20, KernTableBeforeMode, Some(15), false, true, -20),
+        (-20, KernTableBeforeMode, Some(14), true, true, -20),
+        (-20, KernTableBeforeMode, Some(14), false, true, -50),
+    ];
+    for (gpos_dflt, read, mode, open_type, ligatures, expected) in cases {
+        assert_eq!(units(gpos_dflt, read, mode, open_type, ligatures), expected);
+    }
 }
 
 #[test]
