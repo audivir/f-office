@@ -22,8 +22,8 @@ pub struct ActionMessage {
     pub fields: Vec<(&'static str, String)>,
 }
 
-/// The name of each host action kind, in the order of [`HostActionKind`].
-pub const KIND_NAMES: [(HostActionKind, &str); 16] = [
+/// The name of each host action kind, in the order of [`HostActionKind::ALL`].
+pub const KIND_NAMES: [(HostActionKind, &str); HostActionKind::ALL.len()] = [
     (HostActionKind::OpenDocumentList, "openDocumentList"),
     (HostActionKind::NewDocument, "newDocument"),
     (HostActionKind::OpenFile, "openFile"),

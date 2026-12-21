@@ -18,31 +18,39 @@
 //! configurable via `SHELL_FUZZ_SEEDS` (default 100) and `SHELL_FUZZ_STEPS` (default 150).
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::Duration;
 
 use f_office_docx::Target;
 use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::command::Command;
-use f_office_editor::chrome::command_table::TopMenu;
+use f_office_editor::chrome::command_table::{ClearRecentFiles, OpenRecentFile, TopMenu};
 use f_office_editor::chrome::toolbar::ToolbarGroup;
-use f_office_editor::chrome::{EditorShell, bind_keys};
+use f_office_editor::chrome::{ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, EditorCommand, FindQuery,
-    HighlightColor, LineSpacingPreset, LineStyle, MeasurementUnit, NullHost, TableEdit, ThemeMode,
-    ZoomLevel,
+    Alignment, BorderStyle, BuiltInStyle, CellBorderSides, DashStyle, DocHost as _, EditorCommand,
+    FindQuery, HighlightColor, HostAction, HostActionKind, LineSpacingPreset, LineStyle,
+    MeasurementUnit, NullHost, TableEdit, ThemeMode, ZoomLevel,
 };
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
+use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
 use f_office_editor::host::{HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::{EditorView, PageMenuItem};
 use f_office_fonts::FontDb;
-use f_office_opc::Limits;
 use gpui::{
-    ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, Pixels, Point, ScrollDelta,
-    ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+    ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, OperatingSystem, Pixels, Point,
+    ScrollDelta, ScrollEvent, SharedString, TestAppContext, TouchPhase, VisualTestContext, point,
+    px, size,
 };
 
-use crate::support::{built, linked, plain, secondary_key, selection, text, typed, word_key};
+use crate::desktop_rig::{DesktopRig, open_desktop_rig};
+use crate::support::{
+    built, linked, plain, reset_hosted_document, secondary_key, selection, text, typed,
+    verify_docx_package, word_key,
+};
 
 /// Tiny deterministic SplitMix64 PRNG (zero external dependencies, 100% reproducible by seed).
 #[derive(Clone, Debug)]
@@ -263,28 +271,7 @@ fn open_fuzz_rig<'a>(
 }
 
 fn load_fresh_doc(rig: &FuzzRig, cx: &mut VisualTestContext, docx: &[u8]) {
-    rig.view.update(cx, |view, cx| {
-        let _ = view.dispatch(EditorCommand::CloseDialog, cx);
-        let _ = view.dispatch(EditorCommand::CloseFind, cx);
-        let _ = view.dispatch(EditorCommand::CancelPaintFormat, cx);
-        if view.session().view_state().compact_chrome {
-            let _ = view.dispatch(EditorCommand::ToggleCompactChrome, cx);
-        }
-        if !view.session().view_state().show_ruler {
-            let _ = view.dispatch(EditorCommand::ToggleRuler, cx);
-        }
-        let _ = view.dispatch(EditorCommand::SetZoom(ZoomLevel::Percent(100)), cx);
-    });
-    let doc = DocSession::open_docx_bytes(rig.fonts.clone(), rig.face_count, docx, None)
-        .expect("fresh doc");
-    rig.hosted.update(cx, |hosted, cx| {
-        hosted.replace_document(doc, 0.0, cx);
-    });
-    cx.update(|window, cx| {
-        let focus = rig.view.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-    });
-    cx.run_until_parked();
+    reset_hosted_document(&rig.hosted, &rig.view, &rig.fonts, rig.face_count, docx, cx);
 }
 
 /// Maps a flat UTF-8 byte offset in the body to a visible window point inside the canvas without
@@ -511,21 +498,13 @@ fn assert_docx_roundtrip(
         let text = v.snapshot().text.to_string();
         (bytes, text)
     });
-    let findings = rig
-        .checker
-        .check(&bytes, &Limits::default())
-        .unwrap_or_else(|e| {
-            panic!("PackageCheck::check errored ({label}) seed={seed} doc={doc_kind:?}: {e:?}\ntrace={trace:#?}")
-        });
-    assert!(
-        findings.is_empty(),
-        "PackageCheck found {} issue(s) ({label}) seed={seed} doc={doc_kind:?}: {findings:#?}\ntrace={trace:#?}",
-        findings.len()
+    let reopened = verify_docx_package(
+        &bytes,
+        &rig.checker,
+        &rig.fonts,
+        rig.face_count,
+        &format!("{label} seed={seed} doc={doc_kind:?}\ntrace={trace:#?}"),
     );
-    let reopened = DocSession::open_docx_bytes(rig.fonts.clone(), rig.face_count, &bytes, None)
-        .unwrap_or_else(|e| {
-            panic!("reopening saved DOCX failed ({label}) seed={seed} doc={doc_kind:?}: {e:?}\ntrace={trace:#?}")
-        });
     let reopened_flat = reopened.flat_text();
     let reopened_text = reopened_flat
         .get(0..reopened_flat.len())
@@ -1172,4 +1151,581 @@ fn real_shell_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
         .and_then(|v| v.parse::<usize>().ok())
         .unwrap_or(150);
     run_sweep(cx, seeds, steps, 30);
+}
+
+/// Actions exercised by the desktop stateful fuzzer on the real
+/// `EditorShell -> HostedView<DesktopHost> -> EditorView` stack.
+#[derive(Clone, Debug)]
+enum DesktopStep {
+    TypeText(&'static str),
+    ShellCommand(Command),
+    TitleRenameCommit(&'static str),
+    TitleRenameCancel(&'static str),
+    TitlebarOpen,
+    TitlebarSave,
+    TitlebarPrint,
+    ToggleAutoSave,
+    DocumentsPanel(DocumentsPanelAction),
+    HeaderThemeToggle,
+    OpenRecentAction { clear: bool },
+    CompareDocuments,
+    CheckForUpdates,
+    PickImage,
+    OpenUrl,
+    CloseDocumentGuard,
+    Escape,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum DocumentsPanelAction {
+    SwitchTabsAndEscape,
+    OpenRecentRow,
+    RemoveRecentRow,
+    ClearRecent,
+}
+
+#[derive(Default, Debug)]
+struct DesktopSweepStats {
+    reached_host_actions: HashSet<HostActionKind>,
+    title_renames: usize,
+    title_cancels: usize,
+    titlebar_opens: usize,
+    titlebar_saves: usize,
+    titlebar_prints: usize,
+    autosave_flushes: usize,
+    documents_panel_runs: usize,
+    open_recent_runs: usize,
+    compare_runs: usize,
+    update_checks: usize,
+    insert_images: usize,
+}
+
+fn assert_desktop_invariants(
+    rig: &DesktopRig,
+    cx: &mut VisualTestContext,
+    seed: u64,
+    step_idx: usize,
+    trace: &[DesktopStep],
+) {
+    let ctx = || format!("desktop seed={seed} step={step_idx}\ntrace={trace:#?}");
+    let shell_state = rig.shell.read_with(cx, |s, cx| s.state(cx));
+    let (view_format, view_has_sel, view_in_table, view_can_undo, view_can_redo, flat, sel_range) =
+        rig.view.read_with(cx, |v, _| {
+            let s = v.session();
+            let sel = s.selection();
+            (
+                v.selection_format(),
+                !sel.is_collapsed(),
+                s.source().cell_of(sel.focus.paragraph).is_some(),
+                s.can_undo(),
+                s.can_redo(),
+                v.snapshot().text.to_string(),
+                v.selection_range(),
+            )
+        });
+    let host_title = rig.current_title(cx);
+    let host_autosave = rig.hosted.read_with(cx, |h, _| h.auto_save_enabled());
+
+    assert_eq!(shell_state.format, view_format, "format desync\n{}", ctx());
+    assert_eq!(
+        shell_state.has_selection,
+        view_has_sel,
+        "has_selection desync\n{}",
+        ctx()
+    );
+    assert_eq!(
+        shell_state.in_table,
+        view_in_table,
+        "in_table desync\n{}",
+        ctx()
+    );
+    assert_eq!(
+        shell_state.can_undo,
+        view_can_undo,
+        "can_undo desync\n{}",
+        ctx()
+    );
+    assert_eq!(
+        shell_state.can_redo,
+        view_can_redo,
+        "can_redo desync\n{}",
+        ctx()
+    );
+    assert_eq!(
+        shell_state.title.as_ref(),
+        host_title.as_str(),
+        "title desync\n{}",
+        ctx()
+    );
+    assert_eq!(
+        shell_state.auto_save,
+        host_autosave,
+        "auto_save desync\n{}",
+        ctx()
+    );
+    assert!(
+        sel_range.start <= sel_range.end && sel_range.end <= flat.len(),
+        "selection_range out of bounds\n{}",
+        ctx()
+    );
+    assert!(
+        flat.is_char_boundary(sel_range.start) && flat.is_char_boundary(sel_range.end),
+        "selection_range not on UTF-8 boundary\n{}",
+        ctx()
+    );
+}
+
+fn generate_desktop_step(
+    rng: &mut Rng,
+    rig: &DesktopRig,
+    cx: &mut VisualTestContext,
+) -> DesktopStep {
+    if rig.shell.read_with(cx, |s, _| s.documents_panel_open()) {
+        return DesktopStep::Escape;
+    }
+    let has_dialog = rig
+        .view
+        .read_with(cx, |v, _| v.session().view_state().active_dialog.is_some());
+    if has_dialog && rng.usize(10) < 8 {
+        return DesktopStep::Escape;
+    }
+
+    match rng.usize(100) {
+        // Typing + document edits (20%)
+        0..=19 => {
+            const WORDS: &[&str] = &["alpha ", "beta ", "gamma.", "café ", "123 ", "note "];
+            DesktopStep::TypeText(rng.pick(WORDS))
+        }
+        // Core editor commands + undo/redo/formatting (18%)
+        20..=37 => {
+            use EditorCommand as E;
+            let cmds = [
+                Command::Editor(E::ToggleBold),
+                Command::Editor(E::ToggleItalic),
+                Command::Editor(E::ToggleUnderline),
+                Command::Editor(E::SplitParagraph),
+                Command::Editor(E::Align(Alignment::Center)),
+                Command::Editor(E::Align(Alignment::Start)),
+                Command::Editor(E::ToggleBulletedList),
+                Command::Editor(E::ToggleNumberedList),
+                Command::Editor(E::SetZoom(ZoomLevel::Percent(125))),
+                Command::Editor(E::SetZoom(ZoomLevel::Percent(100))),
+                Command::Editor(E::SetTheme(ThemeMode::Dark)),
+                Command::Editor(E::SetTheme(ThemeMode::Light)),
+                Command::Editor(E::Undo),
+                Command::Editor(E::Redo),
+                Command::Editor(E::SaveNow),
+            ];
+            DesktopStep::ShellCommand(rng.pick(&cmds).clone())
+        }
+        // Header title rename commit & cancel (10%)
+        38..=43 => {
+            const NAMES: &[&str] = &[
+                "draft-one",
+                "quarterly-brief",
+                "meeting-notes",
+                "contract-v2",
+                "spec-final",
+            ];
+            DesktopStep::TitleRenameCommit(rng.pick(NAMES))
+        }
+        44..=47 => DesktopStep::TitleRenameCancel("discarded-edit"),
+        // Titlebar buttons: Open, Save, Print, AutoSave, Theme (15%)
+        48..=50 => DesktopStep::TitlebarOpen,
+        51..=53 => DesktopStep::TitlebarSave,
+        54..=56 => DesktopStep::TitlebarPrint,
+        57..=60 => DesktopStep::ToggleAutoSave,
+        61..=62 => DesktopStep::HeaderThemeToggle,
+        // Documents panel flows (9%)
+        63..=71 => {
+            let flow = *rng.pick(&[
+                DocumentsPanelAction::SwitchTabsAndEscape,
+                DocumentsPanelAction::OpenRecentRow,
+                DocumentsPanelAction::RemoveRecentRow,
+                DocumentsPanelAction::ClearRecent,
+            ]);
+            DesktopStep::DocumentsPanel(flow)
+        }
+        // Desktop HostActions: New, Open, DownloadDocx, ExportPdf/Docx/Text/Md, About,
+        // CloseDocument guard, OpenUrl (20%)
+        72..=91 => match rng.usize(10) {
+            0 => DesktopStep::ShellCommand(Command::Host(HostAction::NewDocument)),
+            1 => DesktopStep::ShellCommand(Command::Host(HostAction::OpenFile)),
+            2 => DesktopStep::ShellCommand(Command::Host(HostAction::DownloadDocx)),
+            3 => DesktopStep::ShellCommand(Command::Host(HostAction::ExportPdf)),
+            4 => DesktopStep::ShellCommand(Command::Host(HostAction::ExportDocx)),
+            5 => DesktopStep::ShellCommand(Command::Host(HostAction::ExportText)),
+            6 => DesktopStep::ShellCommand(Command::Host(HostAction::ExportMarkdown)),
+            7 => DesktopStep::ShellCommand(Command::Host(HostAction::About)),
+            8 => DesktopStep::CloseDocumentGuard,
+            _ => DesktopStep::OpenUrl,
+        },
+        // Open Recent actions, Compare Documents, Check for Updates, Insert Image (8%)
+        92..=93 => DesktopStep::OpenRecentAction {
+            clear: rng.usize(3) == 0,
+        },
+        94..=95 => DesktopStep::CompareDocuments,
+        96..=97 => DesktopStep::CheckForUpdates,
+        _ => DesktopStep::PickImage,
+    }
+}
+
+fn execute_desktop_step(
+    rig: &DesktopRig,
+    cx: &mut VisualTestContext,
+    step: &DesktopStep,
+    stats: &mut DesktopSweepStats,
+) {
+    match step {
+        DesktopStep::TypeText(s) => {
+            cx.update(|window, cx| {
+                let focus = rig.view.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+            });
+            cx.simulate_input(s);
+            rig.drain(cx);
+        }
+        DesktopStep::ShellCommand(cmd) => {
+            if let Command::Host(action) = cmd {
+                stats.reached_host_actions.insert(action.kind());
+            }
+            cx.update(|window, cx| {
+                rig.shell
+                    .update(cx, |shell, cx| shell.run(cmd.clone(), window, cx));
+            });
+            rig.drain(cx);
+            let _ = rig.dismiss_prompts(cx, "OK");
+            let _ = rig.close_extra_windows(cx);
+        }
+        DesktopStep::TitleRenameCommit(name) => {
+            if let Some(bounds) = cx.debug_bounds("title") {
+                cx.simulate_click(bounds.center(), Modifiers::none());
+                cx.run_until_parked();
+                cx.simulate_keystrokes(&secondary_key("secondary-a"));
+                cx.simulate_input(name);
+                cx.simulate_keystrokes("enter");
+                rig.drain(cx);
+                stats.title_renames += 1;
+                stats
+                    .reached_host_actions
+                    .insert(HostActionKind::RenameDocument);
+            }
+        }
+        DesktopStep::TitleRenameCancel(name) => {
+            if let Some(bounds) = cx.debug_bounds("title") {
+                cx.simulate_click(bounds.center(), Modifiers::none());
+                cx.run_until_parked();
+                cx.simulate_input(name);
+                cx.simulate_keystrokes("escape");
+                rig.drain(cx);
+                stats.title_cancels += 1;
+            }
+        }
+        DesktopStep::TitlebarOpen => {
+            if let Some(bounds) = cx.debug_bounds("titlebar-open") {
+                cx.simulate_click(bounds.center(), Modifiers::none());
+                rig.drain(cx);
+                let _ = rig.close_extra_windows(cx);
+                stats.titlebar_opens += 1;
+                stats.reached_host_actions.insert(HostActionKind::OpenFile);
+            }
+        }
+        DesktopStep::TitlebarSave => {
+            if let Some(bounds) = cx.debug_bounds("titlebar-save") {
+                cx.simulate_click(bounds.center(), Modifiers::none());
+                rig.drain(cx);
+                stats.titlebar_saves += 1;
+            }
+        }
+        DesktopStep::TitlebarPrint => {
+            if let Some(bounds) = cx.debug_bounds("titlebar-print") {
+                cx.simulate_click(bounds.center(), Modifiers::none());
+                rig.drain(cx);
+                let _ = rig.dismiss_prompts(cx, "OK");
+                stats.titlebar_prints += 1;
+                stats.reached_host_actions.insert(HostActionKind::Print);
+            }
+        }
+        DesktopStep::ToggleAutoSave => {
+            if let Some(bounds) = cx.debug_bounds("header-autosave") {
+                let switch_pt = point(bounds.right() - px(14.0), bounds.center().y);
+                cx.simulate_click(switch_pt, Modifiers::none());
+                rig.drain(cx);
+                if rig.hosted.read_with(cx, |h, _| h.auto_save_enabled()) == Some(true) {
+                    rig.view.update(cx, |v, cx| {
+                        let _ = v.dispatch(EditorCommand::InsertText(" a".to_owned()), cx);
+                    });
+                    cx.run_until_parked();
+                    cx.background_executor
+                        .advance_clock(Duration::from_millis(1600));
+                    rig.drain(cx);
+                    stats.autosave_flushes += 1;
+                }
+            }
+        }
+        DesktopStep::DocumentsPanel(action) => {
+            rig.seed_recent_other();
+            if let Some(files_btn) = cx.debug_bounds("header-files") {
+                cx.simulate_click(files_btn.center(), Modifiers::none());
+                rig.drain(cx);
+                stats
+                    .reached_host_actions
+                    .insert(HostActionKind::OpenDocumentList);
+                stats.documents_panel_runs += 1;
+                match action {
+                    DocumentsPanelAction::SwitchTabsAndEscape => {
+                        if let Some(drive) = cx.debug_bounds("documents-tab-drive") {
+                            cx.simulate_click(drive.center(), Modifiers::none());
+                            cx.run_until_parked();
+                        }
+                        if let Some(recent) = cx.debug_bounds("documents-tab-recent") {
+                            cx.simulate_click(recent.center(), Modifiers::none());
+                            cx.run_until_parked();
+                        }
+                        cx.simulate_keystrokes("escape");
+                        rig.drain(cx);
+                    }
+                    DocumentsPanelAction::OpenRecentRow => {
+                        if let Some(row) = cx.debug_bounds("documents-recent-row-0") {
+                            cx.simulate_click(row.center(), Modifiers::none());
+                            rig.drain(cx);
+                            let _ = rig.close_extra_windows(cx);
+                        } else {
+                            cx.simulate_keystrokes("escape");
+                            rig.drain(cx);
+                        }
+                    }
+                    DocumentsPanelAction::RemoveRecentRow => {
+                        if let Some(remove) = cx.debug_bounds("documents-recent-remove-0") {
+                            cx.simulate_click(remove.center(), Modifiers::none());
+                            rig.drain(cx);
+                        }
+                        cx.simulate_keystrokes("escape");
+                        rig.drain(cx);
+                    }
+                    DocumentsPanelAction::ClearRecent => {
+                        if let Some(clear) = cx.debug_bounds("documents-clear-recent") {
+                            cx.simulate_click(clear.center(), Modifiers::none());
+                            rig.drain(cx);
+                        }
+                        cx.simulate_keystrokes("escape");
+                        rig.drain(cx);
+                    }
+                }
+            }
+        }
+        DesktopStep::HeaderThemeToggle => {
+            if let Some(btn) = cx.debug_bounds("header-theme") {
+                cx.simulate_click(btn.center(), Modifiers::none());
+                cx.run_until_parked();
+                cx.simulate_keystrokes("escape");
+                rig.drain(cx);
+            }
+        }
+        DesktopStep::OpenRecentAction { clear } => {
+            rig.seed_recent_other();
+            if *clear {
+                cx.update(|window, cx| {
+                    window.dispatch_action(Box::new(ClearRecentFiles), cx);
+                });
+            } else {
+                let path = SharedString::from(rig.other_path.to_string_lossy().into_owned());
+                cx.update(|window, cx| {
+                    window.dispatch_action(Box::new(OpenRecentFile(path)), cx);
+                });
+            }
+            rig.drain(cx);
+            let _ = rig.close_extra_windows(cx);
+            stats.open_recent_runs += 1;
+        }
+        DesktopStep::CompareDocuments => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(
+                        Command::Custom(SharedString::from(COMPARE_DOCUMENTS_ITEM_ID)),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            rig.drain(cx);
+            let _ = rig.dismiss_prompts(cx, "OK");
+            let _ = rig.close_extra_windows(cx);
+            stats.compare_runs += 1;
+        }
+        DesktopStep::CheckForUpdates => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(
+                        Command::Custom(SharedString::from(CHECK_FOR_UPDATES_ITEM_ID)),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            rig.drain(cx);
+            let _ = rig.dismiss_prompts(cx, "OK");
+            stats.update_checks += 1;
+        }
+        DesktopStep::PickImage => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(Command::Editor(EditorCommand::OpenInsertImage), window, cx);
+                });
+            });
+            rig.drain(cx);
+            stats.insert_images += 1;
+        }
+        DesktopStep::OpenUrl => {
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(
+                        Command::Host(HostAction::OpenUrl {
+                            url: "https://example.com/fuzz".to_owned(),
+                        }),
+                        window,
+                        cx,
+                    );
+                });
+            });
+            rig.drain(cx);
+            stats.reached_host_actions.insert(HostActionKind::OpenUrl);
+        }
+        DesktopStep::CloseDocumentGuard => {
+            // Make dirty first so CloseDocument exercises the real close-guard prompt and Cancel
+            // keeps the fuzz window open cleanly.
+            rig.view.update(cx, |v, cx| {
+                let _ = v.dispatch(EditorCommand::InsertText("!".to_owned()), cx);
+            });
+            rig.drain(cx);
+            cx.update(|window, cx| {
+                rig.shell.update(cx, |shell, cx| {
+                    shell.run(Command::Host(HostAction::CloseDocument), window, cx);
+                });
+            });
+            rig.drain(cx);
+            assert!(
+                cx.has_pending_prompt(),
+                "dirty CloseDocument must trigger close-guard prompt"
+            );
+            let _ = rig.dismiss_prompts(cx, "Cancel");
+            stats
+                .reached_host_actions
+                .insert(HostActionKind::CloseDocument);
+        }
+        DesktopStep::Escape => {
+            cx.simulate_keystrokes("escape");
+            rig.drain(cx);
+        }
+    }
+}
+
+fn run_desktop_sweep(cx: &mut TestAppContext, seeds: u64, steps_per_seed: usize) {
+    let docs: Vec<(InitialDoc, Vec<u8>)> = InitialDoc::ALL
+        .into_iter()
+        .map(|kind| (kind, kind.build()))
+        .collect();
+    let checker = PackageCheck::of(Target::default()).expect("default target package check");
+    let (rig, cx) = open_desktop_rig(cx, "desktop-fuzz-mac", OperatingSystem::Mac, &docs[1].1);
+    let desktop_caps = rig.hosted.read_with(cx, |h, _| h.host().capabilities());
+    let mut stats = DesktopSweepStats::default();
+
+    for seed in 0..seeds {
+        let (_, docx) = &docs[(seed as usize) % docs.len()];
+        rig.reset_document(cx, docx);
+        let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x2026_1221);
+        let mut trace = Vec::with_capacity(steps_per_seed);
+
+        assert_desktop_invariants(&rig, cx, seed, 0, &trace);
+
+        for step_idx in 0..steps_per_seed {
+            let step = generate_desktop_step(&mut rng, &rig, cx);
+            trace.push(step.clone());
+            execute_desktop_step(&rig, cx, &step, &mut stats);
+            assert_desktop_invariants(&rig, cx, seed, step_idx + 1, &trace);
+        }
+
+        // Save cleanly and validate both live bytes and persisted on-disk DOCX via PackageCheck.
+        cx.update(|window, cx| {
+            rig.shell.update(cx, |shell, cx| {
+                shell.run(Command::Editor(EditorCommand::SaveNow), window, cx);
+            });
+        });
+        rig.drain(cx);
+        if let Some(path) = rig.current_path(cx) {
+            rig.assert_valid_docx_file(&path, &checker, &format!("desktop-fuzz-seed-{seed}"));
+        }
+    }
+
+    // Mandatory runtime coverage gate across the desktop stateful fuzz sweep.
+    let missing_host_actions: Vec<HostActionKind> = HostActionKind::ALL
+        .into_iter()
+        .filter(|kind| desktop_caps.supports(*kind) && !stats.reached_host_actions.contains(kind))
+        .collect();
+    assert!(
+        missing_host_actions.is_empty(),
+        "Desktop stateful fuzzer did not reach all desktop HostActionKind::ALL variants: {missing_host_actions:?}\nstats={stats:?}"
+    );
+    assert!(stats.title_renames > 0, "expected title renames: {stats:?}");
+    assert!(stats.title_cancels > 0, "expected title cancels: {stats:?}");
+    assert!(
+        stats.titlebar_opens > 0,
+        "expected titlebar opens: {stats:?}"
+    );
+    assert!(
+        stats.titlebar_saves > 0,
+        "expected titlebar saves: {stats:?}"
+    );
+    assert!(
+        stats.titlebar_prints > 0,
+        "expected titlebar prints: {stats:?}"
+    );
+    assert!(
+        stats.autosave_flushes > 0,
+        "expected autosave flushes: {stats:?}"
+    );
+    assert!(
+        stats.documents_panel_runs > 0,
+        "expected Documents panel runs: {stats:?}"
+    );
+    assert!(
+        stats.open_recent_runs > 0,
+        "expected Open Recent runs: {stats:?}"
+    );
+    assert!(
+        stats.compare_runs > 0,
+        "expected Compare documents runs: {stats:?}"
+    );
+    assert!(
+        stats.update_checks > 0,
+        "expected Check for updates runs: {stats:?}"
+    );
+    assert!(
+        stats.insert_images > 0,
+        "expected Insert image runs: {stats:?}"
+    );
+}
+
+/// Fast deterministic desktop stateful fuzz sweep on the real macOS-mode `DesktopHost` stack
+/// (10 seeds x 40 steps, draining deferred GPUI tasks + export lanes after every step and
+/// asserting 100% coverage of desktop `HostActionKind::ALL` + desktop UI workflows).
+#[gpui::test]
+fn desktop_macos_stateful_fuzzer_default_sweep(cx: &mut TestAppContext) {
+    run_desktop_sweep(cx, 10, 40);
+}
+
+/// Deep configurable desktop stateful fuzz sweep:
+/// `DESKTOP_FUZZ_SEEDS=60 DESKTOP_FUZZ_STEPS=120 cargo test --test interaction desktop_macos_stateful_fuzzer_deep_sweep -- --ignored --nocapture`
+#[gpui::test]
+#[ignore = "deep desktop stateful fuzz sweep; configure with DESKTOP_FUZZ_SEEDS and DESKTOP_FUZZ_STEPS"]
+fn desktop_macos_stateful_fuzzer_deep_sweep(cx: &mut TestAppContext) {
+    let seeds = std::env::var("DESKTOP_FUZZ_SEEDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60);
+    let steps = std::env::var("DESKTOP_FUZZ_STEPS")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok())
+        .unwrap_or(120);
+    run_desktop_sweep(cx, seeds, steps);
 }

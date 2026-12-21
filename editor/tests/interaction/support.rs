@@ -7,17 +7,20 @@ use std::rc::Rc;
 
 use f_office::TextStory;
 use f_office_docx::blank::BlankDocument;
+use f_office_docx::package_check::PackageCheck;
 use f_office_docx::testing::word_2013_document;
 use f_office_editor::chrome::command::first_line_twips;
 use f_office_editor::chrome::{EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
-    Affinity, Alignment, EditPosition, EditRange, EditorCommand, EditorSession, Fragment, NodeKey,
-    NullHost, Selection, SourceDocument, StoryOffset, TextPlace, TextRange, TriState,
+    Affinity, Alignment, EditPosition, EditRange, EditorCommand, EditorSession, Fragment,
+    MeasurementUnit, NodeKey, NullHost, Selection, SourceDocument, StoryOffset, TextPlace,
+    TextRange, ThemeMode, TriState, ZoomLevel,
 };
-use f_office_editor::doc::load_native_system_fonts;
-use f_office_editor::host::{font_families, hosted_view, open_document};
+use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::EditorView;
+use f_office_fonts::FontDb;
 use f_office_opc::{Limits, write_new_package};
 use gpui::{
     Entity, Focusable as _, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, point, px,
@@ -541,4 +544,65 @@ pub fn assert_caret_is_session_selection(view: &Entity<EditorView>, cx: &mut Vis
             "the drawn caret is the session's selection"
         );
     });
+}
+
+/// Resets view settings (dialogs, find bar, paint format, compact chrome, ruler, zoom, theme,
+/// measurement unit), replaces the active session in `hosted` with `docx`, and returns keyboard
+/// focus to `view`.
+pub fn reset_hosted_document<H: AppHost>(
+    hosted: &Entity<HostedView<H>>,
+    view: &Entity<EditorView>,
+    fonts: &FontDb,
+    face_count: usize,
+    docx: &[u8],
+    cx: &mut VisualTestContext,
+) {
+    view.update(cx, |view, cx| {
+        let _ = view.dispatch(EditorCommand::CloseDialog, cx);
+        let _ = view.dispatch(EditorCommand::CloseFind, cx);
+        let _ = view.dispatch(EditorCommand::CancelPaintFormat, cx);
+        if view.session().view_state().compact_chrome {
+            let _ = view.dispatch(EditorCommand::ToggleCompactChrome, cx);
+        }
+        if !view.session().view_state().show_ruler {
+            let _ = view.dispatch(EditorCommand::ToggleRuler, cx);
+        }
+        let _ = view.dispatch(EditorCommand::SetZoom(ZoomLevel::Percent(100)), cx);
+        let _ = view.dispatch(EditorCommand::SetTheme(ThemeMode::System), cx);
+        let _ = view.dispatch(
+            EditorCommand::SetMeasurementUnit(MeasurementUnit::Inches),
+            cx,
+        );
+    });
+    let doc = DocSession::open_docx_bytes(fonts.clone(), face_count, docx, None)
+        .expect("fresh test document opens");
+    hosted.update(cx, |hosted, cx| {
+        hosted.replace_document(doc, 0.0, cx);
+    });
+    cx.update(|window, cx| {
+        let focus = view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    cx.run_until_parked();
+}
+
+/// Verifies `bytes` passes [`PackageCheck`] with 0 findings and reopens cleanly as a
+/// [`DocSession`], returning the reopened session for optional text-parity checks.
+pub fn verify_docx_package(
+    bytes: &[u8],
+    checker: &PackageCheck,
+    fonts: &FontDb,
+    face_count: usize,
+    label: &str,
+) -> DocSession {
+    let findings = checker
+        .check(bytes, &Limits::default())
+        .unwrap_or_else(|err| panic!("PackageCheck::check errored ({label}): {err:?}"));
+    assert!(
+        findings.is_empty(),
+        "PackageCheck found {} issue(s) ({label}): {findings:#?}",
+        findings.len()
+    );
+    DocSession::open_docx_bytes(fonts.clone(), face_count, bytes, None)
+        .unwrap_or_else(|err| panic!("reopening saved DOCX failed ({label}): {err:?}"))
 }

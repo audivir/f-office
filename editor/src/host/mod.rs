@@ -105,6 +105,10 @@ pub trait AppHost: DocHost + 'static {
         let _ = revision;
     }
 
+    /// Hears that the document session was replaced in place (for example on external reload),
+    /// starting cleanly at `revision`.
+    fn document_replaced(&mut self, _revision: DocumentRevision) {}
+
     /// Called right after [`Self::document_changed`] with access to `view` and `cx` so a host with
     /// local AutoSave can schedule or reset its debounced write timer.
     fn on_document_edited(
@@ -550,6 +554,7 @@ impl<H: AppHost> HostedView<H> {
             view.set_selection(anchor, focus, cx);
         });
         self.revision = self.view.read(cx).session().revision();
+        self.host.document_replaced(DocumentRevision(self.revision));
         self.faces = list_faces(self.view.read(cx).doc(), &self.fonts);
         self.stand_ins = list_stand_ins(self.view.read(cx), &self.fonts);
         self.drawing_font.take();

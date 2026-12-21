@@ -24,6 +24,7 @@ pub mod atomic;
 pub mod config;
 pub mod dialog;
 pub mod ipc;
+pub mod platform;
 pub mod print;
 pub mod redline;
 pub mod updater;
@@ -31,6 +32,7 @@ pub mod watcher;
 
 use std::future::{Future, ready};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -77,21 +79,23 @@ use self::config::{
     ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds,
     abbreviate_parent_dir, format_modified_time,
 };
-use self::print::{launch_print, write_temp_print_pdf};
+use self::platform::{DesktopPlatform, DesktopUpdateCheck, SystemDesktopPlatform};
 use self::redline::{
     COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
     redline_window_title, utc_iso8601_now,
 };
 use self::updater::{
-    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateCheckOutcome, UpdateConfig, UpdateError,
-    check_for_update, check_for_updates_item, current_install_kind, current_platform_target,
-    download_and_install_update, relaunch_installed_target, resolve_update_config,
+    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateCheckOutcome, check_for_updates_item,
+    current_platform_target, download_and_install_update, relaunch_installed_target,
 };
+#[cfg(test)]
+use self::updater::{UpdateConfig, UpdateError, check_for_update};
 use self::watcher::{
     DiskWatchState, ExternalChange, ExternalChangeAction, FileFingerprint, check_disk_change,
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
+use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{ChromeConfig, EditorShell, RecentDocument};
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
@@ -405,6 +409,8 @@ pub struct DesktopHost {
     pdf_lane: ExportLane,
     /// Shared persistent desktop configuration and recent files store.
     config: DesktopConfigStore,
+    /// Native OS side-effect boundary (file choosers, Save As, browser URLs, print, updates).
+    platform: Arc<dyn DesktopPlatform>,
     /// Guard preventing silent data loss when closing a dirty window.
     close_guard: CloseGuard,
     /// Opt-in per-window local AutoSave state machine (always OFF by default on open).
@@ -430,13 +436,13 @@ pub struct DesktopHost {
 }
 
 /// Builds the desktop app's [`ChromeConfig`] with the unified title bar, in-app Documents panel,
-/// and desktop-only menu commands.
+/// and desktop-only menu commands for the given `is_mac` platform convention.
 #[must_use]
-fn desktop_chrome_config() -> ChromeConfig {
+pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     let mut config = ChromeConfig::full();
     config.unified_titlebar = true;
     config.in_app_documents_panel = true;
-    if DesktopOs::current() == DesktopOs::MacOs {
+    if is_mac {
         config.menu_bar = false;
     }
     if let Err(error) = config.add_item(compare_documents_item()) {
@@ -450,6 +456,12 @@ fn desktop_chrome_config() -> ChromeConfig {
         ));
     }
     config
+}
+
+/// Builds the desktop app's [`ChromeConfig`] for the host operating system.
+#[must_use]
+fn desktop_chrome_config() -> ChromeConfig {
+    desktop_chrome_config_for(DesktopOs::current() == DesktopOs::MacOs)
 }
 
 impl DesktopHost {
@@ -494,6 +506,7 @@ impl DesktopHost {
             file_lane: ExportLane::new("file-lane"),
             pdf_lane: ExportLane::new("pdf-lane"),
             config,
+            platform: Arc::new(SystemDesktopPlatform),
             close_guard: CloseGuard::default(),
             autosave: AutoSaveState::default(),
             autosave_task: None,
@@ -505,6 +518,37 @@ impl DesktopHost {
             chrome_config: desktop_chrome_config(),
             on_first_frame: None,
         }
+    }
+
+    /// Injects a custom [`DesktopPlatform`] boundary (propagated to any child windows this host
+    /// opens via New Document, Open File, Open Recent, or Compare Documents).
+    #[must_use]
+    pub fn with_platform(mut self, platform: Arc<dyn DesktopPlatform>) -> Self {
+        self.platform = platform;
+        self
+    }
+
+    /// Overrides the desktop [`ChromeConfig`] (for example when testing macOS desktop layout on
+    /// Linux CI via [`crate::chrome::browser_keys::set_test_key_host`]).
+    #[must_use]
+    pub fn with_chrome_config(mut self, chrome_config: ChromeConfig) -> Self {
+        self.chrome_config = chrome_config;
+        self
+    }
+
+    /// Blocks until every job already queued on the file and PDF export lanes has finished,
+    /// allowing deterministic tests to flush background saves and PDF builds before asserting.
+    pub fn wait_for_exports(&mut self) {
+        let (file_tx, file_rx) = std::sync::mpsc::channel();
+        drop(self.file_lane.run(move || {
+            let _ = file_tx.send(());
+        }));
+        let _ = file_rx.recv();
+        let (pdf_tx, pdf_rx) = std::sync::mpsc::channel();
+        drop(self.pdf_lane.run(move || {
+            let _ = pdf_tx.send(());
+        }));
+        let _ = pdf_rx.recv();
     }
 
     /// Registers a one-shot callback invoked as soon as the first page of this window is drawn.
@@ -635,11 +679,12 @@ impl DesktopHost {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             return;
         }
-        open_window_with_config(
+        open_window_with_platform(
             &self.fonts,
             self.face_count,
             Some(path),
             self.config.clone(),
+            Arc::clone(&self.platform),
             cx,
         );
     }
@@ -817,6 +862,26 @@ pub fn open_window_with_config(
     config: DesktopConfigStore,
     cx: &mut App,
 ) {
+    open_window_with_platform(
+        fonts,
+        face_count,
+        path,
+        config,
+        Arc::new(SystemDesktopPlatform),
+        cx,
+    );
+}
+
+/// Opens the DOCX or legacy `.doc` file `path`, or a new document when it is none, in a new window
+/// of `cx` using the shared `config` store and injected `platform` OS boundary.
+pub fn open_window_with_platform(
+    fonts: &FontDb,
+    face_count: usize,
+    path: Option<PathBuf>,
+    config: DesktopConfigStore,
+    platform: Arc<dyn DesktopPlatform>,
+    cx: &mut App,
+) {
     let bytes = match path.as_deref().map(std::fs::read) {
         Some(Ok(bytes)) => bytes,
         Some(Err(error)) => return log_error(&format!("cannot read the file: {error}")),
@@ -840,6 +905,7 @@ pub fn open_window_with_config(
         title_override,
         bytes,
         config,
+        platform,
         cx,
     );
 }
@@ -854,9 +920,22 @@ pub fn open_window_from_bytes(
     config: DesktopConfigStore,
     cx: &mut App,
 ) {
-    open_window_with_bytes(fonts, face_count, None, Some(title), bytes, config, cx);
+    open_window_with_bytes(
+        fonts,
+        face_count,
+        None,
+        Some(title),
+        bytes,
+        config,
+        Arc::new(SystemDesktopPlatform),
+        cx,
+    );
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal window-open helper threading path, title override, bytes, config, and platform"
+)]
 fn open_window_with_bytes(
     fonts: &FontDb,
     face_count: usize,
@@ -864,6 +943,7 @@ fn open_window_with_bytes(
     title_override: Option<String>,
     bytes: Vec<u8>,
     config: DesktopConfigStore,
+    platform: Arc<dyn DesktopPlatform>,
     cx: &mut App,
 ) {
     let fingerprint = path
@@ -893,6 +973,7 @@ fn open_window_with_bytes(
     }
 
     let revision = DocumentRevision::of(doc.session());
+    let chrome_config = desktop_chrome_config_for(KeyHost::current(cx).is_mac());
     let mut host = DesktopHost::with_state(
         fonts.clone(),
         face_count,
@@ -900,7 +981,9 @@ fn open_window_with_bytes(
         revision,
         config,
         fingerprint,
-    );
+    )
+    .with_platform(platform)
+    .with_chrome_config(chrome_config);
     if let Some(title) = title_override {
         host.title = title;
     }
@@ -988,9 +1071,11 @@ impl DesktopHost {
         cx: &mut Context<HostedView<Self>>,
     ) {
         let suggested = self.suggested_file_name(extension);
-        let target = cx.prompt_for_new_path(&self.folder(), Some(&suggested));
+        let target = self
+            .platform
+            .prompt_save_path(&self.folder(), &suggested, cx);
         cx.spawn(async move |_, _| {
-            let Ok(Ok(Some(path))) = target.await else {
+            let Some(path) = target.await else {
                 return;
             };
             let written = bytes
@@ -1121,9 +1206,11 @@ impl DesktopHost {
     ) {
         let view = view.clone();
         let suggested = self.suggested_file_name("docx");
-        let target = cx.prompt_for_new_path(&self.folder(), Some(&suggested));
+        let target = self
+            .platform
+            .prompt_save_path(&self.folder(), &suggested, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = target.await else {
+            let Some(path) = target.await else {
                 if enable_auto_save {
                     let _ = this.update(cx, |hosted, cx| {
                         hosted.host_mut().autosave.on_save_as_finished(false);
@@ -1256,6 +1343,7 @@ impl DesktopHost {
         };
         let revision = job.revision();
         let made = outcome_of(revision, self.pdf_lane.run(move || job.run()));
+        let platform = Arc::clone(&self.platform);
         cx.spawn_in(window, async move |_, cx| {
             let pdf_bytes = match made.await.result {
                 Ok(bytes) => bytes,
@@ -1275,10 +1363,7 @@ impl DesktopHost {
             let title_for_file = title.clone();
             let launch_result = cx
                 .background_executor()
-                .spawn(async move {
-                    let pdf_path = write_temp_print_pdf(&title_for_file, &pdf_bytes)?;
-                    launch_print(&pdf_path)
-                })
+                .spawn(async move { platform.launch_print(&title_for_file, &pdf_bytes) })
                 .await;
             if let Err(error) = launch_result {
                 let _ = cx.update(|window, cx| {
@@ -1286,7 +1371,7 @@ impl DesktopHost {
                         window,
                         PromptLevel::Warning,
                         format!("Could not print \"{title}\""),
-                        error.to_string(),
+                        error,
                         cx,
                     );
                 });
@@ -1319,8 +1404,9 @@ impl DesktopHost {
             }
         };
         let dir = dialog::starting_directory(self.path.as_deref());
+        let platform = Arc::clone(&self.platform);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(revised_path) = dialog::pick_compare_docx_file(dir.as_deref()).await else {
+            let Some(revised_path) = platform.pick_compare_docx_file(dir).await else {
                 return;
             };
             let author = default_compare_author();
@@ -1340,12 +1426,14 @@ impl DesktopHost {
                     let title = redline_window_title(&original_title, &revised_path);
                     let _ = this.update(cx, |hosted, cx| {
                         let host = hosted.host();
-                        open_window_from_bytes(
+                        open_window_with_bytes(
                             &host.fonts,
                             host.face_count,
-                            title,
+                            None,
+                            Some(title),
                             output.docx,
                             host.config.clone(),
+                            Arc::clone(&host.platform),
                             cx,
                         );
                     });
@@ -1384,26 +1472,60 @@ impl DesktopHost {
     /// localized prompts for package-manager installs, up-to-date state, available updates
     /// (`Install & Restart` / `Later`), and verification or network failures.
     fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
-        let Some(install_kind) = current_install_kind() else {
-            show_desktop_notice(
-                window,
-                PromptLevel::Warning,
-                t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
-                "Could not locate the running F-Office executable.".to_owned(),
-                cx,
-            );
+        if self.update_check_in_flight {
             return;
-        };
-        let req = UpdateCheckRequest {
-            install_kind,
-            current_version: env!("CARGO_PKG_VERSION").to_owned(),
-            platform_target: current_platform_target(),
-            config_result: resolve_update_config(),
-            relaunch_after_install: true,
-        };
-        self.check_for_updates_with(req, window, cx);
+        }
+        self.update_check_in_flight = true;
+        let platform = Arc::clone(&self.platform);
+        let current_version = env!("CARGO_PKG_VERSION").to_owned();
+        let platform_target = current_platform_target();
+        let check_task = cx
+            .background_executor()
+            .spawn(async move { platform.check_for_update(&current_version, &platform_target) });
+
+        cx.spawn_in(window, async move |this, cx| {
+            let result = check_task.await;
+            let _ = this.update_in(cx, |hosted, window, cx| match result {
+                DesktopUpdateCheck::MissingInstall => {
+                    hosted.host_mut().update_check_in_flight = false;
+                    show_desktop_notice(
+                        window,
+                        PromptLevel::Warning,
+                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
+                        "Could not locate the running F-Office executable.".to_owned(),
+                        cx,
+                    );
+                }
+                DesktopUpdateCheck::ManagedByPackageManager {
+                    manager,
+                    upgrade_command,
+                    binary,
+                } => {
+                    hosted.host_mut().update_check_in_flight = false;
+                    show_managed_package_notice(manager, upgrade_command, &binary, window, cx);
+                }
+                DesktopUpdateCheck::Error(message) => {
+                    hosted.host_mut().update_check_in_flight = false;
+                    show_desktop_notice(
+                        window,
+                        PromptLevel::Warning,
+                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
+                        message,
+                        cx,
+                    );
+                }
+                DesktopUpdateCheck::Checked {
+                    install_kind,
+                    outcome,
+                } => {
+                    present_update_outcome(hosted, install_kind, outcome, true, window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
+    #[cfg(test)]
     fn check_for_updates_with(
         &mut self,
         req: UpdateCheckRequest,
@@ -1426,23 +1548,7 @@ impl DesktopHost {
             binary,
         } = install_kind
         {
-            let path_display = binary.display().to_string();
-            let title = t_fmt(
-                cx,
-                MessageKey::EditorUpdateManagedTitle,
-                &[("manager", Arg::Str(manager))],
-            )
-            .to_string();
-            let detail = t_fmt(
-                cx,
-                MessageKey::EditorUpdateManagedDetail,
-                &[
-                    ("path", Arg::Str(&path_display)),
-                    ("command", Arg::Str(upgrade_command)),
-                ],
-            )
-            .to_string();
-            show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
+            show_managed_package_notice(manager, upgrade_command, &binary, window, cx);
             return;
         }
 
@@ -1468,89 +1574,14 @@ impl DesktopHost {
         cx.spawn_in(window, async move |this, cx| {
             let outcome = check_task.await;
             let _ = this.update_in(cx, |hosted, window, cx| match outcome {
-                Ok(UpdateCheckOutcome::UpToDate { current_version }) => {
-                    hosted.host_mut().update_check_in_flight = false;
-                    let title = t(cx, MessageKey::EditorUpdateUpToDateTitle).to_string();
-                    let detail = t_fmt(
-                        cx,
-                        MessageKey::EditorUpdateUpToDateDetail,
-                        &[("version", Arg::Str(&current_version))],
-                    )
-                    .to_string();
-                    show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
-                }
-                Ok(UpdateCheckOutcome::Available(available)) => {
-                    let title = t(cx, MessageKey::EditorUpdateAvailableTitle).to_string();
-                    let detail = t_fmt(
-                        cx,
-                        MessageKey::EditorUpdateAvailableDetail,
-                        &[
-                            ("version", Arg::Str(&available.manifest.version)),
-                            ("current", Arg::Str(&available.current_version)),
-                        ],
-                    )
-                    .to_string();
-                    let install_btn = t(cx, MessageKey::EditorUpdateInstallAndRestart).to_string();
-                    let later_btn = t(cx, MessageKey::EditorUpdateLater).to_string();
-                    let buttons = [install_btn.as_str(), later_btn.as_str()];
-                    let answer =
-                        window.prompt(PromptLevel::Info, &title, Some(&detail), &buttons, cx);
-                    cx.spawn_in(window, async move |this, cx| {
-                        if answer.await.ok() != Some(0) {
-                            let _ = this.update(cx, |hosted, _| {
-                                hosted.host_mut().update_check_in_flight = false;
-                            });
-                            return;
-                        }
-                        let install_kind_bg = install_kind.clone();
-                        let install_result = cx
-                            .background_executor()
-                            .spawn(async move {
-                                download_and_install_update(&available, &install_kind_bg)
-                            })
-                            .await;
-                        let _ = this.update_in(cx, |hosted, window, cx| {
-                            hosted.host_mut().update_check_in_flight = false;
-                            match install_result {
-                                Ok(applied) => {
-                                    let relaunched = relaunch_after_install
-                                        && relaunch_installed_target(&install_kind).is_ok();
-                                    if relaunched {
-                                        request_quit(cx);
-                                    } else {
-                                        let done_title =
-                                            t(cx, MessageKey::EditorUpdateInstalledTitle)
-                                                .to_string();
-                                        let done_detail = t_fmt(
-                                            cx,
-                                            MessageKey::EditorUpdateInstalledDetail,
-                                            &[("version", Arg::Str(&applied.version))],
-                                        )
-                                        .to_string();
-                                        show_desktop_notice(
-                                            window,
-                                            PromptLevel::Info,
-                                            done_title,
-                                            done_detail,
-                                            cx,
-                                        );
-                                    }
-                                }
-                                Err(error) => {
-                                    show_desktop_notice(
-                                        window,
-                                        PromptLevel::Warning,
-                                        t(cx, MessageKey::EditorUpdateInstallFailedTitle)
-                                            .to_string(),
-                                        error.to_string(),
-                                        cx,
-                                    );
-                                }
-                            }
-                        });
-                    })
-                    .detach();
-                }
+                Ok(outcome) => present_update_outcome(
+                    hosted,
+                    install_kind,
+                    outcome,
+                    relaunch_after_install,
+                    window,
+                    cx,
+                ),
                 Err(error) => {
                     hosted.host_mut().update_check_in_flight = false;
                     show_desktop_notice(
@@ -1594,12 +1625,131 @@ impl DesktopHost {
 }
 
 /// Inputs for a desktop update check (factored out for deterministic offline localhost tests).
+#[cfg(test)]
 struct UpdateCheckRequest {
     install_kind: InstallKind,
     current_version: String,
     platform_target: String,
     config_result: Result<UpdateConfig, UpdateError>,
     relaunch_after_install: bool,
+}
+
+/// Shows the localized notice telling Linux `.deb`/`.rpm` users to update through `apt`/`dnf`.
+fn show_managed_package_notice(
+    manager: &str,
+    upgrade_command: &str,
+    binary: &Path,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let path_display = binary.display().to_string();
+    let title = t_fmt(
+        cx,
+        MessageKey::EditorUpdateManagedTitle,
+        &[("manager", Arg::Str(manager))],
+    )
+    .to_string();
+    let detail = t_fmt(
+        cx,
+        MessageKey::EditorUpdateManagedDetail,
+        &[
+            ("path", Arg::Str(&path_display)),
+            ("command", Arg::Str(upgrade_command)),
+        ],
+    )
+    .to_string();
+    show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
+}
+
+/// Presents the resolved up-to-date or available-update prompt on `window`.
+fn present_update_outcome(
+    hosted: &mut HostedView<DesktopHost>,
+    install_kind: InstallKind,
+    outcome: UpdateCheckOutcome,
+    relaunch_after_install: bool,
+    window: &mut Window,
+    cx: &mut Context<HostedView<DesktopHost>>,
+) {
+    match outcome {
+        UpdateCheckOutcome::UpToDate { current_version } => {
+            hosted.host_mut().update_check_in_flight = false;
+            let title = t(cx, MessageKey::EditorUpdateUpToDateTitle).to_string();
+            let detail = t_fmt(
+                cx,
+                MessageKey::EditorUpdateUpToDateDetail,
+                &[("version", Arg::Str(&current_version))],
+            )
+            .to_string();
+            show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
+        }
+        UpdateCheckOutcome::Available(available) => {
+            let title = t(cx, MessageKey::EditorUpdateAvailableTitle).to_string();
+            let detail = t_fmt(
+                cx,
+                MessageKey::EditorUpdateAvailableDetail,
+                &[
+                    ("version", Arg::Str(&available.manifest.version)),
+                    ("current", Arg::Str(&available.current_version)),
+                ],
+            )
+            .to_string();
+            let install_btn = t(cx, MessageKey::EditorUpdateInstallAndRestart).to_string();
+            let later_btn = t(cx, MessageKey::EditorUpdateLater).to_string();
+            let buttons = [install_btn.as_str(), later_btn.as_str()];
+            let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &buttons, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if answer.await.ok() != Some(0) {
+                    let _ = this.update(cx, |hosted, _| {
+                        hosted.host_mut().update_check_in_flight = false;
+                    });
+                    return;
+                }
+                let install_kind_bg = install_kind.clone();
+                let install_result = cx
+                    .background_executor()
+                    .spawn(async move { download_and_install_update(&available, &install_kind_bg) })
+                    .await;
+                let _ = this.update_in(cx, |hosted, window, cx| {
+                    hosted.host_mut().update_check_in_flight = false;
+                    match install_result {
+                        Ok(applied) => {
+                            let relaunched = relaunch_after_install
+                                && relaunch_installed_target(&install_kind).is_ok();
+                            if relaunched {
+                                request_quit(cx);
+                            } else {
+                                let done_title =
+                                    t(cx, MessageKey::EditorUpdateInstalledTitle).to_string();
+                                let done_detail = t_fmt(
+                                    cx,
+                                    MessageKey::EditorUpdateInstalledDetail,
+                                    &[("version", Arg::Str(&applied.version))],
+                                )
+                                .to_string();
+                                show_desktop_notice(
+                                    window,
+                                    PromptLevel::Info,
+                                    done_title,
+                                    done_detail,
+                                    cx,
+                                );
+                            }
+                        }
+                        Err(error) => {
+                            show_desktop_notice(
+                                window,
+                                PromptLevel::Warning,
+                                t(cx, MessageKey::EditorUpdateInstallFailedTitle).to_string(),
+                                error.to_string(),
+                                cx,
+                            );
+                        }
+                    }
+                });
+            })
+            .detach();
+        }
+    }
 }
 
 /// Shows a one-button informational or warning modal prompt on `window`.
@@ -1630,10 +1780,11 @@ async fn save_before_closing(
         let path = host.path.clone();
         let folder = host.folder();
         let suggested = host.suggested_file_name("docx");
+        let platform = Arc::clone(&host.platform);
         let file = DocxExportJob::capture(view.read(cx).session());
-        (path, folder, suggested, file)
+        (path, folder, suggested, platform, file)
     });
-    let Ok((existing_path, folder, suggested, file)) = prep else {
+    let Ok((existing_path, folder, suggested, platform, file)) = prep else {
         return false;
     };
     let file = match file {
@@ -1647,11 +1798,11 @@ async fn save_before_closing(
     let target_path = if let Some(path) = existing_path {
         path
     } else {
-        let Ok(prompt) = cx.update(|_, cx| cx.prompt_for_new_path(&folder, Some(&suggested)))
+        let Ok(prompt) = cx.update(|_, cx| platform.prompt_save_path(&folder, &suggested, cx))
         else {
             return false;
         };
-        let Ok(Ok(Some(chosen))) = prompt.await else {
+        let Some(chosen) = prompt.await else {
             return false;
         };
         chosen
@@ -1770,7 +1921,13 @@ pub fn request_quit(cx: &mut App) {
     if remaining.is_empty() {
         cx.quit();
     } else {
-        continue_quit_sequence(remaining, cx);
+        // Defer onto the next foreground turn so any active window/entity lease (for example
+        // when triggered via `File -> Quit` or Menu Search inside `EditorShell::run`) is released
+        // before `continue_quit_sequence` borrows each window to prompt for unsaved edits.
+        cx.spawn(async move |cx| {
+            cx.update(|cx| continue_quit_sequence(remaining, cx));
+        })
+        .detach();
     }
 }
 
@@ -2024,6 +2181,10 @@ impl AppHost for DesktopHost {
         self.saves.edited(revision);
     }
 
+    fn document_replaced(&mut self, revision: DocumentRevision) {
+        self.saves = ExportTracker::opened(revision);
+    }
+
     fn on_document_edited(
         &mut self,
         _revision: DocumentRevision,
@@ -2146,9 +2307,10 @@ impl AppHost for DesktopHost {
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
         let dir = dialog::starting_directory(self.path.as_deref());
+        let platform = Arc::clone(&self.platform);
         let view = view.clone();
         cx.spawn_in(window, async move |_, cx| {
-            let Some(path) = dialog::pick_image_file(dir.as_deref()).await else {
+            let Some(path) = platform.pick_image_file(dir).await else {
                 return;
             };
             let _ = view.update_in(cx, |view, window, cx| {
@@ -2189,20 +2351,22 @@ impl AppHost for DesktopHost {
         cx: &mut Context<HostedView<Self>>,
     ) -> bool {
         match action {
-            HostAction::OpenUrl { url } => cx.open_url(url),
+            HostAction::OpenUrl { url } => self.platform.open_url(url, cx),
             HostAction::NewDocument => {
-                open_window_with_config(
+                open_window_with_platform(
                     &self.fonts,
                     self.face_count,
                     None,
                     self.config.clone(),
+                    Arc::clone(&self.platform),
                     cx,
                 );
             }
             HostAction::OpenFile => {
                 let dir = dialog::starting_directory(self.path.as_deref());
+                let platform = Arc::clone(&self.platform);
                 cx.spawn(async move |this, cx| {
-                    let paths = dialog::pick_open_docx_files(dir.as_deref()).await;
+                    let paths = platform.pick_open_docx_files(dir).await;
                     if paths.is_empty() {
                         return;
                     }

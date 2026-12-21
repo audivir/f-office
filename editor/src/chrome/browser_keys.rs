@@ -95,18 +95,35 @@ pub struct KeyHost {
     pub browser: bool,
 }
 
-#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
 #[derive(Clone, Copy)]
 pub(crate) struct TestKeyHost(pub KeyHost);
 
-#[cfg(test)]
+#[cfg(not(target_family = "wasm"))]
 impl gpui::Global for TestKeyHost {}
+
+/// Overrides [`KeyHost::current`] for the given GPUI `App` (for example to exercise macOS
+/// native menus, `Cmd-*` bindings, and unified title bar layout on Linux CI).
+#[cfg(not(target_family = "wasm"))]
+#[doc(hidden)]
+pub fn set_test_key_host(cx: &mut App, host: KeyHost) {
+    cx.set_global(TestKeyHost(host));
+}
+
+/// Clears any [`set_test_key_host`] override on `cx`.
+#[cfg(not(target_family = "wasm"))]
+#[doc(hidden)]
+pub fn clear_test_key_host(cx: &mut App) {
+    if cx.has_global::<TestKeyHost>() {
+        let _ = cx.remove_global::<TestKeyHost>();
+    }
+}
 
 impl KeyHost {
     /// Where the editor runs now: in a browser in the WebAssembly build, else in the desktop app.
     #[must_use]
     pub fn current(cx: &App) -> KeyHost {
-        #[cfg(test)]
+        #[cfg(not(target_family = "wasm"))]
         if let Some(overridden) = cx.try_global::<TestKeyHost>() {
             return overridden.0;
         }

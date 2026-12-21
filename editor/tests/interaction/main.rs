@@ -7,6 +7,7 @@
 mod clipboard;
 mod command_contract;
 mod delete_and_backspace;
+mod desktop_rig;
 #[path = "../common/documents.rs"]
 mod documents;
 mod enter_and_tab;

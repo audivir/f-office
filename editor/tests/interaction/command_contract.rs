@@ -6,32 +6,43 @@
 //! Windows/macOS shortcut drift can slip through.
 
 use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
+use f_office_docx::Target;
+use f_office_docx::package_check::PackageCheck;
 use f_office_editor::chrome::browser_keys::KeyHost;
 use f_office_editor::chrome::command::Command;
-use f_office_editor::chrome::command_table::{Quit, TopMenu, key_bindings, row_with_id, rows};
+use f_office_editor::chrome::command_table::{
+    ClearRecentFiles, OpenRecentFile, Quit, TopMenu, key_bindings, row_with_id, rows,
+};
 use f_office_editor::chrome::dialogs::{menu_matches, shortcut_sections};
 use f_office_editor::chrome::rulers::Handle;
 use f_office_editor::chrome::toolbar::ToolbarGroup;
-use f_office_editor::chrome::{ChromeConfig, EditorShell, bind_keys};
+use f_office_editor::chrome::{ChromeConfig, ChromeTarget as _, EditorShell, bind_keys};
 use f_office_editor::clipboard::PasteKind;
 use f_office_editor::contract::{
     Alignment, BorderStyle, BuiltInStyle, CaretMove, DocHost, EditorCommand, HostAction,
-    HostCapabilities, LineSpacingPreset, MeasurementUnit, NumberingChoice, SyncStatus, ThemeMode,
-    UiDialog, ZoomLevel,
+    HostActionKind, HostCapabilities, LineSpacingPreset, MeasurementUnit, NumberingChoice,
+    SyncStatus, ThemeMode, UiDialog, ZoomLevel,
 };
-use f_office_editor::doc::{DocSession, load_native_system_fonts};
+use f_office_editor::doc::load_native_system_fonts;
+use f_office_editor::host::desktop::platform::TempUpdateBehavior;
+use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
+use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::{EditorView, INPUT_SHORTCUTS, KeyAction, PageMenuItem, editing_key};
 use f_office_fonts::FontDb;
 use gpui::{
     ClipboardItem, Context, CursorStyle, Entity, Focusable as _, Keystroke, Modifiers,
-    OperatingSystem, TestAppContext, VisualTestContext, Window, point, px, size,
+    OperatingSystem, SharedString, TestAppContext, VisualTestContext, Window, point, px, size,
 };
 
+use crate::desktop_rig::open_desktop_rig;
 use crate::support::{
-    built, linked, open_shell, place_caret, plain, select, selection, text, typed,
+    built, linked, open_shell, place_caret, plain, reset_hosted_document, secondary_key, select,
+    selection, text, typed,
 };
 
 /// Recording host that claims full capabilities so every host action and file-picker command
@@ -178,33 +189,7 @@ fn reset_shell_document(
     fonts: &FontDb,
     face_count: usize,
 ) {
-    // Close any open dialog and reset view toggles to defaults before loading fresh doc.
-    rig.view.update(cx, |view, cx| {
-        let _ = view.dispatch(EditorCommand::CloseDialog, cx);
-        let _ = view.dispatch(EditorCommand::CancelPaintFormat, cx);
-        if view.session().view_state().compact_chrome {
-            let _ = view.dispatch(EditorCommand::ToggleCompactChrome, cx);
-        }
-        if !view.session().view_state().show_ruler {
-            let _ = view.dispatch(EditorCommand::ToggleRuler, cx);
-        }
-        let _ = view.dispatch(EditorCommand::SetZoom(ZoomLevel::Percent(100)), cx);
-        let _ = view.dispatch(EditorCommand::SetTheme(ThemeMode::System), cx);
-        let _ = view.dispatch(
-            EditorCommand::SetMeasurementUnit(MeasurementUnit::Inches),
-            cx,
-        );
-    });
-    let doc =
-        DocSession::open_docx_bytes(fonts.clone(), face_count, docx, None).expect("fresh doc");
-    rig.hosted.update(cx, |hosted, cx| {
-        hosted.replace_document(doc, 0.0, cx);
-    });
-    cx.update(|window, cx| {
-        let focus = rig.view.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-    });
-    cx.run_until_parked();
+    reset_hosted_document(&rig.hosted, &rig.view, fonts, face_count, docx, cx);
 }
 
 fn run_shell_command(shell: &Entity<EditorShell>, cx: &mut VisualTestContext, command: Command) {
@@ -214,13 +199,17 @@ fn run_shell_command(shell: &Entity<EditorShell>, cx: &mut VisualTestContext, co
     cx.run_until_parked();
 }
 
-/// Prepares non-default preconditions for commands that would otherwise be a no-op (for example
-/// setting zoom to 125% before testing `zoom:100`, or placing the caret inside a table for table
-/// commands), so EVERY command in `command_table::rows()` must produce an observable effect.
-fn prepare_for_command(rig: &RecordedShell, cx: &mut VisualTestContext, command: &Command) {
+/// Prepares non-default preconditions on `view` for commands that would otherwise be a no-op (for
+/// example setting zoom to 125% before testing `zoom:100`, or placing the caret inside a table for
+/// table commands), so EVERY command in `command_table::rows()` must produce an observable effect.
+fn prepare_for_command_on_view(
+    view: &Entity<EditorView>,
+    cx: &mut VisualTestContext,
+    command: &Command,
+) {
     use EditorCommand as E;
     let dispatch = |cmd: EditorCommand, cx: &mut VisualTestContext| {
-        rig.view.update(cx, |view, cx| {
+        view.update(cx, |view, cx| {
             let _ = view.dispatch(cmd, cx);
         });
         cx.run_until_parked();
@@ -272,7 +261,7 @@ fn prepare_for_command(rig: &RecordedShell, cx: &mut VisualTestContext, command:
         Command::Editor(E::PasteFormatting) => {
             dispatch(E::ToggleBold, cx);
             dispatch(E::CopyFormatting, cx);
-            select(&rig.view, cx, 6, 10);
+            select(view, cx, 6, 10);
         }
         Command::Editor(E::ClearFormatting) => {
             dispatch(E::ToggleBold, cx);
@@ -288,6 +277,10 @@ fn prepare_for_command(rig: &RecordedShell, cx: &mut VisualTestContext, command:
         }
         _ => {}
     }
+}
+
+fn prepare_for_command(rig: &RecordedShell, cx: &mut VisualTestContext, command: &Command) {
+    prepare_for_command_on_view(&rig.view, cx, command);
 }
 
 fn is_table_command(command: &Command) -> bool {
@@ -382,6 +375,31 @@ fn every_command_table_row_has_real_observable_effect_in_shell(cx: &mut TestAppC
             row.id, row.label
         );
     }
+
+    // Exercise the non-menu HostActions (OpenDocumentList, RenameDocument, ConnectAgent, OpenUrl)
+    // and assert 100% coverage of `HostActionKind::ALL` across the full-capability host contract.
+    for extra in [
+        HostAction::OpenDocumentList,
+        HostAction::RenameDocument {
+            title: "Renamed Contract".to_owned(),
+        },
+        HostAction::ConnectAgent,
+        HostAction::OpenUrl {
+            url: "https://example.com".to_owned(),
+        },
+    ] {
+        run_shell_command(&rig.shell, cx, Command::Host(extra));
+    }
+    let reached: HashSet<HostActionKind> =
+        rig.actions.borrow().iter().map(HostAction::kind).collect();
+    let missing: Vec<HostActionKind> = HostActionKind::ALL
+        .into_iter()
+        .filter(|kind| !reached.contains(kind))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "HostActionKind::ALL coverage gate failed on RecordingHost; unreached variants: {missing:?}"
+    );
 }
 
 /// Exercises every right-click [`PageMenuItem`] (text selection, link, table) on the real
@@ -796,5 +814,611 @@ fn google_docs_ux_quick_wins_in_real_shell(cx: &mut TestAppContext) {
     assert!(
         after_shift_pgdn.end > after_pgdn.start && after_shift_pgdn.start == after_pgdn.start,
         "Shift+PageDown extends selection downward: {after_shift_pgdn:?}"
+    );
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct DesktopShellSnapshot {
+    revision: u64,
+    sync_status: SyncStatus,
+    selection: std::ops::Range<usize>,
+    view_state: f_office_editor::contract::EditorViewState,
+    has_copied_formatting: bool,
+    clipboard: Option<String>,
+    doc_focused: bool,
+    open_docx_calls: usize,
+    compare_docx_calls: usize,
+    insert_image_calls: usize,
+    save_paths: usize,
+    opened_urls: usize,
+    printed: usize,
+    update_checks: usize,
+    windows: usize,
+    pending_prompt: bool,
+}
+
+fn desktop_snapshot(
+    rig: &crate::desktop_rig::DesktopRig,
+    cx: &mut VisualTestContext,
+) -> DesktopShellSnapshot {
+    let (revision, view_state, has_copied_formatting) = rig.view.read_with(cx, |view, _| {
+        let s = view.session();
+        (
+            s.revision(),
+            s.view_state().clone(),
+            s.has_copied_formatting(),
+        )
+    });
+    let sync_status = rig.hosted.read_with(cx, |h, _| h.host().sync_status());
+    let plat = rig.platform.snapshot();
+    DesktopShellSnapshot {
+        revision,
+        sync_status,
+        selection: selection(&rig.view, cx),
+        view_state,
+        has_copied_formatting,
+        clipboard: cx.read_from_clipboard().and_then(|item| item.text()),
+        doc_focused: cx.update(|window, cx| rig.view.read(cx).focus_handle(cx).is_focused(window)),
+        open_docx_calls: plat.open_docx_calls,
+        compare_docx_calls: plat.compare_docx_calls,
+        insert_image_calls: plat.insert_image_calls,
+        save_paths: plat.save_paths.len(),
+        opened_urls: plat.opened_urls.len(),
+        printed: plat.printed.len(),
+        update_checks: plat.update_checks.len(),
+        windows: cx.windows().len(),
+        pending_prompt: cx.has_pending_prompt(),
+    }
+}
+
+/// Mandatory 100% desktop coverage gate on the real `EditorShell -> HostedView<DesktopHost> ->
+/// EditorView` stack under macOS desktop `KeyHost` + `TempDesktopPlatform`.
+///
+/// Fails CI immediately if a new desktop-supported `command_table::rows()` entry, a new
+/// `HostActionKind` variant, or a new desktop custom menu item is added without being reached.
+#[gpui::test]
+fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestAppContext) {
+    let prose_docx = plain(&["alpha beta gamma"]);
+    let table_docx = built(&[
+        EditorCommand::InsertTable { rows: 2, cols: 2 },
+        typed("cell"),
+    ]);
+    let checker = PackageCheck::of(Target::default()).expect("default target package check");
+    let (rig, cx) = open_desktop_rig(
+        cx,
+        "desktop-contract-mac",
+        OperatingSystem::Mac,
+        &prose_docx,
+    );
+
+    assert!(
+        cx.debug_bounds("unified-titlebar").is_some(),
+        "macOS desktop must render the unified title bar"
+    );
+    assert!(
+        cx.debug_bounds("unified-menu-bar").is_none(),
+        "macOS desktop must omit the in-window menu bar row when native menus are active"
+    );
+
+    let desktop_caps = rig.hosted.read_with(cx, |h, _| h.host().capabilities());
+    let mut reached_command_ids: BTreeSet<String> = BTreeSet::new();
+    let mut reached_host_actions: HashSet<HostActionKind> = HashSet::new();
+    let mut reached_custom_ids: BTreeSet<String> = BTreeSet::new();
+
+    // 1. Every desktop-supported `command_table::rows()` entry on real DesktopHost.
+    for row in rows() {
+        if row.id == "hideMenus" {
+            // `ToggleCompactChrome` is intentionally disabled on macOS desktop (`menu_bar == false`);
+            // covered by `desktop_linux_unified_titlebar_and_compact_chrome_contract`.
+            continue;
+        }
+        if let Command::Host(ref action) = row.command
+            && !desktop_caps.supports(action.kind())
+        {
+            continue;
+        }
+
+        let docx = if is_table_command(&row.command) {
+            &table_docx
+        } else {
+            &prose_docx
+        };
+        rig.reset_document(cx, docx);
+        if is_table_command(&row.command) {
+            place_caret(&rig.view, cx, 1);
+        } else {
+            select(&rig.view, cx, 0, 5);
+        }
+        prepare_for_command_on_view(&rig.view, cx, &row.command);
+
+        // SaveNow, CloseDocument, and Quit need a dirty document so SaveNow clears `modified`
+        // and CloseDocument/Quit exercise the real Save / Don't Save / Cancel guard prompt.
+        let needs_dirty_guard = matches!(
+            row.command,
+            Command::Host(HostAction::CloseDocument) | Command::Quit
+        );
+        if needs_dirty_guard || matches!(row.command, Command::Editor(EditorCommand::SaveNow)) {
+            rig.view.update(cx, |v, cx| {
+                let _ = v.dispatch(EditorCommand::InsertText("!".to_owned()), cx);
+            });
+            rig.drain(cx);
+        }
+
+        let before = desktop_snapshot(&rig, cx);
+        let save_count_before = rig.platform.snapshot().save_paths.len();
+        cx.update(|window, cx| {
+            rig.shell
+                .update(cx, |shell, cx| shell.run(row.command.clone(), window, cx));
+        });
+        rig.drain(cx);
+        let after = desktop_snapshot(&rig, cx);
+
+        assert_ne!(
+            before, after,
+            "desktop command `{}` ({}) produced NO observable effect on real DesktopHost",
+            row.id, row.label
+        );
+
+        // Verify export payloads actually landed on disk cleanly.
+        if matches!(
+            row.command,
+            Command::Host(
+                HostAction::DownloadDocx
+                    | HostAction::ExportDocx
+                    | HostAction::ExportPdf
+                    | HostAction::ExportText
+                    | HostAction::ExportMarkdown
+            )
+        ) {
+            let plat = rig.platform.snapshot();
+            assert!(
+                plat.save_paths.len() > save_count_before,
+                "export `{}` must prompt for a save path",
+                row.id
+            );
+            let saved_path = plat
+                .save_paths
+                .last()
+                .and_then(Option::as_ref)
+                .expect("TempDesktopPlatform returned save path");
+            let bytes = std::fs::read(saved_path).unwrap_or_else(|err| {
+                panic!(
+                    "export `{}` did not write {}: {err}",
+                    row.id,
+                    saved_path.display()
+                )
+            });
+            assert!(!bytes.is_empty(), "export `{}` wrote empty file", row.id);
+            match row.command {
+                Command::Host(HostAction::ExportPdf) => {
+                    assert!(bytes.starts_with(b"%PDF-"), "PDF export header");
+                }
+                Command::Host(HostAction::DownloadDocx | HostAction::ExportDocx) => {
+                    rig.assert_valid_docx_file(saved_path, &checker, row.id.as_ref());
+                }
+                _ => {}
+            }
+        }
+
+        if needs_dirty_guard {
+            assert!(
+                cx.has_pending_prompt(),
+                "`{}` must open the unsaved-changes guard prompt",
+                row.id
+            );
+            assert_eq!(rig.dismiss_prompts(cx, "Cancel"), 1);
+            assert!(
+                cx.windows().contains(&rig.main_window),
+                "cancelling `{}` guard must keep the main window open",
+                row.id
+            );
+        } else if matches!(row.command, Command::Host(HostAction::About)) {
+            assert!(cx.has_pending_prompt(), "About must open info prompt");
+            assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+        }
+        let _ = rig.dismiss_prompts(cx, "OK");
+        let _ = rig.close_extra_windows(cx);
+
+        reached_command_ids.insert(row.id.to_string());
+        if let Command::Host(ref action) = row.command {
+            reached_host_actions.insert(action.kind());
+        }
+    }
+
+    // 2. Header title box: click + type + Escape cancels; click + type + Enter renames on disk
+    //    and schedules deferred macOS native menu refresh without a double-lease panic.
+    rig.reset_document(cx, &prose_docx);
+    let initial_title = rig.current_title(cx);
+    let title_bounds = cx.debug_bounds("title").expect("title box visible");
+    cx.simulate_click(title_bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_input("discarded-title");
+    cx.simulate_keystrokes("escape");
+    rig.drain(cx);
+    assert_eq!(
+        rig.current_title(cx),
+        initial_title,
+        "Escape in title box must cancel rename"
+    );
+
+    let title_bounds = cx.debug_bounds("title").expect("title box visible");
+    cx.simulate_click(title_bounds.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes(&secondary_key("secondary-a"));
+    cx.simulate_input("contract-renamed");
+    cx.simulate_keystrokes("enter");
+    rig.drain(cx);
+    assert_eq!(
+        rig.current_title(cx),
+        "contract-renamed",
+        "Enter in title box must commit HostAction::RenameDocument"
+    );
+    let renamed_path = rig.current_path(cx).expect("renamed document has path");
+    assert!(
+        renamed_path.is_file(),
+        "renamed file must exist on disk at {}",
+        renamed_path.display()
+    );
+    reached_host_actions.insert(HostActionKind::RenameDocument);
+
+    // 3. Unified title bar buttons: Open, Save, Print, AutoSave toggle + debounce flush, Folder,
+    //    Theme.
+    let open_before = rig.platform.snapshot().open_docx_calls;
+    let open_btn = cx
+        .debug_bounds("titlebar-open")
+        .expect("titlebar-open visible");
+    cx.simulate_click(open_btn.center(), Modifiers::none());
+    rig.drain(cx);
+    assert_eq!(rig.platform.snapshot().open_docx_calls, open_before + 1);
+    assert!(
+        rig.close_extra_windows(cx) >= 1,
+        "titlebar-open must open the picked DOCX in a desktop window"
+    );
+
+    // Edit and save via titlebar-save.
+    rig.view.update(cx, |v, cx| {
+        let _ = v.dispatch(EditorCommand::InsertText(" saved-via-btn".to_owned()), cx);
+    });
+    rig.drain(cx);
+    let save_btn = cx
+        .debug_bounds("titlebar-save")
+        .expect("titlebar-save visible");
+    cx.simulate_click(save_btn.center(), Modifiers::none());
+    rig.drain(cx);
+    let current_path = rig.current_path(cx).expect("active path after save");
+    rig.assert_valid_docx_file(&current_path, &checker, "titlebar-save");
+
+    // Print via titlebar-print.
+    let printed_before = rig.platform.snapshot().printed.len();
+    let print_btn = cx
+        .debug_bounds("titlebar-print")
+        .expect("titlebar-print visible");
+    cx.simulate_click(print_btn.center(), Modifiers::none());
+    rig.drain(cx);
+    assert_eq!(rig.platform.snapshot().printed.len(), printed_before + 1);
+
+    // Local AutoSave switch: default OFF -> click ON -> edit -> advance debounce timer -> saved ->
+    // click OFF.
+    assert_eq!(
+        rig.hosted.read_with(cx, |h, _| h.auto_save_enabled()),
+        Some(false)
+    );
+    let autosave_bounds = cx
+        .debug_bounds("header-autosave")
+        .expect("header-autosave visible");
+    let switch_pt = point(
+        autosave_bounds.right() - px(14.0),
+        autosave_bounds.center().y,
+    );
+    cx.simulate_click(switch_pt, Modifiers::none());
+    rig.drain(cx);
+    assert_eq!(
+        rig.hosted.read_with(cx, |h, _| h.auto_save_enabled()),
+        Some(true),
+        "clicking AutoSave switch turns local AutoSave ON"
+    );
+    rig.view.update(cx, |v, cx| {
+        let _ = v.dispatch(EditorCommand::InsertText(" autosaved".to_owned()), cx);
+    });
+    cx.run_until_parked();
+    cx.background_executor
+        .advance_clock(Duration::from_millis(1600));
+    rig.drain(cx);
+    rig.assert_valid_docx_file(&current_path, &checker, "autosave-debounce");
+    cx.simulate_click(switch_pt, Modifiers::none());
+    rig.drain(cx);
+    assert_eq!(
+        rig.hosted.read_with(cx, |h, _| h.auto_save_enabled()),
+        Some(false),
+        "clicking AutoSave switch again turns local AutoSave OFF"
+    );
+
+    // Header Folder button (`HostAction::OpenDocumentList`) -> in-app Documents panel actions.
+    rig.seed_recent_other();
+    let files_btn = cx
+        .debug_bounds("header-files")
+        .expect("header-files visible");
+    cx.simulate_click(files_btn.center(), Modifiers::none());
+    rig.drain(cx);
+    assert!(
+        rig.shell.read_with(cx, |s, _| s.documents_panel_open()),
+        "header-files must open the in-app Documents panel"
+    );
+    reached_host_actions.insert(HostActionKind::OpenDocumentList);
+
+    // Switch Drive tab & back to Recent tab.
+    let drive_tab = cx
+        .debug_bounds("documents-tab-drive")
+        .expect("Drive tab visible");
+    cx.simulate_click(drive_tab.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("documents-drive-pane").is_some());
+    let recent_tab = cx
+        .debug_bounds("documents-tab-recent")
+        .expect("Recent tab visible");
+    cx.simulate_click(recent_tab.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("documents-recent-list").is_some());
+
+    // Open a recent document row -> opens child window and closes panel.
+    let row0 = cx
+        .debug_bounds("documents-recent-row-0")
+        .expect("recent row 0 visible");
+    cx.simulate_click(row0.center(), Modifiers::none());
+    rig.drain(cx);
+    assert!(!rig.shell.read_with(cx, |s, _| s.documents_panel_open()));
+    let _ = rig.close_extra_windows(cx);
+
+    // Reopen panel -> remove one recent entry without deleting disk file -> Clear recent -> Escape.
+    rig.seed_recent_other();
+    let files_btn = cx
+        .debug_bounds("header-files")
+        .expect("header-files visible");
+    cx.simulate_click(files_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    let remove0 = cx
+        .debug_bounds("documents-recent-remove-0")
+        .expect("remove button visible");
+    cx.simulate_click(remove0.center(), Modifiers::none());
+    rig.drain(cx);
+    assert!(
+        rig.other_path.is_file(),
+        "removing from recent files must never delete the file on disk"
+    );
+    if let Some(clear_btn) = cx.debug_bounds("documents-clear-recent") {
+        cx.simulate_click(clear_btn.center(), Modifiers::none());
+        rig.drain(cx);
+    }
+    assert!(cx.debug_bounds("documents-empty").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!rig.shell.read_with(cx, |s, _| s.documents_panel_open()));
+
+    // Header Theme button opens & Escape dismisses cleanly.
+    let theme_btn = cx
+        .debug_bounds("header-theme")
+        .expect("header-theme visible");
+    cx.simulate_click(theme_btn.center(), Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    // 4. `File -> Open Recent` actions (`OpenRecentFile`, `ClearRecentFiles`).
+    rig.seed_recent_other();
+    let other_str = SharedString::from(rig.other_path.to_string_lossy().into_owned());
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(OpenRecentFile(other_str)), cx);
+    });
+    rig.drain(cx);
+    assert!(
+        rig.close_extra_windows(cx) >= 1,
+        "OpenRecentFile action must open the target recent document"
+    );
+    cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ClearRecentFiles), cx);
+    });
+    rig.drain(cx);
+    assert!(
+        rig.hosted
+            .read_with(cx, |h, _| h.recent_documents().is_empty()),
+        "ClearRecentFiles action must empty recent documents"
+    );
+
+    // 5. Desktop custom menu items: Compare documents… and Check for updates…
+    let compare_before = rig.platform.snapshot().compare_docx_calls;
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Custom(SharedString::from(COMPARE_DOCUMENTS_ITEM_ID)),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert_eq!(
+        rig.platform.snapshot().compare_docx_calls,
+        compare_before + 1
+    );
+    assert!(
+        rig.close_extra_windows(cx) >= 1,
+        "Compare documents… must open a redline child window"
+    );
+    reached_custom_ids.insert(COMPARE_DOCUMENTS_ITEM_ID.to_owned());
+
+    let updates_before = rig.platform.snapshot().update_checks.len();
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Custom(SharedString::from(CHECK_FOR_UPDATES_ITEM_ID)),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert_eq!(
+        rig.platform.snapshot().update_checks.len(),
+        updates_before + 1
+    );
+    assert!(cx.has_pending_prompt(), "Up-to-date update prompt shown");
+    assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+
+    // Also verify package-manager-managed update path via TempDesktopPlatform.
+    rig.platform
+        .set_update_behavior(TempUpdateBehavior::ManagedByPackageManager {
+            manager: "apt",
+            upgrade_command: "sudo apt update && sudo apt upgrade f-office",
+            binary: std::path::PathBuf::from("/usr/bin/f-office"),
+        });
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Custom(SharedString::from(CHECK_FOR_UPDATES_ITEM_ID)),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert!(cx.has_pending_prompt(), "Managed apt update prompt shown");
+    assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+    rig.platform
+        .set_update_behavior(TempUpdateBehavior::UpToDate);
+    reached_custom_ids.insert(CHECK_FOR_UPDATES_ITEM_ID.to_owned());
+
+    // 6. `HostAction::OpenUrl` via hyperlink PageMenuItem::OpenLink.
+    rig.reset_document(cx, &linked("click here", 0..5, "https://example.com"));
+    place_caret(&rig.view, cx, 2);
+    let urls_before = rig.platform.snapshot().opened_urls.len();
+    cx.update(|window, cx| {
+        rig.view.update(cx, |view, cx| {
+            view.run_page_menu_item(
+                PageMenuItem::OpenLink("https://example.com".to_owned()),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    let plat = rig.platform.snapshot();
+    assert_eq!(plat.opened_urls.len(), urls_before + 1);
+    assert_eq!(
+        plat.opened_urls.last().map(String::as_str),
+        Some("https://example.com")
+    );
+    reached_host_actions.insert(HostActionKind::OpenUrl);
+
+    // 7. Non-desktop HostActions (`Share`, `ConnectAgent`, `MoveToTrash`): verify capability is
+    //    false and direct dispatch is a safe non-panicking no-op.
+    for action in [
+        HostAction::Share,
+        HostAction::ConnectAgent,
+        HostAction::MoveToTrash,
+    ] {
+        assert!(!desktop_caps.supports(action.kind()));
+        cx.update(|window, cx| {
+            rig.hosted.update(cx, |hosted, cx| {
+                hosted.host_action(action, window, cx);
+            });
+        });
+        rig.drain(cx);
+    }
+
+    // 8. MANDATORY 100% RUNTIME COVERAGE GATE:
+    //    - Every desktop-supported `command_table::rows()` ID (except Linux-only `hideMenus`)
+    //    - Every desktop-supported `HostActionKind::ALL` variant
+    //    - Every custom item registered in `DesktopHost::chrome_config()`
+    let missing_rows: Vec<&str> = rows()
+        .iter()
+        .filter(|row| row.id != "hideMenus")
+        .filter(|row| match &row.command {
+            Command::Host(action) => desktop_caps.supports(action.kind()),
+            _ => true,
+        })
+        .filter(|row| !reached_command_ids.contains(row.id.as_ref()))
+        .map(|row| row.id.as_ref())
+        .collect();
+    assert!(
+        missing_rows.is_empty(),
+        "Desktop command_table 100% coverage gate failed; unreached command IDs: {missing_rows:?}"
+    );
+
+    let missing_host_actions: Vec<HostActionKind> = HostActionKind::ALL
+        .into_iter()
+        .filter(|kind| desktop_caps.supports(*kind) && !reached_host_actions.contains(kind))
+        .collect();
+    assert!(
+        missing_host_actions.is_empty(),
+        "Desktop HostActionKind::ALL 100% coverage gate failed; unreached desktop variants: {missing_host_actions:?}"
+    );
+
+    let registered_custom: Vec<String> = rig.hosted.read_with(cx, |h, _| {
+        h.chrome_config()
+            .custom_items()
+            .iter()
+            .map(|item| item.id.to_string())
+            .collect()
+    });
+    let missing_custom: Vec<&str> = registered_custom
+        .iter()
+        .filter(|id| !reached_custom_ids.contains(id.as_str()))
+        .map(String::as_str)
+        .collect();
+    assert!(
+        missing_custom.is_empty(),
+        "Desktop custom menu item 100% coverage gate failed; unreached custom IDs: {missing_custom:?}"
+    );
+}
+
+/// Verifies Linux desktop unified title bar + slim menu bar row + `ToggleCompactChrome`
+/// (`hideMenus`), completing 100% `command_table::rows()` coverage across macOS + Linux desktop.
+#[gpui::test]
+fn desktop_linux_unified_titlebar_and_compact_chrome_contract(cx: &mut TestAppContext) {
+    let (rig, cx) = open_desktop_rig(
+        cx,
+        "desktop-contract-linux",
+        OperatingSystem::Linux,
+        &plain(&["Linux desktop menu bar"]),
+    );
+    assert!(
+        cx.debug_bounds("unified-titlebar").is_some(),
+        "Linux desktop must render unified title bar"
+    );
+    assert!(
+        cx.debug_bounds("unified-menu-bar").is_some(),
+        "Linux desktop must render slim menu bar below unified title bar"
+    );
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Editor(EditorCommand::ToggleCompactChrome),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert!(
+        cx.debug_bounds("unified-titlebar").is_some(),
+        "compact chrome on Linux must NEVER hide the window title bar"
+    );
+    assert!(
+        cx.debug_bounds("unified-menu-bar").is_none(),
+        "compact chrome on Linux must collapse the slim menu bar row"
+    );
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Editor(EditorCommand::ToggleCompactChrome),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert!(
+        cx.debug_bounds("unified-menu-bar").is_some(),
+        "toggling compact chrome again restores the slim menu bar row"
     );
 }

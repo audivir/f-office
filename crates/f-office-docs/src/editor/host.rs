@@ -40,6 +40,64 @@ pub enum HostActionKind {
     OpenUrl,
 }
 
+impl HostActionKind {
+    /// Every [`HostActionKind`] discriminant in declaration order.
+    ///
+    /// A compile-time exhaustive `match` guarantees that adding a new variant fails compilation
+    /// until `ALL` is updated, keeping capability tables and runtime coverage gates exhaustive by
+    /// construction.
+    pub const ALL: [Self; 16] = [
+        Self::OpenDocumentList,
+        Self::NewDocument,
+        Self::OpenFile,
+        Self::RenameDocument,
+        Self::Share,
+        Self::ConnectAgent,
+        Self::DownloadDocx,
+        Self::ExportPdf,
+        Self::ExportDocx,
+        Self::ExportText,
+        Self::ExportMarkdown,
+        Self::Print,
+        Self::MoveToTrash,
+        Self::CloseDocument,
+        Self::About,
+        Self::OpenUrl,
+    ];
+
+    /// Exhaustive declaration-order index matching [`Self::ALL`].
+    const fn ordinal(self) -> usize {
+        match self {
+            Self::OpenDocumentList => 0,
+            Self::NewDocument => 1,
+            Self::OpenFile => 2,
+            Self::RenameDocument => 3,
+            Self::Share => 4,
+            Self::ConnectAgent => 5,
+            Self::DownloadDocx => 6,
+            Self::ExportPdf => 7,
+            Self::ExportDocx => 8,
+            Self::ExportText => 9,
+            Self::ExportMarkdown => 10,
+            Self::Print => 11,
+            Self::MoveToTrash => 12,
+            Self::CloseDocument => 13,
+            Self::About => 14,
+            Self::OpenUrl => 15,
+        }
+    }
+}
+
+const _: () = {
+    let mut slice: &[HostActionKind] = &HostActionKind::ALL;
+    let mut index = 0;
+    while let Some((first, rest)) = slice.split_first() {
+        assert!(first.ordinal() == index);
+        slice = rest;
+        index += 1;
+    }
+};
+
 /// Action forwarded from the editor chrome or canvas to the hosting shell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HostAction {
