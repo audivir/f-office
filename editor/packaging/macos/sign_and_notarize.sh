@@ -164,8 +164,12 @@ if [[ ! -L "$MOUNT_DIR/Applications" || "$(readlink "$MOUNT_DIR/Applications")" 
   echo "error: mounted DMG missing /Applications symlink" >&2
   exit 1
 fi
-if [[ ! -f "$MOUNT_DIR/.background/background.png" ]]; then
-  echo "error: mounted DMG missing .background/background.png" >&2
+if [[ ! -f "$MOUNT_DIR/.DS_Store" ]]; then
+  echo "error: mounted DMG missing .DS_Store" >&2
+  exit 1
+fi
+if [[ ! -f "$MOUNT_DIR/.background/background.tiff" && ! -f "$MOUNT_DIR/.background/background.png" ]]; then
+  echo "error: mounted DMG missing .background/background.{tiff,png}" >&2
   exit 1
 fi
 if [[ ! -f "$MOUNT_DIR/.VolumeIcon.icns" ]]; then

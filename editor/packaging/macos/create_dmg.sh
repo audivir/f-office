@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Builds the default macOS drag-and-drop installer DMG for F-Office:
-#   - Stages F-Office.app, /Applications symlink, hidden .background/background.png (Retina
-#     1200x800 @ 144 DPI -> 600x400 pt), and custom .VolumeIcon.icns into a temporary UDRW DMG.
-#   - Styles the Finder window via AppleScript (600x400, icon view, 128 px icons, F-Office.app
-#     left and Applications right flanking the background drag arrow), falling back gracefully
-#     when Finder GUI is unavailable (e.g. headless SSH or non-GUI CI).
-#   - Converts the styled UDRW DMG to a compressed read-only UDZO (zlib-level=9) image.
+#   - Combines 520x320 (@1x) + 1040x640 (@2x) backgrounds into a Retina multi-representation
+#     .background/background.tiff via macOS `tiffutil -cathidpicheck` (falling back to the 1x PNG
+#     if `tiffutil` is unavailable).
+#   - Stages F-Office.app, /Applications symlink, hidden .background/, and custom .VolumeIcon.icns
+#     into a temporary UDRW DMG, then writes a deterministic `.DS_Store` (520x320 window, 96 px
+#     icons at (140, 155) and (380, 155), v2 Alias to the background image) via pure-Python
+#     `ds_store.py` — zero Finder AppleScript, works identically over headless SSH and GUI macOS.
+#   - Converts the UDRW DMG to a compressed read-only UDZO (zlib-level=9) image.
 #
 # Usage:
 #   bash editor/packaging/macos/create_dmg.sh \
@@ -22,7 +24,9 @@ APP_PATH="$1"
 DMG_PATH="$2"
 VOL_NAME="${3:-F-Office}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BG_IMAGE="$SCRIPT_DIR/dmg_background.png"
+BG_1X="$SCRIPT_DIR/dmg_background.png"
+BG_2X="$SCRIPT_DIR/dmg_background@2x.png"
+DS_STORE_PY="$SCRIPT_DIR/ds_store.py"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "error: create_dmg.sh must run on macOS" >&2
@@ -32,8 +36,8 @@ if [[ ! -d "$APP_PATH" ]]; then
   echo "error: app bundle not found: $APP_PATH" >&2
   exit 1
 fi
-if [[ ! -f "$BG_IMAGE" ]]; then
-  echo "error: DMG background image not found: $BG_IMAGE" >&2
+if [[ ! -f "$BG_1X" || ! -f "$BG_2X" ]]; then
+  echo "error: DMG background images not found: $BG_1X and $BG_2X" >&2
   exit 1
 fi
 
@@ -54,7 +58,14 @@ trap cleanup EXIT
 mkdir -p "$STAGING/.background" "$MOUNT_DIR"
 cp -R "$APP_PATH" "$STAGING/F-Office.app"
 ln -s /Applications "$STAGING/Applications"
-cp "$BG_IMAGE" "$STAGING/.background/background.png"
+
+if command -v tiffutil >/dev/null 2>&1; then
+  tiffutil -cathidpicheck "$BG_1X" "$BG_2X" -out "$STAGING/.background/background.tiff"
+  BG_REL=".background/background.tiff"
+else
+  cp "$BG_1X" "$STAGING/.background/background.png"
+  BG_REL=".background/background.png"
+fi
 
 APP_ICNS="$APP_PATH/Contents/Resources/F-Office.icns"
 if [[ -f "$APP_ICNS" ]]; then
@@ -79,34 +90,11 @@ if command -v chflags >/dev/null 2>&1; then
   chflags hidden "$MOUNT_DIR/.background" 2>/dev/null || true
 fi
 
-# Style the Finder window (non-fatal fallback when running without a GUI Finder session).
-if command -v osascript >/dev/null 2>&1; then
-  if ! osascript <<EOF
-tell application "Finder"
-  tell disk "$VOL_NAME"
-    open
-    set current view of container window to icon view
-    set toolbar visible of container window to false
-    set statusbar visible of container window to false
-    set the bounds of container window to {200, 120, 800, 520}
-    set viewOptions to the icon view options of container window
-    set arrangement of viewOptions to not arranged
-    set icon size of viewOptions to 128
-    set background picture of viewOptions to file ".background:background.png"
-    set position of item "F-Office.app" of container window to {165, 185}
-    set position of item "Applications" of container window to {435, 185}
-    close
-    open
-    update without registering applications
-    delay 1
-    close
-  end tell
-end tell
-EOF
-  then
-    echo "note: Finder AppleScript styling unavailable (headless environment); keeping clean DMG layout" >&2
-  fi
-fi
+# Write deterministic Finder .DS_Store directly from mounted HFS+ inodes (no AppleScript).
+python3 "$DS_STORE_PY" \
+  --mount "$MOUNT_DIR" \
+  --volname "$VOL_NAME" \
+  --bg "$BG_REL"
 
 sync
 if ! hdiutil detach "$MOUNT_DIR" -quiet; then
