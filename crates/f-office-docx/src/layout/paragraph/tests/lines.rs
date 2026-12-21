@@ -545,37 +545,28 @@ fn places_a_grid_line_with_space_after_using_held_grid_box() {
 
 #[test]
 fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
-    // Single lines of the fake font at 12 pt (40 dots ascent, 10 dots descent, exact single = 50
-    // dots) on a 312-twip grid (130.00 dots, entered at 129.9988 dots in RoundedDown4096ths)
-    // with `w:after="1"` (0.417 dots) vs `w:after="5"` (2.083 dots) vs `w:after="0"`:
-    // - extra = (129.9988 - 50) / 2 = 39.9994 dots -> round = 40.
-    // - at after = 0: eff_whole = 130, baseline = 40 + (130 - 50)/2 = 80 -> 300 + 80 = 380.
-    // - at after = 1 (0.417 dots): steps+after = 130.416 -> 130, extra+after = 40.416 -> 40,
-    //   eff_whole = 130, baseline = 80.
-    // - at after = 2 (0.833 dots): steps+after = 130.832 -> 131, extra+after = 40.832 -> 41,
-    //   eff_whole = 130, baseline = 80.
-    // Now on pitch = 313 twips (130.4167 dots, extra = 40.208 dots):
-    // - at after = 0: whole = 130, baseline = 80.
-    // - at after = 1 (0.417 dots): steps+after = 130.833 -> 131, extra+after = 40.625 -> 41,
-    //   eff_whole = 131 - (41 - 40) = 130.
-    // - at after = 3 (1.250 dots): steps+after = 131.667 -> 132, extra+after = 41.458 -> 41,
-    //   eff_whole = 132 - (41 - 40) = 131, baseline = 40 + half_away(81/2) = 81 (moves +1 dot!).
+    // At 300 dpi (4.8 twips/dot), 12 pt of the fake font has 40 dots ascent and 10 dots descent
+    // (single = 50 dots). On pitch = 310 twips (64.583 dots, extra = 7.292 -> 7):
+    // - after = 0: eff_whole = 65, baseline = 40 + 8 = 48 -> 300 + 48 = 348.
+    // - after = 2 twips (0.417 dots): steps + after = 65.000 -> 65, extra + after = 7.708 -> 8,
+    //   eff_whole = 65 - (8 - 7) = 64, baseline = 40 + 7 = 47 -> 300 + 47 = 347.
     let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
     let make = |after: u32| {
         let body = format!(
-            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="313"/></w:sectPr>"#
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="310"/></w:sectPr>"#
         );
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
         at(&list, 'a').1
     };
-    assert_eq!(make(0), 380);
-    assert_eq!(make(3), 381);
+    assert_eq!(make(0), 348);
+    assert_eq!(make(2), 347);
 
-    // `atLeast` above the grid pitch holds space after against `min` and `extra_below`:
-    // min = 400 twips (166.667 dots), pitch = 312 twips (130.00 dots), single = 50 dots ->
-    // extra = 40.00 dots, below = 10 dots. At after = 0 -> 167 - 40 - 10 = 117 (300 + 117 = 417).
-    // At after = 4 twips (1.667 dots) -> min + after = 168.333 (168), extra + after = 41.667 (42),
-    // 168 - 42 - 10 = 116 (300 + 116 = 416).
+    // `atLeast` above the grid pitch holds space after against `min` and `extra`:
+    // min = 400 twips (83.333 dots), pitch = 312 twips (65.00 dots), single = 50 dots ->
+    // extra = 7.500 dots, below = 10 dots.
+    // - after = 0: 83 - (65 - 48) = 66 -> 300 + 66 = 366.
+    // - after = 5 twips (1.042 dots): min + after = 84.375 -> 84, extra + after = 8.542 -> 9,
+    //   84 - 9 - 10 = 65 -> 300 + 65 = 365.
     let make_at_least = |after: u32| {
         let body = format!(
             r#"<w:p><w:pPr><w:spacing w:line="400" w:lineRule="atLeast" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
@@ -583,8 +574,8 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
         at(&list, 'a').1
     };
-    assert_eq!(make_at_least(0), 417);
-    assert_eq!(make_at_least(4), 416);
+    assert_eq!(make_at_least(0), 366);
+    assert_eq!(make_at_least(5), 365);
 }
 
 #[test]
