@@ -299,7 +299,10 @@ fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
 
 fn skip_xstz(data: &[u8], pos: usize) -> Option<usize> {
     let cch = usize::from(read_u16(data, pos, "xstz cch").ok()?);
-    let next = pos.checked_add(2)?.checked_add(cch.checked_mul(2)?)?.checked_add(2)?;
+    let next = pos
+        .checked_add(2)?
+        .checked_add(cch.checked_mul(2)?)?
+        .checked_add(2)?;
     (next <= data.len()).then_some(next)
 }
 
@@ -383,15 +386,7 @@ fn emit_plain_segment(
         let props = doc.chpx.props_at(pc.fc, p_grp);
         if cur_props.as_ref() != Some(&props) {
             if let Some(prev) = cur_props.take() {
-                flush_styled_run(
-                    xml,
-                    doc,
-                    &prev,
-                    &run_chars,
-                    para_istd,
-                    state,
-                    in_main_story,
-                );
+                flush_styled_run(xml, doc, &prev, &run_chars, para_istd, state, in_main_story);
                 run_chars.clear();
             }
             cur_props = Some(props);
@@ -399,15 +394,7 @@ fn emit_plain_segment(
         run_chars.push(pc);
     }
     if let Some(last) = cur_props {
-        flush_styled_run(
-            xml,
-            doc,
-            &last,
-            &run_chars,
-            para_istd,
-            state,
-            in_main_story,
-        );
+        flush_styled_run(xml, doc, &last, &run_chars, para_istd, state, in_main_story);
     }
 }
 

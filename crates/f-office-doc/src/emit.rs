@@ -284,9 +284,7 @@ fn emit_header_footer_parts(
         // is added to the header or footer.
         if chars.len() >= 2
             && chars.last().is_some_and(|pc| pc.ch == '\r')
-            && chars
-                .get(chars.len() - 2)
-                .is_some_and(|pc| pc.ch == '\r')
+            && chars.get(chars.len() - 2).is_some_and(|pc| pc.ch == '\r')
         {
             chars.pop();
         }
@@ -1042,11 +1040,7 @@ fn emit_list_level(xml: &mut String, lvl: &ListLevel, fonts: &FontTable, styles:
     xml.push_str("</w:lvl>");
 }
 
-fn build_styles_xml(
-    styles: &StyleSheet,
-    fonts: &FontTable,
-    numbering: &NumberingTable,
-) -> String {
+fn build_styles_xml(styles: &StyleSheet, fonts: &FontTable, numbering: &NumberingTable) -> String {
     let mut xml = String::with_capacity(2048);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
     let _ = write!(xml, "<w:styles xmlns:w=\"{W_NS}\">");

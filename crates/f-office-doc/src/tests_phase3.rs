@@ -337,3 +337,258 @@ fn handles_corrupt_and_adversarial_odraw_records_without_panicking() -> Result<(
     assert!(xml.contains("Safe"));
     Ok(())
 }
+
+#[test]
+fn emits_para_mark_rpr_tabs_frame_auto_spacing_and_section_controls() -> Result<(), String> {
+    let mut papx = Vec::new();
+    // sprmPChgTabsPapx (0xC60D): 0 del, 1 add at 1440 twips right-aligned with dot leader (jc=2, tlc=1 -> 0x0A)
+    papx.extend_from_slice(&0xC60Du16.to_le_bytes());
+    papx.push(5); // cb
+    papx.push(0); // cDel
+    papx.push(1); // cAdd
+    papx.extend_from_slice(&1440i16.to_le_bytes());
+    papx.push(0x0A);
+    // sprmPFBeforeAuto (0x245B), sprmPFAfterAuto (0x245C), sprmPFContextualSpacing (0x246D)
+    papx.extend_from_slice(&[0x5B, 0x24, 1, 0x5C, 0x24, 1, 0x6D, 0x24, 1]);
+    // Frame: sprmPPc (0x261B = 0x60), sprmPDxaAbs (-4 = center), sprmPDyaAbs (1 -> y=0), sprmPWr (2 = around)
+    papx.extend_from_slice(&[
+        0x1B, 0x26, 0x60, 0x18, 0x84, 0xFC, 0xFF, 0x19, 0x84, 0x01, 0x00, 0x23, 0x24, 2,
+    ]);
+
+    let mut sepx = Vec::new();
+    // sprmSFTitlePage (0x300A=1), sprmSFPgnRestart (0x3011=1), sprmSPgnStart97 (0x501C=5),
+    // sprmSDyaLinePitch (0x9031=360), sprmSClm (0x5032=2 lines), sprmSDyaTop (0x9023=-1440 exact)
+    sepx.extend_from_slice(&[0x0A, 0x30, 1, 0x11, 0x30, 1]);
+    sepx.extend_from_slice(&0x501Cu16.to_le_bytes());
+    sepx.extend_from_slice(&5u16.to_le_bytes());
+    sepx.extend_from_slice(&0x9031u16.to_le_bytes());
+    sepx.extend_from_slice(&360u16.to_le_bytes());
+    sepx.extend_from_slice(&0x5032u16.to_le_bytes());
+    sepx.extend_from_slice(&2u16.to_le_bytes());
+    sepx.extend_from_slice(&0x9023u16.to_le_bytes());
+    sepx.extend_from_slice(&(-1440i16).to_le_bytes());
+
+    let mut dop = vec![0u8; 16];
+    if let Some(b0) = dop.first_mut() {
+        *b0 = 0x01; // fFacingPages -> evenAndOddHeaders
+    }
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"Hello\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.papx_runs = vec![crate::builder::PapxSpec {
+        rel_start: 0,
+        rel_end: 6,
+        istd: 0,
+        grpprl: papx,
+    }];
+    // Paragraph mark '\r' at offset 5 gets 18 half-pt (9pt) font size
+    b.chpx_runs = vec![ChpxSpec {
+        rel_start: 5,
+        rel_end: 6,
+        grpprl: vec![0x43, 0x4A, 18, 0],
+    }];
+    b.sections = vec![crate::builder::SectionSpec {
+        cp_end: 6,
+        grpprl: sepx,
+    }];
+    b.extra = ExtraStories {
+        raw_tables: vec![(31, dop)],
+        ..Default::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    let settings = read_part(&docx, "word/settings.xml")?;
+    for needle in [
+        "<w:tab w:val=\"right\" w:leader=\"dot\" w:pos=\"1440\"/>",
+        "w:beforeAutospacing=\"1\"",
+        "w:afterAutospacing=\"1\"",
+        "<w:contextualSpacing/>",
+        "w:xAlign=\"center\"",
+        "w:y=\"0\"",
+        "<w:rPr><w:sz w:val=\"18\"/></w:rPr>",
+        "w:top=\"-1440\"",
+        "<w:pgNumType w:start=\"5\"/>",
+        "<w:titlePg/>",
+        "<w:docGrid w:type=\"lines\" w:linePitch=\"360\"/>",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    assert!(settings.contains("<w:evenAndOddHeaders/>"), "{settings}");
+    Ok(())
+}
+
+#[test]
+fn resolves_toggle_inversion_multi_para_fields_and_form_dropdown() -> Result<(), String> {
+    // Style 1 ("CapsStyle") sets caps=On; run applies sprmCFCaps(0x81 = invert) -> <w:caps w:val="0"/>.
+    let style_chpx = vec![0x3B, 0x08, 1];
+    let run_chpx_invert = vec![0x3B, 0x08, 0x81];
+
+    // Multi-paragraph TOC field spanning paragraph 1 -> paragraph 2, followed by FORMDROPDOWN in para 3.
+    let text = b"\x13TOC \\o \"1-3\"\x14Line1\rLine2\x15\r\x13FORMDROPDOWN \x01\x15\r";
+    let pic_char_off = text
+        .iter()
+        .position(|&c| c == 0x01)
+        .ok_or("missing pic char")?;
+
+    // Build NilPICFAndBinData (68 bytes) + FFData (iType=2 dropdown, iRes=25 -> wDef=0 -> "Don").
+    let mut data_stream = vec![0u8; 68];
+    data_stream.extend_from_slice(&0xFFFF_FFFFu32.to_le_bytes()); // version
+    let bits: u16 = 0x8000 | (25 << 2) | 2; // hasListBox | iRes=25 | iType=2
+    data_stream.extend_from_slice(&bits.to_le_bytes());
+    data_stream.extend_from_slice(&0u16.to_le_bytes()); // cch
+    data_stream.extend_from_slice(&0u16.to_le_bytes()); // hps
+    // xstzName = ""
+    data_stream.extend_from_slice(&[0, 0, 0, 0]);
+    // wDef = 0
+    data_stream.extend_from_slice(&0u16.to_le_bytes());
+    // 5 empty xstz (format, help, stat, entryMcr, exitMcr)
+    for _ in 0..5 {
+        data_stream.extend_from_slice(&[0, 0, 0, 0]);
+    }
+    // hsttbDropList: fExtend=0xFFFF, cData=2, cbExtra=0, ["Don", "Dona"]
+    data_stream.extend_from_slice(&[0xFF, 0xFF, 2, 0, 0, 0]);
+    data_stream.extend_from_slice(&3u16.to_le_bytes());
+    for u in "Don".encode_utf16() {
+        data_stream.extend_from_slice(&u.to_le_bytes());
+    }
+    data_stream.extend_from_slice(&4u16.to_le_bytes());
+    for u in "Dona".encode_utf16() {
+        data_stream.extend_from_slice(&u.to_le_bytes());
+    }
+
+    let mut b = DocBuilder::default();
+    b.styles.push(crate::builder::StyleSpec {
+        name: "CapsStyle".to_owned(),
+        is_paragraph: true,
+        based_on: Some(0),
+        next: None,
+        papx: Vec::new(),
+        chpx: style_chpx,
+    });
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(text.to_vec()),
+        prc_grpprl: None,
+    });
+    b.papx_runs = vec![crate::builder::PapxSpec {
+        rel_start: 0,
+        rel_end: u32::try_from(text.len()).unwrap_or(0),
+        istd: 1,
+        grpprl: Vec::new(),
+    }];
+    let pic_off_u32 = u32::try_from(pic_char_off).unwrap_or(0);
+    b.chpx_runs = vec![
+        ChpxSpec {
+            rel_start: 14,
+            rel_end: 19,
+            grpprl: run_chpx_invert,
+        },
+        ChpxSpec {
+            rel_start: pic_off_u32,
+            rel_end: pic_off_u32 + 1,
+            grpprl: chpx_inline_pic(0),
+        },
+    ];
+    b.extra = ExtraStories {
+        data_stream,
+        ..Default::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    assert!(
+        xml.contains("<w:instrText xml:space=\"preserve\">TOC \\o &quot;1-3&quot;</w:instrText>"),
+        "TOC instruction must not leak into visible text: {xml}"
+    );
+    assert!(
+        xml.contains("<w:caps w:val=\"0\"/>"),
+        "ToggleOperand 0x81 must invert style caps: {xml}"
+    );
+    assert!(
+        xml.contains(">Don</w:t>"),
+        "FORMDROPDOWN must emit selected FFData item: {xml}"
+    );
+    Ok(())
+}
+
+#[test]
+fn reads_partial_trailing_cfb_sector_and_huge_papx_table_props() -> Result<(), String> {
+    // Build a 1-row 2-cell table whose properties live out-of-line in Data via sprmPHugePapx (0x6646).
+    let mut huge = Vec::new();
+    // sprmTDefTable (0xD608): 2 cells, centers = [-108, 2000, 4000]
+    let mut tdef = Vec::new();
+    tdef.push(2);
+    for c in [-108i16, 2000, 4000] {
+        tdef.extend_from_slice(&c.to_le_bytes());
+    }
+    tdef.resize(tdef.len() + 40, 0); // 2 x 20-byte TC80
+    huge.extend_from_slice(&0xD608u16.to_le_bytes());
+    let cb_tdef = u16::try_from(tdef.len() + 1).unwrap_or(0);
+    huge.extend_from_slice(&cb_tdef.to_le_bytes());
+    huge.extend_from_slice(&tdef);
+    // sprmTTableWidth (0xF614, spra=7 -> 3-byte operand): fts=3 (dxa), w=4108
+    huge.extend_from_slice(&[0x14, 0xF6, 3]);
+    huge.extend_from_slice(&4108u16.to_le_bytes());
+    // sprmTFAutofit (0x3615 = 0 fixed)
+    huge.extend_from_slice(&[0x15, 0x36, 0]);
+    // sprmTCellPaddingDefault (0xD634): itc 0..1, grfbrc=0x0A (left+right), fts=3, w=108
+    huge.extend_from_slice(&[0x34, 0xD6, 6, 0, 1, 0x0A, 3]);
+    huge.extend_from_slice(&108u16.to_le_bytes());
+
+    let mut data_stream = Vec::new();
+    let huge_cb = u16::try_from(huge.len()).unwrap_or(0);
+    data_stream.extend_from_slice(&huge_cb.to_le_bytes());
+    data_stream.extend_from_slice(&huge);
+
+    let mut row_papx = vec![0x16, 0x24, 1, 0x17, 0x24, 1]; // fInTable + fTtp
+    row_papx.extend_from_slice(&0x6646u16.to_le_bytes());
+    row_papx.extend_from_slice(&0u32.to_le_bytes()); // offset 0 in Data
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"A\x07B\x07\x07".to_vec()),
+        prc_grpprl: None,
+    });
+    b.papx_runs = vec![
+        crate::builder::PapxSpec {
+            rel_start: 0,
+            rel_end: 4,
+            istd: 0,
+            grpprl: vec![0x16, 0x24, 1],
+        },
+        crate::builder::PapxSpec {
+            rel_start: 4,
+            rel_end: 5,
+            istd: 0,
+            grpprl: row_papx,
+        },
+    ];
+    b.extra = ExtraStories {
+        data_stream,
+        ..Default::default()
+    };
+
+    let mut doc_bytes = b.build();
+    // Trim trailing zero padding inside the final sector to exercise partial-sector tolerance.
+    while doc_bytes.len() > 1024
+        && doc_bytes.last() == Some(&0)
+        && (doc_bytes.len() - 512) % 512 != 128
+    {
+        doc_bytes.pop();
+    }
+
+    let docx = to_docx(&doc_bytes).map_err(|e| e.to_string())?;
+    let xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:tblW w:w=\"4108\" w:type=\"dxa\"/>",
+        "<w:tblInd w:w=\"0\" w:type=\"dxa\"/>",
+        "<w:tblLayout w:type=\"fixed\"/>",
+        "<w:left w:w=\"108\" w:type=\"dxa\"/>",
+    ] {
+        assert!(xml.contains(needle), "missing {needle} in {xml}");
+    }
+    Ok(())
+}
