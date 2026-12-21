@@ -2723,7 +2723,7 @@ pub enum NestedPercentWidth {
     /// columns leave.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     Implied,
 }
 quirk!(NestedPercentWidth: AskedWidths, Implied);
