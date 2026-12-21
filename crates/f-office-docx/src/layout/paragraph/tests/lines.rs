@@ -535,7 +535,11 @@ fn places_a_grid_line_with_space_after_using_held_grid_box() {
     ] {
         let target = on_base_with(|profile| profile.with_variant(variant));
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
-        assert_eq!((at(&list, 'a').1, at(&list, 'b').1), expected, "{variant:?}");
+        assert_eq!(
+            (at(&list, 'a').1, at(&list, 'b').1),
+            expected,
+            "{variant:?}"
+        );
     }
 }
 

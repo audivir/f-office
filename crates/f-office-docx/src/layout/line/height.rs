@@ -2983,7 +2983,8 @@ fn steps_parts(
         };
         box_steps - in_steps_parts(device.dots(box_whole), 0)
     };
-    let bottom = steps + after_parts - in_steps_parts(parts - above, 0) - in_steps_parts(baseline, 0);
+    let bottom =
+        steps + after_parts - in_steps_parts(parts - above, 0) - in_steps_parts(baseline, 0);
     Some(StepsParts {
         top: i64::try_from(past).ok()?,
         bottom: i64::try_from(bottom).ok()?,
