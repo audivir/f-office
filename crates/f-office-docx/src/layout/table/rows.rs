@@ -16,11 +16,14 @@ use super::{
     RowVia, Shape, Sides, Slot, align, exact_row_margin, least_row_height, outside_rule,
     row_height, width,
 };
-use crate::body::Block;
-use crate::layout::decisions;
+use crate::body::{Block, Paragraph};
+use crate::layout::columns::BlockStart;
+use crate::layout::cursor::BodyObserver;
+use crate::layout::decisions::{self, ClipOpening};
 use crate::layout::floating::Square;
 use crate::layout::line::height::{REST_PARTS, REST_PER_PART, twips_rest};
 use crate::layout::page_items::FillsEntry;
+use crate::layout::paragraph::ParagraphChunkState;
 use crate::layout::pattern_fills::shading_fill_item;
 use crate::layout::{
     CellRests, Column, FirstItem, Layout, MovedTop, PlacedLine, RowRests, TableTwips, TwipsRest,
@@ -1478,7 +1481,7 @@ impl Layout<'_> {
         let outer = self.swap_cell_state(self.cell_state(slot, top, moved_on));
         let first_top = self.y;
         // A cell that hides its end-of-cell mark leaves out an empty unnumbered last paragraph.
-        self.cell_blocks(self.cell_shown_blocks(slot.cell), page);
+        self.cell_walk(slot, page);
         // A deleted cell shows a balloon beside its first line.
         if let Some(deletion) = &slot.cell.deletion {
             self.note_deleted_cell(deletion, (page, first_top, lines));
@@ -1654,18 +1657,38 @@ impl Layout<'_> {
         }
     }
 
+    /// Lays out the blocks that the cell `slot` shows, which starts on page `page`, and notes
+    /// the cell's lead where its clip opens after it. A cell that stopped on its page meanwhile,
+    /// in a row that splits, has its page items aside, and no clip of a row holds it here.
+    fn cell_walk(&mut self, slot: &Slot, page: usize) {
+        let (items, stopped) = (self.items.len(), self.fragment_stopped());
+        let text = self.cell_blocks(self.cell_shown_blocks(slot.cell), page);
+        if slot.clip_opening == ClipOpening::AfterLead && self.fragment_stopped() == stopped {
+            let end = text.unwrap_or_else(|| self.items.len());
+            self.items.lead_cell(items..end);
+        }
+    }
+
+    /// Whether the cell of a row that splits has stopped on its page and moved on.
+    fn fragment_stopped(&self) -> bool {
+        self.fragment
+            .as_ref()
+            .is_some_and(super::split::Fragment::moved_on)
+    }
+
     /// Lays out `shown` in the current table cell, running a second pass when a wrapped
     /// paragraph- or line-anchored drawing reaches above its anchor so earlier paragraphs in the
-    /// cell wrap around it.
-    fn cell_blocks(&mut self, shown: &[Block], page: usize) {
+    /// cell wrap around it. Gives the place among the page items where the cell's first
+    /// paragraph starts, if one is laid out.
+    fn cell_blocks(&mut self, shown: &[Block], page: usize) -> Option<usize> {
         let cell_mark =
             (self.fragment.is_none() && blocks_have_floating(shown)).then(|| self.mark());
-        self.blocks(shown);
+        let text = self.cell_pass(shown);
         let Some(mark) = cell_mark else {
-            return;
+            return text;
         };
         if self.cell_upward_found.is_empty() || self.output.pages.len() != page {
-            return;
+            return text;
         }
         let upward = std::mem::take(&mut self.cell_upward_found);
         self.rewind(&mark);
@@ -1678,7 +1701,15 @@ impl Layout<'_> {
             }
         }
         self.cell_upward_earlier = upward;
-        self.blocks(shown);
+        self.cell_pass(shown)
+    }
+
+    /// Lays out `shown` once in the current table cell, and gives the place among the page
+    /// items where the cell's first paragraph starts, if one is laid out.
+    fn cell_pass(&mut self, shown: &[Block]) -> Option<usize> {
+        let mut first = FirstParagraph::default();
+        self.blocks_seen(shown, BlockStart::default(), &mut first);
+        first.0
     }
 
     /// The effective paragraph style ID of the paragraph immediately before `slot` in document
@@ -1869,6 +1900,23 @@ pub(super) fn moved_rest(
         Some(VerticalAlign::Top) | None => return None,
     };
     Some(moved - shift.units() * REST_PARTS)
+}
+
+/// What sees the walk through the blocks of a cell: the place among the page items where the
+/// cell's first paragraph starts, once a paragraph starts.
+#[derive(Default)]
+struct FirstParagraph(Option<usize>);
+
+impl BodyObserver for FirstParagraph {
+    fn begin_paragraphs(
+        &mut self,
+        layout: &mut Layout<'_>,
+        group: &[&Paragraph],
+        first: usize,
+    ) -> ParagraphChunkState {
+        self.0.get_or_insert(layout.items.len());
+        layout.begin_paragraph_chunk(group, first)
+    }
 }
 
 /// The inner edges of the side lines of the cell `slot`. Each side line of a cell is centered on

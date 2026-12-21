@@ -261,12 +261,17 @@ struct Cell {
 /// cell's items become one group of the page's items under its clip, the inner cells of a
 /// nested table first ([`Self::apply`]). The part of a cell of a row that splits keeps the
 /// page's list while it fills its own, and the clips of such a part are dropped: the parts on
-/// later pages show uncut.
+/// later pages show uncut. A cell whose clip opens after its lead, the nested tables before its
+/// first paragraph, has its lead in the list too: its group starts after the lead, whose items
+/// lie outside every group of the cell.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::layout) struct CellClips {
     cells: Vec<Cell>,
     /// The items of each floating drawing anchored in a cell.
     drawings: Vec<CellDrawing>,
+    /// The items of the lead of each cell whose clip opens after it, from the start of the
+    /// cell's content.
+    leads: Vec<Range<usize>>,
 }
 
 /// A floating drawing anchored in a cell: its items, and whether it lies in front of the text.
@@ -282,6 +287,7 @@ impl CellClips {
         Self {
             cells: Vec::new(),
             drawings: Vec::new(),
+            leads: Vec::new(),
         }
     }
 
@@ -321,10 +327,20 @@ impl CellClips {
         }
     }
 
-    /// Drops the clips and drawings that reach past `len`, when the items are cut to `len`.
+    /// Notes the items of the lead of a cell whose clip opens after it: the nested tables before
+    /// its first paragraph, from the start of its content.
+    pub(in crate::layout) fn lead(&mut self, items: Range<usize>) {
+        if !items.is_empty() {
+            self.leads.push(items);
+        }
+    }
+
+    /// Drops the clips, drawings and leads that reach past `len`, when the items are cut to
+    /// `len`.
     pub(in crate::layout) fn cut(&mut self, len: usize) {
         self.cells.retain(|cell| cell.items.end <= len);
         self.drawings.retain(|drawing| drawing.items.end <= len);
+        self.leads.retain(|lead| lead.end <= len);
     }
 
     /// Moves down by `dy` the clip of each cell whose items lie in `range`, when those items
@@ -382,18 +398,20 @@ impl CellClips {
     }
 
     /// Empties the list, and gives its cells and drawings as ranges of the items that `starts`
-    /// places, in the order in which a walk of the items meets them. The cells come by their
-    /// start, the longer of two with one start first, and of two with one range the later one
-    /// first, around the earlier one; a cell or a drawing without items is left out. The
-    /// drawings come by their start.
+    /// places, in the order in which a walk of the items meets them. A cell with a lead starts
+    /// after it. The cells come by their start, the longer of two with one start first, and of
+    /// two with one range the later one first, around the earlier one; a cell or a drawing
+    /// without items is left out. The drawings come by their start.
     fn walk_order(&mut self, starts: &[usize]) -> (Vec<Cell>, Vec<CellDrawing>) {
         let among =
             |places: &Range<usize>| Some(*starts.get(places.start)?..*starts.get(places.end)?);
+        let leads = std::mem::take(&mut self.leads);
         let mut cells: Vec<(usize, Cell)> = std::mem::take(&mut self.cells)
             .into_iter()
             .enumerate()
             .filter_map(|(order, cell)| {
-                let items = among(&cell.items).filter(|items| !items.is_empty())?;
+                let held = after_lead(&leads, &cell.items);
+                let items = among(&held).filter(|items| !items.is_empty())?;
                 Some((
                     order,
                     Cell {
@@ -419,6 +437,16 @@ impl CellClips {
         drawings.sort_by_key(|drawing| drawing.items.start);
         (cells.into_iter().map(|(_, cell)| cell).collect(), drawings)
     }
+}
+
+/// The places `items` of a cell's content that its clip holds: those after the lead among
+/// `leads` that starts where they start, if one does, else all of them.
+fn after_lead(leads: &[Range<usize>], items: &Range<usize>) -> Range<usize> {
+    let start = leads
+        .iter()
+        .find(|lead| lead.start == items.start)
+        .map_or(items.start, |lead| lead.end.min(items.end));
+    start..items.end
 }
 
 /// A cell that the walk of [`CellClips::apply`] is in: the start and the end of its items, its
@@ -857,9 +885,39 @@ mod tests {
     #[test]
     fn follows_cuts_of_the_items_and_of_a_row_s_trial() {
         let mut clips = two_cells();
+        clips.lead(4..5);
+        clips.lead(7..10);
         clips.cut(9);
         assert_eq!((clips.count(), clips.drawings.len()), (1, 1));
+        assert_eq!(clips.leads, [4..5]);
         clips.truncate(0);
         assert_eq!(clips.count(), 0);
+    }
+
+    /// An outer cell 1..9 whose clip opens after its lead, with a nested cell 3..5 in the lead,
+    /// and a second cell 9..10 whose lead holds all its items.
+    fn cells_after_leads(lead: usize) -> String {
+        let items: Vec<Item> = (0..10).map(fill).collect();
+        let mut clips = CellClips::new();
+        clips.push(3..5, Some(rect(3)), rect(3));
+        clips.lead(1..lead);
+        clips.push(1..9, Some(rect(1)), rect(1));
+        clips.lead(9..10);
+        clips.push(9..10, Some(rect(9)), rect(9));
+        let starts: Vec<usize> = (0..=items.len()).collect();
+        let items = clips.apply(items, &starts).0;
+        assert_eq!(clips, CellClips::new());
+        shape(&items)
+    }
+
+    #[test]
+    fn starts_the_group_of_a_cell_after_its_lead() {
+        // The nested cell keeps its own group in the lead; the outer cell's group holds the
+        // items after it.
+        assert_eq!(cells_after_leads(6), "0 1 2 [3 4] 5 [6 7 8] 9");
+        // A lead that holds all of a cell's items leaves the cell no group.
+        assert_eq!(cells_after_leads(9), "0 1 2 [3 4] 5 6 7 8 9");
+        // A lead that holds no item changes nothing.
+        assert_eq!(cells_after_leads(1), "0 [1 2 [3 4] 5 6 7 8] 9");
     }
 }

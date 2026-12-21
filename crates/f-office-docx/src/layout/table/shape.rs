@@ -18,7 +18,8 @@ use crate::mode::ModeRules;
 use crate::props::{Border, ShadingFill};
 use crate::styles::TableStyle;
 use crate::table::{
-    Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps, TableShading,
+    HeightRule, Merge, Region, Row, Side, Table, TableAlignment, TableBorders, TableProps,
+    TableShading,
 };
 
 /// Where a row stands at a page break. A row that starts a page, below no row of its table,
@@ -1265,6 +1266,7 @@ impl<'t> TableGrid<'t> {
                     }),
                     sides: SideLines::default(),
                     table_layout: self.props.layout,
+                    clip_opening: self.table_rules.clip_opening(self.exact_row(row)),
                 }
             })
             .map(|slot| {
@@ -1382,6 +1384,14 @@ impl<'t> TableGrid<'t> {
         } else {
             ClosingStart::Lead
         }
+    }
+
+    /// Whether `row` is of exact height (`w:hRule="exact"` of `w:trHeight`).
+    fn exact_row(&self, row: usize) -> bool {
+        matches!(
+            self.table.rows.get(row).and_then(|row| row.height),
+            Some((_, HeightRule::Exact))
+        )
     }
 
     /// Whether the cell of `row` that starts at the grid column `first` and the cell of the next

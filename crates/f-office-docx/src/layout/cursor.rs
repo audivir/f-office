@@ -255,9 +255,26 @@ impl Layout<'_> {
     /// Lays out `blocks` from `start`, as [`Self::blocks`] does, when the blocks before it are
     /// laid out already and the layout stands at the mark of `start`'s paragraph.
     pub(super) fn blocks_from(&mut self, blocks: &[Block], start: columns::BlockStart) {
+        self.blocks_seen(blocks, start, &mut ());
+    }
+
+    /// Lays out `blocks` from `start`, as [`Self::blocks_from`] does, while `observer` sees the
+    /// walk.
+    pub(super) fn blocks_seen<O: BodyObserver>(
+        &mut self,
+        blocks: &[Block],
+        start: columns::BlockStart,
+        observer: &mut O,
+    ) {
         self.enter_blocks();
         let mut walk = BlockCursor::at(start);
-        let _ = self.step_blocks(blocks, (0, 0), &mut walk, &mut Budget::unlimited(), &mut ());
+        let _ = self.step_blocks(
+            blocks,
+            (0, 0),
+            &mut walk,
+            &mut Budget::unlimited(),
+            observer,
+        );
         self.leave_blocks();
     }
 

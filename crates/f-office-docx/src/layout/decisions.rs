@@ -46,6 +46,7 @@ use super::line::height::WholeDots;
 use super::output::BodyArea;
 use crate::quirks::AlignedCheckBoxEnd;
 use crate::quirks::CellBoxLines;
+use crate::quirks::CellClipStart;
 use crate::quirks::ChartAreaLine;
 use crate::quirks::CheckBoxCross;
 use crate::quirks::CheckBoxHeight;
@@ -1660,6 +1661,16 @@ pub(in crate::layout) enum RowAlignmentSource {
     EachRow,
 }
 
+/// Where the clip of a table cell opens among the cell's content (`TableRules::clip_opening`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum ClipOpening {
+    /// At its first block: the clip holds all that the cell draws.
+    FirstBlock,
+    /// After the cell's lead, the nested tables before its first paragraph, which lie outside
+    /// every clip of the cell.
+    AfterLead,
+}
+
 impl TableRules {
     /// The rules of the target whose resolved quirks are `quirks`.
     pub(in crate::layout) const fn of(quirks: &Quirks) -> Self {
@@ -1925,6 +1936,18 @@ impl TableRules {
             ImpliedPercentWhole::SumOfPercents => sum,
             // quirk: ImpliedPercentWhole::HundredPercent (src/quirks.rs)
             ImpliedPercentWhole::HundredPercent => full,
+        }
+    }
+
+    /// Where the clip of a cell in a row of exact height, when `exact` holds, or in another row
+    /// opens among the cell's content: at its first block (`CellClipStart::FirstBlock`, and
+    /// `FirstParagraph` in a row of exact height), or after its lead (`FirstParagraph`).
+    pub(in crate::layout) const fn clip_opening(self, exact: bool) -> ClipOpening {
+        match self.0.cell_clip_start {
+            CellClipStart::FirstBlock => ClipOpening::FirstBlock,
+            // quirk: CellClipStart::FirstParagraph (src/quirks.rs)
+            CellClipStart::FirstParagraph if exact => ClipOpening::FirstBlock,
+            CellClipStart::FirstParagraph => ClipOpening::AfterLead,
         }
     }
 

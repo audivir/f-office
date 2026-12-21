@@ -661,6 +661,10 @@ value = "ParagraphTop"
 [quirks.CellClip]
 value = "Unclipped"
 
+# Where a cell clips, its clip holds all that the cell draws, its nested tables too.
+[quirks.CellClipStart]
+value = "FirstBlock"
+
 # A floating drawing anchored in a table cell lies where its place puts it, past the cell's
 # sides too.
 [quirks.CellDrawingBounds]

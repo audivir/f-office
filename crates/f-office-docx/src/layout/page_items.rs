@@ -656,6 +656,12 @@ impl PageItems {
         self.clips.push(items, rect, picture_rect);
     }
 
+    /// Notes the lead of a cell whose clip opens after it: the entries at the places `items`,
+    /// from the start of the cell's content, lie outside every clip of the cell.
+    pub(in crate::layout) fn lead_cell(&mut self, items: Range<usize>) {
+        self.clips.lead(items);
+    }
+
     /// Adds the items of a drawing that no cell clip cuts, a floating drawing anchored in a table
     /// cell or a horizontal rule, and which lies in front of the text when `front` is true.
     pub(in crate::layout) fn push_drawing(&mut self, items: Vec<Item>, front: bool) {

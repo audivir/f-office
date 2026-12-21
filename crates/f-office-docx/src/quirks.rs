@@ -6629,8 +6629,9 @@ pub enum CellClip {
     /// - status: derived
     Unclipped,
     /// What a cell draws shows only inside one rectangle: its text, its fills, its
-    /// paragraphs' shading and boxes, its DrawingML pictures in line and its nested tables, but
-    /// not a VML picture or the picture of an OLE object in line. The sides
+    /// paragraphs' shading and boxes, its DrawingML pictures in line and its nested tables (as
+    /// far as [`CellClipStart`] puts them inside), but not a VML picture or the picture of an
+    /// OLE object in line. The sides
     /// lie on the inner edges of the cell's lines, or on the cell's grid line where a side has
     /// no line, and the top at the top of the cell's text area when the cell has a top margin.
     /// The rectangle spans every row of a merged cell and every column of a spanned cell.
@@ -6640,6 +6641,29 @@ pub enum CellClip {
     InsideLines,
 }
 quirk!(CellClip: Unclipped, InsideLines);
+
+/// Where the clip of a table cell starts among the cell's content, on a target that cuts what a
+/// cell draws ([`CellClip::InsideLines`]; `layout::table::clips`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellClipStart {
+    /// At the cell's first block: the clip holds all that the cell draws, its nested tables
+    /// too. This keeps F-Office's existing pages rather than asserting a behavior of the targets
+    /// that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FirstBlock,
+    /// At the cell's first paragraph, in a row that is not of exact height: each nested table
+    /// before that paragraph lies outside every clip of the cell, its own cells' clips not
+    /// inside the cell's, and each nested table after it inside. In a row of exact height, the
+    /// clip holds all that the cell draws. A cell of a merged region follows the row where the
+    /// region starts.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    FirstParagraph,
+}
+quirk!(CellClipStart: FirstBlock, FirstParagraph);
 
 /// Where a floating drawing anchored in a table cell lies when its place reaches past the cell,
 /// or when it is aligned down from the margins (`layout::floating`).
@@ -11191,6 +11215,8 @@ pub struct Quirks {
     pub(crate) from_line: FromLine,
     /// See [`CellClip`].
     pub(crate) cell_clip: CellClip,
+    /// See [`CellClipStart`].
+    pub(crate) cell_clip_start: CellClipStart,
     /// See [`CellDrawingBounds`].
     pub(crate) cell_drawing_bounds: CellDrawingBounds,
     /// See [`OutsideCellDrawings`].
@@ -11957,6 +11983,7 @@ pub const NAMES: &[&str] = &[
     TextBoxColumns::NAME,
     FromLine::NAME,
     CellClip::NAME,
+    CellClipStart::NAME,
     CellDrawingBounds::NAME,
     OutsideCellDrawings::NAME,
     InlineTableWraps::NAME,
@@ -12458,6 +12485,7 @@ impl Quirks {
             text_box_columns: one(variant)?,
             from_line: one(variant)?,
             cell_clip: one(variant)?,
+            cell_clip_start: one(variant)?,
             cell_drawing_bounds: one(variant)?,
             outside_cell_drawings: one(variant)?,
             inline_table_wraps: one(variant)?,
@@ -12927,6 +12955,7 @@ impl Quirks {
             |quirks| chosen(quirks.text_box_columns),
             |quirks| chosen(quirks.from_line),
             |quirks| chosen(quirks.cell_clip),
+            |quirks| chosen(quirks.cell_clip_start),
             |quirks| chosen(quirks.cell_drawing_bounds),
             |quirks| chosen(quirks.outside_cell_drawings),
             |quirks| chosen(quirks.inline_table_wraps),

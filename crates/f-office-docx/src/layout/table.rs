@@ -27,7 +27,8 @@ use f_office_paint::{Item, Point};
 use f_office_units::Length;
 
 use super::decisions::{
-    self, CellGaps, CellParts, DeletedTableAtTop, RowAlignmentSource, TableRules, WrapsInsideTable,
+    self, CellGaps, CellParts, ClipOpening, DeletedTableAtTop, RowAlignmentSource, TableRules,
+    WrapsInsideTable,
 };
 use super::floating::SquareKind;
 use super::{CellEdgeParts, Column, Layout, Rest, Within};
@@ -204,6 +205,9 @@ struct Slot<'t> {
     sides: borders::SideLines,
     /// The resolved layout mode of this cell's enclosing table (`fixed` vs `autofit`).
     table_layout: Option<crate::table::TableLayout>,
+    /// Where the cell's clip opens among its content, which its row's height rule decides on
+    /// a target that cuts what a cell draws.
+    clip_opening: ClipOpening,
 }
 
 /// A part of a cell's top line, which a cell of the row above draws along its width: the line

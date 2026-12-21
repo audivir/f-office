@@ -1967,6 +1967,11 @@ value = "LineTop"
 [quirks.CellClip]
 value = "InsideLines"
 
+# Outside a row of exact height, the clip of a cell starts at its first paragraph: a nested
+# table before that paragraph lies outside every clip of the cell.
+[quirks.CellClipStart]
+value = "FirstParagraph"
+
 # Word for Windows keeps a floating drawing that wraps text inside its table cell, between the
 # inner edges of the cell's side lines and not above its text top, and puts one aligned down
 # from the margins in a cell at the cell's text top.
