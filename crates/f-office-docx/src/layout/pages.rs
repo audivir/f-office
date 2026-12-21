@@ -1626,6 +1626,23 @@ impl<'a> Layout<'a> {
             .pages
             .push(Page::new(page.width, page.height, page.orientation, items));
         crate::work::count(crate::work::Counter::PagesLaidOut, 1);
+        self.adopt_pending_or_margins(adopt_pending);
+        if self.context.earlier.header_styles.0.is_some() {
+            self.measure_body();
+        }
+        self.page_align = self.section.vertical;
+        self.start_wraps();
+        self.move_to_body_top(self.output.pages.len());
+        self.first_column();
+        self.restart_align_block_after_break();
+        if self.endnote.is_some() {
+            self.endnote_continuation();
+        }
+    }
+
+    /// Adopts a pending continuous section onto the freshly started page (when `adopt_pending`),
+    /// or updates side margins for mirrored pages on the current section.
+    fn adopt_pending_or_margins(&mut self, adopt_pending: bool) {
         if !adopt_pending {
             self.pending = None;
         }
@@ -1651,17 +1668,6 @@ impl<'a> Layout<'a> {
             let section = self.section_of(self.section_index);
             self.take_side_margins(&section);
             self.set_columns();
-        }
-        if self.context.earlier.header_styles.0.is_some() {
-            self.measure_body();
-        }
-        self.page_align = self.section.vertical;
-        self.start_wraps();
-        self.move_to_body_top(self.output.pages.len());
-        self.first_column();
-        self.restart_align_block_after_break();
-        if self.endnote.is_some() {
-            self.endnote_continuation();
         }
     }
 

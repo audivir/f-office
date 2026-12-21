@@ -174,85 +174,100 @@ impl Layout<'_> {
             .map_or(self.section_index, SectionIndex::from_raw)
     }
 
+    /// Reconciles active footnotes before starting continuous section `index` on the current page.
+    /// Returns `true` if section `index` may remain on the current page, or `false` if it must
+    /// start on a new page (flushing the page holding a pending split footnote first).
+    fn prepare_continuous_section_footnotes(&mut self, from_break: &mut bool) -> bool {
+        if self.page_notes.part.is_some() {
+            // A split footnote whose rest still belongs to the ending section finishes on a
+            // dedicated continuation page before the continuous section starts on the page after.
+            self.new_page();
+            *from_break = false;
+            return false;
+        }
+        if self
+            .settings
+            .mode_rules
+            .merges_continuous_section_footnotes()
+            || !self.page_notes.has_page_notes()
+        {
+            return true;
+        }
+        let prev_beneath = self
+            .section_layout(self.active_section_index())
+            .footnotes_beneath_text;
+        let ww8 = self.settings.footnote_layout_like_ww8 == crate::styles::CompatFlag::On;
+        if prev_beneath {
+            self.flush_beneath_text_notes();
+            if ww8 {
+                self.page_notes.prior_section = true;
+            }
+            return true;
+        }
+        if ww8 {
+            self.page_notes.prior_section = true;
+            return true;
+        }
+        false
+    }
+
+    /// Attempts to start continuous section `index` on the current page. Returns `true` when the
+    /// section stays on this page, or `false` to fall through to the new-page path.
+    fn continue_section_on_same_page(&mut self, index: usize, from_break: &mut bool) -> bool {
+        if !self.prepare_continuous_section_footnotes(from_break) {
+            return false;
+        }
+        // The section before ends on this page with its columns.
+        self.paint_column_separators();
+        self.clip_column_pictures();
+        if *from_break && self.page_has_no_line() {
+            // Nothing of the previous section has taken a line on the page that its page
+            // break began, so the continuous section adopts this page directly.
+            self.after_break = false;
+            self.alone_break = super::paragraph::BreakPrevious::None;
+            self.section_previous = self
+                .previous
+                .take()
+                .or_else(|| self.section_previous.take());
+            self.adopt(index);
+            self.move_to_body_top(self.output.pages.len());
+            self.column_top = self.y;
+            self.section_top = super::columns::SectionTop::Placed;
+            return true;
+        }
+        // The margins, columns, right-to-left column direction, document grid, and line
+        // numbering change at once; the page size and the headers change on the next page.
+        if let Some(next) = self.sections.get(index).map(|s| s.section) {
+            self.take_side_margins(&next);
+            self.section.columns = next.columns;
+            self.section.right_to_left = next.right_to_left;
+            self.section.line_pitch = next.line_pitch;
+            self.section.spacing_line_pitch = next.spacing_line_pitch;
+            self.section.char_pitch = next.char_pitch;
+            self.section.indent_char_space = next.indent_char_space;
+            self.section.char_cells = next.char_cells;
+            self.page_align = super::pages::join_page_align(self.page_align, next.vertical);
+            self.adopt_continuous_line_numbers(&next);
+            self.set_columns();
+            self.section_top = if self.columns.len() > 1 {
+                super::columns::SectionTop::Pending
+            } else {
+                super::columns::SectionTop::Placed
+            };
+        }
+        self.pending = Some(index);
+        true
+    }
+
     /// Starts a section on a new page, or on this page for a continuous section with the same page
     /// size and orientation.
     pub(super) fn start_section(&mut self, index: usize, start: SectionStart) {
         let mut from_break = self.page_from_break == Some(self.output.pages.len());
-        if start == SectionStart::Continuous && self.continues_on_same_page(index) {
-            if self.page_notes.part.is_some() {
-                // A split footnote whose rest still belongs to the ending section finishes on a
-                // dedicated continuation page before the continuous section starts on the page
-                // after it.
-                self.new_page();
-                from_break = false;
-            } else {
-                let mut stays_on_page = true;
-                if !self
-                    .settings
-                    .mode_rules
-                    .merges_continuous_section_footnotes()
-                    && self.page_notes.has_page_notes()
-                {
-                    let prev_beneath = self
-                        .section_layout(self.active_section_index())
-                        .footnotes_beneath_text;
-                    let ww8 =
-                        self.settings.footnote_layout_like_ww8 == crate::styles::CompatFlag::On;
-                    if prev_beneath {
-                        self.flush_beneath_text_notes();
-                        if ww8 {
-                            self.page_notes.prior_section = true;
-                        }
-                    } else if ww8 {
-                        self.page_notes.prior_section = true;
-                    } else {
-                        stays_on_page = false;
-                    }
-                }
-                if stays_on_page {
-                    // The section before ends on this page with its columns.
-                    self.paint_column_separators();
-                    self.clip_column_pictures();
-                    if from_break && self.page_has_no_line() {
-                        // Nothing of the previous section has taken a line on the page that its page
-                        // break began, so the continuous section adopts this page directly.
-                        self.after_break = false;
-                        self.alone_break = super::paragraph::BreakPrevious::None;
-                        self.section_previous = self
-                            .previous
-                            .take()
-                            .or_else(|| self.section_previous.take());
-                        self.adopt(index);
-                        self.move_to_body_top(self.output.pages.len());
-                        self.column_top = self.y;
-                        self.section_top = super::columns::SectionTop::Placed;
-                        return;
-                    }
-                    // The margins, columns, right-to-left column direction, document grid, and line
-                    // numbering change at once; the page size and the headers change on the next page.
-                    if let Some(next) = self.sections.get(index).map(|s| s.section) {
-                        self.take_side_margins(&next);
-                        self.section.columns = next.columns;
-                        self.section.right_to_left = next.right_to_left;
-                        self.section.line_pitch = next.line_pitch;
-                        self.section.spacing_line_pitch = next.spacing_line_pitch;
-                        self.section.char_pitch = next.char_pitch;
-                        self.section.indent_char_space = next.indent_char_space;
-                        self.section.char_cells = next.char_cells;
-                        self.page_align =
-                            super::pages::join_page_align(self.page_align, next.vertical);
-                        self.adopt_continuous_line_numbers(&next);
-                        self.set_columns();
-                        self.section_top = if self.columns.len() > 1 {
-                            super::columns::SectionTop::Pending
-                        } else {
-                            super::columns::SectionTop::Placed
-                        };
-                    }
-                    self.pending = Some(index);
-                    return;
-                }
-            }
+        if start == SectionStart::Continuous
+            && self.continues_on_same_page(index)
+            && self.continue_section_on_same_page(index, &mut from_break)
+        {
+            return;
         }
         // A section after a page break starts on the page that the break began, when nothing
         // but empty paragraphs has come onto it. Their line numbers and fills go with them,

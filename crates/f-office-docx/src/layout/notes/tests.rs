@@ -836,7 +836,7 @@ fn laid_out_continuous_sections(
 #[test]
 fn continuous_section_with_page_bottom_footnotes_breaks_without_ww8_before_mode_15() {
     use crate::layout::testing::find;
-    let body = two_section_body("", r#"<w:p><w:r><w:t>B</w:t></w:r></w:p>"#);
+    let body = two_section_body("", r"<w:p><w:r><w:t>B</w:t></w:r></w:p>");
     let cases = [
         (11, false, 1),
         (14, false, 1),
@@ -903,11 +903,12 @@ fn continuous_section_after_splitting_footnote_finishes_continuation_page_first(
     let body = format!(
         concat!(
             r#"<w:p><w:pPr><w:spacing w:before="11040" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:t>a</w:t></w:r></w:p>"#,
-            r#"<w:p><w:pPr>{exact}<w:sectPr>{LETTER_PAGE}</w:sectPr></w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+            r#"<w:p><w:pPr>{exact}<w:sectPr>{pg}</w:sectPr></w:pPr><w:r><w:t>r</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
             r#"<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>B</w:t></w:r></w:p>"#,
-            r#"<w:sectPr><w:type w:val="continuous"/>{LETTER_PAGE}</w:sectPr>"#,
+            r#"<w:sectPr><w:type w:val="continuous"/>{pg}</w:sectPr>"#,
         ),
         exact = exact,
+        pg = LETTER_PAGE,
     );
     let note_ps = format!("<w:p><w:pPr>{exact}</w:pPr><w:r><w:t>q</w:t></w:r></w:p>").repeat(8);
     let notes = format!(r#"<w:footnote w:id="1">{note_ps}</w:footnote>"#);
