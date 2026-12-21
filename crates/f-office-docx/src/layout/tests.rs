@@ -1293,6 +1293,22 @@ fn centred_room_baseline_uses_fixed_point_top_ties_and_handles_fractional_after(
             .centred_room_baseline((twips(160), twips(200)), (twips(440), twips(352))),
         dot * 214
     );
+    // Exact 310 twips (129 1/6 dots, baseline 248 twips = 103 1/3 dots, below 62 twips = 25 5/6
+    // dots) with after=110 (45 5/6 -> 46 dots): total 420 twips = 175 dots, room = 129 dots;
+    // from_top = 103, from_bottom = 129 - 26 = 103, midpoint = 103 dots (not ceil(103.25) = 104).
+    assert_eq!(
+        device(TopHalves::FixedPoint)
+            .centred_room_baseline((Length::ZERO, twips(110)), (twips(310), twips(248))),
+        dot * 103
+    );
+    // Exact 260 twips (108 1/3 dots, baseline 86 2/3 -> 87, below 21 2/3 -> 22) with before=30,
+    // after=30 (13 dots each, total 133 dots): room = 107 dots; from_top = 87, from_bottom = 85,
+    // midpoint = 86, plus 13 = 99 dots.
+    assert_eq!(
+        device(TopHalves::FixedPoint)
+            .centred_room_baseline((twips(30), twips(30)), (twips(260), twips(208))),
+        dot * 99
+    );
 }
 
 #[test]
