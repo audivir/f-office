@@ -663,51 +663,46 @@ impl Layout<'_> {
         let em_room = single.div_round(params::EMPHASIS_LINE_ROOM_PARTS);
         let extra = (*height - single).max(Length::ZERO);
         let old_height = *height;
-        match rule {
-            LineSpacing::Exact(_) => return false,
-            LineSpacing::Auto(_) if grid_place.is_some() => {
-                if extra < em_room {
-                    if has_above {
-                        *ascent += em_room;
-                        *baseline += em_room;
-                        *height += em_room;
-                    }
-                    if has_below {
-                        *height += em_room;
-                    }
-                    *grid_place = None;
-                } else if has_below && !has_above {
-                    *baseline = self.device.snap(*ascent);
-                    *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
-                } else if has_above && !has_below {
-                    let min_base = self.device.snap(*ascent + em_room);
-                    if *baseline < min_base {
-                        *ascent += em_room;
-                        *baseline = min_base;
-                        *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
-                    }
-                } else {
+        if extra < em_room {
+            if has_above {
+                if !matches!(rule, LineSpacing::AtLeast(h) if h > single) {
                     *ascent += em_room;
-                    *baseline = self.device.snap(*ascent);
-                    if extra < em_room * 2 {
-                        *height += em_room * 2 - extra;
-                        *grid_place = None;
-                    } else {
+                }
+                *baseline += em_room;
+                *height += em_room;
+            }
+            if has_below {
+                *height += em_room;
+            }
+            if grid_place.is_some() {
+                *grid_place = None;
+            }
+        } else {
+            match rule {
+                LineSpacing::Exact(_) => return false,
+                LineSpacing::Auto(_) if grid_place.is_some() => {
+                    if has_below && !has_above {
+                        *baseline = self.device.snap((*baseline - em_room).max(*ascent));
                         *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                    } else if has_above && !has_below {
+                        let min_base = self.device.snap(*ascent + em_room);
+                        if *baseline < min_base {
+                            *ascent += em_room;
+                            *baseline = min_base;
+                            *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                        }
+                    } else {
+                        *ascent += em_room;
+                        *baseline = self.device.snap(*ascent);
+                        if extra < em_room * 2 {
+                            *height += em_room * 2 - extra;
+                            *grid_place = None;
+                        } else {
+                            *grid_place = grid_place.map(|g| GridPlace { parts: None, ..g });
+                        }
                     }
                 }
-            }
-            LineSpacing::Auto(_) => {
-                if extra < em_room {
-                    if has_above {
-                        *ascent += em_room;
-                        *baseline += em_room;
-                        *height += em_room;
-                    }
-                    if has_below {
-                        *height += em_room;
-                    }
-                } else {
+                LineSpacing::Auto(_) => {
                     if has_above {
                         *ascent += em_room;
                         *baseline += em_room;
@@ -716,9 +711,7 @@ impl Layout<'_> {
                         *height += em_room * 2 - extra;
                     }
                 }
-            }
-            LineSpacing::AtLeast(_) => {
-                if extra >= em_room {
+                LineSpacing::AtLeast(_) => {
                     if has_below {
                         *baseline -= em_room;
                     }
@@ -726,17 +719,6 @@ impl Layout<'_> {
                         let grow = em_room * 2 - extra;
                         *baseline += grow;
                         *height += grow;
-                    }
-                } else {
-                    if has_above {
-                        let grow = em_room - extra;
-                        *ascent += grow;
-                        *baseline += grow;
-                        *height += grow;
-                    }
-                    if has_below {
-                        *baseline -= extra;
-                        *height += em_room - extra;
                     }
                 }
             }
