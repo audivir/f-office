@@ -491,7 +491,12 @@ impl Layout<'_> {
         // The box of a paragraph's last line can hold the room of its bottom border as space
         // after, which then follows the line.
         let border = self.held_space_after(mark.1);
-        let spaced = mark.1 && self.kept_after(props, true) + border > Length::ZERO;
+        let after = if mark.1 {
+            self.kept_after(props, true) + border
+        } else {
+            Length::ZERO
+        };
+        let spaced = after > Length::ZERO;
         let depth = object_depth(line, rule);
         let LineMetrics {
             ascent,
@@ -567,7 +572,7 @@ impl Layout<'_> {
             line,
             rule,
             (ascent, descent),
-            (excess, spaced, depth),
+            (excess, after, depth),
             (height, baseline, rest),
         );
         let (single, multiple, text_bottom, after_ok, dots_baseline) = self.line_box_tail(
@@ -649,24 +654,23 @@ impl Layout<'_> {
     }
 
     /// The height and baseline of a line of the spacing `rule`, with its text's `ascent` and
-    /// `descent`, an object `excess` taller than its single line and whether its space after
-    /// follows it (`spaced`), on the section's line grid, from its `height`, `baseline` and
-    /// height rest `rest` without the grid; and where it lies in its steps when its target
-    /// rounds its parts apart ([`GridPlace`]). Without a grid or with another spacing, the line
-    /// keeps them.
+    /// `descent`, an object `excess` taller than its single line and the space `after` that
+    /// follows it, on the section's line grid, from its `height`, `baseline` and height rest
+    /// `rest` without the grid; and where it lies in its steps when its target rounds its parts
+    /// apart ([`GridPlace`]). Without a grid or with another spacing, the line keeps them.
     ///
     /// On a document grid, a line of automatic spacing fills whole steps of the pitch, with its
     /// text in the middle of them. A multiple m of single spacing fills m times the pitch, or the
     /// steps that its single line needs where those are more, and its single line lies in the
     /// middle of that height; where the target places it as a single line in its steps
-    /// (`GridMultipleLine::PartsRounded`) and the paragraph's space after does not follow it, its
-    /// baseline lies below its top's dot as a single line's does.
+    /// (`GridMultipleLine::PartsRounded`), its baseline lies below its top's dot as a single
+    /// line's does, with the space `after` held in the grid box.
     fn on_grid(
         &self,
         line: &Line,
         rule: LineSpacing,
         (ascent, descent): (Length, Length),
-        (excess, spaced, depth): (Length, bool, Length),
+        (excess, after, depth): (Length, Length, Length),
         (height, baseline, rest): (Length, Length, i64),
     ) -> (Length, Length, Option<GridPlace>) {
         let Some(pitch) = self.grid_pitch else {
@@ -687,14 +691,14 @@ impl Layout<'_> {
                 n,
                 pitch,
                 (ascent, descent),
-                (excess, spaced),
+                (excess, after),
                 (height, baseline, rest),
             ),
             LineSpacing::AtLeast(min) => self.on_grid_at_least(
                 min,
                 pitch,
                 (ascent, descent),
-                (excess, spaced),
+                (excess, after),
                 (height, baseline, rest),
             ),
             LineSpacing::Exact(_) => (height, baseline, None),
@@ -725,13 +729,14 @@ impl Layout<'_> {
     }
 
     /// Places a line of automatic spacing `n` on a document line grid of `pitch`, from its
-    /// `height`, `baseline` and height rest `rest` without the grid.
+    /// `height`, `baseline` and height rest `rest` without the grid, with the space `after`
+    /// following it.
     fn on_grid_auto(
         &self,
         n: i64,
         pitch: Length,
         (ascent, descent): (Length, Length),
-        (excess, spaced): (Length, bool),
+        (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
     ) -> (Length, Length, Option<GridPlace>) {
         // The count of whole pitches that a length fills, rounded up.
@@ -747,24 +752,15 @@ impl Layout<'_> {
             })
             .flatten();
         if let Some(((above, below), ties)) = rounded {
-            // A single line whose target rounds its ascent and descent apart fills the steps
-            // that hold its height. Its baseline lies the rounded ascent plus half of what the
-            // steps' height, rounded to the device as `ties` says, adds to the rounded parts
-            // with the line's extra leading, a half away from zero, below its top: a line whose
-            // rounded parts pass that height goes up.
             let parts = height - ascent - descent + above + below;
             let grown = pitch * steps(height).max(1);
-            let whole = self.device.count(grown, ties.pitch());
-            let added = self.device.dots(whole) - parts;
-            let baseline = above + self.device.snap_half_away(added.div_toward_zero(2));
-            let parts = steps_parts(
+            return grid_parts_line(
                 &self.device,
-                (pitch, LineSpacing::Auto(LINE), grown, whole),
-                (height, rest),
-                (above, parts, baseline),
+                (pitch, LineSpacing::Auto(LINE), grown),
+                (height, rest, after),
+                (above, parts),
                 ties,
             );
-            (grown, baseline, Some(GridPlace { ties, parts }))
         } else if n == LINE || excess > Length::ZERO {
             let grown = pitch * steps(height).max(1);
             (grown, baseline + (grown - height).div_toward_zero(2), None)
@@ -776,26 +772,17 @@ impl Layout<'_> {
                 &self.context.quirks,
                 &self.device,
                 (ascent, descent),
-                (pitch, spaced),
+                pitch,
             ) {
-                // As a single line whose target rounds its parts apart, on a line that the
-                // space after does not follow: the rounded ascent plus half of what the steps'
-                // rounded height adds to the rounded parts, a half away from zero, below the
-                // top's dot; with the steps part of a single line whose single height is the
-                // line's text.
-                let whole = self.device.count(grown, ties.pitch());
-                let added = self.device.dots(whole) - (above + below);
-                let baseline = above + self.device.snap_half_away(added.div_toward_zero(2));
-                let parts = steps_parts(
+                return grid_parts_line(
                     &self.device,
-                    (pitch, LineSpacing::Auto(n), grown, whole),
-                    (text, 0),
-                    (above, above + below, baseline),
+                    (pitch, LineSpacing::Auto(n), grown),
+                    (text, 0, after),
+                    (above, above + below),
                     ties,
                 );
-                return (grown, baseline, Some(GridPlace { ties, parts }));
             }
-            let baseline = text_baseline(&self.device, (ascent, descent), n, spaced)
+            let baseline = text_baseline(&self.device, (ascent, descent), n, after > Length::ZERO)
                 + (grown - text).div_toward_zero(2);
             (grown, baseline, None)
         }
@@ -811,21 +798,21 @@ impl Layout<'_> {
         min: Length,
         pitch: Length,
         (ascent, descent): (Length, Length),
-        (excess, spaced): (Length, bool),
+        (excess, after): (Length, Length),
         (height, baseline, rest): (Length, Length, i64),
     ) -> (Length, Length, Option<GridPlace>) {
         let text = ascent + descent;
         let natural = if excess <= Length::ZERO && min > text && height == min {
             (
                 text,
-                text_baseline(&self.device, (ascent, descent), LINE, spaced),
+                text_baseline(&self.device, (ascent, descent), LINE, after > Length::ZERO),
                 0,
             )
         } else {
             (height, baseline, rest)
         };
         let (grown, grid_base, grid_place) =
-            self.on_grid_auto(LINE, pitch, (ascent, descent), (excess, spaced), natural);
+            self.on_grid_auto(LINE, pitch, (ascent, descent), (excess, after), natural);
         if min <= grown {
             return (grown, grid_base, grid_place);
         }
@@ -2883,25 +2870,64 @@ fn spaced_dots(device: &Device, (before, space): (Length, i64), part: Option<i64
     device.dots(nearest_dots(device, entered * 2 + i128::from(part)))
 }
 
+/// Places a grid line whose target rounds its ascent and descent apart (`GridSingleLine::PartsRounded`
+/// or `GridMultipleLine::PartsRounded`): its baseline lies the rounded ascent `above` plus half of
+/// what the steps' effective rounded height adds to the rounded `parts`, a half away from zero,
+/// below the top's dot. When `after > 0`, the effective steps height in whole dots holds `after` in
+/// the grid box: `round(steps + after) - (round(extra + after) - round(extra))`, reducing
+/// identically to `whole` when `after == 0`.
+fn grid_parts_line(
+    device: &Device,
+    (pitch, rule, grown): (Length, LineSpacing, Length),
+    (height, rest, after): (Length, i64, Length),
+    (above, parts): (Length, Length),
+    ties: GridTies,
+) -> (Length, Length, Option<GridPlace>) {
+    let whole = device.count(grown, ties.pitch());
+    let eff_whole = if after > Length::ZERO {
+        let steps_rest = grid_twips(device, (Some(pitch), rule), grown).unwrap_or(0);
+        let after_rest = twips_rest(device, after).unwrap_or(0);
+        let in_parts = |length: Length| i128::from(length.units()) * i128::from(STEPS_PARTS);
+        let steps = in_parts(grown) + i128::from(steps_rest) * 2;
+        let single = in_parts(height) + i128::from(rest) * 2;
+        let after_parts = in_parts(after) + i128::from(after_rest) * 2;
+        let centered_top = (steps - single) / 2;
+        nearest_dots(device, steps + after_parts)
+            - (nearest_dots(device, centered_top + after_parts)
+                - nearest_dots(device, centered_top))
+    } else {
+        whole
+    };
+    let added = device.dots(eff_whole) - parts;
+    let baseline = above + device.snap_half_away(added.div_toward_zero(2));
+    let parts = steps_parts(
+        device,
+        (pitch, rule, grown, whole),
+        (height, rest, after),
+        (above, parts, baseline),
+        ties,
+    );
+    (grown, baseline, Some(GridPlace { ties, parts }))
+}
+
 /// The steps parts ([`StepsParts`]) of a line of the spacing `rule` on a line grid of `pitch`
 /// whose steps of the height `grown` the device rounds to `whole` dots, with its single height
-/// `height` and its height rest `rest`, its rounded part above the baseline `above`, its rounded
-/// parts `parts` and its baseline `baseline` whole dots below the steps' top, under
-/// [`GridTies::FixedPointSum`] where the device enters the steps in whole parts of a point as the
-/// grid enters them ([`grid_twips`]): whole steps, and the steps of a line of multiple spacing
-/// that its spacing sets, such as those of a line of 1.5 lines. A line of multiple spacing gives
-/// its text as its single height. Centered in its steps, the line's top lies half of what the
-/// steps add to its single height below their top, and its bottom one single height lower.
-/// Where its whole dots, from the nearest dot of that top, a half down the page, end an even
-/// number of dots from the first whole dot at or below that bottom, the steps part is the one by
-/// which its centered place, `above` below that top, lies past its nearest dot, a half down the
-/// page; where an odd number, the one by which the steps' exact height lies past their `whole`
-/// dots. The bottom part is the steps' exact height less the line's whole dots below its
-/// baseline and less `baseline`. `None` for other ties and for steps of another height.
+/// `height`, its height rest `rest`, and the space `after` that follows it, its rounded part
+/// above the baseline `above`, its rounded parts `parts` and its baseline `baseline` whole dots
+/// below the steps' top, under [`GridTies::FixedPointSum`] where the device enters the steps in
+/// whole parts of a point as the grid enters them ([`grid_twips`]): whole steps, and the steps of
+/// a line of multiple spacing that its spacing sets, such as those of a line of 1.5 lines. A line
+/// of multiple spacing gives its text as its single height. Centered in its steps, the line's top
+/// lies half of what the steps add to its single height below their top, and its bottom one single
+/// height lower. Shifting both by `after` gives the parity `ends`: where even, the steps part is
+/// the one by which its centered place, `above` below that top, lies past its nearest dot, a half
+/// down the page; where odd, the one by which the grid box (`steps + after`) lies past its whole
+/// dots. The bottom part is the steps' exact height less the line's whole dots below its baseline
+/// and less `baseline`. `None` for other ties and for steps of another height.
 fn steps_parts(
     device: &Device,
     (pitch, rule, grown, whole): (Length, LineSpacing, Length, i64),
-    (height, rest): (Length, i64),
+    (height, rest, after): (Length, i64, Length),
     (above, parts, baseline): (Length, Length, Length),
     ties: GridTies,
 ) -> Option<StepsParts> {
@@ -2910,18 +2936,27 @@ fn steps_parts(
         return None;
     };
     let steps_rest = grid_twips(device, (Some(pitch), rule), grown)?;
+    let after_rest = twips_rest(device, after).unwrap_or(0);
     let in_parts = |length: Length| i128::from(length.units()) * i128::from(STEPS_PARTS);
     let steps = in_parts(grown) + i128::from(steps_rest) * 2;
     let single = in_parts(height) + i128::from(rest) * 2;
+    let after_parts = in_parts(after) + i128::from(after_rest) * 2;
     // Both lengths are whole halves of STEPS_PARTS, so half of their difference is whole.
     let centered_top = (steps - single) / 2;
-    let ends = nearest_dots(device, centered_top) + device.count(parts, Rounding::HalfUp)
-        - ceiling_dots(device, centered_top + single);
+    let ends = nearest_dots(device, centered_top + after_parts)
+        + device.count(parts, Rounding::HalfUp)
+        - ceiling_dots(device, centered_top + single + after_parts);
     let past = if ends % 2 == 0 {
         let centered = in_parts(above) + centered_top;
         centered - in_parts(device.dots(nearest_dots(device, centered)))
     } else {
-        steps - in_parts(device.dots(whole))
+        let box_steps = steps + after_parts;
+        let box_whole = if after > Length::ZERO {
+            nearest_dots(device, box_steps)
+        } else {
+            whole
+        };
+        box_steps - in_parts(device.dots(box_whole))
     };
     let bottom = steps - in_parts(parts - above) - in_parts(baseline);
     Some(StepsParts {

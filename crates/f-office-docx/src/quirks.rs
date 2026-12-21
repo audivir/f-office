@@ -4236,12 +4236,12 @@ pub enum GridMultipleLine {
     /// - class: undocumented
     /// - status: derived
     Middle,
-    /// On a line that its paragraph's space after does not follow, as a single line of
-    /// `GridSingleLine::PartsRounded`: the top of its steps and their height each take the
-    /// nearest dot, its ascent and descent each round to the device's dots on their own, and
-    /// its baseline lies the rounded ascent plus half of what the rounded height adds to them, a
-    /// half away from zero, below the top's dot. A line that the space after follows lies as in
-    /// `Middle`.
+    /// As a single line of `GridSingleLine::PartsRounded`: the top of its steps and their height
+    /// each take the nearest dot, its ascent and descent each round to the device's dots on their
+    /// own, and its baseline lies the rounded ascent plus half of what the rounded height adds to
+    /// them, a half away from zero, below the top's dot. When space after follows the line, the
+    /// grid box holds that space after: the effective steps height in dots is the rounded sum of
+    /// steps and space after less the dots that space after adds to the half-extra below the text.
     ///
     /// - class: undocumented
     /// - status: measured

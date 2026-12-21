@@ -1489,18 +1489,16 @@ pub(in crate::layout) fn grid_single_parts(
 /// section's line grid of `pitch`, each rounded to the device's dots on its own, and how the top
 /// of its steps and their height round to the device, as [`grid_single_parts`] gives them for a
 /// single line, where the target places such a line as a single line in its steps
-/// (`GridMultipleLine::PartsRounded`) and its paragraph's space after does not follow it
-/// (`spaced` false). `None` where its single line lies in the middle of its steps from its
-/// exact ascent and descent.
+/// (`GridMultipleLine::PartsRounded`). `None` where its single line lies in the middle of its
+/// steps from its exact ascent and descent.
 pub(in crate::layout) fn grid_multiple_parts(
     quirks: &Quirks,
     device: &Device,
     (ascent, descent): (Length, Length),
-    (pitch, spaced): (Length, bool),
+    pitch: Length,
 ) -> Option<((Length, Length), GridTies)> {
     match quirks.grid_multiple_line {
         GridMultipleLine::Middle => None,
-        GridMultipleLine::PartsRounded if spaced => None,
         // quirk: GridMultipleLine::PartsRounded (src/quirks.rs)
         GridMultipleLine::PartsRounded => {
             Some(grid_parts(quirks, device, (ascent, descent), pitch))

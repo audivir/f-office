@@ -513,11 +513,15 @@ fn places_a_line_of_one_and_a_half_lines_in_its_grid_steps_as_a_single_line() {
 }
 
 #[test]
-fn keeps_a_grid_line_of_one_and_a_half_lines_with_space_after_in_the_middle_of_its_steps() {
-    // The lines of the test above, with 5 twips (2.08 dots) after each paragraph: the space
-    // after follows each line, so the rule of a line in its steps as a single line leaves it,
-    // and its baseline lies where F-Office's earlier layout puts it, 400.54 below the page's
-    // top, 401.
+fn places_a_grid_line_with_space_after_using_held_grid_box() {
+    // Lines of 1.5 lines of the fake font at 20 pt on a grid of 361 twips (75.42 device dots),
+    // the first line's top at 300 dots, with 5 twips (2.08 dots) after each paragraph: the text,
+    // 66.67 dots above the baseline and 16.67 below, needs two steps (150.42 dots). Under
+    // `GridMultipleLine::Middle`, the baseline lies at 400.54 (401) and 552.04 (552). Under
+    // `GridMultipleLine::PartsRounded`, the grid box holds the 5 twips of space after:
+    // steps + after = 152.50 dots (153), extra = 33.54 dots (34), extra + after = 35.63 dots (36),
+    // so eff_whole = 153 - (36 - 34) = 151 (or 150 with PitchTies), placing the baselines at
+    // 400 and 551.
     let line = |text: &str| {
         format!(
             r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto" w:after="5"/></w:pPr><w:r><w:rPr><w:sz w:val="40"/></w:rPr><w:t>{text}</w:t></w:r></w:p>"#
@@ -525,13 +529,43 @@ fn keeps_a_grid_line_of_one_and_a_half_lines_with_space_after_in_the_middle_of_i
     };
     let grid = r#"<w:sectPr><w:docGrid w:type="lines" w:linePitch="361"/></w:sectPr>"#;
     let body = line("a") + &line("b") + grid;
-    let places = [GridMultipleLine::Middle, GridMultipleLine::PartsRounded].map(|variant| {
+    for (variant, expected) in [
+        (GridMultipleLine::Middle, (401, 552)),
+        (GridMultipleLine::PartsRounded, (400, 551)),
+    ] {
         let target = on_base_with(|profile| profile.with_variant(variant));
         let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
-        (at(&list, 'a').1, at(&list, 'b').1)
-    });
-    assert_eq!(places[0], places[1]);
-    assert_eq!(places[0].0, 401);
+        assert_eq!((at(&list, 'a').1, at(&list, 'b').1), expected, "{variant:?}");
+    }
+}
+
+#[test]
+fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
+    // Single lines of the fake font at 12 pt (40 dots ascent, 10 dots descent, exact single = 50
+    // dots) on a 312-twip grid (130.00 dots, entered at 129.9988 dots in RoundedDown4096ths)
+    // with `w:after="1"` (0.417 dots) vs `w:after="5"` (2.083 dots) vs `w:after="0"`:
+    // - extra = (129.9988 - 50) / 2 = 39.9994 dots -> round = 40.
+    // - at after = 0: eff_whole = 130, baseline = 40 + (130 - 50)/2 = 80 -> 300 + 80 = 380.
+    // - at after = 1 (0.417 dots): steps+after = 130.416 -> 130, extra+after = 40.416 -> 40,
+    //   eff_whole = 130, baseline = 80.
+    // - at after = 2 (0.833 dots): steps+after = 130.832 -> 131, extra+after = 40.832 -> 41,
+    //   eff_whole = 130, baseline = 80.
+    // Now on pitch = 313 twips (130.4167 dots, extra = 40.208 dots):
+    // - at after = 0: whole = 130, baseline = 80.
+    // - at after = 1 (0.417 dots): steps+after = 130.833 -> 131, extra+after = 40.625 -> 41,
+    //   eff_whole = 131 - (41 - 40) = 130.
+    // - at after = 3 (1.250 dots): steps+after = 131.667 -> 132, extra+after = 41.458 -> 41,
+    //   eff_whole = 132 - (41 - 40) = 131, baseline = 40 + half_away(81/2) = 81 (moves +1 dot!).
+    let target = grid_multiple_target(GridPitchUnit::RoundedDown4096ths);
+    let make = |after: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="240" w:lineRule="auto" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="313"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    assert_eq!(make(0), 380);
+    assert_eq!(make(3), 381);
 }
 
 #[test]
