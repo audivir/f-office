@@ -2114,18 +2114,20 @@ impl Layout<'_> {
         }
     }
 
-    /// Places `(baseline, form, unrounded_offset)` for `line`, using [`Self::object_alone_baseline`]
-    /// when a short non-underlined inline object stands alone on its line and
-    /// [`placed_baseline_and_form`] otherwise.
+    /// Places `(baseline, form, unrounded_offset)` for `line`, whose box starts at the cursor and
+    /// holds the space before that `before` of its paragraph's own space before gives it, using
+    /// [`Self::object_alone_baseline`] when a short non-underlined inline object stands alone on
+    /// its line and [`placed_baseline_and_form`] otherwise.
     pub(in crate::layout) fn placed_line_baseline(
         &self,
         line: &Line,
         rule: LineSpacing,
         size: &LineBox,
-        at: (Length, SpaceBefore),
-        rounding: (Ties, BoxTop),
+        before: Length,
         rests: (i64, Option<i64>),
     ) -> (Length, BaselineForm, Length) {
+        let at = (self.y, self.held_space_before(before, size));
+        let rounding = (self.ties(), self.box_top(at));
         if let Some(offset) = self.object_alone_baseline(line, rule, size) {
             let (base, form) = placed_object_baseline(&self.device, at.0, offset, rounding, rests);
             (base, form, offset)

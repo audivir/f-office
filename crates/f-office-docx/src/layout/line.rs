@@ -1379,11 +1379,9 @@ impl Layout<'_> {
         self.below_bands(line, &place, &size, self.kept_after(props, place.last));
         let (paginate, before) = self.line_page(line, props, &place, &size);
         self.pre_wrap_column_end = None;
-        let at = (self.y, self.held_space_before(before, &size));
-        let rounding = (self.ties(), self.box_top(at));
         let rests = (self.y_rest, self.twips_here());
         let (base, form, unrounded_offset) =
-            self.placed_line_baseline(line, rule, &size, at, rounding, rests);
+            self.placed_line_baseline(line, rule, &size, before, rests);
         let (alignment, shift) = self.alignment_and_shift(line, props, place);
         let own = place.own_at_indent(alignment.starts_at_indent());
         // The left edge of the column lands on the device grid, and so does the line's start
