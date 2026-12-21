@@ -286,6 +286,25 @@ impl Layout<'_> {
         }
     }
 
+    /// Builds the [`EdgeGlyphs`] state for a line, dropping the horizontal page-start offset
+    /// inside turned table cells whose along-line axis turns onto the page's vertical axis.
+    fn edge_glyphs_for_line(
+        &self,
+        line: &Line,
+        order: VisualOrder<'_>,
+        origin: &Origin,
+        tabs: TabTexts,
+    ) -> EdgeGlyphs {
+        let mut edge_steps = EdgeGlyphs::of_line(&self.device, (origin, line, order), tabs);
+        if self.column.cell.is_some()
+            && matches!(self.column.within, Within::TurnedFrame(..))
+            && decisions::page_dots_turn(&self.context.quirks, ()).is_some()
+        {
+            edge_steps.without_start_offset();
+        }
+        edge_steps
+    }
+
     /// Draws the pieces of a line as [`Self::emit`] does, where `tabs` finds or places the
     /// text after its tabs to right and center stops, and returns it with what `emit` returns.
     pub(super) fn emit_with(
@@ -303,13 +322,7 @@ impl Layout<'_> {
         let spanned = line.written();
         let (mut run, mut drawn): (Option<RunBuilder>, Option<Drawn>) = (None, None);
         let mut objects = grid::TextObjects::default();
-        let mut edge_steps = EdgeGlyphs::of_line(&self.device, (origin, line, order), tabs);
-        if self.column.cell.is_some()
-            && matches!(self.column.within, Within::TurnedFrame(..))
-            && decisions::page_dots_turn(&self.context.quirks, ()).is_some()
-        {
-            edge_steps.without_start_offset();
-        }
+        let mut edge_steps = self.edge_glyphs_for_line(line, order, origin, tabs);
         let (mut steps, mut parts) = (Steps::default(), LigatureParts::default());
         let departures = self.width_departures(line, order, origin.space_extra);
         let exact = self.line_exact_places(line, order, origin, &departures);
