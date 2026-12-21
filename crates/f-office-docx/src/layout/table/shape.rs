@@ -165,7 +165,8 @@ impl MirroredLines {
         let down = match dots {
             MirroredDots::Nearest
             | MirroredDots::FromTrailingLine
-            | MirroredDots::TrailingOrNestedLeadingDown => [None, None],
+            | MirroredDots::TrailingOrNestedLeadingDown
+            | MirroredDots::TrailingInFixedPoint => [None, None],
             MirroredDots::LeadingDown => [leading, None],
             MirroredDots::EdgesDown => [leading, inside],
         };
@@ -694,23 +695,45 @@ impl<'t> TableGrid<'t> {
         if self.right_to_left() {
             self.mirror(column, rules, right_to_left);
             if matches!(self.props.alignment, Some(TableAlignment::Start) | None) {
-                let dots = match self.table_rules.right_to_left_table_line_dots() {
-                    Some(MirroredDots::TrailingOrNestedLeadingDown) if column.cell.is_some() => {
-                        Some(MirroredDots::LeadingDown)
-                    }
-                    Some(MirroredDots::TrailingOrNestedLeadingDown) => {
-                        Some(MirroredDots::FromTrailingLine)
-                    }
-                    dots => dots,
-                };
-                if dots == Some(MirroredDots::FromTrailingLine) && rules.aligns_table_edge() {
-                    let far = self.left_edge();
-                    self.rounding = Some(far - device.snap(far));
-                    self.twip_rest = Length::ZERO;
-                }
-                self.mirrored_lines = dots.map(|dots| MirroredLines::of(dots, &self.lines));
+                self.lay_mirrored_lines(&device, column, rules);
             }
         }
+    }
+
+    /// The dots of the vertical lines of a right-to-left table at its leading edge, whose grid
+    /// is mirrored, where the target lays them as the mirror of a table from the left: which
+    /// lines take the dot at or left of their places, and, from mode 15 where the target
+    /// measures them from the grid line at the far end, the dot of that grid line.
+    fn lay_mirrored_lines(
+        &mut self,
+        device: &crate::grid::Device,
+        column: &Column,
+        rules: ModeRules,
+    ) {
+        let nested = column.cell.is_some();
+        let dots = match self.table_rules.right_to_left_table_line_dots() {
+            Some(MirroredDots::TrailingOrNestedLeadingDown) if nested => {
+                Some(MirroredDots::LeadingDown)
+            }
+            Some(MirroredDots::TrailingOrNestedLeadingDown) => Some(MirroredDots::FromTrailingLine),
+            Some(MirroredDots::TrailingInFixedPoint) if nested => None,
+            dots => dots,
+        };
+        let far = self.left_edge();
+        let far_dot = match dots {
+            _ if !rules.aligns_table_edge() => None,
+            Some(MirroredDots::FromTrailingLine) => Some(device.snap(far)),
+            Some(MirroredDots::TrailingInFixedPoint) => Some(device.parts_dot([
+                column.left,
+                (far - column.left).down_to_whole(Length::UNITS_PER_TWIP),
+            ])),
+            _ => None,
+        };
+        if let Some(dot) = far_dot {
+            self.rounding = Some(far - dot);
+            self.twip_rest = Length::ZERO;
+        }
+        self.mirrored_lines = dots.map(|dots| MirroredLines::of(dots, &self.lines));
     }
 
     /// Mirrors the grid of a right-to-left table across the text column, so that its cells

@@ -2944,6 +2944,17 @@ pub enum RightToLeftTableLineDots {
     /// - class: undocumented
     /// - status: unknown
     FromTrailingLineNestedLeadingDown,
+    /// In a table that is not nested, as `MirroredNearest` before mode 15; from mode 15, the
+    /// grid line at the far end, the left, takes the dot of the sum of two parts in the
+    /// fixed-point points of a line's start: the text column's left edge and the grid line's
+    /// distance from it, with the half of a line that the table's place takes from its edge
+    /// rounded up to whole twips; the center of every other line lies on that dot plus its
+    /// distance from that grid line rounded to the nearest dot. A nested table's lines lie as
+    /// `AsFromLeft` says.
+    ///
+    /// - class: undocumented
+    /// - status: unknown
+    FromTrailingLineInFixedPoint,
 }
 quirk!(
     RightToLeftTableLineDots: AsFromLeft,
@@ -2951,7 +2962,8 @@ quirk!(
     MirroredLeadingDown,
     MirroredEdgesDown,
     FromTrailingLine,
-    FromTrailingLineNestedLeadingDown
+    FromTrailingLineNestedLeadingDown,
+    FromTrailingLineInFixedPoint
 );
 
 /// How side borders constrain a cell's explicitly set horizontal margins.

@@ -1692,6 +1692,10 @@ pub(in crate::layout) enum MirroredDots {
     /// As `FromTrailingLine` in a table that is not nested, and as `LeadingDown` in a nested
     /// table.
     TrailingOrNestedLeadingDown,
+    /// In a table that is not nested, as `FromTrailingLine`, but the grid line at the far end
+    /// takes the dot of the text column's left edge and its distance from it in whole twips,
+    /// summed in fixed-point points; a nested table's lines lie as in a table from the left.
+    TrailingInFixedPoint,
 }
 
 impl TableRules {
@@ -2054,6 +2058,10 @@ impl TableRules {
             // quirk: RightToLeftTableLineDots::FromTrailingLineNestedLeadingDown (src/quirks.rs)
             RightToLeftTableLineDots::FromTrailingLineNestedLeadingDown => {
                 Some(MirroredDots::TrailingOrNestedLeadingDown)
+            }
+            // quirk: RightToLeftTableLineDots::FromTrailingLineInFixedPoint (src/quirks.rs)
+            RightToLeftTableLineDots::FromTrailingLineInFixedPoint => {
+                Some(MirroredDots::TrailingInFixedPoint)
             }
         }
     }
