@@ -566,6 +566,21 @@ fn holds_space_after_in_grid_box_and_steps_parts_on_fixed_point_sum() {
     };
     assert_eq!(make(0), 380);
     assert_eq!(make(3), 381);
+
+    // `atLeast` above the grid pitch holds space after against `min` and `extra_below`:
+    // min = 400 twips (166.667 dots), pitch = 312 twips (130.00 dots), single = 50 dots ->
+    // extra = 40.00 dots, below = 10 dots. At after = 0 -> 167 - 40 - 10 = 117 (300 + 117 = 417).
+    // At after = 4 twips (1.667 dots) -> min + after = 168.333 (168), extra + after = 41.667 (42),
+    // 168 - 42 - 10 = 116 (300 + 116 = 416).
+    let make_at_least = |after: u32| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:line="400" w:lineRule="atLeast" w:after="{after}"/></w:pPr><w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t>a</w:t></w:r></w:p><w:sectPr><w:docGrid w:type="lines" w:linePitch="312"/></w:sectPr>"#
+        );
+        let list = pass_with(&body, (NORMAL, None), None, Numbering::default(), target).list;
+        at(&list, 'a').1
+    };
+    assert_eq!(make_at_least(0), 417);
+    assert_eq!(make_at_least(4), 416);
 }
 
 #[test]

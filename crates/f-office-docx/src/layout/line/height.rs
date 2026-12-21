@@ -817,6 +817,20 @@ impl Layout<'_> {
             return (grown, grid_base, grid_place);
         }
         if let Some(GridPlace { ties, .. }) = grid_place {
+            if after > Length::ZERO {
+                let (_, _, _, after_parts, extra) = grid_box_parts(
+                    &self.device,
+                    (pitch, LineSpacing::Auto(LINE), grown),
+                    (natural.0, natural.2, after),
+                );
+                let min_parts = in_steps_parts(min, twips_rest(&self.device, min).unwrap_or(0));
+                let below = self.device.snap(descent);
+                let base = self.device.dots(
+                    nearest_dots(&self.device, min_parts + after_parts)
+                        - nearest_dots(&self.device, extra + after_parts),
+                ) - below;
+                return (min, base, None);
+            }
             let grown_dots = self.device.dots(self.device.count(grown, ties.pitch()));
             let grid_descent = grown_dots - grid_base;
             (min, self.device.snap(min) - grid_descent, None)
@@ -2870,6 +2884,27 @@ fn spaced_dots(device: &Device, (before, space): (Length, i64), part: Option<i64
     device.dots(nearest_dots(device, entered * 2 + i128::from(part)))
 }
 
+/// Converts `length` with 1/[`REST_PARTS`] rest `rest` into 1/[`STEPS_PARTS`] of a half-EMU.
+fn in_steps_parts(length: Length, rest: i64) -> i128 {
+    i128::from(length.units()) * i128::from(STEPS_PARTS) + i128::from(rest) * 2
+}
+
+/// Exact grid-box lengths in 1/[`STEPS_PARTS`] of a half-EMU: `(steps_rest, steps, single, after,
+/// centered_top)` where `centered_top = (steps - single) / 2`.
+fn grid_box_parts(
+    device: &Device,
+    (pitch, rule, grown): (Length, LineSpacing, Length),
+    (height, rest, after): (Length, i64, Length),
+) -> (Option<i64>, i128, i128, i128, i128) {
+    let steps_rest = grid_twips(device, (Some(pitch), rule), grown);
+    let after_rest = twips_rest(device, after).unwrap_or(0);
+    let steps = in_steps_parts(grown, steps_rest.unwrap_or(0));
+    let single = in_steps_parts(height, rest);
+    let after_parts = in_steps_parts(after, after_rest);
+    // Both lengths are whole halves of STEPS_PARTS, so half of their difference is whole.
+    (steps_rest, steps, single, after_parts, (steps - single) / 2)
+}
+
 /// Places a grid line whose target rounds its ascent and descent apart (`GridSingleLine::PartsRounded`
 /// or `GridMultipleLine::PartsRounded`): its baseline lies the rounded ascent `above` plus half of
 /// what the steps' effective rounded height adds to the rounded `parts`, a half away from zero,
@@ -2885,13 +2920,8 @@ fn grid_parts_line(
 ) -> (Length, Length, Option<GridPlace>) {
     let whole = device.count(grown, ties.pitch());
     let eff_whole = if after > Length::ZERO {
-        let steps_rest = grid_twips(device, (Some(pitch), rule), grown).unwrap_or(0);
-        let after_rest = twips_rest(device, after).unwrap_or(0);
-        let in_parts = |length: Length| i128::from(length.units()) * i128::from(STEPS_PARTS);
-        let steps = in_parts(grown) + i128::from(steps_rest) * 2;
-        let single = in_parts(height) + i128::from(rest) * 2;
-        let after_parts = in_parts(after) + i128::from(after_rest) * 2;
-        let centered_top = (steps - single) / 2;
+        let (_, steps, _, after_parts, centered_top) =
+            grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
         nearest_dots(device, steps + after_parts)
             - (nearest_dots(device, centered_top + after_parts)
                 - nearest_dots(device, centered_top))
@@ -2922,8 +2952,8 @@ fn grid_parts_line(
 /// height lower. Shifting both by `after` gives the parity `ends`: where even, the steps part is
 /// the one by which its centered place, `above` below that top, lies past its nearest dot, a half
 /// down the page; where odd, the one by which the grid box (`steps + after`) lies past its whole
-/// dots. The bottom part is the steps' exact height less the line's whole dots below its baseline
-/// and less `baseline`. `None` for other ties and for steps of another height.
+/// dots. The bottom part is the box's exact height (`steps + after`) less the line's whole dots
+/// below its baseline and less `baseline`. `None` for other ties and for steps of another height.
 fn steps_parts(
     device: &Device,
     (pitch, rule, grown, whole): (Length, LineSpacing, Length, i64),
@@ -2935,20 +2965,15 @@ fn steps_parts(
     let GridTies::FixedPointSum(_) = ties else {
         return None;
     };
-    let steps_rest = grid_twips(device, (Some(pitch), rule), grown)?;
-    let after_rest = twips_rest(device, after).unwrap_or(0);
-    let in_parts = |length: Length| i128::from(length.units()) * i128::from(STEPS_PARTS);
-    let steps = in_parts(grown) + i128::from(steps_rest) * 2;
-    let single = in_parts(height) + i128::from(rest) * 2;
-    let after_parts = in_parts(after) + i128::from(after_rest) * 2;
-    // Both lengths are whole halves of STEPS_PARTS, so half of their difference is whole.
-    let centered_top = (steps - single) / 2;
+    let (steps_rest, steps, single, after_parts, centered_top) =
+        grid_box_parts(device, (pitch, rule, grown), (height, rest, after));
+    steps_rest?;
     let ends = nearest_dots(device, centered_top + after_parts)
         + device.count(parts, Rounding::HalfUp)
         - ceiling_dots(device, centered_top + single + after_parts);
     let past = if ends % 2 == 0 {
-        let centered = in_parts(above) + centered_top;
-        centered - in_parts(device.dots(nearest_dots(device, centered)))
+        let centered = in_steps_parts(above, 0) + centered_top;
+        centered - in_steps_parts(device.dots(nearest_dots(device, centered)), 0)
     } else {
         let box_steps = steps + after_parts;
         let box_whole = if after > Length::ZERO {
@@ -2956,9 +2981,9 @@ fn steps_parts(
         } else {
             whole
         };
-        box_steps - in_parts(device.dots(box_whole))
+        box_steps - in_steps_parts(device.dots(box_whole), 0)
     };
-    let bottom = steps - in_parts(parts - above) - in_parts(baseline);
+    let bottom = steps + after_parts - in_steps_parts(parts - above, 0) - in_steps_parts(baseline, 0);
     Some(StepsParts {
         top: i64::try_from(past).ok()?,
         bottom: i64::try_from(bottom).ok()?,
