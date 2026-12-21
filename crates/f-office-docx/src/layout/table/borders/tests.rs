@@ -357,7 +357,7 @@ fn started_pieces(
             let piece = super::started(
                 piece,
                 (&line, Direction::Across),
-                (&cuts, Some(Length::from_units(10))),
+                (&cuts, Some(Length::from_units(10)), &[]),
             );
             (piece.left.units(), piece.right.units())
         })
@@ -705,7 +705,7 @@ fn gives_a_cross_to_the_wider_line_and_to_the_line_across_where_both_are_as_wide
 }
 
 #[test]
-fn keeps_the_crossing_in_the_line_across_color_where_a_line_is_dashed_or_has_no_side() {
+fn keeps_the_crossing_in_the_line_across_color_where_a_line_has_no_side_and_owns_dashed() {
     let across = solid(1, [0, 400, 1000, 404], DARK);
     let dashed = super::DrawnLine {
         dash: Some(crate::props::DashStyle::Dashed),
@@ -715,12 +715,73 @@ fn keeps_the_crossing_in_the_line_across_color_where_a_line_is_dashed_or_has_no_
         side: None,
         ..solid(2, [500, 0, 506, 1000], LIGHT)
     };
-    for down in [dashed, sideless] {
-        assert_eq!(
-            squares_of(&across, &down, true),
-            [([500, 400, 506, 404], DARK, 1)]
-        );
-    }
+    // A wider dashed single line owns a cross against a narrower solid line.
+    assert_eq!(
+        squares_of(&across, &dashed, true),
+        [([500, 400, 506, 404], LIGHT, 1)]
+    );
+    assert_eq!(
+        squares_of(&across, &sideless, true),
+        [([500, 400, 506, 404], DARK, 1)]
+    );
+}
+
+#[test]
+fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
+    use crate::props::DashStyle;
+    let bot = super::DrawnLine {
+        dash: Some(DashStyle::DotDash),
+        closing: true,
+        ..solid(1, [0, 400, 1000, 418], DARK)
+    };
+    let left_diff = super::DrawnLine {
+        dash: Some(DashStyle::Dotted),
+        ..solid(2, [0, 0, 18, 418], LIGHT)
+    };
+    let left_same = super::DrawnLine {
+        dash: Some(DashStyle::DotDash),
+        ..solid(2, [0, 0, 18, 418], LIGHT)
+    };
+    let merged = super::junctions(&[bot], &[left_diff], &[], true);
+    assert_eq!(merged.len(), 1);
+    assert_eq!(merged[0].count, 0);
+    // Horizontal bottom stays uncut at the merged corner and keeps its outer left start without lead.
+    let order = super::SquareOrder::of(&merged);
+    let h_pieces = super::cut(bot.edges, &order, Direction::Across);
+    assert_eq!(h_pieces, [bot.edges]);
+    let lead = Some(Length::from_units(10));
+    let started = super::started(h_pieces[0], (&bot, Direction::Across), (&[], lead, &merged));
+    assert_eq!(started.left, bot.edges.left);
+    // Vertical left is still cut at the bottom corner.
+    let v_pieces = super::cut(left_diff.edges, &order, Direction::Down);
+    assert_eq!(v_pieces[0].bottom, bot.edges.top);
+    // Matching dash style & width (even with different color) keeps the corner square.
+    let kept = super::junctions(&[bot], &[left_same], &[], true);
+    assert_eq!(kept[0].count, 2);
+}
+
+#[test]
+fn dashed_vertical_continuing_beside_vmerge_gets_row_band_cap() {
+    use crate::props::DashStyle;
+    let inside_h = super::DrawnLine {
+        dash: Some(DashStyle::SmallGap),
+        ..solid(1, [500, 200, 1000, 212], DARK)
+    };
+    let left = super::DrawnLine {
+        dash: Some(DashStyle::Dotted),
+        ..solid(2, [0, 200, 18, 400], LIGHT)
+    };
+    let above = [f_office_paint::Point {
+        x: Length::from_units(0),
+        y: Length::from_units(200),
+    }];
+    let squares = super::junctions(&[inside_h], &[left], &above, true);
+    assert_eq!(squares.len(), 1);
+    assert_eq!(squares[0].color, LIGHT);
+    assert_eq!(squares[0].edges.top.units(), 200);
+    assert_eq!(squares[0].edges.bottom.units(), 212);
+    // Without a horizontal border band in the row, no cap is emitted.
+    assert_eq!(super::junctions(&[], &[left], &above, true).len(), 0);
 }
 
 #[test]

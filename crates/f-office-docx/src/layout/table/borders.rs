@@ -2318,7 +2318,7 @@ impl Layout<'_> {
     fn emit_split_piece(
         &mut self,
         (line, piece, direction): (&DrawnLine, Edges<Length>, Direction),
-        (cell_cuts, lead): (&[CellCut], Option<Length>),
+        (cell_cuts, lead, squares): (&[CellCut], Option<Length>, &[Junction]),
         (held, painted_so_far): (usize, &mut usize),
         placed: &mut Vec<(Edges<Length>, Direction, Item)>,
     ) -> bool {
@@ -2344,7 +2344,7 @@ impl Layout<'_> {
             }
             return false;
         }
-        let piece = started(piece, (line, direction), (cell_cuts, lead));
+        let piece = started(piece, (line, direction), (cell_cuts, lead, squares));
         let (item, limited) = drawn_piece(
             piece,
             (line.dash, line.color),
@@ -2408,7 +2408,7 @@ impl Layout<'_> {
                 {
                     whole |= self.emit_split_piece(
                         (line, piece, direction),
-                        (&cell_cuts, lead),
+                        (&cell_cuts, lead, &squares),
                         (held, &mut painted_so_far),
                         &mut placed,
                     );
@@ -3057,7 +3057,7 @@ fn cell_cuts(
 fn started(
     piece: Edges<Length>,
     (line, direction): (&DrawnLine, Direction),
-    (cuts, lead): (&[CellCut], Option<Length>),
+    (cuts, lead, squares): (&[CellCut], Option<Length>, &[Junction]),
 ) -> Edges<Length> {
     if line.dash.is_none() || direction != Direction::Across {
         return piece;
@@ -3066,20 +3066,47 @@ fn started(
         let room = cell_cut.room.edges;
         (room.right, room.top, room.bottom) == (piece.left, piece.top, piece.bottom)
     });
+    let at_merged_corner = squares
+        .iter()
+        .any(|sq| sq.count == 0 && sq.edges.left == piece.left && sq.edges.top == piece.top);
     let left = match (after_cut, lead) {
         (Some(cell_cut), _) => cell_cut.square.edges.right,
-        (None, Some(lead)) if line.closing && piece.left == line.edges.left => piece.left - lead,
+        (None, Some(lead))
+            if line.closing && piece.left == line.edges.left && !at_merged_corner =>
+        {
+            piece.left - lead
+        }
         (None, _) => piece.left,
     };
     Edges { left, ..piece }
 }
 
+/// Whether the bottom-left corner where a dashed line across `line` starts and a line down
+/// `down` ends is merged into `line`'s first dash run (count 0, uncut across, cut down): holds
+/// on `TableJunctionSquares::Owned` when `line` uses a piece-phased dash style and differs from
+/// `down` in dash style or drawn width.
+fn merged_bottom_left_corner(
+    (line, down): (&DrawnLine, &DrawnLine),
+    j: Edges<Length>,
+    v_ends: bool,
+) -> bool {
+    let piece_dashed = matches!(
+        line.dash,
+        Some(DashStyle::Dotted | DashStyle::Dashed | DashStyle::DotDash | DashStyle::DotDotDash)
+    );
+    piece_dashed
+        && j.left <= line.edges.left
+        && v_ends
+        && j.bottom >= down.edges.bottom
+        && (line.dash != down.dash || line.edges.height() != down.edges.width())
+}
+
 /// The squares where horizontal and vertical lines meet, each with the number of times Word
 /// draws it: once for each line that ends there, and at least once. A vertical line whose left
 /// edge and top are in `above` runs on from the row above. Where `owned`
-/// (`TableJunctionSquares::Owned`), the square of two single solid lines is the one of the line
-/// that owns their joint ([`owned_square`]); else, and for other lines, it is the box where the
-/// two lines cross, in the color of the line across.
+/// (`TableJunctionSquares::Owned`), the square of two single lines (solid or dashed) is the one
+/// of the line that owns their joint ([`owned_square`]); else, and for compound lines, it is the
+/// box where the two lines cross, in the color of the line across.
 fn junctions(
     horizontal: &[DrawnLine],
     vertical: &[DrawnLine],
@@ -3088,10 +3115,10 @@ fn junctions(
 ) -> Vec<Junction> {
     let mut squares: Vec<Junction> = Vec::new();
     let mut seen = HashSet::new();
-    let single_down: Vec<bool> = vertical.iter().map(single_solid).collect();
+    let single_down: Vec<bool> = vertical.iter().map(single_line).collect();
     for line in horizontal {
         let h = line.edges;
-        let single_across = owned && single_solid(line);
+        let single_across = owned && single_line(line);
         for (down, &single) in vertical.iter().zip(&single_down) {
             let v = down.edges;
             let j = Edges {
@@ -3118,10 +3145,16 @@ fn junctions(
             } else {
                 (j, line.color, line.piece().map(|(s, sz)| (s, sz, true)))
             };
+            let count =
+                if single_across && single && merged_bottom_left_corner((line, down), j, v_ends) {
+                    0
+                } else {
+                    ends.max(1)
+                };
             squares.push(Junction {
                 edges,
                 color,
-                count: ends.max(1),
+                count,
                 sides: (
                     line.side.map(|(number, _)| number),
                     down.side.map(|(number, _)| number),
@@ -3130,7 +3163,69 @@ fn junctions(
             });
         }
     }
+    if owned {
+        push_vmerge_row_band_caps(horizontal, vertical, above, &mut squares);
+    }
     squares
+}
+
+/// On `TableJunctionSquares::Owned`, when a piece-phased dashed vertical border continues from
+/// the row above (`above`) beside a vertically merged cell (so no horizontal border touches it
+/// at `v.top`), Word still caps it across the row's top horizontal border band and restarts its
+/// vertical dash run below that band.
+fn push_vmerge_row_band_caps(
+    horizontal: &[DrawnLine],
+    vertical: &[DrawnLine],
+    above: &[Point],
+    squares: &mut Vec<Junction>,
+) {
+    for down in vertical {
+        let piece_dashed = matches!(
+            down.dash,
+            Some(
+                DashStyle::Dotted | DashStyle::Dashed | DashStyle::DotDash | DashStyle::DotDotDash
+            )
+        );
+        if !piece_dashed || !single_line(down) {
+            continue;
+        }
+        let v = down.edges;
+        if !above.contains(&Point {
+            x: v.left,
+            y: v.top,
+        }) {
+            continue;
+        }
+        let already_cut = squares.iter().any(|sq| {
+            sq.edges.left < v.right
+                && sq.edges.right > v.left
+                && sq.edges.top <= v.top
+                && sq.edges.bottom > v.top
+        });
+        if already_cut {
+            continue;
+        }
+        let Some(band_bottom) = horizontal
+            .iter()
+            .filter(|h| h.edges.top == v.top && h.edges.bottom < v.bottom)
+            .map(|h| h.edges.bottom)
+            .max()
+        else {
+            continue;
+        };
+        if band_bottom > v.top {
+            squares.push(Junction {
+                edges: Edges {
+                    bottom: band_bottom,
+                    ..v
+                },
+                color: down.color,
+                count: 1,
+                sides: (None, down.side.map(|(number, _)| number)),
+                piece: None,
+            });
+        }
+    }
 }
 
 /// The junction squares `squares`, and the square of each cut at a cell of `cell_cuts`, which
@@ -3199,13 +3294,11 @@ fn in_drawing_order(placed: &mut [(Edges<Length>, Direction, Item)]) {
     });
 }
 
-/// Whether `line` is the line of a side of one line, solid.
-fn single_solid(line: &DrawnLine) -> bool {
-    line.dash.is_none()
-        && line
-            .side
-            .as_ref()
-            .is_some_and(|(_, border)| border.lines().len() == 1)
+/// Whether `line` is the line of a side of one line (solid or dashed).
+fn single_line(line: &DrawnLine) -> bool {
+    line.side
+        .as_ref()
+        .is_some_and(|(_, border)| border.lines().len() == 1)
 }
 
 /// The square and its color where the line across `across` and the line down `down` meet, on a
@@ -3263,14 +3356,26 @@ struct SquareOrder {
 
 impl SquareOrder {
     fn of(squares: &[Junction]) -> Self {
-        let mut down: Vec<_> = squares.iter().map(|square| square.edges).collect();
-        let mut across = down.clone();
+        let mut down: Vec<_> = squares
+            .iter()
+            .filter(|square| square.count > 0)
+            .map(|square| square.edges)
+            .collect();
+        let mut across: Vec<_> = squares.iter().map(|square| square.edges).collect();
         down.sort_unstable_by_key(|j| j.top);
         across.sort_unstable_by_key(|j| j.left);
-        let most = |size: fn(Edges<Length>) -> Length| {
-            down.iter().copied().map(size).max().unwrap_or(Length::ZERO)
-        };
-        let (height, width) = (most(Edges::height), most(Edges::width));
+        let height = down
+            .iter()
+            .copied()
+            .map(Edges::height)
+            .max()
+            .unwrap_or(Length::ZERO);
+        let width = across
+            .iter()
+            .copied()
+            .map(Edges::width)
+            .max()
+            .unwrap_or(Length::ZERO);
         Self {
             down,
             across,
