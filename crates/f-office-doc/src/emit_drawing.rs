@@ -40,7 +40,7 @@ pub(crate) fn emit_inline_picture(
         pic.cx_emu,
         pic.cy_emu,
         pic.src_rect,
-        (None, 0),
+        (pic.rot_60k, pic.flip_flags),
     );
     xml.push_str("</wp:inline></w:drawing></w:r>");
 }
@@ -493,6 +493,13 @@ fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {
 }
 
 fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
+    // [MS-ODRAW] section 2.4.24 `MSOSPT`: 136..=175 are WordArt shapes whose `fillColor`
+    // and `lineColor` paint glyph art rather than a solid rectangle background.
+    if (136..=175).contains(&shape.shape_type) {
+        xml.push_str("<a:noFill/><a:ln><a:noFill/></a:ln>");
+        return;
+    }
+
     let is_open_line = shape.shape_type == 20 || (32..=40).contains(&shape.shape_type);
     if shape.filled == Some(false) {
         xml.push_str("<a:noFill/>");
@@ -510,9 +517,13 @@ fn emit_shape_fill_and_line(xml: &mut String, shape: &ShapeProps) {
         // `lineWidth = 9525` EMU (0.75 pt), `lineColor = 000000` (black).
         let w = shape.line_width_emu.unwrap_or(9525);
         let color = shape.line_rgb.as_deref().unwrap_or("000000");
+        let _ = write!(xml, "<a:ln w=\"{w}\"");
+        if let Some(cmpd) = shape.line_cmpd {
+            let _ = write!(xml, " cmpd=\"{cmpd}\"");
+        }
         let _ = write!(
             xml,
-            "<a:ln w=\"{w}\"><a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill></a:ln>"
+            "><a:solidFill><a:srgbClr val=\"{color}\"/></a:solidFill></a:ln>"
         );
     }
 }

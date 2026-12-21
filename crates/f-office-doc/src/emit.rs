@@ -694,11 +694,7 @@ fn emit_ppr(
     emit_ppr_flags(&mut inner, props, numbering, state.suppress_frame_pr);
     emit_para_borders(&mut inner, &props.borders);
     if let Some(ref shd) = props.shading {
-        let _ = write!(
-            inner,
-            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-            shd.fill
-        );
+        shd.emit_xml(&mut inner);
     }
     emit_tabs(&mut inner, &props.tabs);
     emit_ppr_text_flags(&mut inner, props);

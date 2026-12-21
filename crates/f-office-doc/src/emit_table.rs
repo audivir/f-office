@@ -135,11 +135,7 @@ pub(crate) fn emit_style_tbl_pr(xml: &mut String, p: &TableRowProps) {
         emit_table_borders(&mut inner, borders);
     }
     if let Some(ref shd) = p.shading {
-        let _ = write!(
-            inner,
-            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-            shd.fill
-        );
+        shd.emit_xml(&mut inner);
     }
     emit_table_cell_margins(&mut inner, p);
     if !inner.is_empty() {
@@ -164,11 +160,7 @@ fn emit_tbl_pr(
             emit_table_borders(xml, borders);
         }
         if let Some(ref shd) = p.shading {
-            let _ = write!(
-                xml,
-                "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-                shd.fill
-            );
+            shd.emit_xml(xml);
         }
         let layout_mode = if p.autofit == Some(true) {
             "autofit"
@@ -338,11 +330,11 @@ fn emit_tbl_pr_ex(xml: &mut String, row: &TableRowProps, base: &TableRowProps) {
         emit_table_borders_diff(&mut inner, row.borders.as_ref(), base.borders.as_ref());
     }
     if row.shading != base.shading {
-        let fill = row.shading.as_ref().map_or("auto", |s| s.fill.as_str());
-        let _ = write!(
-            inner,
-            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{fill}\"/>"
-        );
+        if let Some(ref shd) = row.shading {
+            shd.emit_xml(&mut inner);
+        } else {
+            inner.push_str("<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"auto\"/>");
+        }
     }
     let row_m = effective_table_cell_margins(row);
     let base_m = effective_table_cell_margins(base);
@@ -759,11 +751,7 @@ fn emit_tc_def_props(inner: &mut String, d: &CellDef) {
     }
     emit_cell_borders(inner, &d.borders);
     if let Some(ref shd) = d.shading {
-        let _ = write!(
-            inner,
-            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-            shd.fill
-        );
+        shd.emit_xml(inner);
     }
     if d.no_wrap {
         inner.push_str("<w:noWrap/>");

@@ -92,6 +92,8 @@ pub(crate) struct InlinePicture {
     pub(crate) cx_emu: u64,
     pub(crate) cy_emu: u64,
     pub(crate) src_rect: Option<CropRect>,
+    pub(crate) rot_60k: Option<i32>,
+    pub(crate) flip_flags: u8,
     pub(crate) blip: BlipData,
 }
 
@@ -144,6 +146,7 @@ pub(crate) struct ShapeProps {
     pub(crate) filled: Option<bool>,
     pub(crate) line_rgb: Option<String>,
     pub(crate) line_width_emu: Option<u32>,
+    pub(crate) line_cmpd: Option<&'static str>,
     pub(crate) stroked: Option<bool>,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
@@ -258,16 +261,38 @@ pub(crate) fn parse_inline_picture(
     let rec = slice_picf_record(data_stream, pic_loc)?;
     let cb_header = usize::from(read_u16(rec, 4, "PICF cbHeader").ok()?);
     let mm = read_i16(rec, 6, "PICF mm").ok()?;
-    let (width_emu, height_emu, src_rect) = compute_picf_extents(rec);
+    let (width_emu, height_emu, mut src_rect) = compute_picf_extents(rec);
     let payload = picf_payload(rec, cb_header, mm)?;
     let blip = extract_picf_blip(payload, word_doc, mm)?;
+    let mut rot_60k = None;
+    let mut flip_flags = 0u8;
+    if (mm == 0x0064 || mm == 0x0066)
+        && let Some((sp, _, _)) = extract_inline_sp(payload)
+    {
+        if src_rect.is_none() && sp.pib.is_some() {
+            src_rect = sp.src_rect;
+        }
+        rot_60k = sp.rot_60k;
+        flip_flags = sp.flip_flags;
+    }
 
     Some(InlinePicture {
         cx_emu: width_emu,
         cy_emu: height_emu,
         src_rect,
+        rot_60k,
+        flip_flags,
         blip,
     })
+}
+
+fn extract_inline_sp(payload: &[u8]) -> Option<(ShapeProps, Option<[i32; 4]>, u32)> {
+    let (hdr, body, _) = read_record(payload, 0)?;
+    if hdr.rec_type != REC_SP_CONTAINER {
+        return None;
+    }
+    let mut budget = MAX_ODRAW_RECORDS;
+    parse_sp_container(body, &mut budget)
 }
 
 fn slice_picf_record(data_stream: &[u8], pic_loc: u32) -> Option<&[u8]> {
@@ -746,6 +771,16 @@ fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {
         0x01BF if (val & 0x0010_0000) != 0 => shape.filled = Some((val & 0x0010) != 0),
         0x01C0 => shape.line_rgb = decode_odraw_color(val),
         0x01CB => shape.line_width_emu = Some(val),
+        0x01CD => {
+            shape.line_cmpd = match val {
+                0 => Some("sng"),
+                1 => Some("dbl"),
+                2 => Some("thickThin"),
+                3 => Some("thinThick"),
+                4 => Some("tri"),
+                _ => None,
+            };
+        }
         0x01FF if (val & 0x0008_0000) != 0 => shape.stroked = Some((val & 0x0008) != 0),
         _ => {}
     }

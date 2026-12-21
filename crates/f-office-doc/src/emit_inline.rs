@@ -1144,11 +1144,7 @@ fn emit_rpr_decor(inner: &mut String, props: &CharProps, base: InheritedToggles)
         );
     }
     if let Some(ref shd) = props.shading {
-        let _ = write!(
-            inner,
-            "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"{}\"/>",
-            shd.fill
-        );
+        shd.emit_xml(inner);
     }
     emit_vert_align(inner, props.iss);
     emit_toggle_tag(inner, "w:rtl", props.rtl, base.has(InheritedToggles::RTL));

@@ -38,10 +38,24 @@ pub(crate) struct CellBorders {
     pub(crate) right: Option<BorderDef>,
 }
 
-/// Decoded cell shading (`Shd80` or `Shd`, section 2.9.245 / 2.9.246).
+/// Decoded cell, paragraph, or run shading (`Shd80` or `Shd`, section 2.9.245 / 2.9.246).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ShadingDef {
+    pub(crate) val: &'static str,
+    pub(crate) color: String,
     pub(crate) fill: String,
+}
+
+impl ShadingDef {
+    pub(crate) fn emit_xml(&self, xml: &mut String) {
+        let _ = std::fmt::Write::write_fmt(
+            xml,
+            format_args!(
+                "<w:shd w:val=\"{}\" w:color=\"{}\" w:fill=\"{}\"/>",
+                self.val, self.color, self.fill
+            ),
+        );
+    }
 }
 
 /// Horizontal merge state from `TCGRF.horzMerge` (`[MS-DOC]` section 2.9.298).
@@ -606,17 +620,78 @@ fn parse_table_borders_new(op: &[u8]) -> Option<TableBorders> {
 
 pub(crate) fn parse_shd80(data: &[u8], off: usize) -> Option<ShadingDef> {
     let raw = read_u16(data, off, "Shd80").ok()?;
+    let ico_fore = usize::from(raw & 0x1F);
     let ico_back = usize::from((raw >> 5) & 0x1F);
-    let hex = *ICO_HEX.get(ico_back)?;
-    (hex != "auto").then(|| ShadingDef {
-        fill: hex.to_owned(),
+    let ipat = (raw >> 10) & 0x3F;
+    let val = ipat_to_shd_val(ipat)?;
+    let color = ICO_HEX.get(ico_fore).copied().unwrap_or("auto");
+    let fill = ICO_HEX.get(ico_back).copied().unwrap_or("auto");
+    if val == "clear" && fill == "auto" {
+        return None;
+    }
+    Some(ShadingDef {
+        val,
+        color: color.to_owned(),
+        fill: fill.to_owned(),
     })
 }
 
 pub(crate) fn parse_shd_new(data: &[u8], off: usize) -> Option<ShadingDef> {
+    let cv_fore = read_u32(data, off, "Shd cvFore").ok()?;
     let cv_back = read_u32(data, off + 4, "Shd cvBack").ok()?;
-    let hex = colorref_hex(cv_back)?;
-    Some(ShadingDef { fill: hex })
+    let ipat = read_u16(data, off + 8, "Shd ipat").ok()?;
+    let val = ipat_to_shd_val(ipat)?;
+    let color = colorref_hex(cv_fore).unwrap_or_else(|| "auto".to_owned());
+    let fill = colorref_hex(cv_back).unwrap_or_else(|| "auto".to_owned());
+    if val == "clear" && fill == "auto" {
+        return None;
+    }
+    Some(ShadingDef { val, color, fill })
+}
+
+/// Maps `[MS-DOC]` section 2.9.124 `Ipat` shading pattern index to ECMA-376 `ST_Shd`.
+const fn ipat_to_shd_val(ipat: u16) -> Option<&'static str> {
+    match ipat {
+        0x0000 => Some("clear"),
+        0x0001 => Some("solid"),
+        0x0002 | 0x0023 => Some("pct5"),
+        0x0003 | 0x0024 => Some("pct10"),
+        0x0004 | 0x0027 => Some("pct20"),
+        0x0005 | 0x0028 => Some("pct25"),
+        0x0006 | 0x0029 => Some("pct30"),
+        0x0007 => Some("pct40"),
+        0x0008 | 0x002F => Some("pct50"),
+        0x0009 | 0x0032 => Some("pct60"),
+        0x000A | 0x0036 => Some("pct70"),
+        0x000B | 0x0037 => Some("pct75"),
+        0x000C | 0x0038 => Some("pct80"),
+        0x000D | 0x003B => Some("pct90"),
+        0x000E => Some("horzStripe"),
+        0x000F => Some("vertStripe"),
+        0x0010 => Some("reverseDiagStripe"),
+        0x0011 => Some("diagStripe"),
+        0x0012 => Some("horzCross"),
+        0x0013 => Some("diagCross"),
+        0x0014 => Some("thinHorzStripe"),
+        0x0015 => Some("thinVertStripe"),
+        0x0016 => Some("thinReverseDiagStripe"),
+        0x0017 => Some("thinDiagStripe"),
+        0x0018 => Some("thinHorzCross"),
+        0x0019 => Some("thinDiagCross"),
+        0x0025 => Some("pct12"),
+        0x0026 => Some("pct15"),
+        0x002A | 0x002B => Some("pct35"),
+        0x002C => Some("pct37"),
+        0x002D | 0x002E => Some("pct45"),
+        0x0030 | 0x0031 => Some("pct55"),
+        0x0033 => Some("pct62"),
+        0x0034 | 0x0035 => Some("pct65"),
+        0x0039 => Some("pct85"),
+        0x003A => Some("pct87"),
+        0x003C | 0x003D => Some("pct95"),
+        0xFFFF => None,
+        _ => Some("clear"),
+    }
 }
 
 pub(crate) fn parse_brc80(data: &[u8], off: usize) -> Option<BorderDef> {

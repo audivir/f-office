@@ -3,18 +3,23 @@
 
 use std::fmt::Write as _;
 
-use crate::bytes::{read_u16, read_u32, set_bit_flag};
+use crate::bytes::{read_u16, read_u32};
 
 const W_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
-const FLAG_FACING_PAGES: u8 = 1 << 0;
-const FLAG_MIRROR_MARGINS: u8 = 1 << 1;
-const FLAG_HAS_COPTS_EXT: u8 = 1 << 2;
-const FLAG_USE_FE_LAYOUT: u8 = 1 << 3;
-const FLAG_AUTO_HYPHEN: u8 = 1 << 4;
-const FLAG_DO_NOT_HYPHENATE_CAPS: u8 = 1 << 5;
-const FLAG_GUTTER_AT_TOP: u8 = 1 << 6;
-const FLAG_HAS_DOP2003: u8 = 1 << 7;
+const FLAG_FACING_PAGES: u16 = 1 << 0;
+const FLAG_MIRROR_MARGINS: u16 = 1 << 1;
+const FLAG_HAS_COPTS_EXT: u16 = 1 << 2;
+const FLAG_USE_FE_LAYOUT: u16 = 1 << 3;
+const FLAG_AUTO_HYPHEN: u16 = 1 << 4;
+const FLAG_DO_NOT_HYPHENATE_CAPS: u16 = 1 << 5;
+const FLAG_GUTTER_AT_TOP: u16 = 1 << 6;
+const FLAG_HAS_DOP2003: u16 = 1 << 7;
+const FLAG_HAS_DOP: u16 = 1 << 8;
+
+/// `[MS-DOC]` section 2.7.5 (`Dop2000`): Word 2000+ compatibility bits (`copts[1]` bits 0..=15)
+/// that Word defaults to `true` when opening a pre-Word-2000 (`12 <= lcbDop < 520`) document.
+const WW8_DEFAULT_COPTS_EXT1: u32 = 0x0000_DFDF;
 
 /// Modern Word 97+ default mask for the five negative-sense bits in `Copts60`/`Copts80`
 /// (`fLeaveBackslashAlone` bit 12, `fExpShRtn` bit 13, `fDntULTrlSpc` bit 14,
@@ -32,7 +37,7 @@ pub(crate) struct DocProps {
     /// Consecutive hyphenation limit (`DopBase.cConsecHypLim`, 0 = unlimited).
     pub(crate) c_consec_hyp_lim: u16,
     /// Bitmask of `FLAG_*` document booleans.
-    flags: u8,
+    flags: u16,
     /// `DopTypography` flags (`[MS-DOC]` section 2.7.10, offset 90) when `Dop97+` is present.
     dop_typo: Option<u16>,
     /// Word 95/97 compatibility bitmask (`Copts80`, offset 84 or `Copts60` at offset 8).
@@ -59,8 +64,16 @@ impl Default for DocProps {
 }
 
 impl DocProps {
-    const fn has_flag(&self, bit: u8) -> bool {
+    const fn has_flag(&self, bit: u16) -> bool {
         (self.flags & bit) != 0
+    }
+
+    fn set_flag(&mut self, bit: u16, on: bool) {
+        if on {
+            self.flags |= bit;
+        } else {
+            self.flags &= !bit;
+        }
     }
 
     /// Parses `[MS-DOC]` `Dop` bytes from the table stream (`fcDop`/`lcbDop`).
@@ -69,28 +82,16 @@ impl DocProps {
         if data.len() < 12 {
             return props;
         }
-        set_bit_flag(
-            &mut props.flags,
+        props.set_flag(FLAG_HAS_DOP, true);
+        props.set_flag(
             FLAG_FACING_PAGES,
             (data.first().copied().unwrap_or(0) & 0x01) != 0,
         );
         let flags_off4 = read_u16(data, 4, "DopBase flags4").unwrap_or(0);
-        set_bit_flag(
-            &mut props.flags,
-            FLAG_AUTO_HYPHEN,
-            (flags_off4 & 0x1000) != 0,
-        );
-        set_bit_flag(
-            &mut props.flags,
-            FLAG_DO_NOT_HYPHENATE_CAPS,
-            (flags_off4 & 0x0800) == 0,
-        );
+        props.set_flag(FLAG_AUTO_HYPHEN, (flags_off4 & 0x1000) != 0);
+        props.set_flag(FLAG_DO_NOT_HYPHENATE_CAPS, (flags_off4 & 0x0800) == 0);
         let flags_off6 = read_u16(data, 6, "DopBase flags6").unwrap_or(0);
-        set_bit_flag(
-            &mut props.flags,
-            FLAG_MIRROR_MARGINS,
-            (flags_off6 & 0x0020) != 0,
-        );
+        props.set_flag(FLAG_MIRROR_MARGINS, (flags_off6 & 0x0020) != 0);
         let copts60 = read_u16(data, 8, "DopBase copts60").unwrap_or(0);
         let dxa_tab = read_u16(data, 10, "DopBase dxaTab").unwrap_or(720);
         if dxa_tab > 0 {
@@ -103,11 +104,7 @@ impl DocProps {
         if data.len() >= 84
             && let Ok(flags_off82) = read_u16(data, 82, "DopBase flags82")
         {
-            set_bit_flag(
-                &mut props.flags,
-                FLAG_GUTTER_AT_TOP,
-                (flags_off82 & 0x8000) != 0,
-            );
+            props.set_flag(FLAG_GUTTER_AT_TOP, (flags_off82 & 0x8000) != 0);
         }
         props.copts80 = u32::from(copts60);
         props.parse_extended(data, copts60);
@@ -129,18 +126,14 @@ impl DocProps {
             return;
         }
         if let Ok(flags2k) = read_u16(data, 506, "Dop2000 flags") {
-            set_bit_flag(
-                &mut self.flags,
-                FLAG_USE_FE_LAYOUT,
-                (flags2k & (1 << 13)) != 0,
-            );
+            self.set_flag(FLAG_USE_FE_LAYOUT, (flags2k & (1 << 13)) != 0);
         }
         if let Ok(c0) = read_u32(data, 508, "Dop2000 copts[0]") {
             self.copts80 |= c0;
         }
         if let Ok(c1) = read_u32(data, 512, "Dop2000 copts[1]") {
             self.copts_ext1 = c1;
-            set_bit_flag(&mut self.flags, FLAG_HAS_COPTS_EXT, true);
+            self.set_flag(FLAG_HAS_COPTS_EXT, true);
         }
         if let Ok(c2) = read_u32(data, 516, "Dop2000 copts[2]") {
             self.copts_ext2 = c2;
@@ -148,7 +141,7 @@ impl DocProps {
         // Word 2003 (`Dop2003`, >= 616 bytes) introduced `copts[1]` bits 18..31, including
         // `fSplitPgBreakAndParaMark` (bit 27). Earlier Word 97/2000/2002 `Dop` records always
         // split a lone page break from its trailing paragraph mark.
-        set_bit_flag(&mut self.flags, FLAG_HAS_DOP2003, data.len() >= 616);
+        self.set_flag(FLAG_HAS_DOP2003, data.len() >= 616);
     }
 
     /// Emits a schema-valid `word/settings.xml` preserving `dxaTab`, `CT_Compat` flags in
@@ -227,8 +220,15 @@ impl DocProps {
     /// Emits OOXML `<w:compat>` child flags strictly in ECMA-376 `CT_Compat` schema order.
     fn emit_compat_flags(&self, xml: &mut String) {
         let has_ext = self.has_flag(FLAG_HAS_COPTS_EXT);
+        let eff_ext1 = if has_ext {
+            self.copts_ext1
+        } else if self.has_flag(FLAG_HAS_DOP) {
+            WW8_DEFAULT_COPTS_EXT1
+        } else {
+            0
+        };
         let b80 = |bit: u32| (self.copts80 & (1u32 << bit)) != 0;
-        let b1 = |bit: u32| has_ext && (self.copts_ext1 & (1u32 << bit)) != 0;
+        let b1 = |bit: u32| (eff_ext1 & (1u32 << bit)) != 0;
         let b2 = |bit: u32| has_ext && (self.copts_ext2 & (1u32 << bit)) != 0;
 
         let flags: &[(&str, bool)] = &[
