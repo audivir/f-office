@@ -574,9 +574,12 @@ fn clears_and_stacks_tables_after_a_full_width_text_anchored_floating_table() {
 }
 
 #[test]
-fn mode_14_narrow_floating_table_breaks_by_bottom_only_for_text_anchor() {
-    let lay = |body: &str| {
-        let target = on_base_with(|p| p.with_variant(FloatingTableBreaks::AcrossPages));
+fn mode_14_narrow_floating_table_keeps_its_part_of_the_flow_below_the_body_end() {
+    let lay = |body: &str, top: FloatingBreakTop| {
+        let target = on_base_with(|p| {
+            p.with_variant(FloatingTableBreaks::AcrossPages)
+                .with_variant(top)
+        });
         pass_with(body, (NORMAL, Some(14)), None, Numbering::default(), target).list
     };
     let narrow = |tblp: &str| {
@@ -588,24 +591,30 @@ fn mode_14_narrow_floating_table_breaks_by_bottom_only_for_text_anchor() {
             &[("", &[&p("a")]), ("", &[&p("b")]), ("", &[&p("c")])],
         )
     };
+    let flow = FloatingBreakTop::FlowPartOnPage;
     // Body runs 1440..14400 twips; 63 lines reach 14040 twips (360 twips left).
     // With 200-twip rows: row "a" ends at 14240, row "b" starts at 14240 (< 14400) and ends at
     // 14440 (> 14400).
-    let text_anchor = lay(&(filler(63) + &narrow(r#"w:vertAnchor="text" w:tblpY="0""#) + &p("z")));
+    let text = narrow(r#"w:vertAnchor="text" w:tblpY="0""#);
+    let text_anchor = lay(&(filler(63) + &text + &p("z")), flow);
     assert_eq!(find(&text_anchor, 'a').0, 0);
     assert_eq!(find(&text_anchor, 'b').0, 1);
     assert_eq!(find(&text_anchor, 'z').0, 1);
 
-    // Anchored to page or margin at the same y (14040 twips from page / 12600 from margin),
-    // mode 14 keeps row "b" on page 1 because its top lies above 14400.
-    let page_anchor = lay(&(p("t") + &narrow(r#"w:vertAnchor="page" w:tblpY="14040""#) + &p("z")));
-    assert_eq!(find(&page_anchor, 'b').0, 0);
-    assert_eq!(find(&page_anchor, 'c').0, 1);
-
-    let margin_anchor =
-        lay(&(p("t") + &narrow(r#"w:vertAnchor="margin" w:tblpY="12600""#) + &p("z")));
-    assert_eq!(find(&margin_anchor, 'b').0, 0);
-    assert_eq!(find(&margin_anchor, 'c').0, 1);
+    // Anchored to the page or the margin at the same place (14040 twips from the page, 12600
+    // from the margin), the three rows fit in the flow below "t", so mode 14 keeps that part,
+    // the whole table, at the table's top, below the body's end.
+    let page = narrow(r#"w:vertAnchor="page" w:tblpY="14040""#);
+    let margin = narrow(r#"w:vertAnchor="margin" w:tblpY="12600""#);
+    for list in [
+        lay(&(p("t") + &page + &p("z")), flow),
+        lay(&(p("t") + &margin + &p("z")), flow),
+    ] {
+        assert_eq!((find(&list, 'b').0, find(&list, 'c').0), (0, 0));
+    }
+    // Rows that break below the offset by their bottoms move row "b" to the next page.
+    let offset = lay(&(p("t") + &page + &p("z")), FloatingBreakTop::AtOffset);
+    assert_eq!((find(&offset, 'a').0, find(&offset, 'b').0), (0, 1));
 }
 
 #[test]
@@ -1085,7 +1094,10 @@ fn pre_mode_15_floating_table_above_flow_caps_starting_page_rows() {
 
     let lay = |mode: u32| {
         passes_mode_on(&body, Some(mode), || {
-            on_base_with(|p| p.with_variant(FloatingTableBreaks::AcrossPages))
+            on_base_with(|p| {
+                p.with_variant(FloatingTableBreaks::AcrossPages)
+                    .with_variant(FloatingBreakTop::FlowPartOnPage)
+            })
         })
         .list
     };
@@ -1170,35 +1182,62 @@ fn aligned_floating_table_uses_max_right_border_overhang_across_all_rows() {
     );
 }
 
-/// A table of the body placed from the page, 9000 twips wide, `down` twips below the page's
-/// top, of 40 rows of exactly 20 pt: "a" in the first, "b" in the 28th, "c" in the 29th and "x"
-/// in the others; then the paragraph "z". Laid out in mode 15 with floating tables that break
-/// across pages and the top `top` of such a table.
-fn forty_rows(down: u32, top: FloatingBreakTop) -> f_office_paint::DisplayList {
+/// The paragraph `before` when it is not empty, then a table of the body placed from the page,
+/// 9000 twips wide, `down` twips below the page's top, of `count` rows of exactly 20 pt: "a" in
+/// the first, "b" and "c" in the rows of `marks` and "x" in the others; then the paragraph "z".
+/// Laid out in compatibility mode `mode` with floating tables that break across pages and the
+/// first part `top` of such a table.
+fn placed_rows(
+    before: &str,
+    (down, count, marks): (u32, usize, [usize; 2]),
+    mode: u32,
+    top: FloatingBreakTop,
+) -> f_office_paint::DisplayList {
+    placed_rows_of(9000, before, (down, count, marks), (mode, top))
+}
+
+/// The document of [`placed_rows`] with a table `width` twips wide.
+fn placed_rows_of(
+    width: u32,
+    before: &str,
+    (down, count, marks): (u32, usize, [usize; 2]),
+    (mode, top): (u32, FloatingBreakTop),
+) -> f_office_paint::DisplayList {
     use std::fmt::Write as _;
     let mut rows = String::new();
-    for index in 0..40 {
+    for index in 0..count {
         let label = match index {
             0 => 'a',
-            27 => 'b',
-            28 => 'c',
+            _ if index == marks[0] => 'b',
+            _ if index == marks[1] => 'c',
             _ => 'x',
         };
         let _ = write!(
             rows,
-            r#"<w:tr><w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="9000" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{label}</w:t></w:r></w:p></w:tc></w:tr>"#
+            r#"<w:tr><w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr><w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/></w:tcPr><w:p><w:r><w:t>{label}</w:t></w:r></w:p></w:tc></w:tr>"#
         );
     }
     let table = format!(
-        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="{down}"/><w:tblW w:w="9000" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="9000"/></w:tblGrid>{rows}</w:tbl>"#
+        r#"<w:tbl><w:tblPr><w:tblpPr w:vertAnchor="page" w:horzAnchor="margin" w:tblpY="{down}"/><w:tblW w:w="{width}" w:type="dxa"/><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="{width}"/></w:tblGrid>{rows}</w:tbl>"#
     );
-    passes_mode_on(&(table + &p("z")), Some(15), || {
+    let first = if before.is_empty() {
+        String::new()
+    } else {
+        p(before)
+    };
+    passes_mode_on(&(first + &table + &p("z")), Some(mode), || {
         on_base_with(|p| {
             p.with_variant(FloatingTableBreaks::AcrossPages)
                 .with_variant(top)
         })
     })
     .list
+}
+
+/// The table of [`placed_rows`] `down` twips below the page's top, of 40 rows with "b" in the
+/// 28th and "c" in the 29th, laid out in mode 15 with the first part `top`.
+fn forty_rows(down: u32, top: FloatingBreakTop) -> f_office_paint::DisplayList {
+    placed_rows("", (down, 40, [27, 28]), 15, top)
 }
 
 #[test]
@@ -1218,4 +1257,68 @@ fn starts_a_table_that_breaks_no_lower_than_where_its_part_in_the_flow_ends_at_t
     let at_offset = forty_rows(2000, FloatingBreakTop::AtOffset);
     assert_eq!(find_all(&high, 'x'), find_all(&at_offset, 'x'));
     assert_eq!(find(&high, 'a'), find(&at_offset, 'a'));
+}
+
+#[test]
+fn ends_the_first_part_from_mode_15_where_the_flow_from_the_column_top_ends() {
+    // From 18 pt the body holds 35 rows down to its end at 720 pt, but from the body's top at
+    // 72 pt only 32: the first part holds those 32, and the 33rd row starts the next page.
+    let flow = placed_rows("", (360, 40, [31, 32]), 15, FloatingBreakTop::FlowPartOnPage);
+    let offset = placed_rows("", (360, 40, [31, 32]), 15, FloatingBreakTop::AtOffset);
+    assert_eq!(find(&flow, 'a'), find(&offset, 'a'));
+    assert_eq!((find(&flow, 'b').0, find(&flow, 'c').0), (0, 1));
+    assert_eq!((find(&offset, 'b').0, find(&offset, 'c').0), (0, 0));
+}
+
+#[test]
+fn keeps_the_flow_part_below_the_body_end_before_mode_15() {
+    // The body holds 32 rows from its top, which start at 152 pt, the page's height less
+    // theirs, and end at the page's bottom edge. Before mode 15 the first part keeps all 32,
+    // "b" in the 28th and "c" in the 32nd, below the body's end; from mode 15 it ends above it
+    // with 28.
+    let before = placed_rows("", (4000, 40, [27, 31]), 14, FloatingBreakTop::FlowPartOnPage);
+    let from = placed_rows("", (4000, 40, [27, 31]), 15, FloatingBreakTop::FlowPartOnPage);
+    let (a, a15) = (find(&before, 'a'), find(&from, 'a'));
+    assert_eq!((a.0, a.2), (a15.0, a15.2));
+    assert_eq!((find(&before, 'b').0, find(&before, 'c').0), (0, 0));
+    assert_eq!((find(&from, 'b').0, find(&from, 'c').0), (0, 1));
+    // The 32nd row lies below the body's end at 720 pt.
+    let end = 720 * Length::UNITS_PER_POINT / crate::grid::DOT;
+    assert!(find(&before, 'c').2 > end);
+}
+
+#[test]
+fn breaks_the_later_parts_by_the_bottoms_of_their_rows_in_every_mode() {
+    // Each page holds 32 rows from 72 to 712 pt: the 65th row, whose top lies above the body's
+    // end at 720 pt and whose bottom lies below it, starts the third page in mode 14 as in 15.
+    for mode in [14, 15] {
+        let list = placed_rows("", (1440, 80, [63, 64]), mode, FloatingBreakTop::FlowPartOnPage);
+        assert_eq!((find(&list, 'b').0, find(&list, 'c').0), (1, 2), "mode {mode}");
+    }
+}
+
+#[test]
+fn starts_a_table_above_its_place_in_the_flow_on_the_next_page_from_mode_15() {
+    // The rows break in the flow below the line "t", and the table lies above that line: from
+    // mode 15 it starts on the next page at its offset, below no line. Before mode 15, and where
+    // the first part does not hold the flow's part, it stays on the page of "t".
+    let next = placed_rows("t", (360, 40, [1, 2]), 15, FloatingBreakTop::FlowPartOnPage);
+    let alone = placed_rows("", (360, 40, [1, 2]), 15, FloatingBreakTop::FlowPartOnPage);
+    assert_eq!(find(&next, 't').0, 0);
+    assert_eq!(find(&next, 'a'), (1, find(&alone, 'a').1, find(&alone, 'a').2));
+    let before = placed_rows("t", (360, 40, [1, 2]), 14, FloatingBreakTop::FlowPartOnPage);
+    let offset = placed_rows("t", (360, 40, [1, 2]), 15, FloatingBreakTop::AtOffset);
+    assert_eq!((find(&before, 'a').0, find(&offset, 'a').0), (0, 0));
+}
+
+#[test]
+fn keeps_a_table_whose_rows_fit_in_the_flow_below_the_line_before_it() {
+    // The 25 rows fit below the line "t": the table, as wide as the text, stays at 50 pt on the
+    // page of "t", whose wrap moves "t" below the table, and the pass after does not move the
+    // table for that.
+    let rows = (1000, 25, [23, 24]);
+    let list = placed_rows_of(9360, "t", rows, (15, FloatingBreakTop::FlowPartOnPage));
+    let (a, c, t) = (find(&list, 'a'), find(&list, 'c'), find(&list, 't'));
+    assert_eq!((a.0, c.0, t.0), (0, 0, 0));
+    assert!(t.2 > c.2);
 }

@@ -180,7 +180,7 @@ impl Layout<'_> {
             .rows
             .get(index)
             .is_some_and(|row| !row.cant_split)
-            && self.minimum_fits(shape, index, top);
+            && self.minimum_fits(shape, (index, top), merges);
         fits || (splits && self.splits_with_lines(shape, (index, top), merges))
     }
 

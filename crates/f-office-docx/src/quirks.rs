@@ -3218,19 +3218,23 @@ pub enum FloatingTableBreaks {
 }
 quirk!(FloatingTableBreaks: Whole, AcrossPages);
 
-/// Where a floating table of the body placed from the page or from the margin at an offset
-/// down starts on its page, where its rows break across pages
+/// Where a floating table of the body placed from the page or from the margin starts, and which
+/// rows its first part holds, where its rows break across pages
 /// (`FloatingTableBreaks::AcrossPages`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingBreakTop {
-    /// At the place that its offset gives.
+    /// At the place that its offset or its alignment gives, with the rows that fit below it.
     ///
     /// - class: undocumented
     /// - status: derived
     AtOffset,
-    /// At that place or higher: no lower than where the part of the table that its page holds,
-    /// when its rows are laid out from its place in the flow as those of a table in the flow,
-    /// ends at the page's bottom edge.
+    /// With the part of the table that its page holds when its rows are laid out from its place
+    /// in the flow as those of a table in the flow, moved to the table's top: a table placed at
+    /// an offset starts at that place or higher, no lower than where that part ends at the
+    /// page's bottom edge. From compatibility mode 15 the part ends above the body's end and
+    /// holds no more than the rows of the flow from the column's top, and a table at an offset
+    /// above its place in the flow whose rows break in the flow starts on the next page below a
+    /// line of its page.
     ///
     /// - class: undocumented
     /// - status: measured

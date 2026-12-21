@@ -331,12 +331,11 @@ impl Layout<'_> {
             && merges.cut.is_empty()
             && merges.aligned.is_empty()
             && merges.paginate
-            && !merges.fits_by_top
             && merges.first_part == FirstPart::GoesOn
             && merges.moved_whole.is_none()
             && merges.start_part_bottom.is_none()
             && merges.whole_overflow_offset == Length::ZERO
-            && merges.start_flow_shift == Length::ZERO;
+            && merges.start_shift.is_none();
         let in_place = shape.follows_column()
             && !shape.moved()
             && self.column.cell.is_none()

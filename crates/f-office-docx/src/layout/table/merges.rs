@@ -166,9 +166,6 @@ pub(super) struct Merges {
     pub(super) open: Vec<Open>,
     pub(super) lines: Vec<Point>,
     pub(super) paginate: bool,
-    /// Whether a row fits on its page when its top lies above the body's end, also when it
-    /// runs below it, rather than when its bottom does.
-    pub(super) fits_by_top: bool,
     /// The row that moved to a new page, below no row of its table or below the header rows
     /// that repeat there, with what stands above it, whose top border the content that open
     /// regions carry there stands below.
@@ -186,13 +183,13 @@ pub(super) struct Merges {
     /// When row 0 moved whole onto a new `(page, column)` with `whole_overflow_offset`, records
     /// that starting area and its shifted top (`column_top + whole_overflow_offset`).
     pub(super) moved_whole: Option<((usize, usize), Length)>,
-    /// Positive `(flow - start_top)` subtracted from `body_end` when checking subsequent rows
-    /// (`index > 0`) on the starting page of a pre-mode-15 page- or margin-anchored floating
-    /// table whose top lies above the surrounding text flow. Cleared once the table breaks.
-    pub(super) start_flow_shift: Length,
-    /// Actual bottom of the starting-page part when a floating table broke early due to
-    /// `start_flow_shift`, so its starting-page wrap ends at the broken part's bottom rather than
-    /// blocking the entire rest of the page down to `body_bottom`.
+    /// For a floating table of the body placed from the page or the margin, the page and the
+    /// column where it starts, and how far the end of its rows' room there lies below the
+    /// body's end: its first part holds the rows of its part in the flow, moved by the table's
+    /// top.
+    pub(super) start_shift: Option<((usize, usize), Length)>,
+    /// The bottom of the table's part where it starts, when `start_shift` moved the end of that
+    /// part's room and the rows went on past it, so that the wrap there ends at the part.
     pub(super) start_part_bottom: Option<Length>,
     /// Whether the rows go on past the end of the column or page where they start, or stop
     /// there for a trial that measures the table's part there.
@@ -238,10 +235,20 @@ impl Merges {
     /// row: the bottom of the first part of a table whose start the flow shifts, and the end of
     /// a trial that measures the part. Says whether the rows stop there, for the trial.
     pub(super) fn part_ends_at(&mut self, bottom: Length) -> bool {
-        if self.start_flow_shift > Length::ZERO && self.start_part_bottom.is_none() {
+        if self.start_shift.is_some() && self.start_part_bottom.is_none() {
             self.start_part_bottom = Some(bottom);
         }
         self.first_part.ends_at(bottom)
+    }
+
+    /// How far the end of the room of row `index` in `area`, a page and a column, lies below the
+    /// body's end: the start shift where the table starts, but for a first row that it would
+    /// raise, which fits as the first row of a part does.
+    pub(super) fn end_shift(&self, area: (usize, usize), index: usize) -> Length {
+        match self.start_shift {
+            Some((start, shift)) if start == area && (index > 0 || shift > Length::ZERO) => shift,
+            _ => Length::ZERO,
+        }
     }
 
     /// Ends the regions of turned text at a page break: no such region stays open over it, and

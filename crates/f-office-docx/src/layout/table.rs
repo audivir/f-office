@@ -54,9 +54,6 @@ enum Paging {
     Whole,
     /// A row that does not end above the body's end goes on on the next page.
     ByBottom,
-    /// A row that does not start above the body's end goes on on the next page: a floating
-    /// table that breaks, before the mode from which its rows fit by their bottom.
-    ByTop,
 }
 pub(super) use split::Fragment;
 pub(super) use turned::{DOWN, TurnedImages, UP, after, turn_item};
@@ -495,8 +492,8 @@ pub(super) struct RowsOutcome {
     /// When row 0 moved whole onto a new `(page, column)` with a positive text-anchor offset,
     /// that new starting area and its shifted top.
     pub(super) moved_whole: Option<((usize, usize), Length)>,
-    /// Actual bottom of the starting-page part when a pre-mode-15 floating table broke early due
-    /// to `start_flow_shift`.
+    /// The bottom of the part where a floating table starts, when its start shift moved the
+    /// end of that part's room and the rows went on past it.
     pub(super) start_part_bottom: Option<Length>,
 }
 
@@ -1314,25 +1311,25 @@ impl Layout<'_> {
     /// `paging` says. `around` holds the blocks around a table in the flow of the body, whose
     /// rows can be kept with the next row.
     fn rows(&mut self, shape: &mut Shape, (paging, around): (Paging, Option<Around<'_>>)) {
-        self.rows_with_overflow_offset(shape, (paging, around), Length::ZERO, Length::ZERO);
+        self.rows_with_overflow_offset(shape, (paging, around), Length::ZERO, None);
     }
 
     /// Lays out the rows of a table like [`Self::rows`], preserving `whole_overflow_offset` below
-    /// `column_top` when row 0 moves whole onto the next column or page, applying
-    /// `start_flow_shift` on the starting page of a pre-mode-15 floating table above the text
-    /// flow, and returning the shifted starting `(page, column)` and top if row 0 moved whole.
+    /// `column_top` when row 0 moves whole onto the next column or page, moving the end of the
+    /// rows' room where the table starts by `start_shift`, and returning the shifted starting
+    /// `(page, column)` and top if row 0 moved whole.
     fn rows_with_overflow_offset(
         &mut self,
         shape: &mut Shape,
         (paging, around): (Paging, Option<Around<'_>>),
         whole_overflow_offset: Length,
-        start_flow_shift: Length,
+        start_shift: Option<Length>,
     ) -> RowsOutcome {
+        let area = (self.output.pages.len(), self.column_index);
         let mut merges = Merges {
             paginate: paging != Paging::Whole,
-            fits_by_top: paging == Paging::ByTop,
             whole_overflow_offset,
-            start_flow_shift,
+            start_shift: start_shift.map(|shift| (area, shift)),
             ..Merges::default()
         };
         self.laid_rows(shape, around, &mut merges);
@@ -1342,11 +1339,12 @@ impl Layout<'_> {
         }
     }
 
-    /// The bottom of the part of `shape`'s table that the column or page holds where its rows
-    /// start at the current place and break at the column's end as the rows of a table in the
-    /// flow do: of the part above that end, or of the whole table where it fits. A trial, which
-    /// leaves the layout as it found it and starts no column or page.
-    fn first_part_bottom(&mut self, shape: &mut Shape) -> Length {
+    /// The part of `shape`'s table that the column or page holds where its rows start at the
+    /// current place and break at the column's end as the rows of a table in the flow do: the
+    /// bottom of the part above that end, or of the whole table where it fits, and whether the
+    /// rows break there. A trial, which leaves the layout as it found it and starts no column or
+    /// page.
+    fn flow_part(&mut self, shape: &mut Shape) -> (Length, bool) {
         let mark = self.mark();
         let trial = self.output.start_trial();
         let mut merges = Merges {
@@ -1355,13 +1353,13 @@ impl Layout<'_> {
             ..Merges::default()
         };
         self.laid_rows(shape, None, &mut merges);
-        let bottom = match merges.first_part {
-            FirstPart::EndsAt(bottom) => bottom,
-            FirstPart::GoesOn | FirstPart::Measured => self.y,
+        let part = match merges.first_part {
+            FirstPart::EndsAt(bottom) => (bottom, true),
+            FirstPart::GoesOn | FirstPart::Measured => (self.y, false),
         };
         self.output.end_trial(trial, false);
         self.rewind(&mark);
-        bottom
+        part
     }
 
     /// Lays out the rows of `shape`'s table from the current place with `merges`, which says

@@ -1424,8 +1424,8 @@ fn breaks_a_floating_table_of_the_body_at_the_foot_on_a_target_that_asks() {
     let body = table(placement, &[3000], &rows) + &p("z");
     // 64 rows end at 14240 twips: the row of `a` starts above the body's end at 14400 and
     // ends below it. Whole, the table runs on past the foot and `z` stands beside its top.
-    // Breaking from mode 15, `a` starts the next page; in mode 14 it stays, and `b` starts the
-    // next page. Either way `z` goes on on the table's last page, beside its part there.
+    // Breaking, `a` starts the next page, in mode 14 as in mode 15, and `z` goes on on the
+    // table's last page, beside its part there.
     for (breaks, mode, a_place, b_place, z_page) in [
         (
             FloatingTableBreaks::Whole,
@@ -1444,8 +1444,8 @@ fn breaks_a_floating_table_of_the_body_at_the_foot_on_a_target_that_asks() {
         (
             FloatingTableBreaks::AcrossPages,
             14,
-            (0, base(14240)),
             (1, base(1440)),
+            (1, base(1640)),
             1,
         ),
     ] {

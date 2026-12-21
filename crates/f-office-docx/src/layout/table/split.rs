@@ -495,7 +495,7 @@ impl Layout<'_> {
         (start_left, lines): (Length, usize),
         (cells, carried): (&[SplitCell], &mut [Item]),
     ) -> Option<Length> {
-        if merges.first_part.ends_at(end + shape.foot_border(index)) {
+        if merges.part_ends_at(end + shape.foot_border(index)) {
             return None;
         }
         // The records of the lines that go on on the next column or page get its index there.
@@ -684,7 +684,7 @@ impl Layout<'_> {
         defer_first_notes: bool,
     ) -> (PartLimits, Option<Above>) {
         let foot_room = shape.split_foot_room(index);
-        let limit = self.body_end() - foot_room;
+        let limit = self.rows_end(merges, index) - foot_room;
         let later_limit = self.later_limit(shape, index, merges);
         let later_above = self.later_above(shape, index);
         let top_inset =
@@ -927,7 +927,7 @@ impl Layout<'_> {
         let mark = self.mark();
         let slots = shape.slots(index);
         let border = Shape::top_part(slots);
-        let limit = self.body_end() - shape.split_foot_room(index);
+        let limit = self.rows_end(merges, index) - shape.split_foot_room(index);
         let next = self.next_area_top() + border;
         // The test asks only about the first break, so the later pages have no limit.
         let mut limits = PartLimits::fixed(limit, next, NO_LIMIT, self.notes_height());

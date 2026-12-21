@@ -415,11 +415,13 @@ impl ModeRules {
         self.holds_from(params::PLACED_ROW_SPLITS_MODE)
     }
 
-    /// Whether a row of a floating table that breaks across pages fits when its bottom lies
-    /// above the body's end, rather than its top (`FLOATING_ROW_BOTTOM_MODE`).
+    /// Whether the first part of a floating table placed from the page or the margin that
+    /// breaks across pages stays in the body: it ends above the body's end, and it starts on the
+    /// next page where its rows break in the flow below a line of its page
+    /// (`FLOATING_PART_BODY_MODE`).
     #[must_use]
-    pub fn fits_floating_rows_by_bottom(self) -> bool {
-        self.holds_from(params::FLOATING_ROW_BOTTOM_MODE)
+    pub fn keeps_floating_parts_in_body(self) -> bool {
+        self.holds_from(params::FLOATING_PART_BODY_MODE)
     }
 
     /// Whether a header row is kept with the next row of its table (`HEADER_ROWS_KEPT_MODE`).

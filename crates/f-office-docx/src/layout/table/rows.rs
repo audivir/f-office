@@ -187,8 +187,8 @@ pub(super) fn stays_here(_: usize, line: &PlacedLine) -> bool {
 }
 
 impl Layout<'_> {
-    /// Whether a non-carrying row at `top` with `height` and outer bottom border `below` fits on
-    /// the current page under `merges`'s paging mode and starting-page flow cap.
+    /// Whether a non-carrying row at `top` with `height` and outer bottom border `below` ends
+    /// above the end of its room on the current page.
     fn row_fits(
         &self,
         merges: &Merges,
@@ -196,17 +196,14 @@ impl Layout<'_> {
         (top, height, below): (Length, Length, Length),
         carries: bool,
     ) -> bool {
-        if carries {
-            return false;
-        }
-        let end = self.body_end();
-        if merges.start_flow_shift > Length::ZERO && index > 0 {
-            top + height + below <= end - merges.start_flow_shift
-        } else if merges.fits_by_top {
-            top < end
-        } else {
-            top + height + below <= end
-        }
+        !carries && top + height + below <= self.rows_end(merges, index)
+    }
+
+    /// Where the room of row `index` ends on the current page: at the body's end, moved where
+    /// the table starts by `merges`'s start shift.
+    pub(super) fn rows_end(&self, merges: &Merges, index: usize) -> Length {
+        let area = (self.output.pages.len(), self.column_index);
+        self.body_end() + merges.end_shift(area, index)
     }
 
     /// Lays out a row. A row that does not fit on the page moves to the next page, unless it
@@ -250,7 +247,6 @@ impl Layout<'_> {
         // A row that ends the page needs room for the line of its outer edge below it.
         let below = shape.foot_border(index);
         // A row ends above the footnotes of its page, as a line does.
-        let flow_capped = merges.start_flow_shift > Length::ZERO && index > 0;
         let moved = self.row_move(shape, (top, height));
         let fits = moved.is_none()
             && (!paginate || self.row_fits(merges, index, (top, height, below), carries));
@@ -296,14 +292,13 @@ impl Layout<'_> {
             .rows
             .get(index)
             .is_some_and(|row| row.cant_split);
-        let splits = !flow_capped
-            && shape
-                .grid
-                .table
-                .rows
-                .get(index)
-                .is_some_and(|_| placed || first || (!cant_split && !kept_whole))
-            && (first || self.minimum_fits(shape, index, top));
+        let splits = shape
+            .grid
+            .table
+            .rows
+            .get(index)
+            .is_some_and(|_| placed || first || (!cant_split && !kept_whole))
+            && (first || self.minimum_fits(shape, (index, top), merges));
         let defer_first_notes =
             !placed && first && (cant_split || kept_whole) && modern && self.page_notes.is_empty();
         if splits
@@ -571,7 +566,6 @@ impl Layout<'_> {
         if merges.part_ends_at(top + shape.foot_border(index.saturating_sub(1))) {
             return;
         }
-        merges.start_flow_shift = Length::ZERO;
         // The row above, now the last on its page, draws the bottom border of its outer edge
         // below it, as the last row of the table does.
         if let Some(above) = index.checked_sub(1).filter(|&above| {
@@ -722,9 +716,15 @@ impl Layout<'_> {
     /// Whether the minimum height of a row, with its top at `top`, fits on the page. A row
     /// whose minimum height does not fit does not split there: it moves whole to the next
     /// page. At the top of a page the row has no other place, and it can split.
-    pub(super) fn minimum_fits(&self, shape: &Shape, index: usize, top: Length) -> bool {
+    pub(super) fn minimum_fits(
+        &self,
+        shape: &Shape,
+        (index, top): (usize, Length),
+        merges: &Merges,
+    ) -> bool {
         let height = Self::minimum(shape, index);
-        self.page_has_no_line() || top + height + shape.bottom_border(index) <= self.body_end()
+        self.page_has_no_line()
+            || top + height + shape.bottom_border(index) <= self.rows_end(merges, index)
     }
 
     /// The height that a row with a minimum height has without content: its top border, the
@@ -774,7 +774,7 @@ impl Layout<'_> {
         let below = shape.bottom_border(index);
         if merges.paginate && self.fragment.is_none() {
             return Some(RegionCut {
-                limit: self.body_end() - below,
+                limit: self.rows_end(merges, index) - below,
                 base: self.next_area_top(),
                 in_cell: false,
             });

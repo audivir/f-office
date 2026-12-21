@@ -2371,20 +2371,18 @@ pub(in crate::layout) fn floating_breaks<T>(
     }
 }
 
-/// The top of a floating table of the body placed from the page or the margin at `top`, whose
-/// rows break across pages: on a target that keeps on the page the part of the table that its
-/// page holds when its rows are laid out from its place in the flow
-/// (`FloatingBreakTop::FlowPartOnPage`), the higher of `top` and `kept`, which gives where that
-/// part ends at the page's bottom edge; else `top`.
-pub(in crate::layout) fn floating_break_top(
+/// What `part` gives for a floating table of the body placed from the page or the margin whose
+/// rows break across pages, on a target whose first part of such a table holds the rows of its
+/// part in the flow, moved to the table's top (`FloatingBreakTop::FlowPartOnPage`). `None` on a
+/// target whose table starts at its offset with the rows that fit below it.
+pub(in crate::layout) fn floating_flow_part<T>(
     quirks: &Quirks,
-    top: Length,
-    kept: impl FnOnce() -> Length,
-) -> Length {
+    part: impl FnOnce() -> T,
+) -> Option<T> {
     match quirks.floating_break_top {
-        FloatingBreakTop::AtOffset => top,
+        FloatingBreakTop::AtOffset => None,
         // quirk: FloatingBreakTop::FlowPartOnPage (src/quirks.rs)
-        FloatingBreakTop::FlowPartOnPage => top.min(kept()),
+        FloatingBreakTop::FlowPartOnPage => Some(part()),
     }
 }
 

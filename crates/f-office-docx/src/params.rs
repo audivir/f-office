@@ -4494,14 +4494,18 @@ pub const NOTES_OF_LINE_TOGETHER_MODE: CompatibilityMode = CompatibilityMode::Mo
 /// - status: measured
 pub const PLACED_ROW_SPLITS_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
-/// The compatibility mode of Word 2013, from which a row of a floating table that breaks across
-/// pages, where the target's quirk `FloatingTableBreaks` says so, fits on its page when its
-/// bottom lies above the body's end, as a row in the flow does. Before it, and in a document
-/// that names no mode, the row fits when its top lies above the body's end.
+/// The compatibility mode of Word 2013, from which the first part of a floating table of the
+/// body placed from the page or the margin that breaks across pages, where the target's quirks
+/// `FloatingTableBreaks` and `FloatingBreakTop` say so, stays in the body: its rows break at the
+/// body's end below the table's top, it holds no more rows than the flow holds from the
+/// column's top, and where its rows break in the flow below a line of its page and its top lies
+/// above its place in the flow, it starts on the next page. Before it, and in a document that
+/// names no mode, the part holds the rows of its part in the flow, moved to the table's top,
+/// also where they run below the body's end.
 ///
 /// - unit: compatibility mode
 /// - status: measured
-pub const FLOATING_ROW_BOTTOM_MODE: CompatibilityMode = CompatibilityMode::Mode15;
+pub const FLOATING_PART_BODY_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 
 /// The compatibility mode of Word 2013, from which a header row (`w:tblHeader`) is kept with
 /// the next row of its table: it moves to the next page with the row below it, and a chain of
