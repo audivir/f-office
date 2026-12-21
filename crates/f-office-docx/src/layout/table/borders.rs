@@ -67,8 +67,8 @@ struct OutlineAcross {
     ends: (Length, Length),
     /// The top of the line above and the top of the closing line.
     tops: (Length, Length),
-    /// Whether the closing line, a single one, is drawn up from the nearest dot of its foot.
-    on_dots: bool,
+    /// Whether the closing line is drawn up from the nearest dot of its foot.
+    closing_on_dots: bool,
     /// When the lines are painted beside the side lines.
     order: AcrossOrder,
 }
@@ -1381,18 +1381,20 @@ impl Layout<'_> {
                 .clamp(device.snap(top), row_end)
         };
         let cuts = [at(left_slot), at(right_slot)];
-        let mut x0 = left_slot.left - width(lines.left).div_toward_zero(2);
-        let mut x1 = right_slot.right + width(lines.right).div_toward_zero(2);
-        // Where the cells' boxes touch and the target places their lines by their inner edges,
-        // the table's top, the row's bottom and the outer edge of the line below the table lie
-        // on their nearest dots, the line below is drawn up from that edge, and the lines across
-        // end at the outer edge of the drawn right line.
-        let on_dots =
-            spacing == Length::ZERO && decisions::cell_box_inner_edges(&self.context.quirks);
+        let left_center = left_slot.left + left_slot.twip_rest;
+        let right_center = right_slot.right + right_slot.twip_rest;
+        let mut x0 = left_center - width(lines.left).div_toward_zero(2);
+        let mut x1 = right_center + width(lines.right).div_toward_zero(2);
+        // Where the target places cell-box lines by their inner edges, the closing bottom outline
+        // always sits flush with the nearest dot of its foot (both `spacing == 0` and
+        // `spacing > 0`, single and compound). Where the cells' boxes also touch (`spacing == 0`),
+        // the table's top, the row's bottom and the left/right edges lie on their nearest dots too.
+        let inner_edges = decisions::cell_box_inner_edges(&self.context.quirks);
+        let on_dots = spacing == Length::ZERO && inner_edges;
         let top = if on_dots {
             x0 = device.snap(x0);
             if let Some(right) = lines.right.filter(|border| border.lines().len() == 1) {
-                x1 = device.snap(right_slot.right - right.width.div_toward_zero(2))
+                x1 = device.snap(right_center - right.width.div_toward_zero(2))
                     + device.table_line_thickness(right.width);
             }
             device.snap(top)
@@ -1407,12 +1409,13 @@ impl Layout<'_> {
             lines,
             order,
             across: (x0, x1),
-            centers: (left_slot.left, right_slot.right),
+            centers: (left_center, right_center),
             top,
             bottom,
             closing_top,
             cuts,
             on_dots,
+            inner_edges,
             gutters: (index, spacing, opening, end),
         })
     }
@@ -1469,7 +1472,10 @@ impl Layout<'_> {
             |border: Option<Border>, single_start: Length, center: Length, outer_first: bool| {
                 let border = border?;
                 let parts = table_drawn_parts(&device, border);
-                let start = if border.lines().len() == 1 && !has_shadow_or_space(border) {
+                let start = if border.lines().len() == 1
+                    && !has_shadow_or_space(border)
+                    && (frame.on_dots || !frame.inner_edges)
+                {
                     single_start
                 } else {
                     let total = table_band_width(&device, border);
@@ -1517,7 +1523,7 @@ impl Layout<'_> {
             closing: frame.lines.bottom.filter(|_| !head),
             ends: frame.across,
             tops: (frame.top, frame.closing_top),
-            on_dots: frame.on_dots,
+            closing_on_dots: frame.inner_edges,
             order: frame.order,
         };
         if head {
@@ -1580,7 +1586,7 @@ impl Layout<'_> {
         }
         self.outline_gutters(shape, slots, frame);
         let foot = frame.closing_top + width(frame.lines.bottom);
-        let end_y = if frame.on_dots {
+        let end_y = if frame.inner_edges {
             device.snap(foot)
         } else {
             foot
@@ -1590,7 +1596,7 @@ impl Layout<'_> {
                 &device,
                 frame.closing_top,
                 border,
-                frame.on_dots,
+                frame.inner_edges,
             ))
         });
         let place = frame.place(&device, end_y - frame.top, bottom_line);
@@ -1619,7 +1625,7 @@ impl Layout<'_> {
     /// without one.
     fn outline_bottom_sides(&mut self, frame: &OutlineFrame, part: OutlinePart) {
         let foot = frame.closing_top + width(frame.lines.bottom);
-        let end_y = if frame.on_dots {
+        let end_y = if frame.inner_edges {
             self.device.snap(foot)
         } else {
             foot
@@ -1656,7 +1662,7 @@ impl Layout<'_> {
             self.border_rect(border, Point { x: x0, y: top }, x1 - x0, Direction::Across);
         }
         if let Some(border) = across.closing {
-            self.closing_line((x0, x1), closing_top, border, across.on_dots);
+            self.closing_line((x0, x1), closing_top, border, across.closing_on_dots);
         }
     }
 
@@ -1968,14 +1974,17 @@ impl Layout<'_> {
     }
 
     /// Where the table's own line `border` that closes it or its part on the page below `top`
-    /// starts: at `top`, or where `on_dots` holds and it is a single line, its thickness on
-    /// `device` above the nearest dot of its foot.
-    fn closing_start(device: &Device, top: Length, border: Border, on_dots: bool) -> Length {
-        if has_shadow_or_space(border) {
+    /// starts: at `top`, or where `closing_on_dots` holds or `border` carries shadow/space, its
+    /// drawn width (plus shadow) above the nearest dot of its foot.
+    fn closing_start(
+        device: &Device,
+        top: Length,
+        border: Border,
+        closing_on_dots: bool,
+    ) -> Length {
+        if closing_on_dots || has_shadow_or_space(border) {
             let drawn = table_drawn_width(device, border) + table_shadow_width(device, border);
             device.snap(top + width(Some(border))) - drawn
-        } else if on_dots && border.lines().len() == 1 {
-            device.snap(top + border.width) - device.table_line_thickness(border.width)
         } else {
             top
         }
@@ -3558,6 +3567,8 @@ struct OutlineFrame {
     cuts: [Length; 2],
     /// Whether the cells' boxes touch and their lines lie by their inner edges.
     on_dots: bool,
+    /// Whether the target places spaced cell-box and outline closing lines by their inner edges.
+    inner_edges: bool,
     /// When the lines across are painted beside the side lines.
     order: AcrossOrder,
     /// The top of the line that closes the table or its part on the page below the row.
