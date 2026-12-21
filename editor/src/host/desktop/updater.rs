@@ -70,12 +70,12 @@ pub fn check_for_updates_item() -> CustomItem {
 /// How the running desktop executable is installed on the host operating system.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InstallKind {
-    /// macOS application bundle (`.../F-Office.app/Contents/MacOS/f-office`).
+    /// macOS application bundle (`.../F-Office.app/Contents/MacOS/f-office-desktop`).
     MacOsAppBundle {
         bundle: PathBuf,
         executable: PathBuf,
     },
-    /// Linux system package-manager install (e.g. `/usr/bin/f-office` from `.deb` or `.rpm`).
+    /// Linux system package-manager install (e.g. `/usr/libexec/f-office-desktop` from `.deb` or `.rpm`).
     ManagedByPackageManager {
         manager: &'static str,
         upgrade_command: &'static str,
@@ -156,7 +156,7 @@ pub fn current_install_kind() -> Option<InstallKind> {
 
 /// Runs non-fatal interrupted-update recovery on desktop startup for the active install target.
 ///
-/// Package-manager installs (`/usr/bin/f-office`) are skipped cleanly without touching system
+/// Package-manager installs (`/usr/libexec/f-office-desktop`) are skipped cleanly without touching system
 /// directories. Non-writable directories log a diagnostic error and never fail startup.
 #[must_use]
 pub fn recover_current_install_on_startup() -> RecoveryAction {
@@ -591,9 +591,12 @@ fn extract_bundle_archive(
 /// `.app` bundle directory.
 fn probe_executable_for(target: &Path) -> PathBuf {
     if target.is_dir() {
-        let macos_bin = target.join("Contents").join("MacOS").join("f-office");
-        if macos_bin.is_file() {
-            return macos_bin;
+        let macos_dir = target.join("Contents").join("MacOS");
+        for name in ["f-office-desktop", "f-office"] {
+            let macos_bin = macos_dir.join(name);
+            if macos_bin.is_file() {
+                return macos_bin;
+            }
         }
     }
     target.to_path_buf()
@@ -827,7 +830,7 @@ pub fn recover_interrupted_update(installed_path: &Path) -> Result<RecoveryActio
 }
 
 /// Runs `<executable> --self-check` and verifies it exits cleanly with status 0. If `target` is a
-/// macOS `.app` bundle directory, probes `<target>/Contents/MacOS/f-office --self-check`.
+/// macOS `.app` bundle directory, probes `<target>/Contents/MacOS/f-office-desktop --self-check`.
 ///
 /// Retries briefly on Unix `ETXTBSY` (`ExecutableFileBusy`), which can occur momentarily when a
 /// sibling thread forks concurrently with closing a freshly written executable file descriptor.
@@ -1042,8 +1045,8 @@ mod tests {
         TrustedPublicKey, UPDATE_MANIFEST_URL_ENV, UPDATE_PUBKEY_HEX_ENV, UpdateCheckOutcome,
         UpdateConfig, UpdateError, UpdatePaths, apply_verified_update, apply_verified_update_with,
         check_for_update, detect_install_kind, download_and_install_update, is_newer_version,
-        recover_interrupted_update, resolve_update_config_with, run_self_check_probe, sha256_hex,
-        validate_update_url,
+        probe_executable_for, recover_interrupted_update, resolve_update_config_with,
+        run_self_check_probe, sha256_hex, validate_update_url,
     };
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
@@ -1379,25 +1382,37 @@ mod tests {
     fn install_kind_detects_macos_bundle_linux_package_manager_and_standalone() {
         assert_eq!(
             detect_install_kind(
-                Path::new("/Applications/F-Office.app/Contents/MacOS/f-office"),
+                Path::new("/Applications/F-Office.app/Contents/MacOS/f-office-desktop"),
                 "macos",
                 false,
                 false,
             ),
             InstallKind::MacOsAppBundle {
                 bundle: PathBuf::from("/Applications/F-Office.app"),
-                executable: PathBuf::from("/Applications/F-Office.app/Contents/MacOS/f-office"),
+                executable: PathBuf::from(
+                    "/Applications/F-Office.app/Contents/MacOS/f-office-desktop"
+                ),
             }
         );
 
-        let apt = detect_install_kind(Path::new("/usr/bin/f-office"), "linux", true, false);
+        let apt = detect_install_kind(
+            Path::new("/usr/libexec/f-office-desktop"),
+            "linux",
+            true,
+            false,
+        );
         assert!(matches!(
             apt,
             InstallKind::ManagedByPackageManager { manager: "apt", .. }
         ));
         assert_eq!(apt.recovery_target(), None);
 
-        let dnf = detect_install_kind(Path::new("/usr/bin/f-office"), "linux", false, true);
+        let dnf = detect_install_kind(
+            Path::new("/usr/libexec/f-office-desktop"),
+            "linux",
+            false,
+            true,
+        );
         assert!(matches!(
             dnf,
             InstallKind::ManagedByPackageManager { manager: "dnf", .. }
@@ -1405,19 +1420,28 @@ mod tests {
         assert_eq!(dnf.recovery_target(), None);
 
         let standalone = detect_install_kind(
-            Path::new("/home/alice/.local/bin/f-office"),
+            Path::new("/home/alice/.local/bin/f-office-desktop"),
             "linux",
             true,
             false,
         );
         assert_eq!(
             standalone,
-            InstallKind::StandaloneBinary(PathBuf::from("/home/alice/.local/bin/f-office"))
+            InstallKind::StandaloneBinary(PathBuf::from("/home/alice/.local/bin/f-office-desktop"))
         );
         assert_eq!(
             standalone.recovery_target(),
-            Some(Path::new("/home/alice/.local/bin/f-office"))
+            Some(Path::new("/home/alice/.local/bin/f-office-desktop"))
         );
+
+        // Probe resolves Contents/MacOS/f-office-desktop inside a macOS .app bundle directory.
+        let root = temp_dir("probe-macos-bundle");
+        let app_bundle = root.join("F-Office.app");
+        let macos_bin = app_bundle.join("Contents/MacOS/f-office-desktop");
+        fs::create_dir_all(macos_bin.parent().expect("parent")).expect("mkdir");
+        fs::write(&macos_bin, b"#!/bin/sh\necho ok\n").expect("write gui");
+        assert_eq!(probe_executable_for(&app_bundle), macos_bin);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -1288,7 +1288,7 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
         .set_update_behavior(TempUpdateBehavior::ManagedByPackageManager {
             manager: "apt",
             upgrade_command: "sudo apt update && sudo apt upgrade f-office",
-            binary: std::path::PathBuf::from("/usr/bin/f-office"),
+            binary: std::path::PathBuf::from("/usr/libexec/f-office-desktop"),
         });
     cx.update(|window, cx| {
         rig.shell.update(cx, |shell, cx| {

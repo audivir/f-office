@@ -35,7 +35,7 @@ pub enum DesktopUpdateCheck {
         manager: &'static str,
         /// Shell command the user runs to upgrade.
         upgrade_command: &'static str,
-        /// Managed binary path (for example `/usr/bin/f-office`).
+        /// Managed binary path (for example `/usr/libexec/f-office-desktop`).
         binary: PathBuf,
     },
     /// Self-updatable installation checked against the signed release manifest.

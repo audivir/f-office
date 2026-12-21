@@ -109,7 +109,7 @@ verify_app_bundle() {
   fi
   spctl --assess --type execute --verbose=2 "$target_app"
 
-  local bin="$target_app/Contents/MacOS/f-office"
+  local bin="$target_app/Contents/MacOS/f-office-desktop"
   local self_check
   self_check="$("$bin" --self-check)"
   if [[ "$self_check" != ok\ * ]]; then

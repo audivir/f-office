@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Reproducible Linux .deb (Debian/Ubuntu) and .rpm (Fedora) package builder for F-Office.
 
-Packages the compiled F-Office desktop binary (installed as /usr/bin/f-office) together with
-its freedesktop launcher entry (.desktop), hicolor SVG/PNG icons, .docx MIME registration,
+Packages the compiled F-Office desktop binary (installed as /usr/libexec/f-office-desktop)
+and optional headless foffice CLI/MCP binary (installed as /usr/bin/foffice) together with
+its freedesktop launcher entry (.desktop), hicolor SVG/PNG icons, .docx/.doc MIME registration,
 package repository definition, and public GPG keyring.
 
 Uses pure Python plus gpg (for optional RPM OpenPGP signatures), so it builds reproducible
@@ -194,7 +195,7 @@ def collect_common_files(
 
     desktop_path = assets_dir / "f-office.desktop"
     files = [
-        PackageFile("/usr/bin/f-office", binary_data, 0o755),
+        PackageFile("/usr/libexec/f-office-desktop", binary_data, 0o755),
         PackageFile("/usr/share/applications/f-office.desktop", desktop_path.read_bytes(), 0o644),
     ]
     if cli_binary_path is not None:

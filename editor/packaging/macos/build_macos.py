@@ -24,7 +24,7 @@ LINUX_ICONS_DIR = MACOS_DIR.parent / "linux" / "icons" / "hicolor"
 
 BUNDLE_NAME = "F-Office"
 BUNDLE_ID = "org.foffice.FOffice"
-EXECUTABLE_NAME = "f-office"
+EXECUTABLE_NAME = "f-office-desktop"
 CLI_EXECUTABLE_NAME = "foffice"
 ICON_FILE_STEM = "F-Office"
 MIN_MACOS_VERSION = "12.0"

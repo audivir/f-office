@@ -3971,7 +3971,7 @@ mod tests {
             (entry.window, entry.hosted.upgrade().expect("hosted alive"))
         });
 
-        // 1. Linux /usr/bin/f-office managed by apt shows an info notice instead of overwriting /usr/bin.
+        // 1. Linux /usr/libexec/f-office-desktop managed by apt shows an info notice instead of overwriting system files.
         window_handle
             .update(cx, |_, window, cx| {
                 hosted.update(cx, |hosted, cx| {
@@ -3980,7 +3980,7 @@ mod tests {
                             install_kind: InstallKind::ManagedByPackageManager {
                                 manager: "apt",
                                 upgrade_command: "sudo apt update && sudo apt upgrade f-office",
-                                binary: PathBuf::from("/usr/bin/f-office"),
+                                binary: PathBuf::from("/usr/libexec/f-office-desktop"),
                             },
                             current_version: "0.12.3".to_owned(),
                             platform_target: "linux-x86_64".to_owned(),

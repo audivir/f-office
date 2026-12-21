@@ -163,10 +163,10 @@ SRC
   ! grep -iE "not signed|NO_PUBKEY|BADSIG|insecure" /tmp/apt-update.log
   DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends f-office
 
-  test "$(/usr/bin/f-office)" = "f-office 0.12.3"
-  if [ -x /usr/bin/foffice ]; then
-    foffice --version
-  fi
+  test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.3"
+  test -x /usr/bin/foffice
+  test "$(/usr/bin/foffice --version)" = "foffice 0.12.3"
+  test ! -e /usr/bin/f-office
   test -f /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
@@ -185,10 +185,10 @@ SRC
   apt-get update -o Dir::Etc::sourcelist="-" -o Dir::Etc::sourceparts="/etc/apt/sources.list.d"
   DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade f-office
 
-  test "$(/usr/bin/f-office)" = "f-office 0.12.4"
-  if [ -x /usr/bin/foffice ]; then
-    foffice --version
-  fi
+  test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.4"
+  test -x /usr/bin/foffice
+  test "$(/usr/bin/foffice --version)" = "foffice 0.12.4"
+  test ! -e /usr/bin/f-office
   grep -q "\"theme\":\"dark\"" "$HOME/.config/f-office/config.json"
   test "$(cat "$HOME/brief.docx")" = "user-document-bytes"
 
@@ -229,10 +229,10 @@ REPO
   # Install v1 from signed DNF repo (disable Fedora network repos so test is 100% self-contained).
   dnf --disablerepo="*" --enablerepo="f-office" install -y f-office
 
-  test "$(/usr/bin/f-office)" = "f-office 0.12.3"
-  if [ -x /usr/bin/foffice ]; then
-    foffice --version
-  fi
+  test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.3"
+  test -x /usr/bin/foffice
+  test "$(/usr/bin/foffice --version)" = "foffice 0.12.3"
+  test ! -e /usr/bin/f-office
   test -f /usr/share/applications/f-office.desktop
   grep -q "MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;" /usr/share/applications/f-office.desktop
   test -f /usr/share/icons/hicolor/scalable/apps/f-office.svg
@@ -250,10 +250,10 @@ REPO
   chmod -R a+rX /repo
   dnf --disablerepo="*" --enablerepo="f-office" upgrade -y --refresh f-office
 
-  test "$(/usr/bin/f-office)" = "f-office 0.12.4"
-  if [ -x /usr/bin/foffice ]; then
-    foffice --version
-  fi
+  test "$(/usr/libexec/f-office-desktop --version)" = "f-office 0.12.4"
+  test -x /usr/bin/foffice
+  test "$(/usr/bin/foffice --version)" = "foffice 0.12.4"
+  test ! -e /usr/bin/f-office
   grep -q "\"theme\":\"dark\"" "$HOME/.config/f-office/config.json"
   test "$(cat "$HOME/brief.docx")" = "user-document-bytes"
 

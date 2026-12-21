@@ -46,7 +46,7 @@
 		</dict>
 	</array>
 	<key>CFBundleExecutable</key>
-	<string>f-office</string>
+	<string>f-office-desktop</string>
 	<key>CFBundleIconFile</key>
 	<string>F-Office</string>
 	<key>CFBundleIdentifier</key>

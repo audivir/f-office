@@ -653,32 +653,44 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         let path_dir = root.join("path-bin");
         let app_dir = root.join("F-Office.app/Contents/MacOS");
+        let libexec_dir = root.join("usr/libexec");
         fs::create_dir_all(&path_dir).expect("create path_dir");
         fs::create_dir_all(&app_dir).expect("create app_dir");
-        let fake_gui = app_dir.join("f-office-editor");
-        fs::write(&fake_gui, b"#!/bin/sh\n").expect("write gui");
+        fs::create_dir_all(&libexec_dir).expect("create libexec_dir");
+        let macos_gui = app_dir.join("f-office-desktop");
+        let linux_gui = libexec_dir.join("f-office-desktop");
+        fs::write(&macos_gui, b"#!/bin/sh\n").expect("write macos gui");
+        fs::write(&linux_gui, b"#!/bin/sh\n").expect("write linux gui");
 
         // 1. Neither PATH nor sibling has `foffice` -> defaults cleanly to `"foffice"`.
         assert_eq!(
-            resolve_foffice_command_with(Some(path_dir.as_os_str()), Some(&fake_gui)),
+            resolve_foffice_command_with(Some(path_dir.as_os_str()), Some(&macos_gui)),
+            "foffice"
+        );
+        assert_eq!(
+            resolve_foffice_command_with(Some(path_dir.as_os_str()), Some(&linux_gui)),
             "foffice"
         );
 
-        // 2. Sibling `foffice` next to GUI binary -> uses full sibling path.
+        // 2. Sibling `foffice` next to macOS `Contents/MacOS/f-office-desktop` -> full sibling path.
         let sibling = app_dir.join("foffice");
         fs::write(&sibling, b"#!/bin/sh\n").expect("write sibling");
         fs::set_permissions(&sibling, fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_eq!(
-            resolve_foffice_command_with(Some(path_dir.as_os_str()), Some(&fake_gui)),
+            resolve_foffice_command_with(Some(path_dir.as_os_str()), Some(&macos_gui)),
             sibling.to_string_lossy()
         );
 
-        // 3. `foffice` on PATH -> prefers bare `"foffice"`.
+        // 3. `foffice` on PATH -> prefers bare `"foffice"` for both macOS and Linux libexec installs.
         let on_path = path_dir.join("foffice");
         fs::write(&on_path, b"#!/bin/sh\n").expect("write on_path");
         fs::set_permissions(&on_path, fs::Permissions::from_mode(0o755)).expect("chmod");
         assert_eq!(
-            resolve_foffice_command_with(Some(OsStr::new(&path_dir)), Some(&fake_gui)),
+            resolve_foffice_command_with(Some(OsStr::new(&path_dir)), Some(&macos_gui)),
+            "foffice"
+        );
+        assert_eq!(
+            resolve_foffice_command_with(Some(OsStr::new(&path_dir)), Some(&linux_gui)),
             "foffice"
         );
 
