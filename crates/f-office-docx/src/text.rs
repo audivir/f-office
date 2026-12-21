@@ -3143,13 +3143,11 @@ impl<'a> Shaper<'a> {
                 let (size, rise) = size_and_rise(props, how, scale);
                 (size, rise, false, (Length::ZERO, Length::ZERO))
             };
+        let raised = props.ruby_raise.or(props.position).unwrap_or(Length::ZERO);
         let (line_size, raised) = if in_fraction {
             (size, rise)
         } else {
-            (
-                full_size(props),
-                props.ruby_raise.or(props.position).unwrap_or(Length::ZERO),
-            )
+            (full_size(props), raised)
         };
         let size = if small {
             small_caps_size(size, props.small_caps_form.unwrap_or_default())
@@ -3174,11 +3172,7 @@ impl<'a> Shaper<'a> {
             background_source: face::BackgroundSource::Shading,
             rise,
             raised,
-            ruby_guide: if props.ruby_raise.is_some() {
-                face::RubyGuide::Guide
-            } else {
-                face::RubyGuide::None
-            },
+            ruby_guide: face::RubyGuide::of(props.ruby_raise.is_some()),
             math: face::MathFace {
                 shift_rest,
                 drawn_lift,

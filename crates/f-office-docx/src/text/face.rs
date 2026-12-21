@@ -120,6 +120,12 @@ pub(crate) enum RubyGuide {
 }
 
 impl RubyGuide {
+    /// `Guide` when `guide` is true, else `None`.
+    #[must_use]
+    pub(crate) const fn of(guide: bool) -> Self {
+        if guide { Self::Guide } else { Self::None }
+    }
+
     /// Whether this face is phonetic guide text (`w:ruby/w:rt`).
     #[must_use]
     pub(crate) const fn is_guide(self) -> bool {
