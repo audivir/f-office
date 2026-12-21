@@ -2023,25 +2023,19 @@ impl TableRules {
         }
     }
 
-    /// The dot that the column edge `left` of a table nested in a cell takes as the dot from
-    /// which the table draws its vertical lines ([`NestedEdgeHalves`]), `None` where the target
-    /// takes it as the column edge of a table in the text without the halves of
-    /// `TableEdgeHalves`. `origin` is the page column's edge and `text_dot` the dot of the
-    /// cell's text edge, which the cell's text lines start from.
+    /// The dot that the column edge of a table nested in a cell takes as the dot from which the
+    /// table draws its vertical lines ([`NestedEdgeHalves`]): the dot of the cell's text edge,
+    /// which the cell's text lines start from (`text_dot`, `None` outside an upright cell), or
+    /// `None` where the target takes it as the column edge of a table in the text without the
+    /// halves of `TableEdgeHalves`.
     pub(in crate::layout) fn nested_edge_dot(
         self,
-        device: Device,
-        (origin, left): (Length, Length),
-        text_dot: Option<Length>,
+        text_dot: impl FnOnce() -> Option<Length>,
     ) -> Option<Length> {
         match self.0.nested_edge_halves {
             NestedEdgeHalves::HalfDown => None,
             // quirk: NestedEdgeHalves::CellTextParts (src/quirks.rs)
-            NestedEdgeHalves::CellTextParts => text_dot,
-            // quirk: NestedEdgeHalves::ColumnParts (src/quirks.rs)
-            NestedEdgeHalves::ColumnParts => Some(device.parts_dot([origin, left - origin])),
-            // quirk: NestedEdgeHalves::FixedPointEdge (src/quirks.rs)
-            NestedEdgeHalves::FixedPointEdge => Some(device.table_line_edge(left, true)),
+            NestedEdgeHalves::CellTextParts => text_dot(),
         }
     }
 

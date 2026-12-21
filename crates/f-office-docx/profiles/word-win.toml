@@ -1560,6 +1560,20 @@ value = "LeadingAndInside"
 [quirks.RightToLeftTableLineDots]
 value = "FromTrailingLineInColumnParts"
 
+# A left-aligned table with cell spacing whose cells run from left to right draws its outline and
+# its cells' boxes from its line dot, as a table without cell spacing draws its lines: each line
+# moves by what the rounding to that dot moves the table's edge, and the cells' text keeps its
+# place.
+[quirks.SpacedLineOrigin]
+value = "LineDot"
+
+# The line dot of a left-aligned table nested in a cell is the dot of the outer cell's text edge:
+# the sum of the page column's edge, the cell's edge past it, the half of its left border and the
+# rest of its left margin, each in fixed-point points. On exactly half a dot the parts'
+# remainders choose the dot.
+[quirks.NestedEdgeHalves]
+value = "CellTextParts"
+
 # The writer scales each page to a paper form. A page of one of the five sizes of
 # `params::PAGE_4961_7016_STEPS` and the others, in that size's orientation, takes that size's
 # steps across and down. A Letter page takes the steps across of

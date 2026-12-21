@@ -2925,14 +2925,14 @@ pub enum SpacedLineOrigin {
     /// without cell spacing: each line's place moves by what that rounding moves the edge.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     LineDot,
 }
 quirk!(SpacedLineOrigin: ExactEdge, LineDot);
 
 /// Which dot the column edge of a table nested in a cell takes, as the dot from which the table
-/// draws its vertical lines, where that edge lies on exactly half a dot. Off the half every
-/// variant takes the nearest dot.
+/// draws its vertical lines, where that edge lies on exactly half a dot. Off the half both
+/// variants take the nearest dot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum NestedEdgeHalves {
     /// The dot below, as `TableLines` gives a column edge without the halves of
@@ -2947,22 +2947,10 @@ pub enum NestedEdgeHalves {
     /// rest of its left margin, each in fixed-point points.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     CellTextParts,
-    /// The sum of two parts in fixed-point points: the page column's edge and the nested
-    /// column's edge past it.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    ColumnParts,
-    /// The edge as one length in fixed-point points, as `TableEdgeHalves::FixedPoint` gives the
-    /// page column's edge.
-    ///
-    /// - class: undocumented
-    /// - status: unknown
-    FixedPointEdge,
 }
-quirk!(NestedEdgeHalves: HalfDown, CellTextParts, ColumnParts, FixedPointEdge);
+quirk!(NestedEdgeHalves: HalfDown, CellTextParts);
 
 /// How side borders constrain a cell's explicitly set horizontal margins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

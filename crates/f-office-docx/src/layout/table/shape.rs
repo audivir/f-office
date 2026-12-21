@@ -676,15 +676,8 @@ impl<'t> TableGrid<'t> {
     /// edge rounded to the device grid, a half as the target's quirks `TableLines` and
     /// `TableEdgeHalves` say, and for a nested table as `NestedEdgeHalves` says.
     fn line_edge(&self, device: crate::grid::Device, column: &Column) -> Length {
-        let nested = column.cell.is_some().then(|| {
-            self.table_rules.nested_edge_dot(
-                device,
-                (column.origin, column.left),
-                column.cell_text_dot(device),
-            )
-        });
-        nested
-            .flatten()
+        self.table_rules
+            .nested_edge_dot(|| column.cell_text_dot(device))
             .unwrap_or_else(|| device.table_line_edge(column.left, self.takes_edge_halves(column)))
     }
 
