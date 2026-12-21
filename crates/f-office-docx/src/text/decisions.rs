@@ -1427,19 +1427,22 @@ impl ShaperSettings {
 
     /// Whether the neutral character `ch` between the letters of a complex-script text of a run
     /// stays in that text where the face of the letters draws it, for a run with complex script
-    /// formatting when `complex` holds and one whose East Asian font slot (`east_asia_non_default`)
-    /// is `Some(true)` when named and resolving to a family other than Word's default
+    /// formatting when `complex` holds, an East Asian font slot (`east_asia_non_default`) that is
+    /// `Some(true)` when named and resolving to a family other than Word's default
     /// `Times New Roman`, `Some(false)` when named and resolving to `Times New Roman`, or `None`
-    /// when unnamed: every neutral under `ArabicStretchNeutrals::SameFace`; under
-    /// `UnnamedEastAsianSlot`, never a no-break space, a space or another neutral of the Latin
-    /// letters' block only in a run with complex script formatting or when the East Asian font is
-    /// `Times New Roman` (explicitly, or unnamed unless `w:rPrDefault` is absent below
-    /// `ARABIC_NEUTRAL_MODE`), and an Arabic punctuation mark always.
+    /// when unnamed, and `measuring_table` when measuring table cell content for autofit sizing:
+    /// every neutral under `ArabicStretchNeutrals::SameFace`; under `UnnamedEastAsianSlot`, never
+    /// a no-break space, a space or another neutral of the Latin letters' block in a run with
+    /// complex script formatting, during table autofit content measurement from
+    /// `ARABIC_NEUTRAL_MODE` onward, or when the East Asian font is `Times New Roman` (explicitly,
+    /// or unnamed unless `w:rPrDefault` is absent below `ARABIC_NEUTRAL_MODE`), and an Arabic
+    /// punctuation mark always.
     pub(super) fn keeps_arabic_neutral(
         self,
         ch: char,
         complex: bool,
         east_asia_non_default: Option<bool>,
+        measuring_table: bool,
     ) -> bool {
         // quirk: ArabicStretchNeutrals (src/quirks.rs)
         match self.quirks.arabic_stretch_neutrals {
@@ -1447,11 +1450,11 @@ impl ShaperSettings {
             ArabicStretchNeutrals::UnnamedEastAsianSlot => match ch {
                 '\u{00A0}' => false,
                 ' ' | '.' | ':' | '!' | '/' => {
+                    let pre_mode_15 = self.mode_rules.takes_neutrals_out_of_arabic();
                     complex
-                        || !east_asia_non_default.unwrap_or_else(|| {
-                            self.template_run_defaults
-                                && self.mode_rules.takes_neutrals_out_of_arabic()
-                        })
+                        || (measuring_table && !pre_mode_15)
+                        || !east_asia_non_default
+                            .unwrap_or(self.template_run_defaults && pre_mode_15)
                 }
                 _ => true,
             },

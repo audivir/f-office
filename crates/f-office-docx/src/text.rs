@@ -1838,6 +1838,8 @@ pub struct Shaper<'a> {
     settings: ShaperSettings,
     /// Whether the text that the shaper measures is a list label ([`Self::measure_label`]).
     label: bool,
+    /// Whether the shaper is measuring ordinary lines or autofit table cell content.
+    measure_pass: MeasurePass,
     /// Whether the document's default run properties name an East Asian font or East Asian theme
     /// slot in `w:eastAsia` / `w:eastAsiaTheme` ([`Self::names_east_asian_default`]).
     east_asian_default: bool,
@@ -1855,6 +1857,15 @@ pub struct Shaper<'a> {
     found_faces: std::collections::HashMap<FindKey, FoundFace>,
 }
 
+/// Whether the shaper is measuring ordinary lines or table cell content (`min`/`max`) for
+/// autofit column sizing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum MeasurePass {
+    #[default]
+    Line,
+    TableAutofit,
+}
+
 /// Owned, lifetime-free shaper state preserved across incremental layout steps.
 pub(crate) struct ShaperState {
     faces: Vec<Face>,
@@ -1866,6 +1877,7 @@ pub(crate) struct ShaperState {
     own_faces: std::collections::HashSet<FontId>,
     settings: ShaperSettings,
     label: bool,
+    measure_pass: MeasurePass,
     east_asian_default: bool,
     east_asian_default_in_use: bool,
 }
@@ -1883,6 +1895,7 @@ impl<'a> Shaper<'a> {
             own_faces: self.own_faces,
             settings: self.settings,
             label: self.label,
+            measure_pass: self.measure_pass,
             east_asian_default: self.east_asian_default,
             east_asian_default_in_use: self.east_asian_default_in_use,
         }
@@ -1910,6 +1923,7 @@ impl<'a> Shaper<'a> {
             own_faces: state.own_faces,
             settings: state.settings,
             label: state.label,
+            measure_pass: state.measure_pass,
             east_asian_default: state.east_asian_default,
             east_asian_default_in_use: state.east_asian_default_in_use,
             sticky_ea_fallback: None,
@@ -2092,11 +2106,29 @@ impl<'a> Shaper<'a> {
             own_faces: std::collections::HashSet::new(),
             settings: *settings,
             label: false,
+            measure_pass: MeasurePass::Line,
             east_asian_default: false,
             east_asian_default_in_use: true,
             sticky_ea_fallback: None,
             found_faces: std::collections::HashMap::new(),
         }
+    }
+
+    /// Sets whether the shaper is measuring table cell content for autofit sizing, returning the
+    /// previous state so nested table measurements restore cleanly.
+    pub(crate) fn set_measuring_table(&mut self, value: bool) -> bool {
+        let next = if value {
+            MeasurePass::TableAutofit
+        } else {
+            MeasurePass::Line
+        };
+        std::mem::replace(&mut self.measure_pass, next) == MeasurePass::TableAutofit
+    }
+
+    fn keeps_arabic_neutral(&self, ch: char, complex: bool, east_asia: Option<bool>) -> bool {
+        let measuring_table = self.measure_pass == MeasurePass::TableAutofit;
+        self.settings
+            .keeps_arabic_neutral(ch, complex, east_asia, measuring_table)
     }
 
     /// Clears the sticky East Asian fallback font (at paragraph boundaries or non-text pieces).
@@ -2547,6 +2579,7 @@ impl<'a> Shaper<'a> {
         forked.theme_override.clone_from(&self.theme_override);
         forked.east_asian_default = self.east_asian_default;
         forked.east_asian_default_in_use = self.east_asian_default_in_use;
+        forked.measure_pass = self.measure_pass;
         forked
     }
 
@@ -3580,9 +3613,7 @@ impl<'a> Shaper<'a> {
                 return false;
             };
             !self.settings.leaves_out(ch, false)
-                && self
-                    .settings
-                    .keeps_arabic_neutral(ch, all_complex, east_asia_non_default)
+                && self.keeps_arabic_neutral(ch, all_complex, east_asia_non_default)
                 && self.char_face(&faces, (ch, false, all_complex, false), props) == Some(face)
                 && self.has_glyph(face, ch)
         });
@@ -3797,10 +3828,7 @@ impl<'a> Shaper<'a> {
         let all_complex = props.uses_complex_formatting();
         let hint = self.hinted_latin(props);
         let split_latin = ascii_hansi_differ(props);
-        let split_complex =
-            !self
-                .settings
-                .keeps_arabic_neutral(' ', all_complex, east_asia_non_default);
+        let split_complex = !self.keeps_arabic_neutral(' ', all_complex, east_asia_non_default);
         // The font of the run's East Asian face, found when a character first asks for it.
         let mut east_asian: Option<Option<FontId>> = None;
         let mut last_punct_face: Option<(FaceIndex, bool)> = None;

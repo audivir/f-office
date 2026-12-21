@@ -8505,26 +8505,43 @@ fn keeps_neutrals_in_arabic_text_where_the_target_does() {
         ('\u{00A0}', true, false),
         ('\u{060C}', false, true),
     ];
-    let kept = |settings: super::ShaperSettings| {
+    let kept = |settings: super::ShaperSettings, measuring_table: bool| {
         cases
             .iter()
-            .map(|&(ch, complex, named)| settings.keeps_arabic_neutral(ch, complex, Some(named)))
+            .map(|&(ch, complex, named)| {
+                settings.keeps_arabic_neutral(ch, complex, Some(named), measuring_table)
+            })
             .collect::<Vec<_>>()
     };
     let (mode_14, mode_15) = (CompatibilityMode::Mode14, CompatibilityMode::Mode15);
     // Every neutral stays under the earlier layout.
     let same_face = settings(ArabicStretchNeutrals::SameFace, true, mode_14);
-    assert_eq!(kept(same_face), [true; 8]);
+    assert_eq!(kept(same_face, false), [true; 8]);
     // A space of a plain run leaves where its East Asian font is non-default; a no-break space
     // always leaves, and an Arabic comma and the neutrals of a complex script run stay.
     let named = [true, false, true, false, true, false, false, true];
     let unnamed = ArabicStretchNeutrals::UnnamedEastAsianSlot;
-    assert_eq!(kept(settings(unnamed, false, mode_14)), named);
-    assert_eq!(kept(settings(unnamed, true, mode_15)), named);
+    assert_eq!(kept(settings(unnamed, false, mode_14), false), named);
+    assert_eq!(kept(settings(unnamed, true, mode_15), false), named);
+    // Mode 15 table autofit measurement keeps ASCII neutrals even with a non-default East Asian
+    // font (while no-break spaces still leave); mode 14 still splits during table measurement.
+    let table_m15 = [true, true, true, true, true, false, false, true];
+    assert_eq!(kept(settings(unnamed, false, mode_14), true), named);
+    assert_eq!(kept(settings(unnamed, true, mode_15), true), table_m15);
     // When no East Asian slot is named (`None`), template defaults below mode 15 leave neutrals.
-    assert!(!settings(unnamed, true, mode_14).keeps_arabic_neutral(' ', false, None));
-    assert!(settings(unnamed, false, mode_14).keeps_arabic_neutral(' ', false, None));
-    assert!(settings(unnamed, true, mode_15).keeps_arabic_neutral(' ', false, None));
+    let unnamed_cases = [
+        (true, mode_14, false, false),
+        (true, mode_14, true, false),
+        (false, mode_14, false, true),
+        (true, mode_15, false, true),
+        (true, mode_15, true, true),
+    ];
+    for (defaults, mode, in_table, expect) in unnamed_cases {
+        assert_eq!(
+            settings(unnamed, defaults, mode).keeps_arabic_neutral(' ', false, None, in_table),
+            expect
+        );
+    }
 }
 
 #[test]
@@ -8599,6 +8616,56 @@ fn puts_the_arabic_text_of_a_plain_run_on_the_complex_script_side() {
     for &(cfg, props, text, expected) in cases {
         assert_eq!(sides(cfg, props, text), expected, "{text:?}");
     }
+}
+
+#[test]
+fn keeps_arabic_spaces_open_during_mode_15_table_measurement() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::quirks::ArabicStretchNeutrals;
+    use crate::text::FontSide::{ComplexScript, Open, Other};
+    let mut m15 = super::ShaperSettings::base_with(|p| {
+        p.with_variant(ArabicStretchNeutrals::UnnamedEastAsianSlot)
+    });
+    m15.mode_rules = ModeRules::of(CompatibilityMode::Mode15);
+    let mut m14 = m15;
+    m14.mode_rules = ModeRules::of(CompatibilityMode::Mode14);
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let named = RunProps {
+        font_east_asia: Some(Box::new(crate::props::FontRef::Name("Joining".into()))),
+        ..RunProps::default()
+    };
+    let split = vec![
+        ComplexScript,
+        ComplexScript,
+        Other,
+        ComplexScript,
+        ComplexScript,
+    ];
+    let open = vec![Open; 5];
+    let measure_sides = |shaper: &mut super::Shaper<'_>, text: &str| {
+        let mut glyphs = Vec::new();
+        shaper.measure(&named, text, &mut glyphs);
+        glyphs.iter().map(|g| g.side).collect::<Vec<_>>()
+    };
+
+    // Mode 15: table measurement keeps spaces open, fork preserves it, and restoring re-enables splitting.
+    let mut shaper_m15 = super::Shaper::new(&Shaping, &theme, &table, &m15);
+    assert_eq!(measure_sides(&mut shaper_m15, "بب بب"), split);
+    let prev = shaper_m15.set_measuring_table(true);
+    assert!(!prev);
+    assert_eq!(measure_sides(&mut shaper_m15, "بب بب"), open);
+    let mut forked = shaper_m15.fork();
+    assert_eq!(measure_sides(&mut forked, "بب بب"), open);
+    assert!(shaper_m15.set_measuring_table(prev));
+    assert_eq!(measure_sides(&mut shaper_m15, "بب بب"), split);
+
+    // Mode 14: table measurement still splits spaces under a non-default East Asian font.
+    let mut shaper_m14 = super::Shaper::new(&Shaping, &theme, &table, &m14);
+    let _ = shaper_m14.set_measuring_table(true);
+    assert_eq!(measure_sides(&mut shaper_m14, "بب بب"), split);
 }
 
 #[test]

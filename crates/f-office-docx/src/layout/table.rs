@@ -646,9 +646,11 @@ impl Layout<'_> {
         let numbering = self.numbering.clone();
         let (pictures, drawings) = (self.output.pictures.len(), self.output.drawings.len());
         let outer_cell = self.column.cell.clone();
+        let prev_measuring = self.shaper.set_measuring_table(true);
         let measured = self.layout_without_warnings(|layout| {
             layout.measure_cell_content(cell, cell_style, context, 0)
         });
+        self.shaper.set_measuring_table(prev_measuring);
         let mutates_numbering = !self.numbering.counters_eq(&numbering)
             || self.numbering.has_earlier_tab() != numbering.has_earlier_tab();
         self.column.cell = outer_cell;
@@ -676,6 +678,7 @@ impl Layout<'_> {
         let numbering = self.numbering.clone();
         let (pictures, drawings) = (self.output.pictures.len(), self.output.drawings.len());
         let outer_cell = self.column.cell.clone();
+        let prev_measuring = self.shaper.set_measuring_table(true);
         let measured = self.layout_without_warnings(|layout| {
             let mut rows = Vec::with_capacity(table.rows.len());
             for (row_idx, row) in table.rows.iter().enumerate() {
@@ -692,6 +695,7 @@ impl Layout<'_> {
             }
             rows
         });
+        self.shaper.set_measuring_table(prev_measuring);
         let mutates_numbering = !self.numbering.counters_eq(&numbering)
             || self.numbering.has_earlier_tab() != numbering.has_earlier_tab();
         self.column.cell = outer_cell;
