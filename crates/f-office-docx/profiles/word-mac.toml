@@ -585,6 +585,9 @@ value = "BelowZero"
 [quirks.FloatingTableOverlap]
 value = "AtPlace"
 
+[quirks.ExactPageRowTop]
+value = "WithinHeight"
+
 [quirks.FrameLeft]
 value = "AtOffset"
 

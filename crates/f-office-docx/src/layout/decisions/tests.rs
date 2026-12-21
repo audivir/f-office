@@ -4,12 +4,13 @@ use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
     TableRules, aligned_check_box_end, area_share, box_top_inset, chart_unit_label, chart_units,
     check_box_cross, check_box_square_top, check_box_strokes, check_box_top, end_space_fit,
-    fitted_box_height, floating_wrap_room, grid_single_parts, inline_picture_cut,
-    justifies_east_asian, kept_end_spaces, kept_start_moves, lowered_picture_ascent,
-    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
-    property_date, screen_form_share, share_size, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, top_band_rows, translucent_paint, upright_across,
-    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
+    fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
+    lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
+    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_marks,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
+    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
+    wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -23,12 +24,12 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AreaShare, BoxTextTop, CellTopBand, ChartDisplayUnits, ChartSliceOutline,
     ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, FittedBoxHeight, FloatingTableOverlap,
-    FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop, InlinePictureClip,
-    LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms,
-    VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    EastAsianDefaultUse, EastAsianUnderline, EmfFrameSpan, ExactPageRowTop, FittedBoxHeight,
+    FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine, GridStepsTop,
+    InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots,
+    OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize,
+    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong,
+    UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -1347,6 +1348,15 @@ fn moves_a_floating_table_off_an_earlier_one_where_the_target_does() {
     let moved = base.with_variant(FloatingTableOverlap::Moved).quirks();
     assert!(!moves_overlapping_table(&placed));
     assert!(moves_overlapping_table(&moved));
+}
+
+#[test]
+fn grows_an_exact_row_that_starts_a_page_where_the_target_does() {
+    let base = Profile::base();
+    let within = base.with_variant(ExactPageRowTop::WithinHeight).quirks();
+    let added = base.with_variant(ExactPageRowTop::LineRoomAdded).quirks();
+    assert!(!grows_exact_page_row(&within));
+    assert!(grows_exact_page_row(&added));
 }
 
 #[test]

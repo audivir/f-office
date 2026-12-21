@@ -837,6 +837,8 @@ impl Layout<'_> {
             })
             .collect();
         let rule = shape.grid.table.rows.get(index).and_then(|row| row.height);
+        let within = Shape::top_part(shape.slots(index));
+        let rule = page_top_rule(rule, (edges, border, within), &self.context.quirks);
         let height = row_height(border, &cells, rule, &self.context.quirks);
         let outside = outside_rule(border, &cells, rule, &self.context.quirks);
         // The rests at the bottom of each cell's content, and of each region's that ends here.
@@ -2007,5 +2009,25 @@ fn cell_bottom_margin(slot: &Slot) -> Length {
         Length::ZERO
     } else {
         slot.margins.bottom
+    }
+}
+
+/// The height rule of a row whose top line takes the room `border` on its page, where it meets
+/// what `edges` say above it, and the room `within` below the row before it on one page: an
+/// exact height grows by `border` less `within` where the row starts a page below no row of its
+/// table and the target's `quirks` say so ([`decisions::grows_exact_page_row`]). Any other rule
+/// stays as the row sets it.
+fn page_top_rule(
+    rule: Option<(Length, HeightRule)>,
+    (edges, border, within): (PageEdges, Length, Length),
+    quirks: &Quirks,
+) -> Option<(Length, HeightRule)> {
+    match rule {
+        Some((height, HeightRule::Exact))
+            if edges.above == Above::Nothing && decisions::grows_exact_page_row(quirks) =>
+        {
+            Some((height + border - within, HeightRule::Exact))
+        }
+        _ => rule,
     }
 }

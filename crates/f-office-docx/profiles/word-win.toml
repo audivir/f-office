@@ -1073,6 +1073,11 @@ value = "BelowTopDistance"
 [quirks.FloatingTableOverlap]
 value = "Moved"
 
+# A row of an exact height that starts a page below no row of its table grows by the room of its
+# top line there less the room of the line below the row before it on one page.
+[quirks.ExactPageRowTop]
+value = "LineRoomAdded"
+
 # A frame placed at an offset across lies one twip left of its offset.
 [quirks.FrameLeft]
 value = "TwipLeft"

@@ -4737,6 +4737,26 @@ pub enum FloatingTableOverlap {
 }
 quirk!(FloatingTableOverlap: AtPlace, Moved);
 
+/// How tall a row of an exact height is where it starts a page below no row of its table, after
+/// the rows before it filled the page before. Its top line there is its cells' own top line or
+/// the table's `w:top`, where on one page with the row before it the line between them is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExactPageRowTop {
+    /// As tall as its exact height, with its top line inside it. This is F-Office's layout
+    /// before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WithinHeight,
+    /// Its exact height, with the room of its top line there less the room of the line that it
+    /// meets below the row before it on one page.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    LineRoomAdded,
+}
+quirk!(ExactPageRowTop: WithinHeight, LineRoomAdded);
+
 /// Where a frame with an offset across (`w:framePr` with `w:x` and no `w:xAlign`) lies: its
 /// text right of its anchor. A frame aligned across, or placed without an offset across, keeps
 /// its place on every variant.
@@ -11368,6 +11388,8 @@ pub struct Quirks {
     pub(crate) floating_table_upward: FloatingTableUpward,
     /// See [`FloatingTableOverlap`].
     pub(crate) floating_table_overlap: FloatingTableOverlap,
+    /// See [`ExactPageRowTop`].
+    pub(crate) exact_page_row_top: ExactPageRowTop,
     /// See [`FrameLeft`].
     pub(crate) frame_left: FrameLeft,
     /// See [`FrameLastBox`].
@@ -12172,6 +12194,7 @@ pub const NAMES: &[&str] = &[
     FloatingTableWrap::NAME,
     FloatingTableUpward::NAME,
     FloatingTableOverlap::NAME,
+    ExactPageRowTop::NAME,
     FrameLeft::NAME,
     FrameLastBox::NAME,
     FrameTop::NAME,
@@ -12682,6 +12705,7 @@ impl Quirks {
             floating_table_wrap: one(variant)?,
             floating_table_upward: one(variant)?,
             floating_table_overlap: one(variant)?,
+            exact_page_row_top: one(variant)?,
             frame_left: one(variant)?,
             frame_last_box: one(variant)?,
             frame_top: one(variant)?,
@@ -13160,6 +13184,7 @@ impl Quirks {
             |quirks| chosen(quirks.floating_table_wrap),
             |quirks| chosen(quirks.floating_table_upward),
             |quirks| chosen(quirks.floating_table_overlap),
+            |quirks| chosen(quirks.exact_page_row_top),
             |quirks| chosen(quirks.frame_left),
             |quirks| chosen(quirks.frame_last_box),
             |quirks| chosen(quirks.frame_top),

@@ -106,23 +106,24 @@ use crate::quirks::{
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
     ComputedFieldFormat, ControlObjects, EastAsianUnderline, EdgeShares, EmfFrameSpan,
-    ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop,
-    FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap,
-    FloatingTableTop, FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText,
-    HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline,
-    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
-    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
-    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
-    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
-    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
-    PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
-    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
-    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
-    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
-    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
-    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
-    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
-    VmlObjectSize, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    ExactPageRowTop, ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing,
+    FloatingBreakTop, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
+    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
+    GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects,
+    IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps,
+    LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent, LoweredPictureAscent,
+    MarkFace, MathBarDots, MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom,
+    MetafileTopAscent, MixedRunNumbers, NestedRowMinimum, NoBreakSpaceShare,
+    NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent, ObjectLineMultiple, OwnRowAlignment,
+    OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround,
+    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills,
+    PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects,
+    RowBelowHeaders, RowEndBorders, RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine,
+    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
+    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
+    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm,
+    WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -2407,6 +2408,18 @@ pub(in crate::layout) fn floating_wrap_room(
         FloatingTableWrap::OuterEdges => {
             reach + distance.max(params::FLOATING_TABLE_LEAST_DISTANCE)
         }
+    }
+}
+
+/// Whether a row of an exact height that starts a page below no row of its table grows by the
+/// room of its top line there less the room of the line that it meets below the row before it on
+/// one page: not under `ExactPageRowTop::WithinHeight`, and so under
+/// `ExactPageRowTop::LineRoomAdded`.
+pub(in crate::layout) fn grows_exact_page_row(quirks: &Quirks) -> bool {
+    match quirks.exact_page_row_top {
+        ExactPageRowTop::WithinHeight => false,
+        // quirk: ExactPageRowTop::LineRoomAdded (src/quirks.rs)
+        ExactPageRowTop::LineRoomAdded => true,
     }
 }
 
