@@ -105,7 +105,9 @@ impl Layout<'_> {
         ),
         later: &[usize],
     ) -> (Vec<super::Band>, Vec<Square>) {
-        if floatings(paragraph).all(|drawing| drawing.wrap.is_none()) {
+        if self.legacy_hf_no_story_wrap()
+            || floatings(paragraph).all(|drawing| drawing.wrap.is_none())
+        {
             return (Vec::new(), Vec::new());
         }
         let waiting = self.waiting_drawings(paragraph, (top, lines), later);
@@ -596,7 +598,7 @@ impl Layout<'_> {
         };
         let (x, y) = self.in_cell(drawing, (x, y), size);
         let x = self.within_page_width(drawing, x, size, s.width);
-        let y = self.below_top_margin(drawing, y, size, paragraph);
+        let y = self.below_top_margin(drawing, y, size, paragraph, p.height);
         (size, x, y, p.height, cell_top.is_some())
     }
 
@@ -634,6 +636,24 @@ impl Layout<'_> {
             self.story.as_ref().map(|story| &story.kind),
             Some(super::StoryKind::Header { .. } | super::StoryKind::Footer { .. })
         )
+    }
+
+    /// Whether floating drawings anchored in this story do not wrap paragraphs of the header or
+    /// footer itself (compatibility modes below 15, outside table cells); their wraps still apply
+    /// to body text via `story_frame_wraps`.
+    fn legacy_hf_no_story_wrap(&self) -> bool {
+        !self.uses_modern_floating_layout()
+            && self.is_header_or_footer_story()
+            && self.column.cell.is_none()
+    }
+
+    /// Whether `drawing` is a wrapped floating drawing in a pre-mode-15 header or footer outside a
+    /// table cell whose anchor (`column` horizontally or `paragraph` vertically) clamps both axes
+    /// to physical page bounds.
+    fn legacy_header_footer_clamped(&self, drawing: &Floating) -> bool {
+        drawing.wrap.is_some()
+            && self.legacy_hf_no_story_wrap()
+            && (drawing.h.from == Relative::Column || drawing.v.from == Relative::Paragraph)
     }
 
     /// Allocates the upward-wrap slot (body, mode-15+ header/footer, or table cell) for a wrapped
@@ -817,6 +837,12 @@ impl Layout<'_> {
             (x, y, size, height),
             (body || self.column.cell.is_some()).then_some(para_order),
         );
+        if self.legacy_hf_no_story_wrap() {
+            if let Some((_, wrap)) = shape {
+                self.output.story_frame_wraps.push(wrap);
+            }
+            return;
+        }
         let shape = self.cell_or_row_wrap(drawing, shape);
         let earlier = self
             .story_earlier_wraps
@@ -1104,8 +1130,9 @@ impl Layout<'_> {
     }
 
     /// The left edge of a drawing at `x` with `size`, clamped inside `page_width` (including its
-    /// `wp:effectExtent`) when the drawing lies in the body and text wraps around it. A shape
-    /// turned by a quarter turn clamps its turned visual width rather than its unrotated extent.
+    /// `wp:effectExtent`) when the drawing wraps text in the body or in a pre-mode-15 header or
+    /// footer anchored horizontally to `column` or vertically to `paragraph`. A shape turned by a
+    /// quarter turn clamps its turned visual width rather than its unrotated extent.
     fn within_page_width(
         &self,
         drawing: &Floating,
@@ -1115,7 +1142,7 @@ impl Layout<'_> {
     ) -> Length {
         let wraps = drawing.wrap.is_some();
         let body = self.page.is_none() && self.column.cell.is_none();
-        if !wraps || !body {
+        if !wraps || (!body && !self.legacy_header_footer_clamped(drawing)) {
             return x;
         }
         let Some((vis_width, _)) = visual_size(drawing, size) else {
@@ -1321,29 +1348,42 @@ impl Layout<'_> {
         }
     }
 
-    /// Vertical bounds for a wrapped paragraph- or line-anchored body drawing: in compatibility
-    /// mode 15 and later, it stays between the effective body top and body bottom (clamping the
-    /// bottom only when the clamped top remains at or below `paragraph`, otherwise the anchor
-    /// moves to the next page); in compatibility mode 14 and earlier, it stays within the physical
-    /// page edges `[eff.top, page_height - vis_height - eff.bottom]`.
+    /// Vertical bounds for a wrapped floating drawing: in the body (`v.from.follows_text()`), mode
+    /// 15+ keeps it between the effective body top and body bottom (clamping the bottom only when
+    /// the clamped top remains at or below `paragraph`), while mode 14 and earlier keep it within
+    /// physical page edges `[eff.top, page_height - vis_height - eff.bottom]`. In pre-mode-15
+    /// headers and footers outside table cells, wrapped drawings anchored to `column` or
+    /// `paragraph` clamp to `[eff.top, page_height - vis_height - eff.bottom]` (reserving the
+    /// footer's height above `page_height` in compatibility modes below 12).
     fn below_top_margin(
         &self,
         drawing: &Floating,
         y: Length,
         size: Size,
         paragraph: Length,
+        page_height: Length,
     ) -> Length {
         let body = self.page.is_none() && self.column.cell.is_none() && self.story.is_none();
-        if drawing.wrap.is_none() || !body || !drawing.v.from.follows_text() {
+        let header_footer_clamp = self.legacy_header_footer_clamped(drawing);
+        if drawing.wrap.is_none() || (!header_footer_clamp && (!body || !drawing.v.from.follows_text())) {
             return y;
         }
         let modern = self.uses_modern_floating_layout();
         let page = self.output.pages.len();
         let eff = drawing.effect;
-        let (floor, bottom_limit) = if modern {
+        let (floor, bottom_limit) = if header_footer_clamp {
+            let footer_reserve = match self.story.as_ref().map(|story| &story.kind) {
+                Some(super::StoryKind::Footer {
+                    height: Some(height),
+                    ..
+                }) if !self.settings.mode_rules.footer_wraps_clamp_to_page_bottom() => *height,
+                _ => Length::ZERO,
+            };
+            (eff.top, page_height - footer_reserve)
+        } else if modern {
             (self.page_top(page) + eff.top, self.body_bottom_of(page))
         } else {
-            (eff.top, self.section.height)
+            (eff.top, page_height)
         };
         let Some((_, vis_height)) = visual_size(drawing, size) else {
             return y.max(floor);
@@ -1351,7 +1391,7 @@ impl Layout<'_> {
         let offset = (size.height - vis_height).div_toward_zero(2);
         let vis_top = y + offset;
         let ceiling = bottom_limit - vis_height - eff.bottom;
-        let bottom_clamped = if !modern || ceiling >= paragraph {
+        let bottom_clamped = if header_footer_clamp || !modern || ceiling >= paragraph {
             vis_top.min(ceiling)
         } else {
             vis_top

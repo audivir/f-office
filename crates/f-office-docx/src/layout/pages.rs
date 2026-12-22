@@ -351,7 +351,7 @@ impl<'a> Layout<'a> {
         footer: &PartStory,
         numbers: StoryNumbers,
     ) -> (Length, i64) {
-        let layout = self.footer_layout(section, footer, (Length::ZERO, 0), numbers);
+        let layout = self.footer_layout(section, footer, (Length::ZERO, 0), None, numbers);
         let after = layout.previous.as_ref().map_or(Length::ZERO, |p| p.after);
         (layout.y + after, layout.y_rest)
     }
@@ -397,7 +397,7 @@ impl<'a> Layout<'a> {
             if let Some(footer) = footers.get(kind) {
                 let height = layout.footer_height(&margins, footer, numbers);
                 let top = footer_start(section.height - section.footer, height);
-                let mut ftr = layout.footer_layout(&margins, footer, top, numbers);
+                let mut ftr = layout.footer_layout(&margins, footer, top, Some(height.0), numbers);
                 lines.extend(story_lines(&mut ftr, index));
                 items.extend(ftr.page_items());
             }
@@ -758,10 +758,12 @@ impl<'a> Layout<'a> {
         section: &Section,
         footer: &PartStory,
         top: (Length, i64),
+        height: Option<Length>,
         numbers: StoryNumbers,
     ) -> Layout<'a> {
         let kind = StoryKind::Footer {
             part: Rc::clone(&footer.part),
+            height,
         };
         self.story_layout_with_rest(section, &footer.blocks, top, Story { kind, numbers })
     }
@@ -1222,7 +1224,7 @@ impl<'a> Layout<'a> {
                 if let Some(footer) = footers.get(kind) {
                     let height = layout.footer_height(&section, footer, numbers);
                     let top = footer_start(section.height - section.footer, height);
-                    let ftr = layout.footer_layout(&section, footer, top, numbers);
+                    let ftr = layout.footer_layout(&section, footer, top, Some(height.0), numbers);
                     collect(ftr);
                 }
                 (squares, bands)

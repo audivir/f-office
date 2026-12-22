@@ -48,31 +48,29 @@ _OPENSSL_CANDIDATES = (
 
 
 def _is_openssl_with_rawin(binary: str) -> bool:
-    """Returns True when `binary` is OpenSSL (supporting `pkeyutl -rawin`), not macOS LibreSSL."""
+    """Returns True when `binary pkeyutl -help` advertises `-rawin` (OpenSSL 3+, not LibreSSL/1.1)."""
     proc = subprocess.run(
-        [binary, "version"],
+        [binary, "pkeyutl", "-help"],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,
     )
-    if proc.returncode != 0:
-        return False
-    out = proc.stdout.decode("utf-8", errors="replace").strip()
-    return out.startswith("OpenSSL ")
+    out = (proc.stdout + proc.stderr).decode("utf-8", errors="replace")
+    return "-rawin" in out
 
 
 def find_openssl(*, candidates: tuple[str, ...] = _OPENSSL_CANDIDATES) -> str:
-    """Resolves an OpenSSL binary supporting Ed25519 `pkeyutl -rawin` (skipping macOS LibreSSL)."""
+    """Resolves an OpenSSL binary supporting Ed25519 `pkeyutl -rawin` (skipping LibreSSL/1.1)."""
     override = os.environ.get("F_OFFICE_OPENSSL", "").strip()
     if override:
         return override
     seen: list[str] = []
-    which_ssl = shutil.which("openssl")
-    if which_ssl:
-        seen.append(which_ssl)
     for cand in candidates:
         if os.path.isfile(cand) and os.access(cand, os.X_OK) and cand not in seen:
             seen.append(cand)
+    which_ssl = shutil.which("openssl")
+    if which_ssl and which_ssl not in seen:
+        seen.append(which_ssl)
     for cand in seen:
         if _is_openssl_with_rawin(cand):
             return cand
@@ -116,9 +114,10 @@ def ed25519_sign_file(data_path: Path, private_key_pem: Path) -> bytes:
     """Produces a raw 64-byte RFC 8032 Ed25519 signature over data_path."""
     with tempfile.TemporaryDirectory(prefix="f-office-ed25519-sign-") as tmp:
         sig_path = Path(tmp) / "sig.bin"
+        openssl_bin = find_openssl()
         proc = subprocess.run(
             [
-                find_openssl(),
+                openssl_bin,
                 "pkeyutl",
                 "-sign",
                 "-inkey",
@@ -135,7 +134,7 @@ def ed25519_sign_file(data_path: Path, private_key_pem: Path) -> bytes:
         )
         if proc.returncode != 0 or not sig_path.is_file():
             stderr = proc.stderr.decode("utf-8", errors="replace").strip()
-            raise RuntimeError(f"openssl Ed25519 sign failed: {stderr}")
+            raise RuntimeError(f"openssl ({openssl_bin}) Ed25519 sign failed: {stderr}")
         sig = sig_path.read_bytes()
         if len(sig) != 64:
             raise RuntimeError(f"expected 64-byte Ed25519 signature, got {len(sig)}")

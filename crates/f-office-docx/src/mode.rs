@@ -13,7 +13,9 @@ use crate::params;
 /// order of the variants is the order of the modes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum CompatibilityMode {
-    /// A compatibility mode below 14, such as 11 and 12, and a document that names no mode.
+    /// A compatibility mode below 12, such as Word 2003's mode 11.
+    Below12,
+    /// Compatibility mode 12 (Word 2007) or 13, and a document that names no mode.
     #[default]
     Below14,
     /// Compatibility mode 14.
@@ -24,17 +26,16 @@ pub enum CompatibilityMode {
 
 impl CompatibilityMode {
     /// The mode that the number of the setting `compatibilityMode` names. A document without
-    /// the setting, a value that is not a number (which the reader of numbers reads as
-    /// missing) and a number below 14 give [`Self::Below14`], and a number above 15 gives
-    /// [`Self::Mode15`].
-    ///
-    /// Word gives a body the same lines without the setting and in the modes 11 and 12, and
-    /// the same lines in mode 16 as in mode 15.
+    /// the setting or with a value that is not a number (which the reader of numbers reads as
+    /// missing) gives [`Self::Below14`] (Word 2007's mode 12); a number below 12 gives
+    /// [`Self::Below12`], 12 or 13 gives [`Self::Below14`], 14 gives [`Self::Mode14`], and 15
+    /// or above gives [`Self::Mode15`].
     #[must_use]
     pub fn read(number: Option<i64>) -> Self {
         match number {
             Some(number) if number >= i64::from(params::MODE_15_NUMBER) => Self::Mode15,
             Some(number) if number >= i64::from(params::MODE_14_NUMBER) => Self::Mode14,
+            Some(number) if number < i64::from(params::MODE_12_NUMBER) => Self::Below12,
             _ => Self::Below14,
         }
     }
@@ -602,6 +603,15 @@ impl ModeRules {
         !self.holds_from(CompatibilityMode::Mode15)
     }
 
+    /// Whether a wrapped floating drawing in a pre-mode-15 footer clamps its bottom against the
+    /// physical page bottom rather than reserving the footer's height above the page bottom (from
+    /// compatibility mode 12 on; before mode 12, in Word 2003 mode 11, the footer's height is
+    /// subtracted from the page height).
+    #[must_use]
+    pub(crate) fn footer_wraps_clamp_to_page_bottom(self) -> bool {
+        self.holds_from(CompatibilityMode::Below14)
+    }
+
     /// How the edge check rounds the shares of a justified line's free space that it counts on
     /// a target that counts Word's shares (`EdgeShares::ExactFree`): their sum toward zero from
     /// `SUMMED_SHARE_MODE`, and before it equal shares of the line's whole parts, to the nearest,
@@ -665,7 +675,10 @@ mod tests {
 
     #[test]
     fn reads_a_missing_value_and_the_older_modes_as_one_class() {
-        for value in [None, Some(11), Some(12), Some(13), Some(-1)] {
+        for value in [Some(11), Some(-1)] {
+            assert_eq!(CompatibilityMode::read(value), CompatibilityMode::Below12);
+        }
+        for value in [None, Some(12), Some(13)] {
             assert_eq!(CompatibilityMode::read(value), CompatibilityMode::Below14);
         }
         assert_eq!(CompatibilityMode::read(Some(14)), CompatibilityMode::Mode14);
