@@ -186,6 +186,78 @@ fn check_number_ref(
     }
 }
 
+/// The text of the first paragraph of the body `xml` by its runs, each with whether it is bold.
+fn bold_texts(xml: &str) -> Vec<(String, bool)> {
+    let parsed = body_with(xml, BodyFieldResults::ComputesFieldsAndReferences);
+    let texts = first_paragraph(&parsed.blocks).runs.iter().map(|run| {
+        let text: String = (run.content.iter())
+            .filter_map(|item| match item {
+                Content::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        (text, run.props.bold == Some(true))
+    });
+    texts.filter(|(text, _)| !text.is_empty()).collect()
+}
+
+#[test]
+fn an_updated_reference_shows_the_text_of_its_bookmark_with_its_formatting() {
+    let run = |text: &str, bold: bool| {
+        let props = if bold { "<w:rPr><w:b/></w:rPr>" } else { "" };
+        format!("<w:r>{props}<w:t>{text}</w:t></w:r>")
+    };
+    let field = |switch: &str, lock: &str, result: &str| {
+        format!(
+            r#"<w:r><w:fldChar w:fldCharType="begin"{lock}/></w:r><w:r><w:instrText> REF a {switch}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>{result}<w:r><w:fldChar w:fldCharType="end"/></w:r>"#
+        )
+    };
+    let shown = |held: &str, switch: &str, lock: &str, result: &str| {
+        bold_texts(&format!(
+            r#"<w:p>{}</w:p><w:p><w:bookmarkStart w:id="1" w:name="a"/>{held}<w:bookmarkEnd w:id="1"/></w:p>"#,
+            field(switch, lock, result)
+        ))
+    };
+    let owned = |texts: &[(&str, bool)]| -> Vec<(String, bool)> {
+        (texts.iter())
+            .map(|(text, bold)| ((*text).to_owned(), *bold))
+            .collect()
+    };
+    let held = run("ab", false) + &run("cd", true);
+    let old = run("old", true);
+    let copied = owned(&[("ab", false), ("cd", true)]);
+    assert_eq!(shown(&held, "", "", &old), copied);
+    assert_eq!(shown(&held, "\\h ", "", &old), copied);
+    assert_eq!(
+        shown(&held, "\\* MERGEFORMAT ", "", &old),
+        owned(&[("abcd", true)])
+    );
+    // a locked field, and one whose bookmark holds more than text, keep their stored results.
+    let kept = owned(&[("old", true)]);
+    assert_eq!(shown(&held, "", r#" w:fldLock="true""#, &old), kept);
+    assert_eq!(
+        shown(&format!("{held}<w:r><w:tab/></w:r>"), "", "", &old),
+        kept
+    );
+    assert_eq!(shown("", "", "", &old), kept);
+}
+
+#[test]
+fn an_updated_reference_to_a_part_of_an_equation_takes_its_font() {
+    let xml = format!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF a </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><m:oMath xmlns:m="{}"><m:r><m:t>x</m:t></m:r><w:bookmarkStart w:id="1" w:name="a"/><m:r><m:t>1</m:t></m:r><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
+        crate::ns::M
+    );
+    let parsed = body_with(&xml, BodyFieldResults::ComputesFieldsAndReferences);
+    let shown: Vec<(&Content, bool)> = first_paragraph(&parsed.blocks)
+        .runs
+        .iter()
+        .flat_map(|run| (run.content.iter()).map(|item| (item, run.props.math == Some(true))))
+        .filter(|(item, _)| matches!(item, Content::Text(_)))
+        .collect();
+    assert_eq!(shown, [(&Content::Text("1".to_owned()), true)]);
+}
+
 #[test]
 fn reads_the_shown_branch_of_alternate_content_around_runs_blocks_and_cells() {
     fn text(blocks: &[Block]) -> Vec<String> {

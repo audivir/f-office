@@ -108,6 +108,30 @@ pub(crate) fn read(
     emit_equation(&parsed, &mut chain, None, runs);
 }
 
+/// Reads the parts `nodes` of an equation into `runs` as an equation of their own in a line of
+/// text.
+pub(crate) fn read_parts(
+    reader: &mut PartReader,
+    nodes: &[NodeId],
+    script: MathScript,
+    runs: &mut Vec<Run>,
+) {
+    let script = script
+        .with_small_frac(reader.small_frac())
+        .with_binary_break(reader.math_display().binary_break);
+    let size = first_math_child_size(reader, nodes);
+    let mut part = MathPart::default();
+    parse_children_into(reader, (nodes, size), (script, None, false), &mut part);
+    place_border_edges(&mut part);
+    apply_equation_style(&mut part);
+    let parsed = ParsedEquation {
+        kind: EquationKind::Inline,
+        script,
+        part,
+    };
+    emit_equation(&parsed, &mut EquationChain::default(), None, runs);
+}
+
 /// The justification of a single `m:oMathPara` (or `m:mathPr/m:defJc`, defaulting to
 /// `centerGroup`, for a bare `m:oMath` or when `m:jc` is omitted).
 pub(crate) fn math_para_justification(reader: &mut PartReader, node: NodeId) -> (Alignment, bool) {
@@ -625,6 +649,21 @@ fn parse_part_into(
     } else {
         EquationSize::None
     };
+    parse_children_into(
+        reader,
+        (&children, eq_size),
+        (outer, enclosing, script_base),
+        part,
+    );
+}
+
+fn parse_children_into(
+    reader: &mut PartReader,
+    (children, eq_size): (&[NodeId], EquationSize),
+    (outer, enclosing, script_base): (MathScript, Option<Fences<'_>>, bool),
+    part: &mut MathPart,
+) {
+    let doc = reader.doc;
     for (index, &child) in children.iter().enumerate() {
         let local = doc.element(child).map_or("", |e| e.name.local);
         if !doc.is(child, M, local) {
@@ -634,7 +673,7 @@ fn parse_part_into(
         let script = entered(reader, (child, local, eq_size), outer);
         parse_math_child(
             reader,
-            (&children, index, child, local),
+            (children, index, child, local),
             (script, enclosing, script_base),
             part,
         );

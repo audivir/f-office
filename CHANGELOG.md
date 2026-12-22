@@ -14,6 +14,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column, and cuts pictures on that line off at the top margin.
 - **Shading of paragraphs with at-least spacing**: the fill starts at the text's single line, as in Word, and no longer covers the room that at-least spacing puts above it.
+- **References to text**: a `REF` field without `\* MERGEFORMAT` shows a copy of the text or the equation part that its bookmark holds, with its formatting, as Word updates it, and with `\* MERGEFORMAT` the bookmark's text in the formatting of the stored result.
 - **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
 - **Matrices alone on a line**: a line with a matrix or an equation array is at least as high as a line of the equation's font, so the text after it no longer moves up.
 - **Rows of matrices and equation arrays**: normal text (`m:nor`) in a row takes the room of its letters and not of its font's lines, an alignment `&` makes its row as high as itself, and tall rows keep the font's typographic line gap between them.

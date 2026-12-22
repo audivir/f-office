@@ -17,7 +17,8 @@ use crate::ns::{MC, R, W, W14, W16SE, WP, XML};
 use crate::numbers;
 use crate::on_off;
 use crate::params::{
-    HYPERLINK_FIELD_EXTRA_LENGTH, HYPERLINK_HISTORY_OFF_LENGTH, TEXT_BUFFER_MARK_LENGTH,
+    HYPERLINK_FIELD_EXTRA_LENGTH, HYPERLINK_HISTORY_OFF_LENGTH, MAX_REFERENCE_NODES,
+    TEXT_BUFFER_MARK_LENGTH,
 };
 use crate::picture::Picture;
 use crate::props::{
@@ -614,14 +615,76 @@ pub(super) fn bookmark_run(doc: &Document, node: NodeId) -> Option<Run> {
 
 /// Puts the bookmarks that start inside the equation `node` before it, where they leave the
 /// spacing of its parts as it is and a reference still finds them on its line.
-fn push_inner_bookmarks(doc: &Document, node: NodeId, slots: &mut ParagraphSlots) {
-    for child in doc.child_elements(node) {
+fn push_inner_bookmarks(reader: &mut PartReader, node: NodeId, slots: &mut ParagraphSlots) {
+    let doc = reader.doc;
+    let children: Vec<NodeId> = doc.child_elements(node).collect();
+    for (index, &child) in children.iter().enumerate() {
         if doc.is(child, W, "bookmarkStart") {
-            slots.extend_runs(bookmark_run(doc, child));
+            let after = children.get(index + 1..).unwrap_or(&[]);
+            slots.extend_runs(bookmark_run_before(reader, child, after));
         } else {
-            push_inner_bookmarks(doc, child, slots);
+            push_inner_bookmarks(reader, child, slots);
         }
     }
+}
+
+/// [`bookmark_run`] of a bookmark whose start `node` stands before the nodes `after`, with what
+/// it holds.
+fn bookmark_run_before(reader: &mut PartReader, node: NodeId, after: &[NodeId]) -> Option<Run> {
+    let run = bookmark_run(reader.doc, node)?;
+    Some(Run {
+        bookmarked: bookmarked_runs(reader, node, after),
+        ..run
+    })
+}
+
+/// The text and the equation parts between the bookmark start `start` and its end among the nodes
+/// `after` it, as a reference to the bookmark shows them; none where the bookmark ends elsewhere,
+/// is empty or holds anything else.
+fn bookmarked_runs(reader: &mut PartReader, start: NodeId, after: &[NodeId]) -> Vec<Run> {
+    let doc = reader.doc;
+    let id = doc.attribute(start, Some(W), "id");
+    let after = after.get(..MAX_REFERENCE_NODES).unwrap_or(after);
+    let Some(end) = after.iter().position(|&node| {
+        doc.is(node, W, "bookmarkEnd") && doc.attribute(node, Some(W), "id") == id
+    }) else {
+        return Vec::new();
+    };
+    let held: Vec<NodeId> = (after.get(..end).unwrap_or(&[]).iter().copied())
+        .filter(|&node| {
+            !["bookmarkStart", "bookmarkEnd", "proofErr"]
+                .iter()
+                .any(|mark| doc.is(node, W, mark))
+        })
+        .collect();
+    let in_equation = |node: &NodeId| {
+        doc.element(*node)
+            .is_some_and(|element| doc.is(*node, crate::ns::M, element.name.local))
+    };
+    let mut runs = Vec::new();
+    if held.is_empty() {
+        return runs;
+    }
+    if held.iter().all(in_equation) {
+        crate::math::read_parts(reader, &held, MathScript::default(), &mut runs);
+    } else if held.iter().all(|&node| holds_only_text(doc, node)) {
+        for node in held {
+            runs.extend(read_run(reader, node));
+        }
+    }
+    for run in &mut runs {
+        run.source = SourceSpan::NONE;
+        run.buffer_only = BufferOnly::default();
+    }
+    runs
+}
+
+/// Whether `node` is a run of text alone.
+fn holds_only_text(doc: &Document, node: NodeId) -> bool {
+    doc.is(node, W, "r")
+        && doc
+            .child_elements(node)
+            .all(|child| doc.is(child, W, "rPr") || doc.is(child, W, "t"))
 }
 
 /// How a paragraph sets the equations directly in it.
@@ -729,11 +792,12 @@ fn collect_slots(
     reader.with_xml_space(node, |reader| {
         let doc = reader.doc;
         let mut alone_segments = None;
-        for (child_index, child) in doc.child_elements(node).enumerate() {
+        let children: Vec<NodeId> = doc.child_elements(node).collect();
+        for (child_index, &child) in children.iter().enumerate() {
             if !is_autofit_deleted(doc, child) && !is_indent_deleted(doc, child) {
                 collect_slot_child(
                     reader,
-                    (node, child, child_index),
+                    (node, &children, child, child_index),
                     equations,
                     &mut alone_segments,
                     slots,
@@ -745,7 +809,7 @@ fn collect_slots(
 
 fn collect_slot_child(
     reader: &mut PartReader,
-    (parent, child, child_index): (NodeId, NodeId, usize),
+    (parent, children, child, child_index): (NodeId, &[NodeId], NodeId, usize),
     equations: Equations,
     alone_segments: &mut Option<Vec<bool>>,
     slots: &mut ParagraphSlots,
@@ -763,7 +827,7 @@ fn collect_slot_child(
         equations,
         alone_segments,
     ) {
-        push_inner_bookmarks(doc, child, slots);
+        push_inner_bookmarks(reader, child, slots);
         slots.push_equation(eq);
         return;
     }
@@ -792,7 +856,10 @@ fn collect_slot_child(
                 );
             }
         }
-        "bookmarkStart" => slots.extend_runs(bookmark_run(doc, child)),
+        "bookmarkStart" => {
+            let after = children.get(child_index + 1..).unwrap_or(&[]);
+            slots.extend_runs(bookmark_run_before(reader, child, after));
+        }
         "fldSimple" => collect_simple_field(reader, child, slots),
         // Text in a bidirectional embedding or override is left out with a warning.
         "dir" | "bdo" if doc.is(child, W, local) => {
