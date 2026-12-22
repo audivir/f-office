@@ -842,11 +842,11 @@ impl Field {
 fn record_eq_chunk(
     field: &mut Field,
     code: &str,
-    run_eq_style: &Option<(Option<String>, RunProps)>,
+    run_eq_style: Option<&(Option<String>, RunProps)>,
 ) {
     if eq_field::may_be_eq(&field.code, code) {
         let (style, props) = run_eq_style
-            .clone()
+            .cloned()
             .unwrap_or_else(|| (None, RunProps::default()));
         field.eq_chunks.push(StyledChunk {
             text: code.to_owned(),
@@ -971,7 +971,7 @@ impl Fields {
             {
                 field.code_run.clone_from(&self.run_code);
             }
-            record_eq_chunk(field, &code, &self.run_eq_style);
+            record_eq_chunk(field, &code, self.run_eq_style.as_ref());
             let display = field.button.push(&code).map(std::borrow::Cow::into_owned);
             field.code.push_str(&code);
             field.parts.push(CodePart::Text(code));
