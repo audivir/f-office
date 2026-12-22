@@ -504,21 +504,13 @@ fn first_item_size_and_style(part: &MathPart) -> Option<(Option<i64>, Option<Str
 fn apply_equation_style_in(part: &mut MathPart, style: Option<&str>) {
     for item in &mut part.items {
         match item {
-            MathItem::MathRun(run) => {
-                if let Some(style_id) = style
-                    && matches!(
-                        run.props.math_space_size,
-                        Some(crate::props::MathSpaceSize::ParagraphDefault)
-                    )
-                {
-                    run.props.math_space_size =
-                        Some(crate::props::MathSpaceSize::CharacterStyle(style_id.to_owned()));
-                }
-            }
+            MathItem::MathRun(run) => set_eq_style(&mut run.props, style),
+            MathItem::NormalRun(run) => set_eq_style(&mut run.props, style),
             MathItem::Structure(s) => {
                 if s.control.props.size.is_none() {
                     s.control.style = style.map(str::to_owned);
                 }
+                set_eq_style(&mut s.control.props, style);
                 for inner in s.kind.parts_mut() {
                     apply_equation_style_in(inner, style);
                 }
@@ -526,8 +518,21 @@ fn apply_equation_style_in(part: &mut MathPart, style: Option<&str>) {
             MathItem::Equation(eq, _) | MathItem::FallbackRow(eq, _) => {
                 apply_equation_style_in(eq, style);
             }
-            MathItem::NormalRun(_) | MathItem::Break(_) | MathItem::Edge => {}
+            MathItem::Break(_) | MathItem::Edge => {}
         }
+    }
+}
+
+fn set_eq_style(props: &mut RunProps, style: Option<&str>) {
+    if let Some(style_id) = style
+        && matches!(
+            props.math_space_size,
+            Some(crate::props::MathSpaceSize::ParagraphDefault)
+        )
+    {
+        props.math_space_size = Some(crate::props::MathSpaceSize::CharacterStyle(
+            style_id.to_owned(),
+        ));
     }
 }
 
@@ -805,8 +810,8 @@ fn parse_run(
         props.math = Some(false);
     } else {
         apply_math_run_font(&mut props, style);
-        props.math_space_size = script.equation_size();
     }
+    props.math_space_size = script.equation_size();
     if script.is_scaled() {
         props.math_script = Some(script.without_outermost());
     }
