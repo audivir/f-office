@@ -6767,7 +6767,7 @@ mod tests {
                 &sections,
                 Shaper::new(&EastAsianWidthFonts, &theme, &table, &shaper),
             );
-            let resolved = layout.resolve(&Paragraph::default());
+            let resolved = layout.resolve(&Paragraph::empty());
             layout.frame(&resolved).breaking.dash_break
         };
 
