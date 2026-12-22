@@ -3494,3 +3494,159 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
         "stepped outline 9.07 pt strip accepted in mode 11 ({step_11:?}) and skipped in mode 15 ({step_15:?})"
     );
 }
+
+fn lay_out_with_footer(
+    body: &str,
+    mode: Option<u32>,
+    footer: &str,
+) -> f_office_paint::DisplayList {
+    use crate::body::Body;
+    use crate::layout::testing::{NORMAL, parse};
+    use crate::layout::{PartStory, SectionLayout, Stories};
+    let doc = parse(&format!(
+        r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{body}</w:body>"#
+    ));
+    let mode_rules = crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(
+        mode.map(i64::from),
+    ));
+    let reader_settings = (crate::reader::settings::ReaderSettings::base(), mode_rules);
+    let mut reader = crate::reader::PartReader::new(&doc);
+    let body = Body::read(&mut reader, doc.root().unwrap(), reader_settings);
+    let ftr_doc = parse(&format!(
+        r#"<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{footer}</w:ftr>"#
+    ));
+    let mut ftr_reader = crate::reader::PartReader::new(&ftr_doc);
+    let blocks = crate::body::read_story(&mut ftr_reader, ftr_doc.root().unwrap());
+    let styles_doc = parse(&format!(
+        r#"<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault/><w:pPrDefault/></w:docDefaults>{NORMAL}</w:styles>"#
+    ));
+    let styles = Styles::read(
+        &mut crate::reader::PartReader::new(&styles_doc),
+        styles_doc.root().unwrap(),
+    );
+    let settings = Settings {
+        mode_rules,
+        ..Settings::default()
+    };
+    let footers = Stories {
+        default: Some(PartStory {
+            part: std::rc::Rc::from("word/footer1.xml"),
+            blocks: std::rc::Rc::from(blocks),
+        }),
+        ..Stories::default()
+    };
+    let sections = body
+        .sections
+        .try_map(|part| {
+            Ok::<_, std::convert::Infallible>(SectionLayout {
+                section: part.section,
+                start: part.start,
+                end: part.end,
+                restarts_numbers: part.restarts_numbers,
+                headers: Stories::default(),
+                footers: footers.clone(),
+                borders: part.borders,
+                notes: part.notes.over(crate::note_setup::ByNoteKind::DEFAULT),
+                footnotes_beneath_text: false,
+                no_endnote: part.no_endnote,
+            })
+        })
+        .unwrap();
+    let theme = Theme::default();
+    let table = FontTable::default();
+    let context = base_context(&styles, &settings);
+    let stories = context.for_stories();
+    Layout::new(
+        (&context, &stories),
+        &sections,
+        Shaper::new(&Fake, &theme, &table, &ShaperSettings::base()),
+    )
+    .run_with_wraps(&body)
+    .list
+}
+
+#[test]
+fn header_wraps_clamp_to_page_and_skip_story_text_before_mode_15() {
+    use crate::layout::testing::{NORMAL, lay_out_with_header};
+    let pt = Length::UNITS_PER_POINT;
+    let emu = 12_700i64;
+    let body = "<w:p><w:r><w:t>B</w:t></w:r></w:p>";
+    let off_edge = AnchoredShape {
+        across: ("column", -100 * emu),
+        down: ("paragraph", -70 * emu),
+        size: (200 * emu, 100 * emu),
+        wrap: "<wp:wrapTopAndBottom/>",
+        outline: Some(12_700),
+        text: None,
+    };
+    let hdr = format!(
+        "<w:p><w:r>{}</w:r><w:r><w:t>H</w:t></w:r></w:p>",
+        off_edge.drawing()
+    );
+
+    // Modes 11 and 14 clamp the wrapped header drawing to (0, 0) (1 pt outline path starts at
+    // -0.5 pt), keep header text at header distance (not wrapped below 100 pt), and push body
+    // text below 100 pt.
+    let m11 = lay_out_with_header(body, NORMAL, Some(11), Some(&hdr));
+    let m14 = lay_out_with_header(body, NORMAL, Some(14), Some(&hdr));
+    let m15 = lay_out_with_header(body, NORMAL, Some(15), Some(&hdr));
+    let c11 = shape_corner(m11.pages().first().unwrap().items()).unwrap();
+    let c14 = shape_corner(m14.pages().first().unwrap().items()).unwrap();
+    let c15 = shape_corner(m15.pages().first().unwrap().items()).unwrap();
+    assert_eq!(c11, (-pt / 2, -pt / 2));
+    assert_eq!(c14, (-pt / 2, -pt / 2));
+    assert!(c15.0 < -10 * pt && c15.1 < -10 * pt);
+    assert!(find(&m11, 'H').2 < find(&m15, 'H').2);
+    assert!(find(&m11, 'B').2 * crate::grid::DOT >= 100 * pt);
+
+    // Page-anchored on both axes stays unclamped even in mode 11.
+    let page_anchor = AnchoredShape {
+        across: ("page", -50 * emu),
+        down: ("page", -50 * emu),
+        size: (200 * emu, 100 * emu),
+        wrap: "<wp:wrapTopAndBottom/>",
+        outline: Some(12_700),
+        text: None,
+    };
+    let hdr_page = format!("<w:p><w:r>{}</w:r></w:p>", page_anchor.drawing());
+    let m_page = lay_out_with_header(body, NORMAL, Some(11), Some(&hdr_page));
+    let c_page = shape_corner(m_page.pages().first().unwrap().items()).unwrap();
+    assert!(c_page.0 < -10 * pt && c_page.1 < -10 * pt);
+}
+
+#[test]
+fn footer_wraps_reserve_footer_height_only_below_mode_12() {
+    let pt = Length::UNITS_PER_POINT;
+    let emu = 12_700i64;
+    let body = "<w:p><w:r><w:t>B</w:t></w:r></w:p>";
+    let shape = AnchoredShape {
+        across: ("column", 0),
+        down: ("paragraph", 50 * emu),
+        size: (200 * emu, 70 * emu),
+        wrap: "<wp:wrapTopAndBottom/>",
+        outline: Some(12_700),
+        text: None,
+    };
+    let ftr = format!(
+        "<w:p><w:r>{}</w:r><w:r><w:t>F</w:t></w:r></w:p>",
+        shape.drawing()
+    );
+    let m11 = lay_out_with_footer(body, Some(11), &ftr);
+    let m12 = lay_out_with_footer(body, Some(12), &ftr);
+    let m14 = lay_out_with_footer(body, Some(14), &ftr);
+    let m15 = lay_out_with_footer(body, Some(15), &ftr);
+    let page_h = m11.pages().first().expect("page 1").height().units();
+    let y11 = shape_corner(m11.pages().first().unwrap().items()).unwrap().1 + pt / 2;
+    let y12 = shape_corner(m12.pages().first().unwrap().items()).unwrap().1 + pt / 2;
+    let y14 = shape_corner(m14.pages().first().unwrap().items()).unwrap().1 + pt / 2;
+    let y15 = shape_corner(m15.pages().first().unwrap().items()).unwrap().1 + pt / 2;
+    // Mode 12 and 14 clamp the drawing bottom to page_height; mode 11 reserves the footer's
+    // height above page_height; mode 15 leaves the footer drawing unclamped past page_height.
+    assert!((y12 + 70 * pt - page_h).abs() <= pt / 2);
+    assert_eq!(y12, y14);
+    assert!(y12 - y11 > 5 * pt);
+    assert!(y15 + 70 * pt > page_h);
+    // In modes 11, 12, 14 footer text stays at the same baseline (does not wrap below the shape).
+    assert_eq!(find(&m11, 'F').2, find(&m12, 'F').2);
+    assert_eq!(find(&m12, 'F').2, find(&m14, 'F').2);
+}
