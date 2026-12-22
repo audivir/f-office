@@ -78,6 +78,7 @@ use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PercentRest;
+use crate::quirks::PercentTableRoom;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
@@ -1957,6 +1958,28 @@ impl TableRules {
             LeftLineRoom::Exact => exact,
             // quirk: LeftLineRoom::UpToTwip (src/quirks.rs)
             LeftLineRoom::UpToTwip => whole,
+        }
+    }
+
+    /// The width of 100% of a table whose preferred width is a percent from mode 15: the text
+    /// column `room` less `halves`, the exact halves of its outer left and right lines, each
+    /// rounded up to whole twips, or where the target takes them exactly, exact
+    /// (`PercentTableRoom::ExactHalves`) or with the width cut down to whole twips
+    /// (`PercentTableRoom::ExactHalvesDown`).
+    pub(in crate::layout) fn percent_table_room(
+        self,
+        room: Length,
+        (left, right): (Length, Length),
+    ) -> Length {
+        let whole = |half: Length| half.up_to_whole(Length::UNITS_PER_TWIP);
+        match self.0.percent_table_room {
+            PercentTableRoom::HalvesUpToTwip => room - whole(left) - whole(right),
+            // quirk: PercentTableRoom::ExactHalves (src/quirks.rs)
+            PercentTableRoom::ExactHalves => room - left - right,
+            // quirk: PercentTableRoom::ExactHalvesDown (src/quirks.rs)
+            PercentTableRoom::ExactHalvesDown => {
+                (room - left - right).down_to_whole(Length::UNITS_PER_TWIP)
+            }
         }
     }
 

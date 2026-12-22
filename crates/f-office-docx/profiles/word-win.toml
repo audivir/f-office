@@ -1521,6 +1521,11 @@ value = "AsWithoutPercent"
 [quirks.LeftLineRoom]
 value = "UpToTwip"
 
+# From mode 15, the width of 100% of a table whose preferred width is a percent is the text
+# column less half each outer line, each half rounded up to whole twips.
+[quirks.PercentTableRoom]
+value = "HalvesUpToTwip"
+
 # A column of a table of automatic layout whose cells ask for a width asks for the largest width
 # of its cells, widened only by its cells that ask for nothing in the rows below its first cell
 # that asks for a width.

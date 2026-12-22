@@ -2749,6 +2749,35 @@ pub enum LeftLineRoom {
 }
 quirk!(LeftLineRoom: Exact, UpToTwip);
 
+/// The width of 100% of a table whose preferred width is a percent (`w:tblW` of type `pct`) from
+/// mode 15: the text column less half its outer left line and half its outer right line
+/// (`layout/table/columns.rs`). The variants differ for a line of an odd number of twips, whose
+/// half holds half a twip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PercentTableRoom {
+    /// Each half rounded up to whole twips: a text column of 9,360 twips with lines of 15 twips
+    /// on both sides gives 9,344. This keeps F-Office's existing pages rather than asserting a
+    /// behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    HalvesUpToTwip,
+    /// Each half exactly, so that the width can hold half a twip, which the fit of the columns
+    /// rounds as it rounds the table's width: lines of 15 twips on both sides give 9,345.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ExactHalves,
+    /// Each half exactly, and the width cut down to whole twips: lines of 15 and 10 twips give
+    /// 9,347.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    ExactHalvesDown,
+}
+quirk!(PercentTableRoom: HalvesUpToTwip, ExactHalves, ExactHalvesDown);
+
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of
 /// automatic layout whose cells ask for a width (`w:tcW` of type `dxa`) asks for, the largest
 /// width that those cells ask for, to the largest width of their content, read from the first
@@ -11426,6 +11455,8 @@ pub struct Quirks {
     pub(crate) percent_rest: PercentRest,
     /// See [`LeftLineRoom`].
     pub(crate) left_line_room: LeftLineRoom,
+    /// See [`PercentTableRoom`].
+    pub(crate) percent_table_room: PercentTableRoom,
     /// See [`TwipsAskRows`].
     pub(crate) twips_ask_rows: TwipsAskRows,
     /// See [`ImpliedTableWidth`].
@@ -12373,6 +12404,7 @@ pub const NAMES: &[&str] = &[
     PercentCellRounding::NAME,
     PercentRest::NAME,
     LeftLineRoom::NAME,
+    PercentTableRoom::NAME,
     TwipsAskRows::NAME,
     ImpliedTableWidth::NAME,
     NestedPercentWidth::NAME,
@@ -12893,6 +12925,7 @@ impl Quirks {
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
             left_line_room: one(variant)?,
+            percent_table_room: one(variant)?,
             twips_ask_rows: one(variant)?,
             implied_table_width: one(variant)?,
             nested_percent_width: one(variant)?,
@@ -13381,6 +13414,7 @@ impl Quirks {
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
             |quirks| chosen(quirks.left_line_room),
+            |quirks| chosen(quirks.percent_table_room),
             |quirks| chosen(quirks.twips_ask_rows),
             |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.nested_percent_width),

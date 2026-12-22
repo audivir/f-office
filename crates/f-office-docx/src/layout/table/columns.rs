@@ -2689,12 +2689,25 @@ impl TableGrid<'_> {
         self.props.width?.of(base)
     }
 
-    /// The 100% width against which a percentage `w:tblW` resolves for `rules`.
+    /// The 100% width against which a percentage `w:tblW` resolves for `rules`: from mode 15 the
+    /// room less half the outer left and right lines as the target takes them
+    /// ([`TableRules::percent_table_room`]), and before mode 15 the room plus the outer cell
+    /// margins ([`outer_room_edges`]).
     fn percent_room(&self, room: Length, rules: ModeRules) -> Length {
         let slots = self.build_slots(0, PageEdges::default());
         let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
             return room;
         };
+        if rules.aligns_table_edge() {
+            let halves = (
+                width(first.borders.left).div_toward_zero(2),
+                width(last.borders.right).div_toward_zero(2),
+            );
+            return self
+                .table_rules
+                .percent_table_room(room, halves)
+                .max(Length::ZERO);
+        }
         let (left, right) = outer_room_edges(first, last, rules);
         (room + left + right).max(Length::ZERO)
     }
