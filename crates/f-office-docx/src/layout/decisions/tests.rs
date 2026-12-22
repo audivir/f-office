@@ -24,12 +24,13 @@ use crate::profile::Profile;
 use crate::quirks::{
     AlignedCheckBoxEnd, AreaShare, AutoSpaceShrink, BoxTextTop, CellTopBand, ChartDisplayUnits,
     ChartSliceOutline, ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
-    EastAsianDefaultUse, EastAsianUnderline, EmDashCompound, EmfFrameSpan, ExactPageRowTop,
-    FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap, GridSingleLine,
-    GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15, MarkShrinkSwitch,
-    MathBarDots, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone, RightToLeftEndSpace,
-    ShareSize, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross,
-    UprightAlong, UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    EastAsianDefaultUse, EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan,
+    ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
+    GridSingleLine, GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15,
+    MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
+    RightToLeftEndSpace, ShareSize, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
+    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -270,6 +271,7 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
         SingleUnderline {
             line: (-(dot * 9), dot * 7),
             form: -(dot * 11),
+            gap: None,
         }
     );
     assert_eq!(
@@ -287,7 +289,19 @@ fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the
         SingleUnderline {
             line: (-(dot * 15), dot * 4),
             form: -(dot * 15),
+            gap: None,
         }
+    );
+    // Where the target draws its other kinds from the line itself, the line carries its
+    // thickness of 10 whole twips as the gap of its double underline.
+    let single_line = pixels
+        .with_variant(UnderlineRoom::PixelDepth)
+        .with_variant(EastAsianUnderline::PixelDescent)
+        .with_variant(EastAsianUnderlineForm::SingleLine)
+        .quirks();
+    assert_eq!(
+        single_underline(&single_line, &device, (size, true), post, depth).gap,
+        Length::from_twips(10)
     );
 }
 

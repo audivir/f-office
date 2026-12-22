@@ -2168,6 +2168,11 @@ value = "Frame"
 [quirks.EastAsianUnderline]
 value = "PostTable"
 
+# The double, thick and heavy underlines of a face made for East Asian text in the box of its
+# single line, as for every other face, F-Office's drawing before the rule.
+[quirks.EastAsianUnderlineForm]
+value = "Box"
+
 # The box of a double underline, and the thick and heavy lines in it, where the form puts it,
 # F-Office's drawing before the rule.
 [quirks.UnderlineRoom]

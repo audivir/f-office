@@ -108,25 +108,25 @@ use crate::quirks::{
     CenteredLine, CenteredMultiple, ChartAxisOrder, ChartAxisRoom, ChartDataLabels,
     ChartDisplayUnits, ChartLabelWrap, ChartLineClip, ChartShadows, ChartSliceOutline,
     ChartUnitLabel, CheckBoxSide, ColumnEdgeHalves, CommentFill, ComputedFieldDecorations,
-    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline, EdgeShares,
-    EmfFrameSpan, ExactPageRowTop, ExactRowMargin, FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing,
-    FloatingBreakTop, FloatingOffsetText, FloatingTableBreaks, FloatingTableLeft,
-    FloatingTableOverlap, FloatingTableTop, FloatingTableUpward, FloatingTableWrap,
-    GrownDelimiters, HalfLineText, HeaderFooterBreak, HorizontalRuleRoom, HyperlinkObjects,
-    IndentLineRoom, InlineShapeBaseline, LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps,
-    LeadingPageBreak, LeftStopPastEnd, LineFitUnit, ListLabelDescent, LoweredPictureAscent,
-    MarkFace, MathBarDots, MergedCellFill, MergedCellLines, MergedContentPages, MergedTopRoom,
-    MetafileTopAscent, MixedRunNumbers, NestedRowMinimum, NoBreakSpaceShare,
-    NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent, ObjectLineMultiple, OwnRowAlignment,
-    OwnRowSpacing, PageBorderCorners, PageBorderDashes, PageBorderGaps, PageBorderSurround,
-    PagePartJunctions, ParagraphBorderDashes, ParagraphPartFrames, PartTopBand, PatternFills,
-    PictureLinePlace, PictureShadows, Quirks, RaisedRunSpacing, RemovedTextObjects,
-    RowBelowHeaders, RowEndBorders, RowLineRoom, RowPageBreaks, ShapeShadows, SoftBreakLine,
-    SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
-    SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
-    ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
-    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    ComputedFieldFormat, ControlObjects, DashedTableJoints, EastAsianUnderline,
+    EastAsianUnderlineForm, EdgeShares, EmfFrameSpan, ExactPageRowTop, ExactRowMargin,
+    FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop, FloatingOffsetText,
+    FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
+    FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
+    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
+    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
+    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
+    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
+    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
+    PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
+    ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
+    RaisedRunSpacing, RemovedTextObjects, RowBelowHeaders, RowEndBorders, RowLineRoom,
+    RowPageBreaks, ShapeShadows, SoftBreakLine, SpacedColumns, SpacedTableBreaks, SplitMergeAlign,
+    SplitPartBelowHeaders, SplitPartFoot, SplitRowFills, StretchedSpaceShare, StyleRegionBorders,
+    TallObjectAscent, TallObjectBaseline, ThaiDeviceSlots, TouchingTables, TranslucentPaint,
+    TurnedLineRoom, TurnedPicture, UnderlineRoom, UnderlineSize, UnderlinedObjectRoom,
+    VmlObjectSize, VmlPictureRoom, VmlShapeTop, WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -3249,13 +3249,18 @@ pub(in crate::layout) fn metafile_top_ascent(
 /// The single underline of a run, in whole dots of the device: its top above the baseline (below
 /// 0 under it) and its thickness, and the top above the baseline of its **form**, the line
 /// before it rose into its room ([`underline_room`]), from which the box of a double underline
-/// takes its form. The form is the line's top where the line did not rise.
+/// takes its form. The form is the line's top where the line did not rise. A line whose double,
+/// thick and heavy kinds come from the line itself rather than from the box carries the
+/// **gap** between the two lines of its double underline, before it is rounded up to whole dots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::layout) struct SingleUnderline {
     /// The line's top above the baseline and its thickness.
     pub(in crate::layout) line: (Length, Length),
     /// The top above the baseline of the line before it rose into its room.
     pub(in crate::layout) form: Length,
+    /// The gap between the two lines of the double underline that the line itself gives, or
+    /// `None` where the box gives them.
+    pub(in crate::layout) gap: Option<Length>,
 }
 
 impl SingleUnderline {
@@ -3264,6 +3269,7 @@ impl SingleUnderline {
         Self {
             line: (above, thickness),
             form: above,
+            gap: None,
         }
     }
 }
@@ -3291,8 +3297,9 @@ pub(in crate::layout) fn trailing_space_underline(
 /// `EastAsianUnderline::PixelDescent`, an East Asian face's line lies a share of its pixel
 /// depth below the baseline, from `pixel_depth`, the face's depth below the baseline in whole
 /// pixels at a size in pixels per em, and is a part of the size thick in whole twips, to the
-/// nearest dot. Every other line, and an East Asian one at a size that the face has no depth
-/// for, comes from the face's `post` underline through `post`: at the exact size (`None`,
+/// nearest dot. On a target with `EastAsianUnderlineForm::SingleLine`, such a line also carries
+/// that thickness in whole twips as the gap of its double underline ([`SingleUnderline::gap`]).
+/// Every other line, and an East Asian one at a size that the face has no depth for, comes from the face's `post` underline through `post`: at the exact size (`None`,
 /// `UnderlineSize::Exact`) or at the device's size in whole pixels per em
 /// (`UnderlineSize::WholePixels`), and it rises into its room ([`underline_room`]), its form
 /// staying where the `post` underline puts it.
@@ -3307,7 +3314,15 @@ pub(in crate::layout) fn single_underline(
     if east_asian && quirks.east_asian_underline == EastAsianUnderline::PixelDescent {
         // quirk: EastAsianUnderline::PixelDescent (src/quirks.rs)
         if let Some(descent) = pels.and_then(&pixel_depth) {
-            return SingleUnderline::kept(east_asian_underline(device, size, descent));
+            let (line, exact) = east_asian_underline(device, size, descent);
+            return SingleUnderline {
+                gap: match quirks.east_asian_underline_form {
+                    EastAsianUnderlineForm::Box => None,
+                    // quirk: EastAsianUnderlineForm::SingleLine (src/quirks.rs)
+                    EastAsianUnderlineForm::SingleLine => Some(exact),
+                },
+                ..SingleUnderline::kept(line)
+            };
         }
     }
     let (above, thickness) = post(match quirks.underline_size {
@@ -3320,6 +3335,7 @@ pub(in crate::layout) fn single_underline(
         Some(room) => SingleUnderline {
             line: (above.max(thickness - room), thickness),
             form: above,
+            gap: None,
         },
         None => SingleUnderline::kept((above, thickness)),
     }
@@ -3327,8 +3343,9 @@ pub(in crate::layout) fn single_underline(
 
 /// The single underline of an East Asian face of `size` whose depth below the baseline in whole
 /// pixels at the device's size is `descent`: a share of the depth below the baseline, and a
-/// part of the size thick in whole twips, to the nearest dot.
-fn east_asian_underline(device: &Device, size: Length, descent: i64) -> (Length, Length) {
+/// part of the size thick in whole twips, to the nearest dot; with that thickness in whole
+/// twips before it is rounded to dots.
+fn east_asian_underline(device: &Device, size: Length, descent: i64) -> ((Length, Length), Length) {
     let (share, parts) = params::EAST_ASIAN_UNDERLINE_DESCENT_SHARE;
     let below =
         f_office_units::div_round(descent * share, parts) + params::EAST_ASIAN_UNDERLINE_DROP;
@@ -3337,8 +3354,11 @@ fn east_asian_underline(device: &Device, size: Length, descent: i64) -> (Length,
         f_office_units::div_round(size.units(), params::EAST_ASIAN_UNDERLINE_SIZE_PARTS * twip);
     let thickness = Length::from_units(twips * twip);
     (
-        -device.dots(below),
-        device.line_thickness(thickness, LineRounding::Nearest),
+        (
+            -device.dots(below),
+            device.line_thickness(thickness, LineRounding::Nearest),
+        ),
+        thickness,
     )
 }
 

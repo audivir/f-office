@@ -679,15 +679,21 @@ fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnd
         .min()
         .unwrap_or(first.rise);
     let (mut sum_w, mut sums) = (0_i128, [0_i128; 3]);
+    let (mut gap_w, mut gap_sum) = (0_i128, 0_i128);
     for seg in group.iter().filter(|seg| seg.rise == min_rise) {
         let w = i128::from((seg.span.1 - seg.span.0).units());
         sum_w += w;
         let SingleUnderline {
             line: (above, thick),
             form,
+            gap,
         } = seg.single;
         for (sum, value) in sums.iter_mut().zip([above, thick, form]) {
             *sum += w * i128::from(value.units());
+        }
+        if let Some(gap) = gap {
+            gap_w += w;
+            gap_sum += w * i128::from(gap.units());
         }
     }
     if sum_w <= 0 {
@@ -703,6 +709,8 @@ fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnd
                 device.line_thickness(thick, LineRounding::Nearest),
             ),
             form: device.snap(form),
+            // The segments whose lines carry a gap give the group theirs, by their widths.
+            gap: (gap_w > 0).then(|| Length::from_units(saturated(div_round_i128(gap_sum, gap_w)))),
         },
     )
 }
@@ -810,7 +818,7 @@ pub(super) fn underline_lines(
     span: (Length, Length),
     baseline: Length,
 ) -> Vec<Rect> {
-    let at = (baseline, single.form, room);
+    let at = (baseline, single, room);
     let single = span_rect(device, color, (span, baseline), single.line);
     let mut rects = Vec::new();
     // quirk: UnderlineForms (src/quirks.rs), which gives the kinds that reach here.
@@ -875,13 +883,24 @@ pub(super) fn strike_lines(
 }
 
 /// The two lines of a double underline, from the single underline `single` of the same run on
-/// `baseline`, the top above the baseline of its form `form` ([`SingleUnderline::form`]) and
-/// the room of its box `room` ([`UnderlineSeg::room`]), as [`double_box`] places them.
+/// `baseline`, drawn from `line` ([`SingleUnderline`]) and the room of its box `room`
+/// ([`UnderlineSeg::room`]). A line with a gap ([`SingleUnderline::gap`]) gives them itself:
+/// the upper one is the single line, and the lower one, as thick, lies below it by its
+/// thickness and the gap rounded up to whole dots. Every other line gives them the box that
+/// [`double_box`] places from its form ([`SingleUnderline::form`]).
 fn double_lines(
     device: &Device,
     single: &Rect,
-    (baseline, form, room): (Length, Length, Option<Length>),
+    (baseline, line, room): (Length, SingleUnderline, Option<Length>),
 ) -> (Rect, Rect) {
+    if let Some(gap) = line.gap {
+        let lower = Rect {
+            y: single.y + single.height + device.dots(device.count(gap, Rounding::Up)),
+            ..*single
+        };
+        return (single.clone(), lower);
+    }
+    let form = line.form;
     let in_dots = |length: Length| device.count(length, Rounding::TowardZero);
     let below = in_dots(single.y - baseline);
     let thick = in_dots(single.height);
@@ -941,7 +960,11 @@ fn double_box(
 
 /// The line of a thick underline: from the top of a double underline's upper line to the top
 /// of its lower line.
-fn thick_line(device: &Device, single: &Rect, at: (Length, Length, Option<Length>)) -> Rect {
+fn thick_line(
+    device: &Device,
+    single: &Rect,
+    at: (Length, SingleUnderline, Option<Length>),
+) -> Rect {
     let (upper, lower) = double_lines(device, single, at);
     Rect {
         height: lower.y - upper.y,
@@ -1121,6 +1144,7 @@ mod tests {
 
     use super::{dashed, double_box, double_lines, pixel_line, thick_line};
     use crate::grid::Device;
+    use crate::layout::decisions::SingleUnderline;
     use crate::params;
     use crate::props::{Strike, Underline};
     use crate::quirks::UnderlineForms;
@@ -1152,9 +1176,39 @@ mod tests {
 
     /// The place of a double underline's box on the baseline 0, its single line's form `form`
     /// dots below the baseline, with a `room` in dots.
-    fn at(form: i64, room: Option<i64>) -> (Length, Length, Option<Length>) {
+    fn at(form: i64, room: Option<i64>) -> (Length, SingleUnderline, Option<Length>) {
         let dot = device().dots(1);
-        (Length::ZERO, -(dot * form), room.map(|room| dot * room))
+        let line = SingleUnderline {
+            form: -(dot * form),
+            ..SingleUnderline::default()
+        };
+        (Length::ZERO, line, room.map(|room| dot * room))
+    }
+
+    /// The place of the double underline of a line that carries the gap `twips` on the
+    /// baseline 0, with a `room` of 4 dots that it does not take.
+    fn at_gap(twips: i64) -> (Length, SingleUnderline, Option<Length>) {
+        let line = SingleUnderline {
+            gap: Length::from_twips(twips),
+            ..SingleUnderline::default()
+        };
+        (Length::ZERO, line, Some(device().dots(4)))
+    }
+
+    #[test]
+    fn draws_the_double_and_thick_lines_of_a_line_with_a_gap_from_the_line_itself() {
+        // FangSong at 10.5 pt: the line 12 dots below and 5 thick, its gap 11 twips, 4.58 dots,
+        // 5 rounded up. The upper line is the single line, the lower one lies 10 dots lower.
+        let (upper, lower) = double_lines(&device(), &single(12, 5), at_gap(11));
+        assert_eq!((band(&upper), band(&lower)), ((12, 5), (22, 5)));
+        // At 22 pt: 9 thick, a gap of 22 twips, 9.17 dots, 10 rounded up.
+        let (upper, lower) = double_lines(&device(), &single(22, 9), at_gap(22));
+        assert_eq!((band(&upper), band(&lower)), ((22, 9), (41, 9)));
+        // The thick line fills the band from the upper line's top to the lower line's top.
+        assert_eq!(
+            band(&thick_line(&device(), &single(22, 9), at_gap(22))),
+            (22, 19)
+        );
     }
 
     #[test]
