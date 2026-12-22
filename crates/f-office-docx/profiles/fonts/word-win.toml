@@ -8538,6 +8538,7 @@ subscript = [1434, 1331, 0, 283]
 superscript = [1434, 1331, 0, 977]
 east_asian = false
 panose = [2, 11, 5, 2, 4, 2, 4, 2, 2, 3]
+emoji_advance = 2812
 
 [file_metrics."Segoe UI Symbol"."Regular"]
 postscript_name = "SegoeUISymbol"

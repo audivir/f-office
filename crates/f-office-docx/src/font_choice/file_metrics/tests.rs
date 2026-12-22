@@ -28,7 +28,7 @@ fn takes_the_file_of_the_style_that_word_draws_with() {
     let table = [("Yu Gothic".to_owned(), styles)].into();
     let files = TargetFileMetrics::of(&table).unwrap();
     let family = FamilyName::from_static("yu gothic");
-    let ascender = |style| files.get(&family, style).map(|m| m.hhea.ascender);
+    let ascender = |style| files.get(&family, style).map(|m| m.hhea_ascender);
     assert_eq!(ascender((false, false)), Some(800));
     assert_eq!(ascender((true, false)), Some(900));
     // Without an italic file, Word slants the upright one of the same weight.
@@ -64,6 +64,7 @@ fn scales_each_number_to_the_stand_ins_em_with_halves_away_from_zero() {
         descent: 217,
         line_top: 891,
         underline_position: -105,
+        emoji_advance: Some(1373),
         ..FaceMetrics::default()
     };
     let scaled = in_units(metrics, 2048);
@@ -75,6 +76,8 @@ fn scales_each_number_to_the_stand_ins_em_with_halves_away_from_zero() {
         (1825, -444, 444)
     );
     assert_eq!((scaled.line_top, scaled.underline_position), (1825, -215));
+    // 1373 * 2.048 = 2811.904.
+    assert_eq!(scaled.emoji_advance, Some(2812));
     // The same em keeps every number, and no target em is set.
     assert_eq!(in_units(metrics, 1000), metrics);
 }

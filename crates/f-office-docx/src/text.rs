@@ -4476,8 +4476,16 @@ impl<'a> Shaper<'a> {
             format_characters.note_all(group, out.len());
             return;
         };
+        let own_advance = self
+            .faces()
+            .get(face)
+            .and_then(|face| face.metrics.emoji_advance);
         for (index, shaped) in cluster_glyphs.iter().enumerate() {
             let ch = visible.get(index).copied().unwrap_or(fallback);
+            let shaped = &ShapedGlyph {
+                advance: own_advance.map_or(shaped.advance, i32::from),
+                ..*shaped
+            };
             if let Some(mut glyph) = self.shaped_glyph(face, ch, shaped) {
                 glyph.shaped_break = cluster_break_role(index, has_break);
                 out.push(glyph);

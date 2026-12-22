@@ -1,7 +1,8 @@
 //! The metrics of the target's own files of the families that Word draws characters with when
 //! the run's face lacks them, from the font environment's `file_metrics` tables. A glyph stand-in
 //! for such a family lays out with them: its line, East Asian room, decorations and scripts are
-//! those of the face that Word draws with, while its glyphs and their advances stay its own.
+//! those of the face that Word draws with, while its glyphs and their advances stay its own,
+//! except the advance that all emoji of a font of emoji share.
 
 use std::collections::BTreeMap;
 
@@ -22,7 +23,7 @@ const STYLES: [(&str, (bool, bool)); 4] = [
 /// The metrics of the target's files by family and style, from the font environment's
 /// `file_metrics` tables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct TargetFileMetrics(Vec<(FamilyName, (bool, bool), FontMetrics)>);
+pub(crate) struct TargetFileMetrics(Vec<(FamilyName, (bool, bool), FaceMetrics)>);
 
 impl TargetFileMetrics {
     /// The metrics of the font environment's `file_metrics` tables.
@@ -49,7 +50,10 @@ impl TargetFileMetrics {
                 all.push((
                     FamilyName::new(family.as_str()),
                     bold_italic,
-                    font_metrics(units_per_em, file),
+                    FaceMetrics {
+                        emoji_advance: file.emoji_advance,
+                        ..metrics_of(&font_metrics(units_per_em, file))
+                    },
                 ));
             }
         }
@@ -59,7 +63,7 @@ impl TargetFileMetrics {
     /// The metrics of the target's file of `family` that Word draws bold and italic with: the
     /// face of that style, else the bold face for bold italic, else the regular face, which
     /// Word makes bold or italic itself.
-    fn get(&self, family: &FamilyName, (bold, italic): (bool, bool)) -> Option<&FontMetrics> {
+    fn get(&self, family: &FamilyName, (bold, italic): (bool, bool)) -> Option<&FaceMetrics> {
         let style = |wanted: (bool, bool)| {
             (self.0.iter())
                 .find(|(name, of, _)| *of == wanted && family.is(name.as_str()))
@@ -82,7 +86,7 @@ impl FontChoice<'_> {
         mut chosen: ChosenFace,
     ) -> ChosenFace {
         if let Some(target) = self.file_metrics.get(family, style) {
-            chosen.metrics = in_units(metrics_of(target), chosen.metrics.units_per_em);
+            chosen.metrics = in_units(*target, chosen.metrics.units_per_em);
         }
         chosen
     }
@@ -122,6 +126,7 @@ fn in_units(metrics: FaceMetrics, units_per_em: u16) -> FaceMetrics {
         script_top: unsigned(metrics.script_top),
         average_width: signed(metrics.average_width),
         target_units_per_em: Some(own),
+        emoji_advance: metrics.emoji_advance.map(unsigned),
         ..metrics
     }
 }

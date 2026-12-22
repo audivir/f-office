@@ -694,6 +694,7 @@ impl crate::Fonts for VertFont {
                 east_asian: true,
                 average_width: 128,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             stands_in: false,
             synthetic_bold: bold && self.synthetic_bold,

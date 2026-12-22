@@ -180,6 +180,9 @@ pub struct FaceMetrics {
     /// `units_per_em` (such as 2048 for 256- or 1024-upem East Asian fonts) stands in for it.
     /// `None` when the face's own `units_per_em` is the target's.
     pub target_units_per_em: Option<u16>,
+    /// The advance of each emoji in the target's font of emoji for which another font stands
+    /// in. `None` when the emoji keep the advances of the font that draws them.
+    pub emoji_advance: Option<u16>,
 }
 
 impl FaceMetrics {
