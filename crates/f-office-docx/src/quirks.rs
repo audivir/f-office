@@ -2801,6 +2801,13 @@ pub enum WidenedPercentTwips {
     /// - class: undocumented
     /// - status: measured
     WholeFiftieths,
+    /// As `WholeFiftieths`, but where the scaled percents add up to less than 100%, the
+    /// fiftieths that they lack first given one per column from the first; where they add up to
+    /// more, they are kept.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FiftiethsMadeUpFromFirst,
 }
 quirk!(
     WidenedPercentTwips: DownFromLast,
@@ -2809,7 +2816,8 @@ quirk!(
     LargestRemainder,
     NearestEdgesLastDown,
     DownEdgesLastNearest,
-    WholeFiftieths
+    WholeFiftieths,
+    FiftiethsMadeUpFromFirst
 );
 
 /// How the percent columns of a table of automatic layout share the rest of the table's width
@@ -2846,8 +2854,21 @@ pub enum NarrowedPercentTwips {
     /// - class: undocumented
     /// - status: derived
     WholeFiftieths,
+    /// As `WholeFiftieths`, but where the percents' fiftieths add up to less than the rest's
+    /// fiftieths, the fiftieths that they lack first given one per column from the first; where
+    /// they add up to more, they are kept.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    FiftiethsMadeUpFromFirst,
 }
-quirk!(NarrowedPercentTwips: LargestRemainder, DownFromFirst, NearestFromFirst, WholeFiftieths);
+quirk!(
+    NarrowedPercentTwips: LargestRemainder,
+    DownFromFirst,
+    NearestFromFirst,
+    WholeFiftieths,
+    FiftiethsMadeUpFromFirst
+);
 
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of
 /// automatic layout whose cells ask for a width (`w:tcW` of type `dxa`) asks for, the largest

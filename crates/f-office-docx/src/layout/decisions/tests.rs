@@ -2,15 +2,15 @@
 
 use super::{
     AskedCell, ChartUnits, ColumnAsk, GridTies, SingleUnderline, SliceStroke, SolidPaint,
-    TableRules, aligned_check_box_end, area_share, box_top_inset, chart_unit_label, chart_units,
-    check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
-    end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, lone_mark_start,
-    lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
-    play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_auto_space_alone,
-    shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
-    translucent_paint, upright_across, upright_along, upright_form, vinculum_rounding,
-    vml_metafile_shift, wraps_upward,
+    TableRules, TwipShares, aligned_check_box_end, area_share, box_top_inset, chart_unit_label,
+    chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
+    compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
+    grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
+    kept_start_moves, lone_mark_start, lowered_picture_ascent, moves_overlapping_table,
+    opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
+    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, upright_across,
+    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -27,10 +27,10 @@ use crate::quirks::{
     EastAsianDefaultUse, EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan,
     ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
     GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
-    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab, PercentCellRounding,
-    PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint, TwipsAskRows,
-    UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms, VmlPictureRoom,
-    WmfForm, WmfShapeEdges, WrapEdgeMove,
+    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
+    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
+    TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms,
+    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -1519,5 +1519,76 @@ fn widens_a_column_in_twips_by_the_cells_that_ask_for_nothing_in_the_rows_that_t
     ];
     for rows in [TwipsAskRows::AnyRow, TwipsAskRows::BelowFirstTwips] {
         assert_eq!(column_ask_of(rows, &without_twips), (None, 3_000));
+    }
+}
+
+#[test]
+fn shares_widened_percent_twips_in_the_form_of_each_variant() {
+    let widened = |variant: WidenedPercentTwips| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).widened_percent_twips()
+    };
+    for (variant, form) in [
+        (WidenedPercentTwips::DownFromLast, TwipShares::DownFromLast),
+        (
+            WidenedPercentTwips::DownFromFirst,
+            TwipShares::DownFromFirst,
+        ),
+        (
+            WidenedPercentTwips::NearestFromFirst,
+            TwipShares::NearestFromFirst,
+        ),
+        (
+            WidenedPercentTwips::LargestRemainder,
+            TwipShares::LargestRemainder,
+        ),
+        (
+            WidenedPercentTwips::NearestEdgesLastDown,
+            TwipShares::NearestEdgesLastDown,
+        ),
+        (
+            WidenedPercentTwips::DownEdgesLastNearest,
+            TwipShares::DownEdgesLastNearest,
+        ),
+        (
+            WidenedPercentTwips::WholeFiftieths,
+            TwipShares::WholeFiftieths,
+        ),
+        (
+            WidenedPercentTwips::FiftiethsMadeUpFromFirst,
+            TwipShares::FiftiethsMadeUpFromFirst,
+        ),
+    ] {
+        assert_eq!(widened(variant), form);
+    }
+}
+
+#[test]
+fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
+    let narrowed = |variant: NarrowedPercentTwips| {
+        TableRules::of(&Profile::base().with_variant(variant).quirks()).narrowed_percent_twips()
+    };
+    for (variant, form) in [
+        (
+            NarrowedPercentTwips::LargestRemainder,
+            TwipShares::LargestRemainder,
+        ),
+        (
+            NarrowedPercentTwips::DownFromFirst,
+            TwipShares::DownFromFirst,
+        ),
+        (
+            NarrowedPercentTwips::NearestFromFirst,
+            TwipShares::NearestFromFirst,
+        ),
+        (
+            NarrowedPercentTwips::WholeFiftieths,
+            TwipShares::WholeFiftieths,
+        ),
+        (
+            NarrowedPercentTwips::FiftiethsMadeUpFromFirst,
+            TwipShares::FiftiethsMadeUpFromFirst,
+        ),
+    ] {
+        assert_eq!(narrowed(variant), form);
     }
 }

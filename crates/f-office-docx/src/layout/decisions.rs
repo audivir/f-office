@@ -1707,6 +1707,10 @@ pub(in crate::layout) enum TwipShares {
     /// scaled percent of the table's width, a half up, and the total less the sum of the shares
     /// given out, or taken back, one twip per column from the first.
     WholeFiftieths,
+    /// As `WholeFiftieths`, but where the scaled percents add up to less than the total's
+    /// fiftieths, the fiftieths that they lack first given one per column from the first; where
+    /// they add up to more, they are kept.
+    FiftiethsMadeUpFromFirst,
 }
 
 /// `each` with `residual` twips given out, or taken back where it is below zero, one twip per
@@ -2016,6 +2020,8 @@ impl TableRules {
             WidenedPercentTwips::DownEdgesLastNearest => TwipShares::DownEdgesLastNearest,
             // quirk: WidenedPercentTwips::WholeFiftieths (src/quirks.rs)
             WidenedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
+            // quirk: WidenedPercentTwips::FiftiethsMadeUpFromFirst (src/quirks.rs)
+            WidenedPercentTwips::FiftiethsMadeUpFromFirst => TwipShares::FiftiethsMadeUpFromFirst,
         }
     }
 
@@ -2031,6 +2037,8 @@ impl TableRules {
             NarrowedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
             // quirk: NarrowedPercentTwips::WholeFiftieths (src/quirks.rs)
             NarrowedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
+            // quirk: NarrowedPercentTwips::FiftiethsMadeUpFromFirst (src/quirks.rs)
+            NarrowedPercentTwips::FiftiethsMadeUpFromFirst => TwipShares::FiftiethsMadeUpFromFirst,
         }
     }
 

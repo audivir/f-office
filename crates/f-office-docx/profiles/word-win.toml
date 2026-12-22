@@ -1528,12 +1528,6 @@ value = "UpToTwip"
 [quirks.WidenedPercentTwips]
 value = "WholeFiftieths"
 
-# The percent columns of a table of automatic layout that ask for more than the rest beside the
-# least widths of its other columns share that rest: each share cut down to whole twips, and the
-# twips that are left given to the largest fractions first.
-[quirks.NarrowedPercentTwips]
-value = "LargestRemainder"
-
 # A column of a table of automatic layout whose cells ask for a width asks for the largest width
 # of its cells, widened only by its cells that ask for nothing in the rows below its first cell
 # that asks for a width.

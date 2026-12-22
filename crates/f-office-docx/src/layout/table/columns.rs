@@ -264,8 +264,11 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         let residual = total_twips - each.iter().sum::<i64>();
         return spread_from_first(each, residual);
     }
-    if form == TwipShares::WholeFiftieths {
-        return whole_fiftieths_shares(total_twips, total_twips, weights, sum);
+    if matches!(
+        form,
+        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst
+    ) {
+        return whole_fiftieths_shares(total_twips, total_twips, weights, sum, form);
     }
     let mut out = Vec::with_capacity(n);
     let mut rems = Vec::with_capacity(n);
@@ -283,7 +286,8 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         // Shared by their edges, or by whole fiftieths, above.
         TwipShares::NearestEdgesLastDown
         | TwipShares::DownEdgesLastNearest
-        | TwipShares::WholeFiftieths => {}
+        | TwipShares::WholeFiftieths
+        | TwipShares::FiftiethsMadeUpFromFirst => {}
         TwipShares::NearestFromFirst | TwipShares::LargestRemainder => {
             rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
@@ -299,24 +303,31 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
 /// `total_twips` of a table of `table_twips` shared among `weights` (of sum `sum`, above zero)
 /// by whole fiftieths of a percent of the table's width: the total taken as its nearest whole
 /// fiftieths of the table's width (100% where the two are equal), each weight scaled to its
-/// nearest whole fiftieth of that (a half up), each share the nearest twip of its fiftieths of
-/// `table_twips`, and the twips that those shares miss or pass `total_twips` by given out, or
-/// taken back, one per column from the first.
+/// nearest whole fiftieth of that (a half up), and under `FiftiethsMadeUpFromFirst` the
+/// fiftieths that they lack of it given one per column from the first; each share the nearest
+/// twip of its fiftieths of `table_twips`, and the twips that those shares miss or pass
+/// `total_twips` by given out, or taken back, one per column from the first.
 fn whole_fiftieths_shares(
     total_twips: i64,
     table_twips: i64,
     weights: &[i64],
     sum: i128,
+    form: TwipShares,
 ) -> Vec<i64> {
     let full = i128::from(FULL_PERCENT);
     let table = i128::from(table_twips.max(1));
     let room = div_round_i128(i128::from(total_twips) * full, table);
-    let each: Vec<i64> = weights
+    let mut fiftieths: Vec<i64> = weights
         .iter()
-        .map(|&w| {
-            let fiftieths = div_round_i128(i128::from(w.max(0)) * room, sum);
-            i64::try_from(div_round_i128(table * fiftieths, full)).unwrap_or(0)
-        })
+        .map(|&w| i64::try_from(div_round_i128(i128::from(w.max(0)) * room, sum)).unwrap_or(0))
+        .collect();
+    let missing = i64::try_from(room).unwrap_or(0) - fiftieths.iter().sum::<i64>();
+    if form == TwipShares::FiftiethsMadeUpFromFirst && missing > 0 {
+        fiftieths = spread_from_first(fiftieths, missing);
+    }
+    let each: Vec<i64> = fiftieths
+        .iter()
+        .map(|&f| i64::try_from(div_round_i128(table * i128::from(f), full)).unwrap_or(0))
         .collect();
     let residual = total_twips - each.iter().sum::<i64>();
     spread_from_first(each, residual)
@@ -2147,7 +2158,10 @@ fn narrowed_shares(
     table_twips: i64,
     form: TwipShares,
 ) -> Vec<i64> {
-    if form == TwipShares::WholeFiftieths {
+    if matches!(
+        form,
+        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst
+    ) {
         let fiftieths: Vec<i64> = pct_specs
             .iter()
             .map(|c| match c.asked {
@@ -2157,7 +2171,7 @@ fn narrowed_shares(
             .collect();
         let sum: i128 = fiftieths.iter().map(|&f| i128::from(f)).sum();
         if sum > 0 {
-            return whole_fiftieths_shares(rem_twips, table_twips, &fiftieths, sum);
+            return whole_fiftieths_shares(rem_twips, table_twips, &fiftieths, sum, form);
         }
     }
     let weights: Vec<i64> = pct_specs
@@ -3558,7 +3572,7 @@ mod tests {
     fn shares_narrowed_twips_by_whole_fiftieths_of_the_table() {
         let fiftieths = |rest, table, asks: &[i64]| {
             let sum = asks.iter().map(|&f| i128::from(f)).sum();
-            whole_fiftieths_shares(rest, table, asks, sum)
+            whole_fiftieths_shares(rest, table, asks, sum, TwipShares::WholeFiftieths)
         };
         // 1,627 of 9,344 twips is 870.61 fiftieths, so 871: 15% and 10% take 522.6 and 348.4, so
         // 523 and 348, and 977.38 and 650.34 twips.
@@ -3574,6 +3588,55 @@ mod tests {
             fiftieths(9_344, 9_344, &[1_000, 1_250, 1_250]),
             widened(TwipShares::WholeFiftieths)
         );
+    }
+
+    #[test]
+    fn shares_twips_by_fiftieths_made_up_from_the_first() {
+        // 13%, 20% and 24% scale to 1,140.35, 1,754.39 and 2,105.26 fiftieths, so 1,140, 1,754
+        // and 2,105, one short of 100%: the first column takes it, 1,141, so 2,053.8, 3,157.2 and
+        // 3,789 twips of 9,000 take 2,054, 3,157 and 3,789; kept short, the first two take the
+        // two twips left.
+        let widened = |form| share_twips(9_000, &[650, 1_000, 1_200], form);
+        assert_eq!(
+            widened(TwipShares::FiftiethsMadeUpFromFirst),
+            vec![2_054, 3_157, 3_789]
+        );
+        assert_eq!(
+            widened(TwipShares::WholeFiftieths),
+            vec![2_053, 3_158, 3_789]
+        );
+        // An excess is kept: 20%, 25% and 25% scale to 100.02%, as in the plain form.
+        assert_eq!(
+            share_twips(
+                9_344,
+                &[1_000, 1_250, 1_250],
+                TwipShares::FiftiethsMadeUpFromFirst
+            ),
+            vec![2_670, 3_337, 3_337]
+        );
+    }
+
+    #[test]
+    fn shares_narrowed_twips_by_fiftieths_made_up_from_the_first() {
+        let made_up = |rest, table, asks: &[i64]| {
+            let sum = asks.iter().map(|&f| i128::from(f)).sum();
+            whole_fiftieths_shares(rest, table, asks, sum, TwipShares::FiftiethsMadeUpFromFirst)
+        };
+        // 5,000 of 9,576 twips take 2,611 fiftieths: 19.98%, 20.02% and 20% take 869.46, 871.20
+        // and 870.33, so 869, 871 and 870, one short; the first takes it, 870, so 1,666, 1,668
+        // and 1,666 twips.
+        assert_eq!(
+            made_up(5_000, 9_576, &[999, 1_001, 1_000]),
+            vec![1_666, 1_668, 1_666]
+        );
+        // 4,032 of 8,608 twips take 2,342 fiftieths: 14%, 23% and 18% take 596, 979 and 766, one
+        // short; the first takes it, 597, so 1,028, 1,685 and 1,319 twips.
+        assert_eq!(
+            made_up(4_032, 8_608, &[700, 1_150, 900]),
+            vec![1_028, 1_685, 1_319]
+        );
+        // An excess is kept: two halves of 928.5 take 929 each, as in the plain form.
+        assert_eq!(made_up(3_380, 9_100, &[1_375, 1_375]), vec![1_690, 1_690]);
     }
 
     #[test]
