@@ -2073,11 +2073,6 @@ impl TableRules {
         }
     }
 
-    /// The dot that the column edge of a table nested in a cell takes as the dot from which the
-    /// table draws its vertical lines ([`NestedEdgeHalves`]): the dot of the cell's text edge,
-    /// which the cell's text lines start from (`text_dot`, `None` outside an upright cell), or
-    /// `None` where the target takes it as the column edge of a table in the text without the
-    /// halves of `TableEdgeHalves`.
     /// Whether a left-aligned right-to-left table nested in a cell lays its vertical lines on the
     /// device grid as the mirror of a table from the left, from mode 15 from an origin left of
     /// its far grid line by half the line between cells ([`NestedRightToLeftLineDots`]), rather
@@ -2090,6 +2085,11 @@ impl TableRules {
         }
     }
 
+    /// The dot that the column edge of a table nested in a cell takes as the dot from which the
+    /// table draws its vertical lines ([`NestedEdgeHalves`]): the dot of the cell's text edge,
+    /// which the cell's text lines start from (`text_dot`, `None` outside an upright cell), or
+    /// `None` where the target takes it as the column edge of a table in the text without the
+    /// halves of `TableEdgeHalves`.
     pub(in crate::layout) fn nested_edge_dot(
         self,
         text_dot: impl FnOnce() -> Option<Length>,

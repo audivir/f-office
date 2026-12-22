@@ -552,6 +552,7 @@ pub(super) fn intrinsic_table_bounds(
         twip_rest: Length::ZERO,
         halves_away_from: None,
         extra_dot: super::shape::ExtraDot::Left,
+        leading_left_dot_below: None,
         drawn_shift: Length::ZERO,
         text_start: super::shape::TextStart::default(),
         outer_place: None,

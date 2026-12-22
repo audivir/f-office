@@ -5181,6 +5181,17 @@ pub const OUTLINED_TEXT_SRGB_DROPS: [u64; 4] = [
 /// - status: specified
 pub const TABLE_LOOK_BITS: [u32; 6] = [0x0020, 0x0040, 0x0080, 0x0100, 0x0200, 0x0400];
 
+/// The width below which the line at the leading edge of a row, its right end, of a right-to-left
+/// table nested in a cell takes the extra dot of an odd number of dots left of its center, as in
+/// a table from the left, where the target lays the lines of such a table as the mirror of a
+/// table from the left; a line this wide or wider, and every other line of the table, takes it
+/// right of its center. A line's width comes in eighths of a point, so every limit above 7 and up
+/// to 9 eighths gives the same lines.
+///
+/// - unit: points
+/// - status: measured
+pub const NESTED_LEADING_LINE_LEFT_DOT_BELOW: Length = points(1);
+
 /// The most grid columns that a `w:gridSpan` or a `w:gridBefore` counts, that a `w:tblGrid`
 /// gives, and that a row adds to the grid of its table. A larger value reads as the limit, a
 /// `w:tblGrid` gives its first columns up to it, and the grid stops at it, each with the warning

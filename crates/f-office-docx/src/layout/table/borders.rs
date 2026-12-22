@@ -3035,11 +3035,11 @@ fn around(device: &Device, dot: Length, thick: Length) -> Length {
     dot - device.dots((dots + 1) / 2)
 }
 
-/// The start of a line `thick` wide around the dot `dot` in the cell of `slot`: the extra dot of
-/// an odd width on the left ([`around`]), or on the right in a table whose lines lie as the
-/// mirror of a table from the left (`slot.extra_dot`).
-fn slot_around(device: &Device, slot: &Slot, dot: Length, thick: Length) -> Length {
-    match slot.extra_dot {
+/// The start of a line `thick` wide around the dot `dot`, the extra dot of an odd width on the
+/// side `extra_dot`: the left ([`around`]), or the right for a line that lies as the mirror of a
+/// line of a table from the left ([`SideLines::of`]).
+fn slot_around(device: &Device, extra_dot: ExtraDot, dot: Length, thick: Length) -> Length {
+    match extra_dot {
         ExtraDot::Left => around(device, dot, thick),
         ExtraDot::Right => dot - device.dots(device.count(thick, Rounding::TowardZero) / 2),
     }
@@ -3100,14 +3100,15 @@ impl SideLines {
     /// border on that side rounded down to whole twips (none without a border of its own), and
     /// rounded to the device grid as that line's center is ([`center_dot`]).
     pub(super) fn of(device: &Device, slot: &Slot) -> Self {
-        let side = |border: Option<Border>, x| {
+        let side = |border: Option<Border>, x, extra_dot| {
             border.map_or_else(
                 || (Vec::new(), None, None),
-                |border| vertical_side(device, border, x, slot),
+                |border| vertical_side(device, border, (x, extra_dot), slot),
             )
         };
-        let (left, left_band, left_shadow) = side(slot.borders.left, slot.left);
-        let (right, right_band, right_shadow) = side(slot.borders.right, slot.right);
+        let (left, left_band, left_shadow) = side(slot.borders.left, slot.left, slot.extra_dot);
+        let (right, right_band, right_shadow) =
+            side(slot.borders.right, slot.right, right_extra_dot(slot));
         let inset = |border: Option<Border>| {
             width(border)
                 .div_toward_zero(2)
@@ -3186,6 +3187,19 @@ impl SideLines {
     }
 }
 
+/// The side on which the line on the right of `slot`'s cell takes the extra dot of an odd number of
+/// dots: the table's side (`slot.extra_dot`), but the left for the line at the leading edge of a
+/// row of a nested right-to-left table, the right of the row's first cell, where it is narrower
+/// than `slot.leading_left_dot_below`.
+fn right_extra_dot(slot: &Slot) -> ExtraDot {
+    match slot.leading_left_dot_below {
+        Some(below) if slot.prev_cell.is_none() && width(slot.borders.right) < below => {
+            ExtraDot::Left
+        }
+        _ => slot.extra_dot,
+    }
+}
+
 /// The place from which a line whose middle lies at `middle` is centered under
 /// `TableLines::RoundsCenters`: measured from the column edge rounded to the device grid
 /// (`slot.rounding`), and moved right by what the table's grid shift gains in whole twips
@@ -3222,15 +3236,16 @@ fn center_dot(device: &Device, slot: &Slot, center: Length) -> Length {
 /// ([`Device::whole_table_border`]) is placed so, as one line of all its parts on the
 /// border's middle, and its lines lie in it one after the other.
 /// The drawn parts, full band span `(start, end)`, and optional right-side shadow part of a
-/// vertical table border `border` centered on grid line `x`.
+/// vertical table border `border` centered on grid line `x`, a line an odd number of dots wide
+/// taking its extra dot on the side `extra_dot`.
 fn vertical_side(
     device: &Device,
     border: Border,
-    x: Length,
+    (x, extra_dot): (Length, ExtraDot),
     slot: &Slot,
 ) -> (Vec<LinePart>, Option<(Length, Length)>, Option<LinePart>) {
     if !has_shadow_or_space(border) {
-        let parts = vertical_parts(device, border, x, slot);
+        let parts = vertical_parts(device, border, (x, extra_dot), slot);
         let band = parts
             .iter()
             .map(|p| p.start)
@@ -3250,7 +3265,7 @@ fn vertical_side(
         .centered_table_line(|| {
             slot_around(
                 device,
-                slot,
+                extra_dot,
                 center_dot(device, slot, line_place(slot, x)),
                 total_w,
             )
@@ -3267,7 +3282,12 @@ fn vertical_side(
     (parts, Some((band_start, band_start + total_w)), shadow)
 }
 
-fn vertical_parts(device: &Device, border: Border, x: Length, slot: &Slot) -> Vec<LinePart> {
+fn vertical_parts(
+    device: &Device,
+    border: Border,
+    (x, extra_dot): (Length, ExtraDot),
+    slot: &Slot,
+) -> Vec<LinePart> {
     let left = x - border.width.div_toward_zero(2);
     // The start of a line `thick` wide whose middle lies at `middle` and whose exact start lies
     // at `exact`.
@@ -3275,7 +3295,7 @@ fn vertical_parts(device: &Device, border: Border, x: Length, slot: &Slot) -> Ve
         let around_center = || {
             slot_around(
                 device,
-                slot,
+                extra_dot,
                 center_dot(device, slot, line_place(slot, middle)),
                 thick,
             )

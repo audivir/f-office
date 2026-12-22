@@ -98,6 +98,11 @@ pub(super) struct TableGrid<'t> {
     /// right for a right-to-left table in the text at its leading edge on a target that lays
     /// its lines on the device grid as the mirror of a table from the left, else the left.
     pub(super) extra_dot: ExtraDot,
+    /// For a right-to-left table nested in a cell whose lines lie as the mirror of a table from
+    /// the left, the width below which the line at the leading edge of a row, its right end,
+    /// takes the extra dot of an odd number of dots on the left, as in a table from the left;
+    /// none for any other table.
+    pub(super) leading_left_dot_below: Option<Length>,
     /// For a table whose cells run from left to right, how far the target draws its outline and
     /// the boxes of its cells right of their exact places where it has cell spacing
     /// ([`TableRules::spaced_line_shift`]); zero for a right-to-left table, whose own rule
@@ -296,6 +301,7 @@ fn measure_grid<'t>(table: &'t Table, style: &TableStyle, context: &Context) -> 
         twip_rest: Length::ZERO,
         halves_away_from: None,
         extra_dot: ExtraDot::Left,
+        leading_left_dot_below: None,
         drawn_shift: Length::ZERO,
         text_start: TextStart::default(),
         outer_place: None,
@@ -558,6 +564,7 @@ impl<'t> TableGrid<'t> {
             twip_rest: Length::ZERO,
             halves_away_from: None,
             extra_dot: ExtraDot::Left,
+            leading_left_dot_below: None,
             drawn_shift: Length::ZERO,
             text_start: TextStart::default(),
             outer_place: None,
@@ -658,6 +665,7 @@ impl<'t> TableGrid<'t> {
         (rules, right_to_left): (ModeRules, bool),
     ) {
         self.extra_dot = ExtraDot::Left;
+        self.leading_left_dot_below = None;
         self.drawn_shift = Length::ZERO;
         let left_aligned = matches!(self.props.alignment, Some(TableAlignment::Start) | None);
         if !self.right_to_left() {
@@ -721,9 +729,11 @@ impl<'t> TableGrid<'t> {
     /// The dots of the vertical lines of a right-to-left table nested in a cell, whose grid is
     /// mirrored, where the target lays them as the mirror of a table from the left
     /// ([`TableRules::mirrors_nested_line_dots`]), a line an odd number of dots wide taking its
-    /// extra dot on the right. Before mode 15 by the document's mode, every center lies from the
-    /// dot of the cell's text edge, as in a table from the left, with the grid moved left by what
-    /// takes half the line at the leading edge, the right, up to a whole twip. From mode 15,
+    /// extra dot on the right, but the line at the leading edge of a row narrower than
+    /// [`NESTED_LEADING_LINE_LEFT_DOT_BELOW`](crate::params::NESTED_LEADING_LINE_LEFT_DOT_BELOW),
+    /// which takes it on the left. Before mode 15 by the document's mode, every center lies from
+    /// the dot of the cell's text edge, as in a table from the left, with the grid moved left by
+    /// what takes half the line at the leading edge, the right, up to a whole twip. From mode 15,
     /// every center lies on the dot of an origin plus its distance from the origin's place, on
     /// the nearest dot, a half up. The origin's place lies left of the grid line at the far end,
     /// the left, by half the line between the far cell and the next, rounded down to a whole
@@ -742,6 +752,7 @@ impl<'t> TableGrid<'t> {
             return;
         }
         self.extra_dot = ExtraDot::Right;
+        self.leading_left_dot_below = Some(crate::params::NESTED_LEADING_LINE_LEFT_DOT_BELOW);
         let slots = self.build_slots(0, PageEdges::default());
         let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
             return;
@@ -1376,6 +1387,7 @@ impl<'t> TableGrid<'t> {
                     twip_rest: self.twip_rest,
                     halves_away_from: self.halves_away_from,
                     extra_dot: self.extra_dot,
+                    leading_left_dot_below: self.leading_left_dot_below,
                     drawn_shift: self.drawn_shift,
                     text_start: self.text_start,
                     outer_place: self.outer_place,

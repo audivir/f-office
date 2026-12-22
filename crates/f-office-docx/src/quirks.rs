@@ -2985,7 +2985,9 @@ pub enum NestedRightToLeftLineDots {
     #[default]
     AsFromLeft,
     /// As the mirror of a table from the left: a line an odd number of dots wide takes its
-    /// extra dot on the right. Before mode 15 every center lies as `AsFromLeft` says, from the
+    /// extra dot on the right, but the line at the leading edge of a row narrower than
+    /// `NESTED_LEADING_LINE_LEFT_DOT_BELOW`, which takes it on the left. Before mode 15 every
+    /// center lies as `AsFromLeft` says, from the
     /// table's grid moved left by what takes half the line at the leading edge up to a whole
     /// twip. From mode 15 every center lies on the dot of an origin plus its distance from the
     /// origin's place, on the nearest dot, a half up. The origin's place lies left of the grid

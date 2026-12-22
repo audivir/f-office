@@ -168,6 +168,10 @@ struct Slot<'t> {
     /// The side on which a vertical line an odd number of dots wide takes its extra dot (see
     /// `TableGrid::extra_dot`).
     extra_dot: shape::ExtraDot,
+    /// The width below which the line on the right of the cell takes the extra dot of an odd
+    /// number of dots on the left, where it is the line at the leading edge of its row (see
+    /// `TableGrid::leading_left_dot_below`).
+    leading_left_dot_below: Option<Length>,
     /// How far right of their exact places a table with cell spacing draws its outline and its
     /// cells' boxes (see `TableGrid::drawn_shift`).
     drawn_shift: Length,
