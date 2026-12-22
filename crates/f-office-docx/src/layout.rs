@@ -1149,6 +1149,9 @@ enum StoryKind {
     Footer {
         /// The name of its part.
         part: Rc<str>,
+        /// The measured height of the footer (including trailing space after its last paragraph)
+        /// when placed on a page, or `None` while measuring the footer's height.
+        height: Option<Length>,
     },
     /// A footnote.
     Footnote {
@@ -1224,7 +1227,7 @@ impl StoryKind {
     /// balloon, whose layouts each add their warnings.
     fn key(&self) -> Option<output::StoryKey> {
         match self {
-            Self::Header { part, .. } | Self::Footer { part } => {
+            Self::Header { part, .. } | Self::Footer { part, .. } => {
                 Some(output::StoryKey::Part(Rc::clone(part)))
             }
             Self::Footnote { id } => Some(output::StoryKey::Footnote(*id)),
