@@ -16,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Signs of equation arrays**: no `#` of a row is drawn, but it makes its row as high as itself and spaces the equation before it as a letter does. An empty number spreads its row as one more pair of columns. A lone `#` or `&` of normal text is not drawn. A row without an alignment `&` stands in the middle of the first pair of columns.
 - **Numbered equations inside other structures**: a line no longer breaks between an equation array and the parentheses, root or array around it.
 - **Numbered equations in tables**: an equation array with `m:maxDist` in a table that fits its columns to their content keeps the width of its grid columns.
-- **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent.
+- **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent. When such a part is wider than the room that the paragraph's indents leave, the whole equation is laid out without the indents.
 
 ## [0.13.2] - 2026-12-22
 
