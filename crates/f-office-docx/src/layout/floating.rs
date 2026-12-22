@@ -17,7 +17,7 @@ use crate::floating::{
 };
 use crate::grid::Rounding;
 use crate::lines::Line;
-use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP, TIGHT_NARROWEST_WRAP};
+use crate::params::{COMPOUND_LINE_THICK_PARTS, NARROWEST_WRAP};
 use crate::props::Align;
 use crate::quirks::Quirks;
 
@@ -763,7 +763,7 @@ impl Layout<'_> {
                 let narrowest = if has_polygon
                     && !self.settings.mode_rules.tight_wraps_require_quarter_inch()
                 {
-                    TIGHT_NARROWEST_WRAP
+                    Length::from_units(NARROWEST_WRAP.units() / 2)
                 } else {
                     NARROWEST_WRAP
                 };
@@ -3526,9 +3526,8 @@ fn chosen_pieces(
 
 /// The narrowest that the piece from `a` to `b` may be to take text: a touching frame's
 /// [`Square::narrowest`] when a frame borders the piece, else the smallest [`Square::narrowest`]
-/// among touching drawings (letting a pre-mode-15 tight/through wrap accept
-/// [`TIGHT_NARROWEST_WRAP`] even opposite a square wrap), or [`NARROWEST_WRAP`] when none border
-/// it.
+/// among touching drawings (letting a pre-mode-15 tight/through wrap accept half of
+/// [`NARROWEST_WRAP`] even opposite a square wrap), or [`NARROWEST_WRAP`] when none border it.
 fn narrowest(
     meeting: &[&Square],
     across: &[(Length, Length)],

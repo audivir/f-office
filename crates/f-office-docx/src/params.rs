@@ -4670,14 +4670,6 @@ pub const COLUMN_EDGE_WHOLE_MODE: CompatibilityMode = CompatibilityMode::Mode15;
 /// - status: measured
 pub const NARROWEST_WRAP: Length = points(18);
 
-/// The narrowest piece of a line beside a tight or through wrap (`wp:wrapTight`,
-/// `wp:wrapThrough`) that still takes text before [`FRAME_PIECE_MODE`]: an eighth of an inch
-/// (`180` twips). From [`FRAME_PIECE_MODE`], tight and through wraps use [`NARROWEST_WRAP`].
-///
-/// - unit: pt
-/// - status: measured
-pub const TIGHT_NARROWEST_WRAP: Length = points(9);
-
 /// The compatibility mode of Word 2013, from which the narrowest piece of a line beside a frame
 /// that the text flows around is [`NARROWEST_WRAP`], as beside a drawing. Before it, the piece
 /// must be [`FRAME_NARROWEST_PIECE`] wide.

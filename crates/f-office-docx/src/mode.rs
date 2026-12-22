@@ -339,7 +339,7 @@ impl ModeRules {
 
     /// Whether a line beside a tight or through wrap (`wp:wrapTight`, `wp:wrapThrough`) needs a
     /// quarter-inch piece (`NARROWEST_WRAP`), as beside a square wrap. Before `FRAME_PIECE_MODE`,
-    /// an eighth-inch piece (`TIGHT_NARROWEST_WRAP`) suffices.
+    /// half of `NARROWEST_WRAP` (an eighth of an inch) suffices.
     #[must_use]
     pub fn tight_wraps_require_quarter_inch(self) -> bool {
         self.holds_from(params::FRAME_PIECE_MODE)

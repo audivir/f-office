@@ -3431,3 +3431,60 @@ fn stands_a_drawing_anchored_on_a_turned_page_upright_in_the_pages_own_axes() {
         );
     }
 }
+
+#[test]
+fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
+    let pt = 20 * Length::UNITS_PER_TWIP;
+    let emu_per_twip = 635i64;
+    let sect = r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#;
+    let col_twips = 9_071i64;
+    let rect_poly = r#"<wp:wrapPolygon edited="0"><wp:start x="0" y="0"/><wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon>"#;
+    let step_poly = r#"<wp:wrapPolygon edited="1"><wp:start x="0" y="0"/><wp:lineTo x="0" y="10800"/><wp:lineTo x="432" y="10800"/><wp:lineTo x="432" y="21600"/><wp:lineTo x="21600" y="21600"/><wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon>"#;
+
+    let run_case = |mode: u32, x_twips: i64, cx_twips: i64, wrap: &str, p0_sz: u32| -> Length {
+        let shape = AnchoredShape {
+            across: ("column", x_twips * emu_per_twip),
+            down: ("paragraph", 0),
+            size: (cx_twips * emu_per_twip, 1_138_555),
+            wrap,
+            outline: Some(12_700),
+            text: None,
+        };
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="{p0_sz}"/><w:szCs w:val="{p0_sz}"/></w:rPr></w:pPr><w:r>{}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>NEXT</w:t></w:r></w:p>{sect}"#,
+            shape.drawing()
+        );
+        let list = crate::layout::testing::passes_mode_on(&body, Some(mode), on_base).list;
+        let (_, _, y) = find(&list, 'N');
+        y * crate::grid::DOT
+    };
+
+    let tight = format!(r#"<wp:wrapTight wrapText="bothSides">{rect_poly}</wp:wrapTight>"#);
+    let through = format!(r#"<wp:wrapThrough wrapText="bothSides">{rect_poly}</wp:wrapThrough>"#);
+    let square = r#"<wp:wrapSquare wrapText="bothSides"/>"#;
+    let stepped = format!(r#"<wp:wrapTight wrapText="bothSides">{step_poly}</wp:wrapTight>"#);
+
+    // 180 twips (9 pt) accepted in modes 11 & 14; 179 twips (8.95 pt) rejected; mode 15 and
+    // wrapSquare require 360 twips (18 pt).
+    let accepted_11 = run_case(11, 180, col_twips - 180, &tight, 96);
+    let rejected_179 = run_case(11, 179, col_twips - 179, &tight, 96);
+    let accepted_14 = run_case(14, 180, col_twips - 180, &through, 96);
+    let rejected_15 = run_case(15, 180, col_twips - 180, &tight, 96);
+    let rejected_sq = run_case(11, 180, col_twips - 180, square, 96);
+    assert!(
+        rejected_179 - accepted_11 > 40 * pt,
+        "179 twips must reject while 180 twips accepts: {accepted_11:?} vs {rejected_179:?}"
+    );
+    assert_eq!(accepted_11, accepted_14);
+    assert_eq!(rejected_179, rejected_15);
+    assert!(rejected_sq - accepted_11 > 30 * pt);
+
+    // Non-rectangular stepped outline: lower 9.07 pt strip accepted by line_end in mode 11,
+    // skipped in mode 15.
+    let step_11 = run_case(11, 0, col_twips, &stepped, 48);
+    let step_15 = run_case(15, 0, col_twips, &stepped, 48);
+    assert!(
+        step_15 - step_11 > 25 * pt,
+        "stepped outline 9.07 pt strip accepted in mode 11 ({step_11:?}) and skipped in mode 15 ({step_15:?})"
+    );
+}
