@@ -29,6 +29,8 @@ pub mod local_socket;
 pub mod platform;
 pub mod print;
 pub mod redline;
+pub mod update_controller;
+pub mod update_notes;
 pub mod updater;
 pub mod watcher;
 
@@ -82,27 +84,29 @@ use self::config::{
     ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfigStore, SavedWindowBounds,
     abbreviate_parent_dir, format_modified_time,
 };
-use self::platform::{DesktopPlatform, DesktopUpdateCheck, SystemDesktopPlatform};
+use self::platform::{DesktopPlatform, SystemDesktopPlatform};
 use self::redline::{
     COMPARE_DOCUMENTS_ITEM_ID, compare_documents_item, compare_docx_bytes, default_compare_author,
     redline_window_title, utc_iso8601_now,
 };
-use self::updater::{
-    CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateCheckOutcome, check_for_updates_item,
-    current_platform_target, download_and_install_update, relaunch_installed_target,
+use self::update_controller::{
+    DesktopUpdateGlobal, ensure_update_global, notify_desktop_windows, trigger_download_available,
+    trigger_update_check,
 };
-#[cfg(test)]
-use self::updater::{UpdateConfig, UpdateError, check_for_update};
+use self::updater::{
+    CHECK_FOR_UPDATES_ITEM_ID, WHATS_NEW_ITEM_ID, check_for_updates_item, whats_new_item,
+};
 use self::watcher::{
     DiskWatchState, ExternalChange, ExternalChangeAction, FileFingerprint, check_disk_change,
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
-use crate::channel::{APP_VERSION, Channel};
+use crate::channel::Channel;
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
-    AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell, FolderCrumb, FolderEntry,
-    FolderEntryKind, FolderListing, RecentDocument,
+    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell,
+    FolderCrumb, FolderEntry, FolderEntryKind, FolderListing, RecentDocument, UpdateMode,
+    UpdatePillKind,
 };
 use crate::contract::{
     DocHost, EditorCommand, HostAction, HostCapabilities, MeasurementUnit, SyncStatus, ThemeMode,
@@ -113,7 +117,6 @@ use crate::export::{
     DocumentRevision, DocxExportJob, ExportLane, ExportOutcome, ExportTracker, PdfExportJob,
     outcome_of,
 };
-use crate::i18n::{Arg, MessageKey, t, t_fmt};
 use crate::latency::now_ms;
 use crate::view::EditorView;
 
@@ -435,8 +438,6 @@ pub struct DesktopHost {
     disk_watch: DiskWatchState,
     /// Prevents overlapping background disk probes.
     disk_check_in_flight: bool,
-    /// Prevents overlapping background update checks or installs.
-    update_check_in_flight: bool,
     /// Window-scoped subscriptions (bounds, activation, quit).
     window_subscriptions: Vec<Subscription>,
     /// Periodic disk poll task; dropped automatically when the window closes.
@@ -456,6 +457,7 @@ pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     config.unified_titlebar = true;
     config.in_app_documents_panel = true;
     config.in_app_connect_agent_popover = true;
+    config.in_app_about_and_updates = true;
     if is_mac {
         config.menu_bar = false;
     }
@@ -467,6 +469,11 @@ pub fn desktop_chrome_config_for(is_mac: bool) -> ChromeConfig {
     if let Err(error) = config.add_item(check_for_updates_item()) {
         log_error(&format!(
             "could not register desktop Check for updates menu item: {error}"
+        ));
+    }
+    if let Err(error) = config.add_item(whats_new_item()) {
+        log_error(&format!(
+            "could not register desktop What's New menu item: {error}"
         ));
     }
     config
@@ -528,7 +535,6 @@ impl DesktopHost {
             autosave_task: None,
             disk_watch: DiskWatchState::new(fingerprint),
             disk_check_in_flight: false,
-            update_check_in_flight: false,
             window_subscriptions: Vec::new(),
             poll_task: None,
             chrome_config: desktop_chrome_config(),
@@ -1424,10 +1430,6 @@ impl DocHost for DesktopHost {
     }
 }
 
-/// What About says on the desktop.
-const ABOUT: &str = "F-Office edits DOCX files and draws their pages as Word lays them out. \
-                     The files that you open stay on this computer.";
-
 impl DesktopHost {
     /// Writes an export of the document atomically to the file chosen in the save dialog, named
     /// by the title and `extension`; the dialog opens while the export is made.
@@ -1846,135 +1848,6 @@ impl DesktopHost {
         .detach();
     }
 
-    /// Checks for a signed desktop update (`Help -> Check for updates…`), surfacing clear
-    /// localized prompts for package-manager installs, up-to-date state, available updates
-    /// (`Install & Restart` / `Later`), and verification or network failures.
-    fn check_for_updates(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
-        if self.update_check_in_flight {
-            return;
-        }
-        self.update_check_in_flight = true;
-        let platform = Arc::clone(&self.platform);
-        let current_version = APP_VERSION.to_owned();
-        let platform_target = current_platform_target();
-        let check_task = cx
-            .background_executor()
-            .spawn(async move { platform.check_for_update(&current_version, &platform_target) });
-
-        cx.spawn_in(window, async move |this, cx| {
-            let result = check_task.await;
-            let _ = this.update_in(cx, |hosted, window, cx| match result {
-                DesktopUpdateCheck::MissingInstall => {
-                    hosted.host_mut().update_check_in_flight = false;
-                    show_desktop_notice(
-                        window,
-                        PromptLevel::Warning,
-                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
-                        "Could not locate the running F-Office executable.".to_owned(),
-                        cx,
-                    );
-                }
-                DesktopUpdateCheck::ManagedByPackageManager {
-                    manager,
-                    upgrade_command,
-                    binary,
-                } => {
-                    hosted.host_mut().update_check_in_flight = false;
-                    show_managed_package_notice(manager, upgrade_command, &binary, window, cx);
-                }
-                DesktopUpdateCheck::Error(message) => {
-                    hosted.host_mut().update_check_in_flight = false;
-                    show_desktop_notice(
-                        window,
-                        PromptLevel::Warning,
-                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
-                        message,
-                        cx,
-                    );
-                }
-                DesktopUpdateCheck::Checked {
-                    install_kind,
-                    outcome,
-                } => {
-                    present_update_outcome(hosted, install_kind, outcome, true, window, cx);
-                }
-            });
-        })
-        .detach();
-    }
-
-    #[cfg(test)]
-    fn check_for_updates_with(
-        &mut self,
-        req: UpdateCheckRequest,
-        window: &mut Window,
-        cx: &mut Context<HostedView<Self>>,
-    ) {
-        if self.update_check_in_flight {
-            return;
-        }
-        let UpdateCheckRequest {
-            install_kind,
-            current_version,
-            platform_target,
-            config_result,
-            relaunch_after_install,
-        } = req;
-        if let InstallKind::ManagedByPackageManager {
-            manager,
-            upgrade_command,
-            binary,
-        } = install_kind
-        {
-            show_managed_package_notice(manager, upgrade_command, &binary, window, cx);
-            return;
-        }
-
-        let config = match config_result {
-            Ok(config) => config,
-            Err(error) => {
-                show_desktop_notice(
-                    window,
-                    PromptLevel::Warning,
-                    t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
-                    error.to_string(),
-                    cx,
-                );
-                return;
-            }
-        };
-
-        self.update_check_in_flight = true;
-        let check_task = cx
-            .background_executor()
-            .spawn(async move { check_for_update(&current_version, &platform_target, &config) });
-
-        cx.spawn_in(window, async move |this, cx| {
-            let outcome = check_task.await;
-            let _ = this.update_in(cx, |hosted, window, cx| match outcome {
-                Ok(outcome) => present_update_outcome(
-                    hosted,
-                    install_kind,
-                    outcome,
-                    relaunch_after_install,
-                    window,
-                    cx,
-                ),
-                Err(error) => {
-                    hosted.host_mut().update_check_in_flight = false;
-                    show_desktop_notice(
-                        window,
-                        PromptLevel::Warning,
-                        t(cx, MessageKey::EditorUpdateFailedTitle).to_string(),
-                        error.to_string(),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
-    }
-
     /// Probes the open file on disk in the background and reloads cleanly (if no local edits)
     /// or prompts Reload / Keep Local (if unsaved local edits conflict).
     fn trigger_disk_check(&mut self, window: &mut Window, cx: &mut Context<HostedView<Self>>) {
@@ -1999,139 +1872,6 @@ impl DesktopHost {
             });
         })
         .detach();
-    }
-}
-
-/// Inputs for a desktop update check (factored out for deterministic offline localhost tests).
-#[cfg(test)]
-struct UpdateCheckRequest {
-    install_kind: InstallKind,
-    current_version: String,
-    platform_target: String,
-    config_result: Result<UpdateConfig, UpdateError>,
-    relaunch_after_install: bool,
-}
-
-/// Shows the localized notice telling Linux `.deb`/`.rpm` users to update through `apt`/`dnf`.
-fn show_managed_package_notice(
-    manager: &str,
-    upgrade_command: &str,
-    binary: &Path,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let path_display = binary.display().to_string();
-    let title = t_fmt(
-        cx,
-        MessageKey::EditorUpdateManagedTitle,
-        &[("manager", Arg::Str(manager))],
-    )
-    .to_string();
-    let detail = t_fmt(
-        cx,
-        MessageKey::EditorUpdateManagedDetail,
-        &[
-            ("path", Arg::Str(&path_display)),
-            ("command", Arg::Str(upgrade_command)),
-        ],
-    )
-    .to_string();
-    show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
-}
-
-/// Presents the resolved up-to-date or available-update prompt on `window`.
-fn present_update_outcome(
-    hosted: &mut HostedView<DesktopHost>,
-    install_kind: InstallKind,
-    outcome: UpdateCheckOutcome,
-    relaunch_after_install: bool,
-    window: &mut Window,
-    cx: &mut Context<HostedView<DesktopHost>>,
-) {
-    match outcome {
-        UpdateCheckOutcome::UpToDate { current_version } => {
-            hosted.host_mut().update_check_in_flight = false;
-            let title = t(cx, MessageKey::EditorUpdateUpToDateTitle).to_string();
-            let detail = t_fmt(
-                cx,
-                MessageKey::EditorUpdateUpToDateDetail,
-                &[("version", Arg::Str(&current_version))],
-            )
-            .to_string();
-            show_desktop_notice(window, PromptLevel::Info, title, detail, cx);
-        }
-        UpdateCheckOutcome::Available(available) => {
-            let title = t(cx, MessageKey::EditorUpdateAvailableTitle).to_string();
-            let mut detail = t_fmt(
-                cx,
-                MessageKey::EditorUpdateAvailableDetail,
-                &[
-                    ("version", Arg::Str(&available.manifest.version)),
-                    ("current", Arg::Str(&available.current_version)),
-                ],
-            )
-            .to_string();
-            let notes = available.manifest.notes.trim();
-            if !notes.is_empty() {
-                detail.push_str("\n\n");
-                detail.push_str(notes);
-            }
-            let install_btn = t(cx, MessageKey::EditorUpdateInstallAndRestart).to_string();
-            let later_btn = t(cx, MessageKey::EditorUpdateLater).to_string();
-            let buttons = [install_btn.as_str(), later_btn.as_str()];
-            let answer = window.prompt(PromptLevel::Info, &title, Some(&detail), &buttons, cx);
-            cx.spawn_in(window, async move |this, cx| {
-                if answer.await.ok() != Some(0) {
-                    let _ = this.update(cx, |hosted, _| {
-                        hosted.host_mut().update_check_in_flight = false;
-                    });
-                    return;
-                }
-                let install_kind_bg = install_kind.clone();
-                let install_result = cx
-                    .background_executor()
-                    .spawn(async move { download_and_install_update(&available, &install_kind_bg) })
-                    .await;
-                let _ = this.update_in(cx, |hosted, window, cx| {
-                    hosted.host_mut().update_check_in_flight = false;
-                    match install_result {
-                        Ok(applied) => {
-                            let relaunched = relaunch_after_install
-                                && relaunch_installed_target(&install_kind).is_ok();
-                            if relaunched {
-                                request_quit(cx);
-                            } else {
-                                let done_title =
-                                    t(cx, MessageKey::EditorUpdateInstalledTitle).to_string();
-                                let done_detail = t_fmt(
-                                    cx,
-                                    MessageKey::EditorUpdateInstalledDetail,
-                                    &[("version", Arg::Str(&applied.version))],
-                                )
-                                .to_string();
-                                show_desktop_notice(
-                                    window,
-                                    PromptLevel::Info,
-                                    done_title,
-                                    done_detail,
-                                    cx,
-                                );
-                            }
-                        }
-                        Err(error) => {
-                            show_desktop_notice(
-                                window,
-                                PromptLevel::Warning,
-                                t(cx, MessageKey::EditorUpdateInstallFailedTitle).to_string(),
-                                error.to_string(),
-                                cx,
-                            );
-                        }
-                    }
-                });
-            })
-            .detach();
-        }
     }
 }
 
@@ -2403,6 +2143,16 @@ fn finish_quit_sequence(cx: &mut App, should_quit: bool) {
     if cx.has_global::<DesktopWindows>() {
         cx.global_mut::<DesktopWindows>().quitting = false;
     }
+    if cx.has_global::<DesktopUpdateGlobal>() {
+        if should_quit {
+            let _ = cx
+                .global_mut::<DesktopUpdateGlobal>()
+                .apply_staged_on_quit();
+        } else {
+            cx.global_mut::<DesktopUpdateGlobal>()
+                .set_relaunch_on_quit(false);
+        }
+    }
     if should_quit {
         cx.quit();
     }
@@ -2628,6 +2378,7 @@ impl AppHost for DesktopHost {
             view.downgrade(),
             cx,
         );
+        ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
         Self::schedule_refresh_native_menus(cx);
         let close_view = view.clone();
         window.on_window_should_close(cx, move |window, cx| {
@@ -2831,6 +2582,64 @@ impl AppHost for DesktopHost {
         }
     }
 
+    fn update_pill(&self, cx: &App) -> Option<UpdatePillKind> {
+        cx.try_global::<DesktopUpdateGlobal>()
+            .and_then(|global| global.status().pill_kind())
+    }
+
+    fn about_updates_snapshot(&self, cx: &App) -> AboutUpdatesSnapshot {
+        cx.try_global::<DesktopUpdateGlobal>()
+            .map(DesktopUpdateGlobal::snapshot)
+            .unwrap_or_default()
+    }
+
+    fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<HostedView<Self>>) {
+        ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
+        cx.global_mut::<DesktopUpdateGlobal>().set_mode(mode);
+        notify_desktop_windows(cx);
+    }
+
+    fn check_for_updates_now(&mut self, _window: &mut Window, cx: &mut Context<HostedView<Self>>) {
+        ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
+        trigger_update_check(true, cx);
+    }
+
+    fn download_available_update(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
+        trigger_download_available(cx);
+    }
+
+    fn restart_to_apply_update(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<HostedView<Self>>,
+    ) {
+        if cx.has_global::<DesktopUpdateGlobal>() {
+            cx.global_mut::<DesktopUpdateGlobal>()
+                .set_relaunch_on_quit(true);
+        }
+        request_quit(cx);
+    }
+
+    fn mark_whats_new_presented(&mut self, cx: &mut Context<HostedView<Self>>) {
+        if cx.has_global::<DesktopUpdateGlobal>() {
+            cx.global_mut::<DesktopUpdateGlobal>().mark_presented();
+        }
+    }
+
+    fn take_pending_whats_new(&mut self, cx: &mut Context<HostedView<Self>>) -> bool {
+        if cx.has_global::<DesktopUpdateGlobal>() {
+            cx.global_mut::<DesktopUpdateGlobal>()
+                .take_pending_whats_new()
+        } else {
+            false
+        }
+    }
+
     fn unit_changed(&mut self, unit: MeasurementUnit) {
         self.config
             .update(|cfg| cfg.unit = Some(ConfigUnit::from(unit)));
@@ -2898,10 +2707,11 @@ impl AppHost for DesktopHost {
             return true;
         }
         if id == CHECK_FOR_UPDATES_ITEM_ID {
-            self.check_for_updates(window, cx);
+            ensure_update_global(self.config.clone(), Arc::clone(&self.platform), false, cx);
+            trigger_update_check(true, cx);
             return true;
         }
-        false
+        id == WHATS_NEW_ITEM_ID
     }
 
     fn carry_out(
@@ -3004,19 +2814,8 @@ impl AppHost for DesktopHost {
                 }
             }
             HostAction::About => {
-                let about_detail = format!("Version {APP_VERSION}\n\n{ABOUT}");
-                let answer = window.prompt(
-                    PromptLevel::Info,
-                    Channel::CURRENT.app_name(),
-                    Some(&about_detail),
-                    &["OK"],
-                    cx,
-                );
-                // The prompt shows while its answer is awaited; OK is its only answer.
-                cx.spawn(async move |_, _| {
-                    let _ = answer.await;
-                })
-                .detach();
+                // Handled in-app by `EditorShell`'s About & Updates dialog when
+                // `ChromeConfig::in_app_about_and_updates` is enabled.
             }
             HostAction::Share | HostAction::MoveToTrash => return false,
         }
@@ -3948,101 +3747,121 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use std::path::PathBuf;
+        use std::sync::Arc;
 
         use super::config::DesktopConfigStore;
-        use super::updater::{CHECK_FOR_UPDATES_ITEM_ID, InstallKind, UpdateError};
-        use super::{DesktopWindows, UpdateCheckRequest, open_window_with_config};
-        use crate::chrome::ChromeConfig;
+        use super::platform::{TempDesktopPlatform, TempUpdateBehavior};
+        use super::update_controller::{DesktopUpdateGlobal, trigger_update_check};
+        use super::updater::{CHECK_FOR_UPDATES_ITEM_ID, WHATS_NEW_ITEM_ID};
+        use super::{DesktopWindows, open_window_with_platform};
         use crate::chrome::command_table::TopMenu;
+        use crate::chrome::{ChromeConfig, UpdateMode, UpdateStatus};
 
         cx.update(gpui_component::init);
 
-        // Web/embedded ChromeConfig has no Check for updates item; desktop adds it under Help.
+        // Web/embedded ChromeConfig has neither Check for updates nor What's New; desktop adds both under Help.
         assert!(
             ChromeConfig::full()
                 .custom_item(CHECK_FOR_UPDATES_ITEM_ID)
                 .is_none()
         );
+        assert!(
+            ChromeConfig::full()
+                .custom_item(WHATS_NEW_ITEM_ID)
+                .is_none()
+        );
         let host = DesktopHost::new(f_office_fonts::FontDb::new(), 0, None, DocumentRevision(0));
-        let item = host
+        assert!(host.chrome_config().in_app_about_and_updates);
+        let check_item = host
             .chrome_config()
             .custom_item(CHECK_FOR_UPDATES_ITEM_ID)
             .expect("desktop host registers Check for updates menu item");
-        assert_eq!(item.menu, TopMenu::Help);
+        assert_eq!(check_item.menu, TopMenu::Help);
+        let whats_new = host
+            .chrome_config()
+            .custom_item(WHATS_NEW_ITEM_ID)
+            .expect("desktop host registers What's New menu item");
+        assert_eq!(whats_new.menu, TopMenu::Help);
+
+        let root = std::env::temp_dir().join(format!(
+            "f-office-desktop-updater-ui-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&root);
+        let platform = Arc::new(TempDesktopPlatform::new(root.clone()));
+        platform.set_update_behavior(TempUpdateBehavior::ManagedByPackageManager {
+            manager: "apt",
+            upgrade_command: "sudo apt update && sudo apt upgrade f-office",
+            binary: PathBuf::from("/usr/libexec/f-office-desktop"),
+        });
 
         let fonts = f_office_fonts::FontDb::new();
+        let config = DesktopConfigStore::ephemeral();
         cx.update(|cx| {
-            open_window_with_config(&fonts, 0, None, DesktopConfigStore::ephemeral(), cx);
+            open_window_with_platform(
+                &fonts,
+                0,
+                None,
+                config.clone(),
+                Arc::clone(&platform) as Arc<dyn super::platform::DesktopPlatform>,
+                cx,
+            );
         });
         cx.run_until_parked();
+        assert!(cx.read(|cx| !cx.global::<DesktopWindows>().entries.is_empty()));
 
-        let (window_handle, hosted) = cx.read(|cx| {
-            let entry = cx
-                .global::<DesktopWindows>()
-                .entries
-                .last()
-                .expect("window registered");
-            (entry.window, entry.hosted.upgrade().expect("hosted alive"))
-        });
-
-        // 1. Linux /usr/libexec/f-office-desktop managed by apt shows an info notice instead of overwriting system files.
-        window_handle
-            .update(cx, |_, window, cx| {
-                hosted.update(cx, |hosted, cx| {
-                    hosted.host_mut().check_for_updates_with(
-                        UpdateCheckRequest {
-                            install_kind: InstallKind::ManagedByPackageManager {
-                                manager: "apt",
-                                upgrade_command: "sudo apt update && sudo apt upgrade f-office",
-                                binary: PathBuf::from("/usr/libexec/f-office-desktop"),
-                            },
-                            current_version: "0.12.3".to_owned(),
-                            platform_target: "linux-x86_64".to_owned(),
-                            config_result: Err(UpdateError::NotConfigured("unused".to_owned())),
-                            relaunch_after_install: false,
-                        },
-                        window,
-                        cx,
-                    );
-                });
-            })
-            .expect("trigger managed check");
+        // 1. Linux /usr/libexec/f-office-desktop managed by apt transitions cleanly to
+        //    ManagedByPackageManager with the channel's upgrade command (no ad-hoc modal alert).
+        cx.update(|cx| trigger_update_check(true, cx));
         cx.run_until_parked();
-        assert!(
-            cx.has_pending_prompt(),
-            "package-manager install must prompt the user to update via apt/dnf"
+        assert!(!cx.has_pending_prompt());
+        let status = cx.read(|cx| cx.global::<DesktopUpdateGlobal>().status().clone());
+        assert_eq!(
+            status,
+            UpdateStatus::ManagedByPackageManager {
+                manager: "apt".into(),
+                upgrade_command: "sudo apt update && sudo apt upgrade f-office".into(),
+                latest_version: None,
+            }
         );
-        cx.simulate_prompt_answer("OK");
-        cx.run_until_parked();
-        assert!(!cx.read(|cx| hosted.read(cx).host().update_check_in_flight));
 
-        // 2. Unconfigured signing key surfaces a clean warning prompt without crashing.
-        window_handle
-            .update(cx, |_, window, cx| {
-                hosted.update(cx, |hosted, cx| {
-                    hosted.host_mut().check_for_updates_with(
-                        UpdateCheckRequest {
-                            install_kind: InstallKind::StandaloneBinary(PathBuf::from(
-                                "/tmp/f-office",
-                            )),
-                            current_version: "0.12.3".to_owned(),
-                            platform_target: "linux-x86_64".to_owned(),
-                            config_result: Err(UpdateError::NotConfigured(
-                                "no signing key".to_owned(),
-                            )),
-                            relaunch_after_install: false,
-                        },
-                        window,
-                        cx,
-                    );
-                });
-            })
-            .expect("trigger unconfigured check");
+        // 2. Manual check with an error surfaces UpdateStatus::Error cleanly without ad-hoc prompt.
+        platform.set_update_behavior(TempUpdateBehavior::Error("no signing key".to_owned()));
+        cx.update(|cx| trigger_update_check(true, cx));
         cx.run_until_parked();
-        assert!(cx.has_pending_prompt());
-        cx.simulate_prompt_answer("OK");
+        assert!(!cx.has_pending_prompt());
+        let status = cx.read(|cx| cx.global::<DesktopUpdateGlobal>().status().clone());
+        assert_eq!(
+            status,
+            UpdateStatus::Error {
+                message: "no signing key".into()
+            }
+        );
+
+        // 3. UpdateMode::Off skips background checks (manual=false) while allowing manual checks.
+        let checks_before = platform.snapshot().update_checks.len();
+        cx.update(|cx| {
+            cx.global_mut::<DesktopUpdateGlobal>()
+                .set_mode(UpdateMode::Off);
+            trigger_update_check(false, cx);
+        });
         cx.run_until_parked();
-        assert!(!cx.read(|cx| hosted.read(cx).host().update_check_in_flight));
+        assert_eq!(
+            platform.snapshot().update_checks.len(),
+            checks_before,
+            "UpdateMode::Off must skip background update checks"
+        );
+
+        platform.set_update_behavior(TempUpdateBehavior::UpToDate);
+        cx.update(|cx| trigger_update_check(true, cx));
+        cx.run_until_parked();
+        assert_eq!(platform.snapshot().update_checks.len(), checks_before + 1);
+        assert_eq!(
+            cx.read(|cx| cx.global::<DesktopUpdateGlobal>().status().clone()),
+            UpdateStatus::UpToDate
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn minimal_legacy_doc_bytes(ascii_text: &str) -> Vec<u8> {

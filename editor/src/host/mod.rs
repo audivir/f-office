@@ -31,8 +31,9 @@ use crate::chrome::link_popover::caret_link_range;
 use crate::chrome::palette::ThemeColors;
 use crate::chrome::rulers::RulerGeometry;
 use crate::chrome::{
-    AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, EditorShell, FindStatus,
-    FolderListing, FontChoices, PageStatus, RecentDocument, WordCountStatus, bind_keys,
+    AboutUpdatesSnapshot, AgentPopoverInfo, ChromeConfig, ChromeState, ChromeTarget, EditorShell,
+    FindStatus, FolderListing, FontChoices, PageStatus, RecentDocument, UpdateMode, UpdatePillKind,
+    WordCountStatus, bind_keys,
 };
 use crate::clipboard::PasteKind;
 use crate::contract::{
@@ -217,6 +218,62 @@ pub trait AppHost: DocHost + 'static {
     /// Live connected agents and local setup metadata for the in-app Connect Agent popover.
     fn agent_popover_info(&self, _cx: &App) -> AgentPopoverInfo {
         AgentPopoverInfo::default()
+    }
+
+    /// Quiet desktop header update pill state (`Available` or `ReadyToRestart`), `None` on web.
+    fn update_pill(&self, _cx: &App) -> Option<UpdatePillKind> {
+        None
+    }
+
+    /// Desktop About, Updates & What's New dialog snapshot.
+    fn about_updates_snapshot(&self, _cx: &App) -> AboutUpdatesSnapshot {
+        AboutUpdatesSnapshot::default()
+    }
+
+    /// Persists a new desktop [`UpdateMode`].
+    fn set_update_mode(&mut self, _mode: UpdateMode, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+    }
+
+    /// Triggers an on-demand signed desktop update check.
+    fn check_for_updates_now(&mut self, _window: &mut Window, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+    }
+
+    /// Downloads and stages the currently available desktop update.
+    fn download_available_update(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<HostedView<Self>>,
+    ) where
+        Self: Sized,
+    {
+    }
+
+    /// Applies a staged `.new.noindex` update and restarts the desktop app.
+    fn restart_to_apply_update(&mut self, _window: &mut Window, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+    }
+
+    /// Marks the current version's What's New release notes as presented.
+    fn mark_whats_new_presented(&mut self, _cx: &mut Context<HostedView<Self>>)
+    where
+        Self: Sized,
+    {
+    }
+
+    /// Consumes any one-shot post-upgrade What's New open signal.
+    fn take_pending_whats_new(&mut self, _cx: &mut Context<HostedView<Self>>) -> bool
+    where
+        Self: Sized,
+    {
+        false
     }
 
     /// Stores `file`, the DOCX file of one committed revision, as Save asks of a host that does
@@ -994,6 +1051,7 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
             sync: self.host.sync_status(),
             auto_save: self.host.auto_save_enabled(),
             agents: self.host.live_agent_count(cx),
+            update_pill: self.host.update_pill(cx),
             drawing_font: format
                 .font_family
                 .as_deref()
@@ -1153,6 +1211,37 @@ impl<H: AppHost> ChromeTarget for HostedView<H> {
 
     fn agent_popover_info(&self, cx: &App) -> AgentPopoverInfo {
         self.host.agent_popover_info(cx)
+    }
+
+    fn about_updates_snapshot(&self, cx: &App) -> AboutUpdatesSnapshot {
+        self.host.about_updates_snapshot(cx)
+    }
+
+    fn set_update_mode(&mut self, mode: UpdateMode, cx: &mut Context<Self>) {
+        self.host.set_update_mode(mode, cx);
+        cx.notify();
+    }
+
+    fn check_for_updates_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.host.check_for_updates_now(window, cx);
+        cx.notify();
+    }
+
+    fn download_available_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.host.download_available_update(window, cx);
+        cx.notify();
+    }
+
+    fn restart_to_apply_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.host.restart_to_apply_update(window, cx);
+    }
+
+    fn mark_whats_new_presented(&mut self, cx: &mut Context<Self>) {
+        self.host.mark_whats_new_presented(cx);
+    }
+
+    fn take_pending_whats_new(&mut self, cx: &mut Context<Self>) -> bool {
+        self.host.take_pending_whats_new(cx)
     }
 }
 

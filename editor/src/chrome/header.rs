@@ -28,7 +28,7 @@ use super::command::Command;
 use super::command_table::{CONTEXT, RunCommand, label_for, theme_label_for};
 use super::connect_agent_popover::agent_live_dot_color;
 use super::icons::Icon;
-use super::{ChromeState, EditorShell, tagged};
+use super::{AboutDialogView, ChromeState, EditorShell, UpdatePillKind, tagged};
 use crate::contract::{EditorCommand, HostAction, SyncStatus, ThemeMode};
 use crate::i18n::{Arg, Catalog, MessageKey, t, t_fmt};
 use crate::theme::{ChromeTheme, size};
@@ -61,7 +61,7 @@ const DOT: f32 = 8.0;
 
 /// The mark at the header's size. GPUI draws an SVG image at the size that its file names, so
 /// the file names the size of the mark in the header; its gradients and shading are the file's.
-fn mark_image() -> Arc<Image> {
+pub(super) fn mark_image() -> Arc<Image> {
     static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
         let side = size::MARK;
         let svg = MARK_SVG.replacen(
@@ -436,6 +436,12 @@ impl EditorShell {
         }
 
         right = right.child(self.render_sync_with_size(&state.sync, true, cx));
+
+        if self.config().in_app_about_and_updates
+            && let Some(pill) = state.update_pill
+        {
+            right = right.child(self.render_update_pill(pill, cx));
+        }
 
         let files = Command::Host(HostAction::OpenDocumentList);
         if self.available(&files, cx) {
@@ -908,6 +914,43 @@ impl EditorShell {
         Some(box_div.child(content))
     }
 
+    /// Quiet desktop-only top-bar update pill shown ONLY when an update is `ReadyToRestart`
+    /// (`"Restart to update"`) or `Available` (`"Update available"`). Clicking opens the About &
+    /// Updates dialog. Never rendered on web / embedded builds.
+    fn render_update_pill(&self, pill: UpdatePillKind, cx: &mut Context<Self>) -> gpui::Div {
+        let palette = ChromeTheme::palette(cx);
+        let accent = match pill {
+            UpdatePillKind::ReadyToRestart => agent_live_dot_color(cx),
+            UpdatePillKind::Available => palette.primary.hsla(),
+        };
+        let label = pill.label();
+        let btn = Button::new("header-update-pill")
+            .ghost()
+            .h(px(size::BUTTON))
+            .px(px(10.0))
+            .rounded(ButtonRounded::Size(px(size::BUTTON / 2.0)))
+            .bg(palette.muted.hsla().opacity(0.65))
+            .border_1()
+            .border_color(palette.border.hsla())
+            .tooltip(label)
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.open_about_dialog(AboutDialogView::About, window, cx);
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(palette.foreground.hsla())
+                    .child(dot(accent).size(px(7.0)))
+                    .child(label),
+            );
+        tagged("header-update-pill", btn)
+    }
+
     /// The sync indicator: where the document lives and how its saving stands. A file on this
     /// computer shows a page and Local, with a dot while it has unsaved changes and its place in
     /// the tooltip, and never a cloud; a document that a cloud store keeps shows the cloud and
@@ -1085,16 +1128,9 @@ mod tests {
     };
 
     use super::{Catalog, EditorShell, agents_label, local_tooltip};
-    use crate::chrome::command::{Margins, Rgb, Twips};
-    use crate::chrome::palette::ThemeColors;
-    use crate::chrome::rulers::RulerGeometry;
-    use crate::chrome::{
-        ChromeConfig, ChromeState, ChromeTarget, FindStatus, FontChoices, PageStatus,
-        WordCountStatus,
-    };
+    use crate::chrome::{ChromeConfig, ChromeState, ChromeTarget, test_chrome_state};
     use crate::contract::{
-        CommandOutcome, EditRefusal, EditorCommand, EditorViewState, HostAction, HostCapabilities,
-        MeasurementUnit, PageSetup, SelectionFormat, SyncStatus,
+        CommandOutcome, EditRefusal, EditorCommand, HostAction, HostCapabilities,
     };
 
     struct TitleTestDoc {
@@ -1108,53 +1144,7 @@ mod tests {
         fn new(title: &str, cx: &mut Context<Self>) -> Self {
             let mut config = ChromeConfig::full();
             config.unified_titlebar = true;
-            let state = ChromeState {
-                title: title.to_owned().into(),
-                sync: SyncStatus::Local {
-                    path: Some("/tmp/test.docx".to_owned()),
-                    modified: false,
-                },
-                auto_save: Some(false),
-                agents: 0,
-                drawing_font: None,
-                format: SelectionFormat::default(),
-                has_selection: false,
-                selection: None,
-                find_seed: None,
-                in_table: false,
-                cell_size: None,
-                can_undo: false,
-                can_redo: false,
-                has_copied_formatting: false,
-                view: EditorViewState::default(),
-                fonts: FontChoices::default(),
-                theme_colors: ThemeColors([Rgb(0); 10]),
-                ruler: RulerGeometry {
-                    unit: MeasurementUnit::Inches,
-                    page_left: 0.0,
-                    page_top: 0.0,
-                    scale: 96.0 / 1440.0,
-                    page_width: Twips(12240),
-                    page_height: Twips(15840),
-                    margins: Margins {
-                        left: Twips(1440),
-                        right: Twips(1440),
-                        top: Twips(1440),
-                        bottom: Twips(1440),
-                    },
-                    indents: None,
-                    tab_stops: Vec::new(),
-                },
-                page_setup: PageSetup::default(),
-                find: FindStatus::default(),
-                words: WordCountStatus::default(),
-                pages: PageStatus::default(),
-                link_text: String::new(),
-                link_range: None,
-                selection_bounds: None,
-                link_bounds: None,
-                refusal: None,
-            };
+            let state = test_chrome_state(title, Some("/tmp/test.docx"));
             Self {
                 focus: cx.focus_handle(),
                 state,

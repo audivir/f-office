@@ -111,6 +111,7 @@ fn sample_state() -> ChromeState {
         sync: SyncStatus::Saved,
         auto_save: None,
         agents: 1,
+        update_pill: None,
         drawing_font: Some("Intos CF".into()),
         format: sample_format(),
         has_selection: true,
@@ -3187,16 +3188,24 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
     }
 
     // The prompt text block is selectable (mouse drag + keyboard SelectAll/Copy) and read-only.
+    let popover_bounds = vcx
+        .debug_bounds("connect-agent-popover")
+        .expect("connect agent popover bounds");
+    assert_eq!(
+        popover_bounds.size.width,
+        px(560.0),
+        "wide desktop viewport uses full 560px Connect Agent popover width"
+    );
     let snippet_bounds = vcx
         .debug_bounds("agent-instructions-snippet")
         .expect("instructions snippet bounds");
     assert!(
-        snippet_bounds.size.height >= px(70.0),
-        "auto-growing monospaced prompt box must fit all wrapped lines (height={:?})",
+        snippet_bounds.size.height >= px(100.0),
+        "auto-growing monospaced prompt box must fit all 3 spaced paragraphs (height={:?})",
         snippet_bounds.size.height
     );
-    let expected_prompt = "Add this local stdio MCP server, named f-office:\n\
-         foffice mcp\n\
+    let expected_prompt = "Add this local stdio MCP server, named f-office:\n\n\
+         foffice mcp\n\n\
          Run `foffice mcp --help` or `foffice skill` if you need setup or usage instructions, then \
          ask me what document to work on.";
     let select_all_key = if cfg!(target_os = "macos") {
@@ -3287,8 +3296,8 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
         .expect("clipboard quoted instructions");
     assert_eq!(
         copied_quoted,
-        "Add this local stdio MCP server, named f-office:\n\
-         '/Applications/F Office.app/Contents/MacOS/foffice' mcp\n\
+        "Add this local stdio MCP server, named f-office:\n\n\
+         '/Applications/F Office.app/Contents/MacOS/foffice' mcp\n\n\
          Run `'/Applications/F Office.app/Contents/MacOS/foffice' mcp --help` or \
          `'/Applications/F Office.app/Contents/MacOS/foffice' skill` if you need setup or usage \
          instructions, then ask me what document to work on."
@@ -3334,6 +3343,39 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
     vcx.run_until_parked();
     assert!(!shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
 
+    // Narrow window viewport clamps the Connect Agent popover width inside the viewport edges.
+    let (narrow_shell, narrow_vcx) = cx.add_window_view(|window, cx| {
+        let mut desktop_config = ChromeConfig::full();
+        desktop_config.unified_titlebar = true;
+        desktop_config.in_app_connect_agent_popover = true;
+        let doc = cx.new(|cx| {
+            let mut doc = TestDoc::new(ALL_HOST, Vec::new(), cx);
+            doc.config = desktop_config;
+            doc.agent_info = AgentPopoverInfo {
+                agents: Vec::new(),
+                mcp_executable: "foffice".into(),
+                current_file_path: None,
+            };
+            doc
+        });
+        EditorShell::new(doc, window, cx)
+    });
+    let narrow_handle = gpui::VisualContext::window_handle(narrow_vcx);
+    narrow_vcx.simulate_window_resize(narrow_handle, gpui::size(px(400.0), px(700.0)));
+    narrow_shell.update_in(narrow_vcx, |shell, window, cx| {
+        shell.open_connect_agent_popover(window, cx);
+    });
+    narrow_vcx.run_until_parked();
+    narrow_vcx.refresh().expect("refresh narrow popover");
+    let narrow_bounds = narrow_vcx
+        .debug_bounds("connect-agent-popover")
+        .expect("narrow popover bounds");
+    assert!(
+        narrow_bounds.size.width <= px(376.0) && narrow_bounds.size.width >= px(240.0),
+        "narrow 400px viewport must clamp popover width to <= 376px (got {:?})",
+        narrow_bounds.size.width
+    );
+
     // Web config (`in_app_connect_agent_popover = false`) still forwards ConnectAgent to host.
     let (web_shell, web_doc, web_vcx) = open(cx, 1280.0, ALL_HOST);
     web_shell.update_in(web_vcx, |shell, window, cx| {
@@ -3345,5 +3387,53 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
         web_doc
             .read_with(web_vcx, |d, _| d.log.clone())
             .contains(&Command::Host(HostAction::ConnectAgent))
+    );
+}
+
+#[gpui::test]
+fn macos_native_menus_place_check_for_updates_in_app_menu_and_whats_new_in_help(
+    cx: &mut TestAppContext,
+) {
+    use f_office_editor::chrome::native_menus::build_macos_menus;
+    use f_office_editor::host::desktop::desktop_chrome_config_for;
+    use gpui::MenuItem;
+
+    let (_, _, vcx) = open(cx, 1280.0, ALL_HOST);
+    let mac_desktop = KeyHost {
+        os: OperatingSystem::Mac,
+        browser: false,
+    };
+    let desktop_cfg = desktop_chrome_config_for(true);
+
+    let menus = vcx.update(|_, cx| build_macos_menus(&|_| true, &desktop_cfg, mac_desktop, cx));
+
+    let app_menu = &menus[0];
+    let about_pos = app_menu.items.iter().position(
+        |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "About F-Office"),
+    );
+    let check_pos = app_menu.items.iter().position(
+        |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "Check for updates…"),
+    );
+    assert!(
+        about_pos.is_some() && check_pos.is_some() && about_pos < check_pos,
+        "macOS app menu must place Check for updates… right after About F-Office"
+    );
+
+    let help_menu = menus
+        .iter()
+        .find(|m| m.name.as_ref() == "Help")
+        .expect("Help menu present");
+    assert!(
+        help_menu.items.iter().any(
+            |item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "What's New")
+        ),
+        "Help menu must include What's New"
+    );
+    assert!(
+        !help_menu
+            .items
+            .iter()
+            .any(|item| matches!(item, MenuItem::Action { name, .. } if name.as_ref() == "Check for updates…")),
+        "Check for updates… must not be duplicated in Help on macOS"
     );
 }

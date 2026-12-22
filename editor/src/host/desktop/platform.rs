@@ -20,7 +20,7 @@ use gpui::App;
 use super::dialog;
 use super::print::{launch_print as system_launch_print, write_temp_print_pdf};
 use super::updater::{
-    InstallKind, UpdateCheckOutcome, check_for_update as system_check_for_update,
+    AvailableUpdate, InstallKind, UpdateCheckOutcome, check_for_update as system_check_for_update,
     current_install_kind, resolve_update_config,
 };
 
@@ -258,6 +258,12 @@ impl DesktopPlatform for SystemDesktopPlatform {
 pub enum TempUpdateBehavior {
     /// Report the running version as already up to date.
     UpToDate,
+    /// Report a verified available update for `install_kind` (used for offline NotifyOnly /
+    /// Automatic staging tests).
+    Available {
+        install_kind: InstallKind,
+        available: Box<AvailableUpdate>,
+    },
     /// Report a Linux package-manager install (`apt`/`dnf`).
     ManagedByPackageManager {
         /// Package manager label (`"apt"` or `"dnf"`).
@@ -522,6 +528,13 @@ impl DesktopPlatform for TempDesktopPlatform {
                 outcome: UpdateCheckOutcome::UpToDate {
                     current_version: current_version.to_owned(),
                 },
+            },
+            TempUpdateBehavior::Available {
+                install_kind,
+                available,
+            } => DesktopUpdateCheck::Checked {
+                install_kind,
+                outcome: UpdateCheckOutcome::Available(available),
             },
             TempUpdateBehavior::ManagedByPackageManager {
                 manager,

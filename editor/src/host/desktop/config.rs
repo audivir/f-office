@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use super::atomic::write_atomic;
 use crate::channel::Channel;
+pub use crate::chrome::UpdateMode;
 use crate::contract::{MeasurementUnit, ThemeMode, ZoomLevel};
 use crate::host::log_error;
 
@@ -201,6 +202,7 @@ pub struct DesktopConfig {
     pub theme: Option<ConfigTheme>,
     pub zoom: Option<ConfigZoom>,
     pub unit: Option<ConfigUnit>,
+    pub update_mode: UpdateMode,
     pub window_bounds: Option<SavedWindowBounds>,
     pub recent_files: Vec<String>,
 }
@@ -212,6 +214,7 @@ impl Default for DesktopConfig {
             theme: None,
             zoom: None,
             unit: None,
+            update_mode: UpdateMode::Automatic,
             window_bounds: None,
             recent_files: Vec::new(),
         }
@@ -510,8 +513,8 @@ mod tests {
 
     use super::{
         ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfig, DesktopConfigStore, MAX_RECENT_FILES,
-        SavedWindowBounds, abbreviate_parent_dir, config_dir_for_channel, config_dir_with,
-        format_modified_time,
+        SavedWindowBounds, UpdateMode, abbreviate_parent_dir, config_dir_for_channel,
+        config_dir_with, format_modified_time,
     };
     use crate::channel::Channel;
 
@@ -606,6 +609,7 @@ mod tests {
             cfg.theme = Some(ConfigTheme::Dark);
             cfg.zoom = Some(ConfigZoom::Percent(125));
             cfg.unit = Some(ConfigUnit::Centimeters);
+            cfg.update_mode = UpdateMode::NotifyOnly;
             cfg.window_bounds = Some(SavedWindowBounds {
                 x: 120.0,
                 y: 90.0,
@@ -622,11 +626,29 @@ mod tests {
         assert_eq!(reloaded.theme, Some(ConfigTheme::Dark));
         assert_eq!(reloaded.zoom, Some(ConfigZoom::Percent(125)));
         assert_eq!(reloaded.unit, Some(ConfigUnit::Centimeters));
+        assert_eq!(reloaded.update_mode, UpdateMode::NotifyOnly);
         assert_eq!(reloaded.window_bounds.map(|b| b.width), Some(1400.0));
         assert_eq!(reloaded.recent_files.len(), 2);
         assert!(reloaded.recent_files[0].ends_with("a.docx"));
         assert!(reloaded.recent_files[1].ends_with("b.docx"));
         assert_eq!(reloaded.existing_recent_files().len(), 2);
+
+        // Verify all 3 UpdateMode variants serialize & reload cleanly.
+        for mode in [
+            UpdateMode::Automatic,
+            UpdateMode::NotifyOnly,
+            UpdateMode::Off,
+        ] {
+            store.update(|cfg| cfg.update_mode = mode);
+            assert_eq!(DesktopConfig::load_from(&path).update_mode, mode);
+        }
+
+        // Legacy config JSON without `update_mode` defaults cleanly to Automatic.
+        fs::write(&path, r#"{"version": 1, "theme": "dark"}"#).expect("write legacy");
+        assert_eq!(
+            DesktopConfig::load_from(&path).update_mode,
+            UpdateMode::Automatic
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

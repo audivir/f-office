@@ -68,6 +68,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::write(&channel_out, channel_rs)
         .map_err(|err| format!("failed to write {}: {err}", channel_out.display()))?;
 
+    // 3. Bundle release notes from `CHANGELOG.md`.
+    let changelog_src = manifest_dir.join("../CHANGELOG.md");
+    println!("cargo:rerun-if-changed={}", changelog_src.display());
+    let changelog_text = fs::read_to_string(&changelog_src)
+        .map_err(|err| format!("failed to read {}: {err}", changelog_src.display()))?;
+    let changelog_out = out_dir.join("bundled_changelog.md");
+    fs::write(&changelog_out, changelog_text)
+        .map_err(|err| format!("failed to write {}: {err}", changelog_out.display()))?;
+
     Ok(())
 }
 

@@ -27,13 +27,11 @@ use super::atomic::write_atomic;
 use crate::channel::Channel;
 use crate::chrome::CustomItem;
 use crate::chrome::command_table::TopMenu;
+pub use crate::chrome::{CHECK_FOR_UPDATES_ITEM_ID, WHATS_NEW_ITEM_ID};
 use crate::host::log_error;
 
 /// Expected release manifest schema version.
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
-
-/// Custom menu item id registered by the desktop host under `Help -> Check for updates…`.
-pub const CHECK_FOR_UPDATES_ITEM_ID: &str = "checkForUpdates";
 
 /// Default HTTPS release manifest URL on `f-office.org` for [`Channel::CURRENT`].
 pub const DEFAULT_UPDATE_MANIFEST_URL: &str = Channel::CURRENT.update_manifest_url();
@@ -64,6 +62,17 @@ pub fn check_for_updates_item() -> CustomItem {
         id: SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID),
         menu: TopMenu::Help,
         label: SharedString::new_static("Check for updates…"),
+        key: None,
+    }
+}
+
+/// Builds the desktop-only `Help -> What's New` menu item.
+#[must_use]
+pub fn whats_new_item() -> CustomItem {
+    CustomItem {
+        id: SharedString::new_static(WHATS_NEW_ITEM_ID),
+        menu: TopMenu::Help,
+        label: SharedString::new_static("What's New"),
         key: None,
     }
 }
@@ -302,6 +311,7 @@ pub struct ReleaseArtifact {
 #[serde(rename_all = "snake_case")]
 enum SwapPhase {
     Staging,
+    Staged,
     Swapping,
     Committed,
 }
@@ -310,6 +320,16 @@ enum SwapPhase {
 struct UpdateStateRecord {
     phase: SwapPhase,
     target_version: String,
+}
+
+/// A cryptographically verified, health-checked update staged beside the running target using a
+/// `.new.noindex` suffix so macOS Spotlight ignores it until applied on Restart or Quit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StagedUpdate {
+    pub version: String,
+    pub notes: String,
+    pub installed_path: PathBuf,
+    pub staged_path: PathBuf,
 }
 
 /// Summary returned after an interrupted-update recovery pass.
@@ -439,25 +459,32 @@ fn parse_semver(version: &str) -> Option<ParsedSemver<'_>> {
     })
 }
 
+/// Compares two SemVer 2.0.0 version strings (`a` vs `b`), returning `None` if either is invalid.
+#[must_use]
+pub fn compare_semver(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let (pa, pb) = (parse_semver(a)?, parse_semver(b)?);
+    Some(
+        (
+            pa.major,
+            pa.minor,
+            pa.patch,
+            pa.prerelease.is_empty(),
+            &pa.prerelease,
+        )
+            .cmp(&(
+                pb.major,
+                pb.minor,
+                pb.patch,
+                pb.prerelease.is_empty(),
+                &pb.prerelease,
+            )),
+    )
+}
+
 /// Returns `true` when `candidate` is strictly newer than `current` per SemVer 2.0.0.
 #[must_use]
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    let (Some(cur), Some(cand)) = (parse_semver(current), parse_semver(candidate)) else {
-        return false;
-    };
-    (
-        cand.major,
-        cand.minor,
-        cand.patch,
-        cand.prerelease.is_empty(),
-        &cand.prerelease,
-    ) > (
-        cur.major,
-        cur.minor,
-        cur.patch,
-        cur.prerelease.is_empty(),
-        &cur.prerelease,
-    )
+    compare_semver(candidate, current) == Some(std::cmp::Ordering::Greater)
 }
 
 /// Returns the canonical manifest target key for the current OS and CPU architecture
@@ -711,7 +738,7 @@ fn probe_executable_for(target: &Path) -> PathBuf {
 }
 
 /// Stages either an extracted `.app` bundle (for `.tar.gz` archives / `.app` targets) or a
-/// standalone executable binary into `paths.staged_target`.
+/// standalone executable binary into `paths.staged_target` (`<parent>/.<name>.new.noindex`).
 fn stage_verified_payload(
     paths: &UpdatePaths,
     installed_path: &Path,
@@ -721,10 +748,51 @@ fn stage_verified_payload(
     let is_bundle_archive = artifact_url.ends_with(".tar.gz")
         || installed_path.extension().and_then(|e| e.to_str()) == Some("app");
     if is_bundle_archive {
-        extract_bundle_archive(artifact_bytes, &paths.staging_dir, &paths.staged_target)
+        fs::create_dir_all(&paths.staging_dir).map_err(|err| UpdateError::Io(err.to_string()))?;
+        let extracted = paths.staging_dir.join(&paths.target_name);
+        extract_bundle_archive(artifact_bytes, &paths.staging_dir, &extracted)?;
+        remove_path_if_exists(&paths.staged_target);
+        fs::rename(&extracted, &paths.staged_target).map_err(|err| {
+            UpdateError::Io(format!(
+                "could not move extracted bundle to {}: {err}",
+                paths.staged_target.display()
+            ))
+        })?;
+        remove_path_if_exists(&paths.staging_dir);
+        Ok(())
     } else {
+        remove_path_if_exists(&paths.staged_target);
         write_executable_staged_file(&paths.staged_target, artifact_bytes)
     }
+}
+
+/// Downloads the verified artifact for `available`, enforces strict Ed25519 + SHA-256 + size
+/// validation, probes `--self-check`, and stages it beside the installed target using the
+/// `.new.noindex` suffix so it can be applied atomically on Quit or Restart.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on package-manager installs, network errors, verification mismatches,
+/// health-check failures, or filesystem errors.
+pub fn download_and_stage_update(
+    available: &AvailableUpdate,
+    install_kind: &InstallKind,
+) -> Result<StagedUpdate, UpdateError> {
+    let Some(target_path) = install_kind.recovery_target() else {
+        return Err(UpdateError::Io(
+            "updates are managed by the system package manager".to_owned(),
+        ));
+    };
+    let artifact_bytes = fetch_url_bytes(&available.artifact.url, MAX_ARTIFACT_BYTES)?;
+    stage_verified_update(
+        target_path,
+        &available.current_version,
+        &available.platform_target,
+        &available.manifest_bytes,
+        &available.manifest_signature_hex,
+        &artifact_bytes,
+        &available.trusted_key,
+    )
 }
 
 /// Downloads the verified artifact for `available`, enforces strict Ed25519 + SHA-256 + size
@@ -738,21 +806,8 @@ pub fn download_and_install_update(
     available: &AvailableUpdate,
     install_kind: &InstallKind,
 ) -> Result<AppliedUpdate, UpdateError> {
-    let Some(target_path) = install_kind.recovery_target() else {
-        return Err(UpdateError::Io(
-            "updates are managed by the system package manager".to_owned(),
-        ));
-    };
-    let artifact_bytes = fetch_url_bytes(&available.artifact.url, MAX_ARTIFACT_BYTES)?;
-    apply_verified_update(
-        target_path,
-        &available.current_version,
-        &available.platform_target,
-        &available.manifest_bytes,
-        &available.manifest_signature_hex,
-        &artifact_bytes,
-        &available.trusted_key,
-    )
+    let staged = download_and_stage_update(available, install_kind)?;
+    commit_staged_update(&staged)
 }
 
 /// Spawns the newly installed version in a detached process so the user can restart cleanly.
@@ -875,11 +930,17 @@ pub fn verify_artifact(
 }
 
 /// Computes the sibling staging, backup, and state file paths beside `installed_path`.
+///
+/// Uses `.noindex` suffixes so macOS Spotlight never indexes staged or temporary backup `.app`
+/// bundles while an update is waiting to be applied on Quit or Restart.
 struct UpdatePaths {
+    target_name: String,
     staging_dir: PathBuf,
     staged_target: PathBuf,
     backup_path: PathBuf,
     state_path: PathBuf,
+    legacy_staging_dir: PathBuf,
+    legacy_backup_path: PathBuf,
 }
 
 impl UpdatePaths {
@@ -899,15 +960,20 @@ impl UpdatePaths {
                     installed_path.display()
                 ))
             })?;
-        let staging_dir = parent.join(format!(".{name}.update-staging"));
-        let staged_target = staging_dir.join(name);
-        let backup_path = parent.join(format!(".{name}.update-backup"));
+        let staging_dir = parent.join(format!(".{name}.update-staging.noindex"));
+        let staged_target = parent.join(format!(".{name}.new.noindex"));
+        let backup_path = parent.join(format!(".{name}.backup.noindex"));
         let state_path = parent.join(format!(".{name}.update-state.json"));
+        let legacy_staging_dir = parent.join(format!(".{name}.update-staging"));
+        let legacy_backup_path = parent.join(format!(".{name}.update-backup"));
         Ok(Self {
+            target_name: name.to_owned(),
             staging_dir,
             staged_target,
             backup_path,
             state_path,
+            legacy_staging_dir,
+            legacy_backup_path,
         })
     }
 }
@@ -935,8 +1001,10 @@ fn remove_path_if_exists(path: &Path) {
 /// Returns [`UpdateError::Io`] if restoring a missing target from backup fails.
 pub fn recover_interrupted_update(installed_path: &Path) -> Result<RecoveryAction, UpdateError> {
     let paths = UpdatePaths::for_target(installed_path)?;
-    let has_staging = paths.staging_dir.exists();
-    let has_backup = paths.backup_path.exists();
+    let has_staging = paths.staging_dir.exists()
+        || paths.staged_target.exists()
+        || paths.legacy_staging_dir.exists();
+    let has_backup = paths.backup_path.exists() || paths.legacy_backup_path.exists();
     let has_state = paths.state_path.exists();
 
     if !has_staging && !has_backup && !has_state {
@@ -944,18 +1012,30 @@ pub fn recover_interrupted_update(installed_path: &Path) -> Result<RecoveryActio
     }
 
     if !installed_path.exists() && has_backup {
-        fs::rename(&paths.backup_path, installed_path).map_err(|err| {
+        let backup = if paths.backup_path.exists() {
+            &paths.backup_path
+        } else {
+            &paths.legacy_backup_path
+        };
+        fs::rename(backup, installed_path).map_err(|err| {
             UpdateError::Io(format!(
                 "could not restore previous version from backup: {err}"
             ))
         })?;
         remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&paths.staged_target);
+        remove_path_if_exists(&paths.backup_path);
+        remove_path_if_exists(&paths.legacy_staging_dir);
+        remove_path_if_exists(&paths.legacy_backup_path);
         remove_path_if_exists(&paths.state_path);
         return Ok(RecoveryAction::RestoredPreviousVersion);
     }
 
     remove_path_if_exists(&paths.staging_dir);
+    remove_path_if_exists(&paths.staged_target);
     remove_path_if_exists(&paths.backup_path);
+    remove_path_if_exists(&paths.legacy_staging_dir);
+    remove_path_if_exists(&paths.legacy_backup_path);
     remove_path_if_exists(&paths.state_path);
     Ok(RecoveryAction::CleanedStaleArtifacts)
 }
@@ -1027,6 +1107,180 @@ fn write_executable_staged_file(path: &Path, bytes: &[u8]) -> Result<(), UpdateE
         .map_err(|err| UpdateError::Io(err.to_string()))
 }
 
+/// Verifies a signed manifest + downloaded payload, stages it beside `installed_path` with a
+/// `.new.noindex` suffix, and probes it with `health_check` WITHOUT modifying `installed_path`.
+///
+/// Call [`commit_staged_update_with`] (or [`commit_staged_update`]) on Restart or Quit to swap
+/// the verified staged payload into place atomically.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on any signature, checksum, version, health-check, or I/O failure,
+/// cleaning up staging files and leaving `installed_path` untouched.
+#[allow(clippy::too_many_arguments)]
+pub fn stage_verified_update_with<F>(
+    installed_path: &Path,
+    current_version: &str,
+    platform_target: &str,
+    manifest_bytes: &[u8],
+    manifest_signature_hex: &str,
+    artifact_bytes: &[u8],
+    trusted_key: &TrustedPublicKey,
+    mut health_check: F,
+) -> Result<StagedUpdate, UpdateError>
+where
+    F: FnMut(&Path) -> Result<(), UpdateError>,
+{
+    // 1. Recover any leftover state from an earlier interrupted run.
+    let _ = recover_interrupted_update(installed_path)?;
+
+    // 2. Cryptographically verify manifest, version, size, SHA-256, and artifact Ed25519 signature
+    //    BEFORE touching anything on disk.
+    let manifest = verify_manifest(manifest_bytes, manifest_signature_hex, trusted_key)?;
+    if !is_newer_version(current_version, &manifest.version) {
+        return Err(UpdateError::NotNewer {
+            current: current_version.to_owned(),
+            candidate: manifest.version,
+        });
+    }
+    let artifact = manifest
+        .artifacts
+        .get(platform_target)
+        .ok_or_else(|| UpdateError::UnsupportedPlatform(platform_target.to_owned()))?;
+    verify_artifact(artifact_bytes, artifact, trusted_key)?;
+
+    // 3. Stage the verified binary or `.app` bundle beside the installed target using `.new.noindex`.
+    let paths = UpdatePaths::for_target(installed_path)?;
+    write_state(&paths.state_path, SwapPhase::Staging, &manifest.version)?;
+    if let Err(err) = stage_verified_payload(&paths, installed_path, &artifact.url, artifact_bytes)
+    {
+        remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&paths.staged_target);
+        remove_path_if_exists(&paths.state_path);
+        return Err(err);
+    }
+
+    // 4. Health-check the staged target BEFORE marking it ready for Restart/Quit.
+    if let Err(err) = health_check(&paths.staged_target) {
+        remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&paths.staged_target);
+        remove_path_if_exists(&paths.state_path);
+        return Err(err);
+    }
+
+    write_state(&paths.state_path, SwapPhase::Staged, &manifest.version)?;
+    Ok(StagedUpdate {
+        version: manifest.version,
+        notes: manifest.notes,
+        installed_path: installed_path.to_path_buf(),
+        staged_path: paths.staged_target,
+    })
+}
+
+/// Stages a verified update using the default [`run_self_check_probe`] health check.
+///
+/// # Errors
+///
+/// See [`stage_verified_update_with`].
+pub fn stage_verified_update(
+    installed_path: &Path,
+    current_version: &str,
+    platform_target: &str,
+    manifest_bytes: &[u8],
+    manifest_signature_hex: &str,
+    artifact_bytes: &[u8],
+    trusted_key: &TrustedPublicKey,
+) -> Result<StagedUpdate, UpdateError> {
+    stage_verified_update_with(
+        installed_path,
+        current_version,
+        platform_target,
+        manifest_bytes,
+        manifest_signature_hex,
+        artifact_bytes,
+        trusted_key,
+        run_self_check_probe,
+    )
+}
+
+/// Atomically swaps a previously staged `.new.noindex` update into `staged.installed_path`,
+/// verifying post-swap health with `health_check` and rolling back immediately on failure.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] if the staged target is missing, renaming fails, or post-swap
+/// verification fails (restoring the prior working version in every failure case).
+pub fn commit_staged_update_with<F>(
+    staged: &StagedUpdate,
+    mut health_check: F,
+) -> Result<AppliedUpdate, UpdateError>
+where
+    F: FnMut(&Path) -> Result<(), UpdateError>,
+{
+    let installed_path = staged.installed_path.as_path();
+    if !staged.staged_path.exists() {
+        return Err(UpdateError::Io(format!(
+            "staged update missing at {}",
+            staged.staged_path.display()
+        )));
+    }
+    let paths = UpdatePaths::for_target(installed_path)?;
+
+    // Atomic swap: move old working version to backup, move `.new.noindex` staged version in.
+    write_state(&paths.state_path, SwapPhase::Swapping, &staged.version)?;
+    let had_previous = installed_path.exists();
+    if had_previous && let Err(err) = fs::rename(installed_path, &paths.backup_path) {
+        remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&staged.staged_path);
+        remove_path_if_exists(&paths.state_path);
+        return Err(UpdateError::Io(format!(
+            "could not move current version to backup: {err}"
+        )));
+    }
+
+    if let Err(err) = fs::rename(&staged.staged_path, installed_path) {
+        if had_previous && paths.backup_path.exists() {
+            let _ = fs::rename(&paths.backup_path, installed_path);
+        }
+        remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&staged.staged_path);
+        remove_path_if_exists(&paths.state_path);
+        return Err(UpdateError::Io(format!(
+            "could not move staged update into place: {err}"
+        )));
+    }
+
+    // Verify the newly installed target starts cleanly; roll back immediately on failure.
+    if let Err(err) = health_check(installed_path) {
+        remove_path_if_exists(installed_path);
+        if had_previous && paths.backup_path.exists() {
+            let _ = fs::rename(&paths.backup_path, installed_path);
+        }
+        remove_path_if_exists(&paths.staging_dir);
+        remove_path_if_exists(&paths.state_path);
+        return Err(err);
+    }
+
+    let _ = write_state(&paths.state_path, SwapPhase::Committed, &staged.version);
+    remove_path_if_exists(&paths.staging_dir);
+    remove_path_if_exists(&paths.backup_path);
+    remove_path_if_exists(&paths.state_path);
+
+    Ok(AppliedUpdate {
+        version: staged.version.clone(),
+        installed_path: installed_path.to_path_buf(),
+    })
+}
+
+/// Commits a staged update using the default [`run_self_check_probe`] post-swap check.
+///
+/// # Errors
+///
+/// See [`commit_staged_update_with`].
+pub fn commit_staged_update(staged: &StagedUpdate) -> Result<AppliedUpdate, UpdateError> {
+    commit_staged_update_with(staged, run_self_check_probe)
+}
+
 /// Verifies a signed manifest + downloaded binary payload, stages it beside `installed_path`,
 /// probes it with `health_check`, atomically swaps it in while keeping the prior working version
 /// as backup, verifies post-swap health (rolling back on failure), and cleans up.
@@ -1050,84 +1304,17 @@ pub fn apply_verified_update_with<F>(
 where
     F: FnMut(&Path) -> Result<(), UpdateError>,
 {
-    // 1. Recover any leftover state from an earlier interrupted run.
-    let _ = recover_interrupted_update(installed_path)?;
-
-    // 2. Cryptographically verify manifest, version, size, SHA-256, and artifact Ed25519 signature
-    //    BEFORE touching anything on disk.
-    let manifest = verify_manifest(manifest_bytes, manifest_signature_hex, trusted_key)?;
-    if !is_newer_version(current_version, &manifest.version) {
-        return Err(UpdateError::NotNewer {
-            current: current_version.to_owned(),
-            candidate: manifest.version,
-        });
-    }
-    let artifact = manifest
-        .artifacts
-        .get(platform_target)
-        .ok_or_else(|| UpdateError::UnsupportedPlatform(platform_target.to_owned()))?;
-    verify_artifact(artifact_bytes, artifact, trusted_key)?;
-
-    // 3. Stage the verified binary or `.app` bundle beside the installed target on the same fs.
-    let paths = UpdatePaths::for_target(installed_path)?;
-    write_state(&paths.state_path, SwapPhase::Staging, &manifest.version)?;
-    fs::create_dir_all(&paths.staging_dir).map_err(|err| UpdateError::Io(err.to_string()))?;
-    if let Err(err) = stage_verified_payload(&paths, installed_path, &artifact.url, artifact_bytes)
-    {
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&paths.state_path);
-        return Err(err);
-    }
-
-    // 4. Health-check the staged binary BEFORE touching the installed working version.
-    if let Err(err) = health_check(&paths.staged_target) {
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&paths.state_path);
-        return Err(err);
-    }
-
-    // 5. Atomic swap: move old working version to backup, move staged version into place.
-    write_state(&paths.state_path, SwapPhase::Swapping, &manifest.version)?;
-    let had_previous = installed_path.exists();
-    if had_previous && let Err(err) = fs::rename(installed_path, &paths.backup_path) {
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&paths.state_path);
-        return Err(UpdateError::Io(format!(
-            "could not move current version to backup: {err}"
-        )));
-    }
-
-    if let Err(err) = fs::rename(&paths.staged_target, installed_path) {
-        if had_previous && paths.backup_path.exists() {
-            let _ = fs::rename(&paths.backup_path, installed_path);
-        }
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&paths.state_path);
-        return Err(UpdateError::Io(format!(
-            "could not move staged update into place: {err}"
-        )));
-    }
-
-    // 6. Verify the newly installed target starts cleanly; roll back immediately on failure.
-    if let Err(err) = health_check(installed_path) {
-        remove_path_if_exists(installed_path);
-        if had_previous && paths.backup_path.exists() {
-            let _ = fs::rename(&paths.backup_path, installed_path);
-        }
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&paths.state_path);
-        return Err(err);
-    }
-
-    let _ = write_state(&paths.state_path, SwapPhase::Committed, &manifest.version);
-    remove_path_if_exists(&paths.staging_dir);
-    remove_path_if_exists(&paths.backup_path);
-    remove_path_if_exists(&paths.state_path);
-
-    Ok(AppliedUpdate {
-        version: manifest.version,
-        installed_path: installed_path.to_path_buf(),
-    })
+    let staged = stage_verified_update_with(
+        installed_path,
+        current_version,
+        platform_target,
+        manifest_bytes,
+        manifest_signature_hex,
+        artifact_bytes,
+        trusted_key,
+        &mut health_check,
+    )?;
+    commit_staged_update_with(&staged, health_check)
 }
 
 /// Applies a verified update using the default [`run_self_check_probe`] health check.
@@ -1910,6 +2097,78 @@ mod tests {
         assert_eq!(run_version(&bin_path), "f-office 0.12.4");
 
         stop.store(true, Ordering::Relaxed);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn silent_staging_uses_new_noindex_suffix_and_applies_atomically_on_quit() {
+        use super::{commit_staged_update, stage_verified_update};
+
+        let root = temp_dir("stage-noindex");
+        let bin_path = root.join("F-Office.app");
+        // Exercise standalone script target with `.new.noindex` sibling name.
+        let exe_path = root.join("f-office-desktop");
+        write_executable_script(
+            &exe_path,
+            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.0; else echo f-office 0.13.0; fi\n",
+        );
+
+        let bundle_paths = UpdatePaths::for_target(&bin_path).expect("bundle paths");
+        assert_eq!(
+            bundle_paths
+                .staged_target
+                .file_name()
+                .and_then(|n| n.to_str()),
+            Some(".F-Office.app.new.noindex"),
+            "staged macOS bundle must carry .new.noindex suffix so Spotlight ignores it"
+        );
+        assert!(
+            bundle_paths
+                .backup_path
+                .to_string_lossy()
+                .ends_with(".noindex")
+        );
+
+        let (signing, trusted) = test_keypair(0x5A);
+        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.1; else echo f-office 0.13.1; fi\n";
+        let (manifest_bytes, manifest_sig) = sign_release_for_channel(
+            &signing,
+            Channel::CURRENT,
+            "0.13.1",
+            "linux-x86_64",
+            v2_bytes,
+            "- Faster tables",
+        );
+
+        // Stage silently: installed binary MUST stay on 0.13.0 while .new.noindex exists beside it.
+        let staged = stage_verified_update(
+            &exe_path,
+            "0.13.0",
+            "linux-x86_64",
+            &manifest_bytes,
+            &manifest_sig,
+            v2_bytes,
+            &trusted,
+        )
+        .expect("stage update cleanly");
+        assert_eq!(staged.version, "0.13.1");
+        assert_eq!(staged.notes, "- Faster tables");
+        assert!(
+            staged
+                .staged_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".new.noindex"))
+        );
+        assert!(staged.staged_path.exists());
+        assert_eq!(run_version(&exe_path), "f-office 0.13.0");
+
+        // Commit on quit / restart: swaps .new.noindex into place atomically and cleans up.
+        let applied = commit_staged_update(&staged).expect("commit staged update");
+        assert_eq!(applied.version, "0.13.1");
+        assert_eq!(run_version(&exe_path), "f-office 0.13.1");
+        assert!(!staged.staged_path.exists());
+
         let _ = fs::remove_dir_all(&root);
     }
 }

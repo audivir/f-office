@@ -13,6 +13,7 @@
 //! chrome draws them. A control whose command the view or its host does not support is not drawn,
 //! and its key is not bound.
 
+mod about_dialog;
 pub mod browser_keys;
 mod cached_bars;
 pub mod command;
@@ -35,6 +36,11 @@ pub mod table_picker;
 mod toast;
 pub mod toolbar;
 mod word_count_pill;
+
+pub use about_dialog::{
+    AboutDialogView, AboutUpdatesSnapshot, CHECK_FOR_UPDATES_ITEM_ID, ReleaseHighlight,
+    ReleaseSection, UpdateMode, UpdatePillKind, UpdateStatus, WHATS_NEW_ITEM_ID,
+};
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -92,6 +98,10 @@ pub struct ChromeConfig {
     /// button (`HostAction::ConnectAgent`) to show live connected MCP agents and local setup
     /// commands. Always `false` for web / embedded builds.
     pub in_app_connect_agent_popover: bool,
+    /// Desktop in-app About, Updates & What's New dialog + quiet top-bar update pill: intercepts
+    /// `About`, `Check for updates…`, and `What's New` and shows the quiet update pill when an
+    /// update is available or ready to restart. Always `false` for web / embedded builds.
+    pub in_app_about_and_updates: bool,
     /// The commands that the chrome does not offer: no menu item, no toolbar control, no key.
     hidden_commands: Vec<Command>,
     /// The families whose commands the chrome does not offer ([`command::FAMILIES`]).
@@ -136,6 +146,7 @@ impl ChromeConfig {
             unified_titlebar: false,
             in_app_documents_panel: false,
             in_app_connect_agent_popover: false,
+            in_app_about_and_updates: false,
             hidden_commands: Vec::new(),
             hidden_families: Vec::new(),
             custom_items: Vec::new(),
@@ -358,6 +369,9 @@ pub struct ChromeState {
     pub auto_save: Option<bool>,
     /// The number of agents connected to the document.
     pub agents: usize,
+    /// Quiet desktop header update pill state (`Available` or `ReadyToRestart`), always `None` on
+    /// web / embedded builds.
+    pub update_pill: Option<UpdatePillKind>,
     /// The family whose face draws the selection's font family: the family itself, or the
     /// stand-in that draws it, such as Arimo CF for Arial; none when the selection has no one
     /// family or no face draws it.
@@ -543,6 +557,32 @@ pub trait ChromeTarget: Render + Focusable {
     fn agent_popover_info(&self, _cx: &App) -> AgentPopoverInfo {
         AgentPopoverInfo::default()
     }
+
+    /// Returns the desktop About, Updates & What's New dialog snapshot.
+    fn about_updates_snapshot(&self, _cx: &App) -> AboutUpdatesSnapshot {
+        AboutUpdatesSnapshot::default()
+    }
+
+    /// Persists a new desktop update mode (`Automatic` / `NotifyOnly` / `Off`).
+    fn set_update_mode(&mut self, _mode: UpdateMode, _cx: &mut Context<Self>) {}
+
+    /// Triggers an on-demand signed desktop update check.
+    fn check_for_updates_now(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Downloads and stages the currently available desktop update.
+    fn download_available_update(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Applies the staged `.new.noindex` update and restarts the desktop application.
+    fn restart_to_apply_update(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+
+    /// Marks the current version's What's New release notes as presented.
+    fn mark_whats_new_presented(&mut self, _cx: &mut Context<Self>) {}
+
+    /// Returns `true` once on the first window after a desktop upgrade so What's New opens
+    /// automatically once per upgrade (never on a fresh install).
+    fn take_pending_whats_new(&mut self, _cx: &mut Context<Self>) -> bool {
+        false
+    }
 }
 
 /// Reads the view's state for the chrome.
@@ -571,6 +611,20 @@ type RecentClearer = Rc<dyn Fn(&mut App)>;
 type FolderLister = Rc<dyn Fn(Option<&str>, &App) -> FolderListing>;
 /// Reads live Connect Agent popover data from the host.
 type AgentInfoReader = Rc<dyn Fn(&App) -> AgentPopoverInfo>;
+/// Reads the desktop About & Updates snapshot from the host.
+type AboutUpdatesReader = Rc<dyn Fn(&App) -> AboutUpdatesSnapshot>;
+/// Persists a new desktop update mode.
+type UpdateModeSetter = Rc<dyn Fn(UpdateMode, &mut App)>;
+/// Triggers an on-demand desktop update check.
+type UpdateCheckTrigger = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Triggers downloading and staging an available desktop update.
+type UpdateDownloadTrigger = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Triggers committing a staged update and restarting the desktop app.
+type UpdateRestartTrigger = Rc<dyn Fn(&mut Window, &mut App)>;
+/// Marks What's New as presented for the current version.
+type WhatsNewPresenter = Rc<dyn Fn(&mut App)>;
+/// Consumes any one-shot post-upgrade What's New trigger.
+type PendingWhatsNewTaker = Rc<dyn Fn(&mut App) -> bool>;
 
 /// The document view behind one type-free handle.
 #[derive(Clone)]
@@ -590,6 +644,13 @@ struct Target {
     clear_recent: RecentClearer,
     list_folder: FolderLister,
     agent_popover_info: AgentInfoReader,
+    about_updates_snapshot: AboutUpdatesReader,
+    set_update_mode: UpdateModeSetter,
+    check_for_updates: UpdateCheckTrigger,
+    download_update: UpdateDownloadTrigger,
+    restart_to_update: UpdateRestartTrigger,
+    mark_whats_new_presented: WhatsNewPresenter,
+    take_pending_whats_new: PendingWhatsNewTaker,
     /// What the chrome draws and offers, which stays as it was when the window opened.
     config: Rc<ChromeConfig>,
 }
@@ -697,6 +758,48 @@ impl Target {
             let entity = entity.clone();
             Rc::new(move |cx: &App| entity.read(cx).agent_popover_info(cx))
         };
+        let about_updates_snapshot = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &App| entity.read(cx).about_updates_snapshot(cx))
+        };
+        let set_update_mode = {
+            let entity = entity.clone();
+            Rc::new(move |mode: UpdateMode, cx: &mut App| {
+                entity.update(cx, |target, cx| target.set_update_mode(mode, cx));
+            })
+        };
+        let check_for_updates = {
+            let entity = entity.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| target.check_for_updates_now(window, cx));
+            })
+        };
+        let download_update = {
+            let entity = entity.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| {
+                    target.download_available_update(window, cx)
+                });
+            })
+        };
+        let restart_to_update = {
+            let entity = entity.clone();
+            Rc::new(move |window: &mut Window, cx: &mut App| {
+                entity.update(cx, |target, cx| target.restart_to_apply_update(window, cx));
+            })
+        };
+        let mark_whats_new_presented = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |target, cx| target.mark_whats_new_presented(cx));
+            })
+        };
+        let take_pending_whats_new = {
+            let entity = entity.clone();
+            Rc::new(move |cx: &mut App| {
+                entity.update(cx, |target, cx| target.take_pending_whats_new(cx))
+            })
+        };
         Target {
             view: entity.into(),
             focus,
@@ -713,6 +816,13 @@ impl Target {
             clear_recent,
             list_folder,
             agent_popover_info,
+            about_updates_snapshot,
+            set_update_mode,
+            check_for_updates,
+            download_update,
+            restart_to_update,
+            mark_whats_new_presented,
+            take_pending_whats_new,
             config,
         }
     }
@@ -789,6 +899,7 @@ pub struct EditorShell {
     dialogs: dialogs::DialogsState,
     documents_panel: documents_panel::DocumentsPanelState,
     connect_agent_popover: connect_agent_popover::ConnectAgentPopoverState,
+    about_dialog: about_dialog::AboutDialogState,
     toast: toast::ToastState,
     bars: cached_bars::CachedBars,
     /// State computed in `target_changed` and consumed once by the immediately following `render`
@@ -831,6 +942,7 @@ impl EditorShell {
         let dialogs = dialogs::DialogsState::new(window, cx);
         let documents_panel = documents_panel::DocumentsPanelState::new(cx);
         let connect_agent_popover = connect_agent_popover::ConnectAgentPopoverState::new(cx);
+        let about_dialog = about_dialog::AboutDialogState::new(cx);
         let toolbar_top_margin = toolbar_top_margin_for(&target_handle.config, &state);
         let bars = cached_bars::CachedBars::new(shell_weak, &state, toolbar_top_margin, cx);
         let mut shell = EditorShell {
@@ -847,6 +959,7 @@ impl EditorShell {
             dialogs,
             documents_panel,
             connect_agent_popover,
+            about_dialog,
             toast: toast::ToastState::default(),
             bars,
             cached_state: None,
@@ -854,6 +967,10 @@ impl EditorShell {
         };
         shell.dialog_changed(&state, window, cx);
         shell.toast_changed(&state, window, cx);
+        if shell.target.config.in_app_about_and_updates && (shell.target.take_pending_whats_new)(cx)
+        {
+            shell.open_about_dialog(AboutDialogView::WhatsNew, window, cx);
+        }
         shell
     }
 
@@ -1018,6 +1135,25 @@ impl EditorShell {
                 }
                 None
             }
+            Command::Host(HostAction::About) if self.target.config.in_app_about_and_updates => {
+                self.open_about_dialog(AboutDialogView::About, window, cx);
+                None
+            }
+            Command::Custom(id)
+                if self.target.config.in_app_about_and_updates
+                    && id.as_ref() == CHECK_FOR_UPDATES_ITEM_ID =>
+            {
+                self.open_about_dialog(AboutDialogView::About, window, cx);
+                (self.target.check_for_updates)(window, cx);
+                None
+            }
+            Command::Custom(id)
+                if self.target.config.in_app_about_and_updates
+                    && id.as_ref() == WHATS_NEW_ITEM_ID =>
+            {
+                self.open_about_dialog(AboutDialogView::WhatsNew, window, cx);
+                None
+            }
             command => (self.target.run)(command, window, cx),
         }
     }
@@ -1118,6 +1254,7 @@ impl EditorShell {
         if dialogs::is_modal(self.dialog)
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
+            || self.about_dialog.popover().is_open()
         {
             cx.propagate();
             return;
@@ -1161,6 +1298,7 @@ impl EditorShell {
             || dialogs::is_modal(self.dialog)
             || self.documents_panel.popover().is_open()
             || self.connect_agent_popover.popover().is_open()
+            || self.about_dialog.popover().is_open()
         {
             return;
         }
@@ -1176,6 +1314,7 @@ impl EditorShell {
             || self.dialogs.has_focus(window, cx)
             || self.documents_panel.popover().has_focus(window, cx)
             || self.connect_agent_popover.popover().has_focus(window, cx)
+            || self.about_dialog.popover().has_focus(window, cx)
     }
 }
 
@@ -1264,6 +1403,9 @@ impl Render for EditorShell {
         }
         if self.connect_agent_popover.popover().is_open() {
             root = root.child(self.render_connect_agent_popover(window, cx));
+        }
+        if self.about_dialog.popover().is_open() {
+            root = root.child(self.render_about_dialog(cx));
         }
         root
     }
@@ -1472,4 +1614,58 @@ fn refresh_native_menus_now<T: ChromeTarget>(target: &Entity<T>, cx: &mut App) {
         cx,
     );
     install_keys_and_menus(Vec::new(), Some(menus), cx);
+}
+
+#[cfg(test)]
+pub(super) fn test_chrome_state(title: &str, path: Option<&str>) -> ChromeState {
+    use command::{Margins, Rgb, Twips};
+
+    ChromeState {
+        title: title.to_owned().into(),
+        sync: SyncStatus::Local {
+            path: path.map(str::to_owned),
+            modified: false,
+        },
+        auto_save: Some(false),
+        agents: 0,
+        update_pill: None,
+        drawing_font: None,
+        format: SelectionFormat::default(),
+        has_selection: false,
+        selection: None,
+        find_seed: None,
+        in_table: false,
+        cell_size: None,
+        can_undo: false,
+        can_redo: false,
+        has_copied_formatting: false,
+        view: EditorViewState::default(),
+        fonts: FontChoices::default(),
+        theme_colors: ThemeColors([Rgb(0); 10]),
+        ruler: RulerGeometry {
+            unit: crate::contract::MeasurementUnit::Inches,
+            page_left: 0.0,
+            page_top: 0.0,
+            scale: 96.0 / 1440.0,
+            page_width: Twips(12240),
+            page_height: Twips(15840),
+            margins: Margins {
+                left: Twips(1440),
+                right: Twips(1440),
+                top: Twips(1440),
+                bottom: Twips(1440),
+            },
+            indents: None,
+            tab_stops: Vec::new(),
+        },
+        page_setup: PageSetup::default(),
+        find: FindStatus::default(),
+        words: WordCountStatus::default(),
+        pages: PageStatus::default(),
+        link_text: String::new(),
+        link_range: None,
+        selection_bounds: None,
+        link_bounds: None,
+        refusal: None,
+    }
 }

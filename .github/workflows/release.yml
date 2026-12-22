@@ -960,7 +960,11 @@ jobs:
           import re, sys
           ver, out_path = sys.argv[1], sys.argv[2]
           text = open("CHANGELOG.md", encoding="utf-8").read()
-          m = re.search(rf"^## \[{re.escape(ver)}\] - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          m = re.search(
+              rf"^## (?:\[{re.escape(ver)}\]|v?{re.escape(ver)})(?: - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}})?\s*\n(.*?)(?=^## |\n\[[^\]]+\]:\s*http|\Z)",
+              text,
+              re.M | re.S,
+          )
           notes = m.group(1).strip() if m else ""
           open(out_path, "w", encoding="utf-8").write(notes)
           PY

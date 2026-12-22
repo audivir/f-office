@@ -19,7 +19,7 @@ use super::command_table::{
     ClearRecentFiles, OpenRecentFile, Quit, RunCommand, TopMenu, row, rows, submenu_label,
 };
 use super::menus::recent_menu_label;
-use super::{ChromeConfig, RecentDocument};
+use super::{CHECK_FOR_UPDATES_ITEM_ID, ChromeConfig, RecentDocument};
 use crate::channel::Channel;
 use crate::clipboard::PasteKind;
 use crate::contract::{EditorCommand, HostAction};
@@ -63,7 +63,7 @@ pub fn build_macos_menus_with_recent(
     cx: &App,
 ) -> Vec<Menu> {
     let mut menus = Vec::with_capacity(TopMenu::ALL.len() + 1);
-    if let Some(app_menu) = build_app_menu(available, host, cx) {
+    if let Some(app_menu) = build_app_menu(available, config, host, cx) {
         menus.push(app_menu);
     }
     for top in TopMenu::ALL {
@@ -90,9 +90,14 @@ fn channel_app_label(label: SharedString) -> SharedString {
     label
 }
 
-/// Builds the `F-Office` (or `F-Office Preview`) macOS application menu (`About …`, `Services`,
-/// `Quit …`), matching Word for Mac's application menu order.
-fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App) -> Option<Menu> {
+/// Builds the `F-Office` (or `F-Office Preview`) macOS application menu (`About …`,
+/// `Check for updates…`, `Services`, `Quit …`), matching Word for Mac's application menu order.
+fn build_app_menu(
+    available: &dyn Fn(&Command) -> bool,
+    config: &ChromeConfig,
+    host: KeyHost,
+    cx: &App,
+) -> Option<Menu> {
     let mut items = Vec::new();
     let about_cmd = Command::Host(HostAction::About);
     if let Some(about_row) = row(&about_cmd)
@@ -103,6 +108,16 @@ fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App)
             channel_app_label(about_row.localized_label(cx)),
             RunCommand(about_cmd),
         ));
+    }
+
+    if let Some(check_item) = config.custom_item(CHECK_FOR_UPDATES_ITEM_ID) {
+        let check_cmd = Command::Custom(check_item.id.clone());
+        if available(&check_cmd) {
+            items.push(MenuItem::action(
+                check_item.label.clone(),
+                RunCommand(check_cmd),
+            ));
+        }
     }
 
     if !items.is_empty() {
@@ -153,6 +168,10 @@ fn top_menu_entries(
         .collect();
 
     for item in config.custom_items().iter().filter(|item| item.menu == top) {
+        // On macOS, Check for updates… lives right under About in the F-Office application menu.
+        if item.id.as_ref() == CHECK_FOR_UPDATES_ITEM_ID {
+            continue;
+        }
         entries.push(NativeEntry {
             command: Command::Custom(item.id.clone()),
             label: item.label.clone(),

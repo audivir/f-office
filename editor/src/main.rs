@@ -101,6 +101,11 @@ fn main() -> anyhow::Result<()> {
 
     app.run(move |cx| {
         f_office_editor::host::desktop::init_desktop_app(cx);
+        f_office_editor::host::desktop::update_controller::start_background_update_scheduler(
+            config.clone(),
+            std::sync::Arc::new(f_office_editor::host::desktop::platform::SystemDesktopPlatform),
+            cx,
+        );
 
         // Drain any files delivered by macOS `on_open_urls` during cold launch before deciding
         // whether to open a default blank Document1.

@@ -30,14 +30,26 @@ use super::{AgentPopoverInfo, ConnectedAgentInfo, EditorShell, PopoverFocus, sur
 use crate::i18n::{Catalog, MessageKey, t};
 use crate::theme::{ChromeTheme, Token, size};
 
-/// Popover width in logical pixels (matches `documents_panel.rs`).
-const POPOVER_WIDTH: f32 = 380.0;
+/// Preferred popover width in logical pixels (wide enough for the 3-paragraph MCP prompt
+/// without cramped wrapping, clamped against narrow window viewports).
+const POPOVER_WIDTH: f32 = 560.0;
+
+/// Minimum popover width in logical pixels when clamping against very narrow windows.
+const POPOVER_MIN_WIDTH: f32 = 240.0;
 
 /// Maximum popover height in logical pixels.
 const POPOVER_MAX_HEIGHT: f32 = 520.0;
 
 /// Horizontal margin from the window edge when anchored under the top-right header CTA.
 const POPOVER_EDGE_INSET: f32 = 12.0;
+
+/// Computes the Connect Agent popover width clamped to the window viewport with horizontal edge
+/// insets so it never overflows narrow windows.
+#[must_use]
+pub(super) fn popover_width_for(viewport_width: f32) -> f32 {
+    let available = (viewport_width - 2.0 * POPOVER_EDGE_INSET).max(POPOVER_MIN_WIDTH);
+    POPOVER_WIDTH.min(available)
+}
 
 /// First line of the unified copyable agent instruction block.
 const INSTRUCTIONS_BEFORE: &str = "Add this local stdio MCP server, named f-office:";
@@ -113,11 +125,11 @@ pub(super) fn instructions_after_line(foffice_cmd: &str) -> String {
     )
 }
 
-/// Formats the unified 3-line instruction block copied into any agent.
+/// Formats the unified 3-paragraph instruction block copied into any agent.
 #[must_use]
 pub(super) fn agent_instructions(foffice_cmd: &str) -> String {
     format!(
-        "{INSTRUCTIONS_BEFORE}\n{}\n{}",
+        "{INSTRUCTIONS_BEFORE}\n\n{}\n\n{}",
         mcp_command_line(foffice_cmd),
         instructions_after_line(foffice_cmd)
     )
@@ -209,7 +221,7 @@ impl EditorShell {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .soft_wrap(true)
-                .auto_grow(4, 12)
+                .auto_grow(6, 14)
                 .default_value(text.clone())
         });
         self.connect_agent_popover.instructions_input = Some(input.clone());
@@ -232,6 +244,7 @@ impl EditorShell {
         } else {
             size::HEADER + 4.0
         };
+        let popover_width = popover_width_for(f32::from(window.viewport_size().width));
 
         let header = self.render_agent_popover_header(rtl, cx);
         let instructions_section =
@@ -269,7 +282,7 @@ impl EditorShell {
             .on_action(cx.listener(|shell, _: &Cancel, window, cx| {
                 shell.close_connect_agent_popover(window, cx);
             }))
-            .w(px(POPOVER_WIDTH))
+            .w(px(popover_width))
             .max_h(px(POPOVER_MAX_HEIGHT))
             .rounded(px(12.0))
             .shadow_lg()
@@ -554,16 +567,25 @@ impl EditorShell {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::{
-        ConnectedAgentInfo, agent_activity_subtitle, agent_instructions, mcp_command_line,
+        ConnectedAgentInfo, POPOVER_EDGE_INSET, POPOVER_MIN_WIDTH, POPOVER_WIDTH,
+        agent_activity_subtitle, agent_instructions, mcp_command_line, popover_width_for,
         shell_quote,
     };
+
+    #[test]
+    fn popover_width_clamps_to_narrow_viewports_with_safe_minimum() {
+        assert_eq!(popover_width_for(1280.0), POPOVER_WIDTH);
+        assert_eq!(popover_width_for(600.0), POPOVER_WIDTH);
+        assert_eq!(popover_width_for(400.0), 400.0 - 2.0 * POPOVER_EDGE_INSET);
+        assert_eq!(popover_width_for(220.0), POPOVER_MIN_WIDTH);
+    }
 
     #[test]
     fn instructions_format_cleanly_for_path_bundled_and_quoted_executables() {
         assert_eq!(
             agent_instructions("foffice"),
-            "Add this local stdio MCP server, named f-office:\n\
-             foffice mcp\n\
+            "Add this local stdio MCP server, named f-office:\n\n\
+             foffice mcp\n\n\
              Run `foffice mcp --help` or `foffice skill` if you need setup or usage instructions, \
              then ask me what document to work on."
         );
@@ -572,8 +594,8 @@ mod tests {
         let bundled = "/Applications/F-Office.app/Contents/MacOS/foffice";
         assert_eq!(
             agent_instructions(bundled),
-            "Add this local stdio MCP server, named f-office:\n\
-             /Applications/F-Office.app/Contents/MacOS/foffice mcp\n\
+            "Add this local stdio MCP server, named f-office:\n\n\
+             /Applications/F-Office.app/Contents/MacOS/foffice mcp\n\n\
              Run `/Applications/F-Office.app/Contents/MacOS/foffice mcp --help` or \
              `/Applications/F-Office.app/Contents/MacOS/foffice skill` if you need setup or usage \
              instructions, then ask me what document to work on."
@@ -586,8 +608,8 @@ mod tests {
         );
         assert_eq!(
             agent_instructions(spaced),
-            "Add this local stdio MCP server, named f-office:\n\
-             '/Applications/F Office.app/Contents/MacOS/foffice' mcp\n\
+            "Add this local stdio MCP server, named f-office:\n\n\
+             '/Applications/F Office.app/Contents/MacOS/foffice' mcp\n\n\
              Run `'/Applications/F Office.app/Contents/MacOS/foffice' mcp --help` or \
              `'/Applications/F Office.app/Contents/MacOS/foffice' skill` if you need setup or \
              usage instructions, then ask me what document to work on."

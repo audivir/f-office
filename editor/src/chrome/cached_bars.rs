@@ -13,7 +13,7 @@ use gpui::{
 
 use super::palette::ThemeColors;
 use super::rulers::RulerGeometry;
-use super::{ChromeState, EditorShell, FontChoices, toolbar};
+use super::{ChromeState, EditorShell, FontChoices, UpdatePillKind, toolbar};
 use crate::contract::{EditorViewState, SelectionFormat, SyncStatus, ThemeMode};
 use crate::theme::size;
 
@@ -76,6 +76,7 @@ struct HeaderKey {
     sync: SyncStatus,
     auto_save: Option<bool>,
     agents: usize,
+    update_pill: Option<UpdatePillKind>,
     in_table: bool,
     has_selection: bool,
     can_undo: bool,
@@ -91,6 +92,7 @@ impl HeaderKey {
             sync: state.sync.clone(),
             auto_save: state.auto_save,
             agents: state.agents,
+            update_pill: state.update_pill,
             in_table: state.in_table,
             has_selection: state.has_selection,
             can_undo: state.can_undo,
