@@ -1462,11 +1462,45 @@ fn without_extension(name: &str) -> &str {
 }
 
 impl Layout<'_> {
+    /// Resolves the cascade ([`Self::resolve_shared`]). A display equation loses its indents
+    /// when a part of it without a place to break is wider than the room that they leave in
+    /// the column.
+    pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
+        let mut resolved = self.resolve_shared(paragraph);
+        if self.outgrows_its_indents(paragraph, &resolved) {
+            let props = Rc::make_mut(&mut resolved.props);
+            props.indent_left = None;
+            props.indent_right = None;
+            props.indent_first = None;
+        }
+        resolved
+    }
+
+    /// Whether `paragraph` is a display equation with indents, of which a part without a place
+    /// to break does not fit on its line.
+    fn outgrows_its_indents(&mut self, paragraph: &Paragraph, resolved: &Resolved) -> bool {
+        let props = &resolved.props;
+        let indents = [props.indent_left, props.indent_right, props.indent_first];
+        let indented = (indents.into_iter().flatten()).any(|indent| indent != Length::ZERO);
+        if !indented || !props.internal.display_equation() {
+            return false;
+        }
+        let (pieces, _, _, dropped_lead) =
+            self.paragraph_pieces(paragraph, resolved, false, self.rule_room_of(props));
+        // negative indents do not widen the room beyond the column.
+        let mut frame = self.frame_with(resolved, dropped_lead);
+        frame.first_width = frame.first_width.min(self.column.width);
+        frame.width = frame.width.min(self.column.width);
+        break_lines(&pieces, &frame)
+            .iter()
+            .any(|line| line.kept.is_some_and(|fit| !fit.fits()))
+    }
+
     /// Resolves the cascade. A list level's paragraph properties come after the paragraph style
     /// and before the direct properties. A paragraph with the inputs of the last paragraph
     /// whose cascade another may share ([`Self::resolve_cascade`]) shares that paragraph's
     /// properties ([`super::ResolvedReuse`]).
-    pub(super) fn resolve(&mut self, paragraph: &Paragraph) -> Resolved {
+    fn resolve_shared(&mut self, paragraph: &Paragraph) -> Resolved {
         let line_pitch = self.section.spacing_line_pitch;
         if let Some(reuse) = self
             .resolved_reuse

@@ -6374,6 +6374,23 @@ fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents_
 }
 
 #[test]
+fn display_equation_wider_than_its_indents_leave_loses_them() {
+    let start = |letters: usize, indents: &str| {
+        let equation = display(&format!("<m:r><m:t>{}</m:t></m:r>", "x".repeat(letters)));
+        let properties = format!("<w:p><w:pPr>{indents}</w:pPr>");
+        glyph_xs(&equation.replacen("<w:p>", &properties, 1))[0]
+    };
+    let one_sided = r#"<w:ind w:left="4000"/>"#;
+    let widest = (1..200)
+        .take_while(|&letters| start(letters, one_sided) != start(letters, ""))
+        .last()
+        .unwrap();
+    // it still fits between the indents there, so that it ends at the end of the column.
+    assert!(widest > 1 && start(widest, one_sided) > start(widest, ""));
+    assert_eq!(start(widest + 1, one_sided), start(widest + 1, ""));
+}
+
+#[test]
 fn row_without_an_alignment_point_stands_in_the_middle_of_the_first_pair() {
     let xs = |rows: [&str; 2]| {
         let rows = rows.map(|row| format!("<m:e><m:r><m:t>{row}</m:t></m:r></m:e>"));
