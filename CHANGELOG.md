@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column.
+- **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column, and cuts pictures on that line off at the top margin.
 
 ## [0.13.2] - 2026-12-22
 

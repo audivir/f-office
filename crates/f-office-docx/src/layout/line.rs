@@ -1379,7 +1379,14 @@ impl Layout<'_> {
         props: &ParaProps,
         last: bool,
     ) {
-        let top = self.y - before - self.held_borders.top;
+        let mut top = self.y - before - self.held_borders.top;
+        // Word cuts a picture off at the page's top where `w:suppressTopSpacing` moves its line up.
+        if self.settings.suppress_top_spacing == CompatFlag::On
+            && self.column.cell.is_none()
+            && self.story.is_none()
+        {
+            top = top.max(self.column_top);
+        }
         let bottom = self.y + height + self.kept_after(props, last) + self.held_space_after(last);
         self.items.extend_paragraph_band(entry_start, top, bottom);
         self.note_align_line_top(self.y);

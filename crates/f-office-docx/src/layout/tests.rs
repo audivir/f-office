@@ -4526,12 +4526,24 @@ const PNG_20_PIXELS: &[u8] = &[
 /// The display list of a document whose body is `body` on a Letter page with margins of 1 in,
 /// with the relationship `p1` to the PNG file [`PNG_20_PIXELS`], laid out with `options`.
 fn layout_with_picture(body: &str, options: &crate::Options) -> f_office_paint::DisplayList {
+    layout_with_picture_and_settings(body, "", options)
+}
+
+/// [`layout_with_picture`] of a document with the settings `settings`.
+fn layout_with_picture_and_settings(
+    body: &str,
+    settings: &str,
+    options: &crate::Options,
+) -> f_office_paint::DisplayList {
+    use crate::testing::WordParts as _;
+
     let xml = format!(
         r#"{body}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr>"#
     );
     let bytes = crate::testing::docx(&xml)
         .relationship(crate::testing::DOCUMENT, "p1", "image", "media/p.png")
         .part("word/media/p.png", PNG_20_PIXELS.to_vec())
+        .word_part("s1", "settings", "settings.xml", "settings", settings)
         .zip()
         .unwrap();
     let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
@@ -4628,6 +4640,43 @@ fn clips_inline_pictures_to_paragraph_band_with_borders_and_to_cell_box_in_table
         pic(1440 * 635)
     );
     assert_eq!(page_clip_ys(&tabbed), Vec::new());
+}
+
+#[test]
+fn cuts_a_picture_at_the_top_of_the_page_that_suppressed_top_spacing_moves_it_over() {
+    use f_office_paint::Item;
+
+    // where the clip of a picture 20 pt high on the first line of the page starts, in hundredths
+    // of a point. The body starts at 72 pt.
+    let clip_top = |rule: &str, compat: &str| {
+        let body = format!(
+            r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
+            drawingml_picture_run(20 * 12_700)
+        );
+        let mut options = crate::Options::default();
+        options.overrides =
+            crate::profile::Overrides::default().with_quirk("InlinePictureClip", "LineBox");
+        let settings = format!("<w:compat>{compat}</w:compat>");
+        let list = layout_with_picture_and_settings(&body, &settings, &options);
+        list.pages()[0].items().iter().find_map(|item| match item {
+            Item::Group(group) => {
+                let commands = &group.clip.as_ref()?.commands;
+                let points = commands
+                    .iter()
+                    .flat_map(f_office_paint::PathCommand::points);
+                points.map(|point| point.y.units() / 254).min()
+            }
+            _ => None,
+        })
+    };
+    for rule in ["atLeast", "exact"] {
+        assert_eq!(clip_top(rule, ""), None, "{rule}");
+        assert_eq!(
+            clip_top(rule, "<w:suppressTopSpacing/>"),
+            Some(7200),
+            "{rule}"
+        );
+    }
 }
 
 #[test]
