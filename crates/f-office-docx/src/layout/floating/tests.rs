@@ -3454,7 +3454,13 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:rPr><w:sz w:val="{p0_sz}"/><w:szCs w:val="{p0_sz}"/></w:rPr></w:pPr><w:r>{}</w:r></w:p><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:t>NEXT</w:t></w:r></w:p>{sect}"#,
             shape.drawing()
         );
-        let list = crate::layout::testing::passes_mode_on(&body, Some(mode), on_base).list;
+        let target = || {
+            on_base_with(|p| {
+                p.with_variant(BlockedLines::LineSteps)
+                    .with_variant(PolygonWrap::Outline)
+            })
+        };
+        let list = crate::layout::testing::passes_mode_on(&body, Some(mode), target).list;
         let (_, _, y) = find(&list, 'N');
         Length::from_units(y * crate::grid::DOT)
     };
