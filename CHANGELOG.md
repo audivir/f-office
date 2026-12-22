@@ -6,13 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
+### Added
+
+- Native desktop installers for macOS (signed and notarized Apple Silicon `.dmg` and `.tar.gz` with Ed25519-signed auto-updates) and Linux (GPG-signed `.deb` and `.rpm` packages with APT and DNF repositories), with `foffice` as the single command on `PATH` and the GUI installed as `f-office-desktop`.
+- Unified `foffice` launcher: run `foffice` or `foffice file.docx` to launch the desktop app when installed (falling back to CLI help on CLI-only installs), while `foffice convert`, `read`, `edit`, `redline`, `check`, `diff`, `mcp`, and `serve` stay headless.
+- Local **Connect agent** in the desktop editor: connect Claude Code, Codex, Cursor, or Claude Desktop over a local user-only Unix socket (`foffice mcp`), see connected agents live in the header, and reload open windows as agents edit or redline `.docx` files on disk.
+- Top-right **Files** popover in the desktop editor combining recent files with an in-app local folder explorer for browsing `.docx` and `.doc` files.
+- East Asian emphasis marks (`w:em`: `dot`, `comma`, `circle`, and `underDot`) with Word-for-Windows mark fonts, offsets, and line room.
+
 ### Fixed
 
-- **Nested table wider than its cell (`f-office-docx`)**: on Word for Windows a nested table that comes before the first paragraph of its cell, in a row that is not of exact height, now shows whole past the cell's sides, as Word draws it, and is no longer cut at the cell's edge.
-- **Width of a nested table with percent cells (`f-office-docx`)**: on Word for Windows a table in a cell, without a width in twips, whose cells ask for percents now gives its cell the width at which its widest content fits its percent of 100%, so its text no longer wraps where Word's stays on one line.
-- **Findings of Google Docs exports in `foffice check` (`f-office-docx`)**: `foffice check` again reports a built-in style that the styles part does not define, page margins without `w:gutter` and numbers with a fraction such as `80.0`, for files of every generator, now as warnings with exit code 0, because Word for Windows opens such files and reads each number with its fraction dropped.
-- **Width of a table whose percent cells sum to less than 100% (`f-office-docx`)**: on Word for Windows a table without a width whose columns all ask for percents that sum to less than 100% now takes them of 100%, so it is as wide as Word makes it and its columns fill it in the ratio of their percents.
-- **Width of a table with cell spacing and percent cells (`f-office-docx`)**: on Word for Windows a table without a width whose cells ask for percents now counts its cell spacing outside the percents, so a table with cell spacing is as wide as Word makes it.
+- Untouched blank documents in the desktop editor now replace in place when opening an existing file, reuse the lowest `DocumentN` number, and clear modified state when undoing back to the saved version.
+- Broadened legacy binary `.doc` conversion and Word 97–2003 compatibility layout: footnotes across continuous section breaks (`footnoteLayoutLikeWW8`), shading patterns, inline OfficeArt crops/rotation/flips, Word 97 compatibility defaults, plain WordArt watermarks, localized field keywords, `MACROBUTTON`/`GOTOBUTTON` display text, tab-stop replacement, and `DopTypography` settings.
+- Improved Japanese and Chinese layout on Word for Windows: `w:fitText` pre-fitted negative spacing and full-em East Asian symbols, proportional CJK punctuation kerning and compression, half-width katakana auto-spacing, unemboldened `U+3000` full-width cells, centered baselines on grids and exact lines, and justified punctuation/auto-space compression.
+- Improved table layout and borders on Word for Windows: turned-cell (`tbRlV`/`eaVert`/`btLr`) alignment and vertical dot grids, diagonal cell borders, stepped vertical border junctions, dashed compound border joints, Arabic neutral characters in autofit measurement, nested and percent-width tables, and `w:allowSpaceOfSameStyleInTable` below compatibility mode 15.
+- List-label suffix tabs (`w:suff="tab"`) now align following text as left stops while preserving stop position and leader characters.
+- `foffice check` reports undefined built-in styles, page margins without `w:gutter`, and fractional twip values (such as `80.0`) as warnings with exit code 0.
 
 ## [0.12.3] - 2026-12-20
 
@@ -495,7 +506,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.12.3...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/f-hq/f-office/compare/v0.12.3...v0.13.0
 [0.12.3]: https://github.com/f-hq/f-office/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/f-hq/f-office/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/f-hq/f-office/compare/v0.12.0...v0.12.1

@@ -1,6 +1,6 @@
 {
   "name": "@f-office/core",
-  "version": "0.12.3",
+  "version": "0.13.0",
   "description": "Headless F-Office document engine for browsers and Node.js: lay out, render, and export DOCX documents with Microsoft Word pagination.",
   "license": "MIT",
   "type": "module",
