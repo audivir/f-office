@@ -6208,15 +6208,20 @@ fn glyph_xs(body: &str) -> Vec<i64> {
     )
     .unwrap()
     .value;
-    list.pages()[0]
-        .items()
-        .iter()
-        .filter_map(|item| match item {
-            f_office_paint::Item::Glyphs(run) => Some(run.glyphs.iter().map(|g| g.x.units())),
-            _ => None,
-        })
-        .flatten()
-        .collect()
+    let mut xs = Vec::new();
+    collect_glyph_xs(list.pages()[0].items(), &mut xs);
+    xs
+}
+
+/// Adds the horizontal places of the glyphs of `items` to `xs`, with those in groups.
+fn collect_glyph_xs(items: &[f_office_paint::Item], xs: &mut Vec<i64>) {
+    for item in items {
+        match item {
+            f_office_paint::Item::Glyphs(run) => xs.extend(run.glyphs.iter().map(|g| g.x.units())),
+            f_office_paint::Item::Group(group) => collect_glyph_xs(&group.items, xs),
+            _ => {}
+        }
+    }
 }
 
 /// The baseline of the text in the paragraph after the display equation `math`, with `fonts`.
@@ -6319,6 +6324,85 @@ fn rows_whose_ink_needs_more_than_a_line_keep_the_typographic_line_gap() {
         "{:?} is not {expected:?}",
         gap(2)
     );
+}
+
+/// An equation array that fills its column, with the row `row`.
+fn filling_array(row: &str) -> String {
+    format!(
+        "<m:eqArr><m:eqArrPr><m:maxDist/></m:eqArrPr><m:e><m:r><m:t>{row}</m:t></m:r></m:e></m:eqArr>"
+    )
+}
+
+/// A paragraph of the display equation `math`.
+fn display(math: &str) -> String {
+    let m = crate::ns::M;
+    format!(r#"<w:p><m:oMathPara xmlns:m="{m}"><m:oMath>{math}</m:oMath></m:oMathPara></w:p>"#)
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_what_surrounds_it_on_its_line() {
+    let below = |math: &str| baseline_below(math, &super::testing::FakeMath);
+    let array = filling_array("x#7");
+    let alone = below(&array);
+    let narrow = array.replace("<m:maxDist/>", "");
+    let delimited = |math: &str| below(&format!("<m:d><m:e>{math}</m:e></m:d>"));
+    assert_eq!(delimited(&array), delimited(&narrow));
+    assert_eq!(below(&format!("{array}{array}")), alone);
+}
+
+#[test]
+fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents() {
+    let start = |bidi: &str| {
+        let indents = r#"<w:ind w:left="1000" w:right="300"/>"#;
+        let properties = format!("<w:p><w:pPr>{bidi}{indents}</w:pPr>");
+        glyph_xs(&display("<m:r><m:t>x</m:t></m:r>").replacen("<w:p>", &properties, 1))[0]
+    };
+    assert_eq!(start("<w:bidi/>"), start(""));
+}
+
+#[test]
+fn row_with_an_empty_number_spreads_as_with_one_more_pair() {
+    let start = |row: &str| {
+        let text = "<w:p><w:r><w:t>x</w:t></w:r></w:p>";
+        let xs = glyph_xs(&format!("{text}{}", display(&filling_array(row))));
+        xs[1] - xs[0]
+    };
+    // an equation with a number has its free room before and after it, and one with an empty
+    // number a third part of it.
+    let (numbered, empty) = (start("x#7"), start("x#"));
+    let tolerance = Length::UNITS_PER_POINT;
+    assert!(
+        (numbered * 2 - empty * 3).abs() <= 3 * tolerance,
+        "{numbered} {empty}"
+    );
+}
+
+#[test]
+fn array_that_fills_its_column_keeps_the_grid_width_of_its_cell() {
+    let second = |math: &str| {
+        let cell = |content: &str| {
+            format!(r#"<w:tc><w:tcPr><w:tcW w:w="0" w:type="auto"/></w:tcPr>{content}</w:tc>"#)
+        };
+        let xs = glyph_xs(&format!(
+            concat!(
+                r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid>"#,
+                r#"<w:gridCol w:w="3000"/><w:gridCol w:w="3000"/></w:tblGrid><w:tr>{}{}</w:tr>"#,
+                "</w:tbl><w:p/>",
+            ),
+            cell(&display(math)),
+            cell("<w:p><w:r><w:t>x</w:t></w:r></w:p>")
+        ));
+        xs.iter().max().unwrap() - xs.iter().min().unwrap()
+    };
+    let grid = Length::from_twips(3000).unwrap().units();
+    let half = grid / 2;
+    // from the middle of the first cell to the start of the second one.
+    let filled = second(&filling_array("x"));
+    assert!(
+        (filled - half).abs() <= 10 * Length::UNITS_PER_POINT,
+        "{filled} {half}"
+    );
+    assert!(second("<m:r><m:t>x</m:t></m:r>") < half / 2);
 }
 
 #[test]
@@ -6654,6 +6738,15 @@ fn display_equation_loses_its_indent_when_a_part_does_not_fit_a_later_line() {
     assert_eq!(lines[0].len(), 1, "{lines:?}");
     assert_eq!(lines[0][0].0, MATH_Y, "{lines:?}");
     assert_eq!(lines[1][0].0, '=', "{lines:?}");
+}
+
+#[test]
+fn display_equation_loses_its_indent_when_its_first_part_is_wider_than_the_column() {
+    let settings = format!(r#"<m:mathPr {MATH_NS}><m:defJc m:val="left"/></m:mathPr>"#);
+    let lines = display_wrap_lines(&format!("{}+a", letter_list(100)), &settings);
+    let column_start = Length::from_twips(1440).unwrap().units();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(within_twip(lines[1][0].1, column_start), "{lines:?}");
 }
 
 #[test]

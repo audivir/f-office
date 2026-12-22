@@ -4892,3 +4892,33 @@ fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
         r.props.math_space_size.as_deref() == Some(&crate::props::MathSpaceSize::HalfPoints(36))
     }));
 }
+
+#[test]
+fn hides_every_hash_of_a_numbered_row_and_spaces_around_it_as_around_a_letter() {
+    let array = |row: &str| text(&runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>")));
+    let run = |text: &str| format!("<m:r><m:t>{text}</m:t></m:r>");
+    assert_eq!(array(&run("x#1#2")), array(&run("x#12")));
+    // the operator keeps the space after it, which it has none of at the end of a row.
+    let spaced = array(&run("x+#7"));
+    let end = array(&run("x+"));
+    assert!(
+        spaced.chars().count() > end.chars().count() + 2,
+        "{spaced:?} {end:?}"
+    );
+}
+
+#[test]
+fn hides_a_lone_hash_or_ampersand_of_normal_text_in_an_equation_array() {
+    let normal = |text: &str| format!("<m:r><m:rPr><m:nor/></m:rPr><m:t>{text}</m:t></m:r>");
+    let array = |middle: &str| {
+        let row = format!("<m:r><m:t>x</m:t></m:r>{middle}<m:r><m:t>y</m:t></m:r>");
+        text(&runs(&format!("<m:eqArr><m:e>{row}</m:e></m:eqArr>")))
+    };
+    let without = array("");
+    assert_eq!(array(&normal("#")), without);
+    assert_eq!(array(&normal("&amp;")), without);
+    // more normal text beside it shows it.
+    assert!(array(&normal("a#")).contains("a#"));
+    assert!(array(&[normal("a"), normal("#")].concat()).contains('#'));
+    assert!(text(&runs(&normal("#"))).contains('#'));
+}

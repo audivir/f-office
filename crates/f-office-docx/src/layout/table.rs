@@ -719,11 +719,12 @@ impl Layout<'_> {
         self.column.cell = Some(Rc::new(cell_style.style));
         let turned = !cell.direction.is_horizontal();
         let margins = (cell_style.margin_left, cell_style.margin_right);
+        let room = (margins, cell_style.grid_width);
         let mut bounds = CellMeasureBounds::default();
         for block in cell.shown_blocks() {
             match block {
                 Block::Paragraph(paragraph) => {
-                    self.measure_cell_paragraph(paragraph, turned, margins, &mut bounds);
+                    self.measure_cell_paragraph(paragraph, turned, room, &mut bounds);
                 }
                 Block::Table(nested) if depth < crate::params::MAX_NESTED_TABLE_MEASURE_DEPTH => {
                     let nested_style = self.styles.table(nested.props.style.as_deref());
@@ -741,7 +742,7 @@ impl Layout<'_> {
             }
         }
         for paragraph in &cell.deleted_paragraphs {
-            self.measure_cell_paragraph(paragraph, turned, margins, &mut bounds);
+            self.measure_cell_paragraph(paragraph, turned, room, &mut bounds);
         }
         bounds.finish()
     }
@@ -750,7 +751,7 @@ impl Layout<'_> {
         &mut self,
         paragraph: &crate::body::Paragraph,
         turned: bool,
-        (margin_left, margin_right): (Length, Length),
+        ((margin_left, margin_right), grid_width): ((Length, Length), Length),
         bounds: &mut CellMeasureBounds,
     ) {
         let resolved = self.resolve(paragraph);
@@ -760,10 +761,12 @@ impl Layout<'_> {
                 bounds.turned_sum += w;
             }
         } else {
-            if let Some(w) = self.least_width(paragraph, &resolved, margin_left, margin_right) {
+            if let Some(w) =
+                self.least_width(paragraph, &resolved, margin_left, margin_right, grid_width)
+            {
                 bounds.min = Some(bounds.min.map_or(w, |c| c.max(w)));
             }
-            let max_w = self.cell_unbroken_width(paragraph, &resolved, margin_left);
+            let max_w = self.cell_unbroken_width(paragraph, &resolved, margin_left, grid_width);
             bounds.max = bounds.max.max(max_w);
         }
     }

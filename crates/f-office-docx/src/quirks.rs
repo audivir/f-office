@@ -772,6 +772,24 @@ pub enum MathBarDots {
 }
 quirk!(MathBarDots: Nearest, SixtyFourths);
 
+/// On which sides the paragraph's left and right indents (`w:left` and `w:right`) of a display
+/// equation in a right-to-left paragraph lie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DisplayEquationIndents {
+    /// The left indent lies on the right and the right indent on the left, as for the
+    /// paragraph's text.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    Mirrored,
+    /// Each indent lies on the side of its name, as in a left-to-right paragraph.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AsWritten,
+}
+quirk!(DisplayEquationIndents: Mirrored, AsWritten);
+
 /// Where the device puts the first glyph of an equation's math text after one or more spaces of
 /// the equation, such as the spaces around an operator (`grid::EdgeSteps`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11967,6 +11985,8 @@ pub struct Quirks {
     pub(crate) equation_objects: EquationObjects,
     /// See [`MathBarDots`].
     pub(crate) math_bar_dots: MathBarDots,
+    /// See [`DisplayEquationIndents`].
+    pub(crate) display_equation_indents: DisplayEquationIndents,
     /// See [`EquationSpaceStarts`].
     pub(crate) equation_space_starts: EquationSpaceStarts,
     /// See [`EquationRunSteps`].
@@ -12726,6 +12746,7 @@ pub const NAMES: &[&str] = &[
     FormatCharacterObjects::NAME,
     EquationObjects::NAME,
     MathBarDots::NAME,
+    DisplayEquationIndents::NAME,
     EquationSpaceStarts::NAME,
     EquationRunSteps::NAME,
     DisplayStarts::NAME,
@@ -13251,6 +13272,7 @@ impl Quirks {
             format_character_objects: one(variant)?,
             equation_objects: one(variant)?,
             math_bar_dots: one(variant)?,
+            display_equation_indents: one(variant)?,
             equation_space_starts: one(variant)?,
             equation_run_steps: one(variant)?,
             display_starts: one(variant)?,
@@ -13744,6 +13766,7 @@ impl Quirks {
             |quirks| chosen(quirks.format_character_objects),
             |quirks| chosen(quirks.equation_objects),
             |quirks| chosen(quirks.math_bar_dots),
+            |quirks| chosen(quirks.display_equation_indents),
             |quirks| chosen(quirks.equation_space_starts),
             |quirks| chosen(quirks.equation_run_steps),
             |quirks| chosen(quirks.display_starts),
