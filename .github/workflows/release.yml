@@ -186,13 +186,10 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
+            extra_target: x86_64-apple-darwin
             os: macos-15
             archive: tar.gz
             native: true
-          - target: x86_64-apple-darwin
-            os: macos-15
-            archive: tar.gz
-            native: false
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             archive: tar.gz
@@ -211,28 +208,44 @@ jobs:
         with:
           ref: ${{ needs.validate.outputs.tag }}
       - name: Ensure release target on pinned toolchain
-        run: rustup target add ${{ matrix.target }}
+        shell: bash
+        run: |
+          rustup target add "${{ matrix.target }}"
+          if [ -n "${{ matrix.extra_target }}" ]; then
+            rustup target add "${{ matrix.extra_target }}"
+          fi
       - uses: Swatinem/rust-cache@v2
       - name: Build foffice binary
+        shell: bash
         env:
           FOFFICE_RELEASE_BUILD: "1"
-        run: cargo build --release -p f-office-cli --target ${{ matrix.target }}
+        run: |
+          cargo build --release -p f-office-cli --target "${{ matrix.target }}"
+          if [ -n "${{ matrix.extra_target }}" ]; then
+            cargo build --release -p f-office-cli --target "${{ matrix.extra_target }}"
+          fi
       - name: Package release archive
         shell: bash
         run: |
           VERSION="${{ needs.validate.outputs.version }}"
-          NAME="foffice-v${VERSION}-${{ matrix.target }}"
-          STAGE="dist/${NAME}"
-          mkdir -p "${STAGE}"
-          if [ "${{ matrix.archive }}" = "zip" ]; then
-            cp "target/${{ matrix.target }}/release/foffice.exe" "${STAGE}/"
-            cp LICENSE NOTICE README.md "${STAGE}/"
-            (cd "${STAGE}" && 7z a "../${NAME}.zip" .)
-          else
-            cp "target/${{ matrix.target }}/release/foffice" "${STAGE}/"
-            cp LICENSE NOTICE README.md "${STAGE}/"
-            tar -czf "dist/${NAME}.tar.gz" -C "${STAGE}" .
+          TARGETS=("${{ matrix.target }}")
+          if [ -n "${{ matrix.extra_target }}" ]; then
+            TARGETS+=("${{ matrix.extra_target }}")
           fi
+          for TARGET in "${TARGETS[@]}"; do
+            NAME="foffice-v${VERSION}-${TARGET}"
+            STAGE="dist/${NAME}"
+            mkdir -p "${STAGE}"
+            if [ "${{ matrix.archive }}" = "zip" ]; then
+              cp "target/${TARGET}/release/foffice.exe" "${STAGE}/"
+              cp LICENSE NOTICE README.md "${STAGE}/"
+              (cd "${STAGE}" && 7z a "../${NAME}.zip" .)
+            else
+              cp "target/${TARGET}/release/foffice" "${STAGE}/"
+              cp LICENSE NOTICE README.md "${STAGE}/"
+              tar -czf "dist/${NAME}.tar.gz" -C "${STAGE}" .
+            fi
+          done
       - name: Verify self-update integration suite and packaged archive
         if: matrix.native
         env:
@@ -377,6 +390,7 @@ jobs:
           cd artifacts
           LC_ALL=C sha256sum foffice-*.tar.gz foffice-*.zip > SHA256SUMS.txt
           gh release upload "${{ needs.validate.outputs.tag }}" foffice-*.tar.gz foffice-*.zip SHA256SUMS.txt --repo "${{ github.repository }}" --clobber
+          gh release edit "${{ needs.validate.outputs.tag }}" --latest --repo "${{ github.repository }}"
 
   build-desktop-macos:
     name: Build, sign, and notarize macOS desktop
@@ -773,7 +787,7 @@ jobs:
 
   publish-desktop-release:
     name: Build merged Linux repos, sign desktop manifest, and publish release assets
-    needs: [validate, build-desktop-macos, build-desktop-linux, upload-release-assets]
+    needs: [validate, build-desktop-macos, build-desktop-linux]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -1093,3 +1107,15 @@ jobs:
           aws s3 cp dist/desktop/manifest/release-signing.pub "${BUCKET}/downloads/release-signing.pub" --endpoint-url "${ENDPOINT}"
           aws s3 cp dist/desktop/manifest/releases.json.sig "${BUCKET}/downloads/releases.json.sig" --endpoint-url "${ENDPOINT}"
           aws s3 cp dist/desktop/manifest/releases.json "${BUCKET}/downloads/releases.json" --endpoint-url "${ENDPOINT}"
+
+      - name: Mark GitHub Release latest once CLI assets are attached
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.validate.outputs.tag }}"
+          if gh release view "${TAG}" --repo "${{ github.repository }}" --json assets --jq '.assets[].name' | grep -qx 'SHA256SUMS.txt'; then
+            gh release edit "${TAG}" --latest --repo "${{ github.repository }}"
+          else
+            echo "CLI SHA256SUMS.txt is not attached yet; upload-release-assets will mark ${TAG} latest once CLI archives finish."
+          fi
