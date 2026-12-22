@@ -2861,13 +2861,22 @@ pub enum NarrowedPercentTwips {
     /// - class: undocumented
     /// - status: derived
     FiftiethsMadeUpFromFirst,
+    /// As `WholeFiftieths`, with no fiftieth made up, but where the percent columns' twips add
+    /// up to less than the rest, the twips that they lack given one per column of the whole
+    /// table from the first, the columns that ask for no percent among them; where they add up
+    /// to more, the twips too many taken back one per percent column from the first.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WholeFiftiethsSpareToAll,
 }
 quirk!(
     NarrowedPercentTwips: LargestRemainder,
     DownFromFirst,
     NearestFromFirst,
     WholeFiftieths,
-    FiftiethsMadeUpFromFirst
+    FiftiethsMadeUpFromFirst,
+    WholeFiftiethsSpareToAll
 );
 
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of

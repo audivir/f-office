@@ -254,7 +254,9 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
             edge_shares(total_twips, weights, sum, form)
         }
         TwipShares::NearestFromFirst => nearest_shares(total_twips, weights, sum),
-        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst => {
+        TwipShares::WholeFiftieths
+        | TwipShares::FiftiethsMadeUpFromFirst
+        | TwipShares::WholeFiftiethsSpareToAll => {
             whole_fiftieths_shares(total_twips, total_twips, weights, sum, form)
         }
         TwipShares::DownFromLast => {
@@ -333,6 +335,52 @@ fn whole_fiftieths_shares(
     sum: i128,
     form: TwipShares,
 ) -> Vec<i64> {
+    let each = nearest_fiftieths_twips(total_twips, table_twips, weights, sum, form);
+    let residual = total_twips - each.iter().sum::<i64>();
+    spread_from_first(each, residual)
+}
+
+/// The whole twips that the percent columns of a narrowed table take of `total_twips`, the rest
+/// of a table of `table_twips` beside the least widths of its other columns, and the twips of
+/// that rest that they leave to every column of the table.
+struct NarrowedTwips {
+    percent: Vec<i64>,
+    spare: i64,
+}
+
+/// As `whole_fiftieths_shares`, but under `TwipShares::WholeFiftiethsSpareToAll` the twips that
+/// the shares lack of `total_twips` left as spare twips for every column of the table.
+fn whole_fiftieths_narrowed(
+    total_twips: i64,
+    table_twips: i64,
+    weights: &[i64],
+    sum: i128,
+    form: TwipShares,
+) -> NarrowedTwips {
+    let each = nearest_fiftieths_twips(total_twips, table_twips, weights, sum, form);
+    let residual = total_twips - each.iter().sum::<i64>();
+    if form == TwipShares::WholeFiftiethsSpareToAll && residual > 0 {
+        return NarrowedTwips {
+            percent: each,
+            spare: residual,
+        };
+    }
+    NarrowedTwips {
+        percent: spread_from_first(each, residual),
+        spare: 0,
+    }
+}
+
+/// The twips of the shares of `whole_fiftieths_shares` before the twips that they miss or pass
+/// `total_twips` by are given out or taken back: each the nearest twip of its fiftieths of
+/// `table_twips`.
+fn nearest_fiftieths_twips(
+    total_twips: i64,
+    table_twips: i64,
+    weights: &[i64],
+    sum: i128,
+    form: TwipShares,
+) -> Vec<i64> {
     let full = i128::from(FULL_PERCENT);
     let table = i128::from(table_twips.max(1));
     let room = div_round_i128(i128::from(total_twips) * full, table);
@@ -344,12 +392,10 @@ fn whole_fiftieths_shares(
     if form == TwipShares::FiftiethsMadeUpFromFirst && missing > 0 {
         fiftieths = spread_from_first(fiftieths, missing);
     }
-    let each: Vec<i64> = fiftieths
+    fiftieths
         .iter()
         .map(|&f| i64::try_from(div_round_i128(table * i128::from(f), full)).unwrap_or(0))
-        .collect();
-    let residual = total_twips - each.iter().sum::<i64>();
-    spread_from_first(each, residual)
+        .collect()
 }
 
 /// `total_twips` shared among `weights` (of sum `sum`, above zero) by the edges between the
@@ -2170,16 +2216,19 @@ fn fit_other_columns_around_pct(
 /// The whole twips of `rem_twips`, the rest of a table of `table_twips` beside the least widths
 /// of its other columns, that the percent columns `pct_specs` take as `form` says: in proportion
 /// to their percents in whole fiftieths of the table's width, or else in proportion to what they
-/// ask for in twips, at least their least widths.
+/// ask for in twips, at least their least widths; and the twips of the rest that they leave to
+/// every column of the table.
 fn narrowed_shares(
     pct_specs: &[ColumnSpec],
     rem_twips: i64,
     table_twips: i64,
     form: TwipShares,
-) -> Vec<i64> {
+) -> NarrowedTwips {
     if matches!(
         form,
-        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst
+        TwipShares::WholeFiftieths
+            | TwipShares::FiftiethsMadeUpFromFirst
+            | TwipShares::WholeFiftiethsSpareToAll
     ) {
         let fiftieths: Vec<i64> = pct_specs
             .iter()
@@ -2190,7 +2239,7 @@ fn narrowed_shares(
             .collect();
         let sum: i128 = fiftieths.iter().map(|&f| i128::from(f)).sum();
         if sum > 0 {
-            return whole_fiftieths_shares(rem_twips, table_twips, &fiftieths, sum, form);
+            return whole_fiftieths_narrowed(rem_twips, table_twips, &fiftieths, sum, form);
         }
     }
     let weights: Vec<i64> = pct_specs
@@ -2200,7 +2249,19 @@ fn narrowed_shares(
             round_twip(a).max(0)
         })
         .collect();
-    share_twips(rem_twips, &weights, form)
+    NarrowedTwips {
+        percent: share_twips(rem_twips, &weights, form),
+        spare: 0,
+    }
+}
+
+/// `widths` with `spare` twips given one per column from the first, as many times over as they
+/// need.
+fn give_spare_from_first(widths: &mut [Length], spare: i64) {
+    let more = spread_from_first(vec![0; widths.len()], spare);
+    for (width, twips) in widths.iter_mut().zip(more) {
+        *width += Length::from_twips(twips).unwrap_or(Length::ZERO);
+    }
 }
 
 fn scale_pct_around_other_min(
@@ -2221,7 +2282,10 @@ fn scale_pct_around_other_min(
         .iter()
         .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let scaled = narrowed_shares(
+    let NarrowedTwips {
+        percent: scaled,
+        spare,
+    } = narrowed_shares(
         &pct_specs,
         round_twip(rem).max(0),
         round_twip(target),
@@ -2245,6 +2309,7 @@ fn scale_pct_around_other_min(
             *slot = Length::from_twips(t).unwrap_or(Length::ZERO);
         }
     }
+    give_spare_from_first(&mut out, spare);
     Some(out)
 }
 
@@ -3169,7 +3234,9 @@ fn spread_residual(widths: &mut [i64], target: i64) {
 mod tests {
     use super::*;
     use crate::profile::Profile;
-    use crate::quirks::{ImpliedPercentWhole, ImpliedWidthSpacing, PercentRest};
+    use crate::quirks::{
+        ImpliedPercentWhole, ImpliedWidthSpacing, NarrowedPercentTwips, PercentRest,
+    };
 
     fn tw(n: i64) -> Length {
         Length::from_twips(n).unwrap()
@@ -3656,6 +3723,58 @@ mod tests {
         );
         // An excess is kept: two halves of 928.5 take 929 each, as in the plain form.
         assert_eq!(made_up(3_380, 9_100, &[1_375, 1_375]), vec![1_690, 1_690]);
+    }
+
+    #[test]
+    fn narrows_percent_columns_with_the_spare_twips_to_every_column() {
+        let auto = ColumnSpec {
+            min: tw(1_144),
+            ..ColumnSpec::default()
+        };
+        let percent = |fiftieths: i64| ColumnSpec {
+            min: tw(300),
+            asked: AskedWidth::Percent {
+                fiftieths,
+                width: tw(9_000 * fiftieths / 5_000),
+            },
+            ..ColumnSpec::default()
+        };
+        let narrowed = |variant: NarrowedPercentTwips, specs: &[ColumnSpec]| {
+            let rules = TableRules::of(&Profile::base().with_variant(variant).quirks());
+            let percent_columns: Vec<usize> = (1..specs.len()).collect();
+            let widths = scale_pct_around_other_min(
+                specs,
+                &percent_columns,
+                &[0],
+                (tw(9_000 - 1_144), tw(9_000)),
+                &rules,
+            );
+            widths.map(|widths| widths.iter().map(|&w| round_twip(w)).collect::<Vec<_>>())
+        };
+        // 7,856 of 9,000 twips take 4,364 fiftieths: 30% and 40% take 1,870 and 2,494, so 3,366
+        // and 4,489 twips, one short of the rest: the first column of the table takes it, though
+        // it asks for no percent, where the plain form gives it to the first percent column.
+        let short = [auto, percent(1_500), percent(2_000)];
+        assert_eq!(
+            narrowed(NarrowedPercentTwips::WholeFiftiethsSpareToAll, &short),
+            Some(vec![1_145, 3_366, 4_489])
+        );
+        assert_eq!(
+            narrowed(NarrowedPercentTwips::WholeFiftieths, &short),
+            Some(vec![1_144, 3_367, 4_489])
+        );
+        // Three times 20% take 1,455 fiftieths each, so 2,619 twips, one too many: the first
+        // percent column gives it back in both forms.
+        let over = [auto, percent(1_000), percent(1_000), percent(1_000)];
+        for variant in [
+            NarrowedPercentTwips::WholeFiftiethsSpareToAll,
+            NarrowedPercentTwips::WholeFiftieths,
+        ] {
+            assert_eq!(
+                narrowed(variant, &over),
+                Some(vec![1_144, 2_618, 2_619, 2_619])
+            );
+        }
     }
 
     #[test]

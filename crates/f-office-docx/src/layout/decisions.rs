@@ -1727,6 +1727,12 @@ pub(in crate::layout) enum TwipShares {
     /// fiftieths, the fiftieths that they lack first given one per column from the first; where
     /// they add up to more, they are kept.
     FiftiethsMadeUpFromFirst,
+    /// As `WholeFiftieths`, but where the shares add up to less than the total, the twips that
+    /// they lack given one per column of the whole table from the first, the columns that take
+    /// no share among them; where they add up to more, the twips too many taken back one per
+    /// column from the first. Where the columns that share are the whole table, as
+    /// `WholeFiftieths`.
+    WholeFiftiethsSpareToAll,
 }
 
 /// `each` with `residual` twips given out, or taken back where it is below zero, one twip per
@@ -2055,6 +2061,8 @@ impl TableRules {
             NarrowedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
             // quirk: NarrowedPercentTwips::FiftiethsMadeUpFromFirst (src/quirks.rs)
             NarrowedPercentTwips::FiftiethsMadeUpFromFirst => TwipShares::FiftiethsMadeUpFromFirst,
+            // quirk: NarrowedPercentTwips::WholeFiftiethsSpareToAll (src/quirks.rs)
+            NarrowedPercentTwips::WholeFiftiethsSpareToAll => TwipShares::WholeFiftiethsSpareToAll,
         }
     }
 
