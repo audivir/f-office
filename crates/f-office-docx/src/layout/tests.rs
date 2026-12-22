@@ -4653,9 +4653,11 @@ fn cuts_a_picture_at_the_top_of_the_page_that_suppressed_top_spacing_moves_it_ov
             r#"<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="600" w:lineRule="{rule}"/></w:pPr>{}</w:p>"#,
             drawingml_picture_run(20 * 12_700)
         );
-        let mut options = crate::Options::default();
-        options.overrides =
-            crate::profile::Overrides::default().with_quirk("InlinePictureClip", "LineBox");
+        let options = crate::Options {
+            overrides: crate::profile::Overrides::default()
+                .with_quirk("InlinePictureClip", "LineBox"),
+            ..crate::Options::default()
+        };
         let settings = format!("<w:compat>{compat}</w:compat>");
         let list = layout_with_picture_and_settings(&body, &settings, &options);
         list.pages()[0].items().iter().find_map(|item| match item {
