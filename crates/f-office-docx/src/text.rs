@@ -5075,18 +5075,20 @@ impl<'a> Shaper<'a> {
     /// positions its limits rather than padding its advance.
     pub(crate) fn trailing_italic_correction(&self, glyph: &Glyph) -> Option<Length> {
         let face = self.faces().get(glyph.face)?;
-        if face.math.operator == face::MathOperatorKind::Nary
-            || face.math.size_match == face::MathSizeMatch::OffEquationSize
-        {
+        if face.math.operator == face::MathOperatorKind::Nary {
             return None;
         }
         self.glyph_italic_correction(glyph)
     }
 
     /// The italic correction of `glyph` at its size, from the `MATH` table of its font; none for
-    /// a glyph that the table does not list.
+    /// a glyph that the table does not list or for a math run whose full size differs from the
+    /// equation's outermost control size.
     pub fn glyph_italic_correction(&self, glyph: &Glyph) -> Option<Length> {
         let face = self.faces().get(glyph.face)?;
+        if face.math.size_match == face::MathSizeMatch::OffEquationSize {
+            return None;
+        }
         let units = self.fonts.italic_correction(face.font, glyph.id)?;
         Some(face.scale(i64::from(units)))
     }

@@ -439,8 +439,8 @@ pub(crate) enum MathOperatorKind {
 }
 
 /// Whether a math run's full size matches the equation's outermost control size.
-/// When it differs, Word suppresses `MATH` trailing italic correction before upright glyphs and
-/// structure boundaries (matching its suppression of `ssty` script glyphs).
+/// When it differs, Word suppresses `MATH` italic correction (before upright glyphs, at structure
+/// boundaries, and on superscript bases), matching its suppression of `ssty` script glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum MathSizeMatch {
     /// Run size matches the equation's outermost control size (or outside an equation).
