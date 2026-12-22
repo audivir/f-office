@@ -2290,6 +2290,22 @@ impl<'a> Shaper<'a> {
         Some(f_office_units::div_round(units * per_em, em))
     }
 
+    /// Leaves the external leading of the fonts out of the lines of the text that the shaper
+    /// shapes from now on, as `w:noLeading` does.
+    pub(crate) const fn leave_out_leading(&mut self) {
+        self.settings.no_leading = crate::styles::CompatFlag::On;
+    }
+
+    /// The width that the font `font`, which draws a face of the shaper, gives the glyph `glyph`
+    /// at the size `size`.
+    pub(crate) fn width_at(&self, font: FontId, glyph: u32, size: Length) -> Option<Length> {
+        let face = self.faces.iter().find(|face| face.font == font)?;
+        let units = i64::from(self.fonts.advance(font, glyph)?);
+        let em = i64::from(face.metrics.units_per_em.max(1));
+        let width = f_office_units::div_round(units * size.units(), em);
+        Some(Length::from_units(width))
+    }
+
     /// The advance that a glyph's font gives it at its face's size, in half-EMUs, which the
     /// shaper takes away from a mark: nothing for a glyph whose font gives none.
     pub(crate) fn own_advance(&self, glyph: &Glyph) -> Option<Length> {

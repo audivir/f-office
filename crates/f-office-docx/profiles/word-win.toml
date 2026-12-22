@@ -2595,10 +2595,10 @@ value = "Shown"
 [quirks.BalloonShape]
 value = "Round"
 
-# Word's words in the balloon of a tracked change step by whole dots of the paper that the
-# markup shrinks the page to.
+# Word's own words in a balloon step by whole dots of the paper that the markup shrinks the page
+# to, and their lines leave out the font's leading.
 [quirks.BalloonSteps]
-value = "PaperDots"
+value = "Paper"
 
 # A print with all markup fills a comment's range on each of its lines over the box of the line's
 # text, from its tallest run's ascent to its deepest run's descent, or over the whole box of a

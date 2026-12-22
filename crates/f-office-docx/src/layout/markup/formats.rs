@@ -37,7 +37,7 @@ pub(super) struct FormatBalloon {
     /// The label and Word's words for the change, after the label.
     pub(super) text: (&'static str, String),
     /// The properties of the text after the label where it is text of the document.
-    own: Option<Box<RunProps>>,
+    pub(super) own: Option<Box<RunProps>>,
 }
 
 /// The line of a change of formatting's balloon.

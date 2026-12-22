@@ -702,7 +702,7 @@ impl<'a> Layout<'a> {
 
     /// The items of the story that this layout laid out, where it ends, as
     /// [`Self::end_of_story`] says, and the bottom of each of its lines, from the top down. On a
-    /// page that `paper` shrinks, a balloon's glyphs step as [`Self::on_paper_dots`] says.
+    /// page that `paper` shrinks, the words of a balloon are written as [`Self::on_paper`] says.
     fn story_lines(
         &mut self,
         paper: Option<super::markup::Transform>,
@@ -713,7 +713,7 @@ impl<'a> Layout<'a> {
             .collect();
         let items = self.page_items();
         let items = match paper {
-            Some(paper) => self.on_paper_dots(items, paper),
+            Some(paper) => self.on_paper(items, paper),
             None => items,
         };
         (items, y, bottoms)
@@ -1014,6 +1014,19 @@ impl<'a> Layout<'a> {
         layout
     }
 
+    /// The shaper of a story of the kind `kind`: this layout's fonts and settings, and for a
+    /// balloon that holds only Word's own words lines without the fonts' leading, where the
+    /// target writes those words for the paper.
+    fn story_shaper(&self, kind: &StoryKind) -> crate::text::Shaper<'a> {
+        let mut shaper = self.shaper.fork();
+        if matches!(kind, StoryKind::BalloonWords)
+            && decisions::words_steps(&self.context.quirks) != decisions::WordsSteps::Page
+        {
+            shaper.leave_out_leading();
+        }
+        shaper
+    }
+
     /// Runs one layout pass of a story with `inputs`, pre-loading `earlier` wraps when running
     /// the second pass of a mode-15+ header or footer.
     fn run_story_pass(
@@ -1040,11 +1053,12 @@ impl<'a> Layout<'a> {
         section.height = ENDLESS_STORY_HEIGHT;
         section.bottom = Length::ZERO;
         // A story goes on from the counters of the lists of the flow that holds it.
+        let shaper = self.story_shaper(&story.kind);
         let mut layout = Layout::story(
             (self.stories, self.stories),
             &section,
             blocks.len(),
-            self.shaper.fork(),
+            shaper,
             self.numbering.with_counters(counters),
         );
         layout.output = PassOutput::for_story();

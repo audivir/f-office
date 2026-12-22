@@ -3604,13 +3604,33 @@ pub const DOTTED_BALLOON_BOTTOM: i64 = 8;
 ///
 /// - unit: device dots
 /// - status: measured
-pub const DOTTED_BALLOON_GAP: i64 = 4;
+pub const DOTTED_BALLOON_GAP: i64 = 6;
 
 /// The radius of the corners of a round balloon of Word for Mac at the middle of its line.
 ///
 /// - unit: device dots
 /// - status: measured
 pub const DOTTED_BALLOON_RADIUS: i64 = 25;
+
+/// The dots per inch of the words that Word for Mac writes itself in a balloon
+/// (`BalloonSteps::FinePage`).
+///
+/// - unit: dots per inch
+/// - status: measured
+pub const BALLOON_WORDS_DOTS_PER_INCH: i64 = 600;
+
+/// The length of each dash of a round balloon's connector in Word for Mac, and of the space
+/// between two of them, on the page.
+///
+/// - unit: device dots
+/// - status: measured
+pub const DOTTED_CONNECTOR_DASH: i64 = 3;
+
+/// The height of a change mark of Word for Mac, from its base to its tip, on the page.
+///
+/// - unit: device dots
+/// - status: measured
+pub const DOTTED_CHANGE_MARK_HEIGHT: i64 = 13;
 
 /// The steps of an inch that hold the width of a round balloon's line on the paper: the line
 /// is a whole number of them wide, the nearest to its width on the page times the scale.

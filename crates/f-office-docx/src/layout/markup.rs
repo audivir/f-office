@@ -16,7 +16,7 @@ mod formats;
 mod round;
 mod stack;
 mod words;
-use super::decisions::{BracketBar, MarkupFit};
+use super::decisions::{BracketBar, MarkupFit, WordsSteps};
 use crate::body::{Block, Content, ParagraphId, Run, RunRecord};
 use crate::comments::Comments;
 use crate::grid::{DOT, Device, Rounding};
@@ -769,7 +769,11 @@ impl Layout<'_> {
             let balloon = self.comment_markup.formats.get(&a.paragraph)?.get(a.slot)?;
             Some(Balloon {
                 anchor: a.line,
-                kind: BalloonKind::Change,
+                kind: if balloon.own.is_some() {
+                    BalloonKind::Deletion
+                } else {
+                    BalloonKind::Change
+                },
                 blocks: self.format_balloon_text(balloon),
                 fill: Rgb::WHITE,
                 line: balloon.color,
@@ -795,15 +799,14 @@ impl Layout<'_> {
         let mut found = Vec::with_capacity(balloons.len());
         let mut needs = Vec::with_capacity(balloons.len());
         let mut bottom: Option<Length> = None;
-        // the letters of a comment step as the body's do.
-        let steps = |kind| paper.filter(|_| kind == BalloonKind::Change);
+        // the letters of a comment and of deleted text step as the body's do.
+        let steps = |kind: BalloonKind| paper.filter(|_| kind.holds_words_only());
         for balloon in balloons {
             let anchor = balloon.anchor.top;
-            let paper = steps(balloon.kind);
+            let story = (balloon.kind.story(), steps(balloon.kind));
             let top = bottom.map_or(anchor, |bottom| anchor.max(bottom + room.gap));
             let inside = top + room.above;
-            let (text, end, bottoms) =
-                self.story_lines_in(column, &balloon.blocks, inside, (BALLOON, paper));
+            let (text, end, bottoms) = self.story_lines_in(column, &balloon.blocks, inside, story);
             bottom = Some(end + room.below);
             needs.push(stack::Need {
                 anchor,
@@ -824,9 +827,10 @@ impl Layout<'_> {
                 continue;
             }
             let inside = place.top + room.above;
-            let paper = steps(stacked.balloon.kind);
+            let kind = stacked.balloon.kind;
+            let story = (kind.story(), steps(kind));
             let (text, end, bottoms) =
-                self.story_lines_again(column, &stacked.balloon.blocks, inside, (BALLOON, paper));
+                self.story_lines_again(column, &stacked.balloon.blocks, inside, story);
             let lines = text_lines(&bottoms, inside, end);
             let shown = place
                 .lines
@@ -908,7 +912,7 @@ impl Layout<'_> {
         labels: &[String],
         (t, round): (Transform, super::decisions::RoundPlaces),
     ) -> Vec<Item> {
-        let sizes = round::RoundSizes::of(t);
+        let sizes = round::RoundSizes::of(t, round.strokes);
         let mut items = Vec::new();
         let left = right + round.left;
         let draw_connectors = self.context.markup_mode == crate::revisions::MarkupMode::AllMarkup;
@@ -937,7 +941,7 @@ impl Layout<'_> {
             } = balloon;
             let line = match kind {
                 BalloonKind::DeletedCell => rgb(crate::params::DELETED_CELL_COLOR),
-                BalloonKind::Comment | BalloonKind::Change => line,
+                BalloonKind::Comment | BalloonKind::Change | BalloonKind::Deletion => line,
             };
             let marked = kind != BalloonKind::Comment;
             if draw_connectors {
@@ -963,55 +967,64 @@ impl Layout<'_> {
         items
     }
 
-    /// The fonts that draw the labels of the balloons and Word's own words after them.
-    fn label_fonts(&mut self) -> Vec<f_office_fonts::FontId> {
-        let family = super::decisions::comment_label(&self.context.quirks).family;
-        let bold = self.label_props(family);
-        let regular = RunProps {
-            bold: None,
-            ..bold.clone()
-        };
-        let mut labels = Vec::with_capacity(2);
-        for props in [bold, regular] {
-            let face = self.shaper.line_face(&props);
-            let face = face.and_then(|face| self.shaper.faces().get(face));
-            labels.extend(face.map(|face| face.font));
-        }
-        labels
-    }
-
-    /// The items `text` of the balloon that this layout laid out, with the glyphs in the font
-    /// of the labels stepped by whole dots of the paper that holds the page by `t`, where the
-    /// target steps them so: each line keeps its start, and each glyph moves by what the widths
-    /// before it on its line gain on the paper.
-    pub(super) fn on_paper_dots(&mut self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
-        if !super::decisions::paper_steps(&self.context.quirks) {
+    /// The items `text` of a balloon that holds only Word's own words and that this layout laid
+    /// out, written for the paper that holds the page by `t` as the target says
+    /// ([`BalloonSteps`](crate::quirks::BalloonSteps)): each line keeps its start, and each
+    /// glyph moves by what the widths before it on its line gain on the paper.
+    pub(super) fn on_paper(&mut self, mut text: Vec<Item>, t: Transform) -> Vec<Item> {
+        let steps = super::decisions::words_steps(&self.context.quirks);
+        let half_points = label_props(self.styles, "").size.unwrap_or(BALLOON_SIZE);
+        let Some(size) = Length::from_half_points(half_points) else {
             return text;
-        }
-        let labels = self.label_fonts();
+        };
         let mut line: Option<(Length, Length)> = None;
         for item in &mut text {
             let Item::Glyphs(run) = item else { continue };
-            let steps = labels.contains(&run.font);
-            let on_page = self.device.count(run.size, Rounding::HalfUp);
-            let on_paper = self.device.count(t.len(run.size), Rounding::HalfUp);
+            let drawn = run.size;
+            if steps == WordsSteps::FineDots {
+                run.size = FINE_DOT * fine_dots(size);
+            }
             for glyph in &mut run.glyphs {
                 let shift = match line {
                     Some((baseline, shift)) if baseline == glyph.y => shift,
                     _ => Length::ZERO,
                 };
                 glyph.x += shift;
-                let width = |per_em| self.shaper.width_in_dots(run.font, glyph.id, per_em);
-                let gain = match (width(on_page), width(on_paper)) {
-                    (Some(page), Some(paper)) if steps => {
-                        t.page_len(self.device.dots(paper)) - self.device.dots(page)
-                    }
-                    _ => Length::ZERO,
-                };
+                let gain = self.paper_gain(steps, (run.font, glyph.id), (drawn, size), t);
                 line = Some((glyph.y, shift + gain));
             }
         }
         text
+    }
+
+    /// How much wider the glyph `glyph` of the font `font` is on the paper that holds the page by
+    /// `t` than on the page, where it is drawn at the size `drawn` for the size `size`.
+    fn paper_gain(
+        &self,
+        steps: WordsSteps,
+        (font, glyph): (f_office_fonts::FontId, u32),
+        (drawn, size): (Length, Length),
+        t: Transform,
+    ) -> Length {
+        let widths = |page: Length, paper: Length| {
+            let width = |size| {
+                let per_em = self.device.count(size, Rounding::HalfUp);
+                self.shaper.width_in_dots(font, glyph, per_em)
+            };
+            let (page, paper) = (width(page)?, width(paper)?);
+            Some(t.page_len(self.device.dots(paper)) - self.device.dots(page))
+        };
+        let gain = match steps {
+            WordsSteps::Page => None,
+            WordsSteps::PaperDots => {
+                let twips = div_round(t.len(size).units(), Length::UNITS_PER_TWIP);
+                widths(drawn, Length::from_units(twips * Length::UNITS_PER_TWIP))
+            }
+            WordsSteps::FineDots => (self.shaper.width_in_dots(font, glyph, fine_dots(size)))
+                .zip(self.shaper.width_at(font, glyph, size))
+                .map(|(fine, page)| FINE_DOT * fine - page),
+        };
+        gain.unwrap_or(Length::ZERO)
     }
 
     /// The text "..." of the button of a round balloon that shows only a part of its text, in
@@ -1324,9 +1337,28 @@ enum BalloonKind {
     /// A change of formatting of a run, of a paragraph mark or of a paragraph, whose anchor
     /// has a triangle.
     Change,
+    /// Deleted text, whose anchor has a triangle.
+    Deletion,
     /// A deleted table cell, whose anchor has a triangle, and which takes the color
     /// `DELETED_CELL_COLOR` on a page of round balloons.
     DeletedCell,
+}
+
+impl BalloonKind {
+    /// Whether the balloon holds only words that Word writes itself, and no text of the
+    /// document.
+    const fn holds_words_only(self) -> bool {
+        matches!(self, Self::Change | Self::DeletedCell)
+    }
+
+    /// The story of the balloon's text.
+    const fn story(self) -> super::Story {
+        if self.holds_words_only() {
+            BALLOON_WORDS
+        } else {
+            BALLOON
+        }
+    }
 }
 
 /// The story of a balloon's text, whose fields count no pages.
@@ -1354,6 +1386,21 @@ fn text_lines(bottoms: &[Length], inside: Length, end: Length) -> Vec<Length> {
 
 const BALLOON: super::Story = super::Story {
     kind: super::StoryKind::Balloon,
+    numbers: super::StoryNumbers::PAGE_ONE,
+};
+
+/// The dot of [`WordsSteps::FineDots`]: 1/600 inch.
+const FINE_DOT: Length =
+    Length::from_units(Length::UNITS_PER_INCH / crate::params::BALLOON_WORDS_DOTS_PER_INCH);
+
+/// The whole dots of [`FINE_DOT`] nearest to `size`.
+fn fine_dots(size: Length) -> i64 {
+    div_round(size.units(), FINE_DOT.units())
+}
+
+/// The story of the text of a balloon that holds only words that Word writes itself.
+const BALLOON_WORDS: super::Story = super::Story {
+    kind: super::StoryKind::BalloonWords,
     numbers: super::StoryNumbers::PAGE_ONE,
 };
 

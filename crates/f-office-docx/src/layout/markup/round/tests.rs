@@ -1,4 +1,5 @@
 use super::{RoundSizes, balloon, connector};
+use crate::layout::decisions::RoundStrokes;
 use crate::layout::markup::{AnchorLine, Transform};
 use f_office_paint::{Item, PathCommand, Point, Rgb};
 use f_office_units::{Length, div_round};
@@ -51,7 +52,7 @@ fn holds_a_balloons_line_on_whole_steps_of_1_3000_inch_on_the_paper() {
     // Letter with margins of 1 in: 612 pt hold 540 pt and the markup area's 266.4 pt.
     let letter = transform(61_200, 80_640);
     // 0.48 pt at 0.7589 is 0.364 pt on the paper, which holds 15 steps: 0.36 pt.
-    let paper = |t: Transform| t.len(RoundSizes::of(t).line);
+    let paper = |t: Transform| t.len(RoundSizes::of(t, RoundStrokes::Paper).line);
     let near = |a: Length, b: Length| (a - b).units().abs() <= 1;
     assert!(near(paper(letter), points(36)), "{:?}", paper(letter));
     // At 0.578 the paper holds 12 steps, 0.288 pt, and at 1.044 21 steps, 0.504 pt.
@@ -61,14 +62,28 @@ fn holds_a_balloons_line_on_whole_steps_of_1_3000_inch_on_the_paper() {
     assert!(near(paper(wide), steps(12)), "{:?}", paper(wide));
     assert!(near(paper(short), steps(21)), "{:?}", paper(short));
     // The squares of the connector keep their sizes on the paper.
-    let sizes = RoundSizes::of(wide);
+    let sizes = RoundSizes::of(wide, RoundStrokes::Paper);
     assert!(near(wide.len(sizes.dot), points(14)));
     assert!(near(wide.len(sizes.step), points(28)));
 }
 
 #[test]
+fn draws_the_connectors_and_marks_of_word_for_mac_in_dots_of_the_page() {
+    let near = |a: Length, b: Length| (a - b).units().abs() <= 1;
+    for t in [transform(61_200, 80_640), transform(61_200, 105_840)] {
+        let sizes = RoundSizes::of(t, RoundStrokes::PageDots);
+        // dashes of 0.72 pt, as far apart, in a line of 0.24 pt, whatever the paper's scale.
+        assert!(near(sizes.dot, points(24)));
+        assert!(near(sizes.dash, points(72)));
+        assert!(near(sizes.step, points(144)));
+        assert!(near(sizes.mark_line, points(24)));
+        assert_eq!(sizes.mark_drop, Length::ZERO);
+    }
+}
+
+#[test]
 fn draws_a_balloon_as_a_fill_inside_the_middle_of_its_line_and_a_ring_about_it() {
-    let sizes = RoundSizes::of(transform(61_200, 80_640));
+    let sizes = RoundSizes::of(transform(61_200, 80_640), RoundStrokes::Paper);
     let edges = (points(57_087), points(7_200), points(80_380), points(8_820));
     let [fill, ring] = balloon(
         edges,
@@ -98,7 +113,7 @@ fn draws_a_balloon_as_a_fill_inside_the_middle_of_its_line_and_a_ring_about_it()
 
 #[test]
 fn runs_a_connector_from_the_balloon_down_to_the_elbow_and_along_the_line_to_its_anchor() {
-    let sizes = RoundSizes::of(transform(61_200, 80_640));
+    let sizes = RoundSizes::of(transform(61_200, 80_640), RoundStrokes::Paper);
     let right = points(54_000);
     let corner = Point {
         x: right + points(3_087),
@@ -139,7 +154,7 @@ fn runs_a_connector_from_the_balloon_down_to_the_elbow_and_along_the_line_to_its
 
 #[test]
 fn runs_the_connector_of_an_anchor_without_a_place_to_the_middle_of_its_line() {
-    let sizes = RoundSizes::of(transform(61_200, 80_640));
+    let sizes = RoundSizes::of(transform(61_200, 80_640), RoundStrokes::Paper);
     let right = points(54_000);
     let corner = Point {
         x: right + points(3_087),
@@ -172,7 +187,7 @@ fn marks_the_anchor_of_a_change_with_a_triangle_pointing_up_at_its_place() {
     // Letter at the scale 0.7589, where the triangle's drop of 0.06 pt on the paper is
     // 0.079 pt on the page.
     let t = transform(61_200, 80_640);
-    let sizes = RoundSizes::of(t);
+    let sizes = RoundSizes::of(t, RoundStrokes::Paper);
     let right = points(54_000);
     let corner = Point {
         x: right + points(3_087),
@@ -221,7 +236,7 @@ fn marks_the_anchor_of_a_change_with_a_triangle_pointing_up_at_its_place() {
 
 #[test]
 fn marks_a_change_of_a_paragraph_with_a_short_level_line_to_a_triangle_pointing_left() {
-    let sizes = RoundSizes::of(transform(61_200, 80_640));
+    let sizes = RoundSizes::of(transform(61_200, 80_640), RoundStrokes::Paper);
     let right = points(54_000);
     let corner = Point {
         x: right + points(3_087),

@@ -5118,6 +5118,17 @@ pub(in crate::layout) struct RoundPlaces {
     /// The family of the text "..." of the button of a balloon that shows only a part of its
     /// text.
     pub(in crate::layout) button_face: &'static str,
+    /// The strokes of the connectors and the change marks.
+    pub(in crate::layout) strokes: RoundStrokes,
+}
+
+/// The strokes of the connectors of round balloons and of the change marks at their ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum RoundStrokes {
+    /// Squares, and lines about the marks, of fixed sizes on the paper.
+    Paper,
+    /// Dashes, and lines about the marks, of the device's dots on the page.
+    PageDots,
 }
 
 /// The places of the round balloons, joined to their anchors by dotted connectors, of a print
@@ -5136,6 +5147,7 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             bottom: Length::from_units(params::BALLOON_TOP * crate::grid::DOT),
             radius: params::ROUND_BALLOON_RADIUS,
             button_face: SEGOE_UI,
+            strokes: RoundStrokes::Paper,
         }),
         // quirk: BalloonShape::RoundOnDots (src/quirks.rs)
         BalloonShape::RoundOnDots => Some(RoundPlaces {
@@ -5146,16 +5158,30 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             bottom: Length::from_units(params::DOTTED_BALLOON_BOTTOM * crate::grid::DOT),
             radius: Length::from_units(params::DOTTED_BALLOON_RADIUS * crate::grid::DOT),
             button_face: comment_label(quirks).family,
+            strokes: RoundStrokes::PageDots,
         }),
     }
 }
 
-/// Whether the letters of a balloon step by whole dots of the paper (`BalloonSteps`).
-pub(in crate::layout) const fn paper_steps(quirks: &Quirks) -> bool {
+/// How the words that Word writes itself in a balloon step on a page that the paper shrinks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum WordsSteps {
+    /// As the text of the body, on the page.
+    Page,
+    /// By whole dots of the paper, at the size on it in whole twips.
+    PaperDots,
+    /// By whole dots of 1/600 inch of the page.
+    FineDots,
+}
+
+/// How the words that Word writes itself in a balloon step (`BalloonSteps`).
+pub(in crate::layout) const fn words_steps(quirks: &Quirks) -> WordsSteps {
     match quirks.balloon_steps {
-        BalloonSteps::PageDots => false,
-        // quirk: BalloonSteps::PaperDots (src/quirks.rs)
-        BalloonSteps::PaperDots => true,
+        BalloonSteps::Page => WordsSteps::Page,
+        // quirk: BalloonSteps::Paper (src/quirks.rs)
+        BalloonSteps::Paper => WordsSteps::PaperDots,
+        // quirk: BalloonSteps::FinePage (src/quirks.rs)
+        BalloonSteps::FinePage => WordsSteps::FineDots,
     }
 }
 

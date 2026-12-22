@@ -234,15 +234,15 @@ pub(super) fn run_words(
             format!("Font: {}", font.join(", "))
         }));
     }
+    if let Some(after) = changed(sides, |p| p.underline, &Underline::None) {
+        description.note(underline(after).map(str::to_owned));
+    }
     if let Some(after) = changed(sides, |p| p.color, &Color::Auto) {
         description.note(Some(format!(
             "{}: {}",
             either(language, "Font colour", "Font color"),
             color(language, after)
         )));
-    }
-    if let Some(after) = changed(sides, |p| p.underline, &Underline::None) {
-        description.note(underline(after).map(str::to_owned));
     }
     effect_words(sides, &mut description);
     fill_and_language_words(sides, &mut description);
@@ -312,7 +312,7 @@ const fn underline(underline: Underline) -> Option<&'static str> {
     }
 }
 
-/// The words of the effects of a run, after its font group, its color and its underline: the
+/// The words of the effects of a run, after its font group, its underline and its color: the
 /// strikethrough, the capitals, the superscript and the spacing of its characters.
 fn effect_words(sides: (Side<'_, RunProps>, Side<'_, RunProps>), description: &mut Description) {
     let language = description.language;
