@@ -302,7 +302,7 @@
             ]
           },
           "file": {
-            "description": "The DOCX file, or a folder containing Word files (.docx, .dotx, .docm).",
+            "description": "The Word file, or a folder containing Word files (.docx, .doc, .dotx, .docm).",
             "type": "string"
           },
           "jobs": {

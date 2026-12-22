@@ -208,7 +208,7 @@ fn discover_inputs(
     if found.is_empty() {
         return Err(Failure::new(
             ErrorKind::InputUnreadable,
-            "no .docx, .dotx, or .docm files found in the given folder(s)",
+            "no .docx, .doc, .dotx, or .docm files found in the given folder(s)",
         ));
     }
     Ok(found)

@@ -293,7 +293,7 @@ pub(crate) enum ConvertTo {
 #[cfg_attr(feature = "mcp", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConvertArguments {
-    /// The DOCX file, or a folder containing Word files (.docx, .dotx, .docm).
+    /// The Word file, or a folder containing Word files (.docx, .doc, .dotx, .docm).
     file: PathBuf,
     /// What to write.
     to: ConvertTo,

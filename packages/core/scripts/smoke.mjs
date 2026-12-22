@@ -450,7 +450,7 @@ assert.deepEqual(toolNeeds("convert", { file: "Drafts", to: "pdf", outdir: "PDF"
   network: false,
   reads: ["Drafts"],
   folderReads: ["Drafts"],
-  folderExtensions: ["docx", "dotx", "docm"],
+  folderExtensions: ["docx", "dotx", "docm", "doc"],
   folders: ["PDF"],
   fonts: [],
 });
