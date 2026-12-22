@@ -1,6 +1,6 @@
 {
   "name": "@f-office/locales",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Shared BCP-47 locale metadata, zero-dependency ICU MessageFormat translator, and lazy translation catalogs for F-Office.",
   "license": "MIT",
   "type": "module",

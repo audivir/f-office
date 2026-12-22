@@ -6,6 +6,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-22
+
+### Added
+
+- **About, Updates, and What's New UI in the desktop app**: choose between **Automatic**, **Notify only**, and **Off** update modes, view release notes directly in the app, and silently stage verified updates in the background with a quiet **Restart to update** pill in the header.
+- **Linux ARM64 desktop packages**: native `arm64` `.deb` and `aarch64` `.rpm` packages added alongside `amd64`/`x86_64` in the signed APT and DNF repositories.
+- **Side-by-side Preview desktop channel**: build and run `F-Office Preview` alongside stable `F-Office` with isolated config, agent sockets, icon, and document handler rank.
+
+### Fixed
+
+- Simplified and widened the desktop **Connect your agent** popover into one selectable, agent-agnostic prompt with clearer spacing and hardened user-only local sockets.
+- Improved Word-for-Windows layout fidelity for East Asian double/thick/heavy underlines across runs, pre-mode-15 CJK punctuation compression after inline objects, legacy `EQ` overstrike and vertical shifts, n-ary integral limits and spacing, widow control beside floating tables, and `dashSmallGap` thin table borders.
+- Improved legacy `.doc` conversion for WMF picture bounds and floating VML pictures, `MACROBUTTON`/`GOTOBUTTON` display text, and `FORMDROPDOWN` form fields.
+
 ## [0.13.0] - 2026-12-22
 
 ### Added
@@ -506,7 +520,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - CLI commands `foffice convert` (PDF and PNG), `foffice read` (paragraph/table addresses and page spans), `foffice edit` (atomic JSON edit lists), and `foffice diff` (cropped changed regions), bundling metric-compatible open fonts from Compatifont (`OFL-1.1`).
 - Prebuilt binaries for macOS (`aarch64`, `x86_64`), Linux (`x86_64`, `aarch64`), and Windows (`x86_64`) with `SHA256SUMS.txt`.
 
-[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/f-hq/f-office/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/f-hq/f-office/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/f-hq/f-office/compare/v0.12.3...v0.13.0
 [0.12.3]: https://github.com/f-hq/f-office/compare/v0.12.2...v0.12.3
 [0.12.2]: https://github.com/f-hq/f-office/compare/v0.12.1...v0.12.2
