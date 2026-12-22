@@ -215,19 +215,19 @@ pub(crate) struct DecodedPos {
 /// (`<w:framePr>`) and floating tables (`<w:tblpPr>`).
 pub(crate) const fn decode_abs_pos(
     pc: Option<u8>,
-    dxa_abs: Option<i16>,
-    dya_abs: Option<i16>,
+    horiz_abs: Option<i16>,
+    vert_abs: Option<i16>,
 ) -> DecodedPos {
     DecodedPos {
         anchors: match pc {
             Some(bits) => Some(decode_pc_anchors(bits)),
             None => None,
         },
-        x: match dxa_abs {
+        x: match horiz_abs {
             Some(raw) => Some(decode_x_coord(raw)),
             None => None,
         },
-        y: match dya_abs {
+        y: match vert_abs {
             Some(raw) => Some(decode_y_coord(raw)),
             None => None,
         },
