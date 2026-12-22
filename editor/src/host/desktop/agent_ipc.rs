@@ -344,10 +344,13 @@ fn handle_agent_connection(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
     use std::ffi::OsStr;
     use std::path::{Path, PathBuf};
 
-    use super::{DesktopOs, check_peer_uid, resolve_foffice_command_with, socket_path_for};
+    #[cfg(unix)]
+    use super::resolve_foffice_command_with;
+    use super::{DesktopOs, check_peer_uid, socket_path_for};
 
     #[test]
     fn socket_path_follows_platform_conventions_and_env_override() {

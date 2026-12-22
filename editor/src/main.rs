@@ -12,9 +12,11 @@
 fn main() -> anyhow::Result<()> {
     use std::path::PathBuf;
 
+    #[cfg(unix)]
     use f_office_editor::host::desktop::agent_ipc;
     use f_office_editor::host::desktop::config::DesktopConfigStore;
     use f_office_editor::host::desktop::ipc;
+    #[cfg(unix)]
     use futures::StreamExt as _;
 
     let args: Vec<String> = std::env::args().skip(1).collect();

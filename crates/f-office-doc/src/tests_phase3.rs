@@ -3033,3 +3033,26 @@ fn honors_cantsplit90_only_through_word_2000_nfib() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn always_emits_split_pg_break_and_para_mark_across_dop_versions_and_copts_bits() {
+    for (lcb_dop, c1, c2, label) in [
+        (594usize, 0x0000_0008u32, 0u32, "Dop2002 b27=0"),
+        (616, 0x0000_0008, 0, "Dop2003 b27=0"),
+        (616, 0x0800_0008, 0, "Dop2003 b27=1"),
+        (616, 0xF5FC_0008, 1, "Dop2003 Word-2003 bits with b27=0"),
+        (674, 0x0000_0008, 0, "Dop2007 b27=0"),
+        (674, 0xF5FC_0008, 1, "Dop2007 Word-2007 bits with b27=0"),
+        (694, 0x0000_0000, 0, "Dop2013 all-zero copts"),
+        (694, 0xFFFF_FFFF, 0xFFFF_FFFF, "Dop2013 all-one copts"),
+    ] {
+        let mut dop = vec![0u8; lcb_dop];
+        dop[512..516].copy_from_slice(&c1.to_le_bytes());
+        dop[516..520].copy_from_slice(&c2.to_le_bytes());
+        let settings = crate::dop::DocProps::parse(&dop).emit_settings_xml();
+        assert!(
+            settings.contains("<w:splitPgBreakAndParaMark/>"),
+            "{label}: missing splitPgBreakAndParaMark in {settings}"
+        );
+    }
+}

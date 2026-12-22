@@ -531,8 +531,7 @@ mod tests {
     use std::fs;
     use std::io::{Read as _, Write as _};
     use std::net::TcpListener;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
+    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::thread;
@@ -548,6 +547,9 @@ mod tests {
     };
     use crate::host::desktop::update_notes::{
         UPDATE_NOTES_CACHE_FILE, UPDATE_NOTES_STATE_FILE, UpdateNotesState, save_state_to,
+    };
+    use crate::host::desktop::updater::test_bin::{
+        exe_name, run_version, staged_file_name, stub_bytes, write_executable,
     };
     use crate::host::desktop::updater::{
         AvailableUpdate, InstallKind, MANIFEST_SCHEMA_VERSION, ReleaseArtifact, ReleaseManifest,
@@ -565,34 +567,6 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("create temp dir");
         dir
-    }
-
-    fn write_executable_script(path: &Path, script: &str) {
-        fs::write(path, script).expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod 755");
-        }
-    }
-
-    fn run_version(path: &Path) -> String {
-        let mut attempt = 0_u8;
-        let out = loop {
-            match Command::new(path).arg("--version").output() {
-                Ok(out) => break out,
-                Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 8 => {
-                    attempt += 1;
-                    thread::sleep(std::time::Duration::from_millis(10));
-                }
-                Err(err) => panic!("run binary failed: {err}"),
-            }
-        };
-        assert!(out.status.success());
-        String::from_utf8(out.stdout)
-            .expect("utf8")
-            .trim()
-            .to_owned()
     }
 
     fn spawn_artifact_server(payload: Vec<u8>) -> (String, Arc<AtomicBool>) {
@@ -674,18 +648,16 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let root = temp_dir("notify-only");
-        let exe_path = root.join("f-office-desktop");
-        write_executable_script(
-            &exe_path,
-            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.0; else echo f-office 0.13.0; fi\n",
-        );
-        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 99.0.0; else echo f-office 99.0.0; fi\n";
-        let (url, stop) = spawn_artifact_server(v2_bytes.to_vec());
+        let exe_path = root.join(exe_name("f-office-desktop"));
+        let staged_path = root.join(staged_file_name("f-office-desktop"));
+        write_executable(&exe_path, &stub_bytes("0.13.0", true));
+        let v2_bytes = stub_bytes("99.0.0", true);
+        let (url, stop) = spawn_artifact_server(v2_bytes.clone());
         let available = build_signed_available(
             crate::channel::APP_VERSION,
             "99.0.0",
             &url,
-            v2_bytes,
+            &v2_bytes,
             "### Added\n- **Turbo tables**: Instant cell layout.\n\n### Fixed\n- Zoom jitter.",
         );
 
@@ -717,7 +689,7 @@ mod tests {
             status,
             UpdateStatus::Available { ref version, .. } if version.as_ref() == "99.0.0"
         ));
-        assert!(!root.join(".f-office-desktop.new.noindex").exists());
+        assert!(!staged_path.exists());
         let cached = fs::read_to_string(&cache_path).expect("cached release notes written");
         assert!(cached.contains("## 99.0.0"));
         assert!(cached.contains("Turbo tables"));
@@ -740,7 +712,7 @@ mod tests {
             status,
             UpdateStatus::ReadyToRestart { ref version, .. } if version.as_ref() == "99.0.0"
         ));
-        assert!(root.join(".f-office-desktop.new.noindex").exists());
+        assert!(staged_path.exists());
         assert_eq!(run_version(&exe_path), "f-office 0.13.0");
 
         // On app quit, staged update swaps into place atomically!
@@ -760,18 +732,16 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let root = temp_dir("auto-stage");
-        let exe_path = root.join("f-office-desktop");
-        write_executable_script(
-            &exe_path,
-            "#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 0.13.0; else echo f-office 0.13.0; fi\n",
-        );
-        let v2_bytes = b"#!/bin/sh\nif [ \"$1\" = \"--self-check\" ]; then echo ok 99.1.0; else echo f-office 99.1.0; fi\n";
-        let (url, stop) = spawn_artifact_server(v2_bytes.to_vec());
+        let exe_path = root.join(exe_name("f-office-desktop"));
+        let staged_path = root.join(staged_file_name("f-office-desktop"));
+        write_executable(&exe_path, &stub_bytes("0.13.0", true));
+        let v2_bytes = stub_bytes("99.1.0", true);
+        let (url, stop) = spawn_artifact_server(v2_bytes.clone());
         let available = build_signed_available(
             crate::channel::APP_VERSION,
             "99.1.0",
             &url,
-            v2_bytes,
+            &v2_bytes,
             "- Silent staging",
         );
 
@@ -832,7 +802,7 @@ mod tests {
             status,
             UpdateStatus::ReadyToRestart { ref version, .. } if version.as_ref() == "99.1.0"
         ));
-        assert!(root.join(".f-office-desktop.new.noindex").exists());
+        assert!(staged_path.exists());
 
         stop.store(true, Ordering::Relaxed);
         let _ = fs::remove_dir_all(&root);
