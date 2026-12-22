@@ -108,6 +108,7 @@ fn in_units(metrics: FaceMetrics, units_per_em: u16) -> FaceMetrics {
         hhea_ascender: signed(metrics.hhea_ascender),
         hhea_descender: signed(metrics.hhea_descender),
         hhea_line_gap: signed(metrics.hhea_line_gap),
+        typo_line_gap: signed(metrics.typo_line_gap),
         descent: unsigned(metrics.descent),
         underline_position: signed(metrics.underline_position),
         underline_thickness: signed(metrics.underline_thickness),

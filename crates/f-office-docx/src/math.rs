@@ -1433,7 +1433,11 @@ fn parse_equation_array(
     };
     let (rows, numbers) = row_nodes
         .into_iter()
-        .map(|row| split_at_number(parse_part(reader, row, script, None, false)))
+        .map(|row| {
+            let mut part = parse_part(reader, row, script, None, false);
+            join_ampersands(&mut part);
+            split_at_number(part)
+        })
         .map(|(equation, number)| (vec![(jc, equation)], number))
         .unzip();
     StructureAtom {
@@ -1446,6 +1450,30 @@ fn parse_equation_array(
             numbers,
         }),
     }
+}
+
+/// Moves each `&` that ends a math run of a row of an equation array to the start of the math run
+/// after it, so that the operator after an alignment point has the spacing that it has when one
+/// run holds both. Runs with a tracked change among them stay as they are.
+fn join_ampersands(part: &mut MathPart) {
+    if !part.changes.is_empty() {
+        return;
+    }
+    let mut ampersands = String::new();
+    for index in 0..part.items.len() {
+        if let Some(MathItem::MathRun(run)) = part.items.get_mut(index) {
+            run.text.insert_str(0, &std::mem::take(&mut ampersands));
+        }
+        let Some([MathItem::MathRun(run), MathItem::MathRun(_)]) =
+            part.items.get_mut(index..index + 2)
+        else {
+            continue;
+        };
+        let kept = run.text.trim_end_matches('&').len();
+        ampersands = run.text.split_off(kept);
+    }
+    part.items
+        .retain(|item| !matches!(item, MathItem::MathRun(run) if run.text.is_empty()));
 }
 
 /// Splits a row of an equation array at its first `#`, which is not drawn, into the equation

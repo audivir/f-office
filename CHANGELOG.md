@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Shading of paragraphs with at-least spacing**: the fill starts at the text's single line, as in Word, and no longer covers the room that at-least spacing puts above it.
 - **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
 - **Matrices alone on a line**: a line with a matrix or an equation array is at least as high as a line of the equation's font, so the text after it no longer moves up.
+- **Rows of matrices and equation arrays**: normal text (`m:nor`) in a row takes the room of its letters and not of its font's lines, an alignment `&` makes its row as high as itself, and tall rows keep the font's typographic line gap between them.
+- **Operators after `&`**: an operator right after an alignment `&` in a run of its own keeps its space.
 - **Equations in right-to-left paragraphs**: display equations keep their left-to-right order, with their number at the right edge.
 
 ## [0.13.2] - 2026-12-22

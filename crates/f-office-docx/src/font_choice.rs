@@ -47,6 +47,7 @@ fn apply_line(line: &WordLine, own: FaceMetrics) -> FaceMetrics {
         hhea_ascender: units(line.ascent),
         hhea_descender: -units(line.descent),
         hhea_line_gap: 0,
+        typo_line_gap: 0,
         descent: u16::try_from(units(line.descent)).unwrap_or(0),
         line_top: ascent,
         script_top: ascent,
@@ -1294,6 +1295,10 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
         hhea_ascender: m.hhea.ascender,
         hhea_descender: m.hhea.descender,
         hhea_line_gap: m.hhea.line_gap,
+        typo_line_gap: m
+            .os2
+            .as_ref()
+            .map_or(m.hhea.line_gap, |os2| os2.typo.line_gap),
         descent: m.os2.as_ref().map_or(hhea_descent, line_descent),
         underline_position: m
             .underline

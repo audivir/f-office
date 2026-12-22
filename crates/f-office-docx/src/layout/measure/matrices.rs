@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use f_office_units::Length;
 
-use super::gap_minimums::{exact_ink, ink, lift_part_with_leading, move_part_exactly};
+use super::gap_minimums::{exact_ink, ink, lift_row, move_part_exactly};
 use super::structures::last_italic_correction;
 use crate::body::{
     CellJustification, ColumnSpacing, GridKind, MatrixBase, MatrixMark, MatrixSettings,
@@ -101,6 +101,12 @@ pub(in crate::layout) fn mark(
                 let place = CellPlace::Column(matrix.column, justification);
                 matrix.column += 1;
                 matrix.start_cell(place, pieces);
+                // the `&` before each further cell of an aligned array is not drawn, but makes its
+                // row as high as itself.
+                if matrix.settings.aligned && matrix.column > 1 {
+                    let ampersand = matrix.face.and_then(|face| shaper.hidden_glyph(face, '&'));
+                    pieces.extend(ampersand.map(Piece::Glyph));
+                }
             }
         }
         MatrixMark::Number => {
@@ -181,7 +187,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
     let (size, base) = (face.size, device.shift_dots(face.rise));
     let line = rows_line(matrix, size, line);
     let gap =
-        face.scale(i64::from(face.metrics.hhea_line_gap)) + matrix.leading.unwrap_or(Length::ZERO);
+        face.scale(i64::from(face.metrics.typo_line_gap)) + matrix.leading.unwrap_or(Length::ZERO);
     let ranges: Vec<Range<usize>> = matrix
         .cells
         .iter()
@@ -214,7 +220,7 @@ fn end((shaper, device): (&mut Shaper, Device), pieces: &mut Vec<Piece>, matrix:
         if let Some(row) = pieces.get_mut(range) {
             let leading = matrix.equation_leading.unwrap_or(Length::ZERO);
             let exact = by + baseline;
-            lift_part_with_leading((shaper, device), row, exact, leading);
+            lift_row((shaper, device), row, exact, leading);
             // A row measured at the exact places of its glyphs takes the room of its ink there
             // on the line too: its rest from the nearest dot joins its glyphs' shift rests.
             if device.matrix_row_ink() == RowInk::Exact {

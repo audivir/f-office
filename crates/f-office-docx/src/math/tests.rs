@@ -3574,6 +3574,23 @@ fn splits_eqarr_rows_on_ampersand_into_alternating_right_left_columns() {
 }
 
 #[test]
+fn spaces_an_operator_after_an_ampersand_of_its_own_run_as_in_one_run() {
+    let array = |rows: [&[&str]; 2]| {
+        let rows = rows.map(|row| {
+            let run = |text: &&str| format!("<m:r><m:t>{text}</m:t></m:r>");
+            format!("<m:e>{}</m:e>", row.iter().map(run).collect::<String>())
+        });
+        text(&runs(&format!("<m:eqArr>{}</m:eqArr>", rows.concat())))
+    };
+    let one = array([&["a&amp;=b"], &["&amp;=d"]]);
+    assert_eq!(
+        array([&["a", "&amp;", "=", "b"], &["&amp;", "=", "d"]]),
+        one
+    );
+    assert_eq!(array([&["a&amp;", "=b"], &["&amp;", "=d"]]), one);
+}
+
+#[test]
 fn ends_a_row_of_an_equation_array_in_its_number_after_the_first_hash() {
     let numbered = runs(concat!(
         r#"<m:eqArr><m:eqArrPr><m:maxDist m:val="1"/></m:eqArrPr>"#,
