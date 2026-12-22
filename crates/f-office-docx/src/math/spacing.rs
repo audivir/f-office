@@ -840,8 +840,8 @@ fn has_structure_after_runs(rest: &[MathItem]) -> bool {
 }
 
 /// Pushes the thin space after a grown delimiter when the character `first` that decides it is
-/// an operand, which is neither an operator, a bracket, a bar, a space nor a comma or a period
-/// that ends the equation, or when it is a space of normal text (`normal`).
+/// an operand: any character (or space) of normal text (`normal`), or a math character that is
+/// neither an operator, a bracket, a bar, whitespace, nor a comma or period ending the equation.
 fn emit_grown_space_after(
     (first, normal): (char, bool),
     more_after: bool,
@@ -850,13 +850,14 @@ fn emit_grown_space_after(
     runs: &mut Vec<Run>,
 ) {
     let end_punct = matches!(first, '.' | ',') && !more_after;
-    let operand = !end_punct
-        && !operator(first)
-        && !matches!(
-            first,
-            '(' | '[' | '{' | '\u{27E8}' | ')' | ']' | '}' | '\u{27E9}' | BAR
-        )
-        && (!first.is_whitespace() || normal && first == ' ');
+    let operand = normal
+        || (!end_punct
+            && !operator(first)
+            && !matches!(
+                first,
+                '(' | '[' | '{' | '\u{27E8}' | ')' | ']' | '}' | '\u{27E9}' | BAR
+            )
+            && !first.is_whitespace());
     if operand {
         push_grown_space_after(size, script, state, runs);
     }
