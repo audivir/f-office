@@ -3434,7 +3434,7 @@ fn stands_a_drawing_anchored_on_a_turned_page_upright_in_the_pages_own_axes() {
 
 #[test]
 fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
-    let pt = 20 * Length::UNITS_PER_TWIP;
+    let pt = |n: i64| Length::from_units(n * 20 * Length::UNITS_PER_TWIP);
     let emu_per_twip = 635i64;
     let sect = r#"<w:sectPr><w:pgSz w:w="11907" w:h="16839"/><w:pgMar w:top="1418" w:right="1418" w:bottom="1418" w:left="1418"/></w:sectPr>"#;
     let col_twips = 9_071i64;
@@ -3456,7 +3456,7 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
         );
         let list = crate::layout::testing::passes_mode_on(&body, Some(mode), on_base).list;
         let (_, _, y) = find(&list, 'N');
-        y * crate::grid::DOT
+        Length::from_units(y * crate::grid::DOT)
     };
 
     let tight = format!(r#"<wp:wrapTight wrapText="bothSides">{rect_poly}</wp:wrapTight>"#);
@@ -3472,19 +3472,19 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
     let rejected_15 = run_case(15, 180, col_twips - 180, &tight, 96);
     let rejected_sq = run_case(11, 180, col_twips - 180, square, 96);
     assert!(
-        rejected_179 - accepted_11 > 40 * pt,
+        rejected_179 - accepted_11 > pt(40),
         "179 twips must reject while 180 twips accepts: {accepted_11:?} vs {rejected_179:?}"
     );
     assert_eq!(accepted_11, accepted_14);
     assert_eq!(rejected_179, rejected_15);
-    assert!(rejected_sq - accepted_11 > 30 * pt);
+    assert!(rejected_sq - accepted_11 > pt(30));
 
     // Non-rectangular stepped outline: lower 9.07 pt strip accepted by line_end in mode 11,
     // skipped in mode 15.
     let step_11 = run_case(11, 0, col_twips, &stepped, 48);
     let step_15 = run_case(15, 0, col_twips, &stepped, 48);
     assert!(
-        step_15 - step_11 > 25 * pt,
+        step_15 - step_11 > pt(25),
         "stepped outline 9.07 pt strip accepted in mode 11 ({step_11:?}) and skipped in mode 15 ({step_15:?})"
     );
 }
