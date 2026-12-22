@@ -64,30 +64,14 @@ pub(super) fn parse_eq_runs(chunks: &[StyledChunk]) -> Option<Vec<Run>> {
         return None;
     }
     // `EQ` must be followed by whitespace or a switch backslash.
-    match parser.peek_char() {
-        Some(c) if c.is_whitespace() || c == '\\' => {}
-        _ => return None,
+    if !parser
+        .peek_char()
+        .is_some_and(|c| c.is_whitespace() || c == '\\')
+    {
+        return None;
     }
     parser.skip_ws();
-    let mut runs = Vec::new();
-    let mut has_switch = false;
-    while !parser.at_end() {
-        if parser.peek_char() == Some('\\') {
-            parser.parse_switch(chunks, Length::ZERO, true, &mut runs)?;
-            has_switch = true;
-        } else {
-            let mut plain = Vec::new();
-            while let Some((ch, idx)) = parser.peek() {
-                if ch == '\\' {
-                    break;
-                }
-                plain.push((ch, idx));
-                parser.pos += 1;
-            }
-            push_styled_chars(chunks, &plain, Length::ZERO, &mut runs);
-        }
-    }
-    has_switch.then_some(runs)
+    parser.parse_body(chunks)
 }
 
 struct Parser<'a> {
@@ -96,6 +80,33 @@ struct Parser<'a> {
 }
 
 impl Parser<'_> {
+    fn parse_body(&mut self, chunks: &[StyledChunk]) -> Option<Vec<Run>> {
+        let mut runs = Vec::new();
+        let mut has_switch = false;
+        while !self.at_end() {
+            if self.peek_char() == Some('\\') {
+                self.parse_switch(chunks, Length::ZERO, true, &mut runs)?;
+                has_switch = true;
+            } else {
+                let plain = self.take_plain_until_backslash();
+                push_styled_chars(chunks, &plain, Length::ZERO, &mut runs);
+            }
+        }
+        has_switch.then_some(runs)
+    }
+
+    fn take_plain_until_backslash(&mut self) -> Vec<(char, usize)> {
+        let mut plain = Vec::new();
+        while let Some((ch, idx)) = self.peek() {
+            if ch == '\\' {
+                break;
+            }
+            plain.push((ch, idx));
+            self.pos += 1;
+        }
+        plain
+    }
+
     fn at_end(&self) -> bool {
         self.pos >= self.stream.len()
     }
@@ -280,6 +291,17 @@ impl Parser<'_> {
         Some(value)
     }
 
+    /// Consumes a `\,`, `\(`, `\)`, or `\\` escape if one stands at `self.pos`.
+    fn eat_escape(&mut self) -> Option<(char, usize)> {
+        let (esc, esc_idx) = self.stream.get(self.pos + 1).copied()?;
+        if matches!(esc, ',' | '(' | ')' | '\\') {
+            self.pos += 2;
+            Some((esc, esc_idx))
+        } else {
+            None
+        }
+    }
+
     /// Parses one argument inside `(...)`, stopping at `,` (when `stop_at_comma`) or `)` at
     /// nesting depth 0. Allows nested `\s` switches and `\,`/`\(`/`)`/`\\` escapes.
     fn parse_argument(
@@ -296,11 +318,8 @@ impl Parser<'_> {
                 break;
             }
             if ch == '\\' {
-                if let Some((esc, esc_idx)) = self.stream.get(self.pos + 1).copied()
-                    && matches!(esc, ',' | '(' | ')' | '\\')
-                {
-                    plain.push((esc, esc_idx));
-                    self.pos += 2;
+                if let Some(escaped) = self.eat_escape() {
+                    plain.push(escaped);
                     continue;
                 }
                 push_styled_chars(chunks, &plain, shift, runs);
@@ -308,11 +327,11 @@ impl Parser<'_> {
                 self.parse_switch(chunks, shift, false, runs)?;
                 continue;
             }
-            if ch == '(' {
-                depth += 1;
-            } else if ch == ')' {
-                depth = depth.saturating_sub(1);
-            }
+            depth = match ch {
+                '(' => depth + 1,
+                ')' => depth.saturating_sub(1),
+                _ => depth,
+            };
             plain.push((ch, idx));
             self.pos += 1;
         }
@@ -335,11 +354,13 @@ fn push_styled_chars(
     runs: &mut Vec<Run>,
 ) {
     let mut i = 0;
-    while i < chars.len() {
-        let chunk_idx = chars[i].1;
+    while let Some(&(_, chunk_idx)) = chars.get(i) {
         let mut text = String::new();
-        while i < chars.len() && chars[i].1 == chunk_idx {
-            text.push(chars[i].0);
+        while let Some(&(ch, idx)) = chars.get(i) {
+            if idx != chunk_idx {
+                break;
+            }
+            text.push(ch);
             i += 1;
         }
         if let Some(chunk) = chunks.get(chunk_idx) {
@@ -362,10 +383,16 @@ fn push_styled_chars(
 mod tests {
     use super::*;
 
-    fn chunk(text: &str, sz: Option<Length>, pos: Option<Length>) -> StyledChunk {
-        let mut props = RunProps::default();
-        props.size = sz;
-        props.position = pos;
+    fn pt(points: i64) -> Length {
+        Length::from_points(points).unwrap()
+    }
+
+    fn chunk(text: &str, half_points: Option<i64>, pos: Option<Length>) -> StyledChunk {
+        let props = RunProps {
+            size: half_points,
+            position: pos,
+            ..RunProps::default()
+        };
         StyledChunk {
             text: text.to_owned(),
             style: None,
@@ -376,44 +403,42 @@ mod tests {
     #[test]
     fn parses_enclose_characters_preserving_per_arg_rpr() {
         let chunks = vec![
-            chunk(" eq \\o\\ac(", Some(Length::from_points(12)), None),
-            chunk("○", Some(Length::from_points(12)), None),
-            chunk(",", Some(Length::from_points(12)), None),
-            chunk(
-                "印",
-                Some(Length::from_points(8)),
-                Some(Length::from_points(1)),
-            ),
-            chunk(")", Some(Length::from_points(12)), None),
+            chunk(" eq \\o\\ac(", Some(24), None),
+            chunk("○", Some(24), None),
+            chunk(",", Some(24), None),
+            chunk("印", Some(16), Some(pt(1))),
+            chunk(")", Some(24), None),
         ];
         let runs = parse_eq_runs(&chunks).expect("parses eq \\o\\ac");
-        assert_eq!(runs.len(), 5);
-        assert_eq!(
-            runs[0].content,
-            vec![Content::Overstrike(OverstrikeMark::Start(
-                OverstrikeAlign::Center
-            ))]
-        );
-        assert_eq!(runs[1].content, vec![Content::Text("○".to_owned())]);
-        assert_eq!(runs[1].props.size, Some(Length::from_points(12)));
-        assert_eq!(
-            runs[2].content,
-            vec![Content::Overstrike(OverstrikeMark::Item)]
-        );
-        assert_eq!(runs[3].content, vec![Content::Text("印".to_owned())]);
-        assert_eq!(runs[3].props.size, Some(Length::from_points(8)));
-        assert_eq!(runs[3].props.position, Some(Length::from_points(1)));
-        assert_eq!(
-            runs[4].content,
-            vec![Content::Overstrike(OverstrikeMark::End)]
-        );
+        let summary: Vec<(&[Content], Option<i64>, Option<Length>)> = runs
+            .iter()
+            .map(|r| (r.content.as_slice(), r.props.size, r.props.position))
+            .collect();
+        let expected = [
+            (
+                vec![Content::Overstrike(OverstrikeMark::Start(
+                    OverstrikeAlign::Center,
+                ))],
+                None,
+                None,
+            ),
+            (vec![Content::Text("○".to_owned())], Some(24), None),
+            (vec![Content::Overstrike(OverstrikeMark::Item)], None, None),
+            (vec![Content::Text("印".to_owned())], Some(16), Some(pt(1))),
+            (vec![Content::Overstrike(OverstrikeMark::End)], None, None),
+        ];
+        let expected_refs: Vec<(&[Content], Option<i64>, Option<Length>)> = expected
+            .iter()
+            .map(|(c, s, p)| (c.as_slice(), *s, *p))
+            .collect();
+        assert_eq!(summary, expected_refs);
     }
 
     #[test]
     fn parses_nested_shift_and_adds_to_existing_position() {
         let chunks = vec![
             chunk("eq \\o \\al(\\s \\up 24(A),\\s \\up-8(", None, None),
-            chunk("B", None, Some(Length::from_points(2))),
+            chunk("B", None, Some(pt(2))),
             chunk("),\\s\\do(C))", None, None),
         ];
         let runs = parse_eq_runs(&chunks).expect("parses stacked \\s\\up/\\do");
@@ -427,9 +452,9 @@ mod tests {
         assert_eq!(
             texts,
             vec![
-                ("A", Some(Length::from_points(24))),
-                ("B", Some(Length::from_points(-6))),
-                ("C", Some(Length::from_points(-2))),
+                ("A", Some(pt(24))),
+                ("B", Some(pt(-6))),
+                ("C", Some(pt(-2))),
             ]
         );
     }
@@ -444,6 +469,6 @@ mod tests {
         assert!(parse_eq_runs(&decimal).is_none());
         let replaced = vec![chunk("eq \\s\\up 8\\do 2(SIX)", None, None)];
         let runs = parse_eq_runs(&replaced).expect("last \\s switch replaces previous");
-        assert_eq!(runs[0].props.position, Some(Length::from_points(-2)));
+        assert_eq!(runs[0].props.position, Some(pt(-2)));
     }
 }

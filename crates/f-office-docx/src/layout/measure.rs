@@ -2162,14 +2162,14 @@ impl Layout<'_> {
             self.east_asian_word_wrap_off(&resolved.props, resolved.run.east_asian_script());
         let word_wrap_off_balance = word_wrap_off
             && self.settings.full_width_spacing == crate::styles::FullWidthSpacing::Twice;
-        let measured = self.measure_with_off_grid(
+        let mut measured = self.measure_with_off_grid(
             paragraph,
             (base_run, resolved.lead_bases()),
             behind,
             (word_wrap_off_balance, resolved.props.flags().bidi),
             &mut features,
         );
-        pieces.extend(measured.pieces);
+        pieces.extend(std::mem::take(&mut measured.pieces));
         mark_label_runs(paragraph, pieces.get_mut(offset..).unwrap_or_default());
         if word_wrap_off {
             fix_unicode_spaces(pieces.get_mut(offset..).unwrap_or_default());
@@ -2185,26 +2185,7 @@ impl Layout<'_> {
             offset,
             &measured.page_fields,
         );
-        fit_text::apply(&mut self.shaper, &mut pieces, offset, &measured.fit_runs);
-        rubies::place_all(&mut pieces, offset, &measured.rubies, &self.context.quirks);
-        let overstrike_ranges: Vec<(usize, usize)> = measured
-            .overstrikes
-            .iter()
-            .map(overstrike::Overstrike::range)
-            .collect();
-        self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
-        let snap_cell = self.snap_cells(
-            pieces.get_mut(offset..).unwrap_or_default(),
-            &measured.off_grid,
-            &overstrike_ranges,
-        );
-        overstrike::place_all(
-            &mut pieces,
-            offset,
-            &measured.overstrikes,
-            snap_cell,
-            &measured.off_grid,
-        );
+        self.place_guides_and_snap(&mut pieces, offset, &measured);
         self.stand_horizontal_runs(pieces.get_mut(offset..).unwrap_or_default());
         if let (Some(rules), Some(runs)) = (rules, runs) {
             pieces = hyphen_points::with_points(
@@ -2234,6 +2215,36 @@ impl Layout<'_> {
             );
         }
         (pieces, mark_face, features, dropped_lead)
+    }
+
+    /// Places `w:fitText`, phonetic guides, non-breaking space stretch, character-grid cell
+    /// snapping, and `EQ \o` overstrike boxes in paragraph order.
+    fn place_guides_and_snap(
+        &mut self,
+        pieces: &mut Vec<Piece>,
+        offset: usize,
+        measured: &MeasuredRuns,
+    ) {
+        fit_text::apply(&mut self.shaper, pieces, offset, &measured.fit_runs);
+        rubies::place_all(pieces, offset, &measured.rubies, &self.context.quirks);
+        let overstrike_ranges: Vec<(usize, usize)> = measured
+            .overstrikes
+            .iter()
+            .map(overstrike::Overstrike::range)
+            .collect();
+        self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
+        let snap_cell = self.snap_cells(
+            pieces.get_mut(offset..).unwrap_or_default(),
+            &measured.off_grid,
+            &overstrike_ranges,
+        );
+        overstrike::place_all(
+            pieces,
+            offset,
+            &measured.overstrikes,
+            snap_cell,
+            &measured.off_grid,
+        );
     }
 
     /// Adds Word's space of a quarter em between an East Asian character and a digit
@@ -3173,7 +3184,7 @@ impl Layout<'_> {
             index = u32::try_from(place).unwrap_or(u32::MAX);
             // The runs of a run-on lead start from the run properties of its paragraph style.
             let base = super::paragraph::run_base(base_run, lead_bases, place);
-            let mut props = self.run_props(run, base);
+            let props = self.prepare_run_props(run, base, behind, features);
             fit_text::record_run(&mut out.fit_runs, index, &props);
             self.step_equation_edge(
                 &mut equation_edges,
@@ -3181,10 +3192,6 @@ impl Layout<'_> {
                 (&mut pending, &mut tab_prefix, &mut out.pieces),
             );
             record_off_grid(&mut out.off_grid, index, &props);
-            automatic_color(&mut props, (behind, self.story_text_color()));
-            self.drawn_effects(&mut props);
-            self.note_horizontal(&mut props);
-            features.add(&props, || run.content.iter().any(draws_text));
             let mut first = true;
             for content in &run.content {
                 self.step_display_line(
@@ -3242,13 +3249,11 @@ impl Layout<'_> {
                             &props,
                         );
                     }
-                    (Content::Floating(drawing), _) => {
-                        self.measure_floating_anchor(
-                            drawing,
-                            &mut drawings,
-                            (&mut pending, &mut out.pieces),
-                        );
-                    }
+                    (Content::Floating(drawing), _) => self.measure_floating_anchor(
+                        drawing,
+                        &mut drawings,
+                        (&mut pending, &mut out.pieces),
+                    ),
                     _ => self.measure_other(
                         content,
                         (&props, para_bidi),
@@ -4191,14 +4196,13 @@ impl Layout<'_> {
             Content::ContinuationSeparator => {
                 self.measure_rule(self.continuation_rule_width(), props, pieces);
             }
-            Content::LineBreak => {
-                let face = self.mark_face_of(props, self.measured.direction);
-                pieces.push(Piece::LineBreak(face));
-            }
-            Content::ClearingBreak => {
-                let face = self.mark_face_of(props, self.measured.direction);
-                pieces.push(Piece::LineBreak(face));
-                pieces.push(Piece::Clear);
+            Content::LineBreak | Content::ClearingBreak => {
+                pieces.push(Piece::LineBreak(
+                    self.mark_face_of(props, self.measured.direction),
+                ));
+                if matches!(content, Content::ClearingBreak) {
+                    pieces.push(Piece::Clear);
+                }
             }
             Content::PageBreak => {
                 let piece = self.header_footer_break(props);
@@ -4284,6 +4288,23 @@ impl Layout<'_> {
             | Content::FieldSeparate
             | Content::FieldEnd => {}
         }
+    }
+
+    /// Resolves a run's properties, automatic color, drawn effects, horizontal-in-vertical note,
+    /// and paragraph feature flags before measuring its contents.
+    fn prepare_run_props(
+        &mut self,
+        run: &Run,
+        base: &RunProps,
+        behind: Option<[u8; 3]>,
+        features: &mut RunFeatures,
+    ) -> RunProps {
+        let mut props = self.run_props(run, base);
+        automatic_color(&mut props, (behind, self.story_text_color()));
+        self.drawn_effects(&mut props);
+        self.note_horizontal(&mut props);
+        features.add(&props, || run.content.iter().any(draws_text));
+        props
     }
 
     /// Measures an auto-numbered note label (ignoring run character spacing, which Word does not

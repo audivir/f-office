@@ -454,16 +454,17 @@ impl BookmarkNames {
 /// expansions in place while keeping the story-wide run index aligned for check-box formats.
 fn resolve_paragraph_runs(fields: &mut Fields, runs: &mut Vec<Run>, index: &mut usize) {
     let mut i = 0usize;
-    while i < runs.len() {
-        let extra = resolve_run(fields, *index, &mut runs[i]);
+    while let Some(run) = runs.get_mut(i) {
+        let extra = resolve_run(fields, *index, run);
         *index += 1;
-        if !extra.is_empty() {
+        if extra.is_empty() {
+            i += 1;
+        } else {
             let added = extra.len();
             *index += added;
-            runs.splice((i + 1)..(i + 1), extra);
+            let at = i + 1;
+            runs.splice(at..at, extra);
             i += 1 + added;
-        } else {
-            i += 1;
         }
     }
 }
@@ -1023,17 +1024,24 @@ impl Fields {
     /// value. In the code of another field, the value becomes part of that code. `shown` says
     /// whether the content around the field shows. It says whether the value of a field
     /// without a separator starts a hyperlink's text, which the field's end ends.
-    fn show_value(&mut self, mut field: Field, shown: bool, out: &mut Vec<Content>) -> bool {
+    fn take_eq_runs(&mut self, field: &mut Field, shown: bool, out: &mut Vec<Content>) -> bool {
         let eq_runs = field.eq_runs.take().or_else(|| {
             (matches!(field.state, FieldState::Code) && !field.eq_chunks.is_empty())
                 .then(|| eq_field::parse_eq_runs(&field.eq_chunks))
                 .flatten()
         });
-        if let Some(eq_runs) = eq_runs {
-            if shown && self.coding().is_none() {
-                out.push(Content::FieldMark);
-                self.eq_inserts.push((out.len(), eq_runs));
-            }
+        let Some(eq_runs) = eq_runs else {
+            return false;
+        };
+        if shown && self.coding().is_none() {
+            out.push(Content::FieldMark);
+            self.eq_inserts.push((out.len(), eq_runs));
+        }
+        true
+    }
+
+    fn show_value(&mut self, mut field: Field, shown: bool, out: &mut Vec<Content>) -> bool {
+        if self.take_eq_runs(&mut field, shown, out) {
             return false;
         }
         let without_separator = matches!(field.state, FieldState::Code);

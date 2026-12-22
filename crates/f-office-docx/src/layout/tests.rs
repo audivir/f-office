@@ -7310,58 +7310,58 @@ fn emphasis_marks_expand_line_room_by_spacing_rule() {
     assert_eq!(baseline_of(&ex_dot, 'Y'), baseline_of(&ex_none, 'Y'));
 }
 
+fn eq_overstrike_xs(code: &str, sep: bool) -> Vec<(char, i64)> {
+    let mid = if sep {
+        r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>IGNORED</w:t></w:r>"#
+    } else {
+        ""
+    };
+    let xml = format!(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{code}</w:instrText></w:r>{mid}<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>|</w:t></w:r></w:p>"#
+    );
+    let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::None, &xml, "");
+    let mut out = Vec::new();
+    for run in &runs {
+        for (ch, g) in run.text.chars().zip(&run.glyphs) {
+            out.push((ch, g.x.units()));
+        }
+    }
+    out
+}
+
+fn eq_char_x(glyphs: &[(char, i64)], ch: char) -> i64 {
+    glyphs
+        .iter()
+        .find(|(c, _)| *c == ch)
+        .map(|(_, x)| *x)
+        .unwrap()
+}
+
 #[test]
 fn eq_overstrike_aligns_items_and_ignores_stored_result() {
-    let eq_p = |code: &str, sep: bool| {
-        let mid = if sep {
-            r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>IGNORED</w:t></w:r>"#
-        } else {
-            ""
-        };
-        format!(
-            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{code}</w:instrText></w:r>{mid}<w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>|</w:t></w:r></w:p>"#
-        )
-    };
-    let xs = |xml: &str| -> Vec<(char, i64)> {
-        let list = lay_out(xml);
-        let mut out = Vec::new();
-        for item in list.pages[0].items() {
-            if let DisplayItem::Text(run) = item {
-                for g in &run.glyphs {
-                    out.push((g.ch, g.origin.x.units()));
-                }
-            }
-        }
-        out
-    };
-    let pos = |glyphs: &[(char, i64)], ch: char| {
-        glyphs
-            .iter()
-            .find(|(c, _)| *c == ch)
-            .map(|(_, x)| *x)
-            .unwrap()
-    };
-
     // `\o\ac` centers `XY` inside `ABCD` and ignores any stored result after `separate`.
-    let ac = xs(&eq_p(" eq \\o\\ac(ABCD,XY)", true));
+    let ac = eq_overstrike_xs(" eq \\o\\ac(ABCD,XY)", true);
     assert!(!ac.iter().any(|(c, _)| *c == 'I'));
-    assert!(pos(&ac, 'X') > pos(&ac, 'A'));
-    assert!(pos(&ac, 'Y') < pos(&ac, '|'));
+    assert!(eq_char_x(&ac, 'X') > eq_char_x(&ac, 'A'));
+    assert!(eq_char_x(&ac, 'Y') < eq_char_x(&ac, '|'));
 
     // `\o\al` left-aligns and `\o\ar` right-aligns `XY` inside `ABCD`.
-    let al = xs(&eq_p(" eq \\o\\al(ABCD,XY)", false));
-    assert_eq!(pos(&al, 'X'), pos(&al, 'A'));
-    let ar = xs(&eq_p(" eq \\o\\ar(ABCD,XY)", false));
-    assert!(pos(&ar, 'X') > pos(&ac, 'X'));
-    assert_eq!(pos(&ar, '|'), pos(&al, '|'));
+    let al = eq_overstrike_xs(" eq \\o\\al(ABCD,XY)", false);
+    assert_eq!(eq_char_x(&al, 'X'), eq_char_x(&al, 'A'));
+    let ar = eq_overstrike_xs(" eq \\o\\ar(ABCD,XY)", false);
+    assert!(eq_char_x(&ar, 'X') > eq_char_x(&ac, 'X'));
+    assert_eq!(eq_char_x(&ar, '|'), eq_char_x(&al, '|'));
+}
 
-    // `\o\ad` spreads 3 chars across `ABCDEF` with `X` at left and `Z` at right, while a single
-    // character stays left-aligned.
-    let ad3 = xs(&eq_p(" eq \\o\\ad(XYZ,ABCDEF)", false));
-    assert_eq!(pos(&ad3, 'X'), pos(&ad3, 'A'));
-    assert!(pos(&ad3, 'Y') - pos(&ad3, 'X') > pos(&ad3, 'B') - pos(&ad3, 'A'));
-    let ad1 = xs(&eq_p(" eq \\o\\ad(X,ABCDEF)", false));
-    assert_eq!(pos(&ad1, 'X'), pos(&ad1, 'A'));
+#[test]
+fn eq_overstrike_distribute_spreads_multi_char_items() {
+    let ad3 = eq_overstrike_xs(" eq \\o\\ad(XYZ,ABCDEF)", false);
+    assert_eq!(eq_char_x(&ad3, 'X'), eq_char_x(&ad3, 'A'));
+    assert!(
+        eq_char_x(&ad3, 'Y') - eq_char_x(&ad3, 'X') > eq_char_x(&ad3, 'B') - eq_char_x(&ad3, 'A')
+    );
+    let ad1 = eq_overstrike_xs(" eq \\o\\ad(X,ABCDEF)", false);
+    assert_eq!(eq_char_x(&ad1, 'X'), eq_char_x(&ad1, 'A'));
 }
 
 #[test]
@@ -7372,20 +7372,18 @@ fn eq_vertical_shift_moves_baseline_and_grows_line_like_position() {
         r#"<w:r><w:instrText xml:space="preserve"> eq \o(\s\up 12(U),\s\do 6(D))</w:instrText></w:r>"#,
         r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
     );
-    let list = lay_out(body);
+    let runs = emphasis_glyph_runs(crate::quirks::EmphasisMarks::None, body, "");
     let y_of = |ch: char| -> i64 {
-        for item in list.pages[0].items() {
-            if let DisplayItem::Text(run) = item {
-                for g in &run.glyphs {
-                    if g.ch == ch {
-                        return g.origin.y.units();
-                    }
+        for run in &runs {
+            for (c, g) in run.text.chars().zip(&run.glyphs) {
+                if c == ch {
+                    return g.y.units();
                 }
             }
         }
         panic!("missing {ch}");
     };
-    let pt = |n: i64| Length::from_points(n).units();
+    let pt = |n: i64| Length::from_points(n).unwrap().units();
     assert_eq!(y_of('A') - y_of('U'), pt(12));
     assert_eq!(y_of('D') - y_of('A'), pt(6));
 }

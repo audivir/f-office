@@ -121,6 +121,20 @@ fn place(
     else {
         return;
     };
+    let placed = build_placed(&slices, overstrike.align, snap_cell, off_grid);
+    let full_start = offset + overstrike.start;
+    let full_end = offset + overstrike.end;
+    if full_end <= pieces.len() {
+        pieces.splice(full_start..full_end, placed);
+    }
+}
+
+fn build_placed(
+    slices: &[&[Piece]],
+    align: OverstrikeAlign,
+    snap_cell: Option<Length>,
+    off_grid: &[u32],
+) -> Vec<Piece> {
     let widths: Vec<Length> = slices
         .iter()
         .map(|slice| slice.iter().map(advance).sum::<Length>())
@@ -129,24 +143,21 @@ fn place(
     let mut placed =
         Vec::with_capacity(slices.iter().map(|s| s.len() * 2).sum::<usize>() + slices.len() + 2);
     let mut pen = Length::ZERO;
-    let mut any_placed = false;
     for (slice, &item_width) in slices.iter().zip(&widths) {
         if slice.is_empty() {
             continue;
         }
-        let room = total_width - item_width;
-        let (lead, gap) = spread(room, rubies::letters(slice), overstrike.align);
-        if any_placed {
+        let (lead, gap) = spread(total_width - item_width, rubies::letters(slice), align);
+        if placed.is_empty() {
+            rubies::lay(slice, (lead, gap), (&mut placed, &mut pen));
+        } else {
             placed.push(Piece::Shift(lead - pen));
             pen = lead;
             rubies::lay(slice, (Length::ZERO, gap), (&mut placed, &mut pen));
-        } else {
-            rubies::lay(slice, (lead, gap), (&mut placed, &mut pen));
-            any_placed = true;
         }
     }
     let snapped_width = snap_box_width(total_width, &placed, snap_cell, off_grid);
-    if any_placed && snapped_width != pen {
+    if !placed.is_empty() && snapped_width != pen {
         match placed.last_mut() {
             Some(Piece::Glyph(last)) => last.advance += snapped_width - pen,
             _ => placed.push(Piece::Shift(snapped_width - pen)),
@@ -157,11 +168,7 @@ fn place(
             glyph.phonetic_guide = crate::text::PhoneticGuide::Inside;
         }
     }
-    let full_start = offset + overstrike.start;
-    let full_end = offset + overstrike.end;
-    if full_end <= pieces.len() {
-        pieces.splice(full_start..full_end, placed);
-    }
+    placed
 }
 
 /// Under `snapToChars`, an overstrike box occupies the fewest whole cells holding `width`,
@@ -197,11 +204,10 @@ fn snap_box_width(
 fn spread(room: Length, letters: i64, align: OverstrikeAlign) -> (Length, Length) {
     match align {
         OverstrikeAlign::Center => (room.div_toward_zero(2), Length::ZERO),
-        OverstrikeAlign::Left => (Length::ZERO, Length::ZERO),
         OverstrikeAlign::Right => (room, Length::ZERO),
         OverstrikeAlign::Distribute if letters > 1 => {
             (Length::ZERO, room.div_toward_zero(letters - 1))
         }
-        OverstrikeAlign::Distribute => (Length::ZERO, Length::ZERO),
+        OverstrikeAlign::Left | OverstrikeAlign::Distribute => (Length::ZERO, Length::ZERO),
     }
 }

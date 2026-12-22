@@ -76,13 +76,13 @@ impl ContentKind {
                 Some(Self::Mark)
             }
             Content::Ruby(_) => Some(Self::Ruby),
-            Content::Overstrike(_) => Some(Self::Field),
             Content::FootnoteMark
             | Content::EndnoteMark
             | Content::Separator
             | Content::ContinuationSeparator => Some(Self::NoteMark),
             Content::Floating(_) => Some(Self::Floating),
-            Content::FieldBegin
+            Content::Overstrike(_)
+            | Content::FieldBegin
             | Content::FieldLock
             | Content::FieldCode(_)
             | Content::FieldSeparate
