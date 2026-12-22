@@ -782,7 +782,8 @@ pub enum DisplayEquationIndents {
     /// - class: undocumented
     /// - status: measured
     Mirrored,
-    /// Each indent lies on the side of its name, as in a left-to-right paragraph.
+    /// Each indent lies on the side of its name, as in a left-to-right paragraph. In a table
+    /// cell, the indents change sides all the same.
     ///
     /// - class: undocumented
     /// - status: measured

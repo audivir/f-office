@@ -2546,13 +2546,14 @@ impl Layout<'_> {
 
     /// The paragraph's indents at the start and at the end of its lines. Those of a display
     /// equation in a right-to-left paragraph change places on a target that leaves them on the
-    /// sides of their names (`DisplayEquationIndents::AsWritten`).
+    /// sides of their names (`DisplayEquationIndents::AsWritten`), except in a table cell.
     fn side_indents(&self, props: &ParaProps) -> (Length, Length) {
         let left = props.indent_left.unwrap_or(Length::ZERO);
         let right = props.indent_right.unwrap_or(Length::ZERO);
         // quirk: DisplayEquationIndents::AsWritten (src/quirks.rs)
         let as_written = self.context.quirks.display_equation_indents
-            == crate::quirks::DisplayEquationIndents::AsWritten;
+            == crate::quirks::DisplayEquationIndents::AsWritten
+            && self.column.cell.is_none();
         if as_written && props.flags().bidi && props.internal.display_equation() {
             (right, left)
         } else {
