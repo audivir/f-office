@@ -1,11 +1,11 @@
 //! The delimiters of equations (`m:d`) that grow around content that is not line high: on a
 //! target whose quirk variant is `GrownDelimiters::Variant`, once a delimiter's content is
 //! measured, each of its characters draws the vertical variant of its glyph that reaches the
-//! need of the content's ink about the math axis, each bar structure in it with the white space
-//! of its box, or the parts of the glyph's assembly when no variant reaches it, and the thin
-//! spaces beside it keep their width only when that content counts as a subformula. A slanted
-//! glyph of the content keeps its italic correction before each of the characters, also at
-//! another size.
+//! need of the content's ink about the exact math axis, each bar and radical bar structure in it
+//! with the white space of its box, or the parts of the glyph's assembly when no variant reaches
+//! it, and the thin spaces beside it keep their width only when that content counts as a
+//! subformula. A slanted glyph of the content keeps its italic correction before each of the
+//! characters, also at another size.
 
 use f_office_units::Length;
 
@@ -170,10 +170,10 @@ pub(in crate::layout) fn hide(pieces: &mut [Piece], at: Option<usize>) {
 
 /// Draws the grown glyph of each character of the delimiter `grown`, whose pieces end at the
 /// end of `pieces`. The need of each character is twice the larger of the content's ink above
-/// and below the math axis at the character's size and drawn baseline, the content being the
-/// delimiter's pieces other than its characters, each glyph at its drawn baseline and each bar
-/// of a bar structure with the white space that its box holds above an overbar and below an
-/// underbar ([`gap_minimums::with_bar_boxes`]); the largest
+/// and below the exact math axis at the character's size and exact baseline, the content being
+/// the delimiter's pieces other than its characters, each glyph at its exact unquantized shift
+/// and each bar or radical bar with the white space that its box holds above an overbar or
+/// radical bar and below an underbar ([`gap_minimums::with_radical_boxes`]); the largest
 /// such need of a delimiter nested in it, by its box, goes with it ([`Shaper::grow`]). A
 /// character that draws a glyph assembly gets the other parts after its glyph, each moved back
 /// to the glyph's place, and then a move to the end of the widest part. A delimiter whose
