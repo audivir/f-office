@@ -593,17 +593,10 @@ impl ModeRules {
         self.holds_from(CompatibilityMode::Mode15)
     }
 
-    /// Whether `w:allowSpaceOfSameStyleInTable` disables `w:contextualSpacing` for paragraphs
-    /// inside table cells (compatibility modes below 15, including documents that name no mode).
+    /// Whether Word 2010-and-earlier `w:compat` flags (`w:allowSpaceOfSameStyleInTable`,
+    /// `w:noLeading`) apply (compatibility modes below 15, including documents that name no mode).
     #[must_use]
-    pub(crate) fn allows_space_of_same_style_in_table(self) -> bool {
-        !self.holds_from(CompatibilityMode::Mode15)
-    }
-
-    /// Whether `w:compat/w:noLeading` omits external leading from line heights and leaded
-    /// pixel heights, which Word applies only below compatibility mode 15.
-    #[must_use]
-    pub(crate) fn drops_external_leading(self) -> bool {
+    pub(crate) fn legacy_compat_options(self) -> bool {
         !self.holds_from(CompatibilityMode::Mode15)
     }
 

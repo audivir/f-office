@@ -1515,10 +1515,7 @@ impl Layout<'_> {
         decisions::cell_frame(&self.context.quirks, in_cell, &mut props);
         if in_cell
             && self.settings.allow_space_of_same_style_in_table == crate::styles::CompatFlag::On
-            && self
-                .settings
-                .mode_rules
-                .allows_space_of_same_style_in_table()
+            && self.settings.mode_rules.legacy_compat_options()
         {
             props.contextual_spacing = Some(false);
         }

@@ -160,7 +160,7 @@ impl ShaperSettings {
     #[must_use]
     pub fn of(settings: &Settings, quirks: &crate::quirks::Quirks, dot: crate::grid::Dot) -> Self {
         let no_leading = if settings.no_leading == crate::styles::CompatFlag::On
-            && settings.mode_rules.drops_external_leading()
+            && settings.mode_rules.legacy_compat_options()
         {
             crate::styles::CompatFlag::On
         } else {
