@@ -18,8 +18,8 @@ use crate::lists::{AbstractList, ListLevel, NumberingTable, ooxml_list_suff, oox
 use crate::odraw::{BlipData, DrawingStore, FloatAnchor, TextboxStory};
 use crate::piece::{PieceChar, PieceTable};
 use crate::sprm::{
-    CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, SectProps, TabStop,
-    ooxml_doc_grid_type, ooxml_jc, ooxml_pgn_fmt, ooxml_sect_type, ooxml_sect_vjc,
+    CharProps, FrameProps, LineSpacing, ParaBorders, ParaProps, PosCoord, SectProps, TabStop,
+    decode_abs_pos, ooxml_doc_grid_type, ooxml_jc, ooxml_pgn_fmt, ooxml_sect_type, ooxml_sect_vjc,
     ooxml_text_alignment,
 };
 use crate::stories::{BookmarkEntry, CommentEntry, HeaderFooterKind, HeaderFooterStory, NoteEntry};
@@ -670,7 +670,7 @@ pub(crate) fn emit_paragraph_entry(
     );
     emit_inline_body(xml, doc, para.body, para.props.istd, state, in_main_story);
     if in_main_story && let Some(end_cp) = para.end_cp {
-        crate::emit_inline::emit_comment_ends_at(xml, doc, end_cp);
+        crate::emit_inline::emit_annotation_ends_at(xml, doc, end_cp);
     }
     xml.push_str("</w:p>");
 }
@@ -885,56 +885,35 @@ fn frame_wrap_val(wrap: u8) -> &'static str {
 }
 
 fn emit_frame_pos(xml: &mut String, f: &FrameProps) {
-    if let Some(pc) = f.pc {
-        let h_anchor = match (pc >> 6) & 0x03 {
-            0 => "text",
-            1 => "margin",
-            _ => "page",
-        };
-        let v_anchor = match (pc >> 4) & 0x03 {
-            0 => "margin",
-            1 => "page",
-            _ => "text",
-        };
-        let _ = write!(xml, " w:hAnchor=\"{h_anchor}\" w:vAnchor=\"{v_anchor}\"");
-    }
-    if let Some(x) = f.dxa_abs {
-        emit_frame_coord(
+    let pos = decode_abs_pos(f.pc, f.dxa_abs, f.dya_abs);
+    if let Some(a) = pos.anchors {
+        let _ = write!(
             xml,
-            "w:x",
-            x,
-            &[
-                (0, "left"),
-                (-4, "center"),
-                (-8, "right"),
-                (-12, "inside"),
-                (-16, "outside"),
-            ],
+            " w:hAnchor=\"{}\" w:vAnchor=\"{}\"",
+            a.horizontal, a.vertical
         );
     }
-    if let Some(y) = f.dya_abs {
-        emit_frame_coord(
-            xml,
-            "w:y",
-            y,
-            &[
-                (-4, "top"),
-                (-8, "center"),
-                (-12, "bottom"),
-                (-16, "inside"),
-                (-20, "outside"),
-            ],
-        );
+    if let Some(x) = pos.x {
+        emit_pos_attr(xml, "w:x", "w:xAlign", x);
+    }
+    if let Some(y) = pos.y {
+        emit_pos_attr(xml, "w:y", "w:yAlign", y);
     }
 }
 
-fn emit_frame_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &str)]) {
-    if let Some(&(_, align)) = specials.iter().find(|&&(code, _)| code == raw) {
-        let _ = write!(xml, " {attr}Align=\"{align}\"");
-    } else if raw > 0 {
-        let _ = write!(xml, " {attr}=\"{}\"", raw - 1);
-    } else {
-        let _ = write!(xml, " {attr}=\"{raw}\"");
+pub(crate) fn emit_pos_attr(
+    xml: &mut String,
+    offset_attr: &str,
+    align_attr: &str,
+    coord: PosCoord,
+) {
+    match coord {
+        PosCoord::Align(align) => {
+            let _ = write!(xml, " {align_attr}=\"{align}\"");
+        }
+        PosCoord::Offset(offset) => {
+            let _ = write!(xml, " {offset_attr}=\"{offset}\"");
+        }
     }
 }
 

@@ -5,7 +5,8 @@ use std::fmt::Write as _;
 
 use f_office_xml::escaped;
 
-use crate::emit::{DocModel, EmitState, ParaEntry, emit_paragraph_entry};
+use crate::emit::{DocModel, EmitState, ParaEntry, emit_paragraph_entry, emit_pos_attr};
+use crate::sprm::decode_abs_pos;
 use crate::styles::StyleSheet;
 use crate::table::{
     BorderDef, CellBorders, CellDef, CellMargins, FloatingTableProps, HorizMerge, TableBorders,
@@ -243,59 +244,19 @@ fn emit_tblp_pr(xml: &mut String, f: &FloatingTableProps) {
 }
 
 fn emit_tblp_anchors(xml: &mut String, f: &FloatingTableProps) {
-    if let Some(pc) = f.pc {
-        let h_anchor = match (pc >> 6) & 0x03 {
-            0 => "text",
-            1 => "margin",
-            _ => "page",
-        };
-        let v_anchor = match (pc >> 4) & 0x03 {
-            0 => "margin",
-            1 => "page",
-            _ => "text",
-        };
+    let pos = decode_abs_pos(f.pc, f.dxa_abs, f.dya_abs);
+    if let Some(a) = pos.anchors {
         let _ = write!(
             xml,
-            " w:vertAnchor=\"{v_anchor}\" w:horzAnchor=\"{h_anchor}\""
+            " w:vertAnchor=\"{}\" w:horzAnchor=\"{}\"",
+            a.vertical, a.horizontal
         );
     }
-    if let Some(x) = f.dxa_abs {
-        emit_tblp_coord(
-            xml,
-            "tblpX",
-            x,
-            &[
-                (0, "left"),
-                (-4, "center"),
-                (-8, "right"),
-                (-12, "inside"),
-                (-16, "outside"),
-            ],
-        );
+    if let Some(x) = pos.x {
+        emit_pos_attr(xml, "w:tblpX", "w:tblpXSpec", x);
     }
-    if let Some(y) = f.dya_abs {
-        emit_tblp_coord(
-            xml,
-            "tblpY",
-            y,
-            &[
-                (-4, "top"),
-                (-8, "center"),
-                (-12, "bottom"),
-                (-16, "inside"),
-                (-20, "outside"),
-            ],
-        );
-    }
-}
-
-fn emit_tblp_coord(xml: &mut String, attr: &str, raw: i16, specials: &[(i16, &str)]) {
-    if let Some(&(_, align)) = specials.iter().find(|&&(code, _)| code == raw) {
-        let _ = write!(xml, " w:{attr}Spec=\"{align}\"");
-    } else if raw > 0 {
-        let _ = write!(xml, " w:{attr}=\"{}\"", raw - 1);
-    } else {
-        let _ = write!(xml, " w:{attr}=\"{raw}\"");
+    if let Some(y) = pos.y {
+        emit_pos_attr(xml, "w:tblpY", "w:tblpYSpec", y);
     }
 }
 

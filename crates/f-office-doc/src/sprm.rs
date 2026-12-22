@@ -188,6 +188,91 @@ impl FrameProps {
     }
 }
 
+/// Decoded anchor pair from `sprmPPc` (`[MS-DOC]` section 2.6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PosAnchors {
+    pub(crate) horizontal: &'static str,
+    pub(crate) vertical: &'static str,
+}
+
+/// Decoded coordinate from `sprmPDxaAbs` or `sprmPDyaAbs`: either a named relative alignment or a
+/// signed twip offset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PosCoord {
+    Align(&'static str),
+    Offset(i16),
+}
+
+/// Decoded frame or floating-table position (anchors plus X/Y coordinates).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DecodedPos {
+    pub(crate) anchors: Option<PosAnchors>,
+    pub(crate) x: Option<PosCoord>,
+    pub(crate) y: Option<PosCoord>,
+}
+
+/// Decodes `sprmPPc` anchor bits and `dxaAbs`/`dyaAbs` coordinates shared by paragraph frames
+/// (`<w:framePr>`) and floating tables (`<w:tblpPr>`).
+pub(crate) const fn decode_abs_pos(
+    pc: Option<u8>,
+    dxa_abs: Option<i16>,
+    dya_abs: Option<i16>,
+) -> DecodedPos {
+    DecodedPos {
+        anchors: match pc {
+            Some(bits) => Some(decode_pc_anchors(bits)),
+            None => None,
+        },
+        x: match dxa_abs {
+            Some(raw) => Some(decode_x_coord(raw)),
+            None => None,
+        },
+        y: match dya_abs {
+            Some(raw) => Some(decode_y_coord(raw)),
+            None => None,
+        },
+    }
+}
+
+const fn decode_pc_anchors(bits: u8) -> PosAnchors {
+    PosAnchors {
+        horizontal: match (bits >> 6) & 0x03 {
+            0 => "text",
+            1 => "margin",
+            _ => "page",
+        },
+        vertical: match (bits >> 4) & 0x03 {
+            0 => "margin",
+            1 => "page",
+            _ => "text",
+        },
+    }
+}
+
+const fn decode_x_coord(raw: i16) -> PosCoord {
+    match raw {
+        0 => PosCoord::Align("left"),
+        -4 => PosCoord::Align("center"),
+        -8 => PosCoord::Align("right"),
+        -12 => PosCoord::Align("inside"),
+        -16 => PosCoord::Align("outside"),
+        r if r > 0 => PosCoord::Offset(r - 1),
+        r => PosCoord::Offset(r),
+    }
+}
+
+const fn decode_y_coord(raw: i16) -> PosCoord {
+    match raw {
+        -4 => PosCoord::Align("top"),
+        -8 => PosCoord::Align("center"),
+        -12 => PosCoord::Align("bottom"),
+        -16 => PosCoord::Align("inside"),
+        -20 => PosCoord::Align("outside"),
+        r if r > 0 => PosCoord::Offset(r - 1),
+        r => PosCoord::Offset(r),
+    }
+}
+
 /// Paragraph borders (`sprmPBrc*`, `[MS-DOC]` section 2.6.3).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ParaBorders {

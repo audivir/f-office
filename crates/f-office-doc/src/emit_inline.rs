@@ -22,6 +22,12 @@ const CHAR_FLOAT_DRAWING: char = '\x08';
 const CHAR_FIELD_BEGIN: char = '\x13';
 const CHAR_FIELD_SEP: char = '\x14';
 const CHAR_FIELD_END: char = '\x15';
+/// Byte length of the `NilPICFAndBinData` header preceding an `FFData` structure in the Data stream.
+const NIL_PICF_AND_BIN_DATA_LEN: usize = 68;
+/// `FFData` version marker (`[MS-DOC]` section 2.9.78).
+const FFDATA_VERSION: u32 = 0xFFFF_FFFF;
+/// `FFData.bits.iRes` sentinel meaning "not set; use `wDef`".
+const FFDATA_IRES_USE_DEFAULT: u16 = 25;
 
 /// Emits all inline content for one paragraph's characters into `xml`.
 pub(crate) fn emit_inline_body(
@@ -38,7 +44,7 @@ pub(crate) fn emit_inline_body(
             break;
         };
         if in_main_story {
-            emit_comment_boundaries(xml, doc, pc.cp);
+            emit_annotation_boundaries(xml, doc, pc.cp);
         }
         if state.field_stack.is_empty()
             && pc.ch == CHAR_FIELD_BEGIN
@@ -164,7 +170,7 @@ fn find_plain_segment_end(
         {
             break;
         }
-        if in_main_story && has_comment_boundary(doc, pc.cp) {
+        if in_main_story && has_annotation_boundary(doc, pc.cp) {
             break;
         }
         j += 1;
@@ -172,7 +178,7 @@ fn find_plain_segment_end(
     j
 }
 
-fn has_comment_boundary(doc: &DocModel, cp: u32) -> bool {
+fn has_annotation_boundary(doc: &DocModel, cp: u32) -> bool {
     doc.bookmark_cps.binary_search(&cp).is_ok()
         || doc
             .comments
@@ -180,15 +186,8 @@ fn has_comment_boundary(doc: &DocModel, cp: u32) -> bool {
             .any(|c| c.range_start_cp == cp || c.range_end_cp == cp)
 }
 
-fn emit_comment_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
-    if doc.bookmark_cps.binary_search(&cp).is_ok() {
-        emit_bookmark_boundaries(xml, doc, cp);
-    }
-    for c in &doc.comments {
-        if c.range_end_cp == cp && c.range_start_cp < cp {
-            let _ = write!(xml, "<w:commentRangeEnd w:id=\"{}\"/>", c.id);
-        }
-    }
+fn emit_annotation_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
+    emit_annotation_ends_at(xml, doc, cp);
     for c in &doc.comments {
         if c.range_start_cp == cp {
             let _ = write!(xml, "<w:commentRangeStart w:id=\"{}\"/>", c.id);
@@ -220,7 +219,7 @@ fn emit_bookmark_boundaries(xml: &mut String, doc: &DocModel, cp: u32) {
     }
 }
 
-pub(crate) fn emit_comment_ends_at(xml: &mut String, doc: &DocModel, cp: u32) {
+pub(crate) fn emit_annotation_ends_at(xml: &mut String, doc: &DocModel, cp: u32) {
     if doc.bookmark_cps.binary_search(&cp).is_ok() {
         emit_bookmark_boundaries(xml, doc, cp);
     }
@@ -423,7 +422,8 @@ fn try_emit_form_dropdown(
     if !parts.instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN") {
         return false;
     }
-    let Some((dd, dd_props)) = resolve_form_dropdown(doc, parts.instr_slice) else {
+    let Some((dd, dd_props)) = resolve_form_field(doc, parts.instr_slice, parse_ffdata_dropdown)
+    else {
         return false;
     };
     let mut fallback = String::new();
@@ -459,7 +459,7 @@ fn try_emit_form_checkbox(
     if !instr_text.trim().eq_ignore_ascii_case("FORMCHECKBOX") {
         return false;
     }
-    let Some((cb, cb_props)) = resolve_form_checkbox(doc, instr_slice) else {
+    let Some((cb, cb_props)) = resolve_form_field(doc, instr_slice, parse_ffdata_checkbox) else {
         return false;
     };
     let mut fallback = String::new();
@@ -609,10 +609,20 @@ fn emit_checkbox_field(
     );
 }
 
-fn resolve_form_checkbox(
+struct FfDataHead {
+    field_type: u16,
+    i_res: u16,
+    bits: u16,
+    hps: u16,
+    w_def: u16,
+    after_w_def: usize,
+}
+
+fn resolve_form_field<T>(
     doc: &DocModel,
     instr_slice: &[PieceChar],
-) -> Option<(FormCheckBox, CharProps)> {
+    parse: fn(&[u8], usize) -> Option<T>,
+) -> Option<(T, CharProps)> {
     for &pc in instr_slice {
         if pc.ch != CHAR_INLINE_PIC {
             continue;
@@ -620,33 +630,44 @@ fn resolve_form_checkbox(
         let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
         let props = doc.chpx.props_at(pc.fc, p_grp);
         let loc = usize::try_from(props.pic_location?).ok()?;
-        if let Some(cb) = parse_ffdata_checkbox(&doc.data_stream, loc + 68) {
-            return Some((cb, props));
+        if let Some(value) = parse(&doc.data_stream, loc + NIL_PICF_AND_BIN_DATA_LEN) {
+            return Some((value, props));
         }
     }
     None
 }
 
-fn parse_ffdata_checkbox(data: &[u8], start: usize) -> Option<FormCheckBox> {
-    if read_u32(data, start, "FFData version").ok()? != 0xFFFF_FFFF {
+fn parse_ffdata_head(data: &[u8], start: usize) -> Option<FfDataHead> {
+    if read_u32(data, start, "FFData version").ok()? != FFDATA_VERSION {
         return None;
     }
     let bits = read_u16(data, start + 4, "FFData bits").ok()?;
-    if (bits & 0x03) != 1 {
+    let hps = read_u16(data, start + 8, "FFData hps").ok()?;
+    let pos = skip_xstz(data, start + 10)?; // version(4)+bits(2)+cch(2)+hps(2)+xstzName
+    let w_def = read_u16(data, pos, "FFData wDef").ok().unwrap_or(0);
+    Some(FfDataHead {
+        field_type: bits & 0x03,
+        i_res: (bits >> 2) & 0x1F,
+        bits,
+        hps,
+        w_def,
+        after_w_def: pos + 2,
+    })
+}
+
+fn parse_ffdata_checkbox(data: &[u8], start: usize) -> Option<FormCheckBox> {
+    let head = parse_ffdata_head(data, start)?;
+    if head.field_type != 1 {
         return None;
     }
-    let i_res = (bits >> 2) & 0x1F;
-    let f_size = (bits >> 10) & 0x01;
-    let hps = read_u16(data, start + 8, "FFData hps").ok()?;
-    let pos = skip_xstz(data, start + 10)?;
-    let w_def = read_u16(data, pos, "FFData wDef").ok().unwrap_or(0);
-    let default_checked = w_def != 0;
-    let checked = if i_res == 25 {
+    let f_size = (head.bits >> 10) & 0x01;
+    let default_checked = head.w_def != 0;
+    let checked = if head.i_res == FFDATA_IRES_USE_DEFAULT {
         default_checked
     } else {
-        i_res != 0
+        head.i_res != 0
     };
-    let size_hps = (f_size != 0 && hps > 0).then_some(hps);
+    let size_hps = (f_size != 0 && head.hps > 0).then_some(head.hps);
     Some(FormCheckBox {
         size_hps,
         default_checked,
@@ -685,36 +706,12 @@ fn emit_dropdown_field(
     );
 }
 
-fn resolve_form_dropdown(
-    doc: &DocModel,
-    instr_slice: &[PieceChar],
-) -> Option<(FormDropDown, CharProps)> {
-    for &pc in instr_slice {
-        if pc.ch != CHAR_INLINE_PIC {
-            continue;
-        }
-        let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
-        let props = doc.chpx.props_at(pc.fc, p_grp);
-        let loc = usize::try_from(props.pic_location?).ok()?;
-        if let Some(dd) = parse_ffdata_dropdown(&doc.data_stream, loc + 68) {
-            return Some((dd, props));
-        }
-    }
-    None
-}
-
 fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<FormDropDown> {
-    if read_u32(data, start, "FFData version").ok()? != 0xFFFF_FFFF {
+    let head = parse_ffdata_head(data, start)?;
+    if head.field_type != 2 || (head.bits & 0x8000) == 0 {
         return None;
     }
-    let bits = read_u16(data, start + 4, "FFData bits").ok()?;
-    let i_res = usize::from((bits >> 2) & 0x1F);
-    if (bits & 0x03) != 2 || (bits & 0x8000) == 0 {
-        return None;
-    }
-    let mut pos = skip_xstz(data, start + 10)?; // version(4)+bits(2)+cch(2)+hps(2)+xstzName
-    let w_def = usize::from(read_u16(data, pos, "FFData wDef").ok()?);
-    pos += 2;
+    let mut pos = head.after_w_def;
     for _ in 0..5 {
         pos = skip_xstz(data, pos)?; // format, help, stat, entryMcr, exitMcr
     }
@@ -722,10 +719,10 @@ fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<FormDropDown> {
     if entries.is_empty() {
         return None;
     }
-    let result = (i_res != 25).then_some(i_res);
+    let result = (head.i_res != FFDATA_IRES_USE_DEFAULT).then_some(usize::from(head.i_res));
     Some(FormDropDown {
         result,
-        default: w_def,
+        default: usize::from(head.w_def),
         entries,
     })
 }
