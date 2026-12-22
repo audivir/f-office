@@ -197,10 +197,11 @@ if (editor && canRunDocsEditor()) {
 
   const wasmSize = statSync(path.join(assetsDir, wasmFile)).size;
   const dictSize = statSync(path.join(assetsDir, dictFile)).size;
-  // The optimized WASM measured 8.88 MiB in 0.5.2, 9.19 MiB in 0.6.0, and 10.07 MiB in 0.9.1.
-  // A bundle that accidentally embeds dictionaries.postcard (>2 MiB) or the extended hyphenation
-  // tables exceeds 12 MiB, so 11 MiB still catches such a leak.
-  assert.ok(wasmSize < 11 * 1024 * 1024, `expected optimized WASM < 11 MiB, got ${wasmSize}`);
+  // The optimized WASM measured 8.88 MiB in 0.5.2, 9.19 MiB in 0.6.0, 10.07 MiB in 0.9.1,
+  // and 11.34 MiB in 0.13.0 (with legacy .doc support in f-office-doc). A bundle that
+  // accidentally embeds dictionaries.postcard (>2 MiB) or the extended hyphenation tables
+  // exceeds 13.5 MiB, so 12.5 MiB still catches such a leak.
+  assert.ok(wasmSize < 12.5 * 1024 * 1024, `expected optimized WASM < 12.5 MiB, got ${wasmSize}`);
   assert.ok(dictSize > 2 * 1024 * 1024, `expected dictionaries.postcard > 2 MiB, got ${dictSize}`);
 
   for (const jsFile of jsFiles) {
