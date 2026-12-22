@@ -8475,6 +8475,47 @@ mod tests {
         assert_eq!(first(104), Some(("永永、永永永永永永永".to_owned(), false)));
     }
 
+    /// A frame of `width` for Traditional Chinese under the line cap in a paragraph that turns
+    /// kinsoku off and may hang a mark, whose line before a lone mark may end at `lone_mark`.
+    fn kinsoku_off_traditional_frame(width: i64, lone_mark: super::LoneMarkStart) -> Frame {
+        let traditional = crate::kinsoku::Kinsoku::of(crate::props::EastAsianScript::Traditional);
+        let frame = hanging_traditional_frame(width);
+        Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::FREE.with_hanging_of(traditional)),
+            punctuation: frame.punctuation.map(|compression| super::Compression {
+                lone_mark,
+                ..compression
+            }),
+            ..frame
+        }
+    }
+
+    /// The pieces of `text`, of 10 units each, in runs whose East Asian language is Traditional
+    /// Chinese.
+    fn in_traditional(text: &str) -> Vec<Piece> {
+        glyphs(text)
+            .into_iter()
+            .map(|piece| match piece {
+                Piece::Glyph(mut g) => {
+                    g.east_asian_language = Some(crate::props::EastAsianLanguage::Script(
+                        crate::props::EastAsianScript::Traditional,
+                    ));
+                    Piece::Glyph(g)
+                }
+                other => other,
+            })
+            .collect()
+    }
+
+    /// The text of the first line of `pieces` on `frame`, and whether it hangs a mark.
+    fn first_line(pieces: &[Piece], frame: &Frame) -> Option<(String, bool)> {
+        let lines = break_lines(pieces, frame);
+        texts(&lines)
+            .into_iter()
+            .zip(lines.iter().map(|line| line.hung))
+            .next()
+    }
+
     #[test]
     fn without_kinsoku_a_lone_mark_under_the_line_cap_hangs_only_where_it_starts_in_the_line() {
         // Without kinsoku the full stop is a word of its own after eleven characters with two
@@ -8483,40 +8524,12 @@ mod tests {
         // only with the brackets' halves, so the stop starts past the width and goes to the
         // next line alone, and the eleventh character stays while it reaches past the width by
         // at most its half, up to 15.
-        let traditional = crate::kinsoku::Kinsoku::of(crate::props::EastAsianScript::Traditional);
-        let start_frame = |width, lone_mark| {
-            let frame = hanging_traditional_frame(width);
-            Frame {
-                kinsoku: Some(crate::kinsoku::Kinsoku::FREE.with_hanging_of(traditional)),
-                punctuation: frame.punctuation.map(|compression| super::Compression {
-                    lone_mark,
-                    ..compression
-                }),
-                ..frame
-            }
-        };
-        let free = |width| start_frame(width, super::LoneMarkStart::WithinWidth);
-        let in_traditional = |text: &str| -> Vec<Piece> {
-            glyphs(text)
-                .into_iter()
-                .map(|piece| match piece {
-                    Piece::Glyph(mut g) => {
-                        g.east_asian_language = Some(crate::props::EastAsianLanguage::Script(
-                            crate::props::EastAsianScript::Traditional,
-                        ));
-                        Piece::Glyph(g)
-                    }
-                    other => other,
-                })
-                .collect()
-        };
         let text = in_traditional("永永」永永永永」永永永。永永永永");
         let first = |width| {
-            let lines = break_lines(&text, &free(width));
-            texts(&lines)
-                .into_iter()
-                .zip(lines.iter().map(|line| line.hung))
-                .next()
+            first_line(
+                &text,
+                &kinsoku_off_traditional_frame(width, super::LoneMarkStart::WithinWidth),
+            )
         };
         let kept = "永永」永永永永」永永永。".to_owned();
         let eleven = "永永」永永永永」永永永".to_owned();
@@ -8524,16 +8537,25 @@ mod tests {
         assert_eq!(first(109), Some((eleven.clone(), false)));
         assert_eq!(first(105), Some((eleven, false)));
         assert_eq!(first(104), Some(("永永」永永永永」永永".to_owned(), false)));
+    }
+
+    #[test]
+    fn without_kinsoku_a_lone_mark_that_starts_in_the_line_hangs() {
         // Where no mark can take the overrun, the stop that starts within the line hangs.
         let plain = in_traditional("永永永永永永永永永永永。永永永永");
-        let lines = break_lines(&plain, &free(110));
-        assert_eq!(texts(&lines)[0], "永永永永永永永永永永永。");
-        assert!(lines[0].hung);
+        let within = kinsoku_off_traditional_frame(110, super::LoneMarkStart::WithinWidth);
+        assert_eq!(
+            first_line(&plain, &within),
+            Some(("永永永永永永永永永永永。".to_owned(), true))
+        );
         // Where the line before the stop may end as far past the width as its marks can shrink,
-        // the stop hangs up to 15.
-        let after_shrink = break_lines(&text, &start_frame(105, super::LoneMarkStart::AfterShrink));
-        assert_eq!(texts(&after_shrink)[0], "永永」永永永永」永永永。");
-        assert!(after_shrink[0].hung);
+        // the stop that starts past the width hangs, up to 15.
+        let text = in_traditional("永永」永永永永」永永永。永永永永");
+        let after = kinsoku_off_traditional_frame(105, super::LoneMarkStart::AfterShrink);
+        assert_eq!(
+            first_line(&text, &after),
+            Some(("永永」永永永永」永永永。".to_owned(), true))
+        );
     }
 
     #[test]
