@@ -8,6 +8,10 @@
   <br />
   <a href="https://docx.run">Live demo</a>
   ·
+  <a href="#install-f-office-desktop">Desktop</a>
+  ·
+  <a href="#install-foffice-cli">CLI</a>
+  ·
   <a href="docs/index.md">Docs</a>
   ·
   <a href="docs/integrate.md">Integration Guide</a>
@@ -15,8 +19,6 @@
   <a href="https://f-office.org/check">Fidelity Check</a>
   ·
   <a href="#quick-setup-tell-your-agent-about-f-office">Agent setup</a>
-  ·
-  <a href="#install-foffice-cli">CLI</a>
   ·
   <a href="#use-from-rust">Rust</a>
   ·
@@ -35,7 +37,7 @@ F-Office is a Rust layout, rendering, and editing engine for DOCX documents, bui
 
 In contracts, filings, and reports, pagination is part of the document. People notice where a page ends, how a table splits across pages, and which line a signature lands on, so an edit that shifts a page break can spoil a document even when every word is right. F-Office closes that loop. An agent or program can inspect paragraphs and tables by stable address, apply atomic edit lists that either land in full or leave the file untouched, see exactly which pages moved, and render full pages or cropped diffs to PNG or PDF before handing the file back.
 
-Microsoft Word lays out documents using Windows and Office fonts that are absent on Linux servers, containers, and browsers. The `foffice` CLI bundles metric-compatible open fonts from [Compatifont](https://github.com/compatifont/compatifont) (OFL-1.1) so lines break at the same word on any machine, with no copy of Word and no Windows host. The same engine compiles to WebAssembly (`@f-office/core`) for browser and Node.js apps, using lazy ZIP reading, progressive Page-1-first loading, and tiled rendering to stay within mobile memory budgets, alongside the drop-in **F-Office Docs** (`F-Docs`) browser component (`@f-office/docs`), React 19 UI (`@f-office/docs-react`) and the interactive Word editor for web pages (`@f-office/docs-editor`).
+Microsoft Word lays out documents using Windows and Office fonts that are absent on Linux servers, containers, and browsers. Both the native **F-Office Desktop** app (macOS and Linux) and the `foffice` CLI bundle metric-compatible open fonts from [Compatifont](https://github.com/compatifont/compatifont) (OFL-1.1) so lines break at the same word on any machine, with no copy of Word and no Windows host. The same engine compiles to WebAssembly (`@f-office/core`) for browser and Node.js apps, using lazy ZIP reading, progressive Page-1-first loading, and tiled rendering to stay within mobile memory budgets, alongside the drop-in **F-Office Docs** (`F-Docs`) browser component (`@f-office/docs`), React 19 UI (`@f-office/docs-react`) and the interactive Word editor for web pages (`@f-office/docs-editor`).
 
 Currently supports **F-Office Docs** (Word for Windows `word-win` DOCX files), with **F-Office Sheets** (`@f-office/sheets`, XLSX) and **F-Office Slides** (`@f-office/slides`, PPTX) planned next. The F stands for Free. Any other reading is on you.
 
@@ -52,9 +54,55 @@ https://raw.githubusercontent.com/f-hq/f-office/main/AGENT_ENTRYPOINT.md
 Follow it exactly. Ask before uploading any file to Fidelity Check.
 ```
 
+## Install F-Office Desktop
+
+Download the native Word-compatible desktop editor for macOS or Linux from [f-office.org/download](https://f-office.org/download) or [GitHub Releases](https://github.com/f-hq/f-office/releases). Documents stay local by default, open fonts are bundled, and the **Connect agent** button in the top-right header links Claude Code, Codex, Cursor, or Claude Desktop over a local user-only socket with live reload as agents edit files.
+
+- **macOS (Apple Silicon):** Download the signed and notarized `.dmg` from [f-office.org/download](https://f-office.org/download) or [GitHub Releases](https://github.com/f-hq/f-office/releases) and drag `F-Office.app` to `Applications`. Updates are Ed25519-signed and checked in-app.
+- **Ubuntu / Debian (APT):** install from the signed APT repository (or download the `.deb` directly):
+
+```sh
+curl -fsSL https://f-office.org/repo/f-office.gpg.asc | gpg --dearmor | sudo tee /usr/share/keyrings/f-office.gpg >/dev/null
+sudo tee /etc/apt/sources.list.d/f-office.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://f-office.org/repo/apt
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /usr/share/keyrings/f-office.gpg
+EOF
+sudo apt update && sudo apt install f-office
+```
+
+- **Fedora / RHEL (DNF):** install from the signed DNF repository (or download the `.rpm` directly):
+
+```sh
+sudo tee /etc/yum.repos.d/f-office.repo >/dev/null <<'EOF'
+[f-office]
+name=F-Office
+baseurl=https://f-office.org/repo/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://f-office.org/repo/f-office.gpg.asc
+EOF
+sudo dnf install f-office
+```
+
+Desktop packages bundle both the GUI (`f-office-desktop`) and the `foffice` CLI:
+
+```sh
+# Open the desktop editor (or open files in it)
+foffice
+foffice report.docx
+
+# All CLI subcommands stay headless
+foffice convert report.docx --to pdf --out out/report.pdf
+```
+
 ## Install `foffice` (CLI)
 
-Standalone binary installer (no Rust toolchain required, SHA-256 verified):
+Standalone headless CLI installer (no desktop GUI and no Rust toolchain required, SHA-256 verified):
 
 ```sh
 # macOS / Linux
