@@ -2799,7 +2799,7 @@ pub enum WidenedPercentTwips {
     /// back, one twip per column from the first.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     WholeFiftieths,
 }
 quirk!(

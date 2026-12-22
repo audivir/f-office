@@ -1522,10 +1522,11 @@ value = "AsWithoutPercent"
 value = "UpToTwip"
 
 # A table of automatic layout whose every column asks for a percent, the percents adding up to
-# less than 100%, widens its columns to its width: each share cut down to whole twips, and the
-# twips that are left given one per column from the last.
+# less than 100%, widens its columns to its width: the percents scaled to add up to 100% in whole
+# fiftieths of a percent, each column the nearest twip of its scaled percent of the width, and the
+# twips left over given out, or taken back, one per column from the first.
 [quirks.WidenedPercentTwips]
-value = "DownFromLast"
+value = "WholeFiftieths"
 
 # The percent columns of a table of automatic layout that ask for more than the rest beside the
 # least widths of its other columns share that rest: each share cut down to whole twips, and the
