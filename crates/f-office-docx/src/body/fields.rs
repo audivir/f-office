@@ -978,10 +978,19 @@ impl Fields {
             if let Some(text) = display {
                 self.emit_button_display(text, out);
             }
-        } else if self.in_code() {
-            // Some files write the stored result of a field nested in a code as
-            // instruction text. It is the nested field's value there.
-            self.code_content(Content::Text(code), out);
+        } else if self
+            .open
+            .iter()
+            .any(|f| matches!(f.state, FieldState::Code))
+        {
+            // Some files write the stored result of a field nested in a code (including inside
+            // `MACROBUTTON`/`GOTOBUTTON` display text) as instruction text.
+            let len = code.encode_utf16().count();
+            let before = out.len();
+            self.result(Content::Text(code), out);
+            if !self.in_code() && out.len() > before {
+                self.shown_code_characters += len;
+            }
         }
     }
 

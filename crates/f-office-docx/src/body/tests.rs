@@ -2060,6 +2060,21 @@ fn shows_macrobutton_and_gotobutton_display_text_with_per_run_formatting() {
         text_of(simple),
         vec![("SimpleClick ".to_owned(), None, None)]
     );
+
+    // Nested field inside GOTOBUTTON display text whose stored result is written as w:instrText.
+    let nested_instr_result = r#"
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> GOTOBUTTON Dest1 \* MERGEFORMAT </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> REF Dest1 \* MERGEFORMAT </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:instrText>(1-1)</w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    assert_eq!(
+        text_of(nested_instr_result),
+        vec![("(1-1)".to_owned(), None, None)]
+    );
 }
 
 #[test]
