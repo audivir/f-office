@@ -24,6 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Numbered equations in tables**: an equation array with `m:maxDist` in a table that fits its columns to their content keeps the width of its grid columns.
 - **Overlong display equations**: when a part without a place to break is wider than the first line, the later lines lose their indent.
 - **Text after columns**: a continuous section after columns starts below the longest column, and the last column's space after no longer comes on top of a longer one.
+- **Emoji on `word-mac`**: an emoji without a color glyph in its own font is drawn with Apple Color Emoji, as Word for Mac does, and no longer looked up in Segoe UI Emoji. A font with an empty win line, such as this one, takes its `hhea` line.
 
 ## [0.13.2] - 2026-12-22
 

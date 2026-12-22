@@ -9569,6 +9569,20 @@ fn sea_line_breaks_segment_enabled_scripts_only() {
 }
 
 #[test]
+fn takes_the_emoji_font_of_its_target() {
+    use crate::quirks::EmojiFont;
+
+    let font = |variant: EmojiFont| {
+        let profile = crate::profile::Profile::base().with_variant(variant);
+        let settings = crate::styles::Settings::default();
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+            .emoji_font()
+    };
+    assert!(font(EmojiFont::SegoeUiEmoji).is("Segoe UI Emoji"));
+    assert!(font(EmojiFont::AppleColorEmoji).is("Apple Color Emoji"));
+}
+
+#[test]
 fn groups_emoji_sequences_and_keeps_plain_bmp_symbols_unshaped() {
     use f_office_fonts::ShapedScript;
 

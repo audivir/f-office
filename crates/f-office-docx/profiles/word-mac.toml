@@ -896,6 +896,10 @@ value = "Nearest"
 [quirks.DisplayEquationIndents]
 value = "Mirrored"
 
+# An emoji without a color glyph in its own font takes the emoji font of macOS.
+[quirks.EmojiFont]
+value = "AppleColorEmoji"
+
 # The first glyph of an equation's math text after spaces of the equation steps from the glyph
 # before, as a glyph after spaces in other text does.
 [quirks.EquationSpaceStarts]

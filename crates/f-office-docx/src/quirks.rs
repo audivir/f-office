@@ -790,6 +790,22 @@ pub enum DisplayEquationIndents {
 }
 quirk!(DisplayEquationIndents: Mirrored, AsWritten);
 
+/// The font that draws an emoji whose own font has no color glyph for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EmojiFont {
+    /// Segoe UI Emoji, the emoji font of Windows.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    SegoeUiEmoji,
+    /// Apple Color Emoji, the emoji font of macOS.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    AppleColorEmoji,
+}
+quirk!(EmojiFont: SegoeUiEmoji, AppleColorEmoji);
+
 /// Where the device puts the first glyph of an equation's math text after one or more spaces of
 /// the equation, such as the spaces around an operator (`grid::EdgeSteps`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11987,6 +12003,8 @@ pub struct Quirks {
     pub(crate) math_bar_dots: MathBarDots,
     /// See [`DisplayEquationIndents`].
     pub(crate) display_equation_indents: DisplayEquationIndents,
+    /// See [`EmojiFont`].
+    pub(crate) emoji_font: EmojiFont,
     /// See [`EquationSpaceStarts`].
     pub(crate) equation_space_starts: EquationSpaceStarts,
     /// See [`EquationRunSteps`].
@@ -12747,6 +12765,7 @@ pub const NAMES: &[&str] = &[
     EquationObjects::NAME,
     MathBarDots::NAME,
     DisplayEquationIndents::NAME,
+    EmojiFont::NAME,
     EquationSpaceStarts::NAME,
     EquationRunSteps::NAME,
     DisplayStarts::NAME,
@@ -13273,6 +13292,7 @@ impl Quirks {
             equation_objects: one(variant)?,
             math_bar_dots: one(variant)?,
             display_equation_indents: one(variant)?,
+            emoji_font: one(variant)?,
             equation_space_starts: one(variant)?,
             equation_run_steps: one(variant)?,
             display_starts: one(variant)?,
@@ -13767,6 +13787,7 @@ impl Quirks {
             |quirks| chosen(quirks.equation_objects),
             |quirks| chosen(quirks.math_bar_dots),
             |quirks| chosen(quirks.display_equation_indents),
+            |quirks| chosen(quirks.emoji_font),
             |quirks| chosen(quirks.equation_space_starts),
             |quirks| chosen(quirks.equation_run_steps),
             |quirks| chosen(quirks.display_starts),

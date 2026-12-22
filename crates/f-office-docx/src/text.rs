@@ -152,8 +152,11 @@ const MISSING_WITHOUT_THEME: FamilyName = FamilyName::from_static("Cambria");
 /// symbol character set (`w:charset="02"`).
 const MISSING_UNICODE_SYMBOL: FamilyName = FamilyName::from_static("Segoe UI Symbol");
 
-/// The color emoji fallback family for emoji clusters when the run's face lacks color glyphs.
-const EMOJI_FALLBACK: FamilyName = FamilyName::from_static("Segoe UI Emoji");
+/// The emoji font of Windows.
+const SEGOE_UI_EMOJI: FamilyName = FamilyName::from_static("Segoe UI Emoji");
+
+/// The emoji font of macOS.
+const APPLE_COLOR_EMOJI: FamilyName = FamilyName::from_static("Apple Color Emoji");
 
 /// The font that Word draws on Windows for a missing `roman` font with symbol character set
 /// (`w:charset="02"`).
@@ -4270,7 +4273,7 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// Resolves the face for a shaped stretch, preferring `EMOJI_FALLBACK` (`Segoe UI Emoji`)
+    /// Resolves the face for a shaped stretch, preferring the target's emoji font (`EmojiFont`)
     /// when shaping an emoji cluster whose current face carries no OpenType color tables.
     fn stretch_face(
         &mut self,
@@ -4287,9 +4290,13 @@ impl<'a> Shaper<'a> {
                 .is_some_and(|f| self.fonts.has_color_glyphs(f.font));
             if !has_color || !self.has_glyph(face, lead) {
                 let mut missed = Vec::new();
-                if let Some(emoji_face) =
-                    self.substitute_face(&EMOJI_FALLBACK, slot, props, lead, &mut missed)
-                {
+                if let Some(emoji_face) = self.substitute_face(
+                    &self.settings.emoji_font(),
+                    slot,
+                    props,
+                    lead,
+                    &mut missed,
+                ) {
                     return emoji_face;
                 }
             }
