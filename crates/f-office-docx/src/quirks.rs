@@ -239,7 +239,10 @@ pub enum BalloonShape {
     /// The shapes of the variant `Round` at places on the device's dots: the gray markup area
     /// from `MARKUP_GRAY_START`, each balloon from `BALLOON_START` right of the text column and
     /// `BALLOON_WIDTH` wide, with `DOTTED_BALLOON_BOTTOM` below its last line, corners of radius
-    /// `DOTTED_BALLOON_RADIUS`, and `DOTTED_BALLOON_GAP` between two balloons.
+    /// `DOTTED_BALLOON_RADIUS`, and `DOTTED_BALLOON_GAP` between two balloons. A connector's
+    /// dashes are `DOTTED_CONNECTOR_DASH` long and as far apart, and one dot wide; a change mark is
+    /// `DOTTED_CHANGE_MARK_HEIGHT` high, with its base on the level line and a line of one dot
+    /// about it. All of them shrink with the page.
     ///
     /// - class: undocumented
     /// - status: measured
@@ -255,20 +258,28 @@ pub enum BalloonSteps {
     ///
     /// - class: undocumented
     /// - status: measured
-    PageDots,
-    /// The dots of the paper for the words that Word writes itself in the balloon of a tracked
-    /// change, in the font of the labels ([`CommentLabel`]), and the dots of the page for other
-    /// text: deleted text, and the balloons of comments and deleted cells with their labels. The size on the paper counts in whole dots per em, and each letter steps by its
-    /// width at that size in whole dots. A line of 9 pt text at a scale of
-    /// 0.754, 57 dots per em for 56.5, is 0.8% wider than by the dots of the page. The text
-    /// still breaks into lines by the dots of the page.
-    /// For a device whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
+    Page,
+    /// The dots of the paper for the balloons that hold only words that Word writes itself: a
+    /// change of formatting and deleted cells. The size on the paper counts in whole twips and
+    /// then in whole dots per em, and each letter steps by its font's device width at that size.
+    /// Their lines leave out the font's external leading. Comments and deleted text, with their
+    /// labels, take the dots of the page. A line of 9 pt text at a scale of 0.754, 57 dots per
+    /// em for 56.5, is 0.8% wider than by the dots of the page, and at a scale of 0.6599 the size
+    /// of 5.95 pt takes 50 dots per em. The text still breaks into lines by the dots of the
+    /// page. For a device whose letters step by whole dots (`GridAdvances::RightEdgeSteps`).
     ///
     /// - class: undocumented
     /// - status: measured
-    PaperDots,
+    Paper,
+    /// As `Paper`, but the words take whole dots of 1/600 inch, the dots per em as well as the
+    /// device width of each letter, on the page before it shrinks: 9 pt text takes 75 dots per
+    /// em, where the page's other text takes 38 dots of 1/300 inch.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    FinePage,
 }
-quirk!(BalloonSteps: PageDots, PaperDots);
+quirk!(BalloonSteps: Page, Paper, FinePage);
 
 /// Where a print with all markup fills a comment's range on each body line that holds a part of
 /// it (**Comment fill**): across, from the left edge of the part's first glyph to the right

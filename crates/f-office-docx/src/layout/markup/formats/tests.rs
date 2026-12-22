@@ -185,7 +185,27 @@ fn steps_the_words_of_a_change_by_whole_dots_of_the_paper_as_the_quirk_says() {
         });
         (whole, run.glyphs[0].x)
     };
-    let (on_page, start) = label("PageDots");
+    let (on_page, start) = label("Page");
     assert!(!on_page);
-    assert_eq!(label("PaperDots"), (true, start));
+    assert_eq!(label("Paper"), (true, start));
+}
+
+#[test]
+fn steps_the_words_of_a_change_by_the_fine_dots_of_the_page_as_the_quirk_says() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    let overrides = crate::profile::Overrides::default().with_quirk("BalloonSteps", "FinePage");
+    let configuration = crate::Configuration::of(crate::Target::default());
+    let items = first_page(&body, configuration, overrides);
+    let mut runs = items.iter().filter_map(|item| match item {
+        Item::Glyphs(run) if run.text.starts_with("Formatted") => Some(run),
+        _ => None,
+    });
+    let run = runs.next().unwrap();
+    // 75 dots per em shrink with the page, and each letter's whole dots shrink as much.
+    let dot = run.size.units() / 75;
+    for pair in run.glyphs.windows(2) {
+        let step = (pair[1].x - pair[0].x).units();
+        let rest = step.rem_euclid(dot);
+        assert!(rest.min(dot - rest) <= 60, "{step} in dots of {dot}");
+    }
 }

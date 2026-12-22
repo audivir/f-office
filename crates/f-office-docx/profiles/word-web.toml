@@ -264,6 +264,10 @@ value = "Hidden"
 [quirks.BalloonShape]
 value = "Square"
 
+# The words of a balloon step by the dots of the page, as in the body.
+[quirks.BalloonSteps]
+value = "Page"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 

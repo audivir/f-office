@@ -6,26 +6,32 @@ use f_office_paint::stroke::{self, StrokeCap};
 use f_office_paint::{FillRule, Item, PathCommand, PathItem, Point, Rgb};
 use f_office_units::{Length, div_round};
 
-use super::{AnchorLine, Transform};
+use super::{AnchorLine, Transform, dots};
+use crate::layout::decisions::RoundStrokes;
 use crate::params::{
     CHANGE_MARK_BASE, CHANGE_MARK_DROP, CHANGE_MARK_HEIGHT, CHANGE_MARK_LINE, CONNECTOR_DOT,
-    CONNECTOR_DROP, CONNECTOR_ELBOW, CONNECTOR_STEP, MORE_BUTTON_HEIGHT, MORE_BUTTON_LINE,
-    MORE_BUTTON_RADIUS, MORE_BUTTON_TEXT_LEFT, MORE_BUTTON_TEXT_RISE, MORE_BUTTON_WIDTH,
-    PARAGRAPH_CHANGE_MARK_TIP, ROUND_BALLOON_LINE, ROUND_BALLOON_LINE_STEPS_PER_INCH,
+    CONNECTOR_DROP, CONNECTOR_ELBOW, CONNECTOR_STEP, DOTTED_CHANGE_MARK_HEIGHT,
+    DOTTED_CONNECTOR_DASH, MORE_BUTTON_HEIGHT, MORE_BUTTON_LINE, MORE_BUTTON_RADIUS,
+    MORE_BUTTON_TEXT_LEFT, MORE_BUTTON_TEXT_RISE, MORE_BUTTON_WIDTH, PARAGRAPH_CHANGE_MARK_TIP,
+    ROUND_BALLOON_LINE, ROUND_BALLOON_LINE_STEPS_PER_INCH,
 };
 
 /// The lengths of a page's round balloons that the paper holds, on the page: the width of a
-/// balloon's line, the side of each square of a connector and the step from one to the next,
-/// the drop and the line of a change mark, and the line of the button of a balloon that shows
+/// balloon's line, the width and length of each dash of a connector and the step to the next,
+/// the height, the drop and the line of a change mark, and the line of the button of a balloon that shows
 /// only a part of its text and the start of its text right of its left edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RoundSizes {
     /// The width of a balloon's line.
     line: Length,
-    /// The side of a connector's square.
+    /// The width of a connector's line.
     dot: Length,
-    /// The distance from one square of a connector to the next.
+    /// The length of a connector's dash.
+    dash: Length,
+    /// The distance from the start of one dash of a connector to the next.
     step: Length,
+    /// The height of a change mark, from its base to its tip.
+    mark_height: Length,
     /// How far the middle of a change mark's base lies below its level line.
     mark_drop: Length,
     /// The width of the line about a change mark.
@@ -40,23 +46,37 @@ pub(super) struct RoundSizes {
 impl RoundSizes {
     /// The sizes on a page that the paper holds by `t`. The line is a whole number of steps of
     /// `ROUND_BALLOON_LINE_STEPS_PER_INCH` wide on the paper, the nearest to its width on the
-    /// page at the page's scale; the squares, the change mark's drop and line, the button's
-    /// line and the start of its text keep their sizes on the paper.
-    pub(super) fn of(t: Transform) -> Self {
+    /// page at the page's scale; the button's line and the start of its text keep their sizes on
+    /// the paper, and the connector and the change mark have the strokes `strokes`.
+    pub(super) fn of(t: Transform, strokes: RoundStrokes) -> Self {
         let (numerator, denominator) = t.scale;
         let steps = div_round(ROUND_BALLOON_LINE * numerator, denominator.max(1));
         let paper = Length::from_units(div_round(
             steps * Length::UNITS_PER_INCH,
             ROUND_BALLOON_LINE_STEPS_PER_INCH,
         ));
-        Self {
+        let on_paper = Self {
             line: t.page_len(paper),
             dot: t.page_len(CONNECTOR_DOT),
+            dash: t.page_len(CONNECTOR_DOT),
+            mark_height: CHANGE_MARK_HEIGHT,
             step: t.page_len(CONNECTOR_STEP),
             mark_drop: t.page_len(CHANGE_MARK_DROP),
             mark_line: t.page_len(CHANGE_MARK_LINE),
             button_line: t.page_len(MORE_BUTTON_LINE),
             button_text: t.page_len(MORE_BUTTON_TEXT_LEFT),
+        };
+        match strokes {
+            RoundStrokes::Paper => on_paper,
+            RoundStrokes::PageDots => Self {
+                dot: dots(1),
+                dash: dots(DOTTED_CONNECTOR_DASH),
+                step: dots(DOTTED_CONNECTOR_DASH) + dots(DOTTED_CONNECTOR_DASH),
+                mark_height: dots(DOTTED_CHANGE_MARK_HEIGHT),
+                mark_drop: Length::ZERO,
+                mark_line: dots(1),
+                ..on_paper
+            },
         }
     }
 }
@@ -170,7 +190,7 @@ pub(super) fn connector(
     let (end, pointing) = match anchor.at {
         Some(x) => (Some(x), Pointing::Up),
         None => (
-            marked.then_some(right + PARAGRAPH_CHANGE_MARK_TIP + CHANGE_MARK_HEIGHT),
+            marked.then_some(right + PARAGRAPH_CHANGE_MARK_TIP + sizes.mark_height),
             Pointing::Left,
         ),
     };
@@ -196,7 +216,7 @@ enum Pointing {
 }
 
 /// The change mark at the end `end` of a level line: a triangle `CHANGE_MARK_BASE` wide and
-/// `CHANGE_MARK_HEIGHT` high, with the middle of its base `sizes.mark_drop` below the level
+/// `sizes.mark_height` high, with the middle of its base `sizes.mark_drop` below the level
 /// line; pointing up, its tip above `end`; pointing left, its base's middle at `end` and its tip
 /// left of it. It is filled and has a line `sizes.mark_line` wide about it, with round corners,
 /// in the color `color`.
@@ -206,14 +226,14 @@ fn change_mark(end: Point, pointing: Pointing, sizes: RoundSizes, color: Rgb) ->
         Pointing::Up => [
             Point {
                 x: end.x,
-                y: y - CHANGE_MARK_HEIGHT,
+                y: y - sizes.mark_height,
             },
             Point { x: end.x - half, y },
             Point { x: end.x + half, y },
         ],
         Pointing::Left => [
             Point {
-                x: end.x - CHANGE_MARK_HEIGHT,
+                x: end.x - sizes.mark_height,
                 y,
             },
             Point {
@@ -243,19 +263,19 @@ fn change_mark(end: Point, pointing: Pointing, sizes: RoundSizes, color: Rgb) ->
     ]
 }
 
-/// The squares of a dotted line from `from` to `to`, each `sizes.dot` wide and long along the
-/// line, from a square at `from` and one every `sizes.step`; the last one ends at `to` where
+/// The dashes of a dotted line from `from` to `to`, each `sizes.dot` wide and `sizes.dash` long
+/// along the line, from a dash at `from` and one every `sizes.step`; the last one ends at `to` where
 /// the line ends inside it.
 fn dotted(from: Point, to: Point, sizes: RoundSizes, color: Rgb) -> Option<Item> {
-    let gap = sizes.step - sizes.dot;
-    // The line is no longer than its two sides together, so this many squares hold it.
+    let gap = sizes.step - sizes.dash;
+    // The line is no longer than its two sides together, so this many dashes hold it.
     let (across, down) = (to.x - from.x, to.y - from.y);
     let reach = across.max(-across) + down.max(-down);
     let count = usize::try_from(reach.units() / sizes.step.units().max(1)).ok()? + 2;
     let commands = stroke::dashes(
         &[from, to],
         sizes.dot.div_round(2),
-        &[sizes.dot, gap],
+        &[sizes.dash, gap],
         StrokeCap::Flat,
         count,
     )?;

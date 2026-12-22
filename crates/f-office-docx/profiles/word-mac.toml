@@ -207,9 +207,10 @@ value = "InText"
 [quirks.BalloonShape]
 value = "RoundOnDots"
 
-# The letters of a balloon step by the dots of the page, as in the body.
+# Word's own words in a balloon take whole dots of 1/600 inch, where the page's other text takes
+# dots of 1/300 inch, and their lines leave out the font's leading.
 [quirks.BalloonSteps]
-value = "PageDots"
+value = "FinePage"
 
 # A print with all markup fills a comment's range over the box of each of its lines.
 [quirks.CommentFill]
