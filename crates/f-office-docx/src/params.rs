@@ -43,6 +43,14 @@ const fn emus(emus: i64) -> Length {
 
 // Compatibility modes and Word's defaults.
 
+/// The number of compatibility mode 12, Word 2007's, in the setting `compatibilityMode`. A
+/// smaller number (such as Word 2003's mode 11) is a mode below 12; a document without the
+/// setting takes mode 12.
+///
+/// - unit: value of the setting
+/// - status: specified
+pub const MODE_12_NUMBER: u32 = 12;
+
 /// The number of compatibility mode 14, Word 2010's, in the setting `compatibilityMode`. A
 /// smaller number, and a document without the setting, is a mode below 14.
 ///
