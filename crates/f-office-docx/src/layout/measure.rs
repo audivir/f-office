@@ -4578,7 +4578,7 @@ impl Layout<'_> {
             .map(|script| script.at_paragraph_size(para_half_points));
         props.math_space_size = props
             .math_space_size
-            .map(|size| size.or(Some(para_half_points)));
+            .map(|size| size.resolve(para_half_points));
         props
     }
 
