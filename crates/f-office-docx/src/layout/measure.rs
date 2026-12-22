@@ -1112,21 +1112,25 @@ fn fix_unicode_spaces(pieces: &mut [Piece]) {
 }
 
 /// Marks the glyphs of the runs of `paragraph` that are labels ([`Run::label`]) as glyphs of a
-/// label, as a list label's are, among the paragraph's `pieces`.
+/// label, as a list label's are, among the paragraph's `pieces`. The label of a deletion's
+/// balloon does not size its line.
 fn mark_label_runs(paragraph: &Paragraph, pieces: &mut [Piece]) {
     if !paragraph.runs.iter().any(|run| run.label) {
         return;
     }
-    let is_label = |run: Option<u32>| {
+    let label = |run: Option<u32>| {
         run.and_then(|run| usize::try_from(run).ok())
             .and_then(|run| paragraph.runs.get(run))
-            .is_some_and(|run| run.label)
+            .filter(|run| run.label)
     };
     for piece in pieces {
         if let Piece::Glyph(glyph) = piece
-            && is_label(glyph.place.run)
+            && let Some(run) = label(glyph.place.run)
         {
             glyph.label = true;
+            if run.deletion.is_some() {
+                glyph.sizing = crate::text::LineSizing::Nothing;
+            }
         }
     }
 }

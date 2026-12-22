@@ -1098,6 +1098,8 @@ pub(crate) struct BalloonKinds {
     pub(crate) labels: bool,
     /// Tracked changes of formatting, whose balloons say the change.
     pub(crate) formats: bool,
+    /// Deleted text, which balloons show where the target takes it out of the text.
+    pub(crate) deletions: bool,
 }
 
 /// The properties of the text that the layout writes itself into the balloons of `kinds` in a
@@ -1114,7 +1116,11 @@ pub(crate) fn balloon_text_props(
     let label = (kinds.labels).then(|| super::decisions::comment_label(quirks).family);
     let format = (kinds.formats)
         .then(|| super::decisions::format_balloon_font(quirks))
-        .flatten();
+        .flatten()
+        .or_else(|| {
+            (kinds.deletions && quirks.deletion_balloons == crate::quirks::DeletionBalloons::Shown)
+                .then(|| super::decisions::comment_label(quirks).family)
+        });
     let button = (kinds.labels)
         .then(|| super::decisions::round_balloons(quirks))
         .flatten()
@@ -1140,6 +1146,7 @@ fn text_run(props: RunProps, text: String) -> Run {
         bookmarked: Vec::new(),
         display_align: None,
         format_change: None,
+        deletion: None,
         comments: Vec::new(),
         label: false,
         nested_paragraph: None,
@@ -1523,6 +1530,7 @@ mod tests {
                     bookmarked: Vec::new(),
                     display_align: None,
                     format_change: None,
+                    deletion: None,
                     comments: Vec::new(),
                     label: false,
                     nested_paragraph: None,
@@ -1576,6 +1584,7 @@ mod tests {
                     bookmarked: Vec::new(),
                     display_align: None,
                     format_change: None,
+                    deletion: None,
                     comments: Vec::new(),
                     label: false,
                     nested_paragraph: None,

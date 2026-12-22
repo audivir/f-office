@@ -17,6 +17,8 @@ use crate::props::{FontRef, ListLevel, ListRef, MarkChange, ParaProps, RunProps}
 pub(super) enum FormatSlot {
     /// The runs of the indexes `first` to before `end` in the paragraph, which share one change.
     Runs { first: u32, end: u32 },
+    /// The deleted runs from the index `first` in the paragraph, whose text the lines leave out.
+    Deletion { first: u32 },
     /// The paragraph mark.
     Mark,
     /// The paragraph.
@@ -34,6 +36,8 @@ pub(super) struct FormatBalloon {
     family: &'static str,
     /// The label and Word's words for the change, after the label.
     pub(super) text: (&'static str, String),
+    /// The properties of the text after the label where it is text of the document.
+    own: Option<Box<RunProps>>,
 }
 
 /// The line of a change of formatting's balloon.
@@ -51,6 +55,13 @@ pub(super) struct FormatAnchor {
     /// The line, with the place of the change's first character on it, or of the paragraph's
     /// mark, and none for a change of the paragraph's properties.
     pub(super) line: AnchorLine,
+}
+
+/// The deletion of `run` where its text stands in a balloon.
+fn deleted_text(run: &crate::body::Run) -> Option<&crate::body::Deletion> {
+    run.deletion
+        .as_deref()
+        .filter(|deletion| !deletion.text.is_empty())
 }
 
 impl CommentMarkup<'_> {
@@ -94,6 +105,17 @@ impl CommentMarkup<'_> {
                         _ => None,
                     })
                     .min_by_key(|&(position, _)| position),
+                FormatSlot::Deletion { first } => line
+                    .placed
+                    .iter()
+                    .enumerate()
+                    .find_map(|(own, placed)| match &placed.piece {
+                        Piece::Glyph(glyph) if glyph.place.run.is_some_and(|run| run >= first) => {
+                            Some((glyph.place.in_paragraph, edges.left(own)))
+                        }
+                        _ => None,
+                    })
+                    .or_else(|| last.then(|| (u32::MAX, edges.end()))),
                 FormatSlot::Paragraph => (index == 0).then_some((0, None)),
                 FormatSlot::Mark => last.then(|| (u32::MAX, edges.end())),
             };
@@ -142,18 +164,19 @@ impl Layout<'_> {
     ) {
         let changes = paragraph.props.original.is_some()
             || paragraph.props.mark_format_change.is_some()
-            || paragraph.runs.iter().any(|run| run.format_change.is_some());
+            || (paragraph.runs.iter())
+                .any(|run| run.format_change.is_some() || deleted_text(run).is_some());
         if !changes
             || self.story.is_some()
             || self.context.markup_mode != crate::revisions::MarkupMode::AllMarkup
         {
             return;
         }
-        let Some(family) = crate::layout::decisions::format_balloon_font(&self.context.quirks)
-        else {
-            return;
-        };
-        let balloons = self.format_balloons(paragraph, resolved, family);
+        let mut balloons = crate::layout::decisions::format_balloon_font(&self.context.quirks)
+            .map_or_else(Vec::new, |family| {
+                self.format_balloons(paragraph, resolved, family)
+            });
+        self.deletion_balloons(paragraph, resolved, &mut balloons);
         self.comment_markup.note_formats(paragraph.id, balloons);
     }
 
@@ -195,6 +218,72 @@ impl Layout<'_> {
         balloons
     }
 
+    /// Adds the balloons of the deleted text of a paragraph to `balloons`, among those of its
+    /// runs: one for each group of adjacent runs that one author deleted.
+    fn deletion_balloons(
+        &self,
+        paragraph: &Paragraph,
+        resolved: &Resolved,
+        balloons: &mut Vec<FormatBalloon>,
+    ) {
+        let family = crate::layout::decisions::comment_label(&self.context.quirks).family;
+        let mut previous: Option<(u32, &str, usize)> = None;
+        for (place, run) in paragraph.runs.iter().enumerate() {
+            let Some(deletion) = deleted_text(run) else {
+                continue;
+            };
+            let index = u32::try_from(place).unwrap_or(u32::MAX);
+            if let Some((before, author, at)) = previous
+                && before.checked_add(1) == Some(index)
+                && author == deletion.author
+                && let Some(balloon) = balloons.get_mut(at)
+            {
+                balloon.text.1.push_str(&deletion.text);
+                previous = Some((index, author, at));
+                continue;
+            }
+            let at = balloons
+                .iter()
+                .position(|balloon| match balloon.slot {
+                    FormatSlot::Runs { first, .. } | FormatSlot::Deletion { first } => {
+                        first > index
+                    }
+                    FormatSlot::Mark => true,
+                    FormatSlot::Paragraph => false,
+                })
+                .unwrap_or(balloons.len());
+            balloons.insert(
+                at,
+                FormatBalloon {
+                    slot: FormatSlot::Deletion { first: index },
+                    color: rgb(self.context.authors.markup(&deletion.author).text),
+                    family,
+                    text: ("Deleted: ", deletion.text.clone()),
+                    own: Some(Box::new(self.deleted_props(run, &resolved.run))),
+                },
+            );
+            previous = Some((index, &deletion.author, at));
+        }
+    }
+
+    /// The properties of the deleted text of `run` in its balloon, whose paragraph gives `base`:
+    /// those of its place in the text without the marks of the change.
+    fn deleted_props(&self, run: &crate::body::Run, base: &RunProps) -> RunProps {
+        let mut props = base.clone();
+        if let Some(style) = &run.style {
+            self.styles.apply_character(&mut props, style);
+        }
+        props.apply(&run.props);
+        RunProps {
+            color: None,
+            underline: None,
+            underline_color: None,
+            strike: None,
+            changed: None,
+            ..props
+        }
+    }
+
     /// The balloon of a change by `author`, with its text in `family`, that Word describes by
     /// `description`, where the change changes what the text shows.
     fn balloon(
@@ -208,6 +297,7 @@ impl Layout<'_> {
             color: rgb(self.context.authors.markup(author).text),
             family,
             text: description.text(),
+            own: None,
         })
     }
 
@@ -273,7 +363,7 @@ impl Layout<'_> {
             shown(change.old_style.as_deref(), &change.old),
             shown(style, &change.new),
         );
-        let mut description = Description::default();
+        let mut description = Description::of(self.context.quirks.format_words);
         if style != change.old_style.as_deref() {
             description.note(
                 style
@@ -313,7 +403,7 @@ impl Layout<'_> {
             self.styles.paragraph_style_name(original.style.as_deref()),
             self.styles.paragraph_style_name(direct.style.as_deref()),
         );
-        let mut description = Description::default();
+        let mut description = Description::of(self.context.quirks.format_words);
         if old_style != new_style {
             description.note(new_style.map(words::style_name));
         }
@@ -324,9 +414,9 @@ impl Layout<'_> {
         let (before, after) = (list(&old), list(&new));
         if before != after {
             description.note(after.and_then(|(id, level)| {
-                self.numbering
-                    .level(id, level)
-                    .and_then(|definition| words::list_words(definition, level))
+                self.numbering.level(id, level).and_then(|definition| {
+                    words::list_words(self.context.quirks.format_words, definition, level)
+                })
             }));
         }
         words::paragraph_words(
@@ -356,7 +446,13 @@ impl Layout<'_> {
         };
         let (text, words) = &balloon.text;
         let mut runs = vec![text_run(label, (*text).to_owned())];
-        if !words.is_empty() {
+        if let Some(own) = &balloon.own {
+            for run in &mut runs {
+                run.label = true;
+                run.deletion = Some(Box::default());
+            }
+            runs.push(text_run((**own).clone(), words.clone()));
+        } else if !words.is_empty() {
             runs.push(text_run(regular, words.clone()));
         }
         balloon_blocks(&[self.label_paragraph(runs)], size)

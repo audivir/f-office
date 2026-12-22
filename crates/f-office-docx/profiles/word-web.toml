@@ -255,6 +255,15 @@ value = "Unfilled"
 [quirks.SubstituteFaces]
 value = "EastAsianList"
 
+# A tracked change of formatting shows no balloon.
+[quirks.FormatBalloons]
+value = "Hidden"
+
+# A print with markup draws each balloon as a square box of one-dot lines, with a solid line from
+# the text column's right edge to it.
+[quirks.BalloonShape]
+value = "Square"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 

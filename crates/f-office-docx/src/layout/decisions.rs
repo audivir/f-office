@@ -5144,7 +5144,7 @@ pub(in crate::layout) const fn format_balloon_font(quirks: &Quirks) -> Option<&'
     match quirks.format_balloons {
         FormatBalloons::Hidden => None,
         // quirk: FormatBalloons::Shown (src/quirks.rs)
-        FormatBalloons::Shown => Some(SEGOE_UI),
+        FormatBalloons::Shown => Some(comment_label(quirks).family),
     }
 }
 

@@ -3807,10 +3807,38 @@ pub const BALLOON_FILL: [u8; 3] = [213, 237, 255];
 ///
 /// - unit: red, green and blue, with the name
 /// - status: measured
-pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 3] = [
+pub const FORMAT_WORD_COLORS: [([u8; 3], &str); 21] = [
     ([0xFF, 0x00, 0x00], "Red"),
     ([0x00, 0x00, 0xFF], "Blue"),
     ([0xFF, 0xFF, 0x00], "Yellow"),
+    ([0xC0, 0x00, 0x00], "Dark Red"),
+    ([0x80, 0x00, 0x00], "Dark Red"),
+    ([0xFF, 0xC0, 0x00], "Orange"),
+    ([0x92, 0xD0, 0x50], "Light Green"),
+    ([0x00, 0xB0, 0x50], "Green"),
+    ([0x00, 0x80, 0x00], "Green"),
+    ([0x00, 0xB0, 0xF0], "Light Blue"),
+    ([0x00, 0x70, 0xC0], "Blue"),
+    ([0x00, 0x20, 0x60], "Dark Blue"),
+    ([0x00, 0x00, 0x80], "Dark Blue"),
+    ([0x70, 0x30, 0xA0], "Purple"),
+    ([0x80, 0x00, 0x80], "Violet"),
+    ([0x00, 0xFF, 0x00], "Bright Green"),
+    ([0x00, 0x00, 0x00], "Black"),
+    ([0xFF, 0xFF, 0xFF], "White"),
+    ([0x00, 0xFF, 0xFF], "Turquoise"),
+    ([0xFF, 0x00, 0xFF], "Pink"),
+    ([0x00, 0x80, 0x80], "Teal"),
+];
+
+/// The names of more colors on a machine in the United States ([`FORMAT_WORD_COLORS`]).
+///
+/// - unit: red, green and blue, with the name
+/// - status: measured
+pub const FORMAT_WORD_COLORS_UNITED_STATES: [([u8; 3], &str); 3] = [
+    ([0x80, 0x80, 0x80], "Gray"),
+    ([0xC0, 0xC0, 0xC0], "Light Gray"),
+    ([0x80, 0x80, 0x00], "Dark Yellow"),
 ];
 
 /// The outline of a balloon.

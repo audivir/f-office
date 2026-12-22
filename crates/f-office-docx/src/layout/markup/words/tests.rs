@@ -9,6 +9,7 @@ use crate::props::{
     Alignment, Color, FontRef, LineSpacing, ParaProps, RunProps, Strike, TabKind, TabMark, TabStop,
     Underline, VerticalAlign,
 };
+use crate::quirks::FormatWords;
 
 /// The properties of the plain text of the designs: Calibri 11 pt for the Latin and the complex
 /// script, with no East Asian font.
@@ -415,14 +416,68 @@ fn words_of_numbers_and_bullets() {
         picture: None,
     };
     assert_eq!(
-        list_words(&level(Format::Decimal), 0).as_deref(),
+        list_words(FormatWords::UnitedKingdom, &level(Format::Decimal), 0).as_deref(),
         Some(
             "Numbered + Level: 1 + Numbering Style: 1, 2, 3, \u{2026} + Start at: 1 + \
              Alignment: Left + Aligned at: 0.63 cm + Indent at: 1.27 cm"
         )
     );
     assert_eq!(
-        list_words(&level(Format::Bullet), 0).as_deref(),
+        list_words(FormatWords::UnitedKingdom, &level(Format::Bullet), 0).as_deref(),
         Some("Bulleted + Level: 1 + Aligned at: 0.63 cm + Indent at: 1.27 cm")
+    );
+}
+
+#[test]
+fn words_of_a_machine_in_the_united_states() {
+    type Change = fn(&mut ParaProps);
+    let american = || Description::of(FormatWords::UnitedStates);
+    let words_of = |change: Change| {
+        let new = paragraph_with(change);
+        words(&paragraph_words(
+            sides(&ParaProps::default(), &new),
+            american(),
+        ))
+    };
+    let cases: [(Change, &str); 5] = [
+        (|p| p.alignment = Some(Alignment::Center), "Centered"),
+        (
+            |p| {
+                p.indent_left = twips(567);
+                p.indent_first = twips(100);
+                p.indent_right = twips(333);
+            },
+            "Indent: Left:  0.39\", First line:  0.07\", Right:  0.23\"",
+        ),
+        (
+            |p| {
+                p.before = twips(100);
+                p.after = twips(160);
+            },
+            "Space Before:  5 pt, After:  8 pt",
+        ),
+        (
+            |p| p.line = Some(LineSpacing::Auto(480)),
+            "Line spacing:  Double",
+        ),
+        (
+            |p| p.tabs = [stop(1440, TabKind::Center, None)].into(),
+            "Tab stops:  1\", Centered",
+        ),
+    ];
+    for (change, expected) in cases {
+        assert_eq!(words_of(change), format!("Formatted: {expected}"));
+    }
+    let run_words_of = |color: [u8; 3]| {
+        let new = run_with(|p| p.color = Some(Color::Rgb(color)));
+        words(&run_words(sides(&plain(), &new), american(), &family))
+    };
+    assert_eq!(
+        run_words_of([0xC0, 0, 0]),
+        "Formatted: Font color: Dark Red"
+    );
+    assert_eq!(
+        run_words_of([18, 52, 86]),
+        "Formatted: Font color: Custom Color(RGB(18,52,86))"
     );
 }
