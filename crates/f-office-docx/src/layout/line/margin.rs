@@ -200,6 +200,7 @@ fn number_line(placed: Vec<Placed>) -> Line {
         wraps_into_rtl_letter: false,
         wrap_indent: crate::lines::WrapIndent::Kept,
         display_align: None,
+        lead: Length::ZERO,
     }
 }
 

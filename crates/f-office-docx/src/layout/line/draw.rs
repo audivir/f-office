@@ -3676,7 +3676,7 @@ fn run_text_char(ch: char, placed: &Placed) -> char {
         {
             ' '
         }
-        _ => ch,
+        _ => crate::text::typed_math_space_of(ch).unwrap_or(ch),
     }
 }
 

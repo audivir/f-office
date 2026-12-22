@@ -577,6 +577,9 @@ jobs:
       - name: Pre-release smoke test packaged macOS app Check for updates
         run: |
           set -euo pipefail
+          if [ ! -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
+            brew install openssl@3
+          fi
           VERSION="${{ needs.validate.outputs.version }}"
           python3 editor/packaging/smoke_update_check.py \
             --binary dist/macos/F-Office.app/Contents/MacOS/f-office-desktop \

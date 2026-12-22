@@ -67,7 +67,7 @@ def write_minimal_docx(path: Path) -> None:
 def generate_ephemeral_ed25519_key(path: Path) -> str:
     """Generates a temporary Ed25519 private key PEM and returns its 64-char hex public key."""
     proc = subprocess.run(
-        ["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(path)],
+        [_RM.find_openssl(), "genpkey", "-algorithm", "ED25519", "-out", str(path)],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         check=False,

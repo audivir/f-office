@@ -76,6 +76,8 @@ pub(super) struct MathRunAtom {
     /// Math letters: their alphabet (`m:scr`, defaulting to roman) and style (`m:sty`,
     /// defaulting to italic).
     pub(super) letters: Letters,
+    /// Optional character style (`w:rStyle`) on the run.
+    pub(super) style: Option<String>,
     /// Pre-resolved run properties (including math font and script depth).
     pub(super) props: RunProps,
     /// Resolved [`MathScript`] for this run.
@@ -88,6 +90,7 @@ pub(super) struct MathRunAtom {
 /// Control properties pre-resolved from a structure's `*Pr/m:ctrlPr` during Phase 1.
 #[derive(Clone)]
 pub(super) struct ControlStyle {
+    pub(super) style: Option<String>,
     pub(super) props: RunProps,
     pub(super) script: MathScript,
 }
@@ -105,7 +108,7 @@ impl ControlStyle {
 
     /// Creates a single-mark run with this structure's control properties.
     pub(super) fn mark(&self, content: Content) -> Run {
-        run_with_props(self.props.clone(), content)
+        run_with_style(self.style.clone(), self.props.clone(), content)
     }
 
     /// Creates a text control symbol run with this structure's control properties.
@@ -115,7 +118,11 @@ impl ControlStyle {
 
     /// Creates a text control symbol run at `script` (for child slots or placeholders).
     pub(super) fn symbol_at(&self, text: &str, script: MathScript) -> Run {
-        run_with_props(self.props_at(script), Content::Text(text.to_owned()))
+        run_with_style(
+            self.style.clone(),
+            self.props_at(script),
+            Content::Text(text.to_owned()),
+        )
     }
 
     /// Creates a display-size large operator run with this structure's control properties.
@@ -545,8 +552,13 @@ impl ScriptAtom {
 
 /// Constructs a plain [`Run`] with `props` and one [`Content`] piece.
 pub(super) fn run_with_props(props: RunProps, content: Content) -> Run {
+    run_with_style(None, props, content)
+}
+
+/// Constructs a [`Run`] with optional character `style`, `props`, and one [`Content`] piece.
+pub(super) fn run_with_style(style: Option<String>, props: RunProps, content: Content) -> Run {
     Run {
-        style: None,
+        style,
         props,
         content: vec![content],
         revisions: Default::default(),
@@ -571,6 +583,9 @@ pub(super) fn math_props(script: MathScript) -> RunProps {
         font_ascii: Some(font.clone()),
         font_hansi: Some(font),
         math_script: in_script(script),
+        math_space_size: script
+            .equation_size()
+            .map(crate::props::MathSpaceSize::boxed),
         math: Some(true),
         ..RunProps::default()
     }

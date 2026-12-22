@@ -4788,3 +4788,53 @@ fn normal_text_acts_as_ordinary_atom_around_fractions_and_punctuation() {
         );
     }
 }
+
+#[test]
+fn equation_outermost_size_covers_rstyle_sym_omathpara_and_normal_joins() {
+    // 1. `<m:r>` and `<m:nor/>` inside an equation share the same `math_space_size` so
+    // `RunProps::joins` still merges non-italic math and `<m:nor/>` runs.
+    let pair = runs(
+        r#"<m:r><m:rPr><m:sty m:val="p"/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>a</m:t></m:r><m:r><m:rPr><m:nor/></m:rPr><w:rPr><w:rFonts w:ascii="Cambria Math" w:hAnsi="Cambria Math"/><w:sz w:val="28"/></w:rPr><m:t>b</m:t></m:r>"#,
+    );
+    assert_eq!(pair.len(), 2);
+    assert_eq!(
+        pair[0].props.math_space_size.as_deref(),
+        Some(&crate::props::MathSpaceSize::HalfPoints(28))
+    );
+    assert_eq!(pair[0].props.math_space_size, pair[1].props.math_space_size);
+    assert!(pair[0].props.joins(&pair[1].props));
+
+    // 2. Leading `<m:r><w:sym .../></m:r>` sets the equation's outermost size.
+    let sym = runs(
+        r#"<m:r><w:rPr><w:sz w:val="36"/></w:rPr><w:sym w:font="Symbol" w:char="F061"/></m:r><m:r><w:rPr><w:sz w:val="22"/></w:rPr><m:t>a+b</m:t></m:r>"#,
+    );
+    assert_eq!(
+        sym[1].props.math_space_size.as_deref(),
+        Some(&crate::props::MathSpaceSize::HalfPoints(36))
+    );
+
+    // 3. `<w:rStyle>` on `<m:r>` or `<m:ctrlPr>` propagates `CharacterStyle` when no direct `w:sz`.
+    let styled = runs(
+        r#"<m:f><m:fPr><m:ctrlPr><w:rPr><w:rStyle w:val="Eq18"/></w:rPr></m:ctrlPr></m:fPr><m:num><m:r><w:rPr><w:sz w:val="36"/></w:rPr><m:t>a+b</m:t></m:r></m:num><m:den><m:r><w:rPr><w:sz w:val="36"/></w:rPr><m:t>c</m:t></m:r></m:den></m:f>"#,
+    );
+    assert!(styled.iter().any(|r| {
+        r.props.math_space_size.as_deref()
+            == Some(&crate::props::MathSpaceSize::CharacterStyle("Eq18".into()))
+    }));
+
+    // 4. Multiple `<m:oMath>` children inside `<m:oMathPara>` share the first `<m:oMath>`'s size.
+    let xml = format!(
+        r#"<m:oMathPara xmlns:w="{W}" xmlns:m="{M}"><m:oMath><m:r><w:rPr><w:sz w:val="36"/></w:rPr><m:t>x</m:t></m:r></m:oMath><m:oMath><m:r><w:rPr><w:sz w:val="22"/></w:rPr><m:t>a+b</m:t></m:r></m:oMath></m:oMathPara>"#
+    );
+    let doc = Document::parse(xml.as_bytes(), &Limits::default()).unwrap();
+    let mut out = Vec::new();
+    read(
+        &mut PartReader::new(&doc),
+        doc.root().unwrap(),
+        (MathScript::display(), false, None),
+        &mut out,
+    );
+    assert!(out.iter().all(|r| {
+        r.props.math_space_size.as_deref() == Some(&crate::props::MathSpaceSize::HalfPoints(36))
+    }));
+}

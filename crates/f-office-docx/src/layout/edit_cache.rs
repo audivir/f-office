@@ -2011,7 +2011,7 @@ impl Layout<'_> {
             } else {
                 Length::ZERO
             };
-            let place = LinePlace {
+            let mut place = LinePlace {
                 start: normal.0,
                 own,
                 edge: None,
@@ -2028,6 +2028,7 @@ impl Layout<'_> {
                 },
                 paragraph: para.id,
             };
+            place.lead_by(line.lead);
             let spaced =
                 self.written_end_spaces(line, lines.get(index + 1), line_props, run_script);
             let kashida_line = self.with_kashidas(&spaced, line_props, place);

@@ -2450,6 +2450,7 @@ impl Layout<'_> {
                 ),
             ),
         );
+        place.lead_by(line.lead);
         if wraps {
             place.equation_line = super::line::EquationLine::of(lines, index);
         }

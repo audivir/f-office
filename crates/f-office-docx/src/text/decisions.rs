@@ -759,9 +759,12 @@ impl ShaperSettings {
                 NonBreakingHyphen::OwnGlyph => '\u{2011}',
                 NonBreakingHyphen::AsHyphenMinus => '-',
             },
-            _ => match super::slash_of_break(ch) {
-                Some((slash, _)) => slash,
-                None => ch,
+            _ => match super::typed_math_space_of(ch) {
+                Some(space) => space,
+                None => match super::slash_of_break(ch) {
+                    Some((slash, _)) => slash,
+                    None => ch,
+                },
             },
         }
     }
