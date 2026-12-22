@@ -23,9 +23,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::updater_harness::{
-    LocalManifestServer, compiled_binaries, pack_tar_gz, run_probe_output, temp_dir,
-    write_fake_macos_bundle, write_native_executable,
+    LocalManifestServer, compiled_binaries, run_probe_output, temp_dir, write_native_executable,
 };
+#[cfg(unix)]
+use common::updater_harness::{pack_tar_gz, write_fake_macos_bundle};
 use f_office_editor::channel::APP_VERSION;
 use f_office_editor::chrome::{UpdateMode, UpdateStatus};
 use f_office_editor::host::desktop::config::DesktopConfigStore;
