@@ -833,20 +833,18 @@ fn parse_run(
                     sym_props.font_ascii.clone_from(&font);
                     sym_props.font_hansi = font;
                 }
-                part.items
-                    .push(MathItem::NormalRun(Box::new(run_with_style(
-                        run_style.clone(),
-                        sym_props,
-                        Content::Text(ch.to_string()),
-                    ))));
+                part.items.push(MathItem::NormalRun(Box::new(run_with_style(
+                    run_style.clone(),
+                    sym_props,
+                    Content::Text(ch.to_string()),
+                ))));
             }
             MathRunPart::Text(text) if normal => {
-                part.items
-                    .push(MathItem::NormalRun(Box::new(run_with_style(
-                        run_style.clone(),
-                        props.clone(),
-                        Content::Text(text),
-                    ))));
+                part.items.push(MathItem::NormalRun(Box::new(run_with_style(
+                    run_style.clone(),
+                    props.clone(),
+                    Content::Text(text),
+                ))));
             }
             MathRunPart::Text(text) => {
                 part.items.push(MathItem::MathRun(Box::new(MathRunAtom {

@@ -1154,9 +1154,9 @@ impl MathScript {
     pub(crate) fn equation_size(self) -> Option<MathSpaceSize> {
         match self.outermost {
             OutermostStructure::Outside => None,
-            OutermostStructure::OutsideWithSize(hp) => Some(
-                hp.map_or(MathSpaceSize::ParagraphDefault, MathSpaceSize::HalfPoints),
-            ),
+            OutermostStructure::OutsideWithSize(hp) => {
+                Some(hp.map_or(MathSpaceSize::ParagraphDefault, MathSpaceSize::HalfPoints))
+            }
             OutermostStructure::Inside { control_size } => {
                 Some(MathSpaceSize::from_control(control_size))
             }

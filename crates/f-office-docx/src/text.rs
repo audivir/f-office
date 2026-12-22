@@ -4772,10 +4772,10 @@ impl<'a> Shaper<'a> {
             let Some(face) = self.faces().get(glyph.face) else {
                 continue;
             };
-            let size = if face.math.space_size != Length::ZERO {
-                face.math.space_size
-            } else {
+            let size = if face.math.space_size == Length::ZERO {
                 face.size
+            } else {
+                face.math.space_size
             };
             if glyph.ch == crate::math::THIN_SPACE {
                 if size != face.size
@@ -5059,12 +5059,12 @@ impl<'a> Shaper<'a> {
                 | crate::math::EN_QUAD
                 | crate::math::EM_QUAD
         );
-        let right_size =
-            if math_space && r.math.is_equation() && r.math.space_size != Length::ZERO {
-                r.math.space_size
-            } else {
-                r.size
-            };
+        let right_size = if math_space && r.math.is_equation() && r.math.space_size != Length::ZERO
+        {
+            r.math.space_size
+        } else {
+            r.size
+        };
         if (l.font == r.font && l.size != right_size) || right.part || r.math_symbol.is_some() {
             return;
         }
@@ -5946,9 +5946,9 @@ impl<'a> Shaper<'a> {
                 face::MathSizeMatch::Matched
             },
             space_size: if props.math == Some(true)
-                && !props
+                && props
                     .math_script
-                    .is_some_and(|s| s.style() >= crate::props::MathStyle::Script)
+                    .is_none_or(|s| s.style() < crate::props::MathStyle::Script)
             {
                 props
                     .math_space_size

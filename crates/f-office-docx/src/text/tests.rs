@@ -10492,7 +10492,7 @@ fn math_spaces_and_italic_correction_follow_equations_outermost_size() {
 
     let matched_props = RunProps {
         math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(44)),
-        ..off_props
+        ..off_props.clone()
     };
     let mut matched_glyphs = Vec::new();
     shaper.measure(&matched_props, &text, &mut matched_glyphs);
@@ -10505,4 +10505,25 @@ fn math_spaces_and_italic_correction_follow_equations_outermost_size() {
         Length::from_units(f_office_units::div_round(run_22.units() * 341, 2048))
     );
     assert!(matched_glyphs[0].math_italic > Length::ZERO);
+
+    // Typed spaces inside `<m:t>` (encoded via `typed_math_space_char`) keep the run's own size
+    // rather than shrinking to `math_space_size`, and are restored to real Unicode characters.
+    let typed_text = format!(
+        "1{}2{}3{}4{}5{}6",
+        super::typed_math_space_char('\u{00A0}'),
+        super::typed_math_space_char('\u{2009}'),
+        super::typed_math_space_char('\u{200A}'),
+        super::typed_math_space_char('\u{2000}'),
+        super::typed_math_space_char('\u{2001}'),
+    );
+    let mut typed_glyphs = Vec::new();
+    shaper.measure(&off_props, &typed_text, &mut typed_glyphs);
+    assert_eq!(
+        glyph_advance_of(&typed_glyphs, '\u{2009}'),
+        Length::from_units(f_office_units::div_round(run_22.units() * 341, 2048))
+    );
+    assert_eq!(
+        glyph_advance_of(&typed_glyphs, '\u{00A0}'),
+        Length::from_units(f_office_units::div_round(run_22.units() * 1024, 2048))
+    );
 }
