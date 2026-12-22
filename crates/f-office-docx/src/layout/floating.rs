@@ -760,13 +760,12 @@ impl Layout<'_> {
                         x + size.width + distances.right - polygon.right,
                     ),
                 };
-                let narrowest = if has_polygon
-                    && !self.settings.mode_rules.tight_wraps_require_quarter_inch()
-                {
-                    Length::from_units(NARROWEST_WRAP.units() / 2)
-                } else {
-                    NARROWEST_WRAP
-                };
+                let narrowest =
+                    if has_polygon && !self.settings.mode_rules.frames_take_narrow_pieces() {
+                        Length::from_units(NARROWEST_WRAP.units() / 2)
+                    } else {
+                        NARROWEST_WRAP
+                    };
                 let square = Square {
                     top,
                     bottom,
