@@ -221,6 +221,63 @@ fn wraps_wmf_blip_with_placeable_header_from_pt_size_and_clamps_to_i16_max() -> 
 }
 
 #[test]
+fn emits_floating_wmf_picture_as_vml_pict_with_crop_and_wrap() -> Result<(), String> {
+    let raw_wmf = b"\x01\x00\x09\x00\x00\x03WMF_FLOAT";
+    let mut blip_payload = vec![0u8; 16 + 34];
+    blip_payload[16..20].copy_from_slice(&u32::try_from(raw_wmf.len()).unwrap_or(0).to_le_bytes());
+    blip_payload[16 + 20..16 + 24].copy_from_slice(&1_828_800_i32.to_le_bytes());
+    blip_payload[16 + 24..16 + 28].copy_from_slice(&914_400_i32.to_le_bytes());
+    blip_payload[16 + 32] = 254;
+    blip_payload.extend_from_slice(raw_wmf);
+    let blip_rec = odraw_record(0, 0x0216, 0xF01B, &blip_payload);
+    let bstore = odraw_record(0x0F, 1, 0xF001, &build_fbse(&blip_rec));
+    let dgg = odraw_record(0x0F, 0, 0xF000, &bstore);
+
+    // Floating picture shape (spid=1025, pib=1, cropLeft=10% = 6554/65536).
+    let sp = build_sp_container(1025, 75, &[(0x0104, 1), (0x0102, 6_554)]);
+    let spgr = odraw_record(0x0F, 0, 0xF003, &sp);
+    let dg = odraw_record(0x0F, 0, 0xF002, &spgr);
+    let mut dgg_info = dgg;
+    dgg_info.push(0x00);
+    dgg_info.extend_from_slice(&dg);
+
+    // FSPA: bx=0 (margin), by=0 (margin), wr=2 (square), behind=0x4000.
+    let fspa = build_fspa(1025, (720, 360, 2880, 1800), (2 << 5) | 0x4000);
+    let plc_spa = build_plc(&[0, 2], &[fspa]);
+
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x08\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.sections = vec![SectionSpec {
+        cp_end: 2,
+        grpprl: Vec::new(),
+    }];
+    b.extra = ExtraStories {
+        raw_tables: vec![(40, plc_spa), (50, dgg_info)],
+        ..Default::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    for needle in [
+        "<w:pict><v:shape ",
+        "mso-position-horizontal-relative:margin",
+        "mso-position-vertical-relative:margin",
+        "z-index:-251657216",
+        "<v:imagedata r:id=\"rId4\" cropleft=\"6554f\"/>",
+        "<w10:wrap type=\"square\" side=\"both\"/>",
+    ] {
+        assert!(doc_xml.contains(needle), "missing {needle} in {doc_xml}");
+    }
+    let wmf = read_part_bytes(&docx, "word/media/image1.wmf")?;
+    assert_eq!(&wmf[0..4], &0x9AC6_CDD7_u32.to_le_bytes());
+    assert_eq!(&wmf[22..], raw_wmf);
+    Ok(())
+}
+
+#[test]
 fn converts_floating_picture_shape_and_textbox_story() -> Result<(), String> {
     // Main story (10 bytes): "Hi \x08\x08\x08end\r" (3 floating anchors at cp 3, 4, 5)
     // Textbox story (12 bytes): "Inside box!\r"
