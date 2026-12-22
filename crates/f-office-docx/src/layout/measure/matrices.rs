@@ -101,17 +101,15 @@ pub(in crate::layout) fn mark(
                 let place = CellPlace::Column(matrix.column, justification);
                 matrix.column += 1;
                 matrix.start_cell(place, pieces);
-                // the `&` before each further cell of an aligned array is not drawn, but makes its
-                // row as high as itself.
                 if matrix.settings.aligned && matrix.column > 1 {
-                    let ampersand = matrix.face.and_then(|face| shaper.hidden_glyph(face, '&'));
-                    pieces.extend(ampersand.map(Piece::Glyph));
+                    pieces.extend(matrix.hidden_sign(shaper, '&'));
                 }
             }
         }
         MatrixMark::Number => {
             if let Some(matrix) = open.last_mut() {
                 matrix.start_cell(CellPlace::Number, pieces);
+                pieces.extend(matrix.hidden_sign(shaper, crate::math::NUMBER_SIGN));
             }
         }
         MatrixMark::End => {
@@ -127,6 +125,13 @@ impl OpenMatrix {
     /// The room of the text column that the matrix fills, if it does.
     fn array_room(&self) -> Option<ColumnRoom> {
         self.room.filter(|_| self.settings.fills_column)
+    }
+
+    /// The sign `ch` between two cells of a row, which is not drawn, but makes its row as high as
+    /// itself.
+    fn hidden_sign(&self, shaper: &mut Shaper, ch: char) -> Option<Piece> {
+        let glyph = self.face.and_then(|face| shaper.hidden_glyph(face, ch));
+        glyph.map(Piece::Glyph)
     }
 
     /// Starts the next cell of the current row at `place`, after `pieces`.
@@ -293,8 +298,7 @@ impl Columns {
         let numbers = (matrix.cells.iter().zip(widths))
             .filter(|(cell, _)| matches!(cell.place, CellPlace::Number))
             .map(|(_, width)| *width)
-            .max()
-            .unwrap_or(Length::ZERO);
+            .max();
         let numbers = match (matrix.array_room(), starts.last(), columns.last()) {
             (Some(room), ..) => spread_columns(&mut starts, &columns, (room.width, numbers)),
             (None, Some(&start), Some(&width)) => start + width,
@@ -327,14 +331,16 @@ impl Columns {
 /// text column, and gives where its equation numbers, `numbers` wide, start. The free room goes
 /// in equal gaps before, between and after the aligned pairs of columns. The numbers end at the
 /// right edge, in the last gap when they take at most half of it. Else the pairs spread over
-/// the room left of the numbers.
+/// the room left of the numbers. Numbers without a width (`Some` zero) are one more pair.
 fn spread_columns(
     starts: &mut [Length],
     columns: &[Length],
-    (width, numbers): (Length, Length),
+    (width, numbers): (Length, Option<Length>),
 ) -> Length {
     let used: Length = columns.iter().copied().sum();
-    let gaps = i64::try_from(columns.len().div_ceil(2) + 1).unwrap_or(i64::MAX);
+    let pairs = columns.len().div_ceil(2) + usize::from(numbers == Some(Length::ZERO));
+    let gaps = i64::try_from(pairs + 1).unwrap_or(i64::MAX);
+    let numbers = numbers.unwrap_or(Length::ZERO);
     let gap_in = |room: Length| (room - used).max(Length::ZERO).div_toward_zero(gaps);
     let mut gap = gap_in(width);
     if numbers * 2 > gap {
@@ -528,7 +534,7 @@ mod tests {
             for index in 1..columns.len() {
                 starts[index] = starts[index - 1] + columns[index - 1];
             }
-            let number = spread_columns(&mut starts, columns, (pt(100), numbers));
+            let number = spread_columns(&mut starts, columns, (pt(100), Some(numbers)));
             (starts, number)
         };
         // A number of half the gap of 30 pt keeps the equation in the middle of the column. A
@@ -537,9 +543,11 @@ mod tests {
         assert_eq!(spread(&[pt(40)], pt(20)), (vec![pt(20)], pt(80)));
         // Two aligned pairs stand in equal gaps, and the columns of a pair stay together.
         assert_eq!(
-            spread(&[pt(10), pt(5), pt(20), pt(5)], Length::ZERO),
-            (vec![pt(20), pt(30), pt(55), pt(75)], pt(100))
+            spread(&[pt(10), pt(5), pt(20), pt(5)], pt(1)),
+            (vec![pt(20), pt(30), pt(55), pt(75)], pt(99))
         );
+        // An empty number takes the place of one more pair.
+        assert_eq!(spread(&[pt(40)], Length::ZERO), (vec![pt(20)], pt(100)));
         // Without room, the number follows the equation.
         assert_eq!(spread(&[pt(95)], pt(15)), (vec![pt(0)], pt(95)));
     }

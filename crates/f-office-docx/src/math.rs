@@ -69,6 +69,9 @@ pub(crate) const EM_QUAD: char = '\u{2001}';
 /// the glyph of its script level.
 const PRIME: char = '\u{2032}';
 
+/// The sign that starts the equation number of a row of an equation array.
+pub(crate) const NUMBER_SIGN: char = '#';
+
 /// The fraction slash (`U+2044`) drawn between the numerator and the denominator of a linear or
 /// skewed fraction.
 const FRACTION_SLASH: &str = "\u{2044}";
@@ -1549,6 +1552,7 @@ fn parse_equation_array(
         .map(|row| {
             let mut part = parse_part(reader, row, script, None, false);
             join_ampersands(&mut part);
+            drop_lone_normal_signs(&mut part);
             split_at_number(part)
         })
         .map(|(equation, number)| (vec![(jc, equation)], number))
@@ -1589,14 +1593,40 @@ fn join_ampersands(part: &mut MathPart) {
         .retain(|item| !matches!(item, MathItem::MathRun(run) if run.text.is_empty()));
 }
 
-/// Splits a row of an equation array at its first `#`, which is not drawn, into the equation
-/// and the equation number after it. A `#` of normal text (`m:nor`) splits nothing.
+/// Removes each run of normal text (`m:nor`) of a row of an equation array that is a lone `#` or
+/// `&`, without normal text beside it, since it is not drawn. A row with a tracked change stays
+/// as it is.
+fn drop_lone_normal_signs(part: &mut MathPart) {
+    if !part.changes.is_empty() {
+        return;
+    }
+    let text = |item: Option<&MathItem>| match item {
+        Some(MathItem::NormalRun(run)) => spacing::run_text(run).map(str::to_owned),
+        _ => None,
+    };
+    let lone: Vec<bool> = (0..part.items.len())
+        .map(|index| {
+            let beside = [index.checked_sub(1), Some(index + 1)]
+                .into_iter()
+                .flatten();
+            text(part.items.get(index)).is_some_and(|text| text == "#" || text == "&")
+                && (beside.map(|at| part.items.get(at)))
+                    .all(|item| !matches!(item, Some(MathItem::NormalRun(_))))
+        })
+        .collect();
+    let mut lone = lone.into_iter();
+    part.items.retain(|_| !lone.next().unwrap_or(false));
+}
+
+/// Splits a row of an equation array after its first `#` into the equation, which ends in the
+/// `#`, and the equation number, without any further `#`. A `#` of normal text (`m:nor`) splits
+/// nothing.
 fn split_at_number(part: MathPart) -> (MathPart, Option<MathPart>) {
     let Some((at, before, after)) = (part.items.iter().enumerate()).find_map(|(at, item)| {
         let MathItem::MathRun(run) = item else {
             return None;
         };
-        let (before, after) = run.text.split_once('#')?;
+        let (before, after) = run.text.split_at_checked(run.text.find(NUMBER_SIGN)? + 1)?;
         Some((
             at,
             run_piece(run, before, true),
@@ -1606,8 +1636,8 @@ fn split_at_number(part: MathPart) -> (MathPart, Option<MathPart>) {
         return (part, None);
     };
     let mut equation = part;
-    let cut = at + usize::from(before.is_some());
-    let pieces = usize::from(before.is_some()) + usize::from(after.is_some());
+    let cut = at + 1;
+    let pieces = 1 + usize::from(after.is_some());
     equation
         .items
         .splice(at..=at, before.into_iter().chain(after));
@@ -1615,6 +1645,11 @@ fn split_at_number(part: MathPart) -> (MathPart, Option<MathPart>) {
         items: equation.items.split_off(cut),
         changes: Vec::new(),
     };
+    for item in &mut number.items {
+        if let MathItem::MathRun(run) = item {
+            run.text.retain(|ch| ch != NUMBER_SIGN);
+        }
+    }
     // a change around the split run holds both of its pieces.
     let moved = |index: usize| {
         if index > at {

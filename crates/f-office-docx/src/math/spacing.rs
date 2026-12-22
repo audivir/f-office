@@ -26,7 +26,8 @@ use super::atoms::{
 };
 use super::classes::{OperatorClass, operator_class, ranks_low};
 use super::{
-    EM_QUAD, EN_QUAD, FRACTION_SLASH, HAIR_SPACE, OPERATOR_SPACE, THIN_SPACE, letter, shown,
+    EM_QUAD, EN_QUAD, FRACTION_SLASH, HAIR_SPACE, NUMBER_SIGN, OPERATOR_SPACE, THIN_SPACE, letter,
+    shown,
 };
 
 /// The invisible placeholder glyph (DOTTED SQUARE, U+2B1A) reserved for an unhidden empty math
@@ -797,7 +798,7 @@ fn without_taken_spaces(text: &str, before: TrailingPunct) -> &str {
     }
 }
 
-fn run_text(run: &Run) -> Option<&str> {
+pub(super) fn run_text(run: &Run) -> Option<&str> {
     run.content.iter().find_map(|c| match c {
         Content::Text(t) => Some(t.as_str()),
         _ => None,
@@ -2134,6 +2135,7 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
         }
         emit_grid_row(control, g, row, state, runs);
         if let Some(number) = g.numbers.get(row_idx).and_then(Option::as_ref) {
+            hide_number_sign(runs);
             runs.push(control.mark(Content::Matrix(MatrixMark::Number)));
             state.on_closed_mark(false);
             let ctx = PartEmitContext::closed(control.script);
@@ -2142,6 +2144,16 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
     }
     runs.push(control.mark(Content::Matrix(MatrixMark::End)));
     state.on_closed_mark(true);
+}
+
+/// Takes the `#` that ends the equation of a numbered row out of the last text of `runs`: it is
+/// not drawn, and only spaces what comes before it.
+fn hide_number_sign(runs: &mut [Run]) {
+    let last = runs.last_mut().and_then(|run| run.content.last_mut());
+    if let Some(Content::Text(text)) = last {
+        let kept = text.trim_end_matches(NUMBER_SIGN).len();
+        text.truncate(kept);
+    }
 }
 
 fn emit_grid_row(

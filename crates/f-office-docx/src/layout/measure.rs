@@ -1855,19 +1855,21 @@ impl Layout<'_> {
     /// In compatibility mode 15+ (`aligns_table_edge`), negative right indents are ignored; in
     /// earlier modes, negative right indents reduce the cell's right margin and list paragraphs
     /// add their hanging indent. Returns `None` for an empty paragraph. A horizontal rule has no
-    /// room yet ([`RuleRoom::Open`]).
+    /// room yet, and an equation array that fills its column takes `grid_width`, the width that
+    /// the table's grid gives the cell's content ([`RuleRoom::Cell`]).
     pub(super) fn least_width(
         &mut self,
         paragraph: &Paragraph,
         resolved: &Resolved,
         margin_left: Length,
         margin_right: Length,
+        grid_width: Length,
     ) -> Option<Length> {
         let (pieces, _, _, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
             self.drops_leading_break_space(),
-            RuleRoom::Open,
+            RuleRoom::Cell(grid_width),
         );
         let mut frame = self.frame_with(resolved, dropped_lead);
         let pre_m15 = !self.settings.mode_rules.aligns_table_edge();
@@ -1993,18 +1995,20 @@ impl Layout<'_> {
     /// [`Self::unbroken_width`] (for textboxes), an empty or space-only paragraph contributes zero
     /// rather than a pilcrow (`¶`) or space advance, negative left indents beyond `margin_left`
     /// reduce the line width, and negative right indents are ignored. A horizontal rule has no
-    /// room yet ([`RuleRoom::Open`]).
+    /// room yet, and an equation array that fills its column takes `grid_width`, as in
+    /// [`Self::least_width`].
     pub(super) fn cell_unbroken_width(
         &mut self,
         paragraph: &Paragraph,
         resolved: &Resolved,
         margin_left: Length,
+        grid_width: Length,
     ) -> Length {
         let (pieces, _, _, dropped_lead) = self.paragraph_pieces(
             paragraph,
             resolved,
             self.drops_leading_break_space(),
-            RuleRoom::Open,
+            RuleRoom::Cell(grid_width),
         );
         if pieces.is_empty() || crate::lines::is_empty_list_pieces(&pieces) {
             return Length::ZERO;
@@ -2156,9 +2160,13 @@ impl Layout<'_> {
         let measured = MeasuredParagraph {
             direction,
             rule_room,
-            array_room: (rule_room != RuleRoom::Open
-                && (!resolved.props.flags().bidi || resolved.props.internal.display_equation()))
-            .then(|| self.array_room_of(&resolved.props)),
+            array_room: match rule_room {
+                RuleRoom::Open => None,
+                RuleRoom::Cell(width) => Some(width),
+                RuleRoom::Line { .. } => Some(self.column.width),
+            }
+            .filter(|_| !resolved.props.flags().bidi || resolved.props.internal.display_equation())
+            .map(|width| self.array_room_of(&resolved.props, width)),
         };
         let outer_measured = std::mem::replace(&mut self.measured, measured);
         let offset = pieces.len();
@@ -2536,6 +2544,22 @@ impl Layout<'_> {
         self.frame_with(resolved, false)
     }
 
+    /// The paragraph's indents at the start and at the end of its lines. Those of a display
+    /// equation in a right-to-left paragraph change places on a target that leaves them on the
+    /// sides of their names (`DisplayEquationIndents::AsWritten`).
+    fn side_indents(&self, props: &ParaProps) -> (Length, Length) {
+        let left = props.indent_left.unwrap_or(Length::ZERO);
+        let right = props.indent_right.unwrap_or(Length::ZERO);
+        // quirk: DisplayEquationIndents::AsWritten (src/quirks.rs)
+        let as_written = self.context.quirks.display_equation_indents
+            == crate::quirks::DisplayEquationIndents::AsWritten;
+        if as_written && props.flags().bidi && props.internal.display_equation() {
+            (right, left)
+        } else {
+            (left, right)
+        }
+    }
+
     /// Physical `(left, right)` display-equation margins (`m:lMargin`/`m:rMargin`), swapped into
     /// logical frame indents under `<w:bidi/>` so `Frame::on_page` restores physical left/right.
     fn display_math_margins(&self, props: &ParaProps) -> (Length, Length) {
@@ -2554,22 +2578,18 @@ impl Layout<'_> {
     }
 
     /// The room of an equation array that fills its column (`m:maxDist`) in a paragraph of the
-    /// properties `props`.
-    fn array_room_of(&self, props: &ParaProps) -> ColumnRoom {
+    /// properties `props`, in a column `width` wide.
+    fn array_room_of(&self, props: &ParaProps, width: Length) -> ColumnRoom {
         let (math_left, math_right) = self.display_math_margins(props);
-        let start = props.indent_left.unwrap_or(Length::ZERO) + math_left;
-        let end =
-            props.indent_right.unwrap_or(Length::ZERO) + self.grid_right_indent(props) + math_right;
+        let (indent_left, indent_right) = self.side_indents(props);
+        let start = indent_left + math_left;
+        let end = indent_right + self.grid_right_indent(props) + math_right;
         let (left, right) = if props.flags().bidi {
             (end, start)
         } else {
             (start, end)
         };
-        ColumnRoom {
-            width: self.column.width,
-            left,
-            right,
-        }
+        ColumnRoom { width, left, right }
     }
 
     /// Where the paragraph's equations stand ([`EquationLines`]): in lines of text, or in a
@@ -2628,9 +2648,9 @@ impl Layout<'_> {
         let no_hanging_stop =
             self.settings.no_tab_hang_ind == crate::styles::CompatFlag::On && reads_indent_compat;
         let (math_left, math_right) = self.display_math_margins(props);
-        let left = props.indent_left.unwrap_or(Length::ZERO) + math_left;
-        let right =
-            props.indent_right.unwrap_or(Length::ZERO) + self.grid_right_indent(props) + math_right;
+        let (indent_left, indent_right) = self.side_indents(props);
+        let left = indent_left + math_left;
+        let right = indent_right + self.grid_right_indent(props) + math_right;
         // A label that ends or is centered at the start of the first line starts before it.
         let first = if dropped_lead {
             Length::ZERO
@@ -2639,10 +2659,9 @@ impl Layout<'_> {
         };
         // The first line of a run-on paragraph can take the indents of its lead.
         let opening = resolved.first_line_props().unwrap_or(props);
-        let opening_left = opening.indent_left.unwrap_or(Length::ZERO) + math_left;
-        let opening_right = opening.indent_right.unwrap_or(Length::ZERO)
-            + self.grid_right_indent(opening)
-            + math_right;
+        let (indent_left, indent_right) = self.side_indents(opening);
+        let opening_left = indent_left + math_left;
+        let opening_right = indent_right + self.grid_right_indent(opening) + math_right;
         let opening_first = if dropped_lead {
             Length::ZERO
         } else {

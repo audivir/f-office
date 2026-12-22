@@ -891,6 +891,11 @@ value = "Joins"
 [quirks.MathBarDots]
 value = "Nearest"
 
+# The indents of a display equation in a right-to-left paragraph change sides as those of its
+# text do.
+[quirks.DisplayEquationIndents]
+value = "Mirrored"
+
 # The first glyph of an equation's math text after spaces of the equation steps from the glyph
 # before, as a glyph after spaces in other text does.
 [quirks.EquationSpaceStarts]
