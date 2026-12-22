@@ -6729,8 +6729,10 @@ mod tests {
 
     #[test]
     fn dash_break_follows_character_spacing_without_use_fe_layout_and_excludes_korean() {
+        use crate::body::Paragraph;
         use crate::lines::DashBreak;
         use crate::mode::{CompatibilityMode, ModeRules};
+        use crate::props::EastAsianScript;
         use crate::styles::Punctuation;
 
         let dash_break_for = |mode: CompatibilityMode,
