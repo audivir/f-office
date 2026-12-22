@@ -1895,6 +1895,10 @@ pub struct Settings {
     /// which disables `w:contextualSpacing` for paragraphs inside table cells in compatibility
     /// modes below 15.
     pub(crate) allow_space_of_same_style_in_table: CompatFlag,
+    /// Whether `w:compat/w:noLeading` is set (ECMA-376 Part 4, 2.15.3.32), which omits
+    /// external leading from line height and line-top pixel heights in compatibility modes
+    /// below 15.
+    pub(crate) no_leading: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -2328,6 +2332,7 @@ impl Default for Settings {
             align_tables_row_by_row: CompatFlag::Off,
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
+            no_leading: CompatFlag::Off,
         }
     }
 }
@@ -2515,6 +2520,7 @@ impl Settings {
             allow_space_of_same_style_in_table: CompatFlag::of(compat_on(
                 "allowSpaceOfSameStyleInTable",
             )),
+            no_leading: CompatFlag::of(compat_on("noLeading")),
         }
     }
 }
@@ -4176,6 +4182,27 @@ mod tests {
         );
         assert_eq!(
             read("<w:allowSpaceOfSameStyleInTable/>"),
+            super::CompatFlag::On
+        );
+    }
+
+    #[test]
+    fn reads_no_leading_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).no_leading
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(read(r#"<w:noLeading w:val="0"/>"#), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:noLeading w:val="false"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:noLeading/>"), super::CompatFlag::On);
+        assert_eq!(
+            read(r#"<w:noLeading w:val="true"/>"#),
             super::CompatFlag::On
         );
     }

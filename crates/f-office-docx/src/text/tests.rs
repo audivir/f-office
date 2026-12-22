@@ -5425,6 +5425,79 @@ fn takes_the_hhea_line_or_the_taller_line_as_the_profile_says() {
 }
 
 #[test]
+fn no_leading_omits_external_leading_below_mode_15_only() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::styles::{CompatFlag, Settings};
+
+    // Times New Roman: hhea=(1825, -443, gap=87 -> 2355), win=(1825, 443 -> 2268).
+    let tnr = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1825,
+        hhea_descender: -443,
+        hhea_line_gap: 87,
+        descent: 443,
+        line_top: 1912,
+        script_top: 1825,
+        ..crate::FaceMetrics::default()
+    };
+    // Bookman Old Style: hhea=(1929, -475, gap=0 -> 2404), win=(1831, 473 -> 2304).
+    let bookos = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1929,
+        hhea_descender: -475,
+        hhea_line_gap: 0,
+        descent: 473,
+        line_top: 1931,
+        script_top: 1831,
+        ..crate::FaceMetrics::default()
+    };
+    // Cambria Math (USE_TYPO_METRICS): script_top == line_top == 1946, descent == 455 -> 2401.
+    let cambria_math = crate::FaceMetrics {
+        units_per_em: 2048,
+        hhea_ascender: 1946,
+        hhea_descender: -455,
+        hhea_line_gap: 0,
+        descent: 455,
+        line_top: 1946,
+        script_top: 1946,
+        ..crate::FaceMetrics::default()
+    };
+
+    let make = |mode: CompatibilityMode, no_leading: CompatFlag| {
+        let mut settings = Settings::default();
+        settings.mode_rules = ModeRules::from_mode(mode);
+        settings.no_leading = no_leading;
+        let profile =
+            crate::profile::Profile::base().with_variant(LineHeight::TakesTallerLineEastAsianWin);
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+    };
+
+    let off = make(CompatibilityMode::Below14, CompatFlag::Off);
+    let mode11 = make(CompatibilityMode::Below14, CompatFlag::On);
+    let mode14 = make(CompatibilityMode::Mode14, CompatFlag::On);
+    let mode15 = make(CompatibilityMode::Mode15, CompatFlag::On);
+
+    assert!(!off.no_leading);
+    assert!(mode11.no_leading);
+    assert!(mode14.no_leading);
+    assert!(!mode15.no_leading);
+
+    // Mode 11 and Mode 14 drop external leading to script_top + descent.
+    assert_eq!(off.single_line().of_metrics(&tnr), 2355);
+    assert_eq!(mode11.single_line().of_metrics(&tnr), 2268);
+    assert_eq!(mode14.single_line().of_metrics(&tnr), 2268);
+    assert_eq!(mode15.single_line().of_metrics(&tnr), 2355);
+
+    // Bookman Old Style drops hhea - win (100 units) even though hhea_line_gap is 0.
+    assert_eq!(off.single_line().of_metrics(&bookos), 2404);
+    assert_eq!(mode11.single_line().of_metrics(&bookos), 2304);
+
+    // USE_TYPO_METRICS (script_top == line_top) is unchanged.
+    assert_eq!(off.single_line().of_metrics(&cambria_math), 2401);
+    assert_eq!(mode11.single_line().of_metrics(&cambria_math), 2401);
+}
+
+#[test]
 fn leaves_out_the_line_gap_of_a_font_made_for_east_asian_text() {
     // SimSun's metrics: a hhea line of 220 and 36 units with a gap of 36, over a win line of
     // 220 and 36. Its own line is 256 units without the gap on both lines of the profiles,
@@ -8317,6 +8390,87 @@ fn gives_whole_pixel_heights_from_the_vdmx_table_or_else_rounded_from_the_win_he
     assert_eq!(shaper.whole_pixel_heights(face, 13), Some((12, 4)));
     // 800 and 200 units of 1,000 at 14 pixels: 11.2 and 2.8 pixels.
     assert_eq!(shaper.whole_pixel_heights(face, 14), Some((11, 3)));
+}
+
+#[test]
+fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
+    use crate::mode::{CompatibilityMode, ModeRules};
+    use crate::quirks::{ScriptPlacement, ScriptSize};
+    use crate::styles::{CompatFlag, Settings};
+
+    struct LeadingFont;
+    impl crate::Fonts for LeadingFont {
+        fn face(
+            &self,
+            _family: &FamilyName,
+            _bold: bool,
+            _italic: bool,
+        ) -> Option<crate::ChosenFace> {
+            Some(crate::ChosenFace {
+                font: f_office_fonts::FontId::new(0),
+                metrics: crate::FaceMetrics {
+                    units_per_em: 2048,
+                    hhea_ascender: 1825,
+                    hhea_descender: -443,
+                    hhea_line_gap: 87,
+                    descent: 443,
+                    line_top: 1912,
+                    script_top: 1825,
+                    superscript_size: 1331,
+                    subscript_size: 1331,
+                    superscript_offset: 977,
+                    subscript_offset: 287,
+                    ..crate::FaceMetrics::default()
+                },
+                substitute: false,
+            })
+        }
+        fn glyph(&self, _font: f_office_fonts::FontId, _ch: char) -> Option<u32> {
+            Some(1)
+        }
+        fn advance(&self, _font: f_office_fonts::FontId, _glyph: u32) -> Option<u16> {
+            Some(1024)
+        }
+    }
+
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let profile = crate::profile::Profile::base()
+        .with_variant(ScriptPlacement::AlignsLineEdges)
+        .with_variant(ScriptSize::FaceValues);
+    let make = |no_leading| {
+        let mut settings = Settings::default();
+        settings.mode_rules = ModeRules::from_mode(CompatibilityMode::Below14);
+        settings.no_leading = no_leading;
+        super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
+    };
+    let sup = RunProps {
+        size: Some(Length::from_points(12).unwrap()),
+        vertical: Some(VerticalAlign::Superscript),
+        ..RunProps::default()
+    };
+
+    let off = make(CompatFlag::Off);
+    let mut shaper_off = super::Shaper::new(&LeadingFont, &theme, &table, &off);
+    let face_off = shaper_off.face(&sup, true).unwrap();
+    // At 100 pels: script_top = round(1825*100/2048) = 89, gap = round(87*100/2048) = 4.
+    assert_eq!(
+        shaper_off.leaded_pixel_heights(face_off, 100),
+        Some((93, 22))
+    );
+    let rise_off = shaper_off.faces[face_off.0].rise;
+
+    let on = make(CompatFlag::On);
+    let mut shaper_on = super::Shaper::new(&LeadingFont, &theme, &table, &on);
+    let face_on = shaper_on.face(&sup, true).unwrap();
+    assert_eq!(shaper_on.leaded_pixel_heights(face_on, 100), Some((89, 22)));
+    let rise_on = shaper_on.faces[face_on.0].rise;
+    assert!(
+        rise_on < rise_off,
+        "noLeading superscript should sit lower without external leading: on={rise_on:?} off={rise_off:?}"
+    );
 }
 
 #[test]

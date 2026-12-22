@@ -148,6 +148,9 @@ pub struct ShaperSettings {
     /// Whether the styles part has no `w:rPrDefault`, so that the runs take the default run
     /// properties of Word's template.
     pub(crate) template_run_defaults: bool,
+    /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
+    /// omitting external leading from single-line metrics and leaded pixel heights.
+    pub(crate) no_leading: bool,
 }
 
 impl ShaperSettings {
@@ -172,6 +175,8 @@ impl ShaperSettings {
             dot,
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
+            no_leading: settings.no_leading == crate::styles::CompatFlag::On
+                && settings.mode_rules.drops_external_leading(),
         }
     }
 
@@ -1463,7 +1468,10 @@ impl ShaperSettings {
 
     /// The target's rule for the single line of each face.
     pub(super) fn single_line(self) -> SingleLine {
-        SingleLine(self.quirks.line_height)
+        SingleLine {
+            line_height: self.quirks.line_height,
+            no_leading: self.no_leading,
+        }
     }
 
     /// The lines of a run whose properties give the underline `under` and the line through
@@ -1490,36 +1498,48 @@ impl ShaperSettings {
 /// The target's rule for a face's single line ([`ShaperSettings::single_line`]), which a face
 /// keeps to give its line height from its metrics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SingleLine(LineHeight);
+pub struct SingleLine {
+    line_height: LineHeight,
+    no_leading: bool,
+}
 
 impl SingleLine {
     /// The rule of a variant of the quirk, for tests.
     #[cfg(test)]
     pub(crate) const fn of(line_height: LineHeight) -> Self {
-        Self(line_height)
+        Self {
+            line_height,
+            no_leading: false,
+        }
     }
 
     /// The single line in font units of a face of the metrics `m`: the `hhea` ascender minus
     /// descender plus line gap, or the top of the font's line above the baseline plus its
     /// descent, which is the taller of the `hhea` line and the win line, or the typographic
     /// line when the font sets `USE_TYPO_METRICS`. A font made for East Asian text leaves its
-    /// `hhea` line gap out of its `hhea` line, on every target.
+    /// `hhea` line gap out of its `hhea` line, on every target. When `w:compat/w:noLeading`
+    /// is active (below compatibility mode 15), external leading is omitted, yielding
+    /// `script_top + descent` (`usWinAscent + usWinDescent` without `USE_TYPO_METRICS`,
+    /// unchanged typographic line with `USE_TYPO_METRICS`) or `hhea` without `hhea_line_gap`.
     pub(crate) fn of_metrics(self, m: &FaceMetrics) -> i64 {
         let hhea = i64::from(m.hhea_ascender) - i64::from(m.hhea_descender);
         let gap = i64::from(m.hhea_line_gap);
-        match self.0 {
-            LineHeight::TakesHheaLine if m.east_asian => hhea,
+        match self.line_height {
+            LineHeight::TakesHheaLine if m.east_asian || self.no_leading => hhea,
             LineHeight::TakesHheaLine => hhea + gap,
             // quirk: LineHeight::TakesTallerLine (src/quirks.rs)
             // quirk: LineHeight::TakesTallerLineEastAsianWin (src/quirks.rs)
             LineHeight::TakesTallerLine | LineHeight::TakesTallerLineEastAsianWin => {
+                if self.no_leading {
+                    return i64::from(m.script_top) + i64::from(m.descent);
+                }
                 let taller = i64::from(m.line_top) + i64::from(m.descent);
                 // When the hhea line with its gap is the taller line, the font made for East
                 // Asian text takes the taller of the hhea line without it and the win line, or
                 // the win line where the target takes it.
                 if m.east_asian && taller == hhea + gap {
                     let win = i64::from(m.script_top) + i64::from(m.descent);
-                    if self.0 == LineHeight::TakesTallerLineEastAsianWin {
+                    if self.line_height == LineHeight::TakesTallerLineEastAsianWin {
                         win
                     } else {
                         hhea.max(win)

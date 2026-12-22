@@ -600,6 +600,13 @@ impl ModeRules {
         !self.holds_from(CompatibilityMode::Mode15)
     }
 
+    /// Whether `w:compat/w:noLeading` omits external leading from line heights and leaded
+    /// pixel heights, which Word applies only below compatibility mode 15.
+    #[must_use]
+    pub(crate) fn drops_external_leading(self) -> bool {
+        !self.holds_from(CompatibilityMode::Mode15)
+    }
+
     /// How the edge check rounds the shares of a justified line's free space that it counts on
     /// a target that counts Word's shares (`EdgeShares::ExactFree`): their sum toward zero from
     /// `SUMMED_SHARE_MODE`, and before it equal shares of the line's whole parts, to the nearest,

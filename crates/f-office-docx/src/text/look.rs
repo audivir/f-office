@@ -126,6 +126,9 @@ pub(super) struct Edges<'a> {
     /// The room that the line of a font made for East Asian text gets above and below its text, in
     /// font units; 0 for another font.
     pub(super) room: i64,
+    /// Whether `w:compat/w:noLeading` is active (below compatibility mode 15), omitting external
+    /// leading above `script_top` when aligning superscripts to the top of the line.
+    pub(super) no_leading: bool,
 }
 
 impl Edges<'_> {
@@ -208,7 +211,11 @@ pub(super) fn size_and_rise(
                 lost
             } else {
                 let m = edges.metrics;
-                let gap = i64::from(m.line_top) - i64::from(m.script_top);
+                let gap = if edges.no_leading {
+                    0
+                } else {
+                    i64::from(m.line_top) - i64::from(m.script_top)
+                };
                 edges.top(full, gap).min(full) - edges.top(small, 0).min(small)
             }
         }
@@ -217,6 +224,8 @@ pub(super) fn size_and_rise(
             let m = edges.metrics;
             let gap = if m.east_asian {
                 edges.room
+            } else if edges.no_leading {
+                0
             } else {
                 i64::from(m.line_top) - i64::from(m.script_top)
             };

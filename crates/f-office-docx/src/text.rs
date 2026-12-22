@@ -2191,6 +2191,9 @@ impl<'a> Shaper<'a> {
     /// at that size, rounded to the nearest pixel. `None` for an unknown face.
     pub(crate) fn leaded_pixel_heights(&self, face: FaceIndex, pels: u16) -> Option<(i64, i64)> {
         let (height, depth) = self.whole_pixel_heights(face, pels)?;
+        if self.settings.no_leading {
+            return Some((height, depth));
+        }
         let metrics = self.faces().get(face)?.metrics;
         let leading = f_office_units::div_round(
             i64::from(metrics.line_top.saturating_sub(metrics.script_top)) * i64::from(pels),
@@ -3169,6 +3172,7 @@ impl<'a> Shaper<'a> {
         let heights = |pels| self.fonts.device_heights(font, pels);
         let dot = self.settings.dot;
         let room = self.settings.single_line().east_asian_room(&chosen.metrics);
+        let no_leading = self.settings.no_leading;
         let how = self.settings.script_move(
             || superscript_cap(props, &chosen.metrics),
             || Edges {
@@ -3176,6 +3180,7 @@ impl<'a> Shaper<'a> {
                 dot,
                 heights: &heights,
                 room,
+                no_leading,
             },
         );
         // A part of a fraction takes its line at its own size, raised or lowered with its text.
