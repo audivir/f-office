@@ -6351,13 +6351,26 @@ fn array_that_fills_its_column_keeps_what_surrounds_it_on_its_line() {
 }
 
 #[test]
-fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents() {
-    let start = |bidi: &str| {
-        let indents = r#"<w:ind w:left="1000" w:right="300"/>"#;
+fn display_equation_in_a_right_to_left_paragraph_keeps_the_sides_of_its_indents_outside_cells() {
+    let start = |bidi: &str, [left, right]: [u32; 2], in_cell: bool| {
+        let indents = format!(r#"<w:ind w:left="{left}" w:right="{right}"/>"#);
         let properties = format!("<w:p><w:pPr>{bidi}{indents}</w:pPr>");
-        glyph_xs(&display("<m:r><m:t>x</m:t></m:r>").replacen("<w:p>", &properties, 1))[0]
+        let equation = display("<m:r><m:t>x</m:t></m:r>").replacen("<w:p>", &properties, 1);
+        let body = if in_cell {
+            let table = r#"<w:tbl><w:tblPr><w:tblLayout w:type="fixed"/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/></w:tblGrid>"#;
+            let cell = r#"<w:tr><w:tc><w:tcPr><w:tcW w:w="4000" w:type="dxa"/></w:tcPr>"#;
+            format!("{table}{cell}{equation}</w:tc></w:tr></w:tbl><w:p/>")
+        } else {
+            equation
+        };
+        glyph_xs(&body)[0]
     };
-    assert_eq!(start("<w:bidi/>"), start(""));
+    let (written, mirrored) = ([1000, 300], [300, 1000]);
+    assert_eq!(
+        start("<w:bidi/>", written, false),
+        start("", written, false)
+    );
+    assert_eq!(start("<w:bidi/>", written, true), start("", mirrored, true));
 }
 
 #[test]

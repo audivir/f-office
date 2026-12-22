@@ -407,7 +407,8 @@ value = "ByKind"
 [quirks.MathBarDots]
 value = "SixtyFourths"
 
-# The indents of a display equation in a right-to-left paragraph keep their sides.
+# The indents of a display equation in a right-to-left paragraph keep their sides,
+# except in a table cell.
 [quirks.DisplayEquationIndents]
 value = "AsWritten"
 
