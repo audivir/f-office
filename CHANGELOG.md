@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Text after columns**: a continuous section after columns starts below the longest column, and the last column's space after no longer comes on top of a longer one.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
