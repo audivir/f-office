@@ -243,6 +243,51 @@ fn an_updated_reference_shows_the_text_of_its_bookmark_with_its_formatting() {
 }
 
 #[test]
+fn an_updated_reference_takes_the_formatting_and_case_that_its_last_switches_name() {
+    let shown = |held: &str, code: &str| {
+        bold_texts(&format!(
+            r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r>{code}<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><w:bookmarkStart w:id="1" w:name="a"/>{held}<w:bookmarkEnd w:id="1"/></w:p>"#
+        ))
+    };
+    let run = |text: &str, props: &str| {
+        format!(r#"<w:r><w:rPr>{props}</w:rPr><w:t xml:space="preserve">{text}</w:t></w:r>"#)
+    };
+    let part = |code: &str, props: &str| {
+        format!(
+            r#"<w:r><w:rPr>{props}</w:rPr><w:instrText xml:space="preserve">{code}</w:instrText></w:r>"#
+        )
+    };
+    let held = run("ab c", "") + &run("d ef", "<w:b/>");
+    let code = |switches: &str| part(&format!(" REF a {switches} "), "<w:b/>");
+    let whole = |text: &str, bold: bool| vec![(text.to_owned(), bold)];
+    assert_eq!(
+        shown(&held, &code(r"\* CHARFORMAT")),
+        whole("ab cd ef", true)
+    );
+    assert_eq!(
+        shown(&held, &code(r"\* charformat \* MERGEFORMAT")),
+        whole("ab cd ef", false)
+    );
+    assert_eq!(
+        shown(&held, &code(r"\* MERGEFORMAT \* CHARFORMAT \* Upper")),
+        whole("AB CD EF", true)
+    );
+    // the run of the first letter of the kind counts, not the space before it.
+    let split = part(" ", "") + &part("R", "<w:b/>") + &part(r"EF a \* CHARFORMAT ", "");
+    assert_eq!(shown(&held, &split), whole("ab cd ef", true));
+    let parts =
+        |first: &str, second: &str| vec![(first.to_owned(), false), (second.to_owned(), true)];
+    for (switches, expected) in [
+        (r"\* Upper", parts("AB C", "D EF")),
+        (r"\* Upper \* Lower", parts("ab c", "d ef")),
+        (r"\* FirstCap", parts("Ab c", "d ef")),
+        (r"\* Caps", parts("Ab C", "d Ef")),
+    ] {
+        assert_eq!(shown(&held, &code(switches)), expected, "{switches}");
+    }
+}
+
+#[test]
 fn an_updated_reference_to_a_part_of_an_equation_takes_its_font() {
     let xml = format!(
         r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF a </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>old</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:p><m:oMath xmlns:m="{}"><m:r><m:t>x</m:t></m:r><w:bookmarkStart w:id="1" w:name="a"/><m:r><m:t>1</m:t></m:r><w:bookmarkEnd w:id="1"/></m:oMath></w:p>"#,
