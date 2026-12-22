@@ -2484,12 +2484,10 @@ pub fn base_device() -> Device {
         .device()
 }
 
-/// The base target's quirks, from its profile, for tests.
+/// The quirks of the base target's profile for tests ([`crate::profile::Profile::base_for_layout`]).
 #[cfg(test)]
 pub fn base_quirks() -> crate::quirks::Quirks {
-    crate::profile::Profile::of(crate::Target::base())
-        .expect("the base profile reads")
-        .quirks()
+    crate::profile::Profile::base_for_layout().quirks()
 }
 
 /// A text object's start, its first glyph's `place` in half-EMUs plus the writer's offset, as

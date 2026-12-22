@@ -654,7 +654,7 @@ pub(super) fn on_base() -> (crate::grid::Device, crate::quirks::Quirks) {
 pub(super) fn on_base_with(
     change: impl FnOnce(&Profile) -> Profile,
 ) -> (crate::grid::Device, crate::quirks::Quirks) {
-    let profile = change(&Profile::base());
+    let profile = change(&Profile::base_for_layout());
     (profile.device(), profile.quirks())
 }
 
@@ -673,7 +673,7 @@ pub(super) fn target_at(
     dots: i64,
     change: impl FnOnce(&Profile) -> Profile,
 ) -> (crate::grid::Device, crate::quirks::Quirks) {
-    let quirks = change(&Profile::base()).quirks();
+    let quirks = change(&Profile::base_for_layout()).quirks();
     let device = crate::grid::Device::of(dots, &quirks).expect("a device dot");
     (device, quirks)
 }

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Word for Mac layout of tables and equations**: on `word-mac`, a table without an indent starts at the edge of the column, a cell margin that nothing sets is 0.5 pt, and fractions and grown delimiters of display equations take the room of their ink, all as on `word-win`.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
