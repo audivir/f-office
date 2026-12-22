@@ -1537,6 +1537,37 @@ fn direct_gdi_emf_ta_center_truncates_half_logical_advance() {
     assert!((run(7, crate::FrameSpan::Frame) - 50.0).abs() < 0.001);
 }
 
+/// Width and height in points of every filled path item in `drawings`.
+pub(crate) fn path_boxes_pt(drawings: &[Drawing]) -> Vec<(f64, f64)> {
+    drawings
+        .iter()
+        .filter_map(|d| match d {
+            Drawing::Item(Item::Path(path)) => {
+                let xs: Vec<i64> = path
+                    .commands
+                    .iter()
+                    .flat_map(PathCommand::points)
+                    .map(|p| p.x.units())
+                    .collect();
+                let ys: Vec<i64> = path
+                    .commands
+                    .iter()
+                    .flat_map(PathCommand::points)
+                    .map(|p| p.y.units())
+                    .collect();
+                let dx = crate::map::units_f64(Length::from_units(
+                    *xs.iter().max()? - *xs.iter().min()?,
+                )) / 25_400.0;
+                let dy = crate::map::units_f64(Length::from_units(
+                    *ys.iter().max()? - *ys.iter().min()?,
+                )) / 25_400.0;
+                Some((dx, dy))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// Plain EMF strokes stretch anisotropically with `(frame.height / nat_h) / (frame.width / nat_w)`,
 /// and keep the Form-space X scale even when a world transform rotates the figure by 90 degrees.
 #[test]
@@ -1592,36 +1623,7 @@ fn emf_strokes_stretch_anisotropically_and_preserve_form_scale_under_world_rotat
         width: pt(144),
         height: pt(288),
     };
-    let boxes = |rotate_90: bool| -> Vec<(f64, f64)> {
-        play(&make(rotate_90), box_144x288)
-            .unwrap()
-            .into_iter()
-            .filter_map(|d| match d {
-                Drawing::Item(Item::Path(path)) => {
-                    let xs: Vec<i64> = path
-                        .commands
-                        .iter()
-                        .flat_map(PathCommand::points)
-                        .map(|p| p.x.units())
-                        .collect();
-                    let ys: Vec<i64> = path
-                        .commands
-                        .iter()
-                        .flat_map(PathCommand::points)
-                        .map(|p| p.y.units())
-                        .collect();
-                    let dx = crate::map::units_f64(Length::from_units(
-                        *xs.iter().max()? - *xs.iter().min()?,
-                    )) / 25_400.0;
-                    let dy = crate::map::units_f64(Length::from_units(
-                        *ys.iter().max()? - *ys.iter().min()?,
-                    )) / 25_400.0;
-                    Some((dx, dy))
-                }
-                _ => None,
-            })
-            .collect()
-    };
+    let boxes = |rotate_90: bool| path_boxes_pt(&play(&make(rotate_90), box_144x288).unwrap());
 
     // Unrotated: 1st line is horizontal (dy = 5.76 pt), 2nd line is vertical (dx = 2.88 pt).
     let unrot = boxes(false);

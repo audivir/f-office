@@ -603,34 +603,9 @@ fn measure_wmf_vh(bytes: &[u8], w_pt: i64, h_pt: i64, span: crate::FrameSpan) ->
     let drawings = crate::play_wmf_with_span(bytes, f, span, crate::WindowShare::WHOLE)
         .unwrap()
         .value;
-    let mut thicknesses = drawings.iter().filter_map(|d| match d {
-        Drawing::Item(Item::Path(path)) => {
-            let xs: Vec<i64> = path
-                .commands
-                .iter()
-                .flat_map(PathCommand::points)
-                .map(|p| p.x.units())
-                .collect();
-            let ys: Vec<i64> = path
-                .commands
-                .iter()
-                .flat_map(PathCommand::points)
-                .map(|p| p.y.units())
-                .collect();
-            let dx =
-                crate::map::units_f64(Length::from_units(*xs.iter().max()? - *xs.iter().min()?))
-                    / 25_400.0;
-            let dy =
-                crate::map::units_f64(Length::from_units(*ys.iter().max()? - *ys.iter().min()?))
-                    / 25_400.0;
-            Some((dx, dy))
-        }
-        _ => None,
-    });
+    let boxes = crate::tests::path_boxes_pt(&drawings);
     // First stroke is horizontal (thickness = dy), second is vertical (thickness = dx).
-    let h_thick = thicknesses.next().unwrap().1;
-    let v_thick = thicknesses.next().unwrap().0;
-    (v_thick, h_thick)
+    (boxes[1].0, boxes[0].1)
 }
 
 /// Placeable and non-placeable WMF strokes match Word's GDI (`FrameSpan::WholePixels`, VML) and
