@@ -111,6 +111,7 @@ impl crate::Fonts for Joining {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: bold,
             synthetic_italic: false,
@@ -9263,6 +9264,7 @@ fn east_asian_stand_in_rounds_line_room_whole_line_and_bold_unit_on_target_em_gr
             script_top: ascent * scale,
             east_asian: true,
             target_units_per_em: Some(target_em),
+            emoji_advance: None,
             ..crate::FaceMetrics::default()
         });
 
