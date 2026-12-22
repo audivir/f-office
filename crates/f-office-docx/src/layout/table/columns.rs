@@ -249,55 +249,74 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
     if sum <= 0 {
         return distribute_equal(total_twips, n);
     }
-    let part = |w: i64| i128::from(total_twips) * i128::from(w.max(0));
-    if matches!(
-        form,
-        TwipShares::NearestEdgesLastDown | TwipShares::DownEdgesLastNearest
-    ) {
-        return edge_shares(total_twips, weights, sum, form);
-    }
-    if form == TwipShares::NearestFromFirst {
-        let each: Vec<i64> = weights
-            .iter()
-            .map(|&w| i64::try_from(div_round_i128(part(w), sum)).unwrap_or(0))
-            .collect();
-        let residual = total_twips - each.iter().sum::<i64>();
-        return spread_from_first(each, residual);
-    }
-    if matches!(
-        form,
-        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst
-    ) {
-        return whole_fiftieths_shares(total_twips, total_twips, weights, sum, form);
-    }
-    let mut out = Vec::with_capacity(n);
-    let mut rems = Vec::with_capacity(n);
-    let mut assigned = 0_i64;
-    for (i, &w) in weights.iter().enumerate() {
-        let q = i64::try_from(part(w) / sum).unwrap_or(0);
-        out.push(q);
-        rems.push((part(w) % sum, i));
-        assigned += q;
-    }
-    let extra = (total_twips - assigned).max(0);
     match form {
-        TwipShares::DownFromLast => give_one_each(out.iter_mut().zip(weights).rev(), extra),
-        TwipShares::DownFromFirst => give_one_each(out.iter_mut().zip(weights), extra),
-        // Shared by their edges, or by whole fiftieths, above.
-        TwipShares::NearestEdgesLastDown
-        | TwipShares::DownEdgesLastNearest
-        | TwipShares::WholeFiftieths
-        | TwipShares::FiftiethsMadeUpFromFirst => {}
-        TwipShares::NearestFromFirst | TwipShares::LargestRemainder => {
-            rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
-                if let Some(slot) = out.get_mut(idx) {
-                    *slot += 1;
-                }
-            }
+        TwipShares::NearestEdgesLastDown | TwipShares::DownEdgesLastNearest => {
+            edge_shares(total_twips, weights, sum, form)
+        }
+        TwipShares::NearestFromFirst => nearest_shares(total_twips, weights, sum),
+        TwipShares::WholeFiftieths | TwipShares::FiftiethsMadeUpFromFirst => {
+            whole_fiftieths_shares(total_twips, total_twips, weights, sum, form)
+        }
+        TwipShares::DownFromLast => {
+            let (mut out, _, extra) = cut_down_shares(total_twips, weights, sum);
+            give_one_each(out.iter_mut().zip(weights).rev(), extra);
+            out
+        }
+        TwipShares::DownFromFirst => {
+            let (mut out, _, extra) = cut_down_shares(total_twips, weights, sum);
+            give_one_each(out.iter_mut().zip(weights), extra);
+            out
+        }
+        TwipShares::LargestRemainder => {
+            let (mut out, rems, extra) = cut_down_shares(total_twips, weights, sum);
+            give_to_largest_remainders(&mut out, rems, extra);
+            out
         }
     }
-    out
+}
+
+/// `total_twips` shared among `weights` (of sum `sum`, above zero), each share rounded to the
+/// nearest twip, a half up, and the total less the sum of the shares given out, or taken back,
+/// one twip per column from the first.
+fn nearest_shares(total_twips: i64, weights: &[i64], sum: i128) -> Vec<i64> {
+    let each: Vec<i64> = weights
+        .iter()
+        .map(|&w| {
+            let part = i128::from(total_twips) * i128::from(w.max(0));
+            i64::try_from(div_round_i128(part, sum)).unwrap_or(0)
+        })
+        .collect();
+    let residual = total_twips - each.iter().sum::<i64>();
+    spread_from_first(each, residual)
+}
+
+/// The shares of `total_twips` among `weights` (of sum `sum`, above zero) cut down to whole
+/// twips, each share's remainder with its column, and the twips that are left.
+fn cut_down_shares(
+    total_twips: i64,
+    weights: &[i64],
+    sum: i128,
+) -> (Vec<i64>, Vec<(i128, usize)>, i64) {
+    let mut out = Vec::with_capacity(weights.len());
+    let mut rems = Vec::with_capacity(weights.len());
+    for (i, &w) in weights.iter().enumerate() {
+        let part = i128::from(total_twips) * i128::from(w.max(0));
+        out.push(i64::try_from(part / sum).unwrap_or(0));
+        rems.push((part % sum, i));
+    }
+    let extra = (total_twips - out.iter().sum::<i64>()).max(0);
+    (out, rems, extra)
+}
+
+/// `extra` twips given one per column to the largest remainders of `rems` first, the first
+/// column first among equal remainders.
+fn give_to_largest_remainders(out: &mut [i64], mut rems: Vec<(i128, usize)>, extra: i64) {
+    rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
+        if let Some(slot) = out.get_mut(idx) {
+            *slot += 1;
+        }
+    }
 }
 
 /// `total_twips` of a table of `table_twips` shared among `weights` (of sum `sum`, above zero)
