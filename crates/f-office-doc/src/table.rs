@@ -18,6 +18,18 @@ pub(crate) struct BorderDef {
     pub(crate) color: String,
 }
 
+impl BorderDef {
+    /// Explicit `w:val="nil"` border (`Brc80Nil` / `BrcNil`), suppressing lower-level borders.
+    pub(crate) fn nil() -> Self {
+        Self {
+            val: "nil",
+            sz: 0,
+            space: 0,
+            color: "auto".to_owned(),
+        }
+    }
+}
+
 /// Six-edge table border set (`top`, `left`, `bottom`, `right`, `insideH`, `insideV`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct TableBorders {
@@ -209,11 +221,27 @@ struct CellPaddingOp {
     val: u16,
 }
 
+enum CellBorderSpec {
+    /// Clears any cell-level override so the edge inherits `<w:tblBorders>`.
+    Inherit,
+    /// Explicit cell-level border (`nil`, `none`, or visible line).
+    Set(BorderDef),
+}
+
+impl CellBorderSpec {
+    fn into_option(self) -> Option<BorderDef> {
+        match self {
+            Self::Inherit => None,
+            Self::Set(b) => Some(b),
+        }
+    }
+}
+
 struct CellBorderOp {
     first: u8,
     lim: u8,
     grfbrc: u8,
-    border: BorderDef,
+    border: Option<BorderDef>,
 }
 
 impl TableRowProps {
@@ -253,7 +281,7 @@ impl TableRowProps {
             let start = usize::from(op.first);
             let end = usize::from(op.lim).min(self.cells.len());
             for cell in self.cells.get_mut(start..end).into_iter().flatten() {
-                apply_cell_border_mask(&mut cell.borders, op.grfbrc, &op.border);
+                apply_cell_border_mask(&mut cell.borders, op.grfbrc, op.border.as_ref());
             }
         }
     }
@@ -321,7 +349,9 @@ impl TableRowProps {
                 0xD61C => &mut cell.borders.bottom,
                 _ => &mut cell.borders.right,
             };
-            if let Some(b) = slot.as_mut() {
+            if let Some(b) = slot.as_mut()
+                && b.val != "nil"
+            {
                 b.color = hex;
             }
         }
@@ -516,10 +546,10 @@ fn parse_tc80(op: &[u8], off: usize, width: i16) -> CellDef {
         _ => None,
     };
     cell.borders = CellBorders {
-        top: parse_brc80(op, off + 4),
-        left: parse_brc80(op, off + 8),
-        bottom: parse_brc80(op, off + 12),
-        right: parse_brc80(op, off + 16),
+        top: parse_cell_brc80(op, off + 4).and_then(CellBorderSpec::into_option),
+        left: parse_cell_brc80(op, off + 8).and_then(CellBorderSpec::into_option),
+        bottom: parse_cell_brc80(op, off + 12).and_then(CellBorderSpec::into_option),
+        right: parse_cell_brc80(op, off + 16).and_then(CellBorderSpec::into_option),
     };
     cell
 }
@@ -560,33 +590,33 @@ fn push_cell_border_op(out: &mut Vec<CellBorderOp>, is_new: bool, op: &[u8]) {
     ) else {
         return;
     };
-    let brc = if is_new {
-        parse_brc_new(op, 3)
+    let parsed = if is_new {
+        parse_cell_brc_new(op, 3)
     } else {
-        parse_brc80(op, 3)
+        parse_cell_brc80(op, 3)
     };
-    if let Some(border) = brc {
+    if let Some(spec) = parsed {
         out.push(CellBorderOp {
             first,
             lim,
             grfbrc,
-            border,
+            border: spec.into_option(),
         });
     }
 }
 
-fn apply_cell_border_mask(borders: &mut CellBorders, grfbrc: u8, b: &BorderDef) {
+fn apply_cell_border_mask(borders: &mut CellBorders, grfbrc: u8, b: Option<&BorderDef>) {
     if (grfbrc & 0x01) != 0 {
-        borders.top = Some(b.clone());
+        borders.top = b.cloned();
     }
     if (grfbrc & 0x02) != 0 {
-        borders.left = Some(b.clone());
+        borders.left = b.cloned();
     }
     if (grfbrc & 0x04) != 0 {
-        borders.bottom = Some(b.clone());
+        borders.bottom = b.cloned();
     }
     if (grfbrc & 0x08) != 0 {
-        borders.right = Some(b.clone());
+        borders.right = b.cloned();
     }
 }
 
@@ -691,6 +721,42 @@ const fn ipat_to_shd_val(ipat: u16) -> Option<&'static str> {
         0xFFFF => None,
         _ => Some("clear"),
     }
+}
+
+/// Decodes a cell-level `Brc80` (`TC80` / `sprmTSetBrc80`, `[MS-DOC]` section 2.9.18).
+///
+/// Returns `None` if truncated or unrecognized, `Some(CellBorderSpec::Inherit)` for `0x0000_0000`
+/// (clear cell override and inherit table borders), `Some(CellBorderSpec::Set(BorderDef::nil()))`
+/// for `0xFFFF_FFFF` (`Brc80Nil`, suppressing lower-level table borders), or `Some(Set(def))`.
+fn parse_cell_brc80(data: &[u8], off: usize) -> Option<CellBorderSpec> {
+    let raw = read_u32(data, off, "Brc80").ok()?;
+    if raw == 0 {
+        return Some(CellBorderSpec::Inherit);
+    }
+    if raw == 0xFFFF_FFFF {
+        return Some(CellBorderSpec::Set(BorderDef::nil()));
+    }
+    parse_brc80(data, off).map(CellBorderSpec::Set)
+}
+
+/// Decodes a cell-level 8-byte `Brc` (`sprmTSetBrc`, `[MS-DOC]` section 2.9.17).
+///
+/// Returns `None` if truncated or unrecognized, `Some(CellBorderSpec::Inherit)` for an empty
+/// default `Brc` (`brcType == 0`, `sz == 0`, `space == 0`, default/auto `cv` — clears cell
+/// override back to inheriting table borders), `Some(CellBorderSpec::Set(BorderDef::nil()))` for
+/// `BrcNil` (`sz == 0xFF` and `brcType == 0xFF`), or `Some(Set(def))` otherwise.
+fn parse_cell_brc_new(data: &[u8], off: usize) -> Option<CellBorderSpec> {
+    let cv = read_u32(data, off, "Brc cv").ok()?;
+    let sz = read_u8(data, off + 4, "Brc dptLineWidth").ok()?;
+    let brc_type = read_u8(data, off + 5, "Brc brcType").ok()?;
+    let space = read_u8(data, off + 6, "Brc dptSpace").ok()? & 0x1F;
+    if brc_type == 0xFF && sz == 0xFF {
+        return Some(CellBorderSpec::Set(BorderDef::nil()));
+    }
+    if brc_type == 0 && sz == 0 && space == 0 && (cv == 0 || ((cv >> 24) & 0xFF) == 0xFF) {
+        return Some(CellBorderSpec::Inherit);
+    }
+    parse_brc_new(data, off).map(CellBorderSpec::Set)
 }
 
 pub(crate) fn parse_brc80(data: &[u8], off: usize) -> Option<BorderDef> {

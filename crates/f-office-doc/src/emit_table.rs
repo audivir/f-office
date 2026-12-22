@@ -762,10 +762,14 @@ fn emit_cell_borders(xml: &mut String, b: &CellBorders) {
 
 pub(crate) fn emit_border(xml: &mut String, tag: &str, border: Option<&BorderDef>) {
     if let Some(b) = border {
-        let _ = write!(
-            xml,
-            "<{tag} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
-            b.val, b.sz, b.space, b.color
-        );
+        if b.val == "nil" {
+            let _ = write!(xml, "<{tag} w:val=\"nil\"/>");
+        } else {
+            let _ = write!(
+                xml,
+                "<{tag} w:val=\"{}\" w:sz=\"{}\" w:space=\"{}\" w:color=\"{}\"/>",
+                b.val, b.sz, b.space, b.color
+            );
+        }
     }
 }

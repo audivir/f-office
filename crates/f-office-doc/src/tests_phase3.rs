@@ -2807,3 +2807,144 @@ fn preserves_lvl_num_tab_materializes_button_fields_sanitizes_fonts_and_guards_s
     );
     Ok(())
 }
+
+fn build_tc80_nil_border_rows() -> Vec<Vec<u8>> {
+    let brc80_single = 0x0001_0104u32; // sz=4, single=1, black=1
+    let brc80_nil = 0xFFFF_FFFFu32;
+    let brc80_none_nonzero = 0x0001_0004u32; // sz=4, brcType=0, black=1
+    let brc_new_nil = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x1F, 0x00];
+    let brc_new_empty = [0x00, 0x00, 0x00, 0xFF, 0, 0, 0, 0];
+
+    let make_tdef = |t: u32, l: u32, b: u32, r: u32| {
+        let mut body = vec![1u8];
+        body.extend_from_slice(&0i16.to_le_bytes());
+        body.extend_from_slice(&4320i16.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        for brc in [t, l, b, r] {
+            body.extend_from_slice(&brc.to_le_bytes());
+        }
+        let mut out = Vec::new();
+        out.extend_from_slice(&0xD608u16.to_le_bytes());
+        out.extend_from_slice(&u16::try_from(body.len() + 1).unwrap_or(0).to_le_bytes());
+        out.extend_from_slice(&body);
+        out
+    };
+    let push_setbrc_new = |dst: &mut Vec<u8>, mask: u8, brc: &[u8; 8]| {
+        dst.extend_from_slice(&0xD62Fu16.to_le_bytes());
+        dst.push(11);
+        dst.extend_from_slice(&[0, 1, mask]);
+        dst.extend_from_slice(brc);
+    };
+    let push_setbrc_80 = |dst: &mut Vec<u8>, mask: u8, brc: u32| {
+        dst.extend_from_slice(&0xD620u16.to_le_bytes());
+        dst.push(7);
+        dst.extend_from_slice(&[0, 1, mask]);
+        dst.extend_from_slice(&brc.to_le_bytes());
+    };
+
+    // Row 0: TC80 all 0xFFFF_FFFF + sprmTCellTopColor red -> all 4 sides emit w:val="nil"
+    let mut r0 = make_tdef(brc80_nil, brc80_nil, brc80_nil, brc80_nil);
+    r0.extend_from_slice(&0xD61Au16.to_le_bytes());
+    r0.push(4);
+    r0.extend_from_slice(&0x0000_00FFu32.to_le_bytes());
+
+    // Row 1: TC80 [nil, none_nonzero, 0, 0] -> top=nil, left=none, bottom/right omitted (inherit)
+    let r1 = make_tdef(brc80_nil, brc80_none_nonzero, 0, 0);
+
+    // Row 2: TC80 all single 4, then 0xD62F top/left BrcNil and bottom/right empty Brc (clear -> inherit)
+    let mut r2 = make_tdef(brc80_single, brc80_single, brc80_single, brc80_single);
+    push_setbrc_new(&mut r2, 0x03, &brc_new_nil);
+    push_setbrc_new(&mut r2, 0x0C, &brc_new_empty);
+
+    // Row 3: TC80 all single 4, then 0xD620 top/left Brc80Nil and bottom/right 0 (clear -> inherit)
+    let mut r3 = make_tdef(brc80_single, brc80_single, brc80_single, brc80_single);
+    push_setbrc_80(&mut r3, 0x03, brc80_nil);
+    push_setbrc_80(&mut r3, 0x0C, 0);
+
+    // Row 4: TC80 all nil, then 0xD62F top/left empty Brc clears nil back to inherit
+    let mut r4 = make_tdef(brc80_nil, brc80_nil, brc80_nil, brc80_nil);
+    push_setbrc_new(&mut r4, 0x03, &brc_new_empty);
+
+    vec![r0, r1, r2, r3, r4]
+}
+
+#[test]
+fn decodes_tc80_and_tsetbrc_nil_versus_inherit_cell_borders() -> Result<(), String> {
+    use crate::builder::{DocBuilder, PapxSpec, PieceEncoding, PieceSpec, SectionSpec};
+
+    let brc_new_single = [0x00, 0x00, 0x00, 0x00, 4, 1, 0, 0];
+    let rows = build_tc80_nil_border_rows();
+    let mut text = Vec::new();
+    let mut papx_runs = Vec::new();
+    for (idx, row_extra) in rows.iter().enumerate() {
+        let s = u32::try_from(text.len()).unwrap_or(0);
+        text.extend_from_slice(format!("R{idx}\x07").as_bytes());
+        let e = u32::try_from(text.len()).unwrap_or(0);
+        papx_runs.push(PapxSpec {
+            rel_start: s,
+            rel_end: e,
+            istd: 0,
+            grpprl: vec![0x16, 0x24, 1],
+        });
+        text.push(0x07);
+        let e2 = u32::try_from(text.len()).unwrap_or(0);
+        let mut ttp = vec![0x16, 0x24, 1, 0x17, 0x24, 1];
+        if idx == 0 {
+            ttp.extend_from_slice(&0xD613u16.to_le_bytes());
+            ttp.push(48);
+            for _ in 0..6 {
+                ttp.extend_from_slice(&brc_new_single);
+            }
+        }
+        ttp.extend_from_slice(row_extra);
+        papx_runs.push(PapxSpec {
+            rel_start: e,
+            rel_end: e2,
+            istd: 0,
+            grpprl: ttp,
+        });
+    }
+    let end_start = u32::try_from(text.len()).unwrap_or(0);
+    text.push(0x0D);
+    let total = u32::try_from(text.len()).unwrap_or(0);
+    papx_runs.push(PapxSpec {
+        rel_start: end_start,
+        rel_end: total,
+        istd: 0,
+        grpprl: Vec::new(),
+    });
+
+    let doc = DocBuilder {
+        pieces: vec![PieceSpec {
+            encoding: PieceEncoding::CompressedCp1252(text),
+            prc_grpprl: None,
+        }],
+        papx_runs,
+        sections: vec![SectionSpec {
+            cp_end: total,
+            grpprl: Vec::new(),
+        }],
+        ..DocBuilder::default()
+    }
+    .build();
+
+    let docx = to_docx(&doc).map_err(|e| e.to_string())?;
+    let doc_xml = read_part(&docx, "word/document.xml")?;
+    let borders: Vec<&str> = doc_xml
+        .split("<w:tcBorders>")
+        .skip(1)
+        .filter_map(|s| s.split("</w:tcBorders>").next())
+        .collect();
+    assert_eq!(
+        borders,
+        vec![
+            "<w:top w:val=\"nil\"/><w:left w:val=\"nil\"/><w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/>",
+            "<w:top w:val=\"nil\"/><w:left w:val=\"none\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>",
+            "<w:top w:val=\"nil\"/><w:left w:val=\"nil\"/>",
+            "<w:top w:val=\"nil\"/><w:left w:val=\"nil\"/>",
+            "<w:bottom w:val=\"nil\"/><w:right w:val=\"nil\"/>",
+        ],
+        "unexpected tcBorders sequence: {doc_xml}"
+    );
+    Ok(())
+}
