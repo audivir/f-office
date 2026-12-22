@@ -1492,26 +1492,12 @@ impl Layout<'_> {
             text.extend(object_faces.iter().copied());
             return;
         }
-        if alone && faces.is_empty() && !self.uses_object_run_faces() {
-            let blank_slice = if object_only_wrap {
-                Some(&line.placed[..])
-            } else {
-                line.placed
-                    .iter()
-                    .rposition(|p| !is_blank(p))
-                    .and_then(|end| line.placed.get(..end))
-            };
-            if let Some(slice) = blank_slice {
-                let blank_faces: Vec<FaceIndex> = slice
-                    .iter()
-                    .filter(|p| is_blank(p))
-                    .filter_map(|p| self.line_face(&p.piece))
-                    .collect();
-                if !blank_faces.is_empty() {
-                    faces.extend(blank_faces.iter().copied());
-                    text.extend(blank_faces);
-                    return;
-                }
+        if alone && faces.is_empty() {
+            let blank_faces = self.legacy_object_blank_faces(line, object_only_wrap);
+            if !blank_faces.is_empty() {
+                faces.extend(blank_faces.iter().copied());
+                text.extend(blank_faces);
+                return;
             }
         }
         let broken = match line.end {
@@ -1529,6 +1515,29 @@ impl Layout<'_> {
         if text.is_empty() {
             text.clone_from(faces);
         }
+    }
+
+    /// Blank-run faces that size a pre-mode-15 inline-object line without visible text: spaces or
+    /// tabs before the last inline object (or all blank runs on a soft-wrapped non-last object
+    /// line without a paragraph mark).
+    fn legacy_object_blank_faces(&self, line: &Line, object_only_wrap: bool) -> Vec<FaceIndex> {
+        if self.uses_object_run_faces() {
+            return Vec::new();
+        }
+        let blank_slice = if object_only_wrap {
+            Some(&line.placed[..])
+        } else {
+            line.placed
+                .iter()
+                .rposition(|p| !is_blank(p))
+                .and_then(|end| line.placed.get(..end))
+        };
+        blank_slice
+            .into_iter()
+            .flatten()
+            .filter(|p| is_blank(p))
+            .filter_map(|p| self.line_face(&p.piece))
+            .collect()
     }
 
     /// Marks the pieces in `line.placed` that belong to an auto-numbered footnote or endnote

@@ -5127,18 +5127,14 @@ fn lowered_object_run_shares_single_line_when_alone() {
 #[test]
 fn pre_mode_15_object_line_uses_non_trailing_blank_faces() {
     use crate::quirks::ObjectLineMultiple::ObjectRun;
-    let rect = inline_rect_xml(1_270_000); // 100 pt tall
-    let pic = |sz: u32| format!(r#"<w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr>{rect}</w:r>"#);
-    let sp = |sz: u32| {
-        format!(
-            r#"<w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"#
-        )
-    };
-    let tab = |sz: u32| format!(r#"<w:r><w:rPr><w:sz w:val="{sz}"/></w:rPr><w:tab/></w:r>"#);
+    let rect = inline_rect_xml(1_270_000);
+    let pic = format!(r#"<w:r><w:rPr><w:sz w:val="56"/></w:rPr>{rect}</w:r>"#);
+    let sp = r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:t xml:space="preserve"> </w:t></w:r>"#;
+    let tab = r#"<w:r><w:rPr><w:sz w:val="24"/></w:rPr><w:tab/></w:r>"#;
 
-    let next_y = |mode: Option<u32>, mark_sz: u32, runs: &str| {
+    let next_y = |mode: Option<u32>, runs: &str| {
         let body = format!(
-            r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:rPr><w:sz w:val="{mark_sz}"/></w:rPr></w:pPr>{runs}</w:p>{}"#,
+            r#"<w:p><w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:rPr><w:sz w:val="56"/></w:rPr></w:pPr>{runs}</w:p>{}"#,
             p("b")
         );
         let target = testing::on_base_with(|p| p.with_variant(ObjectRun));
@@ -5146,29 +5142,26 @@ fn pre_mode_15_object_line_uses_non_trailing_blank_faces() {
         find(&pass.list, 'b').2
     };
 
-    let between = format!("{}{}{}", pic(56), sp(24), pic(56));
-    let leading = format!("{}{}", sp(24), pic(56));
-    let trailing = format!("{}{}", pic(56), sp(24));
-    let tab_between = format!("{}{}{}", pic(56), tab(24), pic(56));
-    let tab_trailing = format!("{}{}", pic(56), tab(24));
-    let alone = pic(56);
+    let between = format!("{pic}{sp}{pic}");
+    let leading = format!("{sp}{pic}");
+    let trailing = format!("{pic}{sp}");
+    let tab_between = format!("{pic}{tab}{pic}");
+    let tab_trailing = format!("{pic}{tab}");
 
-    // Below mode 15: interior/leading space or tab (12 pt) sizes the 1.5x line instead of the
-    // 28 pt paragraph mark, whereas trailing space/tab falls back to the 28 pt paragraph mark.
-    let y_between_11 = next_y(Some(11), 56, &between);
-    let y_alone_11 = next_y(Some(11), 56, &alone);
-    assert!(
-        y_alone_11 - y_between_11 > 20,
-        "12 pt space between objects must be shorter than 28 pt mark: {y_between_11} vs {y_alone_11}"
-    );
-    assert_eq!(y_between_11, next_y(Some(14), 56, &between));
-    assert_eq!(y_between_11, next_y(None, 56, &between));
-    assert_eq!(y_between_11, next_y(Some(11), 56, &leading));
-    assert_eq!(y_between_11, next_y(Some(11), 56, &tab_between));
-    assert_eq!(y_alone_11, next_y(Some(11), 56, &trailing));
-    assert_eq!(y_alone_11, next_y(Some(11), 56, &tab_trailing));
-    // Mode 15 uses the objects' own 28 pt run faces, ignoring the 12 pt space.
-    assert_eq!(y_alone_11, next_y(Some(15), 56, &between));
+    let y_between_11 = next_y(Some(11), &between);
+    let y_alone_11 = next_y(Some(11), &pic);
+    assert!(y_alone_11 - y_between_11 > 20);
+    for (mode, runs, expect) in [
+        (Some(14), between.as_str(), y_between_11),
+        (None, between.as_str(), y_between_11),
+        (Some(11), leading.as_str(), y_between_11),
+        (Some(11), tab_between.as_str(), y_between_11),
+        (Some(11), trailing.as_str(), y_alone_11),
+        (Some(11), tab_trailing.as_str(), y_alone_11),
+        (Some(15), between.as_str(), y_alone_11),
+    ] {
+        assert_eq!(next_y(mode, runs), expect, "mode={mode:?}");
+    }
 }
 
 #[test]
