@@ -1367,6 +1367,29 @@ pub enum EastAsianUnderlineForm {
 }
 quirk!(EastAsianUnderlineForm: Box, SingleLine);
 
+/// How the target draws a double, thick or heavy dotted or dashed underline across runs whose
+/// single underlines differ, such as runs of two faces under one line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinedUnderline {
+    /// From one line of the runs: their single lines, the forms of their boxes, their gaps and
+    /// their rooms, each weighted by the runs' widths, give the lines as for one run. This keeps
+    /// F-Office's drawing before the rule, rather than asserting a behavior of the targets that
+    /// choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WeightedLine,
+    /// From the lines of each run: each run gives the two lines that it would have alone, and
+    /// the upper line's top, the lines' thickness and the space between them are the runs',
+    /// weighted by their widths, each at the nearest dot. The thick line and the heavy kinds
+    /// fill the band from the upper line's top to the lower line's top.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RunLines,
+}
+quirk!(JoinedUnderline: WeightedLine, RunLines);
+
 /// How far below the baseline the target lets an underline reach: the single underline that a
 /// run takes from its face's `post` table, and the box of a double underline from the upper
 /// line's top to the lower line's bottom, in which a thick underline and the heavy dotted and
@@ -12186,6 +12209,8 @@ pub struct Quirks {
     pub(crate) east_asian_underline: EastAsianUnderline,
     /// See [`EastAsianUnderlineForm`].
     pub(crate) east_asian_underline_form: EastAsianUnderlineForm,
+    /// See [`JoinedUnderline`].
+    pub(crate) joined_underline: JoinedUnderline,
     /// See [`UnderlineRoom`].
     pub(crate) underline_room: UnderlineRoom,
     /// See [`UnderlineSize`].
@@ -12693,6 +12718,7 @@ pub const NAMES: &[&str] = &[
     EmfFrameSpan::NAME,
     EastAsianUnderline::NAME,
     EastAsianUnderlineForm::NAME,
+    JoinedUnderline::NAME,
     UnderlineRoom::NAME,
     UnderlineSize::NAME,
     TrailingSpaceUnderline::NAME,
@@ -13211,6 +13237,7 @@ impl Quirks {
             emf_frame_span: one(variant)?,
             east_asian_underline: one(variant)?,
             east_asian_underline_form: one(variant)?,
+            joined_underline: one(variant)?,
             underline_room: one(variant)?,
             underline_size: one(variant)?,
             trailing_space_underline: one(variant)?,
@@ -13697,6 +13724,7 @@ impl Quirks {
             |quirks| chosen(quirks.emf_frame_span),
             |quirks| chosen(quirks.east_asian_underline),
             |quirks| chosen(quirks.east_asian_underline_form),
+            |quirks| chosen(quirks.joined_underline),
             |quirks| chosen(quirks.underline_room),
             |quirks| chosen(quirks.underline_size),
             |quirks| chosen(quirks.trailing_space_underline),

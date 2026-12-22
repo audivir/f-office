@@ -17,6 +17,7 @@ use crate::layout::{Layout, decisions};
 use crate::lines::{Piece, VinculumOf};
 use crate::params;
 use crate::props::{ShadingFill, Strike, Underline};
+use crate::quirks::Quirks;
 use crate::text::{Face, FaceIndex};
 
 impl Layout<'_> {
@@ -486,14 +487,14 @@ impl LineMarks {
 
     pub(super) fn flush(
         &mut self,
-        device: &Device,
+        (device, quirks): (&Device, &Quirks),
         items: &mut crate::layout::page_items::PageItems,
     ) -> Vec<RunBorderBox> {
         if let Some(entry) = self.bg_fills.take() {
             let bgs = self.take_backgrounds(device);
             items.put_fills(entry, bgs);
         }
-        items.extend(self.take_underlines(device));
+        items.extend(self.take_underlines(device, quirks));
         self.take_run_borders(device)
     }
     pub(super) fn push_background(
@@ -565,7 +566,7 @@ impl LineMarks {
     }
 
     /// Emits unified underline rectangles for every contiguous same-style, same-baseline span.
-    pub(super) fn take_underlines(&mut self, device: &Device) -> Vec<Item> {
+    pub(super) fn take_underlines(&mut self, device: &Device, quirks: &Quirks) -> Vec<Item> {
         let mut rects = Vec::new();
         let mut group: Vec<UnderlineSeg> = Vec::new();
         for item in self.underlines.drain(..) {
@@ -578,18 +579,18 @@ impl LineMarks {
                                 || prev.rise == seg.rise)
                     });
                     if !joins && !group.is_empty() {
-                        flush_underline_group(device, &group, &mut rects);
+                        flush_underline_group((device, quirks), &group, &mut rects);
                         group.clear();
                     }
                     group.push(seg);
                 }
                 UnderlineItem::Break => {
-                    flush_underline_group(device, &group, &mut rects);
+                    flush_underline_group((device, quirks), &group, &mut rects);
                     group.clear();
                 }
             }
         }
-        flush_underline_group(device, &group, &mut rects);
+        flush_underline_group((device, quirks), &group, &mut rects);
         rects.into_iter().map(Item::Rect).collect()
     }
 
@@ -662,9 +663,14 @@ fn push_bg_rect(out: &mut Vec<Item>, device: &Device, pending: Option<BgSpan>) {
     }
 }
 
+/// The width of a segment of an underline group, the weight of its lines in the group's.
+fn seg_weight(seg: &UnderlineSeg) -> i128 {
+    i128::from((seg.span.1 - seg.span.0).units())
+}
+
 /// Computes the lowest rise and the width-weighted single underline of a contiguous underline
-/// group, its top, thickness and form, weighting only segments at the group's lowest rise
-/// (`min_rise`) when any have positive width.
+/// group, its top, thickness and form, and the gap of the segments that carry one, weighting
+/// only segments at the group's lowest rise (`min_rise`) when any have positive width.
 fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnderline) {
     let Some((first, rest)) = group.split_first() else {
         return (Length::ZERO, SingleUnderline::default());
@@ -681,7 +687,7 @@ fn unified_single(device: &Device, group: &[UnderlineSeg]) -> (Length, SingleUnd
     let (mut sum_w, mut sums) = (0_i128, [0_i128; 3]);
     let (mut gap_w, mut gap_sum) = (0_i128, 0_i128);
     for seg in group.iter().filter(|seg| seg.rise == min_rise) {
-        let w = i128::from((seg.span.1 - seg.span.0).units());
+        let w = seg_weight(seg);
         sum_w += w;
         let SingleUnderline {
             line: (above, thick),
@@ -722,7 +728,7 @@ fn unified_room(device: &Device, group: &[UnderlineSeg], min_rise: Length) -> Op
     let (mut sum_w, mut sum_room) = (0_i128, 0_i128);
     for seg in group.iter().filter(|seg| seg.rise == min_rise) {
         let room = seg.room?;
-        let w = i128::from((seg.span.1 - seg.span.0).units());
+        let w = seg_weight(seg);
         sum_w += w;
         sum_room += w * i128::from(room.units());
     }
@@ -734,17 +740,78 @@ fn unified_room(device: &Device, group: &[UnderlineSeg], min_rise: Length) -> Op
     )))))
 }
 
+/// The double underline of a contiguous underline group on `baseline`: each segment at the
+/// group's lowest rise `min_rise` gives its own two lines, from its own single line, form, gap
+/// and room ([`double_lines`]). The group's upper line takes the top of theirs, its lines the
+/// thickness of theirs, and the space between its lines the space between theirs, each weighted
+/// by the segments' widths and at the nearest dot; the lower line lies below the upper one by
+/// that thickness and that space.
+fn unified_double(
+    device: &Device,
+    group: &[UnderlineSeg],
+    (min_rise, baseline): (Length, Length),
+) -> DoubleLines {
+    let own = |seg: &UnderlineSeg| {
+        let single = span_rect(device, seg.color, (seg.span, baseline), seg.single.line);
+        DoubleLines::of_run(device, &single, (baseline, seg.single, seg.room))
+    };
+    let Some((first, rest)) = group.split_first() else {
+        return DoubleLines::default();
+    };
+    if rest.is_empty() {
+        return own(first);
+    }
+    let (mut sum_w, mut sums) = (0_i128, [0_i128; 3]);
+    for seg in group.iter().filter(|seg| seg.rise == min_rise) {
+        let w = seg_weight(seg);
+        sum_w += w;
+        let lines = own(seg);
+        let gap = lines.lower - lines.upper - lines.each;
+        for (sum, value) in sums.iter_mut().zip([lines.upper, gap, lines.each]) {
+            *sum += w * i128::from(value.units());
+        }
+    }
+    if sum_w <= 0 {
+        return own(first);
+    }
+    let [upper, gap, each] =
+        sums.map(|sum| device.snap(Length::from_units(saturated(div_round_i128(sum, sum_w)))));
+    DoubleLines {
+        upper,
+        lower: upper + each + gap,
+        each,
+    }
+}
+
 /// Emits underlines for one contiguous same-style, same-baseline `group`, sharing one unified
-/// `(above, thickness)` and room at `baseline - min_rise` across the whole group and merging
-/// contiguous same-color sub-spans.
-fn flush_underline_group(device: &Device, group: &[UnderlineSeg], out: &mut Vec<Rect>) {
+/// single line ([`unified_single`]) and one double underline at `baseline - min_rise` across the
+/// whole group, and merging contiguous same-color sub-spans. The double underline comes from the
+/// segments' own lines ([`unified_double`]), or from the unified single line with the unified
+/// room ([`unified_room`]), as the target draws a line across runs
+/// ([`decisions::joined_underline`]).
+fn flush_underline_group(
+    (device, quirks): (&Device, &Quirks),
+    group: &[UnderlineSeg],
+    out: &mut Vec<Rect>,
+) {
     let Some((first, rest)) = group.split_first() else {
         return;
     };
     let (min_rise, single) = unified_single(device, group);
-    let room = unified_room(device, group, min_rise);
     let kind = first.kind;
     let baseline = first.baseline - min_rise;
+    let double = decisions::joined_underline(
+        quirks,
+        (
+            || unified_double(device, group, (min_rise, baseline)),
+            || {
+                let room = unified_room(device, group, min_rise);
+                let line = span_rect(device, first.color, (first.span, baseline), single.line);
+                DoubleLines::of_run(device, &line, (baseline, single, room))
+            },
+        ),
+    );
+    let single = single.line;
     let mut color = first.color;
     let mut span = first.span;
     for seg in rest {
@@ -755,7 +822,7 @@ fn flush_underline_group(device: &Device, group: &[UnderlineSeg], out: &mut Vec<
             out.extend(underline_lines(
                 device,
                 (kind, color),
-                (single, room),
+                (single, double),
                 span,
                 baseline,
             ));
@@ -766,7 +833,7 @@ fn flush_underline_group(device: &Device, group: &[UnderlineSeg], out: &mut Vec<
     out.extend(underline_lines(
         device,
         (kind, color),
-        (single, room),
+        (single, double),
         span,
         baseline,
     ));
@@ -808,18 +875,17 @@ impl Layout<'_> {
     }
 }
 
-/// The rectangles of an underline of `kind` and `color` over `span` on `baseline`, derived from
-/// its single underline in whole dots ([`SingleUnderline`]) and the room of its box (`room`,
-/// [`UnderlineSeg::room`]).
-pub(super) fn underline_lines(
+/// The rectangles of an underline of `kind` and `color` over `span` on `baseline`, from its
+/// single line in whole dots, its top above the baseline and its thickness, and its double
+/// underline ([`DoubleLines`]).
+fn underline_lines(
     device: &Device,
     (kind, color): (Underline, Rgb),
-    (single, room): (SingleUnderline, Option<Length>),
+    (single, double): ((Length, Length), DoubleLines),
     span: (Length, Length),
     baseline: Length,
 ) -> Vec<Rect> {
-    let at = (baseline, single, room);
-    let single = span_rect(device, color, (span, baseline), single.line);
+    let single = span_rect(device, color, (span, baseline), single);
     let mut rects = Vec::new();
     // quirk: UnderlineForms (src/quirks.rs), which gives the kinds that reach here.
     match kind {
@@ -831,15 +897,12 @@ pub(super) fn underline_lines(
         | Underline::WavyDouble => {
             rects.push(single);
         }
-        Underline::Double => {
-            let (upper, lower) = double_lines(device, &single, at);
-            rects.extend([upper, lower]);
-        }
-        Underline::Thick => rects.push(thick_line(device, &single, at)),
+        Underline::Double => rects.extend(double.lines(&single, baseline)),
+        Underline::Thick => rects.push(double.band(&single, baseline)),
         kind => {
             let (pattern, heavy) = dashes(kind);
             let band = if heavy {
-                thick_line(device, &single, at)
+                double.band(&single, baseline)
             } else {
                 single
             };
@@ -958,17 +1021,49 @@ fn double_box(
     }
 }
 
-/// The line of a thick underline: from the top of a double underline's upper line to the top
-/// of its lower line.
-fn thick_line(
-    device: &Device,
-    single: &Rect,
-    at: (Length, SingleUnderline, Option<Length>),
-) -> Rect {
-    let (upper, lower) = double_lines(device, single, at);
-    Rect {
-        height: lower.y - upper.y,
-        ..upper
+/// The two lines of a double underline: the tops of the upper and the lower line below the
+/// baseline, and the thickness of each. A thick underline, and the heavy kinds, fill the band
+/// from the upper line's top to the lower line's top.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DoubleLines {
+    upper: Length,
+    lower: Length,
+    each: Length,
+}
+
+impl DoubleLines {
+    /// The double underline of one run from its single underline `single` on the baseline of
+    /// `at` ([`double_lines`]).
+    fn of_run(
+        device: &Device,
+        single: &Rect,
+        at: (Length, SingleUnderline, Option<Length>),
+    ) -> Self {
+        let baseline = at.0;
+        let (upper, lower) = double_lines(device, single, at);
+        Self {
+            upper: upper.y - baseline,
+            lower: lower.y - baseline,
+            each: upper.height,
+        }
+    }
+
+    /// The two lines under the span of `single`, a line on `baseline`.
+    fn lines(self, single: &Rect, baseline: Length) -> [Rect; 2] {
+        [self.upper, self.lower].map(|top| Rect {
+            y: baseline + top,
+            height: self.each,
+            ..*single
+        })
+    }
+
+    /// The band of a thick underline under the span of `single`, a line on `baseline`.
+    fn band(self, single: &Rect, baseline: Length) -> Rect {
+        Rect {
+            y: baseline + self.upper,
+            height: self.lower - self.upper,
+            ..*single
+        }
     }
 }
 
@@ -1142,7 +1237,9 @@ mod tests {
     use f_office_paint::{Rect, Rgb};
     use f_office_units::Length;
 
-    use super::{dashed, double_box, double_lines, pixel_line, thick_line};
+    use super::{
+        DoubleLines, UnderlineSeg, dashed, double_box, double_lines, pixel_line, unified_double,
+    };
     use crate::grid::Device;
     use crate::layout::decisions::SingleUnderline;
     use crate::params;
@@ -1193,6 +1290,74 @@ mod tests {
             ..SingleUnderline::default()
         };
         (Length::ZERO, line, Some(device().dots(4)))
+    }
+
+    /// The band of the thick underline of one run on the baseline of `at`.
+    fn thick_line(
+        device: &Device,
+        single: &Rect,
+        at: (Length, SingleUnderline, Option<Length>),
+    ) -> Rect {
+        DoubleLines::of_run(device, single, at).band(single, at.0)
+    }
+
+    /// A segment of a double underline on the baseline 0, `width` points wide, whose single
+    /// line lies `below` dots below the baseline and is `thick` dots thick, with the form of its
+    /// box `form` dots below the baseline and the gap `gap` in twips.
+    fn seg(width: i64, (below, thick): (i64, i64), form: i64, gap: Option<i64>) -> UnderlineSeg {
+        let dot = device().dots(1);
+        UnderlineSeg {
+            kind: Underline::Double,
+            color: Rgb::BLACK,
+            span: (Length::ZERO, Length::from_points(width).unwrap()),
+            baseline: Length::ZERO,
+            single: SingleUnderline {
+                line: (-(dot * below), dot * thick),
+                form: -(dot * form),
+                gap: gap.and_then(Length::from_twips),
+            },
+            room: None,
+            rise: Length::ZERO,
+        }
+    }
+
+    #[test]
+    fn averages_the_double_lines_of_each_run_of_a_joined_line() {
+        // A run whose line carries a gap: 36 dots below and 10 thick, a gap of 24 twips, 10
+        // dots; its lines lie at 36 and 56, 10 apart. A run of a box: 21 below and 10 thick, the
+        // form at 21; each line 5 thick, the box from 11 to 31, its lines at 11 and 26, 10 apart.
+        let joined = [seg(20, (36, 10), 36, Some(24)), seg(10, (21, 10), 21, None)];
+        let lines = unified_double(&device(), &joined, (Length::ZERO, Length::ZERO));
+        let dot = device().dots(1);
+        // By the widths, 2 to 1: the upper line at 27.67, each 8.33 thick, 10 apart; the lower
+        // line at 28 + 8 + 10.
+        assert_eq!(
+            lines,
+            DoubleLines {
+                upper: dot * 28,
+                lower: dot * 46,
+                each: dot * 8,
+            }
+        );
+        // Spaces of 10 and 8 dots, 1 to 2: 8.67, 9 dots.
+        let spaced = [seg(10, (36, 10), 36, Some(24)), seg(20, (12, 6), 12, None)];
+        let lines = unified_double(&device(), &spaced, (Length::ZERO, Length::ZERO));
+        // The box of the second: each 3, from 6 to max(18, 6 + 6 + 8) = 20, its lines at 6 and
+        // 17, 8 apart. Upper (36 + 2 * 6) / 3 = 16; each (10 + 6) / 3 = 5.33, 5.
+        assert_eq!(
+            lines,
+            DoubleLines {
+                upper: dot * 16,
+                lower: dot * (16 + 5 + 9),
+                each: dot * 5,
+            }
+        );
+        // One run keeps its own lines.
+        let own = unified_double(&device(), &joined[..1], (Length::ZERO, Length::ZERO));
+        assert_eq!(
+            (own.upper, own.lower, own.each),
+            (dot * 36, dot * 56, dot * 10)
+        );
     }
 
     #[test]

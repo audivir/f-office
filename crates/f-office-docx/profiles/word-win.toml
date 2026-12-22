@@ -2710,6 +2710,12 @@ value = "PixelDescent"
 [quirks.EastAsianUnderlineForm]
 value = "SingleLine"
 
+# A double, thick or heavy underline across runs of different lines from each run's own two
+# lines: the upper line's top, the lines' thickness and the space between them weighted by the
+# runs' widths, each at the nearest dot.
+[quirks.JoinedUnderline]
+value = "RunLines"
+
 # The single underline from the post table, the box of a double underline, and the thick and
 # heavy lines in the box, no lower than the face's depth below the baseline in whole pixels of
 # the device, the box also no lower than the single line's bottom.

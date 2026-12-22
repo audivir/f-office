@@ -113,11 +113,11 @@ use crate::quirks::{
     FaceRoomSpacing, FitRoomPlace, FixedAutoSpacing, FloatingBreakTop, FloatingOffsetText,
     FloatingTableBreaks, FloatingTableLeft, FloatingTableOverlap, FloatingTableTop,
     FloatingTableUpward, FloatingTableWrap, GrownDelimiters, HalfLineText, HeaderFooterBreak,
-    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, LabelAloneRise,
-    LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd, LineFitUnit,
-    ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill, MergedCellLines,
-    MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers, NestedRowMinimum,
-    NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
+    HorizontalRuleRoom, HyperlinkObjects, IndentLineRoom, InlineShapeBaseline, JoinedUnderline,
+    LabelAloneRise, LaterPartWidows, LeaderEnds, LeaderSteps, LeadingPageBreak, LeftStopPastEnd,
+    LineFitUnit, ListLabelDescent, LoweredPictureAscent, MarkFace, MathBarDots, MergedCellFill,
+    MergedCellLines, MergedContentPages, MergedTopRoom, MetafileTopAscent, MixedRunNumbers,
+    NestedRowMinimum, NoBreakSpaceShare, NonBreakingHyphenSpaces, NoteReferenceBreak, ObjectAscent,
     ObjectLineMultiple, OwnRowAlignment, OwnRowSpacing, PageBorderCorners, PageBorderDashes,
     PageBorderGaps, PageBorderSurround, PagePartJunctions, ParagraphBorderDashes,
     ParagraphPartFrames, PartTopBand, PatternFills, PictureLinePlace, PictureShadows, Quirks,
@@ -3381,6 +3381,21 @@ pub(in crate::layout) fn underline_room(
             .ok()
             .and_then(pixel_depth)
             .map(|depth| device.dots(depth)),
+    }
+}
+
+/// The two lines of a double, thick or heavy underline across runs whose single underlines
+/// differ: on a target of `JoinedUnderline::RunLines`, those that `run_lines` gives from each
+/// run's own two lines, and on every other target those that `weighted_line` gives from one line
+/// of the runs' width-weighted single line, form, gap and room.
+pub(in crate::layout) fn joined_underline<T>(
+    quirks: &Quirks,
+    (run_lines, weighted_line): (impl FnOnce() -> T, impl FnOnce() -> T),
+) -> T {
+    match quirks.joined_underline {
+        JoinedUnderline::WeightedLine => weighted_line(),
+        // quirk: JoinedUnderline::RunLines (src/quirks.rs)
+        JoinedUnderline::RunLines => run_lines(),
     }
 }
 

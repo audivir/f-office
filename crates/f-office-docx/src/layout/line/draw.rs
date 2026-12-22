@@ -481,7 +481,7 @@ impl Layout<'_> {
     ) -> (DrawnSteps, Option<Length>, TabTexts) {
         edge_steps.finish(run.as_mut());
         self.flush_at_text_end(run, origin, (&mut edge_steps, &mut line_marks));
-        let run_borders = line_marks.flush(&self.device, &mut self.items);
+        let run_borders = line_marks.flush((&self.device, &self.context.quirks), &mut self.items);
         for run_border in run_borders {
             self.draw_run_border_box(run_border.border, run_border.bounds);
         }
