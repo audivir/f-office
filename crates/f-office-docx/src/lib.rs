@@ -136,6 +136,8 @@ pub struct FaceMetrics {
     pub hhea_descender: i16,
     /// `hhea` line gap.
     pub hhea_line_gap: i16,
+    /// The typographic line gap: that of `OS/2`, or of `hhea` in a font without that table.
+    pub typo_line_gap: i16,
     /// The depth of a line below the baseline, positive: `OS/2` `usWinDescent`, or the typo
     /// descender when the font sets `USE_TYPO_METRICS` and that descender is smaller.
     pub descent: u16,

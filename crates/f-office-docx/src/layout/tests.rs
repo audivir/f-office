@@ -6168,48 +6168,104 @@ fn glyph_xs(body: &str) -> Vec<i64> {
         .collect()
 }
 
+/// The baseline of the text in the paragraph after the display equation `math`, with `fonts`.
+fn baseline_below(math: &str, fonts: &dyn crate::Fonts) -> Length {
+    use crate::testing::WordParts;
+    let body = format!(
+        concat!(
+            r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath>{}</m:oMath></m:oMathPara></w:p>"#,
+            "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
+        ),
+        crate::ns::M,
+        math
+    );
+    let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+    let list = crate::layout(
+        &package,
+        (fonts, &crate::ArtPictures::new()),
+        &crate::Options::default(),
+    )
+    .unwrap()
+    .value;
+    let glyphs = list.pages()[0]
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y),
+            _ => None,
+        });
+    glyphs.max().unwrap()
+}
+
+/// The size of the equations of the tests of lines with matrices, larger than the mark of their
+/// paragraph.
+const LARGE: &str = r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#;
+
+/// An equation array of `rows` at the size [`LARGE`].
+fn large_array(rows: &[String]) -> String {
+    let rows: String = rows.iter().map(|row| format!("<m:e>{row}</m:e>")).collect();
+    format!("<m:eqArr><m:eqArrPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:eqArrPr>{rows}</m:eqArr>")
+}
+
 #[test]
 fn matrix_alone_on_its_line_takes_the_height_of_a_line_of_its_equation() {
-    use crate::testing::WordParts;
-    let below = |math: &str| {
-        let body = format!(
-            concat!(
-                r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath>{}</m:oMath></m:oMathPara></w:p>"#,
-                "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
-            ),
-            crate::ns::M,
-            math
-        );
-        let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
-        let package =
-            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
-        let list = crate::layout(
-            &package,
-            (&super::testing::FakeScripts, &crate::ArtPictures::new()),
-            &crate::Options::default(),
-        )
-        .unwrap()
-        .value;
-        let glyphs = list.pages()[0]
-            .items()
-            .iter()
-            .filter_map(|item| match item {
-                f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y),
-                _ => None,
-            });
-        glyphs.max().unwrap()
-    };
-    // the ink of this glyph takes less room than a line of its font, and the equation is larger
-    // than its paragraph's mark.
-    let (short, size) = (
-        super::testing::SHALLOW_SHORT,
-        r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#,
-    );
-    let run = format!("<m:r>{size}<m:t>{short}</m:t></m:r>");
+    // the ink of this glyph takes less room than a line of its font.
+    let short = super::testing::SHALLOW_SHORT;
+    let run = format!("<m:r>{LARGE}<m:t>{short}</m:t></m:r>");
     let matrix = format!(
-        "<m:m><m:mPr><m:ctrlPr>{size}</m:ctrlPr></m:mPr><m:mr><m:e>{run}</m:e></m:mr></m:m>"
+        "<m:m><m:mPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:mPr><m:mr><m:e>{run}</m:e></m:mr></m:m>"
     );
+    let below = |math: &str| baseline_below(math, &super::testing::FakeScripts);
     assert_eq!(below(&matrix), below(&run));
+}
+
+#[test]
+fn ampersand_of_an_equation_array_makes_its_row_as_high_as_itself() {
+    let short = super::testing::SHALLOW_SHORT;
+    let array = |first: &str| {
+        let row = |text: &str| format!("<m:r>{LARGE}<m:t>{text}</m:t></m:r>");
+        let rows = [row(first), row(&short.to_string())];
+        baseline_below(&large_array(&rows), &super::testing::FakeScripts)
+    };
+    let without = array(&format!("{short}{short}"));
+    let with = array(&format!("{short}&amp;{short}"));
+    assert!(with > without, "{with:?} is not below {without:?}");
+    // the ink of the letter is as high as that of the ampersand.
+    assert_eq!(with, array(&format!("{short}a{short}")));
+}
+
+#[test]
+fn normal_text_in_a_row_takes_the_room_of_its_ink() {
+    // the ink of the letter is as high in the text's font as in the equation's, and that font's
+    // lines are higher.
+    let array = |normal: &str| {
+        let row = format!("<m:r>{normal}{LARGE}<m:t>a</m:t></m:r>");
+        baseline_below(
+            &large_array(&[row.clone(), row]),
+            &super::testing::FakeMathText,
+        )
+    };
+    assert_eq!(array("<m:rPr><m:nor/></m:rPr>"), array(""));
+}
+
+#[test]
+fn rows_whose_ink_needs_more_than_a_line_keep_the_typographic_line_gap() {
+    // two brackets need more than a line; one row has no gap.
+    let row = format!("<m:r>{LARGE}<m:t>)</m:t></m:r>");
+    let gap = |rows: usize| {
+        let array = large_array(&vec![row.clone(); rows]);
+        baseline_below(&array, &super::testing::TypoGapped)
+            - baseline_below(&array, &super::testing::FakeMath)
+    };
+    assert_eq!(gap(1), Length::ZERO);
+    let expected = Length::from_points(3).unwrap();
+    let dot = Length::UNITS_PER_POINT / 4;
+    assert!(
+        (gap(2) - expected).units().abs() <= dot,
+        "{:?} is not {expected:?}",
+        gap(2)
+    );
 }
 
 #[test]

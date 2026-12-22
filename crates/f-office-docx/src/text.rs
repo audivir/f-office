@@ -36,6 +36,7 @@ fn apply_math_line_metrics(dst: &mut FaceMetrics, src: FaceMetrics) {
     dst.hhea_ascender = signed(src.hhea_ascender);
     dst.hhea_descender = signed(src.hhea_descender);
     dst.hhea_line_gap = signed(src.hhea_line_gap);
+    dst.typo_line_gap = signed(src.typo_line_gap);
     dst.descent = unsigned(src.descent);
     dst.line_top = unsigned(src.line_top);
     dst.script_top = unsigned(src.script_top);
@@ -2830,6 +2831,36 @@ impl<'a> Shaper<'a> {
             moved.math.room = MathRoom::Ink { leading };
         }
         self.intern(&moved)
+    }
+
+    /// As [`Self::lifted_with_leading`], for a run of a row of a matrix: a run in a font without
+    /// a `MATH` table, such as normal text, takes the room of its ink there too.
+    pub(crate) fn lifted_in_row(
+        &mut self,
+        face: FaceIndex,
+        by: Length,
+        leading: Length,
+    ) -> FaceIndex {
+        let lifted = self.lifted_with_leading(face, by, leading);
+        let Some(mut moved) = self.faces().get(lifted).copied() else {
+            return lifted;
+        };
+        moved.raised = moved.rise;
+        moved.math.room = MathRoom::Ink { leading };
+        self.intern(&moved)
+    }
+
+    /// The glyph of `ch` in the face `face` as an equation holds it that does not show it: it
+    /// keeps the height and the depth of its ink, and has no width.
+    pub(crate) fn hidden_glyph(&mut self, face: FaceIndex, ch: char) -> Option<Glyph> {
+        let mut hidden = self.faces().get(face).copied()?;
+        hidden.math.phantom = true;
+        let hidden = self.intern(&hidden);
+        let glyph = self.glyph(hidden, ch)?;
+        Some(Glyph {
+            advance: Length::ZERO,
+            ..glyph
+        })
     }
 
     /// The shaper's layout settings.

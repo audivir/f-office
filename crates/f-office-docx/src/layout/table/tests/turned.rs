@@ -679,6 +679,7 @@ impl crate::Fonts for VertFont {
                 hhea_ascender: 270,
                 hhea_descender: -64,
                 hhea_line_gap: 0,
+                typo_line_gap: 0,
                 descent: 64,
                 underline_position: -25,
                 underline_thickness: 12,

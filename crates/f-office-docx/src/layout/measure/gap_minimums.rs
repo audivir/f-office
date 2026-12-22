@@ -468,6 +468,18 @@ pub(super) fn lift_part_with_leading(
     });
 }
 
+/// As [`lift_part_with_leading`], for a row of a matrix ([`Shaper::lifted_in_row`]).
+pub(super) fn lift_row(
+    (shaper, device): (&mut Shaper, Device),
+    row: &mut [Piece],
+    by: Length,
+    leading: Length,
+) {
+    move_faces((shaper, device), row, by, |shaper, face, by| {
+        shaper.lifted_in_row(face, by, leading)
+    });
+}
+
 /// Raises `pieces` by `by` whole dots, or lowers them when it is negative, where their exact
 /// places move by `exact`: each glyph, bar of a fraction or a radical and strut among them takes
 /// its face moved by the dots, its shift rest grown by `exact` less them and its drawn lift
