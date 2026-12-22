@@ -10115,7 +10115,9 @@ fn proportional_punctuation_font_marks_punctuation_half_absent_and_skips_kerning
         crate::styles::Theme::default(),
         crate::styles::FontTable::default(),
     );
-    let mut settings = super::ShaperSettings::base();
+    let mut settings = super::ShaperSettings::base_with(|p| {
+        p.with_variant(crate::quirks::SubstituteFaces::EastAsianList)
+    });
     settings.punctuation_kerning = crate::styles::PunctuationKerning::On;
     settings.east_asian_script = Some(crate::props::EastAsianScript::Japanese);
     let mut shaper = super::Shaper::new(&PropPunctFonts, &theme, &table, &settings);
