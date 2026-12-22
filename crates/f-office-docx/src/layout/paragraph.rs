@@ -2197,6 +2197,7 @@ impl Layout<'_> {
             (&props, opening, group),
             (&lines, &frame, mark_face),
             (fills, start, paragraph, anchors, later),
+            above.as_ref(),
         );
         let mut widows = self.widow_start(&lines, &frame, &props, mark_face);
         self.text_part = ((self.output.pages.len(), self.column_index), (0, 0));
@@ -2597,6 +2598,7 @@ impl Layout<'_> {
             bool,
             &[usize],
         ),
+        above: Option<&FillMeet>,
     ) -> BoxFrom {
         let page_before = self.output.pages.len();
         let moved_below_wrap = self.clear_wraps_before_top_border(
@@ -2634,6 +2636,9 @@ impl Layout<'_> {
             }
         }
         self.draw_top_line(top, props, (lines, mark_face), (&mut sides, &mut fill));
+        if top.is_none() && between.is_none() {
+            fill.2 += self.room_above_fill(opening, (lines, mark_face), above);
+        }
         let framed = self.open_part_frame(opening, (sides, fill));
         BoxFrom {
             sides,
@@ -4524,6 +4529,27 @@ impl Layout<'_> {
                 self.story.as_ref().map(|story| &story.kind),
                 Some(super::StoryKind::Frame { .. } | super::StoryKind::TextBox { .. })
             )
+    }
+
+    /// How far below its start the fill of a paragraph with `props` and no top line starts: the
+    /// room that at-least spacing puts above the single line of the first of `lines`, which Word
+    /// leaves unfilled. A paragraph that goes on the fill `above`, that of the paragraph before
+    /// it in the same border group, fills that room, unless it starts a page of its own.
+    fn room_above_fill(
+        &self,
+        props: &ParaProps,
+        (lines, mark_face): (&[Line], Option<FaceIndex>),
+        above: Option<&FillMeet>,
+    ) -> Length {
+        let goes_on = !props.flags().page_break_before
+            && above.is_some_and(|meet| meet.above.group == border_group(props));
+        if goes_on || paragraph_fill(props).is_none() {
+            return Length::ZERO;
+        }
+        lines.first().map_or(Length::ZERO, |line| {
+            self.line_box_of(line, (mark_face, lines.len() == 1), props)
+                .least_extra()
+        })
     }
 
     /// Opens the fills entry of a shaded paragraph, before its items. In a table cell, a
