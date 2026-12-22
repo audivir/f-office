@@ -2,6 +2,7 @@
 
 mod contents;
 mod drawings;
+mod eq_field;
 pub(crate) mod field_code;
 mod fields;
 mod formatting;
@@ -159,6 +160,9 @@ pub enum Content {
     /// the base text; those between the guide mark and the end are the guide text, which the
     /// reader raises by the guide's `w:hpsRaise`.
     Ruby(RubyMark),
+    /// A place in a legacy `EQ \o` overstrike field: its start (with alignment), a separator
+    /// between overstruck items, or its end.
+    Overstrike(OverstrikeMark),
     /// A reference to the footnote with this ID (`w:footnoteReference`), shown as its number
     /// unless a custom mark follows it.
     FootnoteReference(NoteId, NoteMark),
@@ -361,6 +365,33 @@ pub enum RubyAlign {
     Left,
     /// At the end of the base text (`right`, and `rightVertical` in horizontal text).
     Right,
+}
+
+/// A place in a legacy `EQ \o` overstrike field: the layout superimposes its measured items
+/// over the widest item's width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverstrikeMark {
+    /// The start of the overstrike box, before its first item.
+    Start(OverstrikeAlign),
+    /// The boundary between consecutive overstruck items.
+    Item,
+    /// The end of the overstrike box, after its last item.
+    End,
+}
+
+/// Horizontal alignment of narrower items inside an `EQ \o` overstrike box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OverstrikeAlign {
+    /// Centered within the widest item's width (`\ac`, or default when omitted).
+    #[default]
+    Center,
+    /// Aligned to the left edge of the widest item (`\al`).
+    Left,
+    /// Aligned to the right edge of the widest item (`\ar`).
+    Right,
+    /// Spread across the widest item's width with equal gaps between characters (`\ad`); a
+    /// single character stays left-aligned.
+    Distribute,
 }
 
 /// A place in a bar structure of an equation (`m:bar`), as [`crate::math`] reads it: the layout
@@ -2107,7 +2138,8 @@ fn is_empty_paragraph(paragraph: &Paragraph) -> bool {
             | Content::CommentAnchor(_)
             | Content::CommentMark
             | Content::Advance(_)
-            | Content::Ruby(_) => true,
+            | Content::Ruby(_)
+            | Content::Overstrike(_) => true,
             Content::Tab
             | Content::PositionTab { .. }
             | Content::CheckBox(_)

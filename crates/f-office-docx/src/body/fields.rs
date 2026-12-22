@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::contents::{any_content, visit_contents_mut};
+use super::eq_field::{self, StyledChunk};
 use super::field_code::{
     self, ADVANCE_LEFT, ADVANCE_RIGHT, CHAR_FORMAT, FORM_DROP_DOWN, FORM_TEXT, FORMAT,
     MERGE_FORMAT, PAGE_POSITION, PICTURE, REF_FULL, REF_LINK, REF_PATTERN, REF_RELATIVE,
@@ -401,10 +402,7 @@ pub(super) fn resolve_fields_asking(
     };
     let mut index = 0usize;
     for paragraph in &mut paragraphs {
-        for run in &mut paragraph.runs {
-            resolve_run(&mut fields, index, run);
-            index += 1;
-        }
+        resolve_paragraph_runs(&mut fields, &mut paragraph.runs, &mut index);
         // A paragraph mark that falls inside an open field's code (between `begin` and `separate`
         // or `end`) is hidden with the field code.
         if fields.in_code() {
@@ -452,8 +450,27 @@ impl BookmarkNames {
     }
 }
 
-/// Resolves all field markers and content inside a single run, updating `fields`.
-fn resolve_run(fields: &mut Fields, index: usize, run: &mut Run) {
+/// Resolves all field markers across a paragraph's runs, splicing any multi-run `EQ` field
+/// expansions in place while keeping the story-wide run index aligned for check-box formats.
+fn resolve_paragraph_runs(fields: &mut Fields, runs: &mut Vec<Run>, index: &mut usize) {
+    let mut i = 0usize;
+    while i < runs.len() {
+        let extra = resolve_run(fields, *index, &mut runs[i]);
+        *index += 1;
+        if !extra.is_empty() {
+            let added = extra.len();
+            *index += added;
+            runs.splice((i + 1)..(i + 1), extra);
+            i += 1 + added;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+/// Resolves all field markers and content inside a single run, updating `fields`, and returns
+/// any additional runs emitted after it (e.g. styled runs expanded from an `EQ` field).
+fn resolve_run(fields: &mut Fields, index: usize, run: &mut Run) -> Vec<Run> {
     fields.run = index;
     let content = std::mem::take(&mut run.content);
     // A simple field (`w:fldSimple`) has no run of its code: its marker holds the code
@@ -469,7 +486,9 @@ fn resolve_run(fields: &mut Fields, index: usize, run: &mut Run) {
         style: run.style.clone(),
         props: run.props.clone(),
     });
+    fields.run_eq_style = (!simple).then(|| (run.style.clone(), run.props.clone()));
     fields.result_format = None;
+    fields.eq_inserts.clear();
     // The marks and the code of the fields leave the run's content but stay in Word's text,
     // and so does the stored result that a computed value replaces.
     run.buffer_only.characters += crate::buffers::field_characters(&content);
@@ -497,6 +516,38 @@ fn resolve_run(fields: &mut Fields, index: usize, run: &mut Run) {
         .take()
         .map(Box::new)
         .or(run.code_format.take());
+    let inserts = std::mem::take(&mut fields.eq_inserts);
+    if inserts.is_empty() {
+        return Vec::new();
+    }
+    split_run_with_eq(run, inserts)
+}
+
+/// Splits `run.content` at each recorded `EQ` expansion offset, keeping the prefix in `run`
+/// and returning all expanded `EQ` runs and trailing fragments in order.
+fn split_run_with_eq(run: &mut Run, inserts: Vec<(usize, Vec<Run>)>) -> Vec<Run> {
+    let all = std::mem::take(&mut run.content);
+    let mut iter = all.into_iter();
+    let mut cursor = 0usize;
+    let mut extra = Vec::new();
+    let mut first = true;
+    for (at, eq_runs) in inserts {
+        let take = at.saturating_sub(cursor);
+        let segment: Vec<Content> = iter.by_ref().take(take).collect();
+        cursor += segment.len();
+        if first {
+            run.content = segment;
+            first = false;
+        } else if !segment.is_empty() {
+            extra.push(run.part(run.props.clone(), segment));
+        }
+        extra.extend(eq_runs);
+    }
+    let tail: Vec<Content> = iter.collect();
+    if !tail.is_empty() {
+        extra.push(run.part(run.props.clone(), tail));
+    }
+    extra
 }
 
 /// Whether `run`, with its `content`, is the marker that the reader of runs writes for the start
@@ -606,6 +657,12 @@ struct Fields {
     /// The marks of the hyperlinks that start or end in the run that is being read: the result
     /// of a field that links starts at its separator and ends at its end.
     links: Vec<LinkMark>,
+    /// The style and properties of the current run for `EQ` instruction chunks; `None` for the
+    /// synthetic marker run of `<w:fldSimple>`.
+    run_eq_style: Option<(Option<String>, RunProps)>,
+    /// Multi-run `EQ` expansions emitted during the current `resolve_run`, paired with the
+    /// content index in `run.content` where each expansion belongs.
+    eq_inserts: Vec<(usize, Vec<Run>)>,
 }
 
 /// Whether the code `code` holds the format `\* MERGEFORMAT`.
@@ -655,6 +712,11 @@ struct Field {
     /// Whether the field links and its shown result has started, so that its end ends a
     /// hyperlink's text.
     linked: bool,
+    /// Styled instruction chunks collected while the field may be an `EQ` field.
+    eq_chunks: Vec<StyledChunk>,
+    /// Synthetic runs parsed from an `EQ` field at its separator, to emit at its end while
+    /// ignoring any stored result.
+    eq_runs: Option<Vec<Run>>,
 }
 
 enum FieldState {
@@ -811,6 +873,8 @@ impl Fields {
                     code_rtl: None,
                     code_run: None,
                     linked: false,
+                    eq_chunks: Vec::new(),
+                    eq_runs: None,
                 });
                 self.begun += 1;
             }
@@ -868,6 +932,19 @@ impl Fields {
                 {
                     field.code_run.clone_from(&self.run_code);
                 }
+                if eq_field::may_be_eq(&field.code, &code) {
+                    let (style, props) = self
+                        .run_eq_style
+                        .clone()
+                        .unwrap_or_else(|| (None, RunProps::default()));
+                    field.eq_chunks.push(StyledChunk {
+                        text: code.clone(),
+                        style,
+                        props,
+                    });
+                } else {
+                    field.eq_chunks.clear();
+                }
                 field.code.push_str(&code);
                 field.parts.push(CodePart::Text(code));
             }
@@ -886,14 +963,21 @@ impl Fields {
         // field with one shows it.
         let updates = self.updates;
         if let Some(field) = self.open.last_mut() {
-            let stored = self
-                .stored
-                .get(field.index)
-                .is_some_and(|text| !text.is_empty());
-            let value = field
-                .take_value(&self.stored, (updates, self.saved_date), &self.bookmarks)
-                .filter(|value| updates.updates(value, stored));
-            field.state = field.result_state(value);
+            if !field.eq_chunks.is_empty()
+                && let Some(runs) = eq_field::parse_eq_runs(&field.eq_chunks)
+            {
+                field.eq_runs = Some(runs);
+                field.state = FieldState::Replaced;
+            } else {
+                let stored = self
+                    .stored
+                    .get(field.index)
+                    .is_some_and(|text| !text.is_empty());
+                let value = field
+                    .take_value(&self.stored, (updates, self.saved_date), &self.bookmarks)
+                    .filter(|value| updates.updates(value, stored));
+                field.state = field.result_state(value);
+            }
         }
         // A field result that the story shows, stored or computed, starts a text
         // object.
@@ -940,6 +1024,18 @@ impl Fields {
     /// whether the content around the field shows. It says whether the value of a field
     /// without a separator starts a hyperlink's text, which the field's end ends.
     fn show_value(&mut self, mut field: Field, shown: bool, out: &mut Vec<Content>) -> bool {
+        let eq_runs = field.eq_runs.take().or_else(|| {
+            (matches!(field.state, FieldState::Code) && !field.eq_chunks.is_empty())
+                .then(|| eq_field::parse_eq_runs(&field.eq_chunks))
+                .flatten()
+        });
+        if let Some(eq_runs) = eq_runs {
+            if shown && self.coding().is_none() {
+                out.push(Content::FieldMark);
+                self.eq_inserts.push((out.len(), eq_runs));
+            }
+            return false;
+        }
         let without_separator = matches!(field.state, FieldState::Code);
         let value = match std::mem::replace(&mut field.state, FieldState::Replaced) {
             FieldState::Code => field.take_value(

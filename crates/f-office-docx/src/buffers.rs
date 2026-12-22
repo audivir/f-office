@@ -422,6 +422,7 @@ fn length_of(content: &Content, counting: &Counting<'_>) -> usize {
         | Content::Scripts(_)
         | Content::Advance(_)
         | Content::Ruby(_)
+        | Content::Overstrike(_)
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_) => 0,

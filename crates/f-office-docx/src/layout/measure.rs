@@ -54,6 +54,8 @@ struct MeasuredRuns {
     page_fields: Vec<std::ops::Range<usize>>,
     open_ruby: Option<rubies::OpenRuby>,
     rubies: Vec<rubies::Ruby>,
+    open_overstrike: Option<overstrike::OpenOverstrike>,
+    overstrikes: Vec<overstrike::Overstrike>,
 }
 
 /// The direction of the paragraph currently being measured, used for manual line break faces.
@@ -85,6 +87,7 @@ mod hyphen_points;
 mod limits;
 mod matrices;
 mod nary;
+mod overstrike;
 mod phantoms;
 mod radicals;
 mod rubies;
@@ -1328,6 +1331,7 @@ fn draws_text(content: &Content) -> bool {
         | Content::Scripts(_)
         | Content::Advance(_)
         | Content::Ruby(_)
+        | Content::Overstrike(_)
         | Content::Floating(_)
         | Content::Object { .. }
         | Content::Drawing(_) => false,
@@ -1389,7 +1393,8 @@ fn content_indent_role(content: &Content) -> IndentRunRole {
         | Content::FieldLock
         | Content::DropDown(_)
         | Content::DropDownMark(_)
-        | Content::Ruby(_) => IndentRunRole::Skip,
+        | Content::Ruby(_)
+        | Content::Overstrike(_) => IndentRunRole::Skip,
 
         Content::Text(_)
         | Content::Tab
@@ -2182,6 +2187,7 @@ impl Layout<'_> {
         );
         fit_text::apply(&mut self.shaper, &mut pieces, offset, &measured.fit_runs);
         rubies::place_all(&mut pieces, offset, &measured.rubies, &self.context.quirks);
+        overstrike::place_all(&mut pieces, offset, &measured.overstrikes);
         self.stretching_no_break_spaces(pieces.get_mut(offset..).unwrap_or_default());
         self.snap_cells(
             pieces.get_mut(offset..).unwrap_or_default(),
@@ -3122,6 +3128,20 @@ impl Layout<'_> {
         rubies::mark(&mut out.open_ruby, (&mut out.pieces, &mut out.rubies), mark);
     }
 
+    fn overstrike_mark(
+        &mut self,
+        pending: Option<Pending>,
+        out: &mut MeasuredRuns,
+        mark: crate::body::OverstrikeMark,
+    ) {
+        self.measure_pending(pending, &mut out.pieces);
+        overstrike::mark(
+            &mut out.open_overstrike,
+            (&mut out.pieces, &mut out.overstrikes),
+            mark,
+        );
+    }
+
     fn measure_with_off_grid(
         &mut self,
         paragraph: &Paragraph,
@@ -3197,6 +3217,9 @@ impl Layout<'_> {
                         );
                     }
                     (Content::Ruby(mark), _) => self.ruby_mark(pending.take(), &mut out, *mark),
+                    (Content::Overstrike(mark), _) => {
+                        self.overstrike_mark(pending.take(), &mut out, *mark);
+                    }
                     (content, _) if is_math_structure(content) => {
                         self.measure_pending(pending.take(), &mut out.pieces);
                         structures.mark(
@@ -4234,6 +4257,7 @@ impl Layout<'_> {
             | Content::MathPhantom(_)
             | Content::Scripts(_)
             | Content::Ruby(_)
+            | Content::Overstrike(_)
             | Content::Bookmark(_)
             | Content::FieldMark
             | Content::HyperlinkEdge

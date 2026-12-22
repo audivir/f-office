@@ -849,7 +849,8 @@ pub(crate) fn push_content_text(text: &mut String, content: &Content) {
         | Content::MathPhantom(_)
         | Content::Scripts(_)
         | Content::Advance(_)
-        | Content::Ruby(_) => {}
+        | Content::Ruby(_)
+        | Content::Overstrike(_) => {}
     }
 }
 

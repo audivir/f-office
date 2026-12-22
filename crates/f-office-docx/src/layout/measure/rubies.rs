@@ -128,7 +128,7 @@ fn place(pieces: &mut Vec<Piece>, offset: usize, ruby: &Ruby, base_align: RubyAl
 /// letter and `gap` between each two of its letters, and moves the pen `pen` past them. The
 /// room before the first letter moves that letter's glyph and adds to its advance; a shift
 /// holds the room before each later letter.
-fn lay(
+pub(super) fn lay(
     text: &[Piece],
     (lead, gap): (Length, Length),
     (placed, pen): (&mut Vec<Piece>, &mut Length),
@@ -154,7 +154,7 @@ fn lay(
 }
 
 /// The letters of a text of a guide: its glyphs but the later parts of a ligature.
-fn letters(text: &[Piece]) -> i64 {
+pub(super) fn letters(text: &[Piece]) -> i64 {
     let count = text
         .iter()
         .filter(|piece| matches!(piece, Piece::Glyph(glyph) if !glyph.part))
