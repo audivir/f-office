@@ -604,22 +604,22 @@ mod tests {
             PathBuf::from("/tmp/override.sock")
         );
 
-        // Staging channel sockets are completely isolated from Stable on Linux, macOS, and fallback.
+        // Preview channel sockets are completely isolated from Stable on Linux, macOS, and fallback.
         assert_eq!(
-            socket_path_for_channel(Channel::Staging, false, Some(1000), tmp, |k| {
+            socket_path_for_channel(Channel::Preview, false, Some(1000), tmp, |k| {
                 (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_owned())
             }),
-            PathBuf::from("/run/user/1000/f-office-staging/agent.sock")
+            PathBuf::from("/run/user/1000/f-office-preview/agent.sock")
         );
         assert_eq!(
-            socket_path_for_channel(Channel::Staging, true, Some(501), tmp, |k| {
+            socket_path_for_channel(Channel::Preview, true, Some(501), tmp, |k| {
                 (k == "HOME").then(|| "/Users/alice".to_owned())
             }),
-            PathBuf::from("/Users/alice/Library/Application Support/F-Office Staging/agent.sock")
+            PathBuf::from("/Users/alice/Library/Application Support/F-Office Preview/agent.sock")
         );
         assert_eq!(
-            socket_path_for_channel(Channel::Staging, false, Some(1000), tmp, |_| None),
-            PathBuf::from("/tmp/f-office-staging-uid-1000/agent.sock")
+            socket_path_for_channel(Channel::Preview, false, Some(1000), tmp, |_| None),
+            PathBuf::from("/tmp/f-office-preview-uid-1000/agent.sock")
         );
     }
 

@@ -373,7 +373,7 @@ def build_deb(
     files.sort(key=lambda item: item.install_path)
 
     installed_kb = max(1, (sum(len(f.data) for f in files) + 1023) // 1024)
-    summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "staging" else SUMMARY
+    summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "preview" else SUMMARY
     control_text = (
         f"Package: {spec.linux_package}\n"
         f"Version: {deb_version}\n"
@@ -688,7 +688,7 @@ def build_rpm(
     ]
     require_versions = ["", "3.0.4-1", "4.6.0-1", "4.0-1"]
 
-    rpm_summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "staging" else SUMMARY
+    rpm_summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "preview" else SUMMARY
     main_entries: list[tuple[int, int, object]] = [
         (100, RPM_TYPE_STRING_ARRAY, ["C"]),  # HEADERI18NTABLE
         (1000, RPM_TYPE_STRING, pkg_name),  # NAME
@@ -968,7 +968,7 @@ def main() -> int:
         "--channel",
         choices=_CHANNELS.VALID_CHANNELS,
         default=os.environ.get("F_OFFICE_CHANNEL", "stable"),
-        help="Release channel metadata (stable or staging; defaults to F_OFFICE_CHANNEL or stable)",
+        help="Release channel metadata (stable or preview; defaults to F_OFFICE_CHANNEL or stable)",
     )
     parser.add_argument("--version", required=True, help="Package version (e.g. 0.12.3)")
     parser.add_argument("--arch", required=True, help="Target arch (amd64/x86_64 or arm64/aarch64)")

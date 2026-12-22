@@ -166,8 +166,8 @@ fn push_sibling_candidates(
 
 /// Builds the ordered list of candidate desktop executable paths for `channel`:
 /// 1. Sibling desktop executable next to `current_exe` (and next to `canonical_exe`)
-/// 2. Channel Linux libexec path (`/usr/libexec/f-office-desktop` or `f-office-staging-desktop`)
-/// 3. Channel macOS system & user `.app` bundle paths (`F-Office.app` or `F-Office Staging.app`)
+/// 2. Channel Linux libexec path (`/usr/libexec/f-office-desktop` or `f-office-preview-desktop`)
+/// 3. Channel macOS system & user `.app` bundle paths (`F-Office.app` or `F-Office Preview.app`)
 /// 4. Channel desktop binary in directories on `PATH`
 pub(crate) fn candidate_paths_for_channel(
     channel: Channel,
@@ -551,26 +551,26 @@ mod tests {
     }
 
     #[test]
-    fn staging_candidate_paths_are_isolated_from_stable() {
+    fn preview_candidate_paths_are_isolated_from_stable() {
         use crate::channel::Channel;
 
-        let staging = super::candidate_paths_for_channel(
-            Channel::Staging,
-            Some(Path::new("/usr/bin/foffice-staging")),
+        let preview = super::candidate_paths_for_channel(
+            Channel::Preview,
+            Some(Path::new("/usr/bin/foffice-preview")),
             None,
             Some(Path::new("/Users/alice")),
             Some(OsStr::new("/usr/local/bin")),
             true,
         );
-        assert!(staging.contains(&PathBuf::from("/usr/libexec/f-office-staging-desktop")));
-        assert!(staging.contains(&PathBuf::from(
-            "/Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop"
+        assert!(preview.contains(&PathBuf::from("/usr/libexec/f-office-preview-desktop")));
+        assert!(preview.contains(&PathBuf::from(
+            "/Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop"
         )));
-        assert!(staging.contains(&PathBuf::from(
-            "/Users/alice/Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop"
+        assert!(preview.contains(&PathBuf::from(
+            "/Users/alice/Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop"
         )));
-        assert!(!staging.contains(&PathBuf::from("/usr/libexec/f-office-desktop")));
-        assert!(!staging.contains(&PathBuf::from(
+        assert!(!preview.contains(&PathBuf::from("/usr/libexec/f-office-desktop")));
+        assert!(!preview.contains(&PathBuf::from(
             "/Applications/F-Office.app/Contents/MacOS/f-office-desktop"
         )));
     }

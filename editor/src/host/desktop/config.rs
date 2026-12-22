@@ -563,32 +563,32 @@ mod tests {
             Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("F-Office"))
         );
 
-        // Staging channel config directories are completely isolated from Stable on every OS.
+        // Preview channel config directories are completely isolated from Stable on every OS.
         assert_eq!(
             config_dir_for_channel(
-                Channel::Staging,
+                Channel::Preview,
                 "linux",
                 lookup(&[("XDG_CONFIG_HOME", "/home/u/.xdg"), ("HOME", "/home/u")])
             ),
-            Some(PathBuf::from("/home/u/.xdg/f-office-staging"))
+            Some(PathBuf::from("/home/u/.xdg/f-office-preview"))
         );
         assert_eq!(
-            config_dir_for_channel(Channel::Staging, "linux", lookup(&[("HOME", "/home/u")])),
-            Some(PathBuf::from("/home/u/.config/f-office-staging"))
+            config_dir_for_channel(Channel::Preview, "linux", lookup(&[("HOME", "/home/u")])),
+            Some(PathBuf::from("/home/u/.config/f-office-preview"))
         );
         assert_eq!(
-            config_dir_for_channel(Channel::Staging, "macos", lookup(&[("HOME", "/Users/u")])),
+            config_dir_for_channel(Channel::Preview, "macos", lookup(&[("HOME", "/Users/u")])),
             Some(PathBuf::from(
-                "/Users/u/Library/Application Support/F-Office Staging"
+                "/Users/u/Library/Application Support/F-Office Preview"
             ))
         );
         assert_eq!(
             config_dir_for_channel(
-                Channel::Staging,
+                Channel::Preview,
                 "windows",
                 lookup(&[("APPDATA", r"C:\Users\u\AppData\Roaming")])
             ),
-            Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("F-Office Staging"))
+            Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("F-Office Preview"))
         );
     }
 

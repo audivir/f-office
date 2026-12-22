@@ -10,7 +10,7 @@ from pathlib import Path
 
 PACKAGING_DIR = Path(__file__).resolve().parent
 CHANNELS_TOML = PACKAGING_DIR / "channels.toml"
-VALID_CHANNELS = ("stable", "staging")
+VALID_CHANNELS = ("stable", "preview")
 
 
 @dataclass(frozen=True)
@@ -52,7 +52,7 @@ class ChannelSpec:
 
 
 def normalize_channel(channel: str | None = None) -> str:
-    """Validates and returns a canonical channel name (`stable` or `staging`)."""
+    """Validates and returns a canonical channel name (`stable` or `preview`)."""
     raw = os.environ.get("F_OFFICE_CHANNEL", "stable") if channel is None else channel
     cleaned = raw.strip().lower()
     if cleaned not in VALID_CHANNELS:

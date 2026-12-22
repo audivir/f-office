@@ -81,7 +81,7 @@ pub fn build_macos_menus_with_recent(
 /// Applies the build-time channel app name to macOS app-menu labels (`About …`, `Quit …`)
 /// while preserving localized Stable strings unchanged.
 fn channel_app_label(label: SharedString) -> SharedString {
-    if !Channel::CURRENT.is_staging() {
+    if !Channel::CURRENT.is_preview() {
         return label;
     }
     if label.contains("F-Office") && !label.contains(APP_MENU_NAME) {
@@ -90,7 +90,7 @@ fn channel_app_label(label: SharedString) -> SharedString {
     label
 }
 
-/// Builds the `F-Office` (or `F-Office Staging`) macOS application menu (`About …`, `Services`,
+/// Builds the `F-Office` (or `F-Office Preview`) macOS application menu (`About …`, `Services`,
 /// `Quit …`), matching Word for Mac's application menu order.
 fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App) -> Option<Menu> {
     let mut items = Vec::new();

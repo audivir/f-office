@@ -794,7 +794,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// Verifies `releases.json` bytes against `signature_hex` and `trusted_key`, parses it, and
-/// enforces that `manifest.channel` matches `expected_channel` so stable and staging builds can
+/// enforces that `manifest.channel` matches `expected_channel` so stable and preview builds can
 /// never cross-update.
 ///
 /// # Errors
@@ -1282,10 +1282,10 @@ mod tests {
         assert!(is_newer_version("0.12.3", "0.12.4"));
         assert!(is_newer_version("0.12.3", "0.13.0"));
         assert!(is_newer_version("0.12.3-rc1", "0.12.3"));
-        assert!(is_newer_version("0.13.0-staging.1", "0.13.0-staging.2"));
-        assert!(is_newer_version("0.13.0-staging.9", "0.13.0-staging.10"));
-        assert!(is_newer_version("0.13.0-staging.99", "0.13.0"));
-        assert!(!is_newer_version("0.13.0-staging.10", "0.13.0-staging.9"));
+        assert!(is_newer_version("0.13.0-preview.1", "0.13.0-preview.2"));
+        assert!(is_newer_version("0.13.0-preview.9", "0.13.0-preview.10"));
+        assert!(is_newer_version("0.13.0-preview.99", "0.13.0"));
+        assert!(!is_newer_version("0.13.0-preview.10", "0.13.0-preview.9"));
         assert!(!is_newer_version("0.12.3", "0.12.3"));
         assert!(!is_newer_version("0.12.4", "0.12.3"));
         assert!(!is_newer_version("0.12.3", "0.12.3-rc1"));
@@ -1304,15 +1304,15 @@ mod tests {
 
         let stable_cfg = resolve_update_config_for_channel(Channel::Stable, |_| None)
             .expect("stable default config");
-        let staging_cfg = resolve_update_config_for_channel(Channel::Staging, |_| None)
-            .expect("staging default config");
+        let preview_cfg = resolve_update_config_for_channel(Channel::Preview, |_| None)
+            .expect("preview default config");
         assert_eq!(
             stable_cfg.manifest_url,
             "https://f-office.org/downloads/releases.json"
         );
         assert_eq!(
-            staging_cfg.manifest_url,
-            "https://f-office.org/downloads/staging/releases.json"
+            preview_cfg.manifest_url,
+            "https://f-office.org/downloads/preview/releases.json"
         );
 
         let (stable_bytes, stable_sig) = sign_release_for_channel(
@@ -1323,13 +1323,13 @@ mod tests {
             payload,
             "- Stable release note",
         );
-        let (staging_bytes, staging_sig) = sign_release_for_channel(
+        let (preview_bytes, preview_sig) = sign_release_for_channel(
             &signing,
-            Channel::Staging,
-            "0.13.0-staging.42",
+            Channel::Preview,
+            "0.13.0-preview.42",
             "macos-aarch64",
             payload,
-            "- Fix staging layout",
+            "- Fix preview layout",
         );
 
         let verified_stable =
@@ -1338,25 +1338,25 @@ mod tests {
         assert_eq!(verified_stable.channel, "stable");
         assert_eq!(verified_stable.notes, "- Stable release note");
 
-        let verified_staging =
-            verify_manifest_for_channel(&staging_bytes, &staging_sig, &trusted, Channel::Staging)
-                .expect("staging manifest matches staging");
-        assert_eq!(verified_staging.channel, "staging");
-        assert_eq!(verified_staging.notes, "- Fix staging layout");
+        let verified_preview =
+            verify_manifest_for_channel(&preview_bytes, &preview_sig, &trusted, Channel::Preview)
+                .expect("preview manifest matches preview");
+        assert_eq!(verified_preview.channel, "preview");
+        assert_eq!(verified_preview.notes, "- Fix preview layout");
 
         // Cross-channel manifests MUST be refused even with a valid trusted signature.
         assert_eq!(
-            verify_manifest_for_channel(&stable_bytes, &stable_sig, &trusted, Channel::Staging),
+            verify_manifest_for_channel(&stable_bytes, &stable_sig, &trusted, Channel::Preview),
             Err(UpdateError::ChannelMismatch {
-                expected: "staging".to_owned(),
+                expected: "preview".to_owned(),
                 actual: "stable".to_owned(),
             })
         );
         assert_eq!(
-            verify_manifest_for_channel(&staging_bytes, &staging_sig, &trusted, Channel::Stable),
+            verify_manifest_for_channel(&preview_bytes, &preview_sig, &trusted, Channel::Stable),
             Err(UpdateError::ChannelMismatch {
                 expected: "stable".to_owned(),
-                actual: "staging".to_owned(),
+                actual: "preview".to_owned(),
             })
         );
 
@@ -1369,42 +1369,42 @@ mod tests {
         ));
 
         // Optional `notes` defaults cleanly to empty string when omitted.
-        let no_notes_json = br#"{"schema_version":1,"channel":"staging","version":"0.13.0-staging.2","published_at":"2026-12-22T00:00:00Z","artifacts":{}}"#;
+        let no_notes_json = br#"{"schema_version":1,"channel":"preview","version":"0.13.0-preview.2","published_at":"2026-12-22T00:00:00Z","artifacts":{}}"#;
         let no_notes_sig = hex::encode(signing.sign(no_notes_json).to_bytes());
         let parsed_no_notes =
-            verify_manifest_for_channel(no_notes_json, &no_notes_sig, &trusted, Channel::Staging)
+            verify_manifest_for_channel(no_notes_json, &no_notes_sig, &trusted, Channel::Preview)
                 .expect("manifest without optional notes parses");
         assert_eq!(parsed_no_notes.notes, "");
 
-        // Staging Linux package-manager install reports staging upgrade commands.
-        let apt_staging = detect_install_kind_for_channel(
-            Channel::Staging,
-            Path::new("/usr/libexec/f-office-staging-desktop"),
+        // Preview Linux package-manager install reports preview upgrade commands.
+        let apt_preview = detect_install_kind_for_channel(
+            Channel::Preview,
+            Path::new("/usr/libexec/f-office-preview-desktop"),
             "linux",
             true,
             false,
         );
         assert_eq!(
-            apt_staging,
+            apt_preview,
             InstallKind::ManagedByPackageManager {
                 manager: "apt",
-                upgrade_command: "sudo apt update && sudo apt upgrade f-office-staging",
-                binary: PathBuf::from("/usr/libexec/f-office-staging-desktop"),
+                upgrade_command: "sudo apt update && sudo apt upgrade f-office-preview",
+                binary: PathBuf::from("/usr/libexec/f-office-preview-desktop"),
             }
         );
-        let dnf_staging = detect_install_kind_for_channel(
-            Channel::Staging,
-            Path::new("/usr/libexec/f-office-staging-desktop"),
+        let dnf_preview = detect_install_kind_for_channel(
+            Channel::Preview,
+            Path::new("/usr/libexec/f-office-preview-desktop"),
             "linux",
             false,
             true,
         );
         assert_eq!(
-            dnf_staging,
+            dnf_preview,
             InstallKind::ManagedByPackageManager {
                 manager: "dnf",
-                upgrade_command: "sudo dnf upgrade f-office-staging",
-                binary: PathBuf::from("/usr/libexec/f-office-staging-desktop"),
+                upgrade_command: "sudo dnf upgrade f-office-preview",
+                binary: PathBuf::from("/usr/libexec/f-office-preview-desktop"),
             }
         );
     }

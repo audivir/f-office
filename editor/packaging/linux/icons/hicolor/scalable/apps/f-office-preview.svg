@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <title>F-Office Staging macOS App Icon</title>
+  <title>F-Office Preview macOS App Icon</title>
   <defs>
     <!-- Apple continuous squircle mask (824x824 centered inside 1024x1024, r = 0.26 * 824 = 214.24 px).
          Zero baked drop shadow outside this mask: macOS supplies its own Dock/Finder shadow and

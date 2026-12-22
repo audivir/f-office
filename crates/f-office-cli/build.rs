@@ -10,9 +10,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let channel_raw = env::var("F_OFFICE_CHANNEL").unwrap_or_else(|_| "stable".to_owned());
     let channel = channel_raw.trim();
-    if channel != "stable" && channel != "staging" {
+    if channel != "stable" && channel != "preview" {
         return Err(format!(
-            "invalid F_OFFICE_CHANNEL={channel_raw:?}; expected \"stable\" or \"staging\""
+            "invalid F_OFFICE_CHANNEL={channel_raw:?}; expected \"stable\" or \"preview\""
         )
         .into());
     }

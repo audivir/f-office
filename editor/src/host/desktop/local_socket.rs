@@ -455,7 +455,7 @@ mod tests {
     use crate::channel::Channel;
 
     #[test]
-    fn stable_and_staging_socket_dirs_are_isolated_on_every_platform() {
+    fn stable_and_preview_socket_dirs_are_isolated_on_every_platform() {
         let tmp = Path::new("/tmp");
 
         assert_eq!(
@@ -465,10 +465,10 @@ mod tests {
             PathBuf::from("/run/user/1000/f-office")
         );
         assert_eq!(
-            socket_dir_for_channel(Channel::Staging, DesktopOs::Unix, 1000, tmp, |k| {
+            socket_dir_for_channel(Channel::Preview, DesktopOs::Unix, 1000, tmp, |k| {
                 (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_owned())
             }),
-            PathBuf::from("/run/user/1000/f-office-staging")
+            PathBuf::from("/run/user/1000/f-office-preview")
         );
         assert_eq!(
             socket_dir_for_channel(Channel::Stable, DesktopOs::MacOs, 501, tmp, |k| {
@@ -477,18 +477,18 @@ mod tests {
             PathBuf::from("/Users/alice/Library/Application Support/F-Office")
         );
         assert_eq!(
-            socket_dir_for_channel(Channel::Staging, DesktopOs::MacOs, 501, tmp, |k| {
+            socket_dir_for_channel(Channel::Preview, DesktopOs::MacOs, 501, tmp, |k| {
                 (k == "HOME").then(|| "/Users/alice".to_owned())
             }),
-            PathBuf::from("/Users/alice/Library/Application Support/F-Office Staging")
+            PathBuf::from("/Users/alice/Library/Application Support/F-Office Preview")
         );
         assert_eq!(
             socket_dir_for_channel(Channel::Stable, DesktopOs::Unix, 1000, tmp, |_| None),
             PathBuf::from("/tmp/f-office-uid-1000")
         );
         assert_eq!(
-            socket_dir_for_channel(Channel::Staging, DesktopOs::Unix, 1000, tmp, |_| None),
-            PathBuf::from("/tmp/f-office-staging-uid-1000")
+            socket_dir_for_channel(Channel::Preview, DesktopOs::Unix, 1000, tmp, |_| None),
+            PathBuf::from("/tmp/f-office-preview-uid-1000")
         );
     }
 }

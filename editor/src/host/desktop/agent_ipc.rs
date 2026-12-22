@@ -137,9 +137,9 @@ pub fn resolve_foffice_command() -> String {
 
 /// Deterministic helper for [`resolve_foffice_command`] scoped to `channel`.
 ///
-/// On `staging`, prefers a sibling bundled `foffice` next to `current_exe` (for example inside
-/// `F-Office Staging.app/Contents/MacOS/foffice`) before checking `PATH` for `foffice-staging`
-/// so staging Connect Agent snippets never route into a co-installed Stable `foffice` on `PATH`.
+/// On `preview`, prefers a sibling bundled `foffice` next to `current_exe` (for example inside
+/// `F-Office Preview.app/Contents/MacOS/foffice`) before checking `PATH` for `foffice-preview`
+/// so preview Connect Agent snippets never route into a co-installed Stable `foffice` on `PATH`.
 #[must_use]
 pub fn resolve_foffice_command_for_channel(
     channel: Channel,
@@ -149,11 +149,11 @@ pub fn resolve_foffice_command_for_channel(
     let meta = channel.meta();
     let path_bin_name = if cfg!(windows) {
         meta.windows_cli_executable
-    } else if channel.is_staging() {
+    } else if channel.is_preview() {
         Path::new(meta.linux_cli_bin)
             .file_name()
             .and_then(OsStr::to_str)
-            .unwrap_or("foffice-staging")
+            .unwrap_or("foffice-preview")
     } else {
         "foffice"
     };
@@ -163,7 +163,7 @@ pub fn resolve_foffice_command_for_channel(
         meta.macos_cli_executable
     };
 
-    if channel.is_staging()
+    if channel.is_preview()
         && let Some(sibling) = current_exe
             .and_then(Path::parent)
             .map(|dir| dir.join(sibling_bin_name))

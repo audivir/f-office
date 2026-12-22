@@ -1,20 +1,20 @@
-//! Build-time desktop release channel (`stable` | `staging`) for `foffice`.
+//! Build-time desktop release channel (`stable` | `preview`) for `foffice`.
 //!
 //! Validated at compile time in `crates/f-office-cli/build.rs` from `F_OFFICE_CHANNEL` (default
 //! `stable`) so companion desktop launching and `agent.sock` notifications stay strictly isolated
-//! between Stable and Staging installs.
+//! between Stable and Preview installs.
 
 /// Compiled-in release channel (`F_OFFICE_CHANNEL`, defaulting to `stable`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Channel {
     Stable,
-    Staging,
+    Preview,
 }
 
 impl Channel {
     /// The release channel compiled into this `foffice` binary.
     pub(crate) const CURRENT: Self = match env!("F_OFFICE_CHANNEL").as_bytes() {
-        b"staging" => Self::Staging,
+        b"preview" => Self::Preview,
         _ => Self::Stable,
     };
 
@@ -25,14 +25,14 @@ impl Channel {
         {
             match self {
                 Self::Stable => "f-office-desktop.exe",
-                Self::Staging => "f-office-staging-desktop.exe",
+                Self::Preview => "f-office-preview-desktop.exe",
             }
         }
         #[cfg(not(windows))]
         {
             match self {
                 Self::Stable => "f-office-desktop",
-                Self::Staging => "f-office-staging-desktop",
+                Self::Preview => "f-office-preview-desktop",
             }
         }
     }
@@ -50,7 +50,7 @@ impl Channel {
     pub(crate) const fn linux_libexec_path(self) -> &'static str {
         match self {
             Self::Stable => "/usr/libexec/f-office-desktop",
-            Self::Staging => "/usr/libexec/f-office-staging-desktop",
+            Self::Preview => "/usr/libexec/f-office-preview-desktop",
         }
     }
 
@@ -59,7 +59,7 @@ impl Channel {
     pub(crate) const fn macos_system_app_path(self) -> &'static str {
         match self {
             Self::Stable => "/Applications/F-Office.app/Contents/MacOS/f-office-desktop",
-            Self::Staging => "/Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop",
+            Self::Preview => "/Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop",
         }
     }
 
@@ -68,7 +68,7 @@ impl Channel {
     pub(crate) const fn macos_user_app_rel(self) -> &'static str {
         match self {
             Self::Stable => "Applications/F-Office.app/Contents/MacOS/f-office-desktop",
-            Self::Staging => "Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop",
+            Self::Preview => "Applications/F-Office Preview.app/Contents/MacOS/f-office-desktop",
         }
     }
 
@@ -78,7 +78,7 @@ impl Channel {
     pub(crate) const fn socket_dir_macos(self) -> &'static str {
         match self {
             Self::Stable => "F-Office",
-            Self::Staging => "F-Office Staging",
+            Self::Preview => "F-Office Preview",
         }
     }
 
@@ -88,7 +88,7 @@ impl Channel {
     pub(crate) const fn socket_dir_unix(self) -> &'static str {
         match self {
             Self::Stable => "f-office",
-            Self::Staging => "f-office-staging",
+            Self::Preview => "f-office-preview",
         }
     }
 
@@ -98,7 +98,7 @@ impl Channel {
     pub(crate) const fn socket_dir_temp_prefix(self) -> &'static str {
         match self {
             Self::Stable => "f-office-uid-",
-            Self::Staging => "f-office-staging-uid-",
+            Self::Preview => "f-office-preview-uid-",
         }
     }
 }

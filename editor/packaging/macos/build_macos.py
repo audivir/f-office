@@ -22,7 +22,7 @@ from pathlib import Path
 
 MACOS_DIR = Path(__file__).resolve().parent
 MACOS_ICONS_DIR = MACOS_DIR / "icons"
-MACOS_STAGING_ICONS_DIR = MACOS_DIR / "icons-staging"
+MACOS_PREVIEW_ICONS_DIR = MACOS_DIR / "icons-preview"
 LINUX_ICONS_DIR = MACOS_DIR.parent / "linux" / "icons" / "hicolor"
 
 _CHANNELS_PATH = MACOS_DIR.parent / "channels.py"
@@ -265,7 +265,7 @@ def main() -> int:
         "--channel",
         choices=_CHANNELS.VALID_CHANNELS,
         default=os.environ.get("F_OFFICE_CHANNEL", "stable"),
-        help="Release channel metadata to embed (stable or staging; defaults to F_OFFICE_CHANNEL or stable)",
+        help="Release channel metadata to embed (stable or preview; defaults to F_OFFICE_CHANNEL or stable)",
     )
     parser.add_argument("--version", default=None, help="Bundle short version (e.g. 0.12.3)")
     parser.add_argument("--build-version", default=None, help="Optional CFBundleVersion")
