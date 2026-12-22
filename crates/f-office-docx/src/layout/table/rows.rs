@@ -1231,12 +1231,12 @@ impl Layout<'_> {
                     .map(|prev| shape.slots(prev))
             })
             .flatten();
-        let top_ends = self.stepped_top_ends(slots, above_slots, top);
-        for (slot, ends) in slots.iter().zip(top_ends) {
-            self.cell_borders_with_top_ends(slot, (top, bottom), last, ends);
-            if !last && slot.gaps.is_none() && (spaced_below || shape.grid.open_below(index, slot))
-            {
-                self.inner_bottom_line(slot, bottom);
+        self.row_cell_borders(slots, above_slots, (top, bottom), last);
+        if !last {
+            for slot in slots {
+                if slot.gaps.is_none() && (spaced_below || shape.grid.open_below(index, slot)) {
+                    self.inner_bottom_line(slot, bottom);
+                }
             }
         }
     }

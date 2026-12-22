@@ -1261,3 +1261,184 @@ fn stepped_vertical_border_equal_width_top_tie_prefers_darker_and_uniform_vertic
         .expect("gray insideV");
     assert!(purple_right <= gray_v_right);
 }
+
+#[test]
+fn shadowed_and_spaced_t_across_junction_and_inside_v_stay_within_word_bands() {
+    use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table};
+    use crate::numbering::Numbering;
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).expect("profile");
+    let mut quirks = profile.quirks();
+    quirks.table_junction_squares = crate::quirks::TableJunctionSquares::Owned;
+    let bdr = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="5" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+        r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let body = table(
+        bdr,
+        &[3000, 3000],
+        &[("", &[&p("A"), &p("B")]), ("", &[&p("C"), &p("D")])],
+    );
+    let out = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        (profile.device(), quirks),
+    );
+    let items = drawn_items(out.list.pages().first().expect("page"));
+    let blue = Rgb {
+        r: 0x2F,
+        g: 0x54,
+        b: 0x96,
+    };
+    let gray = Rgb {
+        r: 0xA6,
+        g: 0xA6,
+        b: 0xA6,
+    };
+    let room_expected = Length::from_units(780 * (Length::UNITS_PER_POINT / 100)); // 4.92 + 1.44 + 1.44 = 7.80 pt
+    // Interior insideV must not extend into the 5 pt horizontal w:space gap.
+    let inside_v: Vec<&Rect> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.color == gray && r.height > r.width => Some(r),
+            _ => None,
+        })
+        .collect();
+    let v_left = inside_v.iter().map(|r| r.x).min().expect("insideV x");
+    let v_top = inside_v.iter().map(|r| r.y).min().expect("insideV top");
+    let v_bot = inside_v
+        .iter()
+        .map(|r| r.y + r.height)
+        .max()
+        .expect("insideV bottom");
+    let top_blue_y = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.color == blue && r.width > room_expected => Some(r.y),
+            _ => None,
+        })
+        .min()
+        .expect("top blue");
+    assert!(
+        v_top - top_blue_y >= Length::from_points(5).expect("5 pt"),
+        "insideV must stop at cell body below top w:space"
+    );
+    // Both top and bottom T-across junctions emit a room-wide black shadow above a room-wide blue line at v_left.
+    let junc_blacks: Vec<&Rect> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r) if r.color == Rgb::BLACK && r.x == v_left && r.width == room_expected => {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(junc_blacks.len(), 2, "top and bottom T-across black caps");
+    assert!(
+        junc_blacks.iter().any(|r| r.y + r.height == top_blue_y),
+        "top T-across black cap lies directly above top blue line"
+    );
+    assert!(
+        junc_blacks.iter().any(|r| r.y == v_bot),
+        "bottom T-across black cap starts at bottom_band_top (v_bot)"
+    );
+}
+
+#[test]
+fn shadowed_vertical_border_emits_shifted_seam_tick_without_shadow_at_inside_h() {
+    use crate::layout::testing::{NORMAL, drawn_items, p, pass_with, table};
+    use crate::numbering::Numbering;
+
+    let profile = crate::profile::Profile::of(crate::Target::default()).expect("profile");
+    let mut quirks = profile.quirks();
+    quirks.table_junction_squares = crate::quirks::TableJunctionSquares::Owned;
+    let bdr = concat!(
+        r#"<w:tblBorders>"#,
+        r#"<w:top w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:left w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:bottom w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:right w:val="single" w:sz="12" w:space="6" w:color="2F5496" w:shadow="1"/>"#,
+        r#"<w:insideH w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+        r#"<w:insideV w:val="single" w:sz="6" w:space="0" w:color="A6A6A6"/>"#,
+        r#"</w:tblBorders>"#,
+    );
+    let body = table(
+        bdr,
+        &[3000, 3000],
+        &[("", &[&p("A"), &p("B")]), ("", &[&p("C"), &p("D")])],
+    );
+    let out = pass_with(
+        &body,
+        (NORMAL, Some(15)),
+        None,
+        Numbering::default(),
+        (profile.device(), quirks),
+    );
+    let items = drawn_items(out.list.pages().first().expect("page"));
+    let blue = Rgb {
+        r: 0x2F,
+        g: 0x54,
+        b: 0x96,
+    };
+    let gray = Rgb {
+        r: 0xA6,
+        g: 0xA6,
+        b: 0xA6,
+    };
+    let inside_h = items
+        .iter()
+        .find_map(|it| match it {
+            Item::Rect(r) if r.color == gray && r.width > r.height => Some(r),
+            _ => None,
+        })
+        .expect("insideH rect");
+    // No black vertical shadow passes through the insideH seam band.
+    let black_in_seam = items.iter().any(|it| match it {
+        Item::Rect(r) => {
+            r.color == Rgb::BLACK
+                && r.y < inside_h.y + inside_h.height
+                && r.y + r.height > inside_h.y
+        }
+        _ => false,
+    });
+    assert!(!black_in_seam, "vertical shadow must stop at insideH seam");
+    // Left and right colored seam ticks paint across insideH shifted left by (space - shadow) = 4.56 pt.
+    let seam_ticks: Vec<&Rect> = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r)
+                if r.color == blue
+                    && r.y == inside_h.y
+                    && r.height >= inside_h.height
+                    && r.height < Length::from_points(2).expect("2 pt") =>
+            {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seam_ticks.len(), 2, "left and right outer seam ticks");
+    let body_left_x = items
+        .iter()
+        .filter_map(|it| match it {
+            Item::Rect(r)
+                if r.color == blue && r.height > Length::from_points(10).expect("10 pt") =>
+            {
+                Some(r.x)
+            }
+            _ => None,
+        })
+        .min()
+        .expect("left vertical body");
+    let left_tick_x = seam_ticks.iter().map(|r| r.x).min().expect("left tick");
+    let expected_shift = Length::from_units(456 * (Length::UNITS_PER_POINT / 100)); // 6.00 - 1.44 = 4.56 pt
+    assert_eq!(body_left_x - left_tick_x, expected_shift);
+}

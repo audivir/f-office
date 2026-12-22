@@ -271,17 +271,66 @@ impl Layout<'_> {
         (top, bottom): (RowTop, Length),
         last: bool,
     ) {
-        self.cell_borders_with_top_ends(slot, (top, bottom), last, None);
+        self.cell_borders_in_row(
+            slot,
+            (top, bottom),
+            last,
+            RowBorderContext {
+                outer_left: true,
+                outer_right: true,
+                ..RowBorderContext::default()
+            },
+        );
     }
 
-    /// Draws the borders of a cell, optionally using pre-resolved `(x0, x1)` ends for its top
-    /// border at stepped interior vertical boundaries ([`Self::stepped_top_ends`]).
-    pub(super) fn cell_borders_with_top_ends(
+    /// Draws all collapsed and spaced borders of a row's `slots`, resolving stepped vertical
+    /// row-top junctions ([`Self::stepped_top_ends`]) and shadowed/spaced horizontal T-junctions
+    /// ([`Self::shadow_space_ends`]) across adjacent cells.
+    pub(super) fn row_cell_borders(
+        &mut self,
+        slots: &[Slot],
+        above_slots: Option<&[Slot]>,
+        (top, bottom): (RowTop, Length),
+        last: bool,
+    ) {
+        let meets_above = above_slots.is_some();
+        let mut top_ends = self.stepped_top_ends(slots, above_slots, top);
+        let top_junctions = self.shadow_space_ends(slots, &mut top_ends, true);
+        let mut bottom_ends = vec![None; slots.len()];
+        let bottom_junctions = if last {
+            self.shadow_space_ends(slots, &mut bottom_ends, false)
+        } else {
+            Vec::new()
+        };
+        let row_min_x = slots.iter().map(|s| s.left.min(s.right)).min();
+        let row_max_x = slots.iter().map(|s| s.left.max(s.right)).max();
+        for ((slot, t_ends), b_ends) in slots.iter().zip(top_ends).zip(bottom_ends) {
+            let ctx = RowBorderContext {
+                top_ends: t_ends,
+                bottom_ends: b_ends,
+                meets_above,
+                outer_left: Some(slot.left.min(slot.right)) == row_min_x,
+                outer_right: Some(slot.left.max(slot.right)) == row_max_x,
+            };
+            self.cell_borders_in_row(slot, (top, bottom), last, ctx);
+        }
+        for junc in top_junctions {
+            let band_top = self.top_line_dot(top, Length::ZERO);
+            self.push_shadow_junction(junc, band_top);
+        }
+        for junc in bottom_junctions {
+            let band_top = self.bottom_band_top(junc.border, bottom);
+            self.push_shadow_junction(junc, band_top);
+        }
+    }
+
+    /// Draws the borders of a cell using its row-level context (`RowBorderContext`).
+    fn cell_borders_in_row(
         &mut self,
         slot: &Slot,
         (top, bottom): (RowTop, Length),
         last: bool,
-        top_ends: Option<(Length, Length)>,
+        ctx: RowBorderContext,
     ) {
         if let Some(gaps) = slot.gaps {
             self.cell_box(slot, gaps, (top.at, bottom));
@@ -290,7 +339,9 @@ impl Layout<'_> {
         let b = &slot.borders;
         if slot.top_parts.is_empty() {
             if let Some(border) = b.top {
-                let (x0, x1) = top_ends.unwrap_or_else(|| Self::across_ends(slot, border));
+                let (x0, x1) = ctx
+                    .top_ends
+                    .unwrap_or_else(|| Self::across_ends(slot, border));
                 self.row_top_border(border, (x0, x1), top);
             }
         } else {
@@ -298,9 +349,176 @@ impl Layout<'_> {
             self.top_parts_lines(slot, top, (x0.min(x1), x0.max(x1)));
         }
         if last {
-            self.bottom_line(slot, bottom);
+            self.bottom_line_with_ends(slot, bottom, ctx.bottom_ends, ctx.outer_right);
         }
-        self.cell_vertical_borders(slot, (top, bottom), last);
+        self.cell_vertical_borders(slot, (top, bottom), last, ctx);
+    }
+
+    /// Resolves horizontal `(x0, x1)` spans and T-across junction squares for shadowed or spaced
+    /// horizontal borders (`w:shadow="1"` or `w:space > 0`) on `TableJunctionSquares::Owned`.
+    /// When two adjacent collapsed cells share the same shadowed/spaced horizontal border across
+    /// an interior column boundary `v_left`, Word ends the left segment at `v_left`, starts the
+    /// right segment at `v_left + room`, and paints a `room`-wide junction square from the top of
+    /// the border's band (`[black shadow, border lines, blank space]`). Also extends an outer
+    /// right horizontal border across any extra `w:space` beyond the outer right side's `w:space`.
+    fn shadow_space_ends(
+        &self,
+        slots: &[Slot],
+        ends: &mut [Option<(Length, Length)>],
+        is_top: bool,
+    ) -> Vec<ShadowJunction> {
+        if !decisions::owned_junction_squares(&self.context.quirks) {
+            return Vec::new();
+        }
+        let mut order: Vec<(usize, Length)> = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.gaps.is_none())
+            .map(|(i, s)| (i, s.left.min(s.right)))
+            .collect();
+        order.sort_by_key(|&(_, x)| x);
+        if let Some(&(last_i, _)) = order.last() {
+            self.extend_outer_right_space(slots, ends, last_i, is_top);
+        }
+        let mut junctions = Vec::new();
+        for pair in order.windows(2) {
+            if let [(li, _), (ri, _)] = *pair
+                && let Some(junc) = self.pair_shadow_junction(slots, ends, (li, ri), is_top)
+            {
+                junctions.push(junc);
+            }
+        }
+        junctions
+    }
+
+    /// Extends an outer right horizontal border when its `w:space` exceeds the outer right side's.
+    fn extend_outer_right_space(
+        &self,
+        slots: &[Slot],
+        ends: &mut [Option<(Length, Length)>],
+        last_i: usize,
+        is_top: bool,
+    ) {
+        let Some(slot) = slots.get(last_i) else {
+            return;
+        };
+        let Some(h) = horizontal_slot_border(slot, is_top).filter(|b| b.space > Length::ZERO)
+        else {
+            return;
+        };
+        let r_space = slot.borders.right.map_or(Length::ZERO, |rb| rb.space);
+        if h.space <= r_space {
+            return;
+        }
+        let extra = self.device.floor(h.space) - self.device.floor(r_space);
+        let (x0, x1) = ends
+            .get(last_i)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| Self::across_ends(slot, h));
+        if let Some(entry) = ends.get_mut(last_i) {
+            *entry = Some((x0, x1 + extra));
+        }
+    }
+
+    /// Resolves one adjacent pair `(li, ri)` sharing a shadowed/spaced horizontal border.
+    fn pair_shadow_junction(
+        &self,
+        slots: &[Slot],
+        ends: &mut [Option<(Length, Length)>],
+        (li, ri): (usize, usize),
+        is_top: bool,
+    ) -> Option<ShadowJunction> {
+        let (left_slot, right_slot) = (slots.get(li)?, slots.get(ri)?);
+        let (lh, rh) = (
+            horizontal_slot_border(left_slot, is_top)?,
+            horizontal_slot_border(right_slot, is_top)?,
+        );
+        if lh != rh || !has_shadow_or_space(lh) {
+            return None;
+        }
+        let v_left = right_slot
+            .sides
+            .edge(CellSide::Left, LineEdge::Outer)
+            .or_else(|| left_slot.sides.edge(CellSide::Right, LineEdge::Inner))
+            .unwrap_or(left_slot.right);
+        let (lx0, _) = ends
+            .get(li)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| Self::across_ends(left_slot, lh));
+        let (_, rx1) = ends
+            .get(ri)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| Self::across_ends(right_slot, rh));
+        let room = table_band_width(&self.device, lh);
+        let junc_right = (v_left + room).min(rx1);
+        if let Some(entry) = ends.get_mut(li) {
+            *entry = Some((lx0, v_left));
+        }
+        if let Some(entry) = ends.get_mut(ri) {
+            *entry = Some((junc_right, rx1));
+        }
+        Some(ShadowJunction {
+            border: lh,
+            left: v_left,
+            right: junc_right,
+        })
+    }
+
+    /// Paints one horizontal T-across junction square for a shadowed/spaced border starting at
+    /// `band_top`: solid black shadow (if `w:shadow="1"`), then the border's own lines, leaving
+    /// any `w:space` blank below.
+    fn push_shadow_junction(&mut self, junc: ShadowJunction, band_top: Length) {
+        let width = junc.right - junc.left;
+        if width <= Length::ZERO {
+            return;
+        }
+        let device = self.device;
+        let border = junc.border;
+        let shadow_h = table_shadow_width(&device, border);
+        if border.shadow && shadow_h > Length::ZERO {
+            self.push_shadow_rect(line_rect(
+                Rgb::BLACK,
+                Point {
+                    x: junc.left,
+                    y: band_top,
+                },
+                width,
+                shadow_h,
+            ));
+        }
+        let parts = device
+            .whole_table_border(&border)
+            .unwrap_or_else(|| table_drawn_parts(&device, border));
+        let number = self.items.len();
+        for (part, color) in whole_parts(band_top + shadow_h, &parts)
+            .into_iter()
+            .zip(border.line_colors())
+        {
+            self.push_line(
+                (border, number),
+                line_rect(
+                    color,
+                    Point {
+                        x: junc.left,
+                        y: part.start,
+                    },
+                    width,
+                    part.thick,
+                ),
+            );
+        }
+    }
+
+    /// Top edge of a shadowed or spaced bottom border's full band below `bottom` on the device:
+    /// the start of its first drawn stripe minus its snapped `w:space`.
+    fn bottom_band_top(&self, border: Border, bottom: Length) -> Length {
+        self.bottom_parts(border, bottom).first().map_or_else(
+            || self.device.snap(bottom),
+            |part| part.start - self.device.floor(border.space),
+        )
     }
 
     /// Resolves horizontal `(x0, x1)` ends for each slot's top border on `TableJunctionSquares::Owned`
@@ -408,29 +626,98 @@ impl Layout<'_> {
         last.end() - first.start
     }
 
-    /// Draws the left and right vertical borders (plus any shadow and `w:space` corner
-    /// connectors) of a collapsed cell.
-    fn cell_vertical_borders(&mut self, slot: &Slot, (top, bottom): (RowTop, Length), last: bool) {
+    /// Draws the left and right vertical borders (plus any shadow, `insideH` seam tick, and
+    /// outer `w:space` corner connectors) of a collapsed cell.
+    fn cell_vertical_borders(
+        &mut self,
+        slot: &Slot,
+        (top, bottom): (RowTop, Length),
+        last: bool,
+        ctx: RowBorderContext,
+    ) {
         let b = &slot.borders;
         let device = self.device;
-        let line_top = match b.top {
+        let owned = decisions::owned_junction_squares(&self.context.quirks);
+        let default_top = match b.top {
             Some(border) if has_shadow_or_space(border) => {
                 self.top_line_dot(top, width(Some(border)))
             }
             _ => self.top_line_dot(top, Length::ZERO),
         };
-        // A vertical line ends where the next row's top line starts, and in the last row where
-        // the row's bottom line ends (or at the row's bottom before a spaced/shadowed bottom).
-        let end = match b.bottom.filter(|_| last) {
-            Some(border) if has_shadow_or_space(border) => device.snap(bottom),
+        let default_end = match b.bottom.filter(|_| last) {
+            Some(border) if has_shadow_or_space(border) => self.bottom_band_top(border, bottom),
             Some(border) => self.bottom_end(border, bottom),
             None => device.snap(bottom),
         };
-        let (y, height) = (line_top, end - line_top);
-        for (border, side) in [(b.left, CellSide::Left), (b.right, CellSide::Right)] {
+        for (border, side, is_outer) in [
+            (b.left, CellSide::Left, ctx.outer_left),
+            (b.right, CellSide::Right, ctx.outer_right),
+        ] {
             let Some(border) = border else { continue };
-            self.push_side_vertical(slot, (border, side), (y, height));
-            self.side_space_corners(slot, (border, side), (top, bottom, last), (line_top, end));
+            let (line_top, end) = if owned && has_shadow_or_space(border) {
+                self.shadow_vertical_span(
+                    slot,
+                    (border, side),
+                    (top, bottom, last),
+                    (default_top, default_end),
+                    ctx.meets_above,
+                )
+            } else {
+                (default_top, default_end)
+            };
+            self.push_side_vertical(slot, (border, side), (line_top, end - line_top));
+            if is_outer {
+                self.side_space_corners(slot, (border, side), (top, bottom, last), (line_top, end));
+            }
+        }
+    }
+
+    /// Computes `(line_top, end)` for a shadowed or spaced vertical border, stopping at plain
+    /// horizontal borders and emitting a shifted seam tick when continuing across a row seam.
+    fn shadow_vertical_span(
+        &mut self,
+        slot: &Slot,
+        (border, side): (Border, CellSide),
+        (top, bottom, last): (RowTop, Length, bool),
+        (default_top, default_end): (Length, Length),
+        meets_above: bool,
+    ) -> (Length, Length) {
+        let line_top = match slot.borders.top {
+            Some(tb) if !has_shadow_or_space(tb) => {
+                let start = self.top_line_dot(top, Length::ZERO);
+                let stop = self.top_line_dot(top, width(Some(tb)));
+                if meets_above && stop > start {
+                    self.push_shadow_seam_tick(slot, (border, side), (start, stop - start));
+                }
+                stop
+            }
+            _ => default_top,
+        };
+        let end = match slot.borders.bottom.filter(|_| last) {
+            Some(bb) if !has_shadow_or_space(bb) => self.device.snap(bottom),
+            _ => default_end,
+        };
+        (line_top, end)
+    }
+
+    /// Draws the shifted colored line(s) (without black shadow) of a shadowed/spaced vertical
+    /// border across a plain horizontal row seam (`band_start + shadow`, i.e. shifted by
+    /// `floor(space) - shadow` from its body position).
+    fn push_shadow_seam_tick(
+        &mut self,
+        slot: &Slot,
+        (border, side): (Border, CellSide),
+        (y, height): (Length, Length),
+    ) {
+        let device = self.device;
+        let shift = device.floor(border.space) - table_shadow_width(&device, border);
+        let number = self.items.len();
+        for (part, color) in slot.sides.parts(side).iter().zip(border.line_colors()) {
+            let at = Point {
+                x: part.start - shift,
+                y,
+            };
+            self.push_line((border, number), line_rect(color, at, part.thick, height));
         }
     }
 
@@ -455,8 +742,8 @@ impl Layout<'_> {
         }
     }
 
-    /// Draws the vertical corner connectors across a top or bottom border's `w:space` band when a
-    /// side border meets a horizontal border with `w:space > 0`.
+    /// Draws the vertical corner connectors across a top or bottom border's `w:space` band when an
+    /// outer side border meets a horizontal border with `w:space > 0`.
     fn side_space_corners(
         &mut self,
         slot: &Slot,
@@ -464,63 +751,92 @@ impl Layout<'_> {
         (top, bottom, last): (RowTop, Length, bool),
         (line_top, end): (Length, Length),
     ) {
-        let device = self.device;
-        let corner_parts = |slot: &Slot| -> Vec<LinePart> {
-            let parts = slot.sides.parts(side);
-            if side == CellSide::Left && border.space > Length::ZERO {
-                let shift = device.snap(border.space) - table_shadow_width(&device, border);
-                parts
-                    .iter()
-                    .map(|p| LinePart {
-                        start: p.start - shift,
-                        thick: p.thick,
-                    })
-                    .collect()
-            } else {
-                parts.to_vec()
-            }
-        };
         if let Some(top_b) = slot.borders.top.filter(|tb| tb.space > Length::ZERO) {
-            let top_start = self
-                .top_parts(top_b, top)
-                .first()
-                .map_or(line_top, |p| p.start);
-            if line_top > top_start {
-                let number = self.items.len();
-                for (part, color) in corner_parts(slot).into_iter().zip(border.line_colors()) {
-                    let at = Point {
-                        x: part.start,
-                        y: top_start,
-                    };
-                    self.push_line(
-                        (border, number),
-                        line_rect(color, at, part.thick, line_top - top_start),
-                    );
-                }
-            }
+            let h_parts = self.top_parts(top_b, top);
+            let c_parts = self.space_corner_parts(slot, (border, side), top_b.space);
+            self.push_space_corner((border, side), (&c_parts, &h_parts), (line_top, true));
         }
         if let Some(bot_b) = slot
             .borders
             .bottom
             .filter(|bb| last && bb.space > Length::ZERO)
         {
-            let bot_end = self
-                .bottom_parts(bot_b, bottom)
-                .last()
-                .copied()
-                .map_or(end, LinePart::end);
-            if bot_end > end {
-                let number = self.items.len();
-                for (part, color) in corner_parts(slot).into_iter().zip(border.line_colors()) {
-                    let at = Point {
-                        x: part.start,
-                        y: end,
-                    };
-                    self.push_line(
-                        (border, number),
-                        line_rect(color, at, part.thick, bot_end - end),
-                    );
-                }
+            let h_parts = self.bottom_parts(bot_b, bottom);
+            let c_parts = self.space_corner_parts(slot, (border, side), bot_b.space);
+            self.push_space_corner((border, side), (&c_parts, &h_parts), (end, false));
+        }
+    }
+
+    /// Computes horizontal stripe positions for an outer vertical corner connector across a
+    /// horizontal border with space `h_space`.
+    fn space_corner_parts(
+        &self,
+        slot: &Slot,
+        (border, side): (Border, CellSide),
+        h_space: Length,
+    ) -> Vec<LinePart> {
+        let device = self.device;
+        let parts = slot.sides.parts(side);
+        let shift = if side == CellSide::Left && border.space > Length::ZERO {
+            -(device.floor(border.space) - table_shadow_width(&device, border))
+        } else if side == CellSide::Right && h_space > border.space {
+            device.floor(h_space) - device.floor(border.space)
+        } else {
+            return parts.to_vec();
+        };
+        parts
+            .iter()
+            .map(|p| LinePart {
+                start: p.start + shift,
+                thick: p.thick,
+            })
+            .collect()
+    }
+
+    /// Paints vertical corner connector stripes across one horizontal `w:space` band (`is_top`
+    /// selects top-corner upward extension to `h_parts` starts; `!is_top` selects bottom-corner
+    /// downward extension to `h_parts` ends).
+    fn push_space_corner(
+        &mut self,
+        (border, side): (Border, CellSide),
+        (c_parts, h_parts): (&[LinePart], &[LinePart]),
+        (anchor, is_top): (Length, bool),
+    ) {
+        let matched = h_parts.len() == c_parts.len();
+        let reverse =
+            matched && ((is_top && side == CellSide::Right) || (!is_top && side == CellSide::Left));
+        let fallback = if is_top {
+            h_parts.first().map_or(anchor, |p| p.start)
+        } else {
+            h_parts.last().copied().map_or(anchor, LinePart::end)
+        };
+        let number = self.items.len();
+        for (i, (part, color)) in c_parts
+            .iter()
+            .copied()
+            .zip(border.line_colors())
+            .enumerate()
+        {
+            let h_idx = if reverse {
+                h_parts.len().saturating_sub(1 + i)
+            } else {
+                i
+            };
+            let limit = h_parts
+                .get(h_idx)
+                .filter(|_| matched)
+                .map_or(fallback, |p| if is_top { p.start } else { p.end() });
+            let (y0, y1) = if is_top {
+                (limit, anchor)
+            } else {
+                (anchor, limit)
+            };
+            if y1 > y0 {
+                let at = Point {
+                    x: part.start,
+                    y: y0,
+                };
+                self.push_line((border, number), line_rect(color, at, part.thick, y1 - y0));
             }
         }
     }
@@ -2138,21 +2454,51 @@ impl Layout<'_> {
     /// row runs from right to left or a merged region comes down into it or goes on below it
     /// (`Slot::closing_start`).
     pub(super) fn bottom_line(&mut self, slot: &Slot, y: Length) {
-        self.cell_bottom_line(slot, y, slot.closing_start == ClosingStart::Lead);
+        self.cell_bottom_line(
+            slot,
+            y,
+            slot.closing_start == ClosingStart::Lead,
+            None,
+            true,
+        );
+    }
+
+    /// Draws the bottom border of a cell below `y` with optional pre-resolved horizontal ends.
+    fn bottom_line_with_ends(
+        &mut self,
+        slot: &Slot,
+        y: Length,
+        ends: Option<(Length, Length)>,
+        outer_right: bool,
+    ) {
+        self.cell_bottom_line(
+            slot,
+            y,
+            slot.closing_start == ClosingStart::Lead,
+            ends,
+            outer_right,
+        );
     }
 
     /// Draws the bottom border of a cell below `y` as [`Self::bottom_line`] does, as a line
     /// inside the table, below a cell that no cell of the next row lies under.
     pub(super) fn inner_bottom_line(&mut self, slot: &Slot, y: Length) {
-        self.cell_bottom_line(slot, y, false);
+        self.cell_bottom_line(slot, y, false, None, true);
     }
 
     /// Draws the bottom border of a cell below `y`, marked as a line that closes the table or
     /// its part on a page where `closing` says so.
-    fn cell_bottom_line(&mut self, slot: &Slot, y: Length, closing: bool) {
+    fn cell_bottom_line(
+        &mut self,
+        slot: &Slot,
+        y: Length,
+        closing: bool,
+        ends: Option<(Length, Length)>,
+        outer_right: bool,
+    ) {
         if let Some(border) = slot.borders.bottom {
             let number = self.items.len();
-            for (line, is_shadow) in self.bottom_rects(slot, border, y) {
+            for (line, is_shadow) in self.bottom_rects(slot, border, y, ends, outer_right) {
                 if is_shadow {
                     self.push_shadow_rect(line);
                 } else {
@@ -2312,7 +2658,7 @@ impl Layout<'_> {
     /// line of another border can stand there alone.
     pub(super) fn take_back_bottom_line(&mut self, slot: &Slot, y: Length) {
         if let Some(border) = slot.borders.bottom {
-            for (line, _) in self.bottom_rects(slot, border, y) {
+            for (line, _) in self.bottom_rects(slot, border, y, None, true) {
                 if let Some(at) = self.items.place_of_line(&Item::Rect(line)) {
                     self.items.take_out(at);
                 }
@@ -2322,8 +2668,15 @@ impl Layout<'_> {
 
     /// Each rectangle of the bottom border `border` of `slot`'s cell below `y`, paired with
     /// whether it is a solid black shadow rectangle (`true`) or a border line (`false`).
-    fn bottom_rects(&self, slot: &Slot, border: Border, y: Length) -> Vec<(Rect, bool)> {
-        let (x0, x1) = Self::across_ends(slot, border);
+    fn bottom_rects(
+        &self,
+        slot: &Slot,
+        border: Border,
+        y: Length,
+        ends: Option<(Length, Length)>,
+        outer_right: bool,
+    ) -> Vec<(Rect, bool)> {
+        let (x0, x1) = ends.unwrap_or_else(|| Self::across_ends(slot, border));
         let (left, length) = (self.device.snap(x0), self.device.snap(x1 - x0));
         let parts = self.bottom_parts(border, y);
         let mut rects = Vec::new();
@@ -2333,16 +2686,18 @@ impl Layout<'_> {
                 .copied()
                 .map_or_else(|| self.device.snap(y), LinePart::end);
             let shadow_h = table_shadow_width(&self.device, border);
-            let sx0 = self.device.snap(
-                slot.sides
-                    .edge(CellSide::Left, LineEdge::Inner)
-                    .unwrap_or(x0),
-            );
-            let sx1 = self.device.snap(
-                slot.sides
-                    .edge(CellSide::Right, LineEdge::Outer)
-                    .unwrap_or(x1),
-            );
+            let left_inner = slot
+                .sides
+                .edge(CellSide::Left, LineEdge::Inner)
+                .unwrap_or(x0);
+            let sx0 = self.device.snap(left_inner.max(x0));
+            let right_outer = slot
+                .sides
+                .edge(CellSide::Right, LineEdge::Outer)
+                .unwrap_or(x1);
+            let sx1 = self
+                .device
+                .snap(if outer_right { right_outer.max(x1) } else { x1 });
             if sx1 > sx0 && shadow_h > Length::ZERO {
                 rects.push((
                     line_rect(
@@ -2357,8 +2712,8 @@ impl Layout<'_> {
                     true,
                 ));
             }
-            if let Some(right_shadow) = slot.sides.shadow(CellSide::Right) {
-                let top_y = self.device.snap(y);
+            if outer_right && let Some(right_shadow) = slot.sides.shadow(CellSide::Right) {
+                let top_y = self.bottom_band_top(border, y);
                 let cap_h = shadow_y + shadow_h - top_y;
                 if cap_h > Length::ZERO {
                     rects.push((
@@ -2883,7 +3238,7 @@ fn vertical_side(
             .zip(parts.iter().map(|p| p.end()).max());
         return (parts, band, None);
     }
-    let space_w = device.snap(border.space);
+    let space_w = device.floor(border.space);
     let drawn = device
         .whole_table_border(&border)
         .unwrap_or_else(|| table_drawn_parts(device, border));
@@ -3675,6 +4030,38 @@ fn cut(b: Edges<Length>, squares: &SquareOrder, direction: Direction) -> Vec<Edg
         .collect()
 }
 
+/// Row-level context for a collapsed cell's borders, carrying pre-resolved horizontal spans and
+/// outer-edge flags for shadowed/spaced T-junctions and corner bridges.
+#[derive(Clone, Copy, Default)]
+struct RowBorderContext {
+    top_ends: Option<(Length, Length)>,
+    bottom_ends: Option<(Length, Length)>,
+    meets_above: bool,
+    outer_left: bool,
+    outer_right: bool,
+}
+
+/// Returns the single horizontal border of `slot` on its top (`is_top`) or bottom (`!is_top`) edge.
+fn horizontal_slot_border(slot: &Slot, is_top: bool) -> Option<Border> {
+    if is_top {
+        slot.top_parts
+            .is_empty()
+            .then_some(slot.borders.top)
+            .flatten()
+    } else {
+        slot.borders.bottom
+    }
+}
+
+/// One horizontal T-across junction square owned by a shadowed or spaced border across an
+/// interior column boundary `[left, right]`.
+#[derive(Clone, Copy)]
+struct ShadowJunction {
+    border: Border,
+    left: Length,
+    right: Length,
+}
+
 /// The row-level geometry shared by the cell-spacing gutters of one row.
 #[derive(Clone, Copy)]
 struct GutterBand {
@@ -3731,10 +4118,10 @@ fn table_shadow_width(device: &Device, border: Border) -> Length {
     }
 }
 
-/// The total drawn band width of `border` on `device`: its snapped `w:space`, its own lines and
+/// The total drawn band width of `border` on `device`: its floored `w:space`, its own lines and
 /// gaps, and its shadow thickness when `w:shadow="1"`.
 fn table_band_width(device: &Device, border: Border) -> Length {
-    device.snap(border.space)
+    device.floor(border.space)
         + table_drawn_width(device, border)
         + table_shadow_width(device, border)
 }
