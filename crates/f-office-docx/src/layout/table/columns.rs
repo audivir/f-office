@@ -14,7 +14,7 @@ use f_office_units::{Length, div_round, div_round_i128};
 use super::shape::{Context, PageEdges, TableGrid, row_spans};
 use super::{Sides, Slot, Span, width};
 use crate::layout::Column;
-use crate::layout::decisions::{AskedCell, ColumnAsk, TableRules};
+use crate::layout::decisions::{AskedCell, ColumnAsk, TableRules, TwipShares, spread_from_first};
 use crate::mode::ModeRules;
 use crate::params::{
     FIXED_COLUMN_FLOOR_EXTRA, FIXED_TABLE_GRID_TOLERANCE, MAX_TABLE_UNBROKEN_CONTENT,
@@ -225,13 +225,7 @@ fn share(length: Length, part: Length, whole: Length) -> Option<Length> {
 /// Distributes `total_twips` across `weights` in whole twips using largest-remainder (Hamilton)
 /// rounding so the sum equals `total_twips` exactly.
 fn distribute_twips(total_twips: i64, weights: &[i64]) -> Vec<i64> {
-    distribute_twips_with(total_twips, weights, false)
-}
-
-/// Distributes `total_twips` across `weights` in whole twips using floor division plus `+1`
-/// right-to-left for any remainder, matching Word's all-percent widening when `sum(pct) < 5000`.
-fn distribute_twips_rl(total_twips: i64, weights: &[i64]) -> Vec<i64> {
-    distribute_twips_with(total_twips, weights, true)
+    share_twips(total_twips, weights, TwipShares::LargestRemainder)
 }
 
 /// Equal distribution of `total_twips` across `n` buckets, adding `+1` left-to-right for remainder.
@@ -244,9 +238,9 @@ fn distribute_equal(total_twips: i64, n: usize) -> Vec<i64> {
         .collect()
 }
 
-/// Shared whole-twip proportional distribution with either Hamilton (`right_to_left = false`) or
-/// right-to-left (`right_to_left = true`) remainder allocation.
-fn distribute_twips_with(total_twips: i64, weights: &[i64], right_to_left: bool) -> Vec<i64> {
+/// `total_twips` shared out among `weights` in whole twips as `form` says, so that the shares
+/// add up to `total_twips`; equal shares where no weight is above zero.
+fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> {
     let n = weights.len();
     if n == 0 {
         return Vec::new();
@@ -255,44 +249,50 @@ fn distribute_twips_with(total_twips: i64, weights: &[i64], right_to_left: bool)
     if sum <= 0 {
         return distribute_equal(total_twips, n);
     }
+    let part = |w: i64| i128::from(total_twips) * i128::from(w.max(0));
+    if form == TwipShares::NearestFromFirst {
+        let each: Vec<i64> = weights
+            .iter()
+            .map(|&w| i64::try_from(div_round_i128(part(w), sum)).unwrap_or(0))
+            .collect();
+        let residual = total_twips - each.iter().sum::<i64>();
+        return spread_from_first(each, residual);
+    }
     let mut out = Vec::with_capacity(n);
     let mut rems = Vec::with_capacity(n);
     let mut assigned = 0_i64;
     for (i, &w) in weights.iter().enumerate() {
-        let num = i128::from(total_twips) * i128::from(w.max(0));
-        let q = i64::try_from(num / sum).unwrap_or(0);
+        let q = i64::try_from(part(w) / sum).unwrap_or(0);
         out.push(q);
-        rems.push((num % sum, i));
+        rems.push((part(w) % sum, i));
         assigned += q;
     }
     let extra = (total_twips - assigned).max(0);
-    allocate_remainder(&mut out, weights, &mut rems, extra, right_to_left);
+    match form {
+        TwipShares::DownFromLast => give_one_each(out.iter_mut().zip(weights).rev(), extra),
+        TwipShares::DownFromFirst => give_one_each(out.iter_mut().zip(weights), extra),
+        TwipShares::NearestFromFirst | TwipShares::LargestRemainder => {
+            rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
+                if let Some(slot) = out.get_mut(idx) {
+                    *slot += 1;
+                }
+            }
+        }
+    }
     out
 }
 
-fn allocate_remainder(
-    out: &mut [i64],
-    weights: &[i64],
-    rems: &mut [(i128, usize)],
-    mut extra: i64,
-    right_to_left: bool,
-) {
-    if right_to_left {
-        for (v, &w) in out.iter_mut().zip(weights).rev() {
-            if extra <= 0 {
-                break;
-            }
-            if w > 0 {
-                *v += 1;
-                extra -= 1;
-            }
+/// One twip more for each of `slots` of a weight above zero, in their order, until `extra`
+/// twips are given.
+fn give_one_each<'a>(slots: impl Iterator<Item = (&'a mut i64, &'a i64)>, mut extra: i64) {
+    for (width, &weight) in slots {
+        if extra <= 0 {
+            break;
         }
-        return;
-    }
-    rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
-        if let Some(slot) = out.get_mut(idx) {
-            *slot += 1;
+        if weight > 0 {
+            *width += 1;
+            extra -= 1;
         }
     }
 }
@@ -1146,7 +1146,7 @@ fn assign_percent_widths(
         .sum();
     let table_twips = round_twip((target - total_spacing).max(Length::ZERO));
     if all_pct {
-        assign_all_percent_widths(scanned, table_twips);
+        assign_all_percent_widths(scanned, table_twips, rules);
         return;
     }
     let takes = clamped_percents(scanned.raw_pct.iter().flatten().copied());
@@ -1173,7 +1173,11 @@ fn assign_percent_widths(
     }
 }
 
-fn assign_all_percent_widths(scanned: &mut ScannedTable, table_twips: i64) {
+/// Resolves the widths of a table whose every column is a percent against its width
+/// `table_twips`: percents that add up to less than 100% and whose rounded shares leave more
+/// twips of the width than there are columns widen to the width in whole twips as `rules` share
+/// them, and otherwise each column takes its clamped share rounded alone.
+fn assign_all_percent_widths(scanned: &mut ScannedTable, table_twips: i64, rules: &TableRules) {
     let ncols = scanned.specs.len();
     let pcts: Vec<i64> = scanned.raw_pct.iter().map(|p| p.unwrap_or(0)).collect();
     let sum_pct: i64 = pcts.iter().copied().sum();
@@ -1183,7 +1187,7 @@ fn assign_all_percent_widths(scanned: &mut ScannedTable, table_twips: i64) {
             .map(|&p| div_round(table_twips.saturating_mul(p), FULL_PERCENT))
             .sum();
         if table_twips - clamped_sum > i64::try_from(ncols).unwrap_or(0) {
-            let parts = distribute_twips_rl(table_twips, &pcts);
+            let parts = share_twips(table_twips, &pcts, rules.widened_percent_twips());
             for (j, ((spec, pct), part)) in
                 scanned.specs.iter_mut().zip(pcts).zip(parts).enumerate()
             {
@@ -2016,6 +2020,7 @@ fn fit_mixed_percent_tier(
             &pct_indices,
             &other_indices,
             target - other_min_sum,
+            rules,
         );
     }
     None
@@ -2069,6 +2074,7 @@ fn scale_pct_around_other_min(
     pct_indices: &[usize],
     other_indices: &[usize],
     rem: Length,
+    rules: &TableRules,
 ) -> Option<Vec<Length>> {
     let pct_min: Vec<Length> = pct_indices
         .iter()
@@ -2086,7 +2092,11 @@ fn scale_pct_around_other_min(
             })
         })
         .collect();
-    let scaled = distribute_twips(round_twip(rem).max(0), &weights);
+    let scaled = share_twips(
+        round_twip(rem).max(0),
+        &weights,
+        rules.narrowed_percent_twips(),
+    );
     if !scaled
         .iter()
         .zip(&pct_min)
@@ -2689,25 +2699,12 @@ impl TableGrid<'_> {
         self.props.width?.of(base)
     }
 
-    /// The 100% width against which a percentage `w:tblW` resolves for `rules`: from mode 15 the
-    /// room less half the outer left and right lines as the target takes them
-    /// ([`TableRules::percent_table_room`]), and before mode 15 the room plus the outer cell
-    /// margins ([`outer_room_edges`]).
+    /// The 100% width against which a percentage `w:tblW` resolves for `rules`.
     fn percent_room(&self, room: Length, rules: ModeRules) -> Length {
         let slots = self.build_slots(0, PageEdges::default());
         let (Some(first), Some(last)) = (slots.first(), slots.last()) else {
             return room;
         };
-        if rules.aligns_table_edge() {
-            let halves = (
-                width(first.borders.left).div_toward_zero(2),
-                width(last.borders.right).div_toward_zero(2),
-            );
-            return self
-                .table_rules
-                .percent_table_room(room, halves)
-                .max(Length::ZERO);
-        }
         let (left, right) = outer_room_edges(first, last, rules);
         (room + left + right).max(Length::ZERO)
     }
@@ -3384,20 +3381,54 @@ mod tests {
     }
 
     #[test]
-    fn distribute_twips_rl_assigns_remainders_right_to_left() {
+    fn shares_twips_in_each_form() {
+        // 9,344 twips in proportion to 20%, 25% and 25%: 2,669.71, 3,337.14 and 3,337.14.
+        let percents = [1_000, 1_250, 1_250];
+        let widened = |form| share_twips(9_344, &percents, form);
+        assert_eq!(widened(TwipShares::DownFromLast), vec![2_669, 3_337, 3_338]);
         assert_eq!(
-            distribute_twips_rl(10820, &[1650, 1650, 1650]),
+            widened(TwipShares::DownFromFirst),
+            vec![2_670, 3_337, 3_337]
+        );
+        assert_eq!(
+            widened(TwipShares::NearestFromFirst),
+            vec![2_670, 3_337, 3_337]
+        );
+        assert_eq!(
+            widened(TwipShares::LargestRemainder),
+            vec![2_670, 3_337, 3_337]
+        );
+        // 1,627 twips in proportion to 1,404 and 936: 976.2 and 650.8.
+        let asks = [1_404, 936];
+        let narrowed = |form| share_twips(1_627, &asks, form);
+        assert_eq!(narrowed(TwipShares::DownFromFirst), vec![977, 650]);
+        assert_eq!(narrowed(TwipShares::NearestFromFirst), vec![976, 651]);
+        assert_eq!(narrowed(TwipShares::LargestRemainder), vec![976, 651]);
+        // Four halves: the nearest shares take two twips too many, given back by the first two.
+        let halves = |form| share_twips(10, &[1, 1, 1, 1], form);
+        assert_eq!(halves(TwipShares::NearestFromFirst), vec![2, 2, 3, 3]);
+        assert_eq!(halves(TwipShares::DownFromFirst), vec![3, 3, 2, 2]);
+        assert_eq!(halves(TwipShares::DownFromLast), vec![2, 2, 3, 3]);
+    }
+
+    #[test]
+    fn shares_down_from_last_give_the_twips_left_from_the_right() {
+        assert_eq!(
+            share_twips(10820, &[1650, 1650, 1650], TwipShares::DownFromLast),
             vec![3606, 3607, 3607]
         );
         assert_eq!(
-            distribute_twips_rl(9352, &[1650, 1650, 1650]),
+            share_twips(9352, &[1650, 1650, 1650], TwipShares::DownFromLast),
             vec![3117, 3117, 3118]
         );
         assert_eq!(
-            distribute_twips_rl(9380, &[1000, 2000, 1950]),
+            share_twips(9380, &[1000, 2000, 1950], TwipShares::DownFromLast),
             vec![1894, 3790, 3696]
         );
-        assert_eq!(distribute_twips_rl(8504, &[50, 50]), vec![4252, 4252]);
+        assert_eq!(
+            share_twips(8504, &[50, 50], TwipShares::DownFromLast),
+            vec![4252, 4252]
+        );
     }
 
     #[test]

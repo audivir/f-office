@@ -71,6 +71,7 @@ use crate::quirks::LeftLineRoom;
 use crate::quirks::MarkShrinkBefore15;
 use crate::quirks::MarkShrinkSwitch;
 use crate::quirks::NarrowBaseText;
+use crate::quirks::NarrowedPercentTwips;
 use crate::quirks::NestedCellFill;
 use crate::quirks::NestedPercentWidth;
 use crate::quirks::OpeningHalfAfterTab;
@@ -78,7 +79,6 @@ use crate::quirks::OutsideCellDrawings;
 use crate::quirks::OverfullLineSide;
 use crate::quirks::PercentCellRounding;
 use crate::quirks::PercentRest;
-use crate::quirks::PercentTableRoom;
 use crate::quirks::RightToLeftCheckBoxPlace;
 use crate::quirks::RightToLeftTableLineDots;
 use crate::quirks::SpacedBoxPieces;
@@ -87,6 +87,7 @@ use crate::quirks::SpacedOutlineOrder;
 use crate::quirks::SpacedOutlinePieces;
 use crate::quirks::TurnedWrapBox;
 use crate::quirks::TwipsAskRows;
+use crate::quirks::WidenedPercentTwips;
 use crate::quirks::{
     AlignedEffectTop, AlignedTextPastEnd, AreaShare, BandHeight, BetweenBorders, BlockedLines,
     BorderSides, BottomBorderSpaceAfter, BoxCorners, BoxLastLine, BoxOutlineLeft, BoxTextTop,
@@ -1677,6 +1678,35 @@ pub(crate) fn run_format<'r>(
 #[derive(Clone, Copy, Debug)]
 pub(in crate::layout) struct TableRules(Quirks);
 
+/// How a whole number of twips is shared out among columns in proportion to their weights, so
+/// that the shares add up to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::layout) enum TwipShares {
+    /// Each share cut down to whole twips, and the twips that are left given one per column from
+    /// the last.
+    DownFromLast,
+    /// Each share cut down to whole twips, and the twips that are left given one per column from
+    /// the first.
+    DownFromFirst,
+    /// Each share rounded to the nearest twip, a half up, and the total less the sum of the
+    /// rounded shares given out, or taken back, one twip per column from the first.
+    NearestFromFirst,
+    /// Each share cut down to whole twips, and the twips that are left given one per column to
+    /// the largest fractions first, the first column first among equal fractions.
+    LargestRemainder,
+}
+
+/// `each` with `residual` twips given out, or taken back where it is below zero, one twip per
+/// column from the first, as many times over as the residual needs.
+pub(in crate::layout) fn spread_from_first(each: Vec<i64>, residual: i64) -> Vec<i64> {
+    let count = i64::try_from(each.len()).unwrap_or(i64::MAX).max(1);
+    let (rounds, rest) = (residual.abs() / count, residual.abs() % count);
+    each.into_iter()
+        .zip(0_i64..)
+        .map(|(width, j)| width + residual.signum() * (rounds + i64::from(j < rest)))
+        .collect()
+}
+
 /// Whether the line `line` comes before `other`, a line of the same width, where two cells meet
 /// under `CellLineTies::SolidThenDarker`: of the same line style, a solid line before a dashed
 /// one, and of the same style and dashes, the darker color by [`darkness`]. Lines that differ
@@ -1923,12 +1953,7 @@ impl TableRules {
             // quirk: PercentCellRounding::SpreadFromFirst (src/quirks.rs)
             PercentCellRounding::SpreadFromFirst => {
                 let residual = share(fiftieths.iter().sum()) - each.iter().sum::<i64>();
-                let count = i64::try_from(each.len()).unwrap_or(i64::MAX).max(1);
-                let (rounds, rest) = (residual.abs() / count, residual.abs() % count);
-                each.into_iter()
-                    .zip(0_i64..)
-                    .map(|(width, j)| width + residual.signum() * (rounds + i64::from(j < rest)))
-                    .collect()
+                spread_from_first(each, residual)
             }
         }
     }
@@ -1961,25 +1986,30 @@ impl TableRules {
         }
     }
 
-    /// The width of 100% of a table whose preferred width is a percent from mode 15: the text
-    /// column `room` less `halves`, the exact halves of its outer left and right lines, each
-    /// rounded up to whole twips, or where the target takes them exactly, exact
-    /// (`PercentTableRoom::ExactHalves`) or with the width cut down to whole twips
-    /// (`PercentTableRoom::ExactHalvesDown`).
-    pub(in crate::layout) fn percent_table_room(
-        self,
-        room: Length,
-        (left, right): (Length, Length),
-    ) -> Length {
-        let whole = |half: Length| half.up_to_whole(Length::UNITS_PER_TWIP);
-        match self.0.percent_table_room {
-            PercentTableRoom::HalvesUpToTwip => room - whole(left) - whole(right),
-            // quirk: PercentTableRoom::ExactHalves (src/quirks.rs)
-            PercentTableRoom::ExactHalves => room - left - right,
-            // quirk: PercentTableRoom::ExactHalvesDown (src/quirks.rs)
-            PercentTableRoom::ExactHalvesDown => {
-                (room - left - right).down_to_whole(Length::UNITS_PER_TWIP)
-            }
+    /// How the columns of a table of automatic layout whose every column asks for a percent, the
+    /// percents adding up to less than 100%, share its width in whole twips.
+    pub(in crate::layout) fn widened_percent_twips(self) -> TwipShares {
+        match self.0.widened_percent_twips {
+            WidenedPercentTwips::DownFromLast => TwipShares::DownFromLast,
+            // quirk: WidenedPercentTwips::DownFromFirst (src/quirks.rs)
+            WidenedPercentTwips::DownFromFirst => TwipShares::DownFromFirst,
+            // quirk: WidenedPercentTwips::NearestFromFirst (src/quirks.rs)
+            WidenedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
+            // quirk: WidenedPercentTwips::LargestRemainder (src/quirks.rs)
+            WidenedPercentTwips::LargestRemainder => TwipShares::LargestRemainder,
+        }
+    }
+
+    /// How the percent columns of a table of automatic layout share the rest of the table's
+    /// width beside the least widths of its other columns, where they ask for more than that
+    /// rest, in whole twips.
+    pub(in crate::layout) fn narrowed_percent_twips(self) -> TwipShares {
+        match self.0.narrowed_percent_twips {
+            NarrowedPercentTwips::LargestRemainder => TwipShares::LargestRemainder,
+            // quirk: NarrowedPercentTwips::DownFromFirst (src/quirks.rs)
+            NarrowedPercentTwips::DownFromFirst => TwipShares::DownFromFirst,
+            // quirk: NarrowedPercentTwips::NearestFromFirst (src/quirks.rs)
+            NarrowedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
         }
     }
 

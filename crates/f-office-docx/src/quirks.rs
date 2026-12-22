@@ -2749,34 +2749,67 @@ pub enum LeftLineRoom {
 }
 quirk!(LeftLineRoom: Exact, UpToTwip);
 
-/// The width of 100% of a table whose preferred width is a percent (`w:tblW` of type `pct`) from
-/// mode 15: the text column less half its outer left line and half its outer right line
-/// (`layout/table/columns.rs`). The variants differ for a line of an odd number of twips, whose
-/// half holds half a twip.
+/// How a table of automatic layout whose every column asks for a percent, the percents adding up
+/// to less than 100%, shares its width among its columns in proportion to their percents, in
+/// whole twips (`layout/table/columns.rs`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PercentTableRoom {
-    /// Each half rounded up to whole twips: a text column of 9,360 twips with lines of 15 twips
-    /// on both sides gives 9,344. This keeps F-Office's existing pages rather than asserting a
-    /// behavior of the targets that choose it.
+pub enum WidenedPercentTwips {
+    /// Each share cut down to whole twips, and the twips that are left given one per column
+    /// from the last. This keeps F-Office's existing pages rather than asserting a behavior of
+    /// the targets that choose it.
     ///
     /// - class: undocumented
     /// - status: derived
     #[default]
-    HalvesUpToTwip,
-    /// Each half exactly, so that the width can hold half a twip, which the fit of the columns
-    /// rounds as it rounds the table's width: lines of 15 twips on both sides give 9,345.
+    DownFromLast,
+    /// Each share cut down to whole twips, and the twips that are left given one per column
+    /// from the first.
     ///
     /// - class: undocumented
     /// - status: derived
-    ExactHalves,
-    /// Each half exactly, and the width cut down to whole twips: lines of 15 and 10 twips give
-    /// 9,347.
+    DownFromFirst,
+    /// Each share rounded to the nearest twip, a half up, and the width less the sum of the
+    /// rounded shares given out, or taken back, one twip per column from the first.
     ///
     /// - class: undocumented
     /// - status: derived
-    ExactHalvesDown,
+    NearestFromFirst,
+    /// Each share cut down to whole twips, and the twips that are left given one per column to
+    /// the largest fractions first, the first column first among equal fractions.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    LargestRemainder,
 }
-quirk!(PercentTableRoom: HalvesUpToTwip, ExactHalves, ExactHalvesDown);
+quirk!(WidenedPercentTwips: DownFromLast, DownFromFirst, NearestFromFirst, LargestRemainder);
+
+/// How the percent columns of a table of automatic layout share the rest of the table's width
+/// beside the least widths of its other columns, where they ask for more than that rest, in
+/// proportion to what they ask for, in whole twips (`layout/table/columns.rs`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NarrowedPercentTwips {
+    /// Each share cut down to whole twips, and the twips that are left given one per column to
+    /// the largest fractions first, the first column first among equal fractions. This keeps
+    /// F-Office's existing pages rather than asserting a behavior of the targets that choose it.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    #[default]
+    LargestRemainder,
+    /// Each share cut down to whole twips, and the twips that are left given one per column
+    /// from the first.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DownFromFirst,
+    /// Each share rounded to the nearest twip, a half up, and the rest less the sum of the
+    /// rounded shares given out, or taken back, one twip per column from the first.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NearestFromFirst,
+}
+quirk!(NarrowedPercentTwips: LargestRemainder, DownFromFirst, NearestFromFirst);
 
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of
 /// automatic layout whose cells ask for a width (`w:tcW` of type `dxa`) asks for, the largest
@@ -11455,8 +11488,10 @@ pub struct Quirks {
     pub(crate) percent_rest: PercentRest,
     /// See [`LeftLineRoom`].
     pub(crate) left_line_room: LeftLineRoom,
-    /// See [`PercentTableRoom`].
-    pub(crate) percent_table_room: PercentTableRoom,
+    /// See [`WidenedPercentTwips`].
+    pub(crate) widened_percent_twips: WidenedPercentTwips,
+    /// See [`NarrowedPercentTwips`].
+    pub(crate) narrowed_percent_twips: NarrowedPercentTwips,
     /// See [`TwipsAskRows`].
     pub(crate) twips_ask_rows: TwipsAskRows,
     /// See [`ImpliedTableWidth`].
@@ -12404,7 +12439,8 @@ pub const NAMES: &[&str] = &[
     PercentCellRounding::NAME,
     PercentRest::NAME,
     LeftLineRoom::NAME,
-    PercentTableRoom::NAME,
+    WidenedPercentTwips::NAME,
+    NarrowedPercentTwips::NAME,
     TwipsAskRows::NAME,
     ImpliedTableWidth::NAME,
     NestedPercentWidth::NAME,
@@ -12925,7 +12961,8 @@ impl Quirks {
             percent_cell_rounding: one(variant)?,
             percent_rest: one(variant)?,
             left_line_room: one(variant)?,
-            percent_table_room: one(variant)?,
+            widened_percent_twips: one(variant)?,
+            narrowed_percent_twips: one(variant)?,
             twips_ask_rows: one(variant)?,
             implied_table_width: one(variant)?,
             nested_percent_width: one(variant)?,
@@ -13414,7 +13451,8 @@ impl Quirks {
             |quirks| chosen(quirks.percent_cell_rounding),
             |quirks| chosen(quirks.percent_rest),
             |quirks| chosen(quirks.left_line_room),
-            |quirks| chosen(quirks.percent_table_room),
+            |quirks| chosen(quirks.widened_percent_twips),
+            |quirks| chosen(quirks.narrowed_percent_twips),
             |quirks| chosen(quirks.twips_ask_rows),
             |quirks| chosen(quirks.implied_table_width),
             |quirks| chosen(quirks.nested_percent_width),
