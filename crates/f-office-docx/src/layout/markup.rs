@@ -947,7 +947,7 @@ impl Layout<'_> {
                 ));
             }
             let edges = (left, top, left + round.width, end + room.below);
-            items.extend(round::balloon(edges, sizes, (color, line)));
+            items.extend(round::balloon(edges, (round.radius, sizes), (color, line)));
             items.extend(text);
             if cut {
                 let button = round::button_edges((edges.2, edges.3));
@@ -1840,7 +1840,11 @@ mod tests {
         // text ends at the page's bottom margin ends above the paper's bottom.
         let paper = Length::from_units(11 * Length::UNITS_PER_INCH);
         for target in crate::Target::all() {
-            for (shape, button) in [("Round", (1, 3)), ("Square", (0, 0))] {
+            for (shape, button) in [
+                ("Round", (1, 3)),
+                ("RoundOnDots", (1, 3)),
+                ("Square", (0, 0)),
+            ] {
                 let overrides = crate::profile::Overrides::default()
                     .with_quirk("BalloonShape", shape)
                     .with_quirk("CommentLabel", "SegoeLabel");

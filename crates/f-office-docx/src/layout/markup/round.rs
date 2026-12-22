@@ -12,7 +12,6 @@ use crate::params::{
     CONNECTOR_DROP, CONNECTOR_ELBOW, CONNECTOR_STEP, MORE_BUTTON_HEIGHT, MORE_BUTTON_LINE,
     MORE_BUTTON_RADIUS, MORE_BUTTON_TEXT_LEFT, MORE_BUTTON_TEXT_RISE, MORE_BUTTON_WIDTH,
     PARAGRAPH_CHANGE_MARK_TIP, ROUND_BALLOON_LINE, ROUND_BALLOON_LINE_STEPS_PER_INCH,
-    ROUND_BALLOON_RADIUS,
 };
 
 /// The lengths of a page's round balloons that the paper holds, on the page: the width of a
@@ -63,13 +62,14 @@ impl RoundSizes {
 }
 
 /// The fill and the line of a round balloon whose line's middle runs around `edges` (left, top,
-/// right and bottom), in the colors `fill` and `color` ([`rounded_box`]).
+/// right and bottom), with corners of radius `radius`, in the colors `fill` and `color`
+/// ([`rounded_box`]).
 pub(super) fn balloon(
     edges: (Length, Length, Length, Length),
-    sizes: RoundSizes,
+    (radius, sizes): (Length, RoundSizes),
     colors: (Rgb, Rgb),
 ) -> [Item; 2] {
-    rounded_box(edges, (ROUND_BALLOON_RADIUS, sizes.line), colors)
+    rounded_box(edges, (radius, sizes.line), colors)
 }
 
 /// The box of the button of a round balloon that shows only a part of its text, whose line's

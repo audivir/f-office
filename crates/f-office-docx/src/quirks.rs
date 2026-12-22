@@ -236,8 +236,16 @@ pub enum BalloonShape {
     /// - class: undocumented
     /// - status: measured
     Round,
+    /// The shapes of the variant `Round` at places on the device's dots: the gray markup area
+    /// from `MARKUP_GRAY_START`, each balloon from `BALLOON_START` right of the text column and
+    /// `BALLOON_WIDTH` wide, with `DOTTED_BALLOON_BOTTOM` below its last line, corners of radius
+    /// `DOTTED_BALLOON_RADIUS`, and `DOTTED_BALLOON_GAP` between two balloons.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    RoundOnDots,
 }
-quirk!(BalloonShape: Square, Round);
+quirk!(BalloonShape: Square, Round, RoundOnDots);
 
 /// Where a print with all markup fills a comment's range on each body line that holds a part of
 /// it (**Comment fill**): across, from the left edge of the part's first glyph to the right
