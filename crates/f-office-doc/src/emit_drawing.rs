@@ -367,14 +367,14 @@ fn emit_wrap_element(
 
 fn emit_wrap_polygon(xml: &mut String, vertices: &[(i32, i32)]) {
     xml.push_str("<wp:wrapPolygon edited=\"0\">");
-    if let Some(&(x0, y0)) = vertices.first()
-        && vertices.len() >= 3
+    if let Some((&(x0, y0), rest)) = vertices.split_first()
+        && rest.len() >= 2
     {
         let _ = write!(xml, "<wp:start x=\"{x0}\" y=\"{y0}\"/>");
-        for &(x, y) in &vertices[1..] {
+        for &(x, y) in rest {
             let _ = write!(xml, "<wp:lineTo x=\"{x}\" y=\"{y}\"/>");
         }
-        if vertices.last() != Some(&(x0, y0)) {
+        if rest.last() != Some(&(x0, y0)) {
             let _ = write!(xml, "<wp:lineTo x=\"{x0}\" y=\"{y0}\"/>");
         }
     } else {
@@ -671,15 +671,20 @@ fn emit_floating_wmf_vml(
         }
     }
     xml.push_str("/>");
-    match anchor.wrap_mode {
+    emit_vml_wrap(xml, anchor.wrap_mode, anchor.wrap_side);
+    xml.push_str("</v:shape></w:pict></w:r>");
+}
+
+fn emit_vml_wrap(xml: &mut String, wrap_mode: u8, wrap_side: &str) {
+    match wrap_mode {
         1 => xml.push_str("<w10:wrap type=\"topAndBottom\"/>"),
         0 | 2 | 4 | 5 => {
-            let wrap_type = match anchor.wrap_mode {
+            let wrap_type = match wrap_mode {
                 4 => "tight",
                 5 => "through",
                 _ => "square",
             };
-            let side = match anchor.wrap_side {
+            let side = match wrap_side {
                 "bothSides" => "both",
                 other => other,
             };
@@ -687,7 +692,6 @@ fn emit_floating_wmf_vml(
         }
         _ => {}
     }
-    xml.push_str("</v:shape></w:pict></w:r>");
 }
 
 fn emit_plain_wordart_vml(

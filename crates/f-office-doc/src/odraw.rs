@@ -812,7 +812,9 @@ fn parse_wrap_polygon_vertices(raw: &[u8]) -> Vec<(i32, i32)> {
     ) else {
         return Vec::new();
     };
-    let data = &raw[6..];
+    let Some(data) = raw.get(6..) else {
+        return Vec::new();
+    };
     let elem_size = match cb_elem {
         8 => 8usize,
         4 | 0xFFF0 => 4usize,
