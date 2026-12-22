@@ -128,10 +128,28 @@ pub(super) struct Edges<'a> {
     pub(super) room: i64,
     /// Whether `w:compat/w:noLeading` is active (below compatibility mode 15), omitting external
     /// leading above `script_top` when aligning superscripts to the top of the line.
-    pub(super) no_leading: bool,
+    pub(super) no_leading: crate::styles::CompatFlag,
 }
 
 impl Edges<'_> {
+    /// External leading above `script_top`, in font units: 0 when `w:noLeading` is active.
+    fn leading_gap(&self) -> i64 {
+        if self.no_leading == crate::styles::CompatFlag::On {
+            0
+        } else {
+            i64::from(self.metrics.line_top) - i64::from(self.metrics.script_top)
+        }
+    }
+
+    /// Gap above `script_top` for a normal (non-fallback) superscript: East Asian room for East
+    /// Asian faces, otherwise [`Self::leading_gap`].
+    fn superscript_gap(&self) -> i64 {
+        if self.metrics.east_asian {
+            self.room
+        } else {
+            self.leading_gap()
+        }
+    }
     /// The top of the font at the font size `size` with `gap` font units above it, rounded
     /// as [`half_points`] says. The top is the `VDMX` height at the size's pixels per em on
     /// the layout device when the font gives one, else the font's `script_top` scaled to that
@@ -210,26 +228,13 @@ pub(super) fn size_and_rise(
             if edges.metrics.east_asian {
                 lost
             } else {
-                let m = edges.metrics;
-                let gap = if edges.no_leading {
-                    0
-                } else {
-                    i64::from(m.line_top) - i64::from(m.script_top)
-                };
-                edges.top(full, gap).min(full) - edges.top(small, 0).min(small)
+                edges.top(full, edges.leading_gap()).min(full) - edges.top(small, 0).min(small)
             }
         }
         // quirk: ScriptPlacement::AlignsLineEdges (src/quirks.rs)
         (Some(VerticalAlign::Superscript), ScriptMove::LineEdges(edges)) => {
             let m = edges.metrics;
-            let gap = if m.east_asian {
-                edges.room
-            } else if edges.no_leading {
-                0
-            } else {
-                i64::from(m.line_top) - i64::from(m.script_top)
-            };
-            let rise = edges.top(full, gap) - edges.top(small, 0);
+            let rise = edges.top(full, edges.superscript_gap()) - edges.top(small, 0);
             capped(rise, m.superscript_offset, m, full)
         }
         (Some(VerticalAlign::Subscript), ScriptMove::LineEdges(edges)) => {

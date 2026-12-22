@@ -2191,7 +2191,7 @@ impl<'a> Shaper<'a> {
     /// at that size, rounded to the nearest pixel. `None` for an unknown face.
     pub(crate) fn leaded_pixel_heights(&self, face: FaceIndex, pels: u16) -> Option<(i64, i64)> {
         let (height, depth) = self.whole_pixel_heights(face, pels)?;
-        if self.settings.no_leading {
+        if self.settings.no_leading == crate::styles::CompatFlag::On {
             return Some((height, depth));
         }
         let metrics = self.faces().get(face)?.metrics;

@@ -1902,7 +1902,7 @@ pub struct Settings {
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum CompatFlag {
     /// Option absent or off.
     #[default]

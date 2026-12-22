@@ -4752,6 +4752,7 @@ fn scripts_whose_superscript_offset_lies_below_a_quarter_of_their_line_fall_back
             dot: per_inch(600),
             heights: &|_| None,
             room: 0,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(&garamond, Some(sup));
         assert_eq!(
@@ -4802,6 +4803,7 @@ fn scripts_meet_the_edges_of_their_line_on_dots_and_half_points() {
             dot,
             heights: &|_| None,
             room: 0,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         size_and_rise(
             &run(size, vertical),
@@ -4848,6 +4850,7 @@ fn superscripts_whose_font_values_are_not_used_meet_the_line_top_within_the_em_w
             dot: per_inch(600),
             heights: &|_| None,
             room: 0,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Superscript));
         size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
@@ -4887,6 +4890,7 @@ fn subscripts_meet_the_line_bottom_by_their_font_values_and_the_east_asian_room(
             dot: per_inch(600),
             heights: &|_| None,
             room,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Subscript));
         Length::ZERO - size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
@@ -4927,6 +4931,7 @@ fn east_asian_superscripts_include_east_asian_room_above_script_top() {
             dot: per_inch(600),
             heights: &|_| None,
             room,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(VerticalAlign::Superscript));
         size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
@@ -4971,6 +4976,7 @@ fn script_edges_scale_by_device_pixel_height_and_round_line_gap_separately() {
             dot: per_inch(600),
             heights: &|_| None,
             room: 0,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         let scale = ScriptScale::of_face(metrics, Some(vertical));
         size_and_rise(&run, ScriptMove::LineEdges(edges), scale).1
@@ -5134,6 +5140,7 @@ fn scripts_take_the_heights_of_the_vdmx_table_when_the_font_gives_them() {
             dot,
             heights,
             room: 0,
+            no_leading: crate::styles::CompatFlag::Off,
         };
         size_and_rise(
             &run(vertical),
@@ -5465,7 +5472,7 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
 
     let make = |mode: CompatibilityMode, no_leading: CompatFlag| {
         let mut settings = Settings::default();
-        settings.mode_rules = ModeRules::from_mode(mode);
+        settings.mode_rules = ModeRules::of(mode);
         settings.no_leading = no_leading;
         let profile =
             crate::profile::Profile::base().with_variant(LineHeight::TakesTallerLineEastAsianWin);
@@ -5477,10 +5484,10 @@ fn no_leading_omits_external_leading_below_mode_15_only() {
     let mode14 = make(CompatibilityMode::Mode14, CompatFlag::On);
     let mode15 = make(CompatibilityMode::Mode15, CompatFlag::On);
 
-    assert!(!off.no_leading);
-    assert!(mode11.no_leading);
-    assert!(mode14.no_leading);
-    assert!(!mode15.no_leading);
+    assert_eq!(off.no_leading, CompatFlag::Off);
+    assert_eq!(mode11.no_leading, CompatFlag::On);
+    assert_eq!(mode14.no_leading, CompatFlag::On);
+    assert_eq!(mode15.no_leading, CompatFlag::Off);
 
     // Mode 11 and Mode 14 drop external leading to script_top + descent.
     assert_eq!(off.single_line().of_metrics(&tnr), 2355);
@@ -8407,7 +8414,7 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
             _italic: bool,
         ) -> Option<crate::ChosenFace> {
             Some(crate::ChosenFace {
-                font: f_office_fonts::FontId::new(0),
+                font: f_office_fonts::FontId::from_index(0),
                 metrics: crate::FaceMetrics {
                     units_per_em: 2048,
                     hhea_ascender: 1825,
@@ -8422,7 +8429,9 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
                     subscript_offset: 287,
                     ..crate::FaceMetrics::default()
                 },
-                substitute: false,
+                synthetic_bold: false,
+                synthetic_italic: false,
+                stands_in: false,
             })
         }
         fn glyph(&self, _font: f_office_fonts::FontId, _ch: char) -> Option<u32> {
@@ -8442,12 +8451,12 @@ fn no_leading_omits_external_leading_from_pixel_heights_and_superscripts() {
         .with_variant(ScriptSize::FaceValues);
     let make = |no_leading| {
         let mut settings = Settings::default();
-        settings.mode_rules = ModeRules::from_mode(CompatibilityMode::Below14);
+        settings.mode_rules = ModeRules::of(CompatibilityMode::Below14);
         settings.no_leading = no_leading;
         super::ShaperSettings::of(&settings, &profile.quirks(), profile.device().dot_size())
     };
     let sup = RunProps {
-        size: Some(Length::from_points(12).unwrap()),
+        size: Some(24),
         vertical: Some(VerticalAlign::Superscript),
         ..RunProps::default()
     };

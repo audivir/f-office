@@ -150,7 +150,7 @@ pub struct ShaperSettings {
     pub(crate) template_run_defaults: bool,
     /// Whether `w:compat/w:noLeading` is active (option on and compatibility mode below 15),
     /// omitting external leading from single-line metrics and leaded pixel heights.
-    pub(crate) no_leading: bool,
+    pub(crate) no_leading: crate::styles::CompatFlag,
 }
 
 impl ShaperSettings {
@@ -159,6 +159,13 @@ impl ShaperSettings {
     /// takes the document's settings and the target's quirks.
     #[must_use]
     pub fn of(settings: &Settings, quirks: &crate::quirks::Quirks, dot: crate::grid::Dot) -> Self {
+        let no_leading = if settings.no_leading == crate::styles::CompatFlag::On
+            && settings.mode_rules.drops_external_leading()
+        {
+            crate::styles::CompatFlag::On
+        } else {
+            crate::styles::CompatFlag::Off
+        };
         Self {
             ligatures: settings.mode_rules.joins_ligatures(),
             open_type_figures: settings.open_type_figures,
@@ -175,8 +182,7 @@ impl ShaperSettings {
             dot,
             sea_line_break: super::face::SeaLineBreak::NONE,
             template_run_defaults: false,
-            no_leading: settings.no_leading == crate::styles::CompatFlag::On
-                && settings.mode_rules.drops_external_leading(),
+            no_leading,
         }
     }
 
@@ -1500,7 +1506,7 @@ impl ShaperSettings {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SingleLine {
     line_height: LineHeight,
-    no_leading: bool,
+    no_leading: crate::styles::CompatFlag,
 }
 
 impl SingleLine {
@@ -1509,7 +1515,7 @@ impl SingleLine {
     pub(crate) const fn of(line_height: LineHeight) -> Self {
         Self {
             line_height,
-            no_leading: false,
+            no_leading: crate::styles::CompatFlag::Off,
         }
     }
 
@@ -1522,15 +1528,16 @@ impl SingleLine {
     /// `script_top + descent` (`usWinAscent + usWinDescent` without `USE_TYPO_METRICS`,
     /// unchanged typographic line with `USE_TYPO_METRICS`) or `hhea` without `hhea_line_gap`.
     pub(crate) fn of_metrics(self, m: &FaceMetrics) -> i64 {
+        let no_leading = self.no_leading == crate::styles::CompatFlag::On;
         let hhea = i64::from(m.hhea_ascender) - i64::from(m.hhea_descender);
         let gap = i64::from(m.hhea_line_gap);
         match self.line_height {
-            LineHeight::TakesHheaLine if m.east_asian || self.no_leading => hhea,
+            LineHeight::TakesHheaLine if m.east_asian || no_leading => hhea,
             LineHeight::TakesHheaLine => hhea + gap,
             // quirk: LineHeight::TakesTallerLine (src/quirks.rs)
             // quirk: LineHeight::TakesTallerLineEastAsianWin (src/quirks.rs)
             LineHeight::TakesTallerLine | LineHeight::TakesTallerLineEastAsianWin => {
-                if self.no_leading {
+                if no_leading {
                     return i64::from(m.script_top) + i64::from(m.descent);
                 }
                 let taller = i64::from(m.line_top) + i64::from(m.descent);
