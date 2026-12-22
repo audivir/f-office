@@ -3592,6 +3592,26 @@ pub const ROUND_BALLOON_WIDTH: Length = point_parts(23_293, PERCENT);
 /// - status: measured
 pub const ROUND_BALLOON_RADIUS: Length = point_parts(300, PERCENT);
 
+/// The room between the bottom of the last line of a round balloon of Word for Mac and the
+/// middle of the balloon's bottom line.
+///
+/// - unit: device dots
+/// - status: measured
+pub const DOTTED_BALLOON_BOTTOM: i64 = 8;
+
+/// The distance between the middles of the lines of two round balloons of Word for Mac, one
+/// below the other, when the lower one's anchor lies above the upper one's bottom.
+///
+/// - unit: device dots
+/// - status: measured
+pub const DOTTED_BALLOON_GAP: i64 = 4;
+
+/// The radius of the corners of a round balloon of Word for Mac at the middle of its line.
+///
+/// - unit: device dots
+/// - status: measured
+pub const DOTTED_BALLOON_RADIUS: i64 = 25;
+
 /// The steps of an inch that hold the width of a round balloon's line on the paper: the line
 /// is a whole number of them wide, the nearest to its width on the page times the scale.
 ///

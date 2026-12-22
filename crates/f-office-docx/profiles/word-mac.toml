@@ -203,9 +203,9 @@ value = "UnitedKingdom"
 value = "InText"
 
 # A print with markup draws each balloon with round corners, and a dotted line from its anchor in
-# the text to it.
+# the text to it, at places on the device's dots.
 [quirks.BalloonShape]
-value = "Round"
+value = "RoundOnDots"
 
 # A print with all markup fills a comment's range over the box of each of its lines.
 [quirks.CommentFill]

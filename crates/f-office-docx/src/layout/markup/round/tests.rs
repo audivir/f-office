@@ -70,7 +70,11 @@ fn holds_a_balloons_line_on_whole_steps_of_1_3000_inch_on_the_paper() {
 fn draws_a_balloon_as_a_fill_inside_the_middle_of_its_line_and_a_ring_about_it() {
     let sizes = RoundSizes::of(transform(61_200, 80_640));
     let edges = (points(57_087), points(7_200), points(80_380), points(8_820));
-    let [fill, ring] = balloon(edges, sizes, (Rgb::WHITE, Rgb::BLACK));
+    let [fill, ring] = balloon(
+        edges,
+        (crate::params::ROUND_BALLOON_RADIUS, sizes),
+        (Rgb::WHITE, Rgb::BLACK),
+    );
     assert_eq!(bounds(&path_points(&fill)), edges);
     let half = sizes.line.div_round(2);
     let outer = (

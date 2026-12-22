@@ -5111,9 +5111,10 @@ pub(in crate::layout) struct RoundPlaces {
     /// The distance from the middle of a balloon's bottom line to the middle of the top line of
     /// the balloon stacked below it.
     pub(in crate::layout) gap: Length,
-    /// The room between the bottom of a balloon's last line and the middle of its bottom line:
-    /// the room above its first line, `BALLOON_TOP`.
+    /// The room between the bottom of a balloon's last line and the middle of its bottom line.
     pub(in crate::layout) bottom: Length,
+    /// The radius of a balloon's corners at the middle of its line.
+    pub(in crate::layout) radius: Length,
     /// The family of the text "..." of the button of a balloon that shows only a part of its
     /// text.
     pub(in crate::layout) button_face: &'static str,
@@ -5131,8 +5132,20 @@ pub(in crate::layout) const fn round_balloons(quirks: &Quirks) -> Option<RoundPl
             left: params::ROUND_BALLOON_LEFT,
             width: params::ROUND_BALLOON_WIDTH,
             gap: params::ROUND_BALLOON_GAP,
+            // the room above a balloon's first line.
             bottom: Length::from_units(params::BALLOON_TOP * crate::grid::DOT),
+            radius: params::ROUND_BALLOON_RADIUS,
             button_face: SEGOE_UI,
+        }),
+        // quirk: BalloonShape::RoundOnDots (src/quirks.rs)
+        BalloonShape::RoundOnDots => Some(RoundPlaces {
+            gray_start: Length::from_units(params::MARKUP_GRAY_START * crate::grid::DOT),
+            left: Length::from_units(params::BALLOON_START * crate::grid::DOT),
+            width: Length::from_units(params::BALLOON_WIDTH * crate::grid::DOT),
+            gap: Length::from_units(params::DOTTED_BALLOON_GAP * crate::grid::DOT),
+            bottom: Length::from_units(params::DOTTED_BALLOON_BOTTOM * crate::grid::DOT),
+            radius: Length::from_units(params::DOTTED_BALLOON_RADIUS * crate::grid::DOT),
+            button_face: comment_label(quirks).family,
         }),
     }
 }
