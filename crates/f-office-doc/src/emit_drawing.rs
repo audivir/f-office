@@ -7,7 +7,7 @@ use f_office_xml::escaped;
 
 use crate::emit::{DocModel, EmitState, emit_block_sequence, split_story_paragraphs};
 use crate::odraw::{
-    BlipData, CropRect, FloatAnchor, GroupChild, InlinePicture, ShapeGroup, ShapeProps,
+    BlipData, CropRect, FloatAnchor, GroupChild, ImageKind, InlinePicture, ShapeGroup, ShapeProps,
     TextboxBodyProps, TextboxStory, msospt_to_prst,
 };
 
@@ -17,6 +17,7 @@ const PIC_NS: &str = "http://schemas.openxmlformats.org/drawingml/2006/picture";
 const WPS_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
 const WPG_NS: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
 const V_NS: &str = "urn:schemas-microsoft-com:vml";
+const W10_NS: &str = "urn:schemas-microsoft-com:office:word";
 
 /// Emits an inline picture (`<w:r>{rpr}<w:drawing><wp:inline>...</wp:inline></w:drawing></w:r>`).
 pub(crate) fn emit_inline_picture(
@@ -79,6 +80,15 @@ pub(crate) fn emit_floating_anchor(
         && let Some(ref text) = s.gtext_unicode
     {
         emit_plain_wordart_vml(xml, anchor, s, text, rpr);
+        return;
+    }
+
+    if group.is_none()
+        && !s.anchor.pseudo_inline
+        && let Some(blip_data) = blip
+        && blip_data.kind == ImageKind::Wmf
+    {
+        emit_floating_wmf_vml(xml, anchor, s, blip_data, doc_pr_id, rpr, state);
         return;
     }
 
@@ -505,26 +515,41 @@ fn emit_body_pr(xml: &mut String, b: &TextboxBodyProps) {
 }
 
 fn emit_emu_pt(out: &mut String, emu: i64) {
-    let scaled = emu.saturating_mul(100) / 12_700;
+    let scaled = emu.saturating_mul(10_000) / 12_700;
     if scaled < 0 {
         out.push('-');
     }
     let abs = scaled.unsigned_abs();
-    let _ = write!(out, "{}.{:02}pt", abs / 100, abs % 100);
+    let _ = write!(out, "{}.{:04}pt", abs / 10_000, abs % 10_000);
 }
 
-fn emit_plain_wordart_vml(
-    xml: &mut String,
-    anchor: &FloatAnchor,
-    s: &ShapeProps,
-    text: &str,
-    rpr: &str,
-) {
-    let rel_h = s.anchor.rel_h.unwrap_or(anchor.rel_h);
-    let rel_v = s.anchor.rel_v.unwrap_or(anchor.rel_v);
+fn vml_rel_h(rel: &str) -> &str {
+    match rel {
+        "column" => "text",
+        "character" => "char",
+        "leftMargin" => "left-margin-area",
+        "rightMargin" => "right-margin-area",
+        "insideMargin" => "inner-margin-area",
+        "outsideMargin" => "outer-margin-area",
+        other => other,
+    }
+}
+
+fn vml_rel_v(rel: &str) -> &str {
+    match rel {
+        "paragraph" => "text",
+        "topMargin" => "top-margin-area",
+        "bottomMargin" => "bottom-margin-area",
+        "insideMargin" => "inner-margin-area",
+        "outsideMargin" => "outer-margin-area",
+        other => other,
+    }
+}
+
+fn vml_floating_style(anchor: &FloatAnchor, s: &ShapeProps) -> String {
+    let rel_h = vml_rel_h(s.anchor.rel_h.unwrap_or(anchor.rel_h));
+    let rel_v = vml_rel_v(s.anchor.rel_v.unwrap_or(anchor.rel_v));
     let behind = s.anchor.behind_doc.unwrap_or(anchor.behind_doc);
-    let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
-    let font = s.gtext_font.as_deref().unwrap_or("Calibri");
 
     let mut style = String::from("position:absolute;margin-left:");
     emit_emu_pt(&mut style, anchor.left_emu);
@@ -555,9 +580,84 @@ fn emit_plain_wordart_vml(
             let _ = write!(style, ";rotation:{}.{:02}", deg_100 / 100, deg_100 % 100);
         }
     }
+    match (s.flip_flags & 0x40 != 0, s.flip_flags & 0x80 != 0) {
+        (true, true) => style.push_str(";flip:xy"),
+        (true, false) => style.push_str(";flip:x"),
+        (false, true) => style.push_str(";flip:y"),
+        (false, false) => {}
+    }
     if behind {
         style.push_str(";z-index:-251657216");
     }
+    style
+}
+
+fn emit_floating_wmf_vml(
+    xml: &mut String,
+    anchor: &FloatAnchor,
+    s: &ShapeProps,
+    blip: &BlipData,
+    doc_pr_id: usize,
+    rpr: &str,
+    state: &mut EmitState,
+) {
+    let rid = state.add_media(blip);
+    let mut style = vml_floating_style(anchor, s);
+    for (side, val) in [
+        ("top", s.anchor.dist_t),
+        ("bottom", s.anchor.dist_b),
+        ("left", s.anchor.dist_l),
+        ("right", s.anchor.dist_r),
+    ] {
+        if let Some(emu) = val {
+            let _ = write!(style, ";mso-wrap-distance-{side}:");
+            emit_emu_pt(&mut style, i64::from(emu));
+        }
+    }
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:pict><v:shape xmlns:v=\"{V_NS}\" xmlns:w10=\"{W10_NS}\" \
+         id=\"Picture {doc_pr_id}\" style=\"{style}\" stroked=\"f\" filled=\"f\">\
+         <v:imagedata r:id=\"{rid}\""
+    );
+    if let Some(c) = s.src_rect {
+        for (attr, val) in [
+            ("cropleft", c.l),
+            ("croptop", c.t),
+            ("cropright", c.r),
+            ("cropbottom", c.b),
+        ] {
+            if val != 0 {
+                let fixed = (i64::from(val) * 65_536 + 50_000) / 100_000;
+                let _ = write!(xml, " {attr}=\"{fixed}f\"");
+            }
+        }
+    }
+    xml.push_str("/>");
+    match anchor.wrap_mode {
+        1 => xml.push_str("<w10:wrap type=\"topAndBottom\"/>"),
+        0 | 2 | 4 | 5 => {
+            let side = match anchor.wrap_side {
+                "bothSides" => "both",
+                other => other,
+            };
+            let _ = write!(xml, "<w10:wrap type=\"square\" side=\"{side}\"/>");
+        }
+        _ => {}
+    }
+    xml.push_str("</v:shape></w:pict></w:r>");
+}
+
+fn emit_plain_wordart_vml(
+    xml: &mut String,
+    anchor: &FloatAnchor,
+    s: &ShapeProps,
+    text: &str,
+    rpr: &str,
+) {
+    let fill_hex = s.fill_rgb.as_deref().unwrap_or("FFFFFF");
+    let font = s.gtext_font.as_deref().unwrap_or("Calibri");
+    let style = vml_floating_style(anchor, s);
 
     let _ = write!(
         xml,
