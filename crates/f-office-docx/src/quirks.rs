@@ -12500,7 +12500,7 @@ pub struct Quirks {
     /// See [`UnhungMarkReach`].
     pub(crate) unhung_mark_reach: UnhungMarkReach,
     /// See [`TopLinePunct`].
-    pub(crate) top_line_punct: TopLinePunct,
+    pub(crate) top_line_mark: TopLinePunct,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
@@ -13513,7 +13513,7 @@ impl Quirks {
             em_dash_compound: one(variant)?,
             lone_mark_hang: one(variant)?,
             unhung_mark_reach: one(variant)?,
-            top_line_punct: one(variant)?,
+            top_line_mark: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
@@ -14006,7 +14006,7 @@ impl Quirks {
             |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.unhung_mark_reach),
-            |quirks| chosen(quirks.top_line_punct),
+            |quirks| chosen(quirks.top_line_mark),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),

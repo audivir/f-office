@@ -639,7 +639,7 @@ pub(in crate::layout) fn line_start_mark(
     default: EastAsianDefault,
 ) -> LineStartMark {
     // quirk: TopLinePunct::HalfBefore (src/quirks.rs)
-    match quirks.top_line_punct {
+    match quirks.top_line_mark {
         TopLinePunct::HalfBefore
             if top_line_punct && !right_to_left && default != EastAsianDefault::None =>
         {
