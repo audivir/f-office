@@ -2136,10 +2136,11 @@ fn emit_grid(control: &ControlStyle, g: &GridAtom, state: &mut PrevState, runs: 
         emit_grid_row(control, g, row, state, runs);
         if let Some(number) = g.numbers.get(row_idx).and_then(Option::as_ref) {
             hide_number_sign(runs);
-            runs.push(control.mark(Content::Matrix(MatrixMark::Number)));
-            state.on_closed_mark(false);
+            let start = runs.len();
             let ctx = PartEmitContext::closed(control.script);
             emit_part(number, &ctx, state, None, runs);
+            let at = split_after_leading_spaces(runs, start);
+            runs.insert(at, control.mark(Content::Matrix(MatrixMark::Number)));
         }
     }
     runs.push(control.mark(Content::Matrix(MatrixMark::End)));
@@ -2154,6 +2155,35 @@ fn hide_number_sign(runs: &mut [Run]) {
         let kept = text.trim_end_matches(NUMBER_SIGN).len();
         text.truncate(kept);
     }
+}
+
+/// Splits the math spaces at the start of the equation number, whose runs start at `start` of
+/// `runs`, from the rest of it, and gives the index of the rest. The number follows its `#` as it
+/// follows a letter, and the space between them belongs to the equation before the `#`.
+fn split_after_leading_spaces(runs: &mut Vec<Run>, start: usize) -> usize {
+    let mut at = start;
+    while let Some(run) = runs.get_mut(at) {
+        let Some(Content::Text(text)) = run.content.first_mut() else {
+            break;
+        };
+        let rest = text.trim_start_matches(is_math_space);
+        let spaces = text.len() - rest.len();
+        if spaces == 0 {
+            break;
+        }
+        if !rest.is_empty() {
+            let rest = text.split_off(spaces);
+            let mut before = run.clone();
+            before.content.truncate(1);
+            if let Some(Content::Text(text)) = run.content.first_mut() {
+                *text = rest;
+            }
+            runs.insert(at, before);
+            return at + 1;
+        }
+        at += 1;
+    }
+    at
 }
 
 fn emit_grid_row(
