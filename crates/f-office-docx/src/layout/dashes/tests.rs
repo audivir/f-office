@@ -179,4 +179,19 @@ fn quantizes_small_gap_dashes_to_200_dpi_tiles_and_junction_squares() {
         spans_between(DashStyle::SmallGap, (j1, j1 + w), w, Direction::Across),
         [(j1, j1 + 2 * px)]
     );
+    // At 0.24 pt drawn width (sz=2 on 600 dpi: 2 dots, 5w = 1.20 pt), n = floor(1.20 / 0.36) = 3
+    // is below the 5-width repeat count, so each 0.40 pt sample pixel exceeds the 0.24 pt gap;
+    // small_gap_dashes falls back to the continuous page-fixed [4w, 1w] pattern instead of
+    // aliasing start phases like 0.84 pt (7 dots) into a solid unbroken bar.
+    let thin = 2 * dot600; // 0.24 pt
+    let thin_start = 7 * dot600; // 0.84 pt
+    assert_eq!(
+        spans_between(
+            DashStyle::SmallGap,
+            (thin_start, thin_start + 10 * dot600),
+            thin,
+            Direction::Down,
+        ),
+        [(7 * dot600, 8 * dot600), (10 * dot600, 17 * dot600)]
+    );
 }

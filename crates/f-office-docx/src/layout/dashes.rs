@@ -184,8 +184,9 @@ const SMALL_GAP_TILE_PIXEL: i64 = Length::UNITS_PER_INCH / SMALL_GAP_TILE_PIXELS
 /// Quantized dashes of a `dashSmallGap` piece `b` running in `direction` on Word for Windows'
 /// 200 dpi tile grid: each `5 * width` repeat holds `n = floor(5 * width / 0.36 pt)` pixels, and
 /// pixel `i` is a gap when its near edge `start + i * (5 * width / n)` falls in `[4w, 5w)`
-/// modulo `5w`. Returns `None` for sub-pixel synthetic widths (`n < 2`), falling back to the
-/// continuous page-fixed pattern.
+/// modulo `5w`. Returns `None` when `n < 5` (such as `w:sz = 2`, 0.24 pt, where `n = 3` makes
+/// each sample pixel wider than the 1-width gap and aliases 40% of start phases into an unbroken
+/// solid line), falling back to the continuous page-fixed pattern.
 fn small_gap_dashes(b: Edges<Length>, direction: Direction) -> Option<Vec<Edges<Length>>> {
     let (start, end, width) = along_and_across(b, direction);
     let w = width.units();
@@ -193,7 +194,7 @@ fn small_gap_dashes(b: Edges<Length>, direction: Direction) -> Option<Vec<Edges<
     let repeat_widths = dash_widths + gap_widths;
     let repeat = w.checked_mul(repeat_widths)?;
     let samples = repeat / SMALL_GAP_TILE_PIXEL;
-    if samples < 2 {
+    if samples < repeat_widths {
         return None;
     }
     let repeat_128 = i128::from(repeat);
