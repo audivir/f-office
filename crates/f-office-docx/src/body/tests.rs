@@ -1996,6 +1996,73 @@ fn shows_the_entry_that_a_drop_down_field_selects() {
 }
 
 #[test]
+fn shows_macrobutton_and_gotobutton_display_text_with_per_run_formatting() {
+    let text_of = |inner: &str| {
+        let body = body(&format!("<w:p>{inner}</w:p>"));
+        let Block::Paragraph(paragraph) = &body.blocks[0] else {
+            panic!("not a paragraph");
+        };
+        paragraph
+            .runs
+            .iter()
+            .flat_map(|run| {
+                shown(&run.content)
+                    .into_iter()
+                    .filter_map(move |content| match content {
+                        Content::Text(text) => Some((text, run.props.bold, run.props.color)),
+                        Content::PageNumber => {
+                            Some(("{PAGE}".to_owned(), run.props.bold, run.props.color))
+                        }
+                        _ => None,
+                    })
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Split formatted instrText runs keep each run's formatting and ignore stored results.
+    let split = r#"
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> MACROBUTTON "My Macro" </w:instrText></w:r>
+        <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:instrText xml:space="preserve">Click</w:instrText></w:r>
+        <w:r><w:instrText xml:space="preserve"> here</w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>IgnoredStored</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    let red = Some(crate::props::Color::Rgb([0xFF, 0x00, 0x00]));
+    assert_eq!(
+        text_of(split),
+        vec![
+            ("Click".to_owned(), Some(true), red),
+            (" here".to_owned(), None, None),
+        ]
+    );
+
+    // GOTOBUTTON without separate, locked fldChar, w:fldSimple, and nested PAGE field.
+    let goto = r#"
+        <w:r><w:fldChar w:fldCharType="begin" w:fldLock="true"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> GotoButton Dest1 Go </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>9</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
+    assert_eq!(
+        text_of(goto),
+        vec![
+            ("Go ".to_owned(), None, None),
+            ("{PAGE}".to_owned(), None, None),
+        ]
+    );
+
+    let simple = r#"<w:fldSimple w:instr=" MACROBUTTON NoMacro SimpleClick "><w:r><w:t>Old</w:t></w:r></w:fldSimple>"#;
+    assert_eq!(
+        text_of(simple),
+        vec![("SimpleClick ".to_owned(), None, None)]
+    );
+}
+
+#[test]
 fn makes_a_paragraph_of_equations_alone_a_centered_display() {
     let fraction = "<m:oMath><m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f></m:oMath>";
     let read = |props: &str, after: &str| {

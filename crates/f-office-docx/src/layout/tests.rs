@@ -7387,3 +7387,38 @@ fn eq_vertical_shift_moves_baseline_and_grows_line_like_position() {
     assert_eq!(y_of('A') - y_of('U'), pt(12));
     assert_eq!(y_of('D') - y_of('A'), pt(6));
 }
+
+#[test]
+fn macrobutton_and_gotobutton_lay_out_display_text_with_per_run_formatting() {
+    use super::testing::{NORMAL, lay_out};
+    use f_office_paint::Painted;
+
+    let body = r#"<w:p>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> MACROBUTTON NoMacro </w:instrText></w:r>
+        <w:r><w:rPr><w:b/><w:color w:val="FF0000"/></w:rPr><w:instrText xml:space="preserve">Click</w:instrText></w:r>
+        <w:r><w:instrText xml:space="preserve"> here</w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>Ignored</w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+        <w:r><w:t xml:space="preserve"> / </w:t></w:r>
+        <w:r><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> GOTOBUTTON Dest1 GoNow</w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="end"/></w:r>
+    </w:p>"#;
+    let list = lay_out(body, NORMAL, None);
+    let runs: Vec<_> = list.pages()[0]
+        .painted()
+        .into_iter()
+        .filter_map(|item| match item {
+            Painted::Glyphs(run) => Some(run),
+            _ => None,
+        })
+        .collect();
+    let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(text, "Click here / GoNow");
+    let red = f_office_paint::Rgb::from_hex("FF0000").unwrap();
+    let click_run = runs.iter().find(|run| run.text == "Click").unwrap();
+    assert_eq!(click_run.color, red);
+    assert!(!text.contains("Ignored"));
+}

@@ -646,8 +646,28 @@ fn resolves_toggle_inversion_multi_para_fields_and_form_dropdown() -> Result<(),
         "ToggleOperand 0x81 must invert style caps: {xml}"
     );
     assert!(
-        xml.contains(">Don</w:t>"),
-        "FORMDROPDOWN must emit selected FFData item: {xml}"
+        xml.contains(
+            "<w:ffData><w:ddList><w:default w:val=\"0\"/>\
+             <w:listEntry w:val=\"Don\"/><w:listEntry w:val=\"Dona\"/></w:ddList></w:ffData>"
+        ),
+        "FORMDROPDOWN must emit w:ffData/w:ddList with default and list entries: {xml}"
+    );
+    assert!(
+        !xml.contains(">Don</w:t>"),
+        "FORMDROPDOWN must not synthesize plain text result outside w:ddList: {xml}"
+    );
+
+    // Explicit iRes=1 must emit <w:result w:val="1"/> alongside <w:default w:val="0"/>.
+    let explicit_bits: u16 = 0x8000 | (1 << 2) | 2;
+    b.extra.data_stream[72..74].copy_from_slice(&explicit_bits.to_le_bytes());
+    let docx_res = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let xml_res = read_part(&docx_res, "word/document.xml")?;
+    assert!(
+        xml_res.contains(
+            "<w:ffData><w:ddList><w:result w:val=\"1\"/><w:default w:val=\"0\"/>\
+             <w:listEntry w:val=\"Don\"/><w:listEntry w:val=\"Dona\"/></w:ddList></w:ffData>"
+        ),
+        "FORMDROPDOWN with iRes=1 must emit w:result and w:default: {xml_res}"
     );
     Ok(())
 }
@@ -2753,12 +2773,17 @@ fn preserves_lvl_num_tab_materializes_button_fields_sanitizes_fonts_and_guards_s
             "SwapNum must keep clear 1440 when replacing LVL num tab",
         ),
         (
-            "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:rPr><w:b/><w:color w:val=\"FF0000\"/></w:rPr><w:t xml:space=\"preserve\">ClickHere</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/>",
-            "MACROBUTTON must materialize formatted display text",
+            "<w:r><w:instrText xml:space=\"preserve\"> MACROBUTTON nomacro  </w:instrText></w:r>\
+             <w:r><w:rPr><w:b/><w:color w:val=\"FF0000\"/></w:rPr>\
+             <w:instrText xml:space=\"preserve\">ClickHere</w:instrText></w:r>\
+             <w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>\
+             <w:r><w:fldChar w:fldCharType=\"end\"/>",
+            "MACROBUTTON must preserve per-run CHPX formatting in instrText without synthesizing a result",
         ),
         (
-            "<w:fldChar w:fldCharType=\"separate\"/></w:r><w:r><w:t xml:space=\"preserve\">GoNow</w:t></w:r><w:r><w:fldChar w:fldCharType=\"end\"/>",
-            "GOTOBUTTON must materialize display text",
+            "<w:r><w:instrText xml:space=\"preserve\"> GOTOBUTTON Dest1 GoNow</w:instrText></w:r>\
+             <w:r><w:fldChar w:fldCharType=\"end\"/>",
+            "GOTOBUTTON must emit instrText without synthesizing a separate/result",
         ),
     ] {
         assert!(doc_xml.contains(needle), "{msg}: {doc_xml}");

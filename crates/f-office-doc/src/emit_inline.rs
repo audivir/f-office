@@ -281,6 +281,20 @@ fn emit_field(
         doc,
         (&instr_text, instr_slice, para_istd),
         (&begin_rpr, &instr_rpr, &end_rpr),
+    ) || try_emit_form_dropdown(
+        xml,
+        doc,
+        (
+            inner,
+            sep_pos,
+            instr_slice,
+            result_slice,
+            &instr_text,
+            para_istd,
+        ),
+        (&begin_rpr, &instr_rpr, &end_rpr),
+        state,
+        in_main_story,
     ) {
         return;
     }
@@ -289,17 +303,11 @@ fn emit_field(
         xml,
         "<w:r>{begin_rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>"
     );
-    if !instr_text.is_empty() {
-        let _ = write!(
-            xml,
-            "<w:r>{instr_rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
-            escaped(&instr_text)
-        );
-    }
+    emit_field_instr_runs(xml, doc, instr_slice, flt, para_istd);
     emit_field_result(
         xml,
         doc,
-        (inner, sep_pos, instr_slice, result_slice, &instr_text),
+        (inner, sep_pos, result_slice),
         para_istd,
         state,
         in_main_story,
@@ -310,16 +318,76 @@ fn emit_field(
     );
 }
 
+/// Emits `<w:instrText>` runs for `instr_slice`, preserving per-character `CHPX` run properties
+/// (e.g. formatted display text inside `MACROBUTTON`/`GOTOBUTTON` codes) and normalizing any
+/// localized field keyword using `flt`.
+fn emit_field_instr_runs(
+    xml: &mut String,
+    doc: &DocModel,
+    instr_slice: &[PieceChar],
+    flt: Option<u8>,
+    para_istd: u16,
+) {
+    let mut normalized = false;
+    let mut current_rpr: Option<String> = None;
+    let mut current_text = String::new();
+    for &pc in instr_slice {
+        if !is_valid_xml_text_char(pc.ch) {
+            continue;
+        }
+        let rpr = rpr_for_char(doc, Some(pc), para_istd);
+        if current_rpr.as_deref() != Some(rpr.as_str()) {
+            flush_instr_run(
+                xml,
+                current_rpr.as_deref(),
+                &mut current_text,
+                flt,
+                &mut normalized,
+            );
+            current_rpr = Some(rpr);
+        }
+        current_text.push(pc.ch);
+    }
+    flush_instr_run(
+        xml,
+        current_rpr.as_deref(),
+        &mut current_text,
+        flt,
+        &mut normalized,
+    );
+}
+
+fn flush_instr_run(
+    xml: &mut String,
+    rpr: Option<&str>,
+    text: &mut String,
+    flt: Option<u8>,
+    normalized: &mut bool,
+) {
+    let Some(rpr) = rpr else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    let chunk = if !*normalized && !text.trim().is_empty() {
+        *normalized = true;
+        normalize_field_instruction(text, flt)
+    } else {
+        std::mem::take(text)
+    };
+    text.clear();
+    let _ = write!(
+        xml,
+        "<w:r>{rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+        escaped(&chunk)
+    );
+}
+
 fn emit_field_result(
     xml: &mut String,
     doc: &DocModel,
-    (inner, sep_pos, instr_slice, result_slice, instr_text): (
-        &[PieceChar],
-        Option<usize>,
-        &[PieceChar],
-        &[PieceChar],
-        &str,
-    ),
+    (inner, sep_pos, result_slice): (&[PieceChar], Option<usize>, &[PieceChar]),
     para_istd: u16,
     state: &mut EmitState,
     in_main_story: bool,
@@ -330,88 +398,58 @@ fn emit_field_result(
             xml,
             "<w:r>{sep_rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>"
         );
-        let body = if result_slice.is_empty() {
-            button_field_display_slice(instr_slice, instr_text).unwrap_or(result_slice)
-        } else {
-            result_slice
-        };
-        emit_inline_body(xml, doc, body, para_istd, state, in_main_story);
-    } else if let Some(display_slice) = button_field_display_slice(instr_slice, instr_text) {
-        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r>");
-        emit_inline_body(xml, doc, display_slice, para_istd, state, in_main_story);
-    } else if instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN")
-        && let Some((selected, props)) = resolve_form_dropdown(doc, instr_slice)
-    {
-        xml.push_str("<w:r><w:fldChar w:fldCharType=\"separate\"/></w:r><w:r>");
-        let base = doc.styles.inherited_toggles(Some(para_istd), props.istd);
-        emit_rpr(xml, &props, &doc.fonts, &doc.styles, base);
-        let _ = write!(
-            xml,
-            "<w:t xml:space=\"preserve\">{}</w:t></w:r>",
-            escaped(&selected)
-        );
+        emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
     }
 }
 
-/// Extracts `field-argument-2` (the formatted display text) from a `MACROBUTTON` or `GOTOBUTTON`
-/// field instruction (`ECMA-376` Part 1 §17.16.5.24 / §17.16.5.33) while preserving per-character
-/// `PieceChar` slices so every run keeps its exact `CHPX` formatting.
-fn button_field_display_slice<'a>(
-    instr_slice: &'a [PieceChar],
-    instr_text: &str,
-) -> Option<&'a [PieceChar]> {
-    let keyword = instr_text
-        .trim_start()
-        .split(|c: char| c.is_whitespace() || c == '\\')
-        .next()?;
-    if !keyword.eq_ignore_ascii_case("MACROBUTTON") && !keyword.eq_ignore_ascii_case("GOTOBUTTON") {
-        return None;
+fn try_emit_form_dropdown(
+    xml: &mut String,
+    doc: &DocModel,
+    (inner, sep_pos, instr_slice, result_slice, instr_text, para_istd): (
+        &[PieceChar],
+        Option<usize>,
+        &[PieceChar],
+        &[PieceChar],
+        &str,
+        u16,
+    ),
+    (begin_rpr, instr_rpr, end_rpr): (&str, &str, &str),
+    state: &mut EmitState,
+    in_main_story: bool,
+) -> bool {
+    if !instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN") {
+        return false;
     }
-    let mut i = skip_ws(instr_slice, 0);
-    i = skip_non_ws(instr_slice, i);
-    i = skip_ws(instr_slice, i);
-    i = skip_field_arg(instr_slice, i)?;
-    let ws_start = i;
-    i = skip_ws(instr_slice, i);
-    if i == ws_start || i >= instr_slice.len() {
-        return None;
-    }
-    instr_slice.get(i..)
-}
-
-fn skip_ws(chars: &[PieceChar], mut i: usize) -> usize {
-    while chars.get(i).is_some_and(|pc| pc.ch.is_whitespace()) {
-        i += 1;
-    }
-    i
-}
-
-fn skip_non_ws(chars: &[PieceChar], mut i: usize) -> usize {
-    while chars.get(i).is_some_and(|pc| !pc.ch.is_whitespace()) {
-        i += 1;
-    }
-    i
-}
-
-fn skip_field_arg(chars: &[PieceChar], i: usize) -> Option<usize> {
-    let first = chars.get(i)?;
-    if first.ch == '"' {
-        let mut j = i + 1;
-        while let Some(pc) = chars.get(j) {
-            if pc.ch == '\\' && j + 1 < chars.len() {
-                j += 2;
-                continue;
-            }
-            j += 1;
-            if pc.ch == '"' {
-                break;
-            }
-        }
-        Some(j)
+    let Some((dd, dd_props)) = resolve_form_dropdown(doc, instr_slice) else {
+        return false;
+    };
+    let mut fallback = String::new();
+    let base = doc.styles.inherited_toggles(Some(para_istd), dd_props.istd);
+    emit_rpr(&mut fallback, &dd_props, &doc.fonts, &doc.styles, base);
+    let code_rpr = if instr_rpr.is_empty() {
+        fallback.as_str()
     } else {
-        let end = skip_non_ws(chars, i);
-        (end > i).then_some(end)
-    }
+        instr_rpr
+    };
+    let tail_rpr = if end_rpr.is_empty() {
+        code_rpr
+    } else {
+        end_rpr
+    };
+    emit_dropdown_field(xml, (begin_rpr, code_rpr), instr_text, &dd);
+    emit_field_result(
+        xml,
+        doc,
+        (inner, sep_pos, result_slice),
+        para_istd,
+        state,
+        in_main_story,
+    );
+    let _ = write!(
+        xml,
+        "<w:r>{tail_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
+    );
+    true
 }
 
 fn try_emit_form_checkbox(
@@ -618,7 +656,41 @@ fn parse_ffdata_checkbox(data: &[u8], start: usize) -> Option<FormCheckBox> {
     })
 }
 
-fn resolve_form_dropdown(doc: &DocModel, instr_slice: &[PieceChar]) -> Option<(String, CharProps)> {
+struct FormDropDown {
+    result: Option<usize>,
+    default: usize,
+    entries: Vec<String>,
+}
+
+fn emit_dropdown_field(
+    xml: &mut String,
+    (begin_rpr, instr_rpr): (&str, &str),
+    instr_text: &str,
+    dd: &FormDropDown,
+) {
+    let _ = write!(
+        xml,
+        "<w:r>{begin_rpr}<w:fldChar w:fldCharType=\"begin\"><w:ffData><w:ddList>"
+    );
+    if let Some(res) = dd.result {
+        let _ = write!(xml, "<w:result w:val=\"{res}\"/>");
+    }
+    let _ = write!(xml, "<w:default w:val=\"{}\"/>", dd.default);
+    for entry in &dd.entries {
+        let _ = write!(xml, "<w:listEntry w:val=\"{}\"/>", escaped(entry));
+    }
+    let _ = write!(
+        xml,
+        "</w:ddList></w:ffData></w:fldChar></w:r>\
+         <w:r>{instr_rpr}<w:instrText xml:space=\"preserve\">{}</w:instrText></w:r>",
+        escaped(instr_text)
+    );
+}
+
+fn resolve_form_dropdown(
+    doc: &DocModel,
+    instr_slice: &[PieceChar],
+) -> Option<(FormDropDown, CharProps)> {
     for &pc in instr_slice {
         if pc.ch != CHAR_INLINE_PIC {
             continue;
@@ -626,14 +698,14 @@ fn resolve_form_dropdown(doc: &DocModel, instr_slice: &[PieceChar]) -> Option<(S
         let p_grp = doc.pieces.piece_grpprl(pc.piece_idx);
         let props = doc.chpx.props_at(pc.fc, p_grp);
         let loc = usize::try_from(props.pic_location?).ok()?;
-        if let Some(selected) = parse_ffdata_dropdown(&doc.data_stream, loc + 68) {
-            return Some((selected, props));
+        if let Some(dd) = parse_ffdata_dropdown(&doc.data_stream, loc + 68) {
+            return Some((dd, props));
         }
     }
     None
 }
 
-fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
+fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<FormDropDown> {
     if read_u32(data, start, "FFData version").ok()? != 0xFFFF_FFFF {
         return None;
     }
@@ -648,28 +720,35 @@ fn parse_ffdata_dropdown(data: &[u8], start: usize) -> Option<String> {
     for _ in 0..5 {
         pos = skip_xstz(data, pos)?; // format, help, stat, entryMcr, exitMcr
     }
-    let target = if i_res == 25 { w_def } else { i_res };
-    read_hsttb_entry(data, pos, target)
+    let entries = read_hsttb_entries(data, pos)?;
+    if entries.is_empty() {
+        return None;
+    }
+    let result = (i_res != 25).then_some(i_res);
+    Some(FormDropDown {
+        result,
+        default: w_def,
+        entries,
+    })
 }
 
-fn read_hsttb_entry(data: &[u8], mut pos: usize, target: usize) -> Option<String> {
+fn read_hsttb_entries(data: &[u8], mut pos: usize) -> Option<Vec<String>> {
     if read_u16(data, pos, "hsttbDropList fExtend").ok()? != 0xFFFF {
         return None;
     }
     let c_data = usize::from(read_u16(data, pos + 2, "hsttbDropList cData").ok()?);
     let cb_extra = usize::from(read_u16(data, pos + 4, "hsttbDropList cbExtra").ok()?);
     pos += 6;
-    for idx in 0..c_data {
+    let mut entries = Vec::with_capacity(c_data);
+    for _ in 0..c_data {
         let cch = usize::from(read_u16(data, pos, "dropList cch").ok()?);
         pos += 2;
         let byte_len = cch.checked_mul(2)?;
         let raw = data.get(pos..pos.checked_add(byte_len)?)?;
         pos += byte_len + cb_extra;
-        if idx == target {
-            return decode_utf16le_exact(raw, cch);
-        }
+        entries.push(decode_utf16le_exact(raw, cch)?);
     }
-    None
+    Some(entries)
 }
 
 fn decode_utf16le_exact(raw: &[u8], cch: usize) -> Option<String> {

@@ -501,6 +501,10 @@ fn resolve_run(fields: &mut Fields, index: usize, run: &mut Run) -> Vec<Run> {
     let after = fields.open_marks();
     run.buffer_only.open += after;
     run.buffer_only.held += before.min(after);
+    run.buffer_only.characters = run
+        .buffer_only
+        .characters
+        .saturating_sub(std::mem::take(&mut fields.shown_code_characters));
     run.buffer_only.characters += std::mem::take(&mut fields.stored_characters);
     // A run that shows a page number or page count that Word computes has the direction
     // of `Updates::result_direction`.
@@ -627,6 +631,9 @@ struct Fields {
     bookmarks: BookmarkNames,
     /// The characters of the stored results that computed values replaced in the current run.
     stored_characters: usize,
+    /// The characters of `MACROBUTTON`/`GOTOBUTTON` field codes that became visible display text
+    /// in the current run (leaving `buffer_only.characters`).
+    shown_code_characters: usize,
     /// How many fields have begun so far.
     begun: usize,
     /// Which fields Word updates in the story when it prints.
@@ -681,14 +688,12 @@ fn merges_format(code: &str) -> bool {
     false
 }
 
-/// Whether content shows as it is inside the open fields `open`: it lies in no field's code
-/// and in no stored result that a computed value replaces.
+/// Whether content shows as it is inside the open fields `open`: it lies in no field's hidden
+/// code and in no stored result that a computed value replaces.
 fn shows(open: &[Field]) -> bool {
-    !open.iter().any(|field| {
-        matches!(
-            field.state,
-            FieldState::Code | FieldState::Pending(_) | FieldState::Replaced
-        )
+    open.iter().all(|field| {
+        matches!(field.state, FieldState::Kept)
+            || (matches!(field.state, FieldState::Code) && field.button.in_display())
     })
 }
 
@@ -700,6 +705,10 @@ struct Field {
     /// The order in which the field begins in its story.
     index: usize,
     state: FieldState,
+    /// Streaming `MACROBUTTON`/`GOTOBUTTON` display-text parser over this field's code.
+    button: field_code::ButtonField,
+    /// Whether this button field has already emitted its opening [`Content::FieldMark`].
+    button_shown: bool,
     /// Whether the field is a check box form field, which shows its box and no result.
     check_box: bool,
     /// The entry that the field shows when it is a drop-down form field.
@@ -761,10 +770,11 @@ impl Field {
         Some(CodeFormat::of(&code.props).with_style(code.style))
     }
 
-    /// The state of the field after its separator: a check box shows no result, a computed
-    /// field waits for its value's place, and any other field keeps its stored result.
+    /// The state of the field after its separator: a check box or button field shows no stored
+    /// result, a computed field waits for its value's place, and any other field keeps its stored
+    /// result.
     fn result_state(&self, value: Option<Content>) -> FieldState {
-        if self.check_box {
+        if self.check_box || self.button.is_button() {
             FieldState::Replaced
         } else {
             value.map_or(FieldState::Kept, |value| {
@@ -831,6 +841,25 @@ impl Field {
     }
 }
 
+fn record_eq_chunk(
+    field: &mut Field,
+    code: &str,
+    run_eq_style: &Option<(Option<String>, RunProps)>,
+) {
+    if eq_field::may_be_eq(&field.code, code) {
+        let (style, props) = run_eq_style
+            .clone()
+            .unwrap_or_else(|| (None, RunProps::default()));
+        field.eq_chunks.push(StyledChunk {
+            text: code.to_owned(),
+            style,
+            props,
+        });
+    } else {
+        field.eq_chunks.clear();
+    }
+}
+
 impl Fields {
     /// The marks of the open fields in Word's text: the start of each, and the separator of
     /// each that is in its result.
@@ -846,12 +875,12 @@ impl Fields {
             .sum()
     }
 
-    /// The innermost open field that is still in its code.
+    /// The innermost open field that is still in its hidden code (not button display text).
     fn coding(&mut self) -> Option<&mut Field> {
         self.open
             .iter_mut()
             .rev()
-            .find(|field| matches!(field.state, FieldState::Code))
+            .find(|field| matches!(field.state, FieldState::Code) && !field.button.in_display())
     }
 
     fn push(&mut self, item: Content, out: &mut Vec<Content>) {
@@ -863,11 +892,20 @@ impl Fields {
         }
         match item {
             Content::FieldBegin => {
+                if let Some(parent) = self
+                    .open
+                    .last_mut()
+                    .filter(|f| matches!(f.state, FieldState::Code))
+                {
+                    parent.button.enter_display();
+                }
                 self.open.push(Field {
                     code: String::new(),
                     parts: Vec::new(),
                     index: self.begun,
                     state: FieldState::Code,
+                    button: field_code::ButtonField::default(),
+                    button_shown: false,
                     check_box: false,
                     drop_down: None,
                     locked: false,
@@ -882,7 +920,7 @@ impl Fields {
             Content::FieldLock => {
                 self.lock();
             }
-            Content::FieldCode(code) => self.code(code),
+            Content::FieldCode(code) => self.code(code, out),
             Content::CheckBox(_) => self.check_box(item, out),
             Content::DropDown(entry) => {
                 if let Some(field) = self.open.last_mut() {
@@ -918,41 +956,55 @@ impl Fields {
     }
 
     /// Adds the text of a field code to the innermost open field when that field is in its
-    /// code, or to the code of an outer field.
-    fn code(&mut self, code: String) {
+    /// code, or to the code of an outer field. For `MACROBUTTON` and `GOTOBUTTON`, the display
+    /// text after argument 1 emits directly into the current run so each code run keeps its own
+    /// formatting.
+    fn code(&mut self, code: String, out: &mut Vec<Content>) {
         let in_own_code = self
             .open
             .last()
             .is_some_and(|field| matches!(field.state, FieldState::Code));
         if in_own_code {
             let run_rtl = self.run_rtl;
-            if let Some(field) = self.open.last_mut() {
-                field.code_rtl = field.code_rtl.or(run_rtl);
-                if field.code_run.is_none()
-                    || (field.code.trim().is_empty() && !code.trim().is_empty())
-                {
-                    field.code_run.clone_from(&self.run_code);
-                }
-                if eq_field::may_be_eq(&field.code, &code) {
-                    let (style, props) = self
-                        .run_eq_style
-                        .clone()
-                        .unwrap_or_else(|| (None, RunProps::default()));
-                    field.eq_chunks.push(StyledChunk {
-                        text: code.clone(),
-                        style,
-                        props,
-                    });
-                } else {
-                    field.eq_chunks.clear();
-                }
-                field.code.push_str(&code);
-                field.parts.push(CodePart::Text(code));
+            let Some(field) = self.open.last_mut() else {
+                return;
+            };
+            field.code_rtl = field.code_rtl.or(run_rtl);
+            if field.code_run.is_none() || (field.code.trim().is_empty() && !code.trim().is_empty())
+            {
+                field.code_run.clone_from(&self.run_code);
+            }
+            record_eq_chunk(field, &code, &self.run_eq_style);
+            let display = field.button.push(&code).map(std::borrow::Cow::into_owned);
+            field.code.push_str(&code);
+            field.parts.push(CodePart::Text(code));
+            if let Some(text) = display {
+                self.emit_button_display(text, out);
             }
         } else if self.in_code() {
             // Some files write the stored result of a field nested in a code as
             // instruction text. It is the nested field's value there.
-            self.code_content(Content::Text(code));
+            self.code_content(Content::Text(code), out);
+        }
+    }
+
+    fn emit_button_display(&mut self, text: String, out: &mut Vec<Content>) {
+        let Some((field, outer)) = self.open.split_last_mut() else {
+            return;
+        };
+        if shows(outer) {
+            if !field.button_shown {
+                field.button_shown = true;
+                out.push(Content::FieldMark);
+            }
+            self.shown_code_characters += text.encode_utf16().count();
+            out.push(Content::Text(text));
+        } else if let Some(outer_coding) = outer
+            .iter_mut()
+            .rev()
+            .find(|f| matches!(f.state, FieldState::Code) && !f.button.in_display())
+        {
+            outer_coding.parts.push(CodePart::Text(text));
         }
     }
 
@@ -974,6 +1026,12 @@ impl Fields {
                     .stored
                     .get(field.index)
                     .is_some_and(|text| !text.is_empty());
+                if field.button.is_button() && stored {
+                    self.stored_characters += self
+                        .stored
+                        .get(field.index)
+                        .map_or(0, |text| text.encode_utf16().count());
+                }
                 let value = field
                     .take_value(&self.stored, (updates, self.saved_date), &self.bookmarks)
                     .filter(|value| updates.updates(value, stored));
@@ -1110,11 +1168,12 @@ impl Fields {
         }
     }
 
-    /// Whether content now lies in the code of an open field, before its separator.
+    /// Whether content now lies in the hidden code of an open field, before its separator (and
+    /// not in the display text of a `MACROBUTTON` or `GOTOBUTTON` field).
     fn in_code(&self) -> bool {
         self.open
             .iter()
-            .any(|field| matches!(field.state, FieldState::Code))
+            .any(|field| matches!(field.state, FieldState::Code) && !field.button.in_display())
     }
 
     /// Shows content of a stored result, or replaces it with a computed value. Content in the
@@ -1127,8 +1186,16 @@ impl Fields {
             out.push(item);
             return;
         }
+        if !matches!(item, Content::Text(_))
+            && let Some(last) = self
+                .open
+                .last_mut()
+                .filter(|f| matches!(f.state, FieldState::Code))
+        {
+            last.button.enter_display();
+        }
         if self.in_code() {
-            self.code_content(item);
+            self.code_content(item, out);
             return;
         }
         let updates = self.updates;
@@ -1166,15 +1233,14 @@ impl Fields {
     /// Takes content that lies in the code of a field. Text of the code itself joins the
     /// code. Inside the stored result of a field nested in the code, the stored text, or the
     /// computed value in its place, becomes part of the outer code.
-    fn code_content(&mut self, item: Content) {
+    fn code_content(&mut self, item: Content, out: &mut Vec<Content>) {
         let Some(last) = self.open.last_mut() else {
             return;
         };
         let part = match &mut last.state {
             FieldState::Code => {
-                if let Content::Text(text) = &item {
-                    last.code.push_str(text);
-                    last.parts.push(CodePart::Text(text.clone()));
+                if let Content::Text(text) = item {
+                    self.code(text, out);
                 }
                 return;
             }
