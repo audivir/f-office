@@ -235,6 +235,21 @@ pub enum UpdateCheckOutcome {
     Available(Box<AvailableUpdate>),
 }
 
+/// Result returned by [`check_managed_update_for_channel`] for OS package-manager installs
+/// (`.deb` / `.rpm`), where `releases.json` is verified without requiring a standalone platform
+/// artifact entry in `manifest.artifacts`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ManagedUpdateCheckOutcome {
+    UpToDate {
+        current_version: String,
+    },
+    Available {
+        version: String,
+        notes: String,
+        notes_url: String,
+    },
+}
+
 /// Pinned 32-byte Ed25519 public key used to verify release manifests and artifact archives.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrustedPublicKey {
@@ -626,19 +641,12 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateErr
 }
 
 /// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against
-/// `config.trusted_key`, enforces `expected_channel`, and checks whether a newer release is
-/// available for `platform_target`.
-///
-/// # Errors
-///
-/// Returns [`UpdateError`] on network, signature, manifest schema, channel mismatch, or platform
-/// errors.
-pub fn check_for_update_for_channel(
-    current_version: &str,
-    platform_target: &str,
+/// `config.trusted_key` and `expected_channel`, returning the parsed manifest plus raw bytes and
+/// hex signature.
+fn fetch_and_verify_manifest_for_channel(
     config: &UpdateConfig,
     expected_channel: Channel,
-) -> Result<UpdateCheckOutcome, UpdateError> {
+) -> Result<(ReleaseManifest, Vec<u8>, String), UpdateError> {
     let manifest_bytes = fetch_url_bytes(&config.manifest_url, MAX_MANIFEST_BYTES)?;
     let sig_bytes = fetch_url_bytes(&config.signature_url, MAX_SIGNATURE_BYTES)?;
     let manifest_signature_hex = String::from_utf8(sig_bytes)
@@ -652,6 +660,25 @@ pub fn check_for_update_for_channel(
         &config.trusted_key,
         expected_channel,
     )?;
+    Ok((manifest, manifest_bytes, manifest_signature_hex))
+}
+
+/// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against
+/// `config.trusted_key`, enforces `expected_channel`, and checks whether a newer release is
+/// available for `platform_target`.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on network, signature, manifest schema, channel mismatch, or platform
+/// errors.
+pub fn check_for_update_for_channel(
+    current_version: &str,
+    platform_target: &str,
+    config: &UpdateConfig,
+    expected_channel: Channel,
+) -> Result<UpdateCheckOutcome, UpdateError> {
+    let (manifest, manifest_bytes, manifest_signature_hex) =
+        fetch_and_verify_manifest_for_channel(config, expected_channel)?;
     if !is_newer_version(current_version, &manifest.version) {
         return Ok(UpdateCheckOutcome::UpToDate {
             current_version: current_version.to_owned(),
@@ -676,6 +703,45 @@ pub fn check_for_update_for_channel(
     })))
 }
 
+/// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` for an OS
+/// package-manager install (`.deb` / `.rpm`), comparing `manifest.version` against
+/// `current_version` and returning release notes WITHOUT requiring a standalone binary artifact
+/// entry in `manifest.artifacts`.
+///
+/// # Errors
+///
+/// Returns [`UpdateError`] on network, signature, manifest schema, or channel mismatch errors.
+pub fn check_managed_update_for_channel(
+    current_version: &str,
+    config: &UpdateConfig,
+    expected_channel: Channel,
+) -> Result<ManagedUpdateCheckOutcome, UpdateError> {
+    let (manifest, _, _) = fetch_and_verify_manifest_for_channel(config, expected_channel)?;
+    if !is_newer_version(current_version, &manifest.version) {
+        return Ok(ManagedUpdateCheckOutcome::UpToDate {
+            current_version: current_version.to_owned(),
+        });
+    }
+    Ok(ManagedUpdateCheckOutcome::Available {
+        version: manifest.version,
+        notes: manifest.notes,
+        notes_url: manifest.notes_url,
+    })
+}
+
+/// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` for an OS
+/// package-manager install on [`Channel::CURRENT`].
+///
+/// # Errors
+///
+/// See [`check_managed_update_for_channel`].
+pub fn check_managed_update(
+    current_version: &str,
+    config: &UpdateConfig,
+) -> Result<ManagedUpdateCheckOutcome, UpdateError> {
+    check_managed_update_for_channel(current_version, config, Channel::CURRENT)
+}
+
 /// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` for
 /// [`Channel::CURRENT`].
 ///
@@ -690,12 +756,8 @@ pub fn check_for_update(
     check_for_update_for_channel(current_version, platform_target, config, Channel::CURRENT)
 }
 
-/// Extracts a verified `.tar.gz` macOS `.app` bundle archive into `staging_dir` using `tar`.
-fn extract_bundle_archive(
-    archive_bytes: &[u8],
-    staging_dir: &Path,
-    expected_bundle: &Path,
-) -> Result<(), UpdateError> {
+/// Extracts a verified `.tar.gz` archive into `staging_dir` using `tar`.
+fn extract_tar_gz(archive_bytes: &[u8], staging_dir: &Path) -> Result<(), UpdateError> {
     let archive_path = staging_dir.join(".verified-update.tar.gz");
     write_atomic(&archive_path, archive_bytes).map_err(|err| UpdateError::Io(err.to_string()))?;
     let output = Command::new("tar")
@@ -713,13 +775,30 @@ fn extract_bundle_archive(
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
         return Err(UpdateError::Io(format!("tar extraction failed: {stderr}")));
     }
-    if !expected_bundle.is_dir() {
-        return Err(UpdateError::Io(format!(
-            "verified archive did not contain expected bundle {}",
-            expected_bundle.display()
-        )));
-    }
     Ok(())
+}
+
+/// Locates the desktop executable file extracted from a standalone Linux `.tar.gz` update archive.
+fn locate_extracted_binary(staging_dir: &Path, target_name: &str) -> Result<PathBuf, UpdateError> {
+    for candidate in [
+        target_name,
+        "f-office-desktop",
+        "f-office-preview-desktop",
+        "f-office-editor",
+    ] {
+        let path = staging_dir.join(candidate);
+        if path.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt as _;
+                let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o755));
+            }
+            return Ok(path);
+        }
+    }
+    Err(UpdateError::Io(format!(
+        "verified archive did not contain desktop executable ({target_name} or f-office-desktop)"
+    )))
 }
 
 /// Resolves the executable to pass `--self-check` to for either a standalone binary or a macOS
@@ -737,24 +816,35 @@ fn probe_executable_for(target: &Path) -> PathBuf {
     target.to_path_buf()
 }
 
-/// Stages either an extracted `.app` bundle (for `.tar.gz` archives / `.app` targets) or a
-/// standalone executable binary into `paths.staged_target` (`<parent>/.<name>.new.noindex`).
+/// Stages either an extracted macOS `.app` bundle, an extracted standalone Linux `.tar.gz`
+/// desktop binary, or a raw standalone executable binary into `paths.staged_target`.
 fn stage_verified_payload(
     paths: &UpdatePaths,
     installed_path: &Path,
     artifact_url: &str,
     artifact_bytes: &[u8],
 ) -> Result<(), UpdateError> {
-    let is_bundle_archive = artifact_url.ends_with(".tar.gz")
-        || installed_path.extension().and_then(|e| e.to_str()) == Some("app");
-    if is_bundle_archive {
+    let is_app_bundle = installed_path.extension().and_then(|e| e.to_str()) == Some("app");
+    let is_tar_gz = artifact_url.ends_with(".tar.gz");
+    if is_app_bundle || is_tar_gz {
         fs::create_dir_all(&paths.staging_dir).map_err(|err| UpdateError::Io(err.to_string()))?;
-        let extracted = paths.staging_dir.join(&paths.target_name);
-        extract_bundle_archive(artifact_bytes, &paths.staging_dir, &extracted)?;
+        extract_tar_gz(artifact_bytes, &paths.staging_dir)?;
+        let extracted = if is_app_bundle {
+            let bundle = paths.staging_dir.join(&paths.target_name);
+            if !bundle.is_dir() {
+                return Err(UpdateError::Io(format!(
+                    "verified archive did not contain expected bundle {}",
+                    bundle.display()
+                )));
+            }
+            bundle
+        } else {
+            locate_extracted_binary(&paths.staging_dir, &paths.target_name)?
+        };
         remove_path_if_exists(&paths.staged_target);
         fs::rename(&extracted, &paths.staged_target).map_err(|err| {
             UpdateError::Io(format!(
-                "could not move extracted bundle to {}: {err}",
+                "could not move extracted update to {}: {err}",
                 paths.staged_target.display()
             ))
         })?;
@@ -961,7 +1051,18 @@ impl UpdatePaths {
                 ))
             })?;
         let staging_dir = parent.join(format!(".{name}.update-staging.noindex"));
-        let staged_target = parent.join(format!(".{name}.new.noindex"));
+        // Keep the `.exe` suffix on Windows so `CreateProcess` can run `--self-check` on the
+        // staged binary before committing the swap.
+        let staged_target = match installed_path.extension().and_then(|e| e.to_str()) {
+            Some(ext) if cfg!(windows) && ext.eq_ignore_ascii_case("exe") => {
+                let stem = installed_path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(name);
+                parent.join(format!(".{stem}.new.noindex.{ext}"))
+            }
+            _ => parent.join(format!(".{name}.new.noindex")),
+        };
         let backup_path = parent.join(format!(".{name}.backup.noindex"));
         let state_path = parent.join(format!(".{name}.update-state.json"));
         let legacy_staging_dir = parent.join(format!(".{name}.update-staging"));
@@ -1229,13 +1330,16 @@ where
     // Atomic swap: move old working version to backup, move `.new.noindex` staged version in.
     write_state(&paths.state_path, SwapPhase::Swapping, &staged.version)?;
     let had_previous = installed_path.exists();
-    if had_previous && let Err(err) = fs::rename(installed_path, &paths.backup_path) {
-        remove_path_if_exists(&paths.staging_dir);
-        remove_path_if_exists(&staged.staged_path);
-        remove_path_if_exists(&paths.state_path);
-        return Err(UpdateError::Io(format!(
-            "could not move current version to backup: {err}"
-        )));
+    if had_previous {
+        remove_path_if_exists(&paths.backup_path);
+        if let Err(err) = fs::rename(installed_path, &paths.backup_path) {
+            remove_path_if_exists(&paths.staging_dir);
+            remove_path_if_exists(&staged.staged_path);
+            remove_path_if_exists(&paths.state_path);
+            return Err(UpdateError::Io(format!(
+                "could not move current version to backup: {err}"
+            )));
+        }
     }
 
     if let Err(err) = fs::rename(&staged.staged_path, installed_path) {

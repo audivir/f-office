@@ -372,9 +372,48 @@ jobs:
             dist/foffice-*.tar.gz
             dist/foffice-*.zip
 
+  verify-updater-cross-platform:
+    name: Verify updater interaction & E2E tests (${{ matrix.os }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.validate.outputs.tag }}
+      - name: Install native Linux GPUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libwayland-dev
+      - name: Ensure Rust toolchain from rust-toolchain.toml
+        run: rustc --version && cargo --version
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            editor -> target
+      - name: Run CLI updater integration tests
+        run: cargo test -p f-office-cli --test updater_integration
+      - name: Run desktop updater interaction & E2E tests
+        run: |
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::updater
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::update_controller
+
   upload-release-assets:
     name: Upload CLI archives and checksums
-    needs: [validate, build-binaries]
+    needs: [validate, verify-updater-cross-platform, build-binaries]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -534,6 +573,18 @@ jobs:
             dist/macos/F-Office.app \
             "dist/macos/F-Office-${VERSION}-arm64.dmg" \
             "dist/macos/F-Office-${VERSION}-macos-aarch64.tar.gz"
+
+      - name: Pre-release smoke test packaged macOS app Check for updates
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          python3 editor/packaging/smoke_update_check.py \
+            --binary dist/macos/F-Office.app/Contents/MacOS/f-office-desktop \
+            --version "${VERSION}" \
+            --target macos-aarch64 \
+            --artifact "dist/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" \
+            --channel stable \
+            --with-window
 
       - name: Clean up ephemeral signing keychain and key material
         if: always()
@@ -743,7 +794,7 @@ jobs:
           echo "fingerprint=${ACTUAL_FPR}" >> "${GITHUB_OUTPUT}"
           echo "Unlocked signing subkey ${ACTUAL_SUBKEY_FPR} for primary key ${ACTUAL_FPR}"
 
-      - name: Build .deb and GPG-signed .rpm (${{ matrix.arch }})
+      - name: Build .deb, GPG-signed .rpm, and standalone tarball (${{ matrix.arch }})
         run: |
           set -euo pipefail
           VERSION="${{ needs.validate.outputs.version }}"
@@ -760,7 +811,20 @@ jobs:
             --public-key "${PUB_ASC}" \
             --out-dir dist/linux \
             --gpg-key "${FPR}" \
-            --gpg-homedir "${GPG_HOME}"
+            --gpg-homedir "${GPG_HOME}" \
+            --tarball
+
+      - name: Pre-release smoke test packaged Linux desktop Check for updates (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          python3 editor/packaging/smoke_update_check.py \
+            --binary editor/target/release/f-office-editor \
+            --version "${VERSION}" \
+            --target "linux-${ARCH}" \
+            --artifact "dist/linux/F-Office-${VERSION}-linux-${ARCH}.tar.gz" \
+            --channel stable
 
       - name: Run clean-container Ubuntu 24.04 & Fedora 41 verification
         run: |
@@ -784,10 +848,11 @@ jobs:
           path: |
             dist/linux/f-office_${{ needs.validate.outputs.version }}_${{ matrix.deb_arch }}.deb
             dist/linux/f-office-${{ needs.validate.outputs.version }}-1.${{ matrix.rpm_arch }}.rpm
+            dist/linux/F-Office-${{ needs.validate.outputs.version }}-linux-${{ matrix.arch }}.tar.gz
 
   publish-desktop-release:
     name: Build merged Linux repos, sign desktop manifest, and publish release assets
-    needs: [validate, build-desktop-macos, build-desktop-linux]
+    needs: [validate, verify-updater-cross-platform, build-desktop-macos, build-desktop-linux]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
@@ -918,6 +983,8 @@ jobs:
           cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE}/"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE}/"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE}/"
           (
             cd "${STAGE}"
             LC_ALL=C sha256sum \
@@ -927,6 +994,8 @@ jobs:
               "f-office_${VERSION}_arm64.deb" \
               "f-office-${VERSION}-1.x86_64.rpm" \
               "f-office-${VERSION}-1.aarch64.rpm" \
+              "F-Office-${VERSION}-linux-x86_64.tar.gz" \
+              "F-Office-${VERSION}-linux-aarch64.tar.gz" \
               > ../SHA256SUMS-desktop.txt
           )
           cat dist/desktop/SHA256SUMS-desktop.txt
@@ -990,7 +1059,9 @@ jobs:
             --out-dir dist/desktop/manifest \
             --notes-url "https://github.com/${{ github.repository }}/releases/tag/${TAG}" \
             --notes-file "${NOTES_PATH}" \
-            --artifact "macos-aarch64=dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-macos-aarch64.tar.gz"
+            --artifact "macos-aarch64=dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-macos-aarch64.tar.gz" \
+            --artifact "linux-x86_64=dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-linux-x86_64.tar.gz" \
+            --artifact "linux-aarch64=dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-linux-aarch64.tar.gz"
 
           printf '%s\n' "${EXPECTED_PUB}" > "${PUB_PATH}"
           python3 editor/packaging/release_manifest.py verify \
@@ -1026,6 +1097,8 @@ jobs:
             "dist/desktop/linux/f-office_${VERSION}_arm64.deb" \
             "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" \
             "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" \
+            "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" \
+            "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" \
             "dist/desktop/SHA256SUMS-desktop.txt" \
             "dist/desktop/manifest/releases.json" \
             "dist/desktop/manifest/releases.json.sig" \
@@ -1063,6 +1136,8 @@ jobs:
           cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_VER}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_VER}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_VER}/"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_VER}/"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_VER}/"
           cp "dist/desktop/SHA256SUMS-desktop.txt" "${STAGE_VER}/SHA256SUMS.txt"
 
           cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_LATEST}/F-Office-arm64.dmg"
@@ -1071,6 +1146,8 @@ jobs:
           cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_LATEST}/f-office_arm64.deb"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_LATEST}/f-office_x86_64.rpm"
           cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_LATEST}/f-office_aarch64.rpm"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-x86_64.tar.gz" "${STAGE_LATEST}/F-Office-linux-x86_64.tar.gz"
+          cp "dist/desktop/linux/F-Office-${VERSION}-linux-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-linux-aarch64.tar.gz"
           (
             cd "${STAGE_LATEST}"
             LC_ALL=C sha256sum \
@@ -1080,6 +1157,8 @@ jobs:
               f-office_arm64.deb \
               f-office_x86_64.rpm \
               f-office_aarch64.rpm \
+              F-Office-linux-x86_64.tar.gz \
+              F-Office-linux-aarch64.tar.gz \
               > SHA256SUMS.txt
           )
 

@@ -2114,7 +2114,7 @@ pub fn apply_agent_bridge_event(event: agent_ipc::AgentBridgeEvent, cx: &mut App
                 });
             });
         } else {
-            hosted.update(cx, |_, cx| cx.notify());
+            cx.notify(hosted.entity_id());
         }
     }
 }
@@ -3793,6 +3793,8 @@ mod tests {
             manager: "apt",
             upgrade_command: "sudo apt update && sudo apt upgrade f-office",
             binary: PathBuf::from("/usr/libexec/f-office-desktop"),
+            latest_version: None,
+            notes: String::new(),
         });
 
         let fonts = f_office_fonts::FontDb::new();

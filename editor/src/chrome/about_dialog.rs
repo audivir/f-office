@@ -138,12 +138,19 @@ impl UpdateStatus {
     pub const fn pill_kind(&self) -> Option<UpdatePillKind> {
         match self {
             Self::ReadyToRestart { .. } => Some(UpdatePillKind::ReadyToRestart),
-            Self::Available { .. } => Some(UpdatePillKind::Available),
+            Self::Available { .. }
+            | Self::ManagedByPackageManager {
+                latest_version: Some(_),
+                ..
+            } => Some(UpdatePillKind::Available),
             Self::Idle
             | Self::Checking
             | Self::UpToDate
             | Self::Downloading { .. }
-            | Self::ManagedByPackageManager { .. }
+            | Self::ManagedByPackageManager {
+                latest_version: None,
+                ..
+            }
             | Self::Error { .. } => None,
         }
     }
@@ -842,9 +849,11 @@ impl EditorShell {
         let palette = ChromeTheme::palette(cx);
         let section_heading: SharedString = match &snapshot.status {
             UpdateStatus::Available { version, .. }
-            | UpdateStatus::ReadyToRestart { version, .. } => {
-                format!("What's New in {version}").into()
-            }
+            | UpdateStatus::ReadyToRestart { version, .. }
+            | UpdateStatus::ManagedByPackageManager {
+                latest_version: Some(version),
+                ..
+            } => format!("What's New in {version}").into(),
             _ => "What's New".into(),
         };
 

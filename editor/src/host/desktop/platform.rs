@@ -20,8 +20,9 @@ use gpui::App;
 use super::dialog;
 use super::print::{launch_print as system_launch_print, write_temp_print_pdf};
 use super::updater::{
-    AvailableUpdate, InstallKind, UpdateCheckOutcome, check_for_update as system_check_for_update,
-    current_install_kind, resolve_update_config,
+    AvailableUpdate, InstallKind, ManagedUpdateCheckOutcome, UpdateCheckOutcome, UpdateConfig,
+    check_for_update as system_check_for_update, check_managed_update, current_install_kind,
+    resolve_update_config,
 };
 
 /// Result of resolving the running installation and checking for a signed desktop update.
@@ -37,6 +38,10 @@ pub enum DesktopUpdateCheck {
         upgrade_command: &'static str,
         /// Managed binary path (for example `/usr/libexec/f-office-desktop`).
         binary: PathBuf,
+        /// Latest newer version discovered in the signed release manifest, if any.
+        latest_version: Option<String>,
+        /// Markdown release notes from the signed manifest for `latest_version`.
+        notes: String,
     },
     /// Self-updatable installation checked against the signed release manifest.
     Checked {
@@ -47,6 +52,55 @@ pub enum DesktopUpdateCheck {
     },
     /// Configuration, network, or signature verification failure message.
     Error(String),
+}
+
+/// Executes a real signed-manifest update check for `install_kind` using `config`.
+///
+/// For OS package-manager installs (`.deb` / `.rpm`), verifies the signed manifest and compares
+/// versions WITHOUT requiring a standalone platform binary entry in `manifest.artifacts`.
+#[must_use]
+pub fn check_for_install_with_config(
+    install_kind: InstallKind,
+    current_version: &str,
+    platform_target: &str,
+    config: &UpdateConfig,
+) -> DesktopUpdateCheck {
+    if let InstallKind::ManagedByPackageManager {
+        manager,
+        upgrade_command,
+        binary,
+    } = install_kind
+    {
+        return match check_managed_update(current_version, config) {
+            Ok(ManagedUpdateCheckOutcome::UpToDate { current_version }) => {
+                DesktopUpdateCheck::Checked {
+                    install_kind: InstallKind::ManagedByPackageManager {
+                        manager,
+                        upgrade_command,
+                        binary,
+                    },
+                    outcome: UpdateCheckOutcome::UpToDate { current_version },
+                }
+            }
+            Ok(ManagedUpdateCheckOutcome::Available { version, notes, .. }) => {
+                DesktopUpdateCheck::ManagedByPackageManager {
+                    manager,
+                    upgrade_command,
+                    binary,
+                    latest_version: Some(version),
+                    notes,
+                }
+            }
+            Err(error) => DesktopUpdateCheck::Error(error.to_string()),
+        };
+    }
+    match system_check_for_update(current_version, platform_target, config) {
+        Ok(outcome) => DesktopUpdateCheck::Checked {
+            install_kind,
+            outcome,
+        },
+        Err(error) => DesktopUpdateCheck::Error(error.to_string()),
+    }
 }
 
 /// Resolved local-folder starting point, home display anchor, and optional sandbox floor for the
@@ -196,29 +250,11 @@ impl DesktopPlatform for SystemDesktopPlatform {
         let Some(install_kind) = current_install_kind() else {
             return DesktopUpdateCheck::MissingInstall;
         };
-        if let InstallKind::ManagedByPackageManager {
-            manager,
-            upgrade_command,
-            binary,
-        } = install_kind
-        {
-            return DesktopUpdateCheck::ManagedByPackageManager {
-                manager,
-                upgrade_command,
-                binary,
-            };
-        }
         let config = match resolve_update_config() {
             Ok(config) => config,
             Err(error) => return DesktopUpdateCheck::Error(error.to_string()),
         };
-        match system_check_for_update(current_version, platform_target, &config) {
-            Ok(outcome) => DesktopUpdateCheck::Checked {
-                install_kind,
-                outcome,
-            },
-            Err(error) => DesktopUpdateCheck::Error(error.to_string()),
-        }
+        check_for_install_with_config(install_kind, current_version, platform_target, &config)
     }
 
     fn browse_config(&self, active_doc_path: Option<&Path>) -> BrowseConfig {
@@ -272,6 +308,16 @@ pub enum TempUpdateBehavior {
         upgrade_command: &'static str,
         /// Binary path shown in the prompt.
         binary: PathBuf,
+        /// Optional newer version discovered from a manifest.
+        latest_version: Option<String>,
+        /// Optional Markdown release notes for `latest_version`.
+        notes: String,
+    },
+    /// Run a real signed-manifest HTTP update check against `config` for `install_kind` (used for
+    /// offline localhost server interaction & E2E tests without touching process env vars).
+    LiveConfig {
+        install_kind: InstallKind,
+        config: UpdateConfig,
     },
     /// Report a deterministic update-check failure message.
     Error(String),
@@ -540,11 +586,24 @@ impl DesktopPlatform for TempDesktopPlatform {
                 manager,
                 upgrade_command,
                 binary,
+                latest_version,
+                notes,
             } => DesktopUpdateCheck::ManagedByPackageManager {
                 manager,
                 upgrade_command,
                 binary,
+                latest_version,
+                notes,
             },
+            TempUpdateBehavior::LiveConfig {
+                install_kind,
+                config,
+            } => check_for_install_with_config(
+                install_kind,
+                current_version,
+                platform_target,
+                &config,
+            ),
             TempUpdateBehavior::Error(message) => DesktopUpdateCheck::Error(message),
         }
     }

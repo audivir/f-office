@@ -29,8 +29,12 @@ fn main() -> anyhow::Result<()> {
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {
         return screenshot(args.get(pos + 1));
     }
+    let smoke_update_check = args.iter().any(|a| a == "--smoke-update-check");
     if let Some(smoke_path) = parse_smoke_arg(&args)? {
-        return run_smoke(&smoke_path);
+        return run_smoke(&smoke_path, smoke_update_check);
+    }
+    if smoke_update_check {
+        return run_standalone_update_smoke();
     }
 
     // Repair any interrupted desktop update staging/swap artifacts before opening windows.
@@ -252,19 +256,59 @@ fn has_display() -> bool {
     }
 }
 
-/// Runs `--smoke <file.docx>`: opens the file on the real desktop startup path, waits for the
-/// first page to draw, and quits cleanly with exit code 0. Uses the headless renderer when no
-/// display server is present on Unix.
+/// Runs `--smoke <file.docx>` (and optional `--smoke-update-check`): opens the file on the real
+/// desktop startup path, waits for the first page to draw, optionally exercises the real
+/// `Check for updates…` menu dispatch inside `HostedView` (against `F_OFFICE_UPDATE_MANIFEST_URL`
+/// / `F_OFFICE_UPDATE_PUBKEY_HEX`), and quits cleanly with exit code 0.
 #[cfg(not(target_family = "wasm"))]
-fn run_smoke(path: &std::path::Path) -> anyhow::Result<()> {
+fn run_smoke(path: &std::path::Path, smoke_update_check: bool) -> anyhow::Result<()> {
     if !has_display() {
         let pages = run_smoke_headless(path)?;
+        if smoke_update_check {
+            run_standalone_update_smoke()?;
+        }
         println!("smoke ok: {} ({pages} page(s))", path.display());
         return Ok(());
     }
-    let pages = run_smoke_desktop(path)?;
+    let pages = run_smoke_desktop(path, smoke_update_check)?;
     println!("smoke ok: {} ({pages} page(s))", path.display());
     Ok(())
+}
+
+/// Exercises the real desktop signed-manifest update check (`SystemDesktopPlatform`) without
+/// requiring a graphical display server (used by headless Linux pre-release smoke gates).
+#[cfg(not(target_family = "wasm"))]
+fn run_standalone_update_smoke() -> anyhow::Result<()> {
+    use f_office_editor::channel::APP_VERSION;
+    use f_office_editor::host::desktop::platform::{
+        DesktopPlatform as _, DesktopUpdateCheck, SystemDesktopPlatform,
+    };
+    use f_office_editor::host::desktop::updater::current_platform_target;
+
+    let target = current_platform_target();
+    let result = SystemDesktopPlatform.check_for_update(APP_VERSION, &target);
+    match result {
+        DesktopUpdateCheck::Checked { outcome, .. } => {
+            println!("smoke update check ok ({target}): {outcome:?}");
+            Ok(())
+        }
+        DesktopUpdateCheck::ManagedByPackageManager {
+            manager,
+            latest_version,
+            ..
+        } => {
+            println!(
+                "smoke update check ok ({target}, managed by {manager}, latest={latest_version:?})"
+            );
+            Ok(())
+        }
+        DesktopUpdateCheck::MissingInstall => {
+            anyhow::bail!("smoke update check failed: could not locate running executable")
+        }
+        DesktopUpdateCheck::Error(err) => {
+            anyhow::bail!("smoke update check failed: {err}")
+        }
+    }
 }
 
 /// Runs the headless smoke check using GPUI's software/headless renderer.
@@ -283,11 +327,14 @@ fn run_smoke_headless(_: &std::path::Path) -> anyhow::Result<usize> {
 
 /// Runs `--smoke <file.docx>` on the real native desktop GPUI application loop.
 #[cfg(not(target_family = "wasm"))]
-fn run_smoke_desktop(path: &std::path::Path) -> anyhow::Result<usize> {
+fn run_smoke_desktop(path: &std::path::Path, smoke_update_check: bool) -> anyhow::Result<usize> {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use anyhow::Context as _;
+    use f_office_editor::host::desktop::config::DesktopConfigStore;
+    use f_office_editor::host::desktop::platform::SystemDesktopPlatform;
+    use f_office_editor::host::desktop::update_controller::ensure_update_global;
     use futures::future::{Either, select};
 
     let bytes = std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))?;
@@ -299,6 +346,14 @@ fn run_smoke_desktop(path: &std::path::Path) -> anyhow::Result<usize> {
     let app = gpui_platform::application().with_assets(f_office_editor::chrome::icons::IconAssets);
     app.run(move |cx| {
         f_office_editor::host::desktop::init_desktop_app(cx);
+        if smoke_update_check {
+            ensure_update_global(
+                DesktopConfigStore::ephemeral(),
+                Arc::new(SystemDesktopPlatform),
+                false,
+                cx,
+            );
+        }
         let (first_frame_tx, first_frame_rx) = futures::channel::oneshot::channel::<()>();
         let opened = f_office_editor::host::desktop::open_smoke_window(
             &fonts,
@@ -315,9 +370,12 @@ fn run_smoke_desktop(path: &std::path::Path) -> anyhow::Result<usize> {
                 let outcome = Arc::clone(&outcome_in_app);
                 cx.spawn(async move |cx| {
                     let result = match window_task.await {
-                        Ok(_window) => {
+                        Ok(window_handle) => {
                             let timer = cx.background_executor().timer(Duration::from_secs(30));
                             match select(first_frame_rx, timer).await {
+                                Either::Left((Ok(()), _)) if smoke_update_check => {
+                                    smoke_check_updates_in_window(window_handle, pages, cx).await
+                                }
                                 Either::Left((Ok(()), _)) => Ok(pages),
                                 Either::Left((Err(_), _)) => Err(anyhow::anyhow!(
                                     "smoke window closed before first page drew"
@@ -351,6 +409,57 @@ fn run_smoke_desktop(path: &std::path::Path) -> anyhow::Result<usize> {
         .map_err(|_| anyhow::anyhow!("smoke outcome lock poisoned"))?
         .take();
     result.unwrap_or_else(|| Err(anyhow::anyhow!("smoke check exited without completing")))
+}
+
+/// Dispatches `Help -> Check for updates…` inside the open smoke window's `EditorShell` /
+/// `HostedView` lease and waits for the check to complete cleanly without crashing or erroring.
+#[cfg(not(target_family = "wasm"))]
+async fn smoke_check_updates_in_window(
+    window_handle: gpui::WindowHandle<f_office_editor::chrome::EditorShell>,
+    pages: usize,
+    cx: &mut gpui::AsyncApp,
+) -> anyhow::Result<usize> {
+    use std::time::{Duration, Instant};
+
+    use f_office_editor::chrome::UpdateStatus;
+    use f_office_editor::chrome::command::Command as ChromeCommand;
+    use f_office_editor::host::desktop::update_controller::DesktopUpdateGlobal;
+    use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
+
+    window_handle
+        .update(cx, |shell, window, cx| {
+            shell.run(
+                ChromeCommand::Custom(gpui::SharedString::new_static(CHECK_FOR_UPDATES_ITEM_ID)),
+                window,
+                cx,
+            );
+        })
+        .map_err(|err| anyhow::anyhow!("failed to dispatch Check for updates: {err}"))?;
+
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let (in_flight, status) = cx.update(|cx| {
+            let global = cx.global::<DesktopUpdateGlobal>();
+            (global.is_in_flight(), global.status().clone())
+        });
+        if !in_flight {
+            return match status {
+                UpdateStatus::Error { message } => {
+                    Err(anyhow::anyhow!("smoke update check failed: {message}"))
+                }
+                status => {
+                    println!("smoke update check ok: {status:?}");
+                    Ok(pages)
+                }
+            };
+        }
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out waiting for smoke update check");
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(25))
+            .await;
+    }
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

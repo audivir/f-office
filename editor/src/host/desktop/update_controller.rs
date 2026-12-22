@@ -37,6 +37,7 @@ pub struct DesktopUpdateGlobal {
     status: UpdateStatus,
     available: Option<(InstallKind, Box<AvailableUpdate>)>,
     staged: Option<(InstallKind, StagedUpdate)>,
+    managed_notes: Option<(String, String)>,
     relaunch_on_quit: bool,
     in_flight: bool,
     state_path: Option<PathBuf>,
@@ -84,6 +85,7 @@ impl DesktopUpdateGlobal {
             status: initial_status,
             available: None,
             staged: None,
+            managed_notes: None,
             relaunch_on_quit: false,
             in_flight: false,
             state_path,
@@ -98,6 +100,18 @@ impl DesktopUpdateGlobal {
     #[must_use]
     pub fn status(&self) -> &UpdateStatus {
         &self.status
+    }
+
+    /// Whether an update check or download/staging task is currently in flight.
+    #[must_use]
+    pub const fn is_in_flight(&self) -> bool {
+        self.in_flight
+    }
+
+    /// Returns whether a staged update is queued to relaunch after quitting.
+    #[must_use]
+    pub const fn will_relaunch_on_quit(&self) -> bool {
+        self.relaunch_on_quit
     }
 
     /// Returns the persisted [`UpdateMode`].
@@ -151,6 +165,21 @@ impl DesktopUpdateGlobal {
             UpdateStatus::Available { version, notes }
             | UpdateStatus::ReadyToRestart { version, notes } => {
                 if let Some(incoming) = parse_single_release_notes(version.as_ref(), notes.as_ref())
+                {
+                    return vec![incoming];
+                }
+                if let Some(found) = merged.iter().find(|r| r.version == *version) {
+                    return vec![found.clone()];
+                }
+                self.launch.range(merged)
+            }
+            UpdateStatus::ManagedByPackageManager {
+                latest_version: Some(version),
+                ..
+            } => {
+                if let Some((ver, notes)) = &self.managed_notes
+                    && ver == version.as_ref()
+                    && let Some(incoming) = parse_single_release_notes(ver, notes)
                 {
                     return vec![incoming];
                 }
@@ -223,18 +252,23 @@ pub fn ensure_update_global(
 
 /// Notifies all open desktop windows so the quiet header pill and any open About & Updates dialog
 /// re-render immediately after an update state transition.
+///
+/// Uses `cx.notify(entity_id)` directly instead of `hosted.update(cx, ...)` so notifying open
+/// windows is always re-entrancy-safe even when invoked synchronously from inside an already-leased
+/// `HostedView` update (for example clicking *Check for updates*, *Download*, or changing
+/// `UpdateMode`).
 pub fn notify_desktop_windows(cx: &mut App) {
     if !cx.has_global::<DesktopWindows>() {
         return;
     }
-    let hosted_list: Vec<_> = cx
+    let ids: Vec<gpui::EntityId> = cx
         .global::<DesktopWindows>()
         .entries
         .iter()
-        .filter_map(|entry| entry.hosted.upgrade())
+        .filter_map(|entry| entry.hosted.upgrade().map(|hosted| hosted.entity_id()))
         .collect();
-    for hosted in hosted_list {
-        hosted.update(cx, |_, cx| cx.notify());
+    for id in ids {
+        cx.notify(id);
     }
 }
 
@@ -332,13 +366,23 @@ pub fn trigger_update_check(manual: bool, cx: &mut App) {
                 DesktopUpdateCheck::ManagedByPackageManager {
                     manager,
                     upgrade_command,
+                    latest_version,
+                    notes,
                     ..
                 } => {
                     global.in_flight = false;
+                    if let Some(ref ver) = latest_version {
+                        if let Some(cache_path) = global.cache_path.as_deref() {
+                            let _ = upsert_cached_notes_at(cache_path, ver, &notes);
+                        }
+                        global.managed_notes = Some((ver.clone(), notes));
+                    } else {
+                        global.managed_notes = None;
+                    }
                     global.status = UpdateStatus::ManagedByPackageManager {
                         manager: SharedString::new_static(manager),
                         upgrade_command: SharedString::new_static(upgrade_command),
-                        latest_version: None,
+                        latest_version: latest_version.map(SharedString::from),
                     };
                     None
                 }

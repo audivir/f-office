@@ -48,18 +48,39 @@ jobs:
       - run: cargo test -p f-office-docs --features datagen
 
   updater-cross-platform:
-    name: Updater integration tests (${{ matrix.os }})
+    name: Updater integration & desktop E2E tests (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04, macos-15, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install native Linux GPUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libfontconfig1-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            libxcb1-dev \
+            libwayland-dev
       - name: Ensure Rust toolchain from rust-toolchain.toml
         run: rustc --version && cargo --version
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p f-office-cli --test updater_integration
+        with:
+          workspaces: |
+            . -> target
+            editor -> target
+      - name: Run CLI updater integration tests
+        run: cargo test -p f-office-cli --test updater_integration
+      - name: Run desktop updater interaction & cross-platform E2E tests
+        run: |
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --test desktop_updater_interaction --test desktop_updater_e2e
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::updater
+          cargo test --manifest-path editor/Cargo.toml --config editor/.cargo/config.toml --lib host::desktop::update_controller
 
   wasm-and-npm:
     name: WebAssembly and @f-office npm packages

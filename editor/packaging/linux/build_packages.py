@@ -955,6 +955,35 @@ def verify_rpm_signature(rpm_path: Path, keyring_path: Path) -> None:
                 raise ValueError(f"RPM {label} GPG signature verification failed: {stderr}")
 
 
+def build_tarball(
+    binary_path: Path,
+    version: str,
+    arch: str,
+    out_path: Path,
+    *,
+    channel: str = "stable",
+) -> Path:
+    """Builds a deterministic standalone Linux desktop `.tar.gz` archive for self-updates."""
+    normalize_version(version)
+    if arch not in RPM_ARCH_MAP:
+        raise ValueError(f"unsupported Linux architecture: {arch!r}")
+    spec = _CHANNELS.load_channel(channel)
+    binary_data = binary_path.read_bytes()
+    if not binary_data:
+        raise ValueError(f"binary is empty: {binary_path}")
+    bin_name = Path(spec.linux_desktop_bin).name
+    entries: list[tuple[str, bytes, int]] = [(bin_name, binary_data, 0o755)]
+    repo_root = ASSETS_DIR.parent.parent.parent
+    for doc_name in ("LICENSE", "NOTICE", "README.md"):
+        doc_path = repo_root / doc_name
+        if doc_path.is_file():
+            entries.append((doc_name, doc_path.read_bytes(), 0o644))
+    archive_bytes = _make_tar_gz(entries, source_date_epoch())
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(archive_bytes)
+    return out_path
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path, help="Compiled f-office desktop binary")
@@ -982,16 +1011,21 @@ def main() -> int:
     parser.add_argument("--gpg-homedir", type=Path, default=None, help="Optional GNUPGHOME directory")
     parser.add_argument(
         "--format",
-        choices=("both", "deb", "rpm"),
+        choices=("both", "deb", "rpm", "tarball", "all"),
         default="both",
         help="Package format(s) to build",
+    )
+    parser.add_argument(
+        "--tarball",
+        action="store_true",
+        help="Also emit standalone Linux desktop updater tarball (<prefix>-<ver>-linux-<arch>.tar.gz)",
     )
     args = parser.parse_args()
 
     spec = _CHANNELS.load_channel(args.channel)
     ver = normalize_version(args.version)
     pkg_ver = ver.replace("-", "~")
-    if args.format in ("both", "deb"):
+    if args.format in ("both", "all", "deb"):
         deb_arch = DEB_ARCH_MAP[args.arch]
         deb_out = args.out_dir / f"{spec.linux_package}_{pkg_ver}_{deb_arch}.deb"
         build_deb(
@@ -1006,7 +1040,7 @@ def main() -> int:
         )
         print(f"built {deb_out}")
 
-    if args.format in ("both", "rpm"):
+    if args.format in ("both", "all", "rpm"):
         rpm_arch = RPM_ARCH_MAP[args.arch][0]
         rpm_out = args.out_dir / f"{spec.linux_package}-{pkg_ver}-{args.release}.{rpm_arch}.rpm"
         build_rpm(
@@ -1024,6 +1058,18 @@ def main() -> int:
             gpg_homedir=args.gpg_homedir,
         )
         print(f"built {rpm_out}")
+
+    if args.tarball or args.format in ("tarball", "all"):
+        tar_arch = RPM_ARCH_MAP[args.arch][0]
+        tar_out = args.out_dir / f"{spec.macos_dmg_prefix}-{ver}-linux-{tar_arch}.tar.gz"
+        build_tarball(
+            args.binary,
+            ver,
+            tar_arch,
+            tar_out,
+            channel=spec.id,
+        )
+        print(f"built {tar_out}")
 
     return 0
 

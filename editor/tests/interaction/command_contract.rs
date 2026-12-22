@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use f_office_docx::Target;
 use f_office_docx::package_check::PackageCheck;
+use f_office_editor::chrome::UpdateStatus;
 use f_office_editor::chrome::browser_keys::KeyHost;
 use f_office_editor::chrome::command::Command;
 use f_office_editor::chrome::command_table::{
@@ -30,7 +31,8 @@ use f_office_editor::contract::{
 use f_office_editor::doc::load_native_system_fonts;
 use f_office_editor::host::desktop::platform::TempUpdateBehavior;
 use f_office_editor::host::desktop::redline::COMPARE_DOCUMENTS_ITEM_ID;
-use f_office_editor::host::desktop::updater::CHECK_FOR_UPDATES_ITEM_ID;
+use f_office_editor::host::desktop::update_controller::DesktopUpdateGlobal;
+use f_office_editor::host::desktop::updater::{CHECK_FOR_UPDATES_ITEM_ID, WHATS_NEW_ITEM_ID};
 use f_office_editor::host::{AppHost, HostedView, font_families, hosted_view, open_document};
 use f_office_editor::view::{EditorView, INPUT_SHORTCUTS, KeyAction, PageMenuItem, editing_key};
 use f_office_fonts::FontDb;
@@ -835,6 +837,7 @@ struct DesktopShellSnapshot {
     update_checks: usize,
     windows: usize,
     pending_prompt: bool,
+    about_dialog_open: bool,
 }
 
 fn desktop_snapshot(
@@ -850,6 +853,9 @@ fn desktop_snapshot(
         )
     });
     let sync_status = rig.hosted.read_with(cx, |h, _| h.host().sync_status());
+    let about_dialog_open = rig
+        .shell
+        .read_with(cx, |shell, _| shell.about_dialog_open());
     let plat = rig.platform.snapshot();
     DesktopShellSnapshot {
         revision,
@@ -868,6 +874,7 @@ fn desktop_snapshot(
         update_checks: plat.update_checks.len(),
         windows: cx.windows().len(),
         pending_prompt: cx.has_pending_prompt(),
+        about_dialog_open,
     }
 }
 
@@ -1013,8 +1020,18 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
                 row.id
             );
         } else if matches!(row.command, Command::Host(HostAction::About)) {
-            assert!(cx.has_pending_prompt(), "About must open info prompt");
-            assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+            assert!(
+                rig.shell
+                    .read_with(cx, |shell, _| shell.about_dialog_open()),
+                "About must open the in-app About & Updates dialog"
+            );
+            cx.simulate_keystrokes("escape");
+            rig.drain(cx);
+            assert!(
+                !rig.shell
+                    .read_with(cx, |shell, _| shell.about_dialog_open()),
+                "Escape must close the in-app About & Updates dialog"
+            );
         }
         let _ = rig.dismiss_prompts(cx, "OK");
         let _ = rig.close_extra_windows(cx);
@@ -1280,8 +1297,22 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
         rig.platform.snapshot().update_checks.len(),
         updates_before + 1
     );
-    assert!(cx.has_pending_prompt(), "Up-to-date update prompt shown");
-    assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+    assert!(
+        rig.shell
+            .read_with(cx, |shell, _| shell.about_dialog_open()),
+        "Check for updates must open the in-app About & Updates dialog"
+    );
+    assert!(
+        cx.update(|_, cx| {
+            matches!(
+                cx.global::<DesktopUpdateGlobal>().status(),
+                UpdateStatus::UpToDate
+            )
+        }),
+        "Up-to-date update status recorded"
+    );
+    cx.simulate_keystrokes("escape");
+    rig.drain(cx);
 
     // Also verify package-manager-managed update path via TempDesktopPlatform.
     rig.platform
@@ -1289,6 +1320,8 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
             manager: "apt",
             upgrade_command: "sudo apt update && sudo apt upgrade f-office",
             binary: std::path::PathBuf::from("/usr/libexec/f-office-desktop"),
+            latest_version: Some("99.0.0".to_owned()),
+            notes: "- Package update".to_owned(),
         });
     cx.update(|window, cx| {
         rig.shell.update(cx, |shell, cx| {
@@ -1300,11 +1333,50 @@ fn desktop_macos_command_contract_and_100_percent_coverage_gate(cx: &mut TestApp
         });
     });
     rig.drain(cx);
-    assert!(cx.has_pending_prompt(), "Managed apt update prompt shown");
-    assert_eq!(rig.dismiss_prompts(cx, "OK"), 1);
+    assert!(
+        rig.shell
+            .read_with(cx, |shell, _| shell.about_dialog_open()),
+        "Managed apt update check must open the in-app About & Updates dialog"
+    );
+    assert!(
+        cx.update(|_, cx| {
+            matches!(
+                cx.global::<DesktopUpdateGlobal>().status(),
+                UpdateStatus::ManagedByPackageManager { manager, .. } if manager.as_ref() == "apt"
+            )
+        }),
+        "Managed apt update status recorded"
+    );
+    cx.simulate_keystrokes("escape");
+    rig.drain(cx);
     rig.platform
         .set_update_behavior(TempUpdateBehavior::UpToDate);
     reached_custom_ids.insert(CHECK_FOR_UPDATES_ITEM_ID.to_owned());
+
+    // Also verify What's New custom menu item opens the About & Updates dialog.
+    cx.update(|window, cx| {
+        rig.shell.update(cx, |shell, cx| {
+            shell.run(
+                Command::Custom(SharedString::from(WHATS_NEW_ITEM_ID)),
+                window,
+                cx,
+            );
+        });
+    });
+    rig.drain(cx);
+    assert!(
+        rig.shell
+            .read_with(cx, |shell, _| shell.about_dialog_open()),
+        "What's New must open the in-app About & Updates dialog"
+    );
+    cx.simulate_keystrokes("escape");
+    rig.drain(cx);
+    assert!(
+        !rig.shell
+            .read_with(cx, |shell, _| shell.about_dialog_open()),
+        "Escape must close the What's New dialog"
+    );
+    reached_custom_ids.insert(WHATS_NEW_ITEM_ID.to_owned());
 
     // 6. `HostAction::OpenUrl` via hyperlink PageMenuItem::OpenLink.
     rig.reset_document(cx, &linked("click here", 0..5, "https://example.com"));
