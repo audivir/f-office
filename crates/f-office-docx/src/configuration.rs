@@ -48,6 +48,11 @@ pub struct Configuration {
     /// such as `"en"`, `"de"`, `"it"`). When unset, the target profile's default set applies.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proofing_languages: Option<BTreeSet<String>>,
+    /// Whether a print with all markup shows tracked changes of formatting in balloons. With
+    /// `false`, the text shows them alone, as with Word's choice "Show All Revisions Inline".
+    /// When unset, the target decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format_balloons: Option<bool>,
     /// The fonts of Word's machine and of this computer.
     #[serde(default, skip_serializing_if = "is_default")]
     pub fonts: Fonts,
@@ -321,7 +326,7 @@ type Keys = Vec<String>;
 
 /// The keys of the configuration in the order of its fields: each the path of a value, or of a
 /// table of values by family name, such as `fonts.installed`.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 11] = [
     "target",
     "printer.dots_per_inch",
     "printer.page_offset",
@@ -330,6 +335,7 @@ const KEYS: [&str; 10] = [
     "zone_minutes",
     "number_separators",
     "proofing_languages",
+    "format_balloons",
     "fonts.installed",
     "fonts.use",
 ];

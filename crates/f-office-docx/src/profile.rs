@@ -713,7 +713,14 @@ impl Profile {
     ) -> Result<Self, Error> {
         let own = &merged.layer;
         let (layout, writer) = (&own.layout, &own.writer);
-        let quirks = quirks(own)?;
+        let mut quirks = quirks(own)?;
+        if let Some(shown) = own.configuration.format_balloons {
+            quirks.format_balloons = if shown {
+                crate::quirks::FormatBalloons::Shown
+            } else {
+                crate::quirks::FormatBalloons::Hidden
+            };
+        }
         let printer = own.configuration.printer;
         let dots = printer
             .dots_per_inch

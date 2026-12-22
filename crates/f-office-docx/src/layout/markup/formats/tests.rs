@@ -14,13 +14,22 @@ fn changed_run(rpr: &str, author: &str, text: &str) -> String {
 /// of `FormatBalloons` or else the target's own: the white boxes, square or round, which no
 /// other item of these pages draws.
 fn balloons(body: &str, target: crate::Target, variant: Option<&str>) -> usize {
-    let bytes = crate::testing::docx(body).zip().unwrap();
-    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let overrides = variant.map_or_else(crate::profile::Overrides::default, |variant| {
         crate::profile::Overrides::default().with_quirk("FormatBalloons", variant)
     });
+    balloons_with(body, crate::Configuration::of(target), overrides)
+}
+
+/// The number of those balloons with `configuration` and `overrides`.
+fn balloons_with(
+    body: &str,
+    configuration: crate::Configuration,
+    overrides: crate::profile::Overrides,
+) -> usize {
+    let bytes = crate::testing::docx(body).zip().unwrap();
+    let package = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
     let options = crate::Options {
-        configuration: crate::Configuration::of(target),
+        configuration,
         overrides,
         markup_mode: crate::revisions::MarkupMode::AllMarkup,
         ..crate::Options::default()
@@ -85,5 +94,24 @@ fn shows_no_balloon_for_the_change_of_removed_text() {
     );
     for target in crate::Target::all() {
         assert_eq!(balloons(&body, target, Some("Shown")), 0, "{target:?}");
+    }
+}
+
+#[test]
+fn shows_balloons_as_the_configuration_says_before_the_target() {
+    let body = format!("<w:p>{}</w:p>", changed_run("<w:b/>", "Ann", "bold"));
+    for target in crate::Target::all() {
+        for (shown, count) in [(true, 1), (false, 0)] {
+            let configuration = crate::Configuration {
+                format_balloons: Some(shown),
+                ..crate::Configuration::of(target)
+            };
+            let overrides = crate::profile::Overrides::default();
+            assert_eq!(
+                balloons_with(&body, configuration, overrides),
+                count,
+                "{target:?}"
+            );
+        }
     }
 }

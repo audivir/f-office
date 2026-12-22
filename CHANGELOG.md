@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Formatting changes without balloons**: `format_balloons = false` (`--set format_balloons=false`) prints tracked changes of formatting without their "Formatted:" balloons, as Word does with "Show All Revisions Inline".
+
 ### Fixed
 
 - **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column, and cuts pictures on that line off at the top margin.
