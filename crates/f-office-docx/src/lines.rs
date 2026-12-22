@@ -1328,6 +1328,18 @@ impl ShrinkCap {
         }
     }
 
+    /// Visible width of `word` (excluding trailing spaces unless `keep_trailing_spaces`, and
+    /// excluding any trailing East Asian automatic space) for pre-mode-15 reach caps where the
+    /// line before `word` ends in trailing spaces or an inline atomic object.
+    fn reach_visible(word: &[Piece], keep_trailing_spaces: bool) -> Option<Length> {
+        let pieces = Self::reach_pieces(word, keep_trailing_spaces)?;
+        let last_auto = match pieces.last() {
+            Some(Piece::Glyph(g)) => g.trailing_auto_space,
+            _ => Length::ZERO,
+        };
+        Some(pieces.iter().map(advance).sum::<Length>() - last_auto)
+    }
+
     fn reach(
         self,
         word: &[Piece],
@@ -3825,10 +3837,13 @@ impl Breaker<'_> {
 
     /// Pre-mode-15 (`ShrinkCap::Line`) reach cap for `word` after the pieces already placed on the
     /// line: when trailing space(s) precede `word`, the line before those spaces must fit within
-    /// the line width (`trailing_spaces + visible_word_width`); when `word` continues a
-    /// non-`FullWidthCell` compound across an East Asian-slot symbol already placed on the line
-    /// (such as `≥` before `28`), measures the combined compound (`≥28`); otherwise
-    /// [`ShrinkCap::Line`] uses half the preceding piece's advance for a single non-hanging glyph.
+    /// the line width (`trailing_spaces + visible_word_width`); when an inline atomic object
+    /// (inline drawing/object, check box, rule, phonetic guide, `EQ` field, equation, `w:fitText`,
+    /// or upright horizontal run) precedes `word`, the line before `word` must fit within the line
+    /// width (`visible_word_width`); when `word` continues a non-`FullWidthCell` compound across
+    /// an East Asian-slot symbol already placed on the line (such as `≥` before `28`), measures
+    /// the combined compound (`≥28`); otherwise [`ShrinkCap::Line`] uses half the preceding
+    /// piece's advance for a single non-hanging glyph.
     fn line_cap_reach(&self, word: &[Piece], reach_em: Length, place: WordPlace) -> Option<Length> {
         let keep_trailing_spaces = place == WordPlace::BeforeHang;
         let trailing_spaces: Length = self
@@ -3840,27 +3855,25 @@ impl Breaker<'_> {
             .map(|p| p.advance)
             .sum();
         if trailing_spaces > Length::ZERO {
-            let pieces = ShrinkCap::reach_pieces(word, keep_trailing_spaces)?;
-            let last_auto = match pieces.last() {
-                Some(Piece::Glyph(g)) => g.trailing_auto_space,
-                _ => Length::ZERO,
-            };
-            let visible: Length = pieces.iter().map(advance).sum::<Length>() - last_auto;
-            return Some(trailing_spaces + visible);
+            return ShrinkCap::reach_visible(word, keep_trailing_spaces)
+                .map(|visible| trailing_spaces + visible);
         }
-        if let Some(combined) = self.ea_symbol_combined_token(word) {
-            return ShrinkCap::Line.reach(&combined, reach_em, None, keep_trailing_spaces);
-        }
-        let prev_half = self
+        let prev = self
             .line
             .placed
             .iter()
             .rev()
-            .find(|p| p.advance > Length::ZERO)
-            .and_then(|p| match p.piece {
-                Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..) => None,
-                _ => Some(p.advance.div_toward_zero(2)),
-            });
+            .find(|p| p.advance > Length::ZERO);
+        if prev.is_some_and(|p| is_inline_object_piece(&p.piece)) {
+            return ShrinkCap::reach_visible(word, keep_trailing_spaces);
+        }
+        if let Some(combined) = self.ea_symbol_combined_token(word) {
+            return ShrinkCap::Line.reach(&combined, reach_em, None, keep_trailing_spaces);
+        }
+        let prev_half = prev.and_then(|p| match p.piece {
+            Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..) => None,
+            _ => Some(p.advance.div_toward_zero(2)),
+        });
         ShrinkCap::Line.reach(word, reach_em, prev_half, keep_trailing_spaces)
     }
 
@@ -4978,6 +4991,26 @@ fn cluster_end(word: &[Piece], start: usize) -> usize {
 /// end of a line: a soft hyphen or an automatic hyphenation point.
 const fn is_hyphen_point(ch: char) -> bool {
     matches!(ch, SOFT_HYPHEN | AUTOMATIC_HYPHEN)
+}
+
+/// Whether `piece` belongs to an inline atomic object or display-field span (an inline drawing or
+/// object, check box, rule, phonetic guide, `EQ` field, equation, `w:fitText`, upright horizontal
+/// run, or positioning shift of such a structure). Under pre-mode-15 `compressPunctuation`, a word
+/// immediately after such a piece reaches up to its full visible width as long as the line before
+/// it fits within the margin.
+fn is_inline_object_piece(piece: &Piece) -> bool {
+    match piece {
+        Piece::Object { .. } | Piece::CheckBox { .. } | Piece::Rule { .. } | Piece::Shift(_) => {
+            true
+        }
+        Piece::Glyph(g) => {
+            g.fit_text.is_some()
+                || g.phonetic_guide == crate::text::PhoneticGuide::Inside
+                || g.equation_text == EquationText::Inside
+                || g.horizontal.is_some()
+        }
+        _ => false,
+    }
 }
 
 /// Whether `piece` is a non-`FullWidthCell` glyph routed to `FontSide::EastAsian` (such as
@@ -8643,6 +8676,92 @@ mod tests {
             texts(&break_lines(&lead_and_inner, &spaces_only_frame)),
             ["  A B YYYY"]
         );
+    }
+
+    #[test]
+    fn pre_mode15_reach_after_inline_atomic_objects_uses_full_visible_word_width() {
+        let u = Length::from_units;
+        let glyph = |c: char, adv: i64| {
+            Piece::Glyph(Glyph {
+                advance: u(adv),
+                ..Glyph::plain(FaceIndex::nth(0), c)
+            })
+        };
+        let prefix = || {
+            vec![
+                glyph('永', 1_200),
+                glyph('、', 1_200),
+                glyph('永', 1_200),
+                glyph('、', 1_200),
+                glyph('永', 1_200),
+                glyph('、', 1_200),
+            ]
+        };
+        let inline_obj = || Piece::Object {
+            width: u(600),
+            height: u(600),
+            raised: Length::ZERO,
+            picture: None,
+            drawing: None,
+            underlined: false,
+            run_face: None,
+            joins_before: false,
+            label: false,
+        };
+        let ruby_glyph = Piece::Glyph(Glyph {
+            advance: u(600),
+            phonetic_guide: crate::text::PhoneticGuide::Inside,
+            ..Glyph::plain(FaceIndex::nth(0), '永')
+        });
+        let math_glyph = Piece::Glyph(Glyph {
+            advance: u(600),
+            equation_text: crate::text::EquationText::Inside,
+            ..Glyph::plain(FaceIndex::nth(0), 'x')
+        });
+        let fit_glyph = Piece::Glyph(Glyph {
+            advance: u(600),
+            fit_text: std::num::NonZeroU16::new(1),
+            ..Glyph::plain(FaceIndex::nth(0), '永')
+        });
+
+        // After each inline atomic object (width 600), a 1200-wide ideograph reaches its full
+        // visible width (1200) rather than prev_half (300): prefix (7200) + obj (600) = 7800,
+        // + ideograph (1200) = 9000 -> keeps at width 7800, wraps at 7799.
+        for (name, obj) in [
+            ("inline_obj", inline_obj()),
+            ("ruby", ruby_glyph),
+            ("math", math_glyph),
+            ("fit_text", fit_glyph),
+        ] {
+            let mut pieces = prefix();
+            pieces.push(obj);
+            pieces.push(glyph('指', 1_200));
+            pieces.push(glyph('永', 1_200));
+            let fit = texts(&break_lines(&pieces, &line_cap_frame(7_800)));
+            let wrap = texts(&break_lines(&pieces, &line_cap_frame(7_799)));
+            assert_eq!(fit.len(), 2, "{name}: fit lines = {fit:?}");
+            assert!(fit[0].ends_with('指'), "{name}: fit lines = {fit:?}");
+            assert!(!wrap[0].ends_with('指'), "{name}: wrap lines = {wrap:?}");
+        }
+
+        // A multi-character Latin word (`ee`, width 1200) after an inline object also reaches its
+        // full visible width (1200) rather than `width - lead` (600).
+        let mut multi = prefix();
+        multi.push(inline_obj());
+        multi.push(glyph('e', 600));
+        multi.push(glyph('e', 600));
+        multi.push(glyph('永', 1_200));
+        assert!(texts(&break_lines(&multi, &line_cap_frame(7_800)))[0].ends_with("ee"));
+        assert!(!texts(&break_lines(&multi, &line_cap_frame(7_799)))[0].ends_with("ee"));
+
+        // Control: a plain 600-wide glyph (`e`) still caps the following 1200-wide ideograph at
+        // prev_half = 300 (keeps at 8700, wraps at 8699).
+        let mut plain = prefix();
+        plain.push(glyph('e', 600));
+        plain.push(glyph('指', 1_200));
+        plain.push(glyph('永', 1_200));
+        assert!(texts(&break_lines(&plain, &line_cap_frame(8_700)))[0].ends_with('指'));
+        assert!(!texts(&break_lines(&plain, &line_cap_frame(8_699)))[0].ends_with('指'));
     }
 
     #[test]
