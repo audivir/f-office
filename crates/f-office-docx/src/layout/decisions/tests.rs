@@ -246,7 +246,7 @@ fn places_an_east_asian_underline_from_the_pixel_depth_where_the_target_does() {
 
 #[test]
 fn scales_a_post_underline_at_whole_pixels_and_raises_it_into_its_room_where_the_target_does() {
-    let base = Profile::base();
+    let base = Profile::base().with_variant(UnderlineRoom::Unbounded);
     let device = Device::per_inch(600).unwrap();
     let dot = device.dots(1);
     // 9.5 pt is 79.17 pixels at 600 dpi, 79 rounded, where the face is 16 pixels deep.
