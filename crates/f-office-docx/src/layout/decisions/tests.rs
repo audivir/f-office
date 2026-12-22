@@ -1605,6 +1605,10 @@ fn shares_narrowed_percent_twips_in_the_form_of_each_variant() {
             NarrowedPercentTwips::FiftiethsMadeUpFromFirst,
             TwipShares::FiftiethsMadeUpFromFirst,
         ),
+        (
+            NarrowedPercentTwips::WholeFiftiethsSpareToAll,
+            TwipShares::WholeFiftiethsSpareToAll,
+        ),
     ] {
         assert_eq!(narrowed(variant), form);
     }
