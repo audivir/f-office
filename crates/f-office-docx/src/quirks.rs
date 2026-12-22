@@ -2793,6 +2793,14 @@ pub enum WidenedPercentTwips {
     /// - class: undocumented
     /// - status: derived
     DownEdgesLastNearest,
+    /// The percents first scaled so that they add up to 100%, each to the nearest whole
+    /// fiftieth of a percent, a half up; then each column the nearest twip of its scaled percent
+    /// of the width, a half up, and the width less the sum of those twips given out, or taken
+    /// back, one twip per column from the first.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WholeFiftieths,
 }
 quirk!(
     WidenedPercentTwips: DownFromLast,
@@ -2800,7 +2808,8 @@ quirk!(
     NearestFromFirst,
     LargestRemainder,
     NearestEdgesLastDown,
-    DownEdgesLastNearest
+    DownEdgesLastNearest,
+    WholeFiftieths
 );
 
 /// How the percent columns of a table of automatic layout share the rest of the table's width

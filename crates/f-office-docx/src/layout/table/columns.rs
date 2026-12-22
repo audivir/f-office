@@ -264,6 +264,19 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         let residual = total_twips - each.iter().sum::<i64>();
         return spread_from_first(each, residual);
     }
+    if form == TwipShares::WholeFiftieths {
+        let full = i128::from(FULL_PERCENT);
+        let each: Vec<i64> = weights
+            .iter()
+            .map(|&w| {
+                let fiftieths = div_round_i128(i128::from(w.max(0)) * full, sum);
+                i64::try_from(div_round_i128(i128::from(total_twips) * fiftieths, full))
+                    .unwrap_or(0)
+            })
+            .collect();
+        let residual = total_twips - each.iter().sum::<i64>();
+        return spread_from_first(each, residual);
+    }
     let mut out = Vec::with_capacity(n);
     let mut rems = Vec::with_capacity(n);
     let mut assigned = 0_i64;
@@ -277,8 +290,10 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
     match form {
         TwipShares::DownFromLast => give_one_each(out.iter_mut().zip(weights).rev(), extra),
         TwipShares::DownFromFirst => give_one_each(out.iter_mut().zip(weights), extra),
-        // Shared by their edges above.
-        TwipShares::NearestEdgesLastDown | TwipShares::DownEdgesLastNearest => {}
+        // Shared by their edges, or by whole fiftieths, above.
+        TwipShares::NearestEdgesLastDown
+        | TwipShares::DownEdgesLastNearest
+        | TwipShares::WholeFiftieths => {}
         TwipShares::NearestFromFirst | TwipShares::LargestRemainder => {
             rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
@@ -3454,6 +3469,19 @@ mod tests {
             three(TwipShares::DownEdgesLastNearest),
             vec![1_145, 3_436, 2_418]
         );
+        // 20%, 25% and 25% scale to 1,429, 1,786 and 1,786 fiftieths, which add up to 100.02%:
+        // 2,670.52, 3,337.68 and 3,337.68 twips of 9,344 take 2,671, 3,338 and 3,338, and give
+        // three twips back from the first.
+        assert_eq!(
+            widened(TwipShares::WholeFiftieths),
+            vec![2_670, 3_337, 3_337]
+        );
+        // 9%, 27% and 19% scale to 818, 2,455 and 1,727 fiftieths: of 9,576 twips 1,566.65,
+        // 4,701.82 and 3,307.55 take 1,567, 4,702 and 3,308 and give one back from the first;
+        // of 7,001 twips 1,145.36, 3,437.49 and 2,418.15 take one more from the first.
+        let fiftieths = |total| share_twips(total, &[450, 1_350, 950], TwipShares::WholeFiftieths);
+        assert_eq!(fiftieths(9_576), vec![1_566, 4_702, 3_308]);
+        assert_eq!(fiftieths(7_001), vec![1_146, 3_437, 2_418]);
         // 1,627 twips in proportion to 1,404 and 936: 976.2 and 650.8.
         let asks = [1_404, 936];
         let narrowed = |form| share_twips(1_627, &asks, form);
