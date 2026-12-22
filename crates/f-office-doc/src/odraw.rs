@@ -156,6 +156,9 @@ pub(crate) struct ShapeProps {
     pub(crate) gtext_font: Option<String>,
     pub(crate) body: TextboxBodyProps,
     pub(crate) anchor: AnchorOverrides,
+    /// Tight/through wrap polygon vertices from `pWrapPolygonVertices` (complex `OPID 0x0383`),
+    /// in `0..=21600` wrap-polygon units.
+    pub(crate) wrap_polygon: Vec<(i32, i32)>,
     /// Group-relative child bounds `(left, top, right, bottom)` from `OfficeArtChildAnchor` (`0xF00F`).
     pub(crate) child_anchor: Option<[i32; 4]>,
     /// Blip embedded directly inside this shape container (rare fallback).
@@ -775,6 +778,10 @@ fn apply_fopt(shape: &mut ShapeProps, count: u16, body: &[u8]) {
 }
 
 fn apply_fopt_complex_prop(shape: &mut ShapeProps, pid: u16, raw: &[u8]) {
+    if pid == 0x0383 {
+        shape.wrap_polygon = parse_wrap_polygon_vertices(raw);
+        return;
+    }
     if pid != 0x00C0 && pid != 0x00C5 {
         return;
     }
@@ -794,6 +801,42 @@ fn apply_fopt_complex_prop(shape: &mut ShapeProps, pid: u16, raw: &[u8]) {
             _ => {}
         }
     }
+}
+
+/// Decodes `[MS-ODRAW]` section 2.3.19.1 `pWrapPolygonVertices` (`IMsoArray` of 8-byte `(i32, i32)`
+/// or 4-byte `(i16, i16)` points in `0..=21600` wrap-polygon coordinates).
+fn parse_wrap_polygon_vertices(raw: &[u8]) -> Vec<(i32, i32)> {
+    let (Ok(n_elems), Ok(cb_elem)) = (
+        read_u16(raw, 0, "pWrapPolygonVertices nElems"),
+        read_u16(raw, 4, "pWrapPolygonVertices cbElem"),
+    ) else {
+        return Vec::new();
+    };
+    let data = &raw[6..];
+    let elem_size = match cb_elem {
+        8 => 8usize,
+        4 | 0xFFF0 => 4usize,
+        _ => return Vec::new(),
+    };
+    let count = usize::from(n_elems).min(data.len() / elem_size);
+    let mut pts = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = i * elem_size;
+        let pair = if elem_size == 8 {
+            read_i32(data, off, "wrapPoly x")
+                .ok()
+                .zip(read_i32(data, off + 4, "wrapPoly y").ok())
+        } else {
+            read_i16(data, off, "wrapPoly x16")
+                .ok()
+                .zip(read_i16(data, off + 2, "wrapPoly y16").ok())
+                .map(|(x, y)| (i32::from(x), i32::from(y)))
+        };
+        if let Some(pt) = pair {
+            pts.push(pt);
+        }
+    }
+    pts
 }
 
 fn apply_fopt_prop(shape: &mut ShapeProps, pid: u16, val: u32) {

@@ -337,6 +337,14 @@ impl ModeRules {
         self.holds_from(params::FRAME_PIECE_MODE)
     }
 
+    /// Whether a line beside a tight or through wrap (`wp:wrapTight`, `wp:wrapThrough`) needs a
+    /// quarter-inch piece (`NARROWEST_WRAP`), as beside a square wrap. Before `FRAME_PIECE_MODE`,
+    /// an eighth-inch piece (`TIGHT_NARROWEST_WRAP`) suffices.
+    #[must_use]
+    pub fn tight_wraps_require_quarter_inch(self) -> bool {
+        self.holds_from(params::FRAME_PIECE_MODE)
+    }
+
     /// Whether the band of a frame at the text that keeps the text below it, from the frame's
     /// top less its distance, reaches each line of the paragraph before it by the line's
     /// bottom. If not, the last line of that paragraph reaches into the band with the
