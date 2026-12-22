@@ -254,6 +254,7 @@ impl Fonts for Fake {
                 east_asian: family.is(EAST_ASIAN_FAKE),
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: false,
             synthetic_italic: false,

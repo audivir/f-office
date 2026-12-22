@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Width of emoji without Segoe UI Emoji**: an emoji that another font draws on `word-win` takes the advance of Segoe UI Emoji, so that the text after it stands where Word puts it.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed

@@ -44,6 +44,7 @@ impl Fonts for StandIn {
                 east_asian: false,
                 average_width: 500,
                 target_units_per_em: None,
+                emoji_advance: None,
             },
             synthetic_bold: false,
             synthetic_italic: false,

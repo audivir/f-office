@@ -1320,6 +1320,7 @@ fn metrics_of(m: &f_office_fonts::FontMetrics) -> FaceMetrics {
         east_asian: m.os2.as_ref().is_some_and(|os2| os2.east_asian),
         average_width: m.os2.as_ref().map_or(0, |os2| os2.average_width),
         target_units_per_em: None,
+        emoji_advance: None,
     }
 }
 
