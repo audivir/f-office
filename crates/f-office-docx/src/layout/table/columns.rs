@@ -265,17 +265,7 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         return spread_from_first(each, residual);
     }
     if form == TwipShares::WholeFiftieths {
-        let full = i128::from(FULL_PERCENT);
-        let each: Vec<i64> = weights
-            .iter()
-            .map(|&w| {
-                let fiftieths = div_round_i128(i128::from(w.max(0)) * full, sum);
-                i64::try_from(div_round_i128(i128::from(total_twips) * fiftieths, full))
-                    .unwrap_or(0)
-            })
-            .collect();
-        let residual = total_twips - each.iter().sum::<i64>();
-        return spread_from_first(each, residual);
+        return whole_fiftieths_shares(total_twips, total_twips, weights, sum);
     }
     let mut out = Vec::with_capacity(n);
     let mut rems = Vec::with_capacity(n);
@@ -304,6 +294,32 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         }
     }
     out
+}
+
+/// `total_twips` of a table of `table_twips` shared among `weights` (of sum `sum`, above zero)
+/// by whole fiftieths of a percent of the table's width: the total taken as its nearest whole
+/// fiftieths of the table's width (100% where the two are equal), each weight scaled to its
+/// nearest whole fiftieth of that (a half up), each share the nearest twip of its fiftieths of
+/// `table_twips`, and the twips that those shares miss or pass `total_twips` by given out, or
+/// taken back, one per column from the first.
+fn whole_fiftieths_shares(
+    total_twips: i64,
+    table_twips: i64,
+    weights: &[i64],
+    sum: i128,
+) -> Vec<i64> {
+    let full = i128::from(FULL_PERCENT);
+    let table = i128::from(table_twips.max(1));
+    let room = div_round_i128(i128::from(total_twips) * full, table);
+    let each: Vec<i64> = weights
+        .iter()
+        .map(|&w| {
+            let fiftieths = div_round_i128(i128::from(w.max(0)) * room, sum);
+            i64::try_from(div_round_i128(table * fiftieths, full)).unwrap_or(0)
+        })
+        .collect();
+    let residual = total_twips - each.iter().sum::<i64>();
+    spread_from_first(each, residual)
 }
 
 /// `total_twips` shared among `weights` (of sum `sum`, above zero) by the edges between the
@@ -2071,7 +2087,7 @@ fn fit_mixed_percent_tier(
             specs,
             &pct_indices,
             &other_indices,
-            target - other_min_sum,
+            (target - other_min_sum, target),
             rules,
         );
     }
@@ -2121,11 +2137,44 @@ fn fit_other_columns_around_pct(
     out
 }
 
+/// The whole twips of `rem_twips`, the rest of a table of `table_twips` beside the least widths
+/// of its other columns, that the percent columns `pct_specs` take as `form` says: in proportion
+/// to their percents in whole fiftieths of the table's width, or else in proportion to what they
+/// ask for in twips, at least their least widths.
+fn narrowed_shares(
+    pct_specs: &[ColumnSpec],
+    rem_twips: i64,
+    table_twips: i64,
+    form: TwipShares,
+) -> Vec<i64> {
+    if form == TwipShares::WholeFiftieths {
+        let fiftieths: Vec<i64> = pct_specs
+            .iter()
+            .map(|c| match c.asked {
+                AskedWidth::Percent { fiftieths, .. } => fiftieths.max(0),
+                AskedWidth::Auto | AskedWidth::Fixed { .. } => 0,
+            })
+            .collect();
+        let sum: i128 = fiftieths.iter().map(|&f| i128::from(f)).sum();
+        if sum > 0 {
+            return whole_fiftieths_shares(rem_twips, table_twips, &fiftieths, sum);
+        }
+    }
+    let weights: Vec<i64> = pct_specs
+        .iter()
+        .map(|c| {
+            let a = c.asked.explicit().unwrap_or(Length::ZERO).max(c.min);
+            round_twip(a).max(0)
+        })
+        .collect();
+    share_twips(rem_twips, &weights, form)
+}
+
 fn scale_pct_around_other_min(
     specs: &[ColumnSpec],
     pct_indices: &[usize],
     other_indices: &[usize],
-    rem: Length,
+    (rem, target): (Length, Length),
     rules: &TableRules,
 ) -> Option<Vec<Length>> {
     let pct_min: Vec<Length> = pct_indices
@@ -2135,18 +2184,14 @@ fn scale_pct_around_other_min(
     if pct_min.iter().copied().sum::<Length>() > rem {
         return None;
     }
-    let weights: Vec<i64> = pct_indices
+    let pct_specs: Vec<ColumnSpec> = pct_indices
         .iter()
-        .filter_map(|&j| {
-            specs.get(j).map(|c| {
-                let a = c.asked.explicit().unwrap_or(Length::ZERO).max(c.min);
-                round_twip(a).max(0)
-            })
-        })
+        .filter_map(|&j| specs.get(j).copied())
         .collect();
-    let scaled = share_twips(
+    let scaled = narrowed_shares(
+        &pct_specs,
         round_twip(rem).max(0),
-        &weights,
+        round_twip(target),
         rules.narrowed_percent_twips(),
     );
     if !scaled
@@ -3432,11 +3477,13 @@ mod tests {
         );
     }
 
+    /// 9,344 twips in proportion to 20%, 25% and 25%: 2,669.71, 3,337.14 and 3,337.14.
+    fn widened(form: TwipShares) -> Vec<i64> {
+        share_twips(9_344, &[1_000, 1_250, 1_250], form)
+    }
+
     #[test]
     fn shares_twips_in_each_form() {
-        // 9,344 twips in proportion to 20%, 25% and 25%: 2,669.71, 3,337.14 and 3,337.14.
-        let percents = [1_000, 1_250, 1_250];
-        let widened = |form| share_twips(9_344, &percents, form);
         assert_eq!(widened(TwipShares::DownFromLast), vec![2_669, 3_337, 3_338]);
         assert_eq!(
             widened(TwipShares::DownFromFirst),
@@ -3450,6 +3497,10 @@ mod tests {
             widened(TwipShares::LargestRemainder),
             vec![2_670, 3_337, 3_337]
         );
+    }
+
+    #[test]
+    fn shares_twips_by_their_edges() {
         // The edges at 2,669.71 and 6,006.86 twips: 2,670 and 6,007 or 2,669 and 6,007.
         assert_eq!(
             widened(TwipShares::NearestEdgesLastDown),
@@ -3469,6 +3520,10 @@ mod tests {
             three(TwipShares::DownEdgesLastNearest),
             vec![1_145, 3_436, 2_418]
         );
+    }
+
+    #[test]
+    fn shares_twips_by_whole_fiftieths() {
         // 20%, 25% and 25% scale to 1,429, 1,786 and 1,786 fiftieths, which add up to 100.02%:
         // 2,670.52, 3,337.68 and 3,337.68 twips of 9,344 take 2,671, 3,338 and 3,338, and give
         // three twips back from the first.
@@ -3482,6 +3537,10 @@ mod tests {
         let fiftieths = |total| share_twips(total, &[450, 1_350, 950], TwipShares::WholeFiftieths);
         assert_eq!(fiftieths(9_576), vec![1_566, 4_702, 3_308]);
         assert_eq!(fiftieths(7_001), vec![1_146, 3_437, 2_418]);
+    }
+
+    #[test]
+    fn shares_narrowed_twips_in_each_form() {
         // 1,627 twips in proportion to 1,404 and 936: 976.2 and 650.8.
         let asks = [1_404, 936];
         let narrowed = |form| share_twips(1_627, &asks, form);
@@ -3493,6 +3552,28 @@ mod tests {
         assert_eq!(halves(TwipShares::NearestFromFirst), vec![2, 2, 3, 3]);
         assert_eq!(halves(TwipShares::DownFromFirst), vec![3, 3, 2, 2]);
         assert_eq!(halves(TwipShares::DownFromLast), vec![2, 2, 3, 3]);
+    }
+
+    #[test]
+    fn shares_narrowed_twips_by_whole_fiftieths_of_the_table() {
+        let fiftieths = |rest, table, asks: &[i64]| {
+            let sum = asks.iter().map(|&f| i128::from(f)).sum();
+            whole_fiftieths_shares(rest, table, asks, sum)
+        };
+        // 1,627 of 9,344 twips is 870.61 fiftieths, so 871: 15% and 10% take 522.6 and 348.4, so
+        // 523 and 348, and 977.38 and 650.34 twips.
+        assert_eq!(fiftieths(1_627, 9_344, &[750, 500]), vec![977, 650]);
+        // 3,624 of 9,344 twips take 1,939 fiftieths: 30% and 25% take 1,058 and 881, so 1,977.19
+        // and 1,646.41 twips, and the twip left goes to the first.
+        assert_eq!(fiftieths(3_624, 9_344, &[1_500, 1_250]), vec![1_978, 1_646]);
+        // 3,380 of 9,100 twips take 1,857 fiftieths: two halves of 928.5 take 929 each, so
+        // 1,690.78 twips each, and the first and the second each give one back.
+        assert_eq!(fiftieths(3_380, 9_100, &[1_375, 1_375]), vec![1_690, 1_690]);
+        // The whole table's width takes 100%, as a widening does.
+        assert_eq!(
+            fiftieths(9_344, 9_344, &[1_000, 1_250, 1_250]),
+            widened(TwipShares::WholeFiftieths)
+        );
     }
 
     #[test]

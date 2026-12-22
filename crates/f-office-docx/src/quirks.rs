@@ -2837,8 +2837,17 @@ pub enum NarrowedPercentTwips {
     /// - class: undocumented
     /// - status: derived
     NearestFromFirst,
+    /// The rest first taken in whole fiftieths of a percent of the table's width, the nearest, a
+    /// half up, and shared among the percents in whole fiftieths, each the nearest, a half up;
+    /// then each column the nearest twip of its fiftieths of the table's width, a half up, and
+    /// the rest less the sum of those twips given out, or taken back, one twip per column from
+    /// the first.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WholeFiftieths,
 }
-quirk!(NarrowedPercentTwips: LargestRemainder, DownFromFirst, NearestFromFirst);
+quirk!(NarrowedPercentTwips: LargestRemainder, DownFromFirst, NearestFromFirst, WholeFiftieths);
 
 /// Which of its cells that ask for nothing (`w:tcW` absent) widen what a column of a table of
 /// automatic layout whose cells ask for a width (`w:tcW` of type `dxa`) asks for, the largest

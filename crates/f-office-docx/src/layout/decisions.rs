@@ -1701,10 +1701,11 @@ pub(in crate::layout) enum TwipShares {
     /// Each edge between two columns at the sum of the shares before it cut down to whole twips,
     /// but the edge before the last column, at the nearest twip of its sum, a half up.
     DownEdgesLastNearest,
-    /// The weights, percents in fiftieths, first scaled so that they add up to 100%, each to the
-    /// nearest whole fiftieth, a half up; then each share the nearest twip of its scaled percent
-    /// of the total, a half up, and the total less the sum of the shares given out, or taken
-    /// back, one twip per column from the first.
+    /// The weights, percents in fiftieths, first scaled so that they add up to the total's
+    /// share of the table's width in whole fiftieths (100% where the total is the table's width),
+    /// each to the nearest whole fiftieth, a half up; then each share the nearest twip of its
+    /// scaled percent of the table's width, a half up, and the total less the sum of the shares
+    /// given out, or taken back, one twip per column from the first.
     WholeFiftieths,
 }
 
@@ -2028,6 +2029,8 @@ impl TableRules {
             NarrowedPercentTwips::DownFromFirst => TwipShares::DownFromFirst,
             // quirk: NarrowedPercentTwips::NearestFromFirst (src/quirks.rs)
             NarrowedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
+            // quirk: NarrowedPercentTwips::WholeFiftieths (src/quirks.rs)
+            NarrowedPercentTwips::WholeFiftieths => TwipShares::WholeFiftieths,
         }
     }
 
