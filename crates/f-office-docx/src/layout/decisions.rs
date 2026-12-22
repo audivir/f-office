@@ -125,8 +125,8 @@ use crate::quirks::{
     SpacedColumns, SpacedTableBreaks, SplitMergeAlign, SplitPartBelowHeaders, SplitPartFoot,
     SplitRowFills, StretchedSpaceShare, StyleRegionBorders, TallObjectAscent, TallObjectBaseline,
     ThaiDeviceSlots, TouchingTables, TranslucentPaint, TurnedLineRoom, TurnedPicture,
-    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, WmfForm,
-    WmfShapeEdges, WrapEdgeDot, ZeroRevision,
+    UnderlineRoom, UnderlineSize, UnderlinedObjectRoom, VmlObjectSize, VmlPictureRoom, VmlShapeTop,
+    WmfForm, WmfShapeEdges, WrapEdgeDot, ZeroRevision,
 };
 use crate::quirks::{NestedEdgeHalves, NestedRightToLeftLineDots, SpacedLineOrigin};
 use crate::reader::settings::PlotRules;
@@ -1617,6 +1617,17 @@ pub(in crate::layout) fn outline_stroke_room<T>(quirks: &Quirks, shape: T) -> Op
         VmlObjectSize::TakesStyleSize | VmlObjectSize::TakesAnchorStrokeRoom => None,
         // quirk: VmlObjectSize::TakesStrokeRoom (src/quirks.rs)
         VmlObjectSize::TakesStrokeRoom => Some(shape),
+    }
+}
+
+/// The top at which an inline VML shape without an anchor lock stands, from its exact `top` on
+/// its line: that top under `VmlShapeTop::Exact`, or that top rounded to the nearest whole
+/// twip, a half up, under `VmlShapeTop::NearestTwip`.
+pub(in crate::layout) fn vml_shape_top(quirks: &Quirks, top: Length) -> Length {
+    match quirks.vml_shape_top {
+        VmlShapeTop::Exact => top,
+        // quirk: VmlShapeTop::NearestTwip (src/quirks.rs)
+        VmlShapeTop::NearestTwip => top.nearest_whole(Length::UNITS_PER_TWIP),
     }
 }
 

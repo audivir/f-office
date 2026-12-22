@@ -970,10 +970,15 @@ value = "WholeDots"
 [quirks.AlignedLineEdge]
 value = "FromColumnEdge"
 
-# Each outlined inline VML rectangle, oval and rounded rectangle takes the room of its outline
-# in 96 dpi steps, across and down, with or without an anchor lock and text on its line.
+# Each outlined inline VML rectangle, oval and rounded rectangle, with or without a text box,
+# takes the room of its outline in 96 dpi steps, across and down, with or without an anchor lock
+# and text on its line.
 [quirks.VmlObjectSize]
 value = "TakesStrokeRoom"
+
+# An inline VML shape stands at its exact top rounded to the nearest whole twip, a half up.
+[quirks.VmlShapeTop]
+value = "NearestTwip"
 
 # A single line on a line grid takes its ascent and descent each in whole dots, and lies that
 # rounded ascent plus half of what its steps add below their top.

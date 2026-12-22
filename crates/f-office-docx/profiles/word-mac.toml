@@ -505,6 +505,10 @@ value = "Kept"
 [quirks.VmlObjectSize]
 value = "TakesStyleSize"
 
+# An inline VML shape stands at its exact top.
+[quirks.VmlShapeTop]
+value = "Exact"
+
 # A single line on a line grid lies in the middle of its steps, from its exact ascent and descent.
 [quirks.GridSingleLine]
 value = "Middle"

@@ -4342,17 +4342,37 @@ pub enum VmlObjectSize {
     /// - class: undocumented
     /// - status: measured
     TakesAnchorStrokeRoom,
-    /// Each outlined inline VML rectangle, oval and rounded rectangle without a text box, with
-    /// or without an anchor lock, takes the room of its outline in 96 dpi steps across and down,
-    /// on lines with or without text, and its box stands that room's half outline right of and
-    /// below the room's top left corner; on a line without text it is placed from the room's
-    /// bottom as under `TakesAnchorStrokeRoom`.
+    /// Each outlined inline VML rectangle, oval and rounded rectangle, with or without a text
+    /// box and with or without an anchor lock, takes the room of its outline in 96 dpi steps
+    /// across and down, on lines with or without text, and its box stands that room's half
+    /// outline right of and below the room's top left corner; on a line without text it is
+    /// placed from the room's bottom as under `TakesAnchorStrokeRoom`.
     ///
     /// - class: undocumented
     /// - status: measured
     TakesStrokeRoom,
 }
 quirk!(VmlObjectSize: TakesStyleSize, TakesAnchorStrokeRoom, TakesStrokeRoom);
+
+/// Where an inline VML shape or group other than a horizontal rule stands down its line,
+/// without an anchor lock: at its exact top, or at that top on whole twips. A shape with an
+/// anchor lock stands on whole twips on every variant that places it from its room's bottom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VmlShapeTop {
+    /// At its exact top. This is F-Office's layout before the rule of the other variant.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    Exact,
+    /// At its exact top rounded to the nearest whole twip, a half up: a shape whose line puts
+    /// its top at 97.125 pt stands at 97.15 pt, and one at 158.321 pt at 158.3 pt. The text of
+    /// a text box, laid out from the box's top, moves with it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    NearestTwip,
+}
+quirk!(VmlShapeTop: Exact, NearestTwip);
 
 /// Where a single line on a section's line grid lies in the steps that it fills.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11480,6 +11500,8 @@ pub struct Quirks {
     pub(crate) exact_rows: ExactRows,
     /// See [`VmlObjectSize`].
     pub(crate) vml_object_size: VmlObjectSize,
+    /// See [`VmlShapeTop`].
+    pub(crate) vml_shape_top: VmlShapeTop,
     /// See [`GridSingleLine`].
     pub(crate) grid_single_line: GridSingleLine,
     /// See [`GridMultipleLine`].
@@ -12314,6 +12336,7 @@ pub const NAMES: &[&str] = &[
     LimitFont::NAME,
     ExactRows::NAME,
     VmlObjectSize::NAME,
+    VmlShapeTop::NAME,
     GridSingleLine::NAME,
     GridMultipleLine::NAME,
     GridStepsTop::NAME,
@@ -12830,6 +12853,7 @@ impl Quirks {
             limit_font: one(variant)?,
             exact_rows: one(variant)?,
             vml_object_size: one(variant)?,
+            vml_shape_top: one(variant)?,
             grid_single_line: one(variant)?,
             grid_multiple_line: one(variant)?,
             grid_steps_top: one(variant)?,
@@ -13314,6 +13338,7 @@ impl Quirks {
             |quirks| chosen(quirks.limit_font),
             |quirks| chosen(quirks.exact_rows),
             |quirks| chosen(quirks.vml_object_size),
+            |quirks| chosen(quirks.vml_shape_top),
             |quirks| chosen(quirks.grid_single_line),
             |quirks| chosen(quirks.grid_multiple_line),
             |quirks| chosen(quirks.grid_steps_top),

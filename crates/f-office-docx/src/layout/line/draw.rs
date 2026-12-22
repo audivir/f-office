@@ -2003,11 +2003,14 @@ impl Layout<'_> {
                 origin.baseline,
                 origin.unrounded_baseline,
             );
-            (
-                exact_x + drawing.left,
-                baseline + align_shift + drop - height - raised + drawing.top,
-                size,
-            )
+            let top = baseline + align_shift + drop - height - raised + drawing.top;
+            // A VML shape stands on whole twips where the target says so.
+            let top = if drawing.drops {
+                decisions::vml_shape_top(&self.context.quirks, top)
+            } else {
+                top
+            };
+            (exact_x + drawing.left, top, size)
         };
         let items = self.draw_sized((&drawing.shape, size), left, top);
         match self.chart_drawn_bounds((&drawing.shape, size), left, top) {
