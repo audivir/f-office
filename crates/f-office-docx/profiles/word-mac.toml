@@ -791,8 +791,9 @@ value = "Mirrored"
 [quirks.ShapedGlyphText]
 value = "LowestMappedCharacter"
 
+# Word updates the references of the body too when it makes the PDF.
 [quirks.BodyFieldResults]
-value = "ComputesFields"
+value = "ComputesFieldsAndReferences"
 
 [quirks.HeaderFieldResults]
 value = "ComputesFields"
@@ -995,10 +996,11 @@ value = "LettersFace"
 [quirks.FitRoomPlace]
 value = "Ignored"
 
-# Only an East Asian character that the East Asian face lacks changes face, by the East Asian
-# list.
+# A character that the face of its slot lacks takes the face of the target's table, by its
+# block and the face's family or PANOSE class; a character of the East Asian slot of a face
+# without an East Asian code page, other than Times New Roman, takes MS Mincho.
 [quirks.SubstituteFaces]
-value = "EastAsianList"
+value = "ByBlock"
 
 # In a run with the East Asian hint, the characters of Latin-1, the Latin letters outside it
 # and Greek Extended keep no font side.

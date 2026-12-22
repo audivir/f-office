@@ -250,6 +250,11 @@ value = "AfterLeftLine"
 [quirks.SpaceAfterFill]
 value = "Unfilled"
 
+# Only an East Asian character that the East Asian face lacks changes face, by the East Asian
+# list.
+[quirks.SubstituteFaces]
+value = "EastAsianList"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 
