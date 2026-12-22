@@ -2780,8 +2780,28 @@ pub enum WidenedPercentTwips {
     /// - class: undocumented
     /// - status: derived
     LargestRemainder,
+    /// Each edge between two columns at the nearest twip of the sum of the shares before it, a
+    /// half up, but the edge before the last column, which the sum's twips rounded up give: the
+    /// last column takes its share cut down to whole twips.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    NearestEdgesLastDown,
+    /// Each edge between two columns at the sum of the shares before it cut down to whole twips,
+    /// but the edge before the last column, at the nearest twip of its sum, a half up.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    DownEdgesLastNearest,
 }
-quirk!(WidenedPercentTwips: DownFromLast, DownFromFirst, NearestFromFirst, LargestRemainder);
+quirk!(
+    WidenedPercentTwips: DownFromLast,
+    DownFromFirst,
+    NearestFromFirst,
+    LargestRemainder,
+    NearestEdgesLastDown,
+    DownEdgesLastNearest
+);
 
 /// How the percent columns of a table of automatic layout share the rest of the table's width
 /// beside the least widths of its other columns, where they ask for more than that rest, in

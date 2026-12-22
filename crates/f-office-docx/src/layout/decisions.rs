@@ -1694,6 +1694,13 @@ pub(in crate::layout) enum TwipShares {
     /// Each share cut down to whole twips, and the twips that are left given one per column to
     /// the largest fractions first, the first column first among equal fractions.
     LargestRemainder,
+    /// Each edge between two columns at the nearest twip of the sum of the shares before it, a
+    /// half up, but the edge before the last column, the sum's twips rounded up: the last column
+    /// takes its share cut down to whole twips.
+    NearestEdgesLastDown,
+    /// Each edge between two columns at the sum of the shares before it cut down to whole twips,
+    /// but the edge before the last column, at the nearest twip of its sum, a half up.
+    DownEdgesLastNearest,
 }
 
 /// `each` with `residual` twips given out, or taken back where it is below zero, one twip per
@@ -1997,6 +2004,10 @@ impl TableRules {
             WidenedPercentTwips::NearestFromFirst => TwipShares::NearestFromFirst,
             // quirk: WidenedPercentTwips::LargestRemainder (src/quirks.rs)
             WidenedPercentTwips::LargestRemainder => TwipShares::LargestRemainder,
+            // quirk: WidenedPercentTwips::NearestEdgesLastDown (src/quirks.rs)
+            WidenedPercentTwips::NearestEdgesLastDown => TwipShares::NearestEdgesLastDown,
+            // quirk: WidenedPercentTwips::DownEdgesLastNearest (src/quirks.rs)
+            WidenedPercentTwips::DownEdgesLastNearest => TwipShares::DownEdgesLastNearest,
         }
     }
 

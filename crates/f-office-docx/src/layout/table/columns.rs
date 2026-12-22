@@ -250,6 +250,12 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
         return distribute_equal(total_twips, n);
     }
     let part = |w: i64| i128::from(total_twips) * i128::from(w.max(0));
+    if matches!(
+        form,
+        TwipShares::NearestEdgesLastDown | TwipShares::DownEdgesLastNearest
+    ) {
+        return edge_shares(total_twips, weights, sum, form);
+    }
     if form == TwipShares::NearestFromFirst {
         let each: Vec<i64> = weights
             .iter()
@@ -271,6 +277,8 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
     match form {
         TwipShares::DownFromLast => give_one_each(out.iter_mut().zip(weights).rev(), extra),
         TwipShares::DownFromFirst => give_one_each(out.iter_mut().zip(weights), extra),
+        // Shared by their edges above.
+        TwipShares::NearestEdgesLastDown | TwipShares::DownEdgesLastNearest => {}
         TwipShares::NearestFromFirst | TwipShares::LargestRemainder => {
             rems.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
             for &(_, idx) in rems.iter().take(usize::try_from(extra).unwrap_or(0)) {
@@ -279,6 +287,35 @@ fn share_twips(total_twips: i64, weights: &[i64], form: TwipShares) -> Vec<i64> 
                 }
             }
         }
+    }
+    out
+}
+
+/// `total_twips` shared among `weights` (of sum `sum`, above zero) by the edges between the
+/// columns: each edge the sum of the shares before it in whole twips, rounded as `form` says for
+/// the edges before the last one and for the last one, and each width the twips between two
+/// edges.
+fn edge_shares(total_twips: i64, weights: &[i64], sum: i128, form: TwipShares) -> Vec<i64> {
+    let last = weights.len().saturating_sub(1);
+    let mut before = 0_i128;
+    let mut edge = 0_i64;
+    let mut out = Vec::with_capacity(weights.len());
+    for (index, &weight) in weights.iter().enumerate() {
+        let next = if index == last {
+            total_twips
+        } else {
+            before += i128::from(weight.max(0));
+            let exact = i128::from(total_twips) * before;
+            let up = index + 1 == last;
+            let whole = match form {
+                TwipShares::NearestEdgesLastDown if up => (exact + sum - 1).div_euclid(sum),
+                TwipShares::DownEdgesLastNearest if !up => exact.div_euclid(sum),
+                _ => div_round_i128(exact, sum),
+            };
+            i64::try_from(whole).unwrap_or(total_twips)
+        };
+        out.push(next - edge);
+        edge = next;
     }
     out
 }
@@ -3397,6 +3434,25 @@ mod tests {
         assert_eq!(
             widened(TwipShares::LargestRemainder),
             vec![2_670, 3_337, 3_337]
+        );
+        // The edges at 2,669.71 and 6,006.86 twips: 2,670 and 6,007 or 2,669 and 6,007.
+        assert_eq!(
+            widened(TwipShares::NearestEdgesLastDown),
+            vec![2_670, 3_337, 3_337]
+        );
+        assert_eq!(
+            widened(TwipShares::DownEdgesLastNearest),
+            vec![2_669, 3_338, 3_337]
+        );
+        // 6,999 twips in proportion to 9%, 27% and 19%: edges at 1,145.29 and 4,581.16.
+        let three = |form| share_twips(6_999, &[450, 1_350, 950], form);
+        assert_eq!(
+            three(TwipShares::NearestEdgesLastDown),
+            vec![1_145, 3_437, 2_417]
+        );
+        assert_eq!(
+            three(TwipShares::DownEdgesLastNearest),
+            vec![1_145, 3_436, 2_418]
         );
         // 1,627 twips in proportion to 1,404 and 936: 976.2 and 650.8.
         let asks = [1_404, 936];
