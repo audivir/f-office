@@ -1124,6 +1124,63 @@ fn wrap_dib_as_bmp(dib: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Aldus `META_PLACEABLE` magic key (MS-WMF 2.3.2.3).
+const WMF_PLACEABLE_KEY: [u8; 4] = 0x9AC6_CDD7_u32.to_le_bytes();
+
+/// Hundredths of a millimeter per inch (`25.4 * 100`).
+const WMF_HUNDREDTHS_MM_PER_INCH: u16 = 2_540;
+
+/// EMUs per hundredth of a millimeter (`914_400 / 2_540`).
+const EMUS_PER_HUNDREDTH_MM: i64 = 360;
+
+/// Wraps a bare WMF stream in a 22-byte Aldus `META_PLACEABLE` header using `pt_size_emu`
+/// (from `OfficeArtMetafileHeader.ptSize`, in EMUs), clamped to `i16::MAX` hundredths of a
+/// millimeter as Word for Windows does when opening legacy `.doc` WMF blips.
+fn wrap_wmf_placeable(raw_wmf: Vec<u8>, pt_size_emu: (i32, i32)) -> Vec<u8> {
+    if raw_wmf.starts_with(&WMF_PLACEABLE_KEY) || pt_size_emu.0 <= 0 || pt_size_emu.1 <= 0 {
+        return raw_wmf;
+    }
+    let to_hmm = |emu: i32| -> i16 {
+        let hmm = (i64::from(emu) + EMUS_PER_HUNDREDTH_MM / 2) / EMUS_PER_HUNDREDTH_MM;
+        i16::try_from(hmm.clamp(1, i64::from(i16::MAX))).unwrap_or(i16::MAX)
+    };
+    let right = to_hmm(pt_size_emu.0);
+    let bottom = to_hmm(pt_size_emu.1);
+    let words: [u16; 10] = [
+        u16::from_le_bytes([WMF_PLACEABLE_KEY[0], WMF_PLACEABLE_KEY[1]]),
+        u16::from_le_bytes([WMF_PLACEABLE_KEY[2], WMF_PLACEABLE_KEY[3]]),
+        0, // HWmf
+        0, // BoundingBox.Left
+        0, // BoundingBox.Top
+        right.cast_unsigned(),
+        bottom.cast_unsigned(),
+        WMF_HUNDREDTHS_MM_PER_INCH,
+        0, // Reserved (low)
+        0, // Reserved (high)
+    ];
+    let checksum = words.iter().fold(0u16, |acc, &w| acc ^ w);
+    let mut out = Vec::with_capacity(22 + raw_wmf.len());
+    for word in words {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out.extend_from_slice(&checksum.to_le_bytes());
+    out.extend_from_slice(&raw_wmf);
+    out
+}
+
+fn decompress_metafile_body(raw: &[u8], compression: u8) -> Option<Vec<u8>> {
+    if compression == 0 {
+        let mut decoder = ZlibDecoder::new(raw).take(MAX_BLIP_BYTES + 1);
+        let mut out = Vec::new();
+        decoder.read_to_end(&mut out).ok()?;
+        (u64::try_from(out.len()).unwrap_or(u64::MAX) <= MAX_BLIP_BYTES).then_some(out)
+    } else if compression == 254 {
+        (u64::try_from(raw.len()).unwrap_or(u64::MAX) <= MAX_BLIP_BYTES).then(|| raw.to_vec())
+    } else {
+        None
+    }
+}
+
 fn decode_metafile_blip(
     hdr: RecHeader,
     payload: &[u8],
@@ -1133,26 +1190,18 @@ fn decode_metafile_blip(
     let uid_bytes = if hdr.instance == two_uid_inst { 32 } else { 16 };
     // OfficeArtMetafileHeader is 34 bytes: cb(4) + rcBounds(16) + ptSize(8) + cbSave(4) + comp(1) + filter(1)
     let hdr_end = uid_bytes + 34;
+    let pt_w = read_i32(payload, uid_bytes + 20, "metafile ptSize.x").ok()?;
+    let pt_h = read_i32(payload, uid_bytes + 24, "metafile ptSize.y").ok()?;
     let compression = read_u8(payload, uid_bytes + 32, "metafile compression").ok()?;
     let raw = payload.get(hdr_end..)?;
     if raw.is_empty() {
         return None;
     }
-    let bytes = if compression == 0 {
-        let mut decoder = ZlibDecoder::new(raw).take(MAX_BLIP_BYTES + 1);
-        let mut out = Vec::new();
-        decoder.read_to_end(&mut out).ok()?;
-        if u64::try_from(out.len()).unwrap_or(u64::MAX) > MAX_BLIP_BYTES {
-            return None;
-        }
-        out
-    } else if compression == 254 {
-        if u64::try_from(raw.len()).unwrap_or(u64::MAX) > MAX_BLIP_BYTES {
-            return None;
-        }
-        raw.to_vec()
+    let bytes = decompress_metafile_body(raw, compression)?;
+    let bytes = if kind == ImageKind::Wmf {
+        wrap_wmf_placeable(bytes, (pt_w, pt_h))
     } else {
-        return None;
+        bytes
     };
     Some(BlipData { kind, bytes })
 }

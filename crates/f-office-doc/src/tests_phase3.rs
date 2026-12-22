@@ -141,6 +141,86 @@ fn converts_inline_png_jpeg_emf_wmf_and_dib_pictures() -> Result<(), String> {
 }
 
 #[test]
+fn wraps_wmf_blip_with_placeable_header_from_pt_size_and_clamps_to_i16_max() -> Result<(), String> {
+    let build_wmf_with_pt = |raw: &[u8], pt_w: i32, pt_h: i32| {
+        let mut payload = vec![0u8; 16 + 34];
+        payload[16..20].copy_from_slice(&u32::try_from(raw.len()).unwrap_or(0).to_le_bytes());
+        payload[16 + 20..16 + 24].copy_from_slice(&pt_w.to_le_bytes());
+        payload[16 + 24..16 + 28].copy_from_slice(&pt_h.to_le_bytes());
+        payload[16 + 32] = 254; // uncompressed
+        payload.extend_from_slice(raw);
+        let blip = odraw_record(0, 0x0216, 0xF01B, &payload);
+        build_picf(800, 400, &blip)
+    };
+    let raw_wmf = b"\x01\x00\x09\x00\x00\x03WMF_BODY";
+    // Already-placeable WMF (starts with 0x9AC6CDD7).
+    let mut already_placeable = 0x9AC6_CDD7_u32.to_le_bytes().to_vec();
+    already_placeable.extend_from_slice(&[0u8; 18]);
+    already_placeable.extend_from_slice(raw_wmf);
+
+    let pics = [
+        // Normal 2" x 1" (1_828_800 x 914_400 EMU -> 5_080 x 2_540 hundredths mm).
+        build_wmf_with_pt(raw_wmf, 1_828_800, 914_400),
+        // Oversized (107_766_000 x 152_409_600 EMU -> clamped to 32_767 x 32_767).
+        build_wmf_with_pt(raw_wmf, 107_766_000, 152_409_600),
+        // Already placeable: passed through untouched.
+        build_wmf_with_pt(&already_placeable, 1_828_800, 914_400),
+    ];
+    let mut data_stream = Vec::new();
+    let mut offsets = Vec::new();
+    for pic in &pics {
+        offsets.push(u32::try_from(data_stream.len()).unwrap_or(0));
+        data_stream.extend_from_slice(pic);
+    }
+    let mut b = DocBuilder::default();
+    b.pieces.push(PieceSpec {
+        encoding: PieceEncoding::CompressedCp1252(b"\x01\x01\x01\r".to_vec()),
+        prc_grpprl: None,
+    });
+    b.chpx_runs = offsets
+        .iter()
+        .enumerate()
+        .map(|(i, &off)| ChpxSpec {
+            rel_start: u32::try_from(i).unwrap_or(0),
+            rel_end: u32::try_from(i + 1).unwrap_or(1),
+            grpprl: chpx_inline_pic(off),
+        })
+        .collect();
+    b.sections = vec![SectionSpec {
+        cp_end: 4,
+        grpprl: Vec::new(),
+    }];
+    b.extra = ExtraStories {
+        data_stream,
+        ..Default::default()
+    };
+
+    let docx = to_docx(&b.build()).map_err(|e| e.to_string())?;
+    let parse_hdr = |bytes: &[u8]| -> (u32, i16, i16, u16, u16) {
+        let key = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let right = i16::from_le_bytes([bytes[10], bytes[11]]);
+        let bottom = i16::from_le_bytes([bytes[12], bytes[13]]);
+        let inch = u16::from_le_bytes([bytes[14], bytes[15]]);
+        let xor = (0..11).fold(0u16, |acc, idx| {
+            acc ^ u16::from_le_bytes([bytes[idx * 2], bytes[idx * 2 + 1]])
+        });
+        (key, right, bottom, inch, xor)
+    };
+
+    let wmf1 = read_part_bytes(&docx, "word/media/image1.wmf")?;
+    assert_eq!(parse_hdr(&wmf1), (0x9AC6_CDD7, 5_080, 2_540, 2_540, 0));
+    assert_eq!(&wmf1[22..], raw_wmf);
+
+    let wmf2 = read_part_bytes(&docx, "word/media/image2.wmf")?;
+    assert_eq!(parse_hdr(&wmf2), (0x9AC6_CDD7, 32_767, 32_767, 2_540, 0));
+    assert_eq!(&wmf2[22..], raw_wmf);
+
+    let wmf3 = read_part_bytes(&docx, "word/media/image3.wmf")?;
+    assert_eq!(wmf3, already_placeable);
+    Ok(())
+}
+
+#[test]
 fn converts_floating_picture_shape_and_textbox_story() -> Result<(), String> {
     // Main story (10 bytes): "Hi \x08\x08\x08end\r" (3 floating anchors at cp 3, 4, 5)
     // Textbox story (12 bytes): "Inside box!\r"
