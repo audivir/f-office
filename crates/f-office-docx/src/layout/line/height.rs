@@ -1261,17 +1261,18 @@ impl Layout<'_> {
         let object_faces = self.object_run_faces(&sizing);
         // A horizontal rule or a soft-wrapped non-last object-only line ends before the
         // paragraph mark, so the mark sizes such a line only when it stands on it.
-        let object_only_wrap = matches!(line.end, LineEnd::Wrap | LineEnd::Split)
+        let object_only_wrap = !last
+            && matches!(line.end, LineEnd::Wrap | LineEnd::Split)
             && !line.placed.is_empty()
             && line
                 .placed
                 .iter()
-                .all(|p| matches!(p.piece, Piece::Object { .. }));
+                .all(|p| matches!(p.piece, Piece::Object { .. }) || is_blank(p));
         let mark = mark.filter(|_| last || !(self.holds_horizontal_rule(line) || object_only_wrap));
         self.fill_empty_line_faces(
             line,
             &sizing,
-            (mark, alone, !note_faces.is_empty()),
+            (mark, alone, !note_faces.is_empty(), object_only_wrap),
             &object_faces,
             (&mut faces, &mut text),
         );
@@ -1474,13 +1475,15 @@ impl Layout<'_> {
     }
 
     /// Fills `faces` and `text` on a line without non-label text: from the inline objects' run
-    /// faces when present and active (`ObjectLineMultiple::ObjectRun`, mode 15 and later), or else
-    /// from the line break or paragraph mark.
+    /// faces when present and active (`ObjectLineMultiple::ObjectRun`, mode 15 and later), from
+    /// non-trailing blank runs on a pre-mode-15 object line (or all blank runs on a soft-wrapped
+    /// non-last object line without a paragraph mark), or else from the line break or paragraph
+    /// mark.
     fn fill_empty_line_faces(
         &self,
         line: &Line,
         sizing: &[&Placed],
-        (mark, alone, has_note): (Option<FaceIndex>, bool, bool),
+        (mark, alone, has_note, object_only_wrap): (Option<FaceIndex>, bool, bool, bool),
         object_faces: &[FaceIndex],
         (faces, text): (&mut Vec<FaceIndex>, &mut Vec<FaceIndex>),
     ) {
@@ -1488,6 +1491,28 @@ impl Layout<'_> {
             faces.extend(object_faces.iter().copied());
             text.extend(object_faces.iter().copied());
             return;
+        }
+        if alone && faces.is_empty() && !self.uses_object_run_faces() {
+            let blank_slice = if object_only_wrap {
+                Some(&line.placed[..])
+            } else {
+                line.placed
+                    .iter()
+                    .rposition(|p| !is_blank(p))
+                    .and_then(|end| line.placed.get(..end))
+            };
+            if let Some(slice) = blank_slice {
+                let blank_faces: Vec<FaceIndex> = slice
+                    .iter()
+                    .filter(|p| is_blank(p))
+                    .filter_map(|p| self.line_face(&p.piece))
+                    .collect();
+                if !blank_faces.is_empty() {
+                    faces.extend(blank_faces.iter().copied());
+                    text.extend(blank_faces);
+                    return;
+                }
+            }
         }
         let broken = match line.end {
             LineEnd::Break(face) => face,
