@@ -330,8 +330,10 @@ impl ModeRules {
         self.holds_from(params::OBJECT_LINE_RUN_MODE)
     }
 
-    /// Whether a line beside a frame that the text flows around takes a piece as narrow as
-    /// beside a drawing. If not, the piece must be an inch wide (`FRAME_PIECE_MODE`).
+    /// Whether a line beside a frame or a tight/through wrap (`wp:wrapTight`, `wp:wrapThrough`)
+    /// uses the unified quarter-inch minimum piece width (`NARROWEST_WRAP`), as beside a square
+    /// wrap. Before `FRAME_PIECE_MODE`, a frame requires an inch (`FRAME_NARROWEST_PIECE`) and a
+    /// tight or through wrap accepts an eighth of an inch (half of `NARROWEST_WRAP`).
     #[must_use]
     pub fn frames_take_narrow_pieces(self) -> bool {
         self.holds_from(params::FRAME_PIECE_MODE)

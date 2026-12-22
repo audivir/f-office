@@ -760,6 +760,12 @@ impl Layout<'_> {
                         x + size.width + distances.right - polygon.right,
                     ),
                 };
+                let narrowest =
+                    if has_polygon && !self.settings.mode_rules.frames_take_narrow_pieces() {
+                        Length::from_units(NARROWEST_WRAP.units() / 2)
+                    } else {
+                        NARROWEST_WRAP
+                    };
                 let square = Square {
                     top,
                     bottom,
@@ -770,7 +776,7 @@ impl Layout<'_> {
                     line_steps,
                     band_only: has_polygon,
                     outline,
-                    narrowest: NARROWEST_WRAP,
+                    narrowest,
                     start_past: StartPastWrap::FirstLineIndent,
                     kind: if has_polygon {
                         SquareKind::Polygon
@@ -2877,7 +2883,7 @@ impl Square {
             let free = self
                 .across((at + before, at + before + height))
                 .is_none_or(|(a, b)| {
-                    right.min(a) - left >= NARROWEST_WRAP || right - left.max(b) >= NARROWEST_WRAP
+                    right.min(a) - left >= self.narrowest || right - left.max(b) >= self.narrowest
                 });
             if free {
                 return at;
@@ -3493,7 +3499,7 @@ fn chosen_pieces(
 ) -> Vec<(Length, Length)> {
     let usable: Vec<(Length, Length)> = pieces
         .into_iter()
-        .filter(|&piece| piece.1 - piece.0 >= narrowest(meeting, piece))
+        .filter(|&piece| piece.1 - piece.0 >= narrowest(meeting, across, piece))
         .collect();
     let widest = |usable: Vec<(Length, Length)>, rightmost: bool| -> Vec<(Length, Length)> {
         let best = if rightmost {
@@ -3517,13 +3523,24 @@ fn chosen_pieces(
     }
 }
 
-/// The narrowest that the piece from `a` to `b` may be to take text: [`NARROWEST_WRAP`], or more
-/// where a drawing of `meeting` that it ends at or starts from asks for more.
-fn narrowest(meeting: &[&Square], (a, b): (Length, Length)) -> Length {
-    meeting
-        .iter()
-        .filter(|square| b == square.left || a == square.right)
-        .fold(NARROWEST_WRAP, |least, square| least.max(square.narrowest))
+/// The narrowest that the piece from `a` to `b` may be to take text: a touching frame's
+/// [`Square::narrowest`] when a frame borders the piece, else the smallest [`Square::narrowest`]
+/// among touching drawings (letting a pre-mode-15 tight/through wrap accept half of
+/// [`NARROWEST_WRAP`] even opposite a square wrap), or [`NARROWEST_WRAP`] when none border it.
+fn narrowest(meeting: &[&Square], across: &[(Length, Length)], (a, b): (Length, Length)) -> Length {
+    let mut wider_min: Option<Length> = None;
+    let mut drawing_min: Option<Length> = None;
+    for (square, &(left, right)) in meeting.iter().zip(across) {
+        if b != left && a != right {
+            continue;
+        }
+        if square.narrowest > NARROWEST_WRAP {
+            wider_min = Some(wider_min.map_or(square.narrowest, |m| m.max(square.narrowest)));
+        } else {
+            drawing_min = Some(drawing_min.map_or(square.narrowest, |m| m.min(square.narrowest)));
+        }
+    }
+    wider_min.or(drawing_min).unwrap_or(NARROWEST_WRAP)
 }
 
 /// The distances `rect` of a preset's text rectangle from the edges of its box, mirrored with a

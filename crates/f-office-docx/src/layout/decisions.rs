@@ -17,8 +17,8 @@ use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LoneMarkStart,
-    OpeningWithoutHalf, Piece, UnhungMarkLead, VinculumOf,
+    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LineStartMark,
+    LoneMarkStart, OpeningWithoutHalf, Piece, UnhungMarkLead, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -43,6 +43,7 @@ use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::StoryMarginArea;
+use crate::quirks::TopLinePunct;
 use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
@@ -621,6 +622,30 @@ pub(in crate::layout) fn unhung_mark_lead(quirks: &Quirks, overflow_punct: bool)
     match quirks.unhung_mark_reach {
         UnhungMarkReach::HalfBefore if !overflow_punct => UnhungMarkLead::AsCharacter,
         UnhungMarkReach::WholeMark | UnhungMarkReach::HalfBefore => UnhungMarkLead::AsHanging,
+    }
+}
+
+/// What an opening mark that starts a line does with its blank left half, in a paragraph whose
+/// `w:topLinePunct` is `top_line_punct` and whose `w:bidi` is `right_to_left`, in a document
+/// whose defaults declare `default` in their East Asian font slot: under
+/// `TopLinePunct::HalfBefore`, a left-to-right paragraph that compresses the punctuation at the
+/// start of its lines gives it up, so that the line starts half the mark's advance before its
+/// place, when that slot names a font made for East Asian text, by a theme slot or by its name,
+/// whether the document uses it or not; every other paragraph keeps it.
+pub(in crate::layout) fn line_start_mark(
+    quirks: &Quirks,
+    top_line_punct: bool,
+    right_to_left: bool,
+    default: EastAsianDefault,
+) -> LineStartMark {
+    // quirk: TopLinePunct::HalfBefore (src/quirks.rs)
+    match quirks.top_line_mark {
+        TopLinePunct::HalfBefore
+            if top_line_punct && !right_to_left && default != EastAsianDefault::None =>
+        {
+            LineStartMark::GivesHalf
+        }
+        TopLinePunct::Ignored | TopLinePunct::HalfBefore => LineStartMark::KeepsHalf,
     }
 }
 

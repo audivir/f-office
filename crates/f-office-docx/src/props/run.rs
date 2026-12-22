@@ -64,6 +64,44 @@ pub(crate) enum SmallCapsForm {
     Chart,
 }
 
+/// The equation's outermost control size for automatic math spaces and `MATH` italic correction.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum MathSpaceSize {
+    /// Inherited from the paragraph's resolved style/`docDefaults` size.
+    ParagraphDefault,
+    /// Explicit outermost control size in half-points.
+    HalfPoints(i32),
+    /// Inherited from a character style (`w:rStyle`) on the equation's first drawing child.
+    CharacterStyle(Box<str>),
+}
+
+impl MathSpaceSize {
+    pub(crate) fn from_control(size: Option<i64>) -> Self {
+        size.and_then(|hp| i32::try_from(hp).ok())
+            .map_or(Self::ParagraphDefault, Self::HalfPoints)
+    }
+
+    pub(crate) fn boxed(self) -> Box<Self> {
+        Box::new(self)
+    }
+
+    pub(crate) fn resolve(self, default_half_points: i64) -> Self {
+        match self {
+            Self::ParagraphDefault | Self::CharacterStyle(_) => {
+                Self::from_control(Some(default_half_points))
+            }
+            Self::HalfPoints(hp) => Self::HalfPoints(hp),
+        }
+    }
+
+    pub(crate) fn half_points(&self) -> Option<i64> {
+        match self {
+            Self::ParagraphDefault | Self::CharacterStyle(_) => None,
+            Self::HalfPoints(hp) => Some(i64::from(*hp)),
+        }
+    }
+}
+
 /// Run properties. `None` means "not set here", so that the cascade can fill it in.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunProps {
@@ -111,6 +149,9 @@ pub struct RunProps {
     /// The scripts of an equation that the run of the equation is in, which set its size and
     /// rise in place of `vertical`.
     pub math_script: Option<MathScript>,
+    /// The equation's outermost control size for automatic math spaces and `MATH` italic
+    /// correction; `None` outside an equation or when unset.
+    pub(crate) math_space_size: Option<Box<MathSpaceSize>>,
     /// Whether the run is text of an equation: `Some(true)` for a math run other than normal text
     /// (`m:nor`) or a character that a structure draws itself (which asks for the upright face
     /// whatever its italic, as the italic of math is the mathematical italic letters), and
@@ -959,9 +1000,12 @@ pub enum MathDelimiter {
 /// control properties (`m:ctrlPr`) of the outermost structure that holds it give, if any.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum OutermostStructure {
-    /// The part lies in no structure.
+    /// The part lies in no structure and no equation-level size has been recorded.
     #[default]
     Outside,
+    /// The part lies in no structure, carrying the equation's outermost control size from the
+    /// first drawing child of `m:oMath` (`None` when inherited from the paragraph default).
+    OutsideWithSize(Option<i32>),
     /// The part lies in a structure.
     Inside { control_size: Option<i64> },
 }
@@ -1055,11 +1099,26 @@ impl MathScript {
     /// size stays with every structure further in.
     #[must_use]
     pub fn in_structure(self, control_size: Option<i64>) -> Self {
-        if self.outermost != OutermostStructure::Outside {
+        if !self.in_no_structure() {
             return self;
         }
         Self {
             outermost: OutermostStructure::Inside { control_size },
+            ..self
+        }
+    }
+
+    /// Records the equation-level outermost control size `equation_size` on a top-level part
+    /// outside any structure, so automatic math spaces in top-level runs take that size.
+    #[must_use]
+    pub(crate) fn with_equation_size(self, equation_size: Option<i64>) -> Self {
+        if !self.in_no_structure() {
+            return self;
+        }
+        Self {
+            outermost: OutermostStructure::OutsideWithSize(
+                equation_size.and_then(|hp| i32::try_from(hp).ok()),
+            ),
             ..self
         }
     }
@@ -1077,7 +1136,10 @@ impl MathScript {
     /// Whether the part lies in no structure of its equation: at the equation's top level.
     #[must_use]
     pub fn in_no_structure(self) -> bool {
-        self.outermost == OutermostStructure::Outside
+        matches!(
+            self.outermost,
+            OutermostStructure::Outside | OutermostStructure::OutsideWithSize(_)
+        )
     }
 
     /// The size in half-points that the control properties of the outermost structure of the
@@ -1085,8 +1147,23 @@ impl MathScript {
     #[must_use]
     pub fn outermost_size(self) -> Option<i64> {
         match self.outermost {
-            OutermostStructure::Outside => None,
+            OutermostStructure::Outside | OutermostStructure::OutsideWithSize(_) => None,
             OutermostStructure::Inside { control_size } => control_size,
+        }
+    }
+
+    /// The equation's outermost control size for automatic math spaces, whether inside a
+    /// structure or at the top level of `m:oMath`.
+    #[must_use]
+    pub(crate) fn equation_size(self) -> Option<MathSpaceSize> {
+        match self.outermost {
+            OutermostStructure::Outside => None,
+            OutermostStructure::OutsideWithSize(hp) => {
+                Some(hp.map_or(MathSpaceSize::ParagraphDefault, MathSpaceSize::HalfPoints))
+            }
+            OutermostStructure::Inside { control_size } => {
+                Some(MathSpaceSize::from_control(control_size))
+            }
         }
     }
 
@@ -1116,7 +1193,7 @@ impl MathScript {
     #[must_use]
     pub fn inside(self, step: MathStep, control_size: Option<i64>) -> Self {
         let size = match self.outermost {
-            OutermostStructure::Outside => control_size,
+            OutermostStructure::Outside | OutermostStructure::OutsideWithSize(_) => control_size,
             OutermostStructure::Inside {
                 control_size: outermost,
             } => outermost,
@@ -1537,6 +1614,7 @@ impl RunProps {
             small_caps_form,
             vertical,
             math_script,
+            math_space_size,
             math,
             position,
             ruby_raise,

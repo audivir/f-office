@@ -39,10 +39,49 @@ ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 SCHEMA_VERSION = 1
 VALID_CHANNELS = _CHANNELS.VALID_CHANNELS
 
+_OPENSSL_CANDIDATES = (
+    "/opt/homebrew/opt/openssl@3/bin/openssl",
+    "/usr/local/opt/openssl@3/bin/openssl",
+    "/opt/homebrew/opt/openssl/bin/openssl",
+    "/usr/local/opt/openssl/bin/openssl",
+)
+
+
+def _is_openssl_with_rawin(binary: str) -> bool:
+    """Returns True when `binary` is OpenSSL (supporting `pkeyutl -rawin`), not macOS LibreSSL."""
+    proc = subprocess.run(
+        [binary, "version"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return False
+    out = proc.stdout.decode("utf-8", errors="replace").strip()
+    return out.startswith("OpenSSL ")
+
+
+def find_openssl(*, candidates: tuple[str, ...] = _OPENSSL_CANDIDATES) -> str:
+    """Resolves an OpenSSL binary supporting Ed25519 `pkeyutl -rawin` (skipping macOS LibreSSL)."""
+    override = os.environ.get("F_OFFICE_OPENSSL", "").strip()
+    if override:
+        return override
+    seen: list[str] = []
+    which_ssl = shutil.which("openssl")
+    if which_ssl:
+        seen.append(which_ssl)
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK) and cand not in seen:
+            seen.append(cand)
+    for cand in seen:
+        if _is_openssl_with_rawin(cand):
+            return cand
+    return which_ssl or "openssl"
+
 
 def extract_raw_ed25519_pubkey(key_pem_path: Path, *, is_private: bool = False) -> bytes:
     """Extracts the raw 32-byte Ed25519 public key from a private or public PEM file."""
-    cmd = ["openssl", "pkey", "-in", str(key_pem_path), "-pubout", "-outform", "DER"]
+    cmd = [find_openssl(), "pkey", "-in", str(key_pem_path), "-pubout", "-outform", "DER"]
     if not is_private:
         cmd.insert(2, "-pubin")
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
@@ -61,7 +100,7 @@ def raw_pubkey_to_pem(raw_pubkey: bytes) -> bytes:
         raise ValueError(f"Ed25519 public key must be 32 bytes, got {len(raw_pubkey)}")
     der = ED25519_SPKI_PREFIX + raw_pubkey
     proc = subprocess.run(
-        ["openssl", "pkey", "-pubin", "-inform", "DER", "-outform", "PEM"],
+        [find_openssl(), "pkey", "-pubin", "-inform", "DER", "-outform", "PEM"],
         input=der,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -79,7 +118,7 @@ def ed25519_sign_file(data_path: Path, private_key_pem: Path) -> bytes:
         sig_path = Path(tmp) / "sig.bin"
         proc = subprocess.run(
             [
-                "openssl",
+                find_openssl(),
                 "pkeyutl",
                 "-sign",
                 "-inkey",
@@ -116,7 +155,7 @@ def ed25519_verify_file(data_path: Path, signature: bytes, raw_pubkey: bytes) ->
         sig_path.write_bytes(signature)
         proc = subprocess.run(
             [
-                "openssl",
+                find_openssl(),
                 "pkeyutl",
                 "-verify",
                 "-pubin",
