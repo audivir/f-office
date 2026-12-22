@@ -311,16 +311,29 @@ def write_dmg_ds_store(
     *,
     app_name: str = "F-Office.app",
 ) -> Path:
-    """Writes `.DS_Store` inside `mount_dir` and returns its path."""
+    """Writes and fsyncs `.DS_Store` inside `mount_dir` and returns its path."""
     out_path = mount_dir / ".DS_Store"
-    out_path.write_bytes(
-        build_dmg_ds_store_bytes(
-            mount_dir,
-            volname,
-            bg_rel_path,
-            app_name=app_name,
-        )
+    data = build_dmg_ds_store_bytes(
+        mount_dir,
+        volname,
+        bg_rel_path,
+        app_name=app_name,
     )
+    with out_path.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    try:
+        dir_fd = os.open(mount_dir, os.O_RDONLY)
+    except OSError:
+        dir_fd = None
+    if dir_fd is not None:
+        try:
+            os.fsync(dir_fd)
+        except OSError:
+            pass
+        finally:
+            os.close(dir_fd)
     return out_path
 
 

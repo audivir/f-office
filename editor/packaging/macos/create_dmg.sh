@@ -90,13 +90,13 @@ if command -v chflags >/dev/null 2>&1; then
   chflags hidden "$MOUNT_DIR/.background" 2>/dev/null || true
 fi
 
-# Write deterministic Finder .DS_Store directly from mounted HFS+ inodes (no AppleScript).
+# Write and fsync deterministic Finder .DS_Store directly from mounted HFS+ inodes (no AppleScript
+# and no whole-machine `sync`, which stalls on busy hosts; `hdiutil detach` flushes the volume).
 python3 "$DS_STORE_PY" \
   --mount "$MOUNT_DIR" \
   --volname "$VOL_NAME" \
   --bg "$BG_REL"
 
-sync
 if ! hdiutil detach "$MOUNT_DIR" -quiet; then
   sleep 1
   hdiutil detach "$MOUNT_DIR" -force -quiet
