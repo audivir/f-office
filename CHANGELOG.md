@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Formatting changes without balloons**: `format_balloons = false` (`--set format_balloons=false`) prints tracked changes of formatting without their "Formatted:" balloons, as Word does with "Show All Revisions Inline".
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed
