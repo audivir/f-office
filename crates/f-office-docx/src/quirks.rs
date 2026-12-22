@@ -2867,7 +2867,7 @@ pub enum NarrowedPercentTwips {
     /// to more, the twips too many taken back one per percent column from the first.
     ///
     /// - class: undocumented
-    /// - status: derived
+    /// - status: measured
     WholeFiftiethsSpareToAll,
 }
 quirk!(
