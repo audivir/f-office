@@ -336,7 +336,7 @@ impl Player {
     }
 
     /// The width of a pen without a width, and the least width of a pen, in the isotropic stroke
-    /// space where `y` is divided by [`Self::stretch`]: the width of a pixel of the canvas under
+    /// space of [`Self::stroke_metrics`]: the width of a pixel of the canvas under
     /// [`Strokes::Section`]; else 0.14 pt (`3,556` half-EMUs) in the metafile's natural size,
     /// scaled across by `frame.width / nat_w` (so stretching `y` back by `stretch` scales it down
     /// by `frame.height / nat_h`); or one logical unit (`scale`) for a non-placeable WMF with no
