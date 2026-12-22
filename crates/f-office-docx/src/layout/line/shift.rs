@@ -1099,7 +1099,11 @@ pub(in crate::layout) fn spread_gap(line: &Line, index: usize, include_spaces: b
                 )
         )
     };
-    if !inner_piece(line, index) || labeled_glyph(line, index - 1) || labeled_glyph(line, index) {
+    if !inner_piece(line, index)
+        || labeled_glyph(line, index - 1)
+        || labeled_glyph(line, index)
+        || same_whole_span(line, index - 1, index)
+    {
         return false;
     }
     // When a zero-width transparent marker (such as `Piece::Note`) sits directly between an
@@ -1162,18 +1166,22 @@ pub(in crate::layout) enum GapSpreadMode {
     ThaiDistribute,
 }
 
-/// Whether the adjacent pieces `left` and `right` belong to the same `w:fitText` span or to the
-/// same horizontal run that stands upright, which take no gap between their glyphs.
+/// Whether the adjacent pieces `left` and `right` belong to the same unbreakable inline span
+/// (`w:fitText`, an upright horizontal run, a phonetic guide `w:ruby`, or an `EQ \o` overstrike
+/// box), which takes no justification gap between its internal pieces.
 fn same_whole_span(line: &Line, left: usize, right: usize) -> bool {
-    matches!(
-        (
-            line.placed.get(left).map(|p| p.piece),
-            line.placed.get(right).map(|p| p.piece),
-        ),
-        (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
-            if (a.fit_text.is_some() && a.fit_text == b.fit_text)
-                || crate::text::HorizontalPart::continues(&a, &b)
-    )
+    let prev = line.placed.get(left).map(|p| p.piece);
+    let curr = line.placed.get(right).map(|p| p.piece);
+    matches!(prev, Some(Piece::Shift(_)))
+        || matches!(curr, Some(Piece::Shift(_)))
+        || matches!(
+            (prev, curr),
+            (Some(Piece::Glyph(a)), Some(Piece::Glyph(b)))
+                if (a.fit_text.is_some() && a.fit_text == b.fit_text)
+                    || crate::text::HorizontalPart::continues(&a, &b)
+                    || (a.phonetic_guide == crate::text::PhoneticGuide::Inside
+                        && b.phonetic_guide == crate::text::PhoneticGuide::Inside)
+        )
 }
 
 /// Whether the gap before the piece at `index` of `line` takes a share of Phase-3 expansion under
