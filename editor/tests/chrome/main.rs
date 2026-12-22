@@ -3104,7 +3104,9 @@ fn file_menu_open_recent_in_macos_and_in_window_menus(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn connect_agent_popover_tabs_copy_live_agents_dismiss_and_web_isolation(cx: &mut TestAppContext) {
+fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
+    cx: &mut TestAppContext,
+) {
     cx.update(gpui_component::init);
 
     let desktop_caps = HostCapabilities {
@@ -3165,42 +3167,78 @@ fn connect_agent_popover_tabs_copy_live_agents_dismiss_and_web_isolation(cx: &mu
     assert!(!shell.read_with(vcx, |s, _| s.documents_panel_open()));
     assert!(shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
     assert!(vcx.debug_bounds("connect-agent-popover").is_some());
+    assert!(vcx.debug_bounds("agent-instructions-snippet").is_some());
+    assert!(vcx.debug_bounds("agent-connection-status").is_some());
     assert!(vcx.debug_bounds("agent-popover-connected-list").is_none());
 
-    // Clicking Codex tab and Copy setup writes exact command to clipboard.
-    let codex_tab = vcx
-        .debug_bounds("agent-tab-codex")
-        .expect("Codex tab button");
-    vcx.simulate_click(codex_tab.center(), Modifiers::none());
+    // Zero client-specific tabs or CLI sub-copy buttons exist.
+    for removed in [
+        "agent-tab-claude",
+        "agent-tab-codex",
+        "agent-tab-json",
+        "agent-copy-cli",
+    ] {
+        assert!(
+            vcx.debug_bounds(removed).is_none(),
+            "client-specific selector `{removed}` must not exist"
+        );
+    }
+
+    // Clicking the single Copy button writes the unified 3-line instruction block to clipboard.
+    let copy_btn = vcx
+        .debug_bounds("agent-copy-instructions")
+        .expect("unified Copy button");
+    vcx.simulate_click(copy_btn.center(), Modifiers::none());
     vcx.run_until_parked();
-    let copy_mcp = vcx
-        .debug_bounds("agent-copy-mcp")
-        .expect("Copy setup button");
-    vcx.simulate_click(copy_mcp.center(), Modifiers::none());
-    vcx.run_until_parked();
-    let copied_mcp = vcx
+    let copied = vcx
         .read_from_clipboard()
         .and_then(|item| item.text())
-        .expect("clipboard MCP setup");
-    assert_eq!(copied_mcp, "codex mcp add f-office -- foffice mcp");
+        .expect("clipboard instructions");
+    assert_eq!(
+        copied,
+        "Add this local stdio MCP server, named f-office:\n\
+         foffice mcp\n\
+         Run `foffice mcp --help` or `foffice skill` if you need setup or usage instructions, then \
+         ask me what document to work on."
+    );
+    let lower = copied.to_ascii_lowercase();
+    for brand in ["claude", "codex", "cursor"] {
+        assert!(!lower.contains(brand), "unexpected brand `{brand}`");
+    }
 
-    // Clicking CLI Copy writes the open file's foffice command to clipboard.
-    let copy_cli = vcx.debug_bounds("agent-copy-cli").expect("Copy CLI button");
-    vcx.simulate_click(copy_cli.center(), Modifiers::none());
+    // Bundled executable path with spaces is shell-quoted cleanly in the copied instructions.
+    doc.update(vcx, |doc, cx| {
+        doc.agent_info.mcp_executable = "/Applications/F Office.app/Contents/MacOS/foffice".into();
+        cx.notify();
+    });
     vcx.run_until_parked();
-    let copied_cli = vcx
+    vcx.refresh().expect("refresh");
+    vcx.run_until_parked();
+    let copy_btn = vcx
+        .debug_bounds("agent-copy-instructions")
+        .expect("unified Copy button");
+    vcx.simulate_click(copy_btn.center(), Modifiers::none());
+    vcx.run_until_parked();
+    let copied_quoted = vcx
         .read_from_clipboard()
         .and_then(|item| item.text())
-        .expect("clipboard CLI");
-    assert_eq!(copied_cli, "foffice edit /home/u/Docs/Contract.docx --help");
+        .expect("clipboard quoted instructions");
+    assert_eq!(
+        copied_quoted,
+        "Add this local stdio MCP server, named f-office:\n\
+         '/Applications/F Office.app/Contents/MacOS/foffice' mcp\n\
+         Run `'/Applications/F Office.app/Contents/MacOS/foffice' mcp --help` or \
+         `'/Applications/F Office.app/Contents/MacOS/foffice' skill` if you need setup or usage \
+         instructions, then ask me what document to work on."
+    );
 
-    // Live agent connects -> popover shows connected list immediately.
+    // Live agent connects -> popover flips to connected status and lists the agent immediately.
     doc.update(vcx, |doc, cx| {
         doc.state.agents = 1;
         doc.agent_info.agents.push(ConnectedAgentInfo {
             agent_id: "mcp-1".into(),
-            name: "claude-code".into(),
-            version: "2.1.0".into(),
+            name: "local-agent".into(),
+            version: "1.0.0".into(),
             pid: 4242,
             last_tool: Some("edit".into()),
             last_path: Some("/home/u/Docs/Contract.docx".into()),
@@ -3211,6 +3249,7 @@ fn connect_agent_popover_tabs_copy_live_agents_dismiss_and_web_isolation(cx: &mu
     vcx.run_until_parked();
     vcx.refresh().expect("refresh");
     vcx.run_until_parked();
+    assert!(vcx.debug_bounds("agent-connection-status").is_some());
     assert!(vcx.debug_bounds("agent-popover-connected-list").is_some());
     assert!(vcx.debug_bounds("connected-agent-row-0").is_some());
 
