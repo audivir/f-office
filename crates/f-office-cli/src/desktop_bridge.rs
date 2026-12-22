@@ -139,54 +139,51 @@ pub(crate) fn default_socket_path() -> PathBuf {
     )
 }
 
-/// Verifies that `socket_path` is a real Unix socket inside a non-symlink `0700` user-owned
-/// directory, then connects to it.
+/// Verifies that `socket_path` is a real Unix socket inside a non-symlink `0700` directory
+/// owned by `expected_uid`, then connects to it.
 #[cfg(unix)]
 fn connect_verified(socket_path: &Path, timeout: Duration) -> io::Result<UnixStream> {
-    let parent = socket_path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
-    let dir_meta = fs::symlink_metadata(parent)?;
-    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
-        return Err(io::Error::new(
+    let expected_uid = current_uid_hint().ok_or_else(|| {
+        io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "refusing symlink or non-directory socket parent",
-        ));
-    }
-    if (dir_meta.mode() & 0o777) != 0o700 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "refusing non-0700 socket directory",
-        ));
-    }
-    if let Some(uid) = current_uid_hint()
-        && dir_meta.uid() != uid
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "refusing foreign-owned socket directory",
-        ));
-    }
-    let sock_meta = fs::symlink_metadata(socket_path)?;
-    if sock_meta.file_type().is_symlink() || !sock_meta.file_type().is_socket() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "refusing non-socket agent endpoint",
-        ));
-    }
-    if let Some(uid) = current_uid_hint()
-        && sock_meta.uid() != uid
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "refusing foreign-owned agent socket",
-        ));
-    }
+            "cannot determine current user UID for agent socket verification",
+        )
+    })?;
+    verify_connect_target(socket_path, expected_uid)?;
 
     let stream = UnixStream::connect(socket_path)?;
     let _ = stream.set_write_timeout(Some(timeout));
     let _ = stream.set_read_timeout(Some(timeout));
     Ok(stream)
+}
+
+#[cfg(unix)]
+fn verify_connect_target(socket_path: &Path, expected_uid: u32) -> io::Result<()> {
+    let parent = socket_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "socket path has no parent"))?;
+    let dir_meta = fs::symlink_metadata(parent)?;
+    if dir_meta.file_type().is_symlink()
+        || !dir_meta.is_dir()
+        || (dir_meta.mode() & 0o777) != 0o700
+        || dir_meta.uid() != expected_uid
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing insecure or foreign-owned socket directory",
+        ));
+    }
+    let sock_meta = fs::symlink_metadata(socket_path)?;
+    if sock_meta.file_type().is_symlink()
+        || !sock_meta.file_type().is_socket()
+        || sock_meta.uid() != expected_uid
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "refusing insecure or foreign-owned agent socket",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -526,7 +523,10 @@ mod tests {
 
     use serde_json::Value;
 
-    use super::{AGENT_SOCKET_ENV, notify_file_written_at, socket_path_with};
+    use super::{
+        AGENT_SOCKET_ENV, ActivityState, WireMessage, notify_file_written_at, socket_path_with,
+        verify_connect_target,
+    };
 
     static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -752,6 +752,56 @@ mod tests {
             Some((&Value::from("activity"), &Value::from("done")))
         );
 
+        let _ = fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    #[test]
+    fn wire_json_contract_matches_desktop_agent_ipc() -> Result<(), Box<dyn Error>> {
+        #[cfg(feature = "mcp")]
+        {
+            let hello = WireMessage::Hello {
+                agent_id: "mcp-1".to_owned(),
+                name: "local-agent".to_owned(),
+                version: "1.0.0".to_owned(),
+                pid: 4242,
+            };
+            assert_eq!(
+                serde_json::to_string(&hello)?,
+                r#"{"type":"hello","agent_id":"mcp-1","name":"local-agent","version":"1.0.0","pid":4242}"#
+            );
+            let running = WireMessage::Activity {
+                agent_id: "mcp-1".to_owned(),
+                tool: "edit".to_owned(),
+                path: Some("/tmp/a.docx".to_owned()),
+                state: ActivityState::Running,
+            };
+            assert_eq!(
+                serde_json::to_string(&running)?,
+                r#"{"type":"activity","agent_id":"mcp-1","tool":"edit","path":"/tmp/a.docx","state":"running"}"#
+            );
+        }
+        let done = WireMessage::Activity {
+            agent_id: "cli-7".to_owned(),
+            tool: "redline".to_owned(),
+            path: None,
+            state: ActivityState::Done,
+        };
+        assert_eq!(
+            serde_json::to_string(&done)?,
+            r#"{"type":"activity","agent_id":"cli-7","tool":"redline","path":null,"state":"done"}"#
+        );
+
+        let dir = private_temp_dir("uid-check")?;
+        let sock = dir.join("agent.sock");
+        let _listener = UnixListener::bind(&sock)?;
+        let foreign_uid = super::current_uid_hint().unwrap_or(0).wrapping_add(1);
+        assert_eq!(
+            verify_connect_target(&sock, foreign_uid)
+                .err()
+                .map(|err| err.kind()),
+            Some(std::io::ErrorKind::PermissionDenied)
+        );
         let _ = fs::remove_dir_all(&dir);
         Ok(())
     }

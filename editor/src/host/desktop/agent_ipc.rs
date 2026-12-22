@@ -1,11 +1,12 @@
 //! User-only local Unix domain socket server bridging `foffice mcp` (and one-shot `foffice edit`
 //! / `foffice redline` pings) into the running F-Office desktop GUI on both Linux and macOS.
 //!
-//! Security model (zero daemon, zero password, local user only):
+//! Security model (zero daemon, zero password, local user only — shared with [`super::ipc`] via
+//! [`super::local_socket`]):
 //! - Socket lives inside a strictly `0700` user-owned directory (`$XDG_RUNTIME_DIR/f-office` on
 //!   Linux, `~/Library/Application Support/F-Office` on macOS, or a `0700` uid-scoped fallback in
 //!   `std::env::temp_dir()`). Symlinks and foreign-owned directories are always refused.
-//! - Socket file is chmod `0600`.
+//! - Socket file is chmod `0600` (errors propagated).
 //! - Every accepted connection is verified via kernel peer credentials (`SO_PEERCRED` on Linux,
 //!   `getpeereid` on macOS/BSD) and rejected immediately if `peer_uid != geteuid()`.
 //!
@@ -19,15 +20,11 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
-use std::fs;
-#[cfg(unix)]
 use std::io::{self, BufReader};
 #[cfg(unix)]
-use std::os::unix::fs::{
-    DirBuilderExt as _, FileTypeExt as _, MetadataExt as _, PermissionsExt as _,
-};
+use std::os::unix::fs::MetadataExt as _;
 #[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::UnixStream;
 #[cfg(unix)]
 use std::sync::Arc;
 #[cfg(unix)]
@@ -38,6 +35,13 @@ use futures::channel::mpsc;
 use serde::{Deserialize, Serialize};
 
 use super::DesktopOs;
+use super::local_socket;
+#[cfg(unix)]
+use super::local_socket::{LocalSocketServer, read_bounded_line};
+
+pub use super::local_socket::{check_peer_uid, current_euid};
+#[cfg(unix)]
+pub use super::local_socket::{ensure_private_socket_dir, peer_uid_of, verify_peer_uid};
 
 /// Optional environment variable overriding the default agent bridge socket path (used by tests).
 pub const AGENT_SOCKET_ENV: &str = "F_OFFICE_AGENT_SOCKET";
@@ -103,39 +107,7 @@ pub fn socket_path_for(
     if let Some(override_path) = env(AGENT_SOCKET_ENV).filter(|v| !v.is_empty()) {
         return PathBuf::from(override_path);
     }
-    match os {
-        DesktopOs::MacOs => {
-            if let Some(home) = env("HOME").filter(|v| !v.is_empty()) {
-                return PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("F-Office")
-                    .join("agent.sock");
-            }
-        }
-        DesktopOs::Unix => {
-            if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-                return PathBuf::from(runtime).join("f-office").join("agent.sock");
-            }
-        }
-        DesktopOs::Windows => {}
-    }
-    temp_dir
-        .join(format!("f-office-uid-{euid}"))
-        .join("agent.sock")
-}
-
-/// Returns the current process effective UID on Unix (`0` on non-Unix).
-#[must_use]
-pub fn current_euid() -> u32 {
-    #[cfg(unix)]
-    {
-        nix::unistd::geteuid().as_raw()
-    }
-    #[cfg(not(unix))]
-    {
-        0
-    }
+    local_socket::socket_dir_for(os, euid, temp_dir, env).join("agent.sock")
 }
 
 /// Default agent bridge socket path for the current user and platform.
@@ -195,197 +167,23 @@ fn is_executable_file(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
     };
-    if !meta.is_file() {
-        return false;
-    }
     #[cfg(unix)]
     {
-        (meta.mode() & 0o111) != 0
+        meta.is_file() && (meta.mode() & 0o111) != 0
     }
     #[cfg(not(unix))]
     {
-        true
-    }
-}
-
-/// Validates that `peer_uid` matches `expected_uid`.
-pub fn check_peer_uid(peer_uid: u32, expected_uid: u32) -> std::io::Result<()> {
-    if peer_uid == expected_uid {
-        Ok(())
-    } else {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::PermissionDenied,
-            format!("rejected agent socket peer uid {peer_uid} (expected {expected_uid})"),
-        ))
-    }
-}
-
-/// Reads the kernel-verified peer UID of a connected Unix domain socket (`SO_PEERCRED` on Linux,
-/// `getpeereid` on macOS/BSD).
-#[cfg(unix)]
-pub fn peer_uid_of(stream: &UnixStream) -> io::Result<u32> {
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    {
-        nix::sys::socket::getsockopt(stream, nix::sys::socket::sockopt::PeerCredentials)
-            .map(|cred| cred.uid())
-            .map_err(|err| io::Error::from_raw_os_error(err as i32))
-    }
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    ))]
-    {
-        nix::unistd::getpeereid(stream)
-            .map(|(uid, _gid)| uid.as_raw())
-            .map_err(|err| io::Error::from_raw_os_error(err as i32))
-    }
-    #[cfg(not(any(
-        target_os = "linux",
-        target_os = "android",
-        target_os = "macos",
-        target_os = "freebsd",
-        target_os = "openbsd",
-        target_os = "netbsd",
-        target_os = "dragonfly"
-    )))]
-    {
-        let _ = stream;
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "peer credential lookup unsupported on this Unix platform",
-        ))
-    }
-}
-
-/// Verifies that the peer of `stream` belongs to the current effective user.
-#[cfg(unix)]
-pub fn verify_peer_uid(stream: &UnixStream) -> io::Result<u32> {
-    let expected = current_euid();
-    let actual = peer_uid_of(stream)?;
-    check_peer_uid(actual, expected)?;
-    Ok(actual)
-}
-
-/// Ensures `dir` exists as a real (non-symlink) directory owned by `expected_uid` with exact
-/// `0o700` permissions. Refuses symlinks, non-directories, and foreign-owned directories.
-#[cfg(unix)]
-pub fn ensure_private_socket_dir(dir: &Path, expected_uid: u32) -> io::Result<()> {
-    if dir.as_os_str().is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "agent socket directory must not be empty",
-        ));
-    }
-
-    match fs::symlink_metadata(dir) {
-        Ok(meta) => {
-            verify_dir_metadata(dir, &meta, expected_uid)?;
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            if let Some(parent) = dir.parent()
-                && !parent.as_os_str().is_empty()
-            {
-                fs::create_dir_all(parent)?;
-            }
-            match fs::DirBuilder::new().mode(0o700).create(dir) {
-                Ok(()) => {}
-                Err(create_err) if create_err.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(create_err) => return Err(create_err),
-            }
-            let meta = fs::symlink_metadata(dir)?;
-            verify_dir_metadata(dir, &meta, expected_uid)?;
-        }
-        Err(err) => return Err(err),
-    }
-
-    let meta = fs::symlink_metadata(dir)?;
-    if (meta.mode() & 0o777) != 0o700 {
-        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
-    }
-    let final_meta = fs::symlink_metadata(dir)?;
-    verify_dir_metadata(dir, &final_meta, expected_uid)?;
-    if (final_meta.mode() & 0o777) != 0o700 {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "agent socket directory {} does not have mode 0700 (got {:04o})",
-                dir.display(),
-                final_meta.mode() & 0o777
-            ),
-        ));
-    }
-    Ok(())
-}
-
-#[cfg(unix)]
-fn verify_dir_metadata(dir: &Path, meta: &fs::Metadata, expected_uid: u32) -> io::Result<()> {
-    if meta.file_type().is_symlink() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("refusing symlink agent socket directory {}", dir.display()),
-        ));
-    }
-    if !meta.is_dir() {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!("agent socket parent {} is not a directory", dir.display()),
-        ));
-    }
-    if meta.uid() != expected_uid {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            format!(
-                "refusing foreign-owned agent socket directory {} (uid {}, expected {expected_uid})",
-                dir.display(),
-                meta.uid()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// Removes `path` only if it is a real, user-owned Unix domain socket (never deletes symlinks or
-/// regular files).
-#[cfg(unix)]
-fn remove_owned_socket(path: &Path, expected_uid: u32) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("refusing symlink at socket path {}", path.display()),
-                ));
-            }
-            if !meta.file_type().is_socket() {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("refusing non-socket file at {}", path.display()),
-                ));
-            }
-            if meta.uid() != expected_uid {
-                return Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("refusing foreign-owned socket at {}", path.display()),
-                ));
-            }
-            fs::remove_file(path)
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
+        meta.is_file()
     }
 }
 
 /// Background user-only Unix socket server owned by the desktop GUI process.
 ///
-/// Removes its socket file when dropped.
+/// Enforces a `0700` owner-verified directory, `0600` socket permissions, safe owned-socket
+/// cleanup, and kernel peer-UID verification via [`LocalSocketServer`].
 #[cfg(unix)]
 pub struct AgentBridgeServer {
-    socket_path: PathBuf,
-    expected_uid: u32,
-    stopped: Arc<AtomicBool>,
+    server: LocalSocketServer,
 }
 
 #[cfg(unix)]
@@ -401,73 +199,21 @@ impl AgentBridgeServer {
     pub fn bind(
         socket_path: PathBuf,
     ) -> io::Result<(Self, mpsc::UnboundedReceiver<AgentBridgeEvent>)> {
-        let expected_uid = current_euid();
-        let Some(parent) = socket_path.parent() else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "agent socket path must have a parent directory",
-            ));
-        };
-        ensure_private_socket_dir(parent, expected_uid)?;
-
-        // Only replace an existing socket when no live GUI is actively listening on it.
-        if fs::symlink_metadata(&socket_path).is_ok() && UnixStream::connect(&socket_path).is_err()
-        {
-            remove_owned_socket(&socket_path, expected_uid)?;
-        }
-
-        let listener = UnixListener::bind(&socket_path)?;
-        fs::set_permissions(&socket_path, fs::Permissions::from_mode(0o600))?;
-        let _ = listener.set_nonblocking(false);
-
         let (tx, rx) = mpsc::unbounded();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let stop_flag = Arc::clone(&stopped);
-
-        std::thread::Builder::new()
-            .name("f-office-agent-ipc".to_owned())
-            .spawn(move || {
-                for incoming in listener.incoming() {
-                    if stop_flag.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(stream) = incoming else {
-                        continue;
-                    };
-                    if verify_peer_uid(&stream).is_err() {
-                        continue;
-                    }
-                    let conn_tx = tx.clone();
-                    let conn_stop = Arc::clone(&stop_flag);
-                    let _ = std::thread::Builder::new()
-                        .name("f-office-agent-conn".to_owned())
-                        .spawn(move || handle_agent_connection(stream, conn_tx, conn_stop));
-                }
+        let server =
+            LocalSocketServer::bind(socket_path, "f-office-agent-ipc", move |stream, stop| {
+                let conn_tx = tx.clone();
+                let _ = std::thread::Builder::new()
+                    .name("f-office-agent-conn".to_owned())
+                    .spawn(move || handle_agent_connection(stream, conn_tx, stop));
             })?;
-
-        Ok((
-            Self {
-                socket_path,
-                expected_uid,
-                stopped,
-            },
-            rx,
-        ))
+        Ok((Self { server }, rx))
     }
 
     /// Socket path this server is bound to.
     #[must_use]
     pub fn socket_path(&self) -> &Path {
-        &self.socket_path
-    }
-}
-
-#[cfg(unix)]
-impl Drop for AgentBridgeServer {
-    fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Relaxed);
-        let _ = UnixStream::connect(&self.socket_path);
-        let _ = remove_owned_socket(&self.socket_path, self.expected_uid);
+        self.server.socket_path()
     }
 }
 
@@ -557,45 +303,6 @@ fn handle_agent_connection(
             }
             Err(_) => break,
         }
-    }
-}
-
-#[cfg(unix)]
-fn read_bounded_line<R: io::BufRead>(
-    reader: &mut R,
-    out: &mut Vec<u8>,
-    max_bytes: usize,
-) -> io::Result<usize> {
-    let mut total = 0usize;
-    loop {
-        let available = reader.fill_buf()?;
-        if available.is_empty() {
-            return Ok(total);
-        }
-        if let Some(newline_pos) = available.iter().position(|&b| b == b'\n') {
-            let chunk = available.get(..newline_pos).unwrap_or_default();
-            if out.len().saturating_add(chunk.len()) > max_bytes {
-                reader.consume(newline_pos + 1);
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "agent wire line exceeded maximum length",
-                ));
-            }
-            out.extend_from_slice(chunk);
-            reader.consume(newline_pos + 1);
-            return Ok(total + newline_pos + 1);
-        }
-        let len = available.len();
-        if out.len().saturating_add(len) > max_bytes {
-            reader.consume(len);
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "agent wire line exceeded maximum length",
-            ));
-        }
-        out.extend_from_slice(available);
-        reader.consume(len);
-        total += len;
     }
 }
 
@@ -793,7 +500,7 @@ mod tests {
         for msg in [
             AgentWireMessage::Hello {
                 agent_id: "mcp-1".to_owned(),
-                name: "claude-code".to_owned(),
+                name: "local-agent".to_owned(),
                 version: "2.1.0".to_owned(),
                 pid: 4242,
             },
@@ -820,7 +527,7 @@ mod tests {
             recv_until(&mut rx, Duration::from_secs(2)),
             Some(AgentBridgeEvent::Connected {
                 agent_id: "mcp-1".to_owned(),
-                name: "claude-code".to_owned(),
+                name: "local-agent".to_owned(),
                 version: "2.1.0".to_owned(),
                 pid: 4242,
             })
@@ -880,5 +587,54 @@ mod tests {
 
         drop(server);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn wire_json_contract_parses_canonical_cli_frames() {
+        use super::{AgentActivityState, AgentWireMessage};
+
+        // Mirrors the exact serialized JSON frames pinned in
+        // `crates/f-office-cli/src/desktop_bridge.rs::tests::wire_json_contract_matches_desktop_agent_ipc`.
+        let hello: AgentWireMessage = serde_json::from_str(
+            r#"{"type":"hello","agent_id":"mcp-1","name":"local-agent","version":"1.0.0","pid":4242}"#,
+        )
+        .expect("parse hello");
+        assert_eq!(
+            hello,
+            AgentWireMessage::Hello {
+                agent_id: "mcp-1".to_owned(),
+                name: "local-agent".to_owned(),
+                version: "1.0.0".to_owned(),
+                pid: 4242,
+            }
+        );
+
+        let running: AgentWireMessage = serde_json::from_str(
+            r#"{"type":"activity","agent_id":"mcp-1","tool":"edit","path":"/tmp/a.docx","state":"running"}"#,
+        )
+        .expect("parse activity running");
+        assert_eq!(
+            running,
+            AgentWireMessage::Activity {
+                agent_id: "mcp-1".to_owned(),
+                tool: "edit".to_owned(),
+                path: Some("/tmp/a.docx".to_owned()),
+                state: AgentActivityState::Running,
+            }
+        );
+
+        let done: AgentWireMessage = serde_json::from_str(
+            r#"{"type":"activity","agent_id":"cli-7","tool":"redline","path":null,"state":"done"}"#,
+        )
+        .expect("parse activity done");
+        assert_eq!(
+            done,
+            AgentWireMessage::Activity {
+                agent_id: "cli-7".to_owned(),
+                tool: "redline".to_owned(),
+                path: None,
+                state: AgentActivityState::Done,
+            }
+        );
     }
 }

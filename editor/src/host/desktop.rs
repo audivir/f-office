@@ -25,6 +25,7 @@ pub mod atomic;
 pub mod config;
 pub mod dialog;
 pub mod ipc;
+pub mod local_socket;
 pub mod platform;
 pub mod print;
 pub mod redline;
