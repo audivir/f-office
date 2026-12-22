@@ -2712,7 +2712,7 @@ value = "SingleLine"
 
 # A double, thick or heavy underline across runs of different lines from each run's own two
 # lines: the upper line's top, the lines' thickness and the space between them weighted by the
-# runs' widths, each at the nearest dot.
+# runs' widths, each at the nearest dot; a thick line's height is the runs' heights so weighted.
 [quirks.JoinedUnderline]
 value = "RunLines"
 

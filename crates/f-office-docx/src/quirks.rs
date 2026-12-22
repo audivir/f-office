@@ -1382,7 +1382,8 @@ pub enum JoinedUnderline {
     /// From the lines of each run: each run gives the two lines that it would have alone, and
     /// the upper line's top, the lines' thickness and the space between them are the runs',
     /// weighted by their widths, each at the nearest dot. The thick line and the heavy kinds
-    /// fill the band from the upper line's top to the lower line's top.
+    /// fill a band from that top whose height is the runs' heights, from their upper line's
+    /// top to their lower line's top, weighted the same way.
     ///
     /// - class: undocumented
     /// - status: measured

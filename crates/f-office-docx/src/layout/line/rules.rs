@@ -743,9 +743,9 @@ fn unified_room(device: &Device, group: &[UnderlineSeg], min_rise: Length) -> Op
 /// The double underline of a contiguous underline group on `baseline`: each segment at the
 /// group's lowest rise `min_rise` gives its own two lines, from its own single line, form, gap
 /// and room ([`double_lines`]). The group's upper line takes the top of theirs, its lines the
-/// thickness of theirs, and the space between its lines the space between theirs, each weighted
-/// by the segments' widths and at the nearest dot; the lower line lies below the upper one by
-/// that thickness and that space.
+/// thickness of theirs, the space between its lines the space between theirs, and the band of
+/// a thick line the height of theirs, each weighted by the segments' widths and at the nearest
+/// dot; the lower line lies below the upper one by that thickness and that space.
 fn unified_double(
     device: &Device,
     group: &[UnderlineSeg],
@@ -761,25 +761,29 @@ fn unified_double(
     if rest.is_empty() {
         return own(first);
     }
-    let (mut sum_w, mut sums) = (0_i128, [0_i128; 3]);
+    let (mut sum_w, mut sums) = (0_i128, [0_i128; 4]);
     for seg in group.iter().filter(|seg| seg.rise == min_rise) {
         let w = seg_weight(seg);
         sum_w += w;
         let lines = own(seg);
         let gap = lines.lower - lines.upper - lines.each;
-        for (sum, value) in sums.iter_mut().zip([lines.upper, gap, lines.each]) {
+        for (sum, value) in sums
+            .iter_mut()
+            .zip([lines.upper, gap, lines.each, lines.band])
+        {
             *sum += w * i128::from(value.units());
         }
     }
     if sum_w <= 0 {
         return own(first);
     }
-    let [upper, gap, each] =
+    let [upper, gap, each, band] =
         sums.map(|sum| device.snap(Length::from_units(saturated(div_round_i128(sum, sum_w)))));
     DoubleLines {
         upper,
         lower: upper + each + gap,
         each,
+        band,
     }
 }
 
@@ -1022,13 +1026,15 @@ fn double_box(
 }
 
 /// The two lines of a double underline: the tops of the upper and the lower line below the
-/// baseline, and the thickness of each. A thick underline, and the heavy kinds, fill the band
-/// from the upper line's top to the lower line's top.
+/// baseline, and the thickness of each; and the height of the band that a thick underline, and
+/// the heavy kinds, fill from the upper line's top. For one run the band reaches the lower
+/// line's top.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct DoubleLines {
     upper: Length,
     lower: Length,
     each: Length,
+    band: Length,
 }
 
 impl DoubleLines {
@@ -1045,6 +1051,7 @@ impl DoubleLines {
             upper: upper.y - baseline,
             lower: lower.y - baseline,
             each: upper.height,
+            band: lower.y - upper.y,
         }
     }
 
@@ -1061,7 +1068,7 @@ impl DoubleLines {
     fn band(self, single: &Rect, baseline: Length) -> Rect {
         Rect {
             y: baseline + self.upper,
-            height: self.lower - self.upper,
+            height: self.band,
             ..*single
         }
     }
@@ -1330,26 +1337,30 @@ mod tests {
         let lines = unified_double(&device(), &joined, (Length::ZERO, Length::ZERO));
         let dot = device().dots(1);
         // By the widths, 2 to 1: the upper line at 27.67, each 8.33 thick, 10 apart; the lower
-        // line at 28 + 8 + 10.
+        // line at 28 + 8 + 10. A thick line's band of 20 and 15 dots: 18.33, 18.
         assert_eq!(
             lines,
             DoubleLines {
                 upper: dot * 28,
                 lower: dot * 46,
                 each: dot * 8,
+                band: dot * 18,
             }
         );
         // Spaces of 10 and 8 dots, 1 to 2: 8.67, 9 dots.
         let spaced = [seg(10, (36, 10), 36, Some(24)), seg(20, (12, 6), 12, None)];
         let lines = unified_double(&device(), &spaced, (Length::ZERO, Length::ZERO));
         // The box of the second: each 3, from 6 to max(18, 6 + 6 + 8) = 20, its lines at 6 and
-        // 17, 8 apart. Upper (36 + 2 * 6) / 3 = 16; each (10 + 6) / 3 = 5.33, 5.
+        // 17, 8 apart. Upper (36 + 2 * 6) / 3 = 16; each (10 + 6) / 3 = 5.33, 5; the band of a
+        // thick line (20 + 2 * 11) / 3 = 14, one dot less than the lower line's top less the
+        // upper one's.
         assert_eq!(
             lines,
             DoubleLines {
                 upper: dot * 16,
                 lower: dot * (16 + 5 + 9),
                 each: dot * 5,
+                band: dot * 14,
             }
         );
         // One run keeps its own lines.
