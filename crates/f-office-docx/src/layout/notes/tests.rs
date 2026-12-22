@@ -940,3 +940,108 @@ fn continuous_section_after_splitting_footnote_finishes_continuation_page_first(
         );
     }
 }
+
+#[test]
+fn footnote_autospacing_and_adjacent_gap_collapse_match_word() {
+    use crate::layout::testing::find;
+    let body = format!(
+        r#"<w:p><w:r><w:t>T</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r><w:r><w:footnoteReference w:id="2"/></w:r><w:r><w:footnoteReference w:id="3"/></w:r></w:p><w:sectPr>{LETTER_PAGE}</w:sectPr>"#
+    );
+    let auto = r#"<w:spacing w:before="100" w:after="100" w:beforeAutospacing="1" w:afterAutospacing="1"/>"#;
+    let none = r#"<w:spacing w:before="0" w:after="0"/>"#;
+    let notes_of = |s1: &str, s2: &str, s3: &str| {
+        format!(
+            concat!(
+                r#"<w:footnote w:id="1"><w:p><w:pPr>{s1}</w:pPr><w:r><w:t>X</w:t></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="2"><w:p><w:pPr>{s2}</w:pPr><w:r><w:t>Y</w:t></w:r></w:p></w:footnote>"#,
+                r#"<w:footnote w:id="3"><w:p><w:pPr>{s3}</w:pPr><w:r><w:t>Z</w:t></w:r></w:p></w:footnote>"#,
+            ),
+            s1 = s1,
+            s2 = s2,
+            s3 = s3,
+        )
+    };
+    let ys_with = |mode: u32, s1: &str, s2: &str, s3: &str, compat: &str, opts: &crate::Options| {
+        use crate::layout::testing::Fake;
+        use crate::testing::{WordParts, docx};
+        let sep = concat!(
+            r#"<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>"#,
+            r#"<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="exact"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>"#,
+        );
+        let notes = format!("{sep}{}", notes_of(s1, s2, s3));
+        let settings = format!(
+            r#"<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr><w:compat>{compat}<w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="{mode}"/></w:compat>"#
+        );
+        let bytes = docx(&body)
+            .plain_styles()
+            .word_part("t0", "footnotes", "footnotes.xml", "footnotes", &notes)
+            .word_part("t1", "settings", "settings.xml", "settings", &settings)
+            .zip()
+            .unwrap();
+        let pkg = f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let list = crate::layout_with_fonts(&pkg, (&Fake, &crate::ArtPictures::new()), opts)
+            .unwrap()
+            .value
+            .list;
+        (find(&list, 'X').2, find(&list, 'Y').2, find(&list, 'Z').2)
+    };
+    let ys = |mode: u32, s1: &str, s2: &str, s3: &str, compat: &str| {
+        ys_with(mode, s1, s2, s3, compat, &crate::Options::default())
+    };
+
+    let to_dots = |pt: i64| (pt * 300 + 36) / 72;
+    let base = ys(11, none, none, none, "");
+    let rises = |cur: (i64, i64, i64)| (base.0 - cur.0, base.1 - cur.1, base.2 - cur.2);
+    let assert_near = |actual: (i64, i64, i64), expected_pt: (i64, i64, i64), label: &str| {
+        let exp = (
+            to_dots(expected_pt.0),
+            to_dots(expected_pt.1),
+            to_dots(expected_pt.2),
+        );
+        assert!(
+            (actual.0 - exp.0).abs() <= 2
+                && (actual.1 - exp.1).abs() <= 2
+                && (actual.2 - exp.2).abs() <= 2,
+            "{label}: got {actual:?} dots, expected ~{exp:?} dots ({expected_pt:?} pt)"
+        );
+    };
+
+    // N1 auto: beforeAutospacing dropped below separator, afterAutospacing adds 14 pt before N2.
+    assert_near(rises(ys(11, auto, none, none, "")), (14, 0, 0), "N1 auto");
+    // N1 + N2 auto: adjacent 14 pt spaces collapse to max(14, 14) = 14 pt.
+    assert_near(
+        rises(ys(11, auto, auto, none, "")),
+        (28, 14, 0),
+        "N1+N2 collapse",
+    );
+    // N1 + N3 auto (mode 15): 14 pt after N1, 14 pt before N3, 14 pt after N3.
+    assert_near(
+        rises(ys(15, auto, none, auto, "")),
+        (42, 28, 14),
+        "N1+N3 mode 15",
+    );
+    // Explicit after=10pt + before=8pt collapse to max(10, 8) = 10 pt.
+    assert_near(
+        rises(ys(
+            11,
+            r#"<w:spacing w:before="0" w:after="200"/>"#,
+            r#"<w:spacing w:before="160" w:after="0"/>"#,
+            none,
+            "",
+        )),
+        (10, 0, 0),
+        "explicit after+before collapse",
+    );
+    // doNotUseHTMLParagraphAutoSpacing: 5 pt fixed spacing (after N1, before N3, after N3).
+    assert_near(
+        rises(ys(
+            11,
+            auto,
+            none,
+            auto,
+            "<w:doNotUseHTMLParagraphAutoSpacing/>",
+        )),
+        (15, 10, 5),
+        "fixed auto spacing",
+    );
+}

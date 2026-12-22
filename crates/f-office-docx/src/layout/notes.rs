@@ -808,24 +808,32 @@ impl<'a> Layout<'a> {
         size
     }
 
-    /// The space after the last paragraph of a footnote that stays below it: before the
-    /// footnote `next` of the page, or at the page's foot. Contextual spacing removes it
-    /// before a footnote whose first paragraph has the same style.
+    /// The extra vertical step below footnote `number`: its last paragraph's space after at the
+    /// foot of the page (`next` is `None`), or the combined gap to `next`'s first paragraph
+    /// (`paragraph::gap_parts`) minus the space before already included in `next`'s standalone
+    /// layout.
     fn note_after(&mut self, number: NoteNumber, next: Option<NoteNumber>) -> Length {
-        let Some(last) = self.note_size(number).1.filter(|p| !p.after_auto) else {
-            return Length::ZERO;
+        let last = self.note_size(number).1;
+        let Some(next_num) = next else {
+            return last.map_or(Length::ZERO, |p| p.after);
         };
-        let first = next.and_then(|n| self.note_story(n));
-        let dropped = match first.and_then(|note| note.blocks.first()) {
-            Some(Block::Paragraph(p)) => {
-                let props = self
-                    .styles
-                    .paragraph_properties_without_list_level(&p.props, None);
-                last.drops_after_before(props.style.as_deref())
-            }
-            _ => false,
+        let Some(Block::Paragraph(first)) = self
+            .note_story(next_num)
+            .and_then(|note| note.blocks.first())
+        else {
+            return last.map_or(Length::ZERO, |p| p.after);
         };
-        if dropped { Length::ZERO } else { last.after }
+        let mut props = self
+            .styles
+            .paragraph_properties_without_list_level(&first.props, None);
+        let reading = super::decisions::html_auto_spacing(self.settings, &self.context.quirks);
+        props.html_auto_spacing = Some(reading);
+        let own_before = if props.flags().before_auto && reading.drops_automatic_spacing() {
+            Length::ZERO
+        } else {
+            props.space_before()
+        };
+        super::paragraph::gap_parts(last.as_ref(), &props).total() - own_before
     }
 
     /// The height that the footnotes `numbers` add below the footnote `last` of the page:

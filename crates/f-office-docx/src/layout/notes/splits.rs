@@ -128,19 +128,18 @@ fn breaks_of(lines: &[PlacedLine], paras: &[(bool, bool, Length)], total: Length
 }
 
 impl Layout<'_> {
-    /// Paragraph-level split properties `(widow_control, keep_lines, explicit_after)` of a
+    /// Paragraph-level split properties `(widow_control, keep_lines, space_after)` of a
     /// footnote paragraph.
     fn note_para_break(&self, paragraph: &Paragraph) -> (bool, bool, Length) {
-        let props = self
+        let mut props = self
             .styles
             .paragraph_properties_without_list_level(&paragraph.props, None);
+        props.html_auto_spacing = Some(super::super::decisions::html_auto_spacing(
+            self.settings,
+            &self.context.quirks,
+        ));
         let flags = props.flags();
-        let after = if flags.after_auto {
-            Length::ZERO
-        } else {
-            props.space_after()
-        };
-        (flags.widow_control, flags.keep_lines, after)
+        (flags.widow_control, flags.keep_lines, props.space_after())
     }
 
     /// The places where the footnote `number` may break between two pages: none for a
