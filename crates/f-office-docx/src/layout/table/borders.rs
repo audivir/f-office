@@ -3718,6 +3718,57 @@ fn top_band_bottom(device: Option<&Device>, line: &DrawnLine) -> Length {
     }
 }
 
+/// Extends a vertical-owned row-top junction cap or returns a 1-dot vertical stub when a row's
+/// top single horizontal border has a snapped band bottom deeper than its drawn stroke (`sz = 12,
+/// 18, 36` on 600 dpi) and the meeting vertical border uses piece-phased dashes.
+fn row_top_band_stub(
+    horizontal: &[DrawnLine],
+    (line, down): (&DrawnLine, &DrawnLine),
+    j: Edges<Length>,
+    (edges, dash): (&mut Edges<Length>, &mut Option<(DashStyle, Direction)>),
+    (down_owns, count): (bool, usize),
+    device: Option<&Device>,
+) -> Option<Junction> {
+    let v = down.edges;
+    if !piece_dashed(down.dash) || j.top != line.edges.top || j.top != v.top || j.bottom >= v.bottom
+    {
+        return None;
+    }
+    let band_bottom = top_band_bottom(device, line).min(v.bottom);
+    if band_bottom <= j.bottom {
+        return None;
+    }
+    let covered_below = horizontal.iter().any(|oh| {
+        oh.edges.left < v.right
+            && oh.edges.right > v.left
+            && oh.edges.top <= j.bottom
+            && oh.edges.bottom > j.bottom
+    });
+    if covered_below {
+        return None;
+    }
+    if down_owns {
+        edges.bottom = band_bottom;
+        if edges.height() > edges.width() {
+            *dash = down.dash.map(|d| (d, Direction::Down));
+        }
+        return None;
+    }
+    (count > 0).then(|| Junction {
+        edges: Edges {
+            left: v.left,
+            top: j.bottom,
+            right: v.right,
+            bottom: band_bottom,
+        },
+        color: down.color,
+        count: 1,
+        sides: (None, down.side.map(|(number, _)| number)),
+        piece: None,
+        dash: None,
+    })
+}
+
 /// The squares where horizontal and vertical lines meet, each with the number of times Word
 /// draws it: once for each line that ends there, and at least once. A vertical line whose left
 /// edge and top are in `above` runs on from the row above. Where `owned`
@@ -3777,49 +3828,19 @@ fn junctions(
             } else {
                 compound_corners && merged_compound_corner((line, down), j, v_ends, vertical)
             };
-            let count = if merged { 0 } else { ends.max(1) };
-            let at_row_top = single_across
-                && single
-                && piece_dashed(down.dash)
-                && j.top == h.top
-                && j.top == v.top
-                && j.bottom < v.bottom;
-            let band_bottom = if at_row_top {
-                top_band_bottom(device, line).min(v.bottom)
-            } else {
-                j.bottom
-            };
-            let mut top_stub: Option<Junction> = None;
-            if band_bottom > j.bottom {
-                let covered_below = horizontal.iter().any(|oh| {
-                    oh.edges.left < v.right
-                        && oh.edges.right > v.left
-                        && oh.edges.top <= j.bottom
-                        && oh.edges.bottom > j.bottom
-                });
-                if !covered_below {
-                    if down_owns {
-                        edges.bottom = band_bottom;
-                        if edges.height() > edges.width() {
-                            dash = down.dash.map(|d| (d, Direction::Down));
-                        }
-                    } else if count > 0 {
-                        top_stub = Some(Junction {
-                            edges: Edges {
-                                left: v.left,
-                                top: j.bottom,
-                                right: v.right,
-                                bottom: band_bottom,
-                            },
-                            color: down.color,
-                            count: 1,
-                            sides: (None, down.side.map(|(number, _)| number)),
-                            piece: None,
-                            dash: None,
-                        });
-                    }
-                }
-            }
+            let count = usize::from(!merged) * ends.max(1);
+            let top_stub = (single_across && single)
+                .then(|| {
+                    row_top_band_stub(
+                        horizontal,
+                        (line, down),
+                        j,
+                        (&mut edges, &mut dash),
+                        (down_owns, count),
+                        device,
+                    )
+                })
+                .flatten();
             squares.push(Junction {
                 edges,
                 color,
@@ -3831,9 +3852,7 @@ fn junctions(
                 piece,
                 dash,
             });
-            if let Some(stub) = top_stub {
-                squares.push(stub);
-            }
+            squares.extend(top_stub);
         }
     }
     if owned {

@@ -820,44 +820,46 @@ fn dashed_vertical_continuing_beside_vmerge_gets_row_band_cap() {
     );
 }
 
-#[test]
-fn row_top_dashed_vertical_starts_at_snapped_top_band_bottom_and_marks_small_gap_squares() {
-    use crate::props::DashStyle;
-    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
-    let device = profile.device();
+fn drawn_band_line(
+    box_dots: [i64; 4],
+    color: f_office_paint::Rgb,
+    (side_num, eighths, dash): (usize, i64, Option<crate::props::DashStyle>),
+) -> super::DrawnLine {
     let dot = Length::UNITS_PER_INCH / 600;
-    let border_of = |eighths: i64, dash: Option<DashStyle>| Border {
-        width: Length::from_eighth_points(eighths).unwrap(),
+    super::DrawnLine {
+        edges: f_office_units::Edges {
+            left: Length::from_units(box_dots[0] * dot),
+            top: Length::from_units(box_dots[1] * dot),
+            right: Length::from_units(box_dots[2] * dot),
+            bottom: Length::from_units(box_dots[3] * dot),
+        },
+        color,
         dash,
-        ..border()
-    };
-    // 1.5 pt (sz=12): drawn thickness is 12 dots (1.44 pt), snapped width is 13 dots (1.56 pt).
-    let top_12 = super::DrawnLine {
-        edges: f_office_units::Edges {
-            left: Length::from_units(0),
-            top: Length::from_units(100 * dot),
-            right: Length::from_units(1000 * dot),
-            bottom: Length::from_units(112 * dot),
-        },
-        color: DARK,
-        dash: Some(DashStyle::SmallGap),
-        side: Some((1, border_of(12, Some(DashStyle::SmallGap)))),
+        side: Some((
+            side_num,
+            Border {
+                width: Length::from_eighth_points(eighths).unwrap(),
+                dash,
+                ..border()
+            },
+        )),
         closing: false,
-    };
-    let left_18 = super::DrawnLine {
-        edges: f_office_units::Edges {
-            left: Length::from_units(0),
-            top: Length::from_units(100 * dot),
-            right: Length::from_units(18 * dot),
-            bottom: Length::from_units(300 * dot),
-        },
-        color: LIGHT,
-        dash: Some(DashStyle::Dotted),
-        side: Some((2, border_of(18, Some(DashStyle::Dotted)))),
-        closing: false,
-    };
-    // Corner (horizontal owns): top square stays 12 dots tall with SmallGap dash, plus a 1-dot
-    // vertical stub [112..113] so the vertical dotted body starts at 113 dots.
+    }
+}
+
+#[test]
+fn row_top_dashed_vertical_emits_stub_at_corner_and_marks_small_gap_squares() {
+    use crate::props::DashStyle;
+    let device = crate::profile::Profile::of(crate::Target::default())
+        .unwrap()
+        .device();
+    let dot = Length::UNITS_PER_INCH / 600;
+    let top_12 = drawn_band_line(
+        [0, 100, 1000, 112],
+        DARK,
+        (1, 12, Some(DashStyle::SmallGap)),
+    );
+    let left_18 = drawn_band_line([0, 100, 18, 300], LIGHT, (2, 18, Some(DashStyle::Dotted)));
     let corner = super::junctions(&[top_12], &[left_18], &[], (true, false), Some(&device));
     assert_eq!(corner.len(), 2);
     assert_eq!(corner[0].edges.bottom.units(), 112 * dot);
@@ -865,31 +867,40 @@ fn row_top_dashed_vertical_starts_at_snapped_top_band_bottom_and_marks_small_gap
         corner[0].dash,
         Some((DashStyle::SmallGap, Direction::Across))
     );
-    assert_eq!(corner[1].edges.top.units(), 112 * dot);
-    assert_eq!(corner[1].edges.bottom.units(), 113 * dot);
-    assert_eq!(corner[1].color, LIGHT);
-    // T-down (vertical runs on from above -> vertical owns): single cap extended to 113 dots.
+    assert_eq!(
+        (
+            corner[1].edges.top.units(),
+            corner[1].edges.bottom.units(),
+            corner[1].color
+        ),
+        (112 * dot, 113 * dot, LIGHT)
+    );
+}
+
+#[test]
+fn row_top_dashed_vertical_extends_t_down_cap_and_skips_exact_width_controls() {
+    use crate::props::DashStyle;
+    let device = crate::profile::Profile::of(crate::Target::default())
+        .unwrap()
+        .device();
+    let dot = Length::UNITS_PER_INCH / 600;
+    let top_12 = drawn_band_line(
+        [0, 100, 1000, 112],
+        DARK,
+        (1, 12, Some(DashStyle::SmallGap)),
+    );
+    let left_18 = drawn_band_line([0, 100, 18, 300], LIGHT, (2, 18, Some(DashStyle::Dotted)));
     let above = [f_office_paint::Point {
         x: Length::from_units(0),
         y: Length::from_units(100 * dot),
     }];
     let t_down = super::junctions(&[top_12], &[left_18], &above, (true, false), Some(&device));
     assert_eq!(t_down.len(), 1);
-    assert_eq!(t_down[0].color, LIGHT);
-    assert_eq!(t_down[0].edges.bottom.units(), 113 * dot);
-    // Negative control: 3.0 pt (sz=24) has drawn == snapped (25 dots) -> no stub emitted.
-    let top_24 = super::DrawnLine {
-        edges: f_office_units::Edges {
-            left: Length::from_units(0),
-            top: Length::from_units(100 * dot),
-            right: Length::from_units(1000 * dot),
-            bottom: Length::from_units(125 * dot),
-        },
-        color: DARK,
-        dash: Some(DashStyle::Dashed),
-        side: Some((1, border_of(24, Some(DashStyle::Dashed)))),
-        closing: false,
-    };
+    assert_eq!(
+        (t_down[0].color, t_down[0].edges.bottom.units()),
+        (LIGHT, 113 * dot)
+    );
+    let top_24 = drawn_band_line([0, 100, 1000, 125], DARK, (1, 24, Some(DashStyle::Dashed)));
     let control = super::junctions(&[top_24], &[left_18], &[], (true, false), Some(&device));
     assert_eq!(control.len(), 1);
     assert_eq!(control[0].edges.bottom.units(), 125 * dot);
