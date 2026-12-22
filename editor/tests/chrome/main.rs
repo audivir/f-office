@@ -3171,18 +3171,86 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
     assert!(vcx.debug_bounds("agent-connection-status").is_some());
     assert!(vcx.debug_bounds("agent-popover-connected-list").is_none());
 
-    // Zero client-specific tabs or CLI sub-copy buttons exist.
+    // Zero client-specific tabs, CLI sub-copy buttons, or separately highlighted middle command
+    // boxes exist — the 3-line prompt renders uniformly in one selectable monospaced text block.
     for removed in [
         "agent-tab-claude",
         "agent-tab-codex",
         "agent-tab-json",
         "agent-copy-cli",
+        "agent-mcp-command",
     ] {
         assert!(
             vcx.debug_bounds(removed).is_none(),
-            "client-specific selector `{removed}` must not exist"
+            "selector `{removed}` must not exist"
         );
     }
+
+    // The prompt text block is selectable (mouse drag + keyboard SelectAll/Copy) and read-only.
+    let snippet_bounds = vcx
+        .debug_bounds("agent-instructions-snippet")
+        .expect("instructions snippet bounds");
+    assert!(
+        snippet_bounds.size.height >= px(70.0),
+        "auto-growing monospaced prompt box must fit all wrapped lines (height={:?})",
+        snippet_bounds.size.height
+    );
+    let expected_prompt = "Add this local stdio MCP server, named f-office:\n\
+         foffice mcp\n\
+         Run `foffice mcp --help` or `foffice skill` if you need setup or usage instructions, then \
+         ask me what document to work on.";
+    let select_all_key = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    let copy_key = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+
+    // Mouse-drag across part of the first line and copy copies a non-empty substring.
+    let drag_y = snippet_bounds.origin.y + px(16.0);
+    let drag_start = point(snippet_bounds.origin.x + px(14.0), drag_y);
+    let drag_end = point(snippet_bounds.origin.x + px(140.0), drag_y);
+    vcx.simulate_mouse_down(drag_start, MouseButton::Left, Modifiers::none());
+    vcx.simulate_mouse_move(drag_end, Some(MouseButton::Left), Modifiers::none());
+    vcx.simulate_mouse_up(drag_end, MouseButton::Left, Modifiers::none());
+    vcx.run_until_parked();
+    vcx.simulate_keystrokes(copy_key);
+    vcx.run_until_parked();
+    let dragged = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("clipboard drag selection");
+    assert!(
+        !dragged.is_empty() && expected_prompt.contains(&dragged),
+        "dragged selection must copy a substring of the prompt (got {dragged:?})"
+    );
+
+    // Typing into the focused read-only prompt does not mutate it, and SelectAll + Copy copies the
+    // full 3-line instruction block verbatim.
+    vcx.simulate_keystrokes("x y z");
+    vcx.simulate_keystrokes(select_all_key);
+    vcx.simulate_keystrokes(copy_key);
+    vcx.run_until_parked();
+    let selected_all = vcx
+        .read_from_clipboard()
+        .and_then(|item| item.text())
+        .expect("clipboard select-all");
+    assert_eq!(selected_all, expected_prompt);
+
+    // Escape while the read-only prompt textarea is focused still dismisses the popover cleanly.
+    vcx.simulate_keystrokes("escape");
+    vcx.run_until_parked();
+    assert!(!shell.read_with(vcx, |s, _| s.connect_agent_popover_open()));
+
+    // Reopen to verify the Copy button, quoted path refresh, live status, and dismissal.
+    shell.update_in(vcx, |shell, window, cx| {
+        shell.open_connect_agent_popover(window, cx);
+    });
+    vcx.run_until_parked();
 
     // Clicking the single Copy button writes the unified 3-line instruction block to clipboard.
     let copy_btn = vcx
@@ -3194,13 +3262,7 @@ fn connect_agent_popover_unified_copy_live_status_dismiss_and_web_isolation(
         .read_from_clipboard()
         .and_then(|item| item.text())
         .expect("clipboard instructions");
-    assert_eq!(
-        copied,
-        "Add this local stdio MCP server, named f-office:\n\
-         foffice mcp\n\
-         Run `foffice mcp --help` or `foffice skill` if you need setup or usage instructions, then \
-         ask me what document to work on."
-    );
+    assert_eq!(copied, expected_prompt);
     let lower = copied.to_ascii_lowercase();
     for brand in ["claude", "codex", "cursor"] {
         assert!(!lower.contains(brand), "unexpected brand `{brand}`");

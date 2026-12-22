@@ -12,14 +12,15 @@
 //! the header button.
 
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement as _,
-    IntoElement, MouseButton, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, Hsla,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, SharedString,
+    Styled as _, Window, div, px,
 };
 use gpui_base::actions::Cancel;
 use gpui_component::{
-    Sizable as _,
+    ActiveTheme as _, Sizable as _,
     button::{Button, ButtonRounded, ButtonVariants as _},
-    input::Escape,
+    input::{Escape, Textarea, TextareaState},
     scroll::ScrollableElement as _,
 };
 
@@ -54,6 +55,8 @@ pub(super) fn agent_live_dot_color(cx: &App) -> Hsla {
 pub(super) struct ConnectAgentPopoverState {
     popover: PopoverFocus,
     copied: bool,
+    instructions_input: Option<Entity<TextareaState>>,
+    synced_instructions: String,
 }
 
 impl ConnectAgentPopoverState {
@@ -61,6 +64,8 @@ impl ConnectAgentPopoverState {
         Self {
             popover: PopoverFocus::new(cx),
             copied: false,
+            instructions_input: None,
+            synced_instructions: String::new(),
         }
     }
 
@@ -184,9 +189,41 @@ impl EditorShell {
         cx.notify();
     }
 
+    /// Ensures the read-only selectable instructions textarea exists and matches `full_text`.
+    fn sync_instructions_input(
+        &mut self,
+        full_text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TextareaState> {
+        if let Some(input) = self.connect_agent_popover.instructions_input.clone() {
+            if self.connect_agent_popover.synced_instructions != full_text {
+                input.update(cx, |state, cx| {
+                    state.set_value(full_text.to_owned(), window, cx);
+                });
+                self.connect_agent_popover.synced_instructions = full_text.to_owned();
+            }
+            return input;
+        }
+        let text = full_text.to_owned();
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .soft_wrap(true)
+                .auto_grow(4, 12)
+                .default_value(text.clone())
+        });
+        self.connect_agent_popover.instructions_input = Some(input.clone());
+        self.connect_agent_popover.synced_instructions = text;
+        input
+    }
+
     /// Renders the top-right anchored Connect Agent popover when open (transparent click-catcher
     /// outside, no dark backdrop).
-    pub(super) fn render_connect_agent_popover(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_connect_agent_popover(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let palette = ChromeTheme::palette(cx);
         let rtl = Catalog::global(cx).is_rtl();
         let info: AgentPopoverInfo = (self.target.agent_popover_info)(cx);
@@ -197,6 +234,8 @@ impl EditorShell {
         };
 
         let header = self.render_agent_popover_header(rtl, cx);
+        let instructions_section =
+            self.render_instructions_section(info.mcp_executable.as_ref(), rtl, window, cx);
         let mut body = div()
             .flex_1()
             .min_h_0()
@@ -206,7 +245,7 @@ impl EditorShell {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .child(self.render_instructions_section(info.mcp_executable.as_ref(), rtl, cx))
+            .child(instructions_section)
             .child(self.render_connection_status(&info.agents, rtl, cx));
 
         if !info.agents.is_empty() {
@@ -300,16 +339,17 @@ impl EditorShell {
     }
 
     fn render_instructions_section(
-        &self,
+        &mut self,
         executable: &str,
         rtl: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let palette = ChromeTheme::palette(cx);
-        let command_line = mcp_command_line(executable);
-        let after_line = instructions_after_line(executable);
         let full_text = agent_instructions(executable);
+        let instructions_input = self.sync_instructions_input(&full_text, window, cx);
         let copied = self.connect_agent_popover.copied;
+        let mono_font = cx.theme().mono_font_family.clone();
 
         let subtitle = div()
             .text_size(px(12.5))
@@ -324,23 +364,17 @@ impl EditorShell {
             .bg(palette.muted.hsla())
             .border_1()
             .border_color(palette.border.hsla())
-            .flex()
-            .flex_col()
-            .gap(px(5.0))
-            .text_size(px(12.0))
-            .text_color(palette.foreground.hsla())
-            .child(div().child(INSTRUCTIONS_BEFORE))
             .child(
-                div()
-                    .debug_selector(|| "agent-mcp-command".to_owned())
-                    .px(px(6.0))
-                    .py(px(3.0))
-                    .rounded(px(5.0))
-                    .bg(palette.primary.hsla().opacity(0.12))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(command_line),
-            )
-            .child(div().child(after_line));
+                Textarea::new(&instructions_input)
+                    .readonly(true)
+                    .appearance(false)
+                    .bordered(false)
+                    .small()
+                    .w_full()
+                    .font_family(mono_font)
+                    .text_size(px(12.0))
+                    .text_color(palette.foreground.hsla()),
+            );
 
         let copy_btn = tagged(
             "agent-copy-instructions",

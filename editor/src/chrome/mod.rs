@@ -1263,7 +1263,7 @@ impl Render for EditorShell {
             root = root.child(self.render_documents_panel(cx));
         }
         if self.connect_agent_popover.popover().is_open() {
-            root = root.child(self.render_connect_agent_popover(cx));
+            root = root.child(self.render_connect_agent_popover(window, cx));
         }
         root
     }
