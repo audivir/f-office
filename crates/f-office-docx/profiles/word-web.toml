@@ -246,6 +246,10 @@ value = "BaseGlyph"
 [quirks.UnsetCellMargins]
 value = "AfterLeftLine"
 
+# A shaded paragraph's fill ends at its last line.
+[quirks.SpaceAfterFill]
+value = "Unfilled"
+
 [quirks.TableIndent]
 value = "ExplicitTextStart"
 
