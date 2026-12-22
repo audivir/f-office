@@ -7453,7 +7453,7 @@ pub enum SpacedMergeBox {
     /// own cell, and its fill runs down to where its box ends.
     ///
     /// - class: undocumented
-    /// - status: unknown
+    /// - status: measured
     OneBox,
 }
 quirk!(SpacedMergeBox: EachRow, OneBox);
