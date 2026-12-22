@@ -1252,6 +1252,21 @@ pub struct Compression {
     /// Which symbols of the East Asian side join the glyphs after them into one word when a line
     /// under [`ShrinkCap::Line`] decides whether it takes the symbol.
     pub compound_symbols: CompoundSymbols,
+    /// Where the line before a hanging mark that is a word of its own may end under
+    /// [`ShrinkCap::Line`].
+    pub lone_mark: LoneMarkStart,
+}
+
+/// Where the line before a mark that is a word of its own, such as a full stop in a paragraph
+/// that turns kinsoku off, may end under [`ShrinkCap::Line`] when the mark hangs past the margin
+/// ([`OverflowPunct::Hang`]) because the line cannot keep it within its width.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoneMarkStart {
+    /// As far past the width as the line's marks can shrink.
+    AfterShrink,
+    /// Within the width at the line's natural width: the mark hangs only where it starts within
+    /// the line, and goes to the next line alone where it would start past it.
+    WithinWidth,
 }
 
 /// Which symbols of the East Asian side that are not full-width cells, such as `≧`, `∶` or an em
@@ -3650,9 +3665,20 @@ impl Breaker<'_> {
             return false;
         };
         // `rest` is followed by the hanging mark on the same line, so any internal spaces and
-        // punctuation kerning between `rest` and that hanging mark stay active.
+        // punctuation kerning between `rest` and that hanging mark stay active. A mark that is a
+        // word of its own under `LoneMarkStart::WithinWidth` gives the line before it no shrink
+        // of its marks: it hangs only where it starts within the width.
         let (prefix_full, _) = widths(rest);
-        let over = self.punctuation_over(rest, WordPlace::BeforeHang);
+        let over = match self.frame.punctuation {
+            Some(compression)
+                if rest.is_empty()
+                    && compression.cap == ShrinkCap::Line
+                    && compression.lone_mark == LoneMarkStart::WithinWidth =>
+            {
+                Length::ZERO
+            }
+            _ => self.punctuation_over(rest, WordPlace::BeforeHang),
+        };
         self.fit_with(prefix_full, full_rounding(rest), over).fits()
     }
 
@@ -6195,6 +6221,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -6214,6 +6241,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::NonTraditionalCentered,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(width)
@@ -7804,6 +7832,7 @@ mod tests {
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
             compound_symbols: super::CompoundSymbols::All,
+            lone_mark: super::LoneMarkStart::AfterShrink,
             cap: super::ShrinkCap::EachHalf,
         };
         let u = Length::from_units;
@@ -7839,6 +7868,7 @@ mod tests {
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
             compound_symbols: super::CompoundSymbols::All,
+            lone_mark: super::LoneMarkStart::AfterShrink,
             cap,
         };
         // Three halves of half an em each give up 1,500 in all, with room or without.
@@ -7870,6 +7900,7 @@ mod tests {
             trailing_trim: super::TrailingTrim::None,
             opening_without_half: super::OpeningWithoutHalf::LineStart,
             compound_symbols: super::CompoundSymbols::All,
+            lone_mark: super::LoneMarkStart::AfterShrink,
             cap: super::ShrinkCap::EachHalf,
         };
         let cases = [
@@ -8273,6 +8304,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap,
             }),
             ..frame(width)
@@ -8312,6 +8344,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8350,6 +8383,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(124)
@@ -8442,6 +8476,67 @@ mod tests {
     }
 
     #[test]
+    fn without_kinsoku_a_lone_mark_under_the_line_cap_hangs_only_where_it_starts_in_the_line() {
+        // Without kinsoku the full stop is a word of its own after eleven characters with two
+        // closing brackets. The line keeps it while the brackets' halves, 10 in all, can take
+        // the overrun. Past that, it does not hang: the eleven characters before it would fit
+        // only with the brackets' halves, so the stop starts past the width and goes to the
+        // next line alone, and the eleventh character stays while it reaches past the width by
+        // at most its half, up to 15.
+        let traditional = crate::kinsoku::Kinsoku::of(crate::props::EastAsianScript::Traditional);
+        let start_frame = |width, lone_mark| {
+            let frame = hanging_traditional_frame(width);
+            Frame {
+                kinsoku: Some(crate::kinsoku::Kinsoku::FREE.with_hanging_of(traditional)),
+                punctuation: frame.punctuation.map(|compression| super::Compression {
+                    lone_mark,
+                    ..compression
+                }),
+                ..frame
+            }
+        };
+        let free = |width| start_frame(width, super::LoneMarkStart::WithinWidth);
+        let in_traditional = |text: &str| -> Vec<Piece> {
+            glyphs(text)
+                .into_iter()
+                .map(|piece| match piece {
+                    Piece::Glyph(mut g) => {
+                        g.east_asian_language = Some(crate::props::EastAsianLanguage::Script(
+                            crate::props::EastAsianScript::Traditional,
+                        ));
+                        Piece::Glyph(g)
+                    }
+                    other => other,
+                })
+                .collect()
+        };
+        let text = in_traditional("永永」永永永永」永永永。永永永永");
+        let first = |width| {
+            let lines = break_lines(&text, &free(width));
+            texts(&lines)
+                .into_iter()
+                .zip(lines.iter().map(|line| line.hung))
+                .next()
+        };
+        let kept = "永永」永永永永」永永永。".to_owned();
+        let eleven = "永永」永永永永」永永永".to_owned();
+        assert_eq!(first(110), Some((kept, false)));
+        assert_eq!(first(109), Some((eleven.clone(), false)));
+        assert_eq!(first(105), Some((eleven, false)));
+        assert_eq!(first(104), Some(("永永」永永永永」永永".to_owned(), false)));
+        // Where no mark can take the overrun, the stop that starts within the line hangs.
+        let plain = in_traditional("永永永永永永永永永永永。永永永永");
+        let lines = break_lines(&plain, &free(110));
+        assert_eq!(texts(&lines)[0], "永永永永永永永永永永永。");
+        assert!(lines[0].hung);
+        // Where the line before the stop may end as far past the width as its marks can shrink,
+        // the stop hangs up to 15.
+        let after_shrink = break_lines(&text, &start_frame(105, super::LoneMarkStart::AfterShrink));
+        assert_eq!(texts(&after_shrink)[0], "永永」永永永永」永永永。");
+        assert!(after_shrink[0].hung);
+    }
+
+    #[test]
     fn each_half_traditional_centered_mark_adds_quarter_and_requires_natural_prefix_to_hang() {
         let mk = |width, overflow_punct| Frame {
             kinsoku: Some(crate::kinsoku::Kinsoku::of(
@@ -8453,6 +8548,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             overflow_punct,
@@ -8779,6 +8875,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(36)
@@ -8806,6 +8903,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8842,6 +8940,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(46)
@@ -8867,6 +8966,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             tabs: crate::tabs::Tabs::new([], u(40), None),
@@ -8939,6 +9039,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::None,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -8981,6 +9082,7 @@ mod tests {
                 trailing_trim,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::EachHalf,
             }),
             ..frame(width)
@@ -9975,6 +10077,7 @@ mod tests {
                 trailing_trim: super::TrailingTrim::Closing,
                 opening_without_half: super::OpeningWithoutHalf::LineStart,
                 compound_symbols: super::CompoundSymbols::All,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 cap: super::ShrinkCap::Line,
             }),
             ..frame(pt(30).units())
@@ -10184,6 +10287,7 @@ mod tests {
             )),
             punctuation: base.punctuation.map(|c| super::Compression {
                 compound_symbols: compound,
+                lone_mark: super::LoneMarkStart::AfterShrink,
                 ..c
             }),
             ..base
@@ -10314,6 +10418,7 @@ mod tests {
                     trailing_trim: super::TrailingTrim::None,
                     opening_without_half: super::OpeningWithoutHalf::LineStart,
                     compound_symbols: super::CompoundSymbols::All,
+                    lone_mark: super::LoneMarkStart::AfterShrink,
                     cap: super::ShrinkCap::EachHalf,
                 }),
                 ..frame(width)

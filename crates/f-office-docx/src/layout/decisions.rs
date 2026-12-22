@@ -17,8 +17,8 @@ use crate::chart::{Columns, LineJoin, PlotRule, SliceOutline};
 use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, OpeningWithoutHalf,
-    Piece, VinculumOf,
+    CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LoneMarkStart,
+    OpeningWithoutHalf, Piece, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -35,6 +35,7 @@ use crate::quirks::GridMultipleLine;
 use crate::quirks::GridSingleLine;
 use crate::quirks::GridStepsTop;
 use crate::quirks::LetterJoins;
+use crate::quirks::LoneMarkHang;
 use crate::quirks::MarkupPaper;
 use crate::quirks::NestedPartFoot;
 use crate::quirks::NestedPartTop;
@@ -590,6 +591,18 @@ pub(in crate::layout) fn compound_symbols(quirks: &Quirks) -> CompoundSymbols {
     match quirks.em_dash_compound {
         EmDashCompound::Joins => CompoundSymbols::All,
         EmDashCompound::EndsWord => CompoundSymbols::ExceptEmDash,
+    }
+}
+
+/// Where the line before a full-width mark that is a word of its own may end when the mark hangs
+/// past the margin under compressed punctuation before mode 15: as far past the width as the
+/// line's marks can shrink, or under `LoneMarkHang::WithinWidth` within the width, so that the
+/// mark hangs only where it starts within the line.
+pub(in crate::layout) fn lone_mark_start(quirks: &Quirks) -> LoneMarkStart {
+    // quirk: LoneMarkHang::WithinWidth (src/quirks.rs)
+    match quirks.lone_mark_hang {
+        LoneMarkHang::AfterShrink => LoneMarkStart::AfterShrink,
+        LoneMarkHang::WithinWidth => LoneMarkStart::WithinWidth,
     }
 }
 

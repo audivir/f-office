@@ -2842,6 +2842,12 @@ value = "LikeLineStart"
 [quirks.EmDashCompound]
 value = "EndsWord"
 
+# Under compressPunctuation before mode 15 a full-width mark that is a word of its own, such as a full
+# stop in a paragraph that turns kinsoku off, hangs past the margin only where it starts within the
+# width; where it would start past the width, it goes to the next line alone.
+[quirks.LoneMarkHang]
+value = "WithinWidth"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation only when the document uses that
 # font: a run of a story takes it, or the font table has an entry for it that is not of the Western

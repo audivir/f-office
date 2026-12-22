@@ -2819,6 +2819,7 @@ impl Layout<'_> {
             },
             opening_without_half: decisions::opening_without_half(&self.context.quirks),
             compound_symbols: decisions::compound_symbols(&self.context.quirks),
+            lone_mark: decisions::lone_mark_start(&self.context.quirks),
         })
     }
 

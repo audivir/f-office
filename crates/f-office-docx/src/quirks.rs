@@ -10164,6 +10164,27 @@ pub enum EmDashCompound {
 }
 quirk!(EmDashCompound: Joins, EndsWord);
 
+/// Where the line before a full-width mark that is a word of its own, such as a full stop in a
+/// paragraph that turns kinsoku off, may end when the line cannot keep the mark within its width
+/// under `compressPunctuation` before compatibility mode 15, so that the mark hangs past the
+/// margin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoneMarkHang {
+    /// As far past the width as the line's marks can shrink: the mark may hang where it starts
+    /// past the width. This is F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    AfterShrink,
+    /// Within the width at the line's natural width: the mark hangs only where it starts within
+    /// the line, and goes to the next line alone where it would start past it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    WithinWidth,
+}
+quirk!(LoneMarkHang: AfterShrink, WithinWidth);
+
 /// Which East Asian font of the document defaults, named by its name and made for East Asian
 /// text, lets justified lines spread their room over the gaps between ideographs and compress
 /// their punctuation, as lines of East Asian text; a font that does not justifies them as lines
@@ -12265,6 +12286,8 @@ pub struct Quirks {
     pub(crate) opening_half_after_tab: OpeningHalfAfterTab,
     /// See [`EmDashCompound`].
     pub(crate) em_dash_compound: EmDashCompound,
+    /// See [`LoneMarkHang`].
+    pub(crate) lone_mark_hang: LoneMarkHang,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
@@ -12747,6 +12770,7 @@ pub const NAMES: &[&str] = &[
     ArabicStretchNeutrals::NAME,
     OpeningHalfAfterTab::NAME,
     EmDashCompound::NAME,
+    LoneMarkHang::NAME,
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
@@ -13266,6 +13290,7 @@ impl Quirks {
             arabic_stretch_neutrals: one(variant)?,
             opening_half_after_tab: one(variant)?,
             em_dash_compound: one(variant)?,
+            lone_mark_hang: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
@@ -13753,6 +13778,7 @@ impl Quirks {
             |quirks| chosen(quirks.arabic_stretch_neutrals),
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.em_dash_compound),
+            |quirks| chosen(quirks.lone_mark_hang),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),

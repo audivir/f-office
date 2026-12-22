@@ -2213,6 +2213,11 @@ value = "Counts"
 [quirks.EmDashCompound]
 value = "Joins"
 
+# Under compressPunctuation before mode 15 a full-width mark that is a word of its own hangs past the
+# margin where the line before it fits by shrinking its marks, even where it starts past the width.
+[quirks.LoneMarkHang]
+value = "AfterShrink"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation, whether the document uses that
 # font or not.

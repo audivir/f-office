@@ -5,7 +5,7 @@ use super::{
     TableRules, aligned_check_box_end, area_share, box_top_inset, chart_unit_label, chart_units,
     check_box_cross, check_box_square_top, check_box_strokes, check_box_top, compound_symbols,
     end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts, grows_exact_page_row,
-    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves,
+    inline_picture_cut, justifies_east_asian, kept_end_spaces, kept_start_moves, lone_mark_start,
     lowered_picture_ascent, moves_overlapping_table, opening_without_half, own_size_share,
     play_emf, play_wmf, property_date, screen_form_share, share_size, shrinks_auto_space_alone,
     shrinks_marks, shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows,
@@ -18,7 +18,7 @@ use crate::chart::{
 };
 use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
-use crate::lines::{CompoundSymbols, EndSpaceFit, OpeningWithoutHalf, VinculumOf};
+use crate::lines::{CompoundSymbols, EndSpaceFit, LoneMarkStart, OpeningWithoutHalf, VinculumOf};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
@@ -26,11 +26,11 @@ use crate::quirks::{
     ChartSliceOutline, ChartUnitLabel, CheckBoxCross, CheckBoxHeight, CheckBoxStrokes, CheckBoxTop,
     EastAsianDefaultUse, EastAsianUnderline, EastAsianUnderlineForm, EmDashCompound, EmfFrameSpan,
     ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
-    GridSingleLine, GridStepsTop, InlinePictureClip, LoweredPictureAscent, MarkShrinkBefore15,
-    MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab, PercentCellRounding, PropertyDateZone,
-    RightToLeftEndSpace, ShareSize, TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize,
-    UprightAcross, UprightAlong, UprightForms, VmlPictureRoom, WmfForm, WmfShapeEdges,
-    WrapEdgeMove,
+    GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
+    MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, OpeningHalfAfterTab, PercentCellRounding,
+    PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint, TwipsAskRows,
+    UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms, VmlPictureRoom,
+    WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -577,6 +577,15 @@ fn the_em_dash_joins_no_digits_only_under_ends_word() {
     let joins = base.with_variant(EmDashCompound::Joins).quirks();
     assert_eq!(compound_symbols(&ends_word), CompoundSymbols::ExceptEmDash);
     assert_eq!(compound_symbols(&joins), CompoundSymbols::All);
+}
+
+#[test]
+fn a_lone_mark_hangs_only_from_within_the_width_under_within_width() {
+    let base = Profile::base();
+    let within = base.with_variant(LoneMarkHang::WithinWidth).quirks();
+    let after = base.with_variant(LoneMarkHang::AfterShrink).quirks();
+    assert_eq!(lone_mark_start(&within), LoneMarkStart::WithinWidth);
+    assert_eq!(lone_mark_start(&after), LoneMarkStart::AfterShrink);
 }
 
 #[test]
