@@ -276,6 +276,15 @@ fn emit_field(
     let instr_rpr = rpr_for_char(doc, instr_slice.first().copied(), para_istd);
     let end_rpr = rpr_for_char(doc, field.last().copied(), para_istd);
 
+    let parts = FieldParts {
+        inner,
+        sep_pos,
+        instr_slice,
+        result_slice,
+        instr_text: &instr_text,
+        para_istd,
+    };
+
     if try_emit_form_checkbox(
         xml,
         doc,
@@ -284,14 +293,7 @@ fn emit_field(
     ) || try_emit_form_dropdown(
         xml,
         doc,
-        (
-            inner,
-            sep_pos,
-            instr_slice,
-            result_slice,
-            &instr_text,
-            para_istd,
-        ),
+        &parts,
         (&begin_rpr, &instr_rpr, &end_rpr),
         state,
         in_main_story,
@@ -304,18 +306,20 @@ fn emit_field(
         "<w:r>{begin_rpr}<w:fldChar w:fldCharType=\"begin\"/></w:r>"
     );
     emit_field_instr_runs(xml, doc, instr_slice, flt, para_istd);
-    emit_field_result(
-        xml,
-        doc,
-        (inner, sep_pos, result_slice),
-        para_istd,
-        state,
-        in_main_story,
-    );
+    emit_field_result(xml, doc, &parts, state, in_main_story);
     let _ = write!(
         xml,
         "<w:r>{end_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
     );
+}
+
+struct FieldParts<'a> {
+    inner: &'a [PieceChar],
+    sep_pos: Option<usize>,
+    instr_slice: &'a [PieceChar],
+    result_slice: &'a [PieceChar],
+    instr_text: &'a str,
+    para_istd: u16,
 }
 
 /// Emits `<w:instrText>` runs for `instr_slice`, preserving per-character `CHPX` run properties
@@ -387,44 +391,45 @@ fn flush_instr_run(
 fn emit_field_result(
     xml: &mut String,
     doc: &DocModel,
-    (inner, sep_pos, result_slice): (&[PieceChar], Option<usize>, &[PieceChar]),
-    para_istd: u16,
+    parts: &FieldParts<'_>,
     state: &mut EmitState,
     in_main_story: bool,
 ) {
-    if let Some(pos) = sep_pos {
-        let sep_rpr = rpr_for_char(doc, inner.get(pos).copied(), para_istd);
+    if let Some(pos) = parts.sep_pos {
+        let sep_rpr = rpr_for_char(doc, parts.inner.get(pos).copied(), parts.para_istd);
         let _ = write!(
             xml,
             "<w:r>{sep_rpr}<w:fldChar w:fldCharType=\"separate\"/></w:r>"
         );
-        emit_inline_body(xml, doc, result_slice, para_istd, state, in_main_story);
+        emit_inline_body(
+            xml,
+            doc,
+            parts.result_slice,
+            parts.para_istd,
+            state,
+            in_main_story,
+        );
     }
 }
 
 fn try_emit_form_dropdown(
     xml: &mut String,
     doc: &DocModel,
-    (inner, sep_pos, instr_slice, result_slice, instr_text, para_istd): (
-        &[PieceChar],
-        Option<usize>,
-        &[PieceChar],
-        &[PieceChar],
-        &str,
-        u16,
-    ),
+    parts: &FieldParts<'_>,
     (begin_rpr, instr_rpr, end_rpr): (&str, &str, &str),
     state: &mut EmitState,
     in_main_story: bool,
 ) -> bool {
-    if !instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN") {
+    if !parts.instr_text.trim().eq_ignore_ascii_case("FORMDROPDOWN") {
         return false;
     }
-    let Some((dd, dd_props)) = resolve_form_dropdown(doc, instr_slice) else {
+    let Some((dd, dd_props)) = resolve_form_dropdown(doc, parts.instr_slice) else {
         return false;
     };
     let mut fallback = String::new();
-    let base = doc.styles.inherited_toggles(Some(para_istd), dd_props.istd);
+    let base = doc
+        .styles
+        .inherited_toggles(Some(parts.para_istd), dd_props.istd);
     emit_rpr(&mut fallback, &dd_props, &doc.fonts, &doc.styles, base);
     let code_rpr = if instr_rpr.is_empty() {
         fallback.as_str()
@@ -436,15 +441,8 @@ fn try_emit_form_dropdown(
     } else {
         end_rpr
     };
-    emit_dropdown_field(xml, (begin_rpr, code_rpr), instr_text, &dd);
-    emit_field_result(
-        xml,
-        doc,
-        (inner, sep_pos, result_slice),
-        para_istd,
-        state,
-        in_main_story,
-    );
+    emit_dropdown_field(xml, (begin_rpr, code_rpr), parts.instr_text, &dd);
+    emit_field_result(xml, doc, parts, state, in_main_story);
     let _ = write!(
         xml,
         "<w:r>{tail_rpr}<w:fldChar w:fldCharType=\"end\"/></w:r>"
