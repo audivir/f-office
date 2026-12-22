@@ -8739,29 +8739,28 @@ mod tests {
             pieces.push(glyph('永', 1_200));
             let fit = texts(&break_lines(&pieces, &line_cap_frame(7_800)));
             let wrap = texts(&break_lines(&pieces, &line_cap_frame(7_799)));
-            assert_eq!(fit.len(), 2, "{name}: fit lines = {fit:?}");
-            assert!(fit[0].ends_with('指'), "{name}: fit lines = {fit:?}");
-            assert!(!wrap[0].ends_with('指'), "{name}: wrap lines = {wrap:?}");
+            assert!(
+                fit.len() == 2 && fit[0].ends_with('指') && !wrap[0].ends_with('指'),
+                "{name}: fit={fit:?} wrap={wrap:?}"
+            );
         }
 
         // A multi-character Latin word (`ee`, width 1200) after an inline object also reaches its
-        // full visible width (1200) rather than `width - lead` (600).
+        // full visible width (1200) rather than `width - lead` (600); a plain 600-wide glyph (`e`)
+        // still caps the following 1200-wide ideograph at prev_half = 300.
         let mut multi = prefix();
         multi.push(inline_obj());
-        multi.push(glyph('e', 600));
-        multi.push(glyph('e', 600));
-        multi.push(glyph('永', 1_200));
-        assert!(texts(&break_lines(&multi, &line_cap_frame(7_800)))[0].ends_with("ee"));
-        assert!(!texts(&break_lines(&multi, &line_cap_frame(7_799)))[0].ends_with("ee"));
-
-        // Control: a plain 600-wide glyph (`e`) still caps the following 1200-wide ideograph at
-        // prev_half = 300 (keeps at 8700, wraps at 8699).
+        multi.extend([glyph('e', 600), glyph('e', 600), glyph('永', 1_200)]);
+        assert!(
+            texts(&break_lines(&multi, &line_cap_frame(7_800)))[0].ends_with("ee")
+                && !texts(&break_lines(&multi, &line_cap_frame(7_799)))[0].ends_with("ee")
+        );
         let mut plain = prefix();
-        plain.push(glyph('e', 600));
-        plain.push(glyph('指', 1_200));
-        plain.push(glyph('永', 1_200));
-        assert!(texts(&break_lines(&plain, &line_cap_frame(8_700)))[0].ends_with('指'));
-        assert!(!texts(&break_lines(&plain, &line_cap_frame(8_699)))[0].ends_with('指'));
+        plain.extend([glyph('e', 600), glyph('指', 1_200), glyph('永', 1_200)]);
+        assert!(
+            texts(&break_lines(&plain, &line_cap_frame(8_700)))[0].ends_with('指')
+                && !texts(&break_lines(&plain, &line_cap_frame(8_699)))[0].ends_with('指')
+        );
     }
 
     #[test]
