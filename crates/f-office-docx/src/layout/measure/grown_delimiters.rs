@@ -9,9 +9,10 @@
 
 use f_office_units::Length;
 
-use super::gap_minimums;
+use super::gap_minimums::{self, Place};
 use crate::body::GrownMark;
 use crate::grid::Device;
+use crate::layout::decisions::BarExtent;
 use crate::lines::Piece;
 use crate::params;
 use crate::props::RunProps;
@@ -95,7 +96,7 @@ pub(in crate::layout) fn mark(
         }
         GrownMark::End => {
             if let Some(open) = grown.open.pop() {
-                grown.sub_formula = grow((shaper, device), pieces, &open);
+                grown.sub_formula = grow(shaper, pieces, &open);
                 grown.ended = Some(pieces.len());
                 if !grown.sub_formula && !open.kept {
                     hide(pieces, open.space);
@@ -178,11 +179,7 @@ pub(in crate::layout) fn hide(pieces: &mut [Piece], at: Option<usize>) {
 /// to the glyph's place, and then a move to the end of the widest part. A delimiter whose
 /// content has no ink keeps its glyphs. Returns whether the content counts as a subformula for
 /// a character of the delimiter.
-fn grow(
-    (shaper, device): (&mut Shaper, Device),
-    pieces: &mut Vec<Piece>,
-    grown: &OpenGrown,
-) -> bool {
+fn grow(shaper: &mut Shaper, pieces: &mut Vec<Piece>, grown: &OpenGrown) -> bool {
     // A character whose glyph is not the next piece, such as one in a hidden run, is none.
     let characters: Vec<&Character> = grown
         .characters
@@ -193,8 +190,12 @@ fn grow(
     let mut from = grown.start;
     let ends = characters.iter().map(|c| c.at).chain([pieces.len()]);
     for end in ends {
-        let part =
-            gap_minimums::with_bar_boxes(shaper, &device, pieces.get(from..end).unwrap_or(&[]));
+        let part = gap_minimums::with_radical_boxes(
+            shaper,
+            Place::Exact,
+            pieces.get(from..end).unwrap_or(&[]),
+            BarExtent::Box,
+        );
         ink = match (ink, part) {
             (Some((low, high)), Some((l, h))) => Some((low.min(l), high.max(h))),
             (found, None) | (None, found) => found,
@@ -215,7 +216,7 @@ fn grow(
         let Some(face) = shaper.faces().get(glyph.face) else {
             continue;
         };
-        let axis = device.shift_dots(face.rise) + (face.size * axis).div_round(axis_em);
+        let axis = face.rise + face.math.shift_rest + (face.size * axis).div_round(axis_em);
         let need = (high - axis).max(axis - low) * 2;
         let nested = grown
             .nested
