@@ -101,17 +101,7 @@ pub(in crate::layout) fn mark(
         }
         MatrixMark::Cell(justification) => {
             if let Some(matrix) = open.last_mut() {
-                let centered = justification == CellJustification::Center;
-                let place = if matrix.settings.aligned && centered {
-                    CellPlace::FirstPair
-                } else {
-                    CellPlace::Column(matrix.column, justification)
-                };
-                matrix.column += 1;
-                matrix.start_cell(place, pieces);
-                if matrix.settings.aligned && matrix.column > 1 {
-                    pieces.extend(matrix.hidden_sign(shaper, '&'));
-                }
+                matrix.start_column(shaper, justification, pieces);
             }
         }
         MatrixMark::HiddenSign(sign) => {
@@ -146,6 +136,26 @@ impl OpenMatrix {
     fn hidden_sign(&self, shaper: &mut Shaper, ch: char) -> Option<Piece> {
         let glyph = self.face.and_then(|face| shaper.hidden_glyph(face, ch));
         glyph.map(Piece::Glyph)
+    }
+
+    /// Starts the next cell in a column of the current row by `justification`, after `pieces`.
+    fn start_column(
+        &mut self,
+        shaper: &mut Shaper,
+        justification: CellJustification,
+        pieces: &mut Vec<Piece>,
+    ) {
+        let aligned = self.settings.aligned;
+        let place = if aligned && justification == CellJustification::Center {
+            CellPlace::FirstPair
+        } else {
+            CellPlace::Column(self.column, justification)
+        };
+        self.column += 1;
+        self.start_cell(place, pieces);
+        if aligned && self.column > 1 {
+            pieces.extend(self.hidden_sign(shaper, '&'));
+        }
     }
 
     /// Starts the next cell of the current row at `place`, after `pieces`.
