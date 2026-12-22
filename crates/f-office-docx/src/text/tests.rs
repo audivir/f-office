@@ -10172,12 +10172,13 @@ fn normal_math_text_suppresses_ssty_script_glyphs() {
         crate::styles::FontTable::default(),
     );
     let mut shaper = super::Shaper::new(&Joining, &theme, &table, &super::ShaperSettings::base());
-    let lvl1 = crate::props::MathScript::display().step(crate::props::MathStep::Superscript);
-    let lvl2 = lvl1.step(crate::props::MathStep::Superscript);
+    let lvl1 =
+        crate::props::MathScript::display().inside(crate::props::MathStep::Superscript, None);
+    let lvl2 = lvl1.inside(crate::props::MathStep::Superscript, None);
 
     for (script, expected) in [
-        (lvl1, Some(f_office_fonts::ScriptLevel::First)),
-        (lvl2, Some(f_office_fonts::ScriptLevel::Second)),
+        (lvl1, Some(f_office_fonts::ScriptLevel::Script)),
+        (lvl2, Some(f_office_fonts::ScriptLevel::ScriptOfScript)),
     ] {
         let math_props = RunProps {
             font_ascii: Some(crate::props::FontRef::Name("Any".into())),
