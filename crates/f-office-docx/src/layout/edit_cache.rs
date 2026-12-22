@@ -3267,6 +3267,7 @@ impl Layout<'_> {
             && self.section == snap.section_before
             && self.section.line_numbers.is_none()
             && self.settings.side_margins == crate::styles::SideMargins::Section
+            && self.settings.suppress_top_spacing == crate::styles::CompatFlag::Off
             && self.held_borders == HeldBorders::NONE
             && !snap
                 .previous_before
@@ -3535,6 +3536,11 @@ impl Layout<'_> {
                 .then_some(FastPathBailout::StoryText)
         })
         .or_else(|| self.context_bailout())
+        .or_else(|| {
+            ((at_page_top || breaks_before_items)
+                && self.settings.suppress_top_spacing == crate::styles::CompatFlag::On)
+                .then_some(FastPathBailout::TopSpacing)
+        })
         .or_else(|| {
             (self.held_borders != HeldBorders::NONE).then_some(FastPathBailout::HeldBorders)
         })

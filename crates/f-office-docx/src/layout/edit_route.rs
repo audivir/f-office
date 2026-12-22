@@ -179,6 +179,9 @@ pub enum FastPathBailout {
     HeldBorders,
     /// The fill of the paragraph before reaches this one.
     PreviousFill,
+    /// The document takes away the space above a page's first line (`w:suppressTopSpacing`), and
+    /// the paragraph starts a page or goes on to one.
+    TopSpacing,
     /// The page's items do not hold the paragraph's items in the place that the layout kept.
     PagePrefix,
     /// The document holds turned text, whose lines the fast path does not place.
@@ -243,6 +246,7 @@ impl FastPathBailout {
             Self::FloatingItems => "FloatingItems",
             Self::HeldBorders => "HeldBorders",
             Self::PreviousFill => "PreviousFill",
+            Self::TopSpacing => "TopSpacing",
             Self::PagePrefix => "PagePrefix",
             Self::TurnedText => "TurnedText",
             Self::Unresolved => "Unresolved",

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- **Space above the first line of a page**: honored `w:compat/w:suppressTopSpacing`, which takes away the room that at-least and exact line spacing puts above the first line of each page and column.
+
 ## [0.13.2] - 2026-12-22
 
 ### Fixed

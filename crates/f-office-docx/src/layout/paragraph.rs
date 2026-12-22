@@ -3445,8 +3445,8 @@ impl Layout<'_> {
         let had_part = self.page_notes.part.is_some();
         let flags = props.flags();
         let check_wraps = self.uses_modern_floating_layout() || flags.keep_lines;
-        let mut y = self.y;
         let mut space_before = self.own_space_before;
+        let mut y = self.y - self.suppressed_top_spacing(props, space_before);
         for (index, line) in lines.iter().enumerate() {
             let last = index + 1 == lines.len();
             let size = self.line_box_of(line, (mark, last), props);

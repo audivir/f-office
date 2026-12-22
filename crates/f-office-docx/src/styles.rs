@@ -1899,6 +1899,10 @@ pub struct Settings {
     /// external leading from line height and line-top pixel heights in compatibility modes
     /// below 15.
     pub(crate) no_leading: CompatFlag,
+    /// Whether `w:compat/w:suppressTopSpacing` is set, which takes away the room that at-least
+    /// and exact line spacing puts above the first line of a page
+    /// ([`crate::params::TOP_SPACING_LINE`]).
+    pub(crate) suppress_top_spacing: CompatFlag,
 }
 
 /// Whether a binary compatibility flag under `w:compat` is set in `word/settings.xml`.
@@ -2333,6 +2337,7 @@ impl Default for Settings {
             no_tab_hang_ind: CompatFlag::Off,
             allow_space_of_same_style_in_table: CompatFlag::Off,
             no_leading: CompatFlag::Off,
+            suppress_top_spacing: CompatFlag::Off,
         }
     }
 }
@@ -2521,6 +2526,7 @@ impl Settings {
                 "allowSpaceOfSameStyleInTable",
             )),
             no_leading: CompatFlag::of(compat_on("noLeading")),
+            suppress_top_spacing: CompatFlag::of(compat_on("suppressTopSpacing")),
         }
     }
 }
@@ -4184,6 +4190,22 @@ mod tests {
             read("<w:allowSpaceOfSameStyleInTable/>"),
             super::CompatFlag::On
         );
+    }
+
+    #[test]
+    fn reads_suppress_top_spacing_compat_flag() {
+        let read = |compat: &str| {
+            let doc = parse(&format!(
+                r#"<w:settings xmlns:w="{W}"><w:compat>{compat}</w:compat></w:settings>"#
+            ));
+            Settings::read(&mut PartReader::new(&doc), doc.root().unwrap()).suppress_top_spacing
+        };
+        assert_eq!(read(""), super::CompatFlag::Off);
+        assert_eq!(
+            read(r#"<w:suppressTopSpacing w:val="0"/>"#),
+            super::CompatFlag::Off
+        );
+        assert_eq!(read("<w:suppressTopSpacing/>"), super::CompatFlag::On);
     }
 
     #[test]

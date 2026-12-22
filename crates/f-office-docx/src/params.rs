@@ -4264,6 +4264,14 @@ pub const TURNED_LINE_ROOM: (i64, i64) = (1, 32);
 /// - status: unknown
 pub const EXACT_BASELINE: (i64, i64) = (4, 5);
 
+/// The line whose room above the baseline ([`EXACT_BASELINE`]) the first line of a page keeps
+/// under `w:suppressTopSpacing`, whatever its font and size. Word for Windows and
+/// Word for Mac agree on it at at-least and exact heights of 12 pt to 45 pt.
+///
+/// - unit: points
+/// - status: measured
+pub const TOP_SPACING_LINE: Length = points(12);
+
 /// How far below the baseline an East Asian face anchors its `w:textAlignment="bottom"` edge on
 /// Word for Windows: three quarters of its pixel descent (`round_half_up(3 * descent / 4)`),
 /// whereas a non-East-Asian face anchors at half its pixel descent (`floor(descent / 2)`).

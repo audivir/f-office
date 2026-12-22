@@ -9,6 +9,7 @@ use f_office_units::scale::LINE;
 use crate::lines::{Line, LineEnd, Piece};
 use crate::params;
 use crate::props::{Alignment, EastAsianScript, LineSpacing, ParaProps};
+use crate::styles::CompatFlag;
 use crate::text::{FaceIndex, LineSizing};
 
 use super::Layout;
@@ -1226,9 +1227,42 @@ impl Layout<'_> {
         self.y_twips = rest.map(|rest| TwipsRest { at: self.y, rest });
     }
 
+    /// How far up `w:suppressTopSpacing` moves a line of a paragraph with `props`, which starts
+    /// at the cursor below `before` of its paragraph's own space before: at the top of a page's
+    /// column, by the room that at-least or exact spacing gives above the baseline past that of
+    /// a line of `params::TOP_SPACING_LINE`. The minimum counts whole, whatever the text's
+    /// descent and size. A line in a table cell or another story, a display equation, and a
+    /// paragraph with a fill or a border above or beside its text stay.
+    pub(super) fn suppressed_top_spacing(&self, props: &ParaProps, before: Length) -> Length {
+        if self.settings.suppress_top_spacing != CompatFlag::On
+            || self.column.cell.is_some()
+            || self.story.is_some()
+            || props.internal.display_equation()
+        {
+            return Length::ZERO;
+        }
+        let page_top = self.page_top(self.output.pages.len());
+        let at_top = self.column_top <= page_top && self.y - before <= self.column_top;
+        let boxed = props.shading_fill().is_some()
+            || (props.borders.as_ref())
+                .is_some_and(|b| b.top.is_some() || b.left.is_some() || b.right.is_some());
+        if !at_top || boxed {
+            return Length::ZERO;
+        }
+        let (part, whole) = params::EXACT_BASELINE;
+        let above = match props.line {
+            Some(LineSpacing::AtLeast(least)) => least,
+            Some(LineSpacing::Exact(height)) => (height * part).div_round(whole),
+            Some(LineSpacing::Auto(_)) | None => return Length::ZERO,
+        };
+        let kept = (params::TOP_SPACING_LINE * part).div_round(whole);
+        (above - kept).max(Length::ZERO)
+    }
+
     /// Finds the page of a line of `place` with the box `size`, as [`Self::find_page`] does,
     /// and gives whether the line paginates, which a line outside table cells does, and the
-    /// space before it.
+    /// space before it. The cursor moves up where `w:suppressTopSpacing` moves the line
+    /// ([`Self::suppressed_top_spacing`]).
     fn line_page(
         &mut self,
         line: &Line,
@@ -1265,6 +1299,10 @@ impl Layout<'_> {
             (place.index, moves),
             self.own_space_before,
         );
+        let suppressed = self.suppressed_top_spacing(props, before);
+        if suppressed > Length::ZERO {
+            self.advance_space(-suppressed);
+        }
         (paginate, before)
     }
 
