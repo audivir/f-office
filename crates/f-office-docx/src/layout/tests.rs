@@ -6255,8 +6255,10 @@ const LARGE: &str = r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#;
 
 /// An equation array of `rows` at the size [`LARGE`].
 fn large_array(rows: &[String]) -> String {
-    let rows: String = rows.iter().map(|row| format!("<m:e>{row}</m:e>")).collect();
-    format!("<m:eqArr><m:eqArrPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:eqArrPr>{rows}</m:eqArr>")
+    let rows = rows.join("</m:e><m:e>");
+    format!(
+        "<m:eqArr><m:eqArrPr><m:ctrlPr>{LARGE}</m:ctrlPr></m:eqArrPr><m:e>{rows}</m:e></m:eqArr>"
+    )
 }
 
 #[test]
