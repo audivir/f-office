@@ -72,13 +72,17 @@ pub(crate) enum MathSpaceSize {
     /// Explicit outermost control size in half-points.
     HalfPoints(i32),
     /// Inherited from a character style (`w:rStyle`) on the equation's first drawing child.
-    CharacterStyle(String),
+    CharacterStyle(Box<str>),
 }
 
 impl MathSpaceSize {
     pub(crate) fn from_control(size: Option<i64>) -> Self {
         size.and_then(|hp| i32::try_from(hp).ok())
             .map_or(Self::ParagraphDefault, Self::HalfPoints)
+    }
+
+    pub(crate) fn boxed(self) -> Box<Self> {
+        Box::new(self)
     }
 
     pub(crate) fn resolve(self, default_half_points: i64) -> Self {
@@ -147,7 +151,7 @@ pub struct RunProps {
     pub math_script: Option<MathScript>,
     /// The equation's outermost control size for automatic math spaces and `MATH` italic
     /// correction; `None` outside an equation or when unset.
-    pub(crate) math_space_size: Option<MathSpaceSize>,
+    pub(crate) math_space_size: Option<Box<MathSpaceSize>>,
     /// Whether the run is text of an equation: `Some(true)` for a math run other than normal text
     /// (`m:nor`) or a character that a structure draws itself (which asks for the upright face
     /// whatever its italic, as the italic of math is the mathematical italic letters), and

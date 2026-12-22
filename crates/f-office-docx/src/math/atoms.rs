@@ -583,7 +583,9 @@ pub(super) fn math_props(script: MathScript) -> RunProps {
         font_ascii: Some(font.clone()),
         font_hansi: Some(font),
         math_script: in_script(script),
-        math_space_size: script.equation_size(),
+        math_space_size: script
+            .equation_size()
+            .map(crate::props::MathSpaceSize::boxed),
         math: Some(true),
         ..RunProps::default()
     }

@@ -5937,7 +5937,7 @@ impl<'a> Shaper<'a> {
             size_match: if props.math == Some(true)
                 && props
                     .math_space_size
-                    .as_ref()
+                    .as_deref()
                     .and_then(crate::props::MathSpaceSize::half_points)
                     .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
             {
@@ -5952,7 +5952,7 @@ impl<'a> Shaper<'a> {
             {
                 props
                     .math_space_size
-                    .as_ref()
+                    .as_deref()
                     .and_then(crate::props::MathSpaceSize::half_points)
                     .filter(|&half_points| half_points > 0)
                     .and_then(Length::from_half_points)

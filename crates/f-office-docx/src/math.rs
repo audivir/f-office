@@ -526,13 +526,12 @@ fn apply_equation_style_in(part: &mut MathPart, style: Option<&str>) {
 fn set_eq_style(props: &mut RunProps, style: Option<&str>) {
     if let Some(style_id) = style
         && matches!(
-            props.math_space_size,
+            props.math_space_size.as_deref(),
             Some(crate::props::MathSpaceSize::ParagraphDefault)
         )
     {
-        props.math_space_size = Some(crate::props::MathSpaceSize::CharacterStyle(
-            style_id.to_owned(),
-        ));
+        props.math_space_size =
+            Some(crate::props::MathSpaceSize::CharacterStyle(style_id.into()).boxed());
     }
 }
 
@@ -811,7 +810,9 @@ fn parse_run(
     } else {
         apply_math_run_font(&mut props, style);
     }
-    props.math_space_size = script.equation_size();
+    props.math_space_size = script
+        .equation_size()
+        .map(crate::props::MathSpaceSize::boxed);
     if script.is_scaled() {
         props.math_script = Some(script.without_outermost());
     }

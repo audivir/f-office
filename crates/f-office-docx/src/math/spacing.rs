@@ -56,7 +56,7 @@ const RELATION_SPACE: [char; 2] = [OPERATOR_SPACE, HAIR_SPACE];
 #[derive(Clone, Default)]
 pub(crate) struct EquationChain {
     state: PrevState,
-    space_size: Option<MathSpaceSize>,
+    space_size: Option<Box<MathSpaceSize>>,
 }
 
 impl EquationChain {
