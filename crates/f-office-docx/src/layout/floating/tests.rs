@@ -3495,20 +3495,15 @@ fn tight_and_through_wraps_accept_nine_point_pieces_before_mode_15() {
     );
 }
 
-fn lay_out_with_footer(
-    body: &str,
-    mode: Option<u32>,
-    footer: &str,
-) -> f_office_paint::DisplayList {
+fn lay_out_with_footer(body: &str, mode: Option<u32>, footer: &str) -> f_office_paint::DisplayList {
     use crate::body::Body;
     use crate::layout::testing::{NORMAL, parse};
     use crate::layout::{PartStory, SectionLayout, Stories};
     let doc = parse(&format!(
         r#"<w:body xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">{body}</w:body>"#
     ));
-    let mode_rules = crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(
-        mode.map(i64::from),
-    ));
+    let mode_rules =
+        crate::mode::ModeRules::of(crate::mode::CompatibilityMode::read(mode.map(i64::from)));
     let reader_settings = (crate::reader::settings::ReaderSettings::base(), mode_rules);
     let mut reader = crate::reader::PartReader::new(&doc);
     let body = Body::read(&mut reader, doc.root().unwrap(), reader_settings);
@@ -3636,10 +3631,22 @@ fn footer_wraps_reserve_footer_height_only_below_mode_12() {
     let m14 = lay_out_with_footer(body, Some(14), &ftr);
     let m15 = lay_out_with_footer(body, Some(15), &ftr);
     let page_h = m11.pages().first().expect("page 1").height().units();
-    let y11 = shape_corner(m11.pages().first().unwrap().items()).unwrap().1 + pt / 2;
-    let y12 = shape_corner(m12.pages().first().unwrap().items()).unwrap().1 + pt / 2;
-    let y14 = shape_corner(m14.pages().first().unwrap().items()).unwrap().1 + pt / 2;
-    let y15 = shape_corner(m15.pages().first().unwrap().items()).unwrap().1 + pt / 2;
+    let y11 = shape_corner(m11.pages().first().unwrap().items())
+        .unwrap()
+        .1
+        + pt / 2;
+    let y12 = shape_corner(m12.pages().first().unwrap().items())
+        .unwrap()
+        .1
+        + pt / 2;
+    let y14 = shape_corner(m14.pages().first().unwrap().items())
+        .unwrap()
+        .1
+        + pt / 2;
+    let y15 = shape_corner(m15.pages().first().unwrap().items())
+        .unwrap()
+        .1
+        + pt / 2;
     // Mode 12 and 14 clamp the drawing bottom to page_height; mode 11 reserves the footer's
     // height above page_height; mode 15 leaves the footer drawing unclamped past page_height.
     assert!((y12 + 70 * pt - page_h).abs() <= pt / 2);
