@@ -9,8 +9,9 @@ use super::{
     kept_start_moves, lone_mark_start, lowered_picture_ascent, moves_overlapping_table,
     opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
     share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, top_band_rows, translucent_paint, upright_across,
-    upright_along, upright_form, vinculum_rounding, vml_metafile_shift, wraps_upward,
+    single_underline, slice_stroke, top_band_rows, translucent_paint, unhung_mark_lead,
+    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
+    wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -18,7 +19,9 @@ use crate::chart::{
 };
 use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
-use crate::lines::{CompoundSymbols, EndSpaceFit, LoneMarkStart, OpeningWithoutHalf, VinculumOf};
+use crate::lines::{
+    CompoundSymbols, EndSpaceFit, LoneMarkStart, OpeningWithoutHalf, UnhungMarkLead, VinculumOf,
+};
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
 use crate::quirks::{
@@ -29,8 +32,8 @@ use crate::quirks::{
     GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
     MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
     PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    TwipsAskRows, UnderlineRoom, UnderlineSize, UprightAcross, UprightAlong, UprightForms,
-    VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UprightAcross, UprightAlong,
+    UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -586,6 +589,20 @@ fn a_lone_mark_hangs_only_from_within_the_width_under_within_width() {
     let after = base.with_variant(LoneMarkHang::AfterShrink).quirks();
     assert_eq!(lone_mark_start(&within), LoneMarkStart::WithinWidth);
     assert_eq!(lone_mark_start(&after), LoneMarkStart::AfterShrink);
+}
+
+#[test]
+fn an_unhung_mark_leads_as_a_character_only_under_half_before_where_its_paragraph_turns_hanging_off()
+ {
+    let base = Profile::base();
+    let half = base.with_variant(UnhungMarkReach::HalfBefore).quirks();
+    let whole = base.with_variant(UnhungMarkReach::WholeMark).quirks();
+    assert_eq!(unhung_mark_lead(&half, false), UnhungMarkLead::AsCharacter);
+    // A paragraph that leaves `w:overflowPunct` on and hangs no mark for another reason, such as
+    // one in a table cell, keeps no lead.
+    assert_eq!(unhung_mark_lead(&half, true), UnhungMarkLead::AsHanging);
+    assert_eq!(unhung_mark_lead(&whole, false), UnhungMarkLead::AsHanging);
+    assert_eq!(unhung_mark_lead(&whole, true), UnhungMarkLead::AsHanging);
 }
 
 #[test]

@@ -18,7 +18,7 @@ use crate::dates::{DateTime, PROPERTY_DATE_PICTURE};
 use crate::grid::{Device, LineRounding, Rounding, in_fixed_points};
 use crate::lines::{
     CompoundSymbols, EndSpaceFit, JoinedSpaces, LeadingBreaks, LineBreaking, LoneMarkStart,
-    OpeningWithoutHalf, Piece, VinculumOf,
+    OpeningWithoutHalf, Piece, UnhungMarkLead, VinculumOf,
 };
 use crate::mode::ModeRules;
 use crate::params;
@@ -43,6 +43,7 @@ use crate::quirks::PropertyDateZone;
 use crate::quirks::RadicalBarStructures;
 use crate::quirks::SmallGapBorders;
 use crate::quirks::StoryMarginArea;
+use crate::quirks::UnhungMarkReach;
 use crate::quirks::{BalloonShape, CommentBracket, CommentLabel, FormatBalloons};
 use crate::text_map::{BreakText, BreakTexts};
 
@@ -606,6 +607,20 @@ pub(in crate::layout) fn lone_mark_start(quirks: &Quirks) -> LoneMarkStart {
     match quirks.lone_mark_hang {
         LoneMarkHang::AfterShrink => LoneMarkStart::AfterShrink,
         LoneMarkHang::WithinWidth => LoneMarkStart::WithinWidth,
+    }
+}
+
+/// The lead of a full-width mark that would hang in its script, in a paragraph whose own
+/// `w:overflowPunct` is `overflow_punct`, when the line decides how far past its width it takes
+/// the mark under compressed punctuation before mode 15: none, as where the paragraph hangs it,
+/// or, under `UnhungMarkReach::HalfBefore` where the paragraph turns hanging off, half its em, as
+/// that of any full-width character. A paragraph that hangs no mark for another reason, such as
+/// one in a table cell, keeps no lead.
+pub(in crate::layout) fn unhung_mark_lead(quirks: &Quirks, overflow_punct: bool) -> UnhungMarkLead {
+    // quirk: UnhungMarkReach::HalfBefore (src/quirks.rs)
+    match quirks.unhung_mark_reach {
+        UnhungMarkReach::HalfBefore if !overflow_punct => UnhungMarkLead::AsCharacter,
+        UnhungMarkReach::WholeMark | UnhungMarkReach::HalfBefore => UnhungMarkLead::AsHanging,
     }
 }
 

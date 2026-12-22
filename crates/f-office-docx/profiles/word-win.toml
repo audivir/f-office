@@ -2861,6 +2861,13 @@ value = "EndsWord"
 [quirks.LoneMarkHang]
 value = "WithinWidth"
 
+# Under compressPunctuation before mode 15, in a paragraph that turns hanging off by its own
+# w:overflowPunct, a full-width mark that would hang in its script and is a word of its own takes
+# the line past its width by at most half the piece before it, as any other full-width character
+# does.
+[quirks.UnhungMarkReach]
+value = "HalfBefore"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation only when the document uses that
 # font: a run of a story takes it, or the font table has an entry for it that is not of the Western

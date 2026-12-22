@@ -2235,6 +2235,12 @@ value = "Joins"
 [quirks.LoneMarkHang]
 value = "AfterShrink"
 
+# Under compressPunctuation before mode 15, in a paragraph that turns hanging off by its own
+# w:overflowPunct, a full-width mark that would hang in its script and is a word of its own takes
+# the line past its width by its whole width, as where the paragraph hangs it.
+[quirks.UnhungMarkReach]
+value = "WholeMark"
+
 # Under document defaults that name an East Asian font by its name, justified lines spread their room
 # over the gaps between ideographs and compress their punctuation, whether the document uses that
 # font or not.

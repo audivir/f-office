@@ -2692,6 +2692,10 @@ impl Layout<'_> {
                     limit: hyphenation.limit,
                 }),
             overflow_punct,
+            unhung_mark: decisions::unhung_mark_lead(
+                &self.context.quirks,
+                props.flags().overflow_punct,
+            ),
             word_overflow: self.frame_word_overflow(),
         }
     }

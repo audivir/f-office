@@ -787,8 +787,27 @@ pub struct Frame {
     /// What line breaking does when a trailing mark of [`Kinsoku::hangs`] overflows a line whose
     /// preceding pieces fit (`w:overflowPunct`).
     pub overflow_punct: OverflowPunct,
+    /// The lead of a mark that hangs in its script, where `overflow_punct` hangs no mark: the
+    /// layout gives [`UnhungMarkLead::AsCharacter`] only to a paragraph that turns hanging off by
+    /// its own `w:overflowPunct`.
+    pub unhung_mark: UnhungMarkLead,
     /// What line breaking does when the first word of a line is wider than the line itself.
     pub word_overflow: WordOverflow,
+}
+
+/// The lead of a mark that hangs in its script ([`Kinsoku::hangs`]) where the paragraph hangs no
+/// mark ([`OverflowPunct::Off`]), under [`ShrinkCap::Line`]: the room before the width at which
+/// the word that the mark starts must start, so that the line may run past its width by more
+/// than half the word's em ([`ShrinkCap::reach`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UnhungMarkLead {
+    /// None, as where the paragraph hangs the mark: a mark that is a word of its own takes the
+    /// line past its width by its whole width.
+    #[default]
+    AsHanging,
+    /// Half its em, as that of any full-width character: a mark that is a word of its own takes
+    /// the line past its width by at most half the piece before it.
+    AsCharacter,
 }
 
 /// What line breaking does when the first word of a line is wider than the line itself.
@@ -1323,7 +1342,8 @@ pub enum ShrinkCap {
     /// ([`OverflowPunct::Hang`]): the line shrinks its marks to keep it, or wraps its word.
     /// Inside the paragraph, where its word would hang it, the mark stays within the line when
     /// the line's marks, its own blank quarters among them, can take the overrun
-    /// ([`WordPlace::Hanging`]).
+    /// ([`WordPlace::Hanging`]). Where the paragraph hangs no mark, the lead of a mark that would
+    /// hang in its script is what [`Frame::unhung_mark`] says.
     Line,
 }
 
@@ -1333,7 +1353,8 @@ impl ShrinkCap {
     /// immediately before `word` (with no intervening space): under [`ShrinkCap::Line`], a single
     /// non-hanging glyph reaches at most `prev_half` (capped at its width), or half the word's em
     /// when `prev_half` is `None`; otherwise half the word's em or `width - lead` when that is
-    /// more.
+    /// more. A mark that hangs in its script leads with nothing, unless `unhung` is
+    /// [`UnhungMarkLead::AsCharacter`], which the line passes where its paragraph hangs no mark.
     fn reach_pieces(word: &[Piece], keep_trailing_spaces: bool) -> Option<&[Piece]> {
         if keep_trailing_spaces {
             (!word.is_empty()).then_some(word)
@@ -1361,6 +1382,7 @@ impl ShrinkCap {
         mark_em: Length,
         prev_half: Option<Length>,
         keep_trailing_spaces: bool,
+        unhung: UnhungMarkLead,
     ) -> Option<Length> {
         let pieces = Self::reach_pieces(word, keep_trailing_spaces)?;
         match self {
@@ -1384,7 +1406,11 @@ impl ShrinkCap {
                     _ => None,
                 });
                 let lead = match first {
-                    Some(g) if g.punctuation_half.is_open() && hangs_in_its_script(g) => {
+                    Some(g)
+                        if unhung == UnhungMarkLead::AsHanging
+                            && g.punctuation_half.is_open()
+                            && hangs_in_its_script(g) =>
+                    {
                         Length::ZERO
                     }
                     Some(g) if CharacterClass::FullWidthCell.contains(g.ch) => {
@@ -3893,14 +3919,19 @@ impl Breaker<'_> {
         if prev.is_some_and(|p| is_inline_object_piece(&p.piece)) {
             return ShrinkCap::reach_visible(word, keep_trailing_spaces);
         }
+        let unhung = if self.frame.overflow_punct == OverflowPunct::Hang {
+            UnhungMarkLead::AsHanging
+        } else {
+            self.frame.unhung_mark
+        };
         if let Some(combined) = self.ea_symbol_combined_token(word) {
-            return ShrinkCap::Line.reach(&combined, reach_em, None, keep_trailing_spaces);
+            return ShrinkCap::Line.reach(&combined, reach_em, None, keep_trailing_spaces, unhung);
         }
         let prev_half = prev.and_then(|p| match p.piece {
             Piece::Tab(_) | Piece::LabelTab(_) | Piece::PositionTab(..) => None,
             _ => Some(p.advance.div_toward_zero(2)),
         });
-        ShrinkCap::Line.reach(word, reach_em, prev_half, keep_trailing_spaces)
+        ShrinkCap::Line.reach(word, reach_em, prev_half, keep_trailing_spaces, unhung)
     }
 
     /// Whether `prev` continues the placed non-`FullWidthCell` compound before `cur` under
@@ -6207,6 +6238,7 @@ mod tests {
             ea_space_shrink: super::EastAsianSpaceShrink::Off,
             hyphenation: None,
             overflow_punct: super::OverflowPunct::Off,
+            unhung_mark: super::UnhungMarkLead::AsHanging,
             word_overflow: super::WordOverflow::Split,
         }
     }
@@ -8045,7 +8077,13 @@ mod tests {
         // half of (em + autoSpace).
         let single_cjk = [glyph('永', 1_200, 300)];
         assert_eq!(
-            super::ShrinkCap::Line.reach(&single_cjk, u(1_200), None, false),
+            super::ShrinkCap::Line.reach(
+                &single_cjk,
+                u(1_200),
+                None,
+                false,
+                super::UnhungMarkLead::AsHanging
+            ),
             Some(u(600))
         );
         // A multi-character digit word carrying trailing autoSpace before CJK excludes that
@@ -8057,7 +8095,13 @@ mod tests {
             glyph('3', 700, 300),
         ];
         assert_eq!(
-            super::ShrinkCap::Line.reach(&digits, u(1_200), None, false),
+            super::ShrinkCap::Line.reach(
+                &digits,
+                u(1_200),
+                None,
+                false,
+                super::UnhungMarkLead::AsHanging
+            ),
             Some(u(1_700))
         );
         // Before a hanging mark (`keep_trailing_spaces = true`), internal spaces count in reach.
@@ -8067,7 +8111,13 @@ mod tests {
             glyph(' ', 600, 0),
         ];
         assert_eq!(
-            super::ShrinkCap::Line.reach(&before_hang, u(1_200), Some(u(600)), true),
+            super::ShrinkCap::Line.reach(
+                &before_hang,
+                u(1_200),
+                Some(u(600)),
+                true,
+                super::UnhungMarkLead::AsHanging
+            ),
             Some(u(1_800))
         );
     }
@@ -8537,6 +8587,46 @@ mod tests {
         assert_eq!(first(109), Some((eleven.clone(), false)));
         assert_eq!(first(105), Some((eleven, false)));
         assert_eq!(first(104), Some(("永永」永永永永」永永".to_owned(), false)));
+    }
+
+    #[test]
+    fn where_the_paragraph_hangs_no_mark_a_lone_stop_reaches_as_a_character_under_as_character() {
+        // The paragraph of the earlier test, which hangs no mark. Under `AsHanging` the stop
+        // takes the line past its width by its whole cell, as where it could hang; under
+        // `AsCharacter` by at most half the ideograph before it, 5, as an ideograph does.
+        let text = in_traditional("永永」永永永永」永永永。永永永永");
+        let first = |width, unhung_mark| {
+            first_line(
+                &text,
+                &Frame {
+                    overflow_punct: super::OverflowPunct::Off,
+                    unhung_mark,
+                    ..kinsoku_off_traditional_frame(width, super::LoneMarkStart::WithinWidth)
+                },
+            )
+        };
+        let kept = || Some(("永永」永永永永」永永永。".to_owned(), false));
+        let eleven = || Some(("永永」永永永永」永永永".to_owned(), false));
+        let hanging = super::UnhungMarkLead::AsHanging;
+        let character = super::UnhungMarkLead::AsCharacter;
+        assert_eq!(first(110, hanging), kept());
+        assert_eq!(first(109, hanging), eleven());
+        assert_eq!(first(115, character), kept());
+        assert_eq!(first(114, character), eleven());
+        assert_eq!(first(105, character), eleven());
+        // The ideograph in the stop's place reaches as far under both.
+        let ideograph = in_traditional("永永」永永永永」永永永永永永永永");
+        for unhung_mark in [hanging, character] {
+            let lines = break_lines(
+                &ideograph,
+                &Frame {
+                    overflow_punct: super::OverflowPunct::Off,
+                    unhung_mark,
+                    ..kinsoku_off_traditional_frame(115, super::LoneMarkStart::WithinWidth)
+                },
+            );
+            assert_eq!(texts(&lines).first().map(|t| t.chars().count()), Some(12));
+        }
     }
 
     #[test]

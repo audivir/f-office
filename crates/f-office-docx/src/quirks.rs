@@ -10333,6 +10333,29 @@ pub enum LoneMarkHang {
 }
 quirk!(LoneMarkHang: AfterShrink, WithinWidth);
 
+/// How far a line takes a full-width mark that would hang past the margin in its script, such as
+/// a full stop in Traditional Chinese, past its width, in a paragraph that turns hanging off by
+/// its own `w:overflowPunct`, under `compressPunctuation` before compatibility mode 15. A paragraph
+/// that hangs no mark for another reason, such as one in a table cell, takes the mark as where
+/// the paragraph hangs it under both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnhungMarkReach {
+    /// As where the paragraph hangs the mark: a mark that is a word of its own takes the line
+    /// past its width by its whole width, while the line's marks can shrink that far. This is
+    /// F-Office's earlier layout.
+    ///
+    /// - class: undocumented
+    /// - status: derived
+    WholeMark,
+    /// As any other full-width character: a mark that is a word of its own takes the line past
+    /// its width by at most half the piece before it.
+    ///
+    /// - class: undocumented
+    /// - status: measured
+    HalfBefore,
+}
+quirk!(UnhungMarkReach: WholeMark, HalfBefore);
+
 /// Which East Asian font of the document defaults, named by its name and made for East Asian
 /// text, lets justified lines spread their room over the gaps between ideographs and compress
 /// their punctuation, as lines of East Asian text; a font that does not justifies them as lines
@@ -12442,6 +12465,8 @@ pub struct Quirks {
     pub(crate) em_dash_compound: EmDashCompound,
     /// See [`LoneMarkHang`].
     pub(crate) lone_mark_hang: LoneMarkHang,
+    /// See [`UnhungMarkReach`].
+    pub(crate) unhung_mark_reach: UnhungMarkReach,
     /// See [`EastAsianDefaultUse`].
     pub(crate) east_asian_default_use: EastAsianDefaultUse,
     /// See [`MarkShrinkSwitch`].
@@ -12928,6 +12953,7 @@ pub const NAMES: &[&str] = &[
     OpeningHalfAfterTab::NAME,
     EmDashCompound::NAME,
     LoneMarkHang::NAME,
+    UnhungMarkReach::NAME,
     EastAsianDefaultUse::NAME,
     MarkShrinkSwitch::NAME,
     AutoSpaceShrink::NAME,
@@ -13451,6 +13477,7 @@ impl Quirks {
             opening_half_after_tab: one(variant)?,
             em_dash_compound: one(variant)?,
             lone_mark_hang: one(variant)?,
+            unhung_mark_reach: one(variant)?,
             east_asian_default_use: one(variant)?,
             mark_shrink_switch: one(variant)?,
             auto_space_shrink: one(variant)?,
@@ -13942,6 +13969,7 @@ impl Quirks {
             |quirks| chosen(quirks.opening_half_after_tab),
             |quirks| chosen(quirks.em_dash_compound),
             |quirks| chosen(quirks.lone_mark_hang),
+            |quirks| chosen(quirks.unhung_mark_reach),
             |quirks| chosen(quirks.east_asian_default_use),
             |quirks| chosen(quirks.mark_shrink_switch),
             |quirks| chosen(quirks.auto_space_shrink),
