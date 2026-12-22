@@ -5031,7 +5031,7 @@ impl<'a> Shaper<'a> {
     /// positions its limits rather than padding its advance.
     pub(crate) fn trailing_italic_correction(&self, glyph: &Glyph) -> Option<Length> {
         let face = self.faces().get(glyph.face)?;
-        if face.math.nary {
+        if face.math.operator == face::MathOperatorKind::Nary {
             return None;
         }
         self.glyph_italic_correction(glyph)
@@ -5850,9 +5850,14 @@ impl<'a> Shaper<'a> {
             large: props
                 .math_script
                 .is_some_and(crate::props::MathScript::is_large),
-            nary: props
+            operator: if props
                 .math_script
-                .is_some_and(crate::props::MathScript::is_nary),
+                .is_some_and(crate::props::MathScript::is_nary)
+            {
+                face::MathOperatorKind::Nary
+            } else {
+                face::MathOperatorKind::Ordinary
+            },
             script_level: props
                 .math_script
                 .filter(|script| script.shifted_at(props.drawn_half_points()))

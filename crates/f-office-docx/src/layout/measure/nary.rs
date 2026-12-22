@@ -96,30 +96,7 @@ fn end(
     let Some(op_at) = nary.operator else {
         return;
     };
-    let mut grew = false;
-    if nary.grows
-        && let Some(elem_start) = nary.element
-        && let Some(ink) =
-            gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))
-        && let Some(Piece::Glyph(glyph)) = pieces.get_mut(op_at)
-        && let Some(grown) = shaper.grow_nary_operator(glyph, props, ink, nary.display)
-    {
-        grew = true;
-        let (sup_target, sub_target) = if nary.over_and_under {
-            (grown.high + grown.upper_rise, grown.low - grown.lower_drop)
-        } else {
-            (grown.high - grown.sup_drop, grown.low - grown.sub_drop)
-        };
-        if let Some(sup) = nary.sup.clone() {
-            move_limit((shaper, device), pieces, sup, sup_target);
-        }
-        if let Some(sub) = nary.sub.clone() {
-            move_limit((shaper, device), pieces, sub, sub_target);
-        }
-        if !nary.over_and_under {
-            reshift_beside(pieces, nary, &grown);
-        }
-    }
+    let grew = grow_operator((shaper, device), pieces, nary, op_at, props);
     if nary.over_and_under {
         let ic = match pieces.get(op_at) {
             Some(Piece::Glyph(glyph)) => shaper
@@ -131,6 +108,44 @@ fn end(
             recenter_over_and_under(pieces, nary, op_at, ic);
         }
     }
+}
+
+/// Grows the n-ary operator at `op_at` when `m:grow` is on and shifts its limits to match.
+fn grow_operator(
+    (shaper, device): (&mut Shaper, Device),
+    pieces: &mut [Piece],
+    nary: &OpenNary,
+    op_at: usize,
+    props: &RunProps,
+) -> bool {
+    let (true, Some(elem_start)) = (nary.grows, nary.element) else {
+        return false;
+    };
+    let Some(ink) = gap_minimums::ink(shaper, &device, pieces.get(elem_start..).unwrap_or(&[]))
+    else {
+        return false;
+    };
+    let Some(Piece::Glyph(glyph)) = pieces.get_mut(op_at) else {
+        return false;
+    };
+    let Some(grown) = shaper.grow_nary_operator(glyph, props, ink, nary.display) else {
+        return false;
+    };
+    let (sup_target, sub_target) = if nary.over_and_under {
+        (grown.high + grown.upper_rise, grown.low - grown.lower_drop)
+    } else {
+        (grown.high - grown.sup_drop, grown.low - grown.sub_drop)
+    };
+    if let Some(sup) = nary.sup.clone() {
+        move_limit((shaper, device), pieces, sup, sup_target);
+    }
+    if let Some(sub) = nary.sub.clone() {
+        move_limit((shaper, device), pieces, sub, sub_target);
+    }
+    if !nary.over_and_under {
+        reshift_beside(pieces, nary, &grown);
+    }
+    true
 }
 
 /// Moves the pieces in `range` vertically so their first glyph's baseline stands at `target`,
@@ -216,20 +231,20 @@ fn recenter_over_and_under(pieces: &mut [Piece], nary: &OpenNary, op_at: usize, 
         return;
     }
     let op_w = pieces.get(op_at).map_or(Length::ZERO, advance);
-    let sup_w = nary
+    let upper_opt = nary
         .sup
         .as_ref()
         .filter(|r| !r.is_empty())
         .map(|r| span_advance(pieces, r.clone()));
-    let sub_w = nary
+    let lower_opt = nary
         .sub
         .as_ref()
         .filter(|r| !r.is_empty())
         .map(|r| span_advance(pieces, r.clone()));
     let half_ic = ic.div_toward_zero(2);
+    let upper_w = upper_opt.unwrap_or(Length::ZERO);
+    let lower_w = lower_opt.unwrap_or(Length::ZERO);
     if half_ic == Length::ZERO {
-        let upper_w = sup_w.unwrap_or(Length::ZERO);
-        let lower_w = sub_w.unwrap_or(Length::ZERO);
         let in_wide = upper_w.max(op_w);
         let bf1 = (in_wide - upper_w).div_toward_zero(2);
         let bf2 = (in_wide - op_w).div_toward_zero(2);
@@ -246,36 +261,34 @@ fn recenter_over_and_under(pieces: &mut [Piece], nary: &OpenNary, op_at: usize, 
     }
     let op_l = -op_w.div_toward_zero(2);
     let op_r = op_l + op_w;
-    let sup_span = sup_w.map(|w| {
+    let upper_span = upper_opt.map(|w| {
         let l = half_ic - w.div_toward_zero(2);
         (l, l + w)
     });
-    let sub_span = sub_w.map(|w| {
+    let lower_span = lower_opt.map(|w| {
         let l = -half_ic - w.div_toward_zero(2);
         (l, l + w)
     });
     let mut left = op_l;
     let mut right = op_r;
-    if let Some((l, r)) = sup_span {
+    if let Some((l, r)) = upper_span {
         left = left.min(l);
         right = right.max(r);
     }
-    if let Some((l, r)) = sub_span {
+    if let Some((l, r)) = lower_span {
         left = left.min(l);
         right = right.max(r);
     }
     let total = right - left;
-    let upper_w = sup_w.unwrap_or(Length::ZERO);
-    let lower_w = sub_w.unwrap_or(Length::ZERO);
-    let sup_x = sup_span.map_or(Length::ZERO, |(l, _)| l - left);
+    let upper_x = upper_span.map_or(Length::ZERO, |(l, _)| l - left);
     let op_x = op_l - left;
-    let sub_x = sub_span.map_or(Length::ZERO, |(l, _)| l - left);
+    let lower_x = lower_span.map_or(Length::ZERO, |(l, _)| l - left);
     set_shift(pieces, outer_first, Length::ZERO);
-    set_shift(pieces, inner_first, sup_x);
-    set_shift(pieces, inner_mid, op_x - sup_x - upper_w);
+    set_shift(pieces, inner_first, upper_x);
+    set_shift(pieces, inner_mid, op_x - upper_x - upper_w);
     set_shift(pieces, inner_end, Length::ZERO);
-    set_shift(pieces, outer_mid, sub_x - op_x - op_w);
-    set_shift(pieces, outer_end, total - sub_x - lower_w);
+    set_shift(pieces, outer_mid, lower_x - op_x - op_w);
+    set_shift(pieces, outer_end, total - lower_x - lower_w);
 }
 
 fn span_advance(pieces: &[Piece], range: Range<usize>) -> Length {
@@ -293,9 +306,13 @@ mod tests {
     use super::*;
     use crate::text::{FaceIndex, Glyph};
 
+    fn pt(points: i64) -> Length {
+        Length::from_points(points).unwrap()
+    }
+
     fn glyph(width_pt: i64) -> Piece {
         let mut g = Glyph::plain(FaceIndex::nth(0), 'x');
-        g.advance = Length::from_pt(width_pt);
+        g.advance = pt(width_pt);
         Piece::Glyph(g)
     }
 
@@ -343,12 +360,12 @@ mod tests {
             limit: None,
             element: None,
         };
-        recenter_over_and_under(&mut pieces, &nary, 4, Length::from_pt(4));
+        recenter_over_and_under(&mut pieces, &nary, 4, pt(4));
         let pos = run_positions(&pieces);
-        assert_eq!(pos[0], (2, Length::from_pt(4))); // sup at 4
-        assert_eq!(pos[1], (4, Length::from_pt(0))); // op at 0
-        assert_eq!(pos[2], (7, Length::from_pt(1))); // sub at 1
-        assert_eq!(pos[3], (9, Length::from_pt(10))); // total width 10
+        assert_eq!(pos[0], (2, pt(4))); // sup at 4
+        assert_eq!(pos[1], (4, pt(0))); // op at 0
+        assert_eq!(pos[2], (7, pt(1))); // sub at 1
+        assert_eq!(pos[3], (9, pt(10))); // total width 10
     }
 
     #[test]
@@ -376,10 +393,10 @@ mod tests {
             limit: None,
             element: None,
         };
-        recenter_over_and_under(&mut pieces, &nary, 4, Length::from_pt(4));
+        recenter_over_and_under(&mut pieces, &nary, 4, pt(4));
         let pos = run_positions(&pieces);
-        assert_eq!(pos[0], (2, Length::from_pt(2))); // sup at 2
-        assert_eq!(pos[1], (4, Length::from_pt(0))); // op at 0
-        assert_eq!(pos[2], (8, Length::from_pt(10))); // total width 10
+        assert_eq!(pos[0], (2, pt(2))); // sup at 2
+        assert_eq!(pos[1], (4, pt(0))); // op at 0
+        assert_eq!(pos[2], (8, pt(10))); // total width 10
     }
 }

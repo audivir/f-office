@@ -1838,7 +1838,7 @@ fn emit_nary_head(
             state.on_text(&n.operator, false);
         }
         NaryLayout::DisplayOverUnder => {
-            emit_limits_over_and_under(control, n, tracked, state, runs)
+            emit_limits_over_and_under(control, n, tracked, state, runs);
         }
         NaryLayout::DisplayBeside => emit_limits_beside(control, n, tracked, state, runs),
         NaryLayout::Inline { drops } => {

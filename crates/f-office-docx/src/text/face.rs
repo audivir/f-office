@@ -393,7 +393,7 @@ pub struct MathFace {
     pub large: bool,
     /// Whether the run is an n-ary operator glyph (`m:nary`), whose `MATH` italic correction is
     /// used only to position its limits, not as trailing advance before following runs.
-    pub(crate) nary: bool,
+    pub(crate) operator: MathOperatorKind,
     /// The level of the run's script glyphs, a script or a script of a script; none where the
     /// run keeps its base glyphs.
     pub script_level: Option<f_office_fonts::ScriptLevel>,
@@ -423,6 +423,17 @@ pub struct MathFace {
     /// The room that the run gives its line and the structures around it, where it lies in a
     /// phantom that keeps no room above or below its baseline.
     pub room_limit: RoomLimit,
+}
+
+/// Whether a math face belongs to an n-ary operator glyph (`m:nary`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) enum MathOperatorKind {
+    /// Any non-n-ary math glyph (ordinary run, script, delimiter, radical, etc.).
+    #[default]
+    Ordinary,
+    /// An n-ary operator glyph (`m:nary`), whose `MATH` italic correction places its limits
+    /// rather than padding its advance before upright runs or box boundaries.
+    Nary,
 }
 
 /// Where the room of a run of an equation ends, as a phantom that keeps no room above its
