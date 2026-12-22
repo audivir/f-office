@@ -2193,11 +2193,10 @@ impl Layout<'_> {
         let mut waiting =
             self.floating(paragraph, (drawings_top, &lines, &props, mark_face), later);
         let mut from = self.open_paragraph_box(
-            (top, between),
+            (top, between, above.as_ref()),
             (&props, opening, group),
             (&lines, &frame, mark_face),
             (fills, start, paragraph, anchors, later),
-            above.as_ref(),
         );
         let mut widows = self.widow_start(&lines, &frame, &props, mark_face);
         self.text_part = ((self.output.pages.len(), self.column_index), (0, 0));
@@ -2588,7 +2587,7 @@ impl Layout<'_> {
     /// page-break line when the box starts after it).
     fn open_paragraph_box(
         &mut self,
-        (top, between): (Option<Border>, Option<Border>),
+        (top, between, above): (Option<Border>, Option<Border>, Option<&FillMeet>),
         (props, opening, group): (&ParaProps, &ParaProps, &Group),
         (lines, frame, mark_face): (&[Line], &Frame, Option<FaceIndex>),
         (fills, start, paragraph, anchors, later): (
@@ -2598,7 +2597,6 @@ impl Layout<'_> {
             bool,
             &[usize],
         ),
-        above: Option<&FillMeet>,
     ) -> BoxFrom {
         let page_before = self.output.pages.len();
         let moved_below_wrap = self.clear_wraps_before_top_border(
