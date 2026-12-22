@@ -391,6 +391,9 @@ pub struct MathFace {
     /// Whether the run is an n-ary operator that a display draws with the larger variant of
     /// its glyph from the math font's `MATH` table.
     pub large: bool,
+    /// Whether the run is an n-ary operator glyph (`m:nary`), whose `MATH` italic correction is
+    /// used only to position its limits, not as trailing advance before following runs.
+    pub(crate) nary: bool,
     /// The level of the run's script glyphs, a script or a script of a script; none where the
     /// run keeps its base glyphs.
     pub script_level: Option<f_office_fonts::ScriptLevel>,

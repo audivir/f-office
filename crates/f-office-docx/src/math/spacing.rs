@@ -1763,35 +1763,42 @@ fn emit_nary(
     if (state.after_operand() || state.after_unary_sign()) && !state.ends_with_math_space() {
         emit_control_thin(control, state, runs);
     }
-    if n.grows {
+    let over_and_under = matches!(n.layout, NaryLayout::DisplayOverUnder);
+    let tracked = n.grows || over_and_under;
+    if tracked {
         runs.push(control.mark(Content::MathNary(NaryMark::Start {
             display: !matches!(n.layout, NaryLayout::Inline { .. }),
-            over_and_under: matches!(n.layout, NaryLayout::DisplayOverUnder),
+            over_and_under,
+            grows: n.grows,
         })));
         state.after_grown_end = GrownEnd::None;
     }
-    emit_nary_head(control, n, state, runs);
+    emit_nary_head(control, n, tracked, state, runs);
     if let Some(element) = &n.element {
-        emit_nary_element(control, element, n.grows, rest, state, runs);
+        emit_nary_element(control, element, (n.layout, tracked), rest, state, runs);
+    } else if tracked {
+        runs.push(control.mark(Content::MathNary(NaryMark::End)));
+        state.after_grown_end = GrownEnd::None;
     }
 }
 
 fn emit_nary_element(
     control: &ControlStyle,
     element: &MathPart,
-    grows: bool,
+    (layout, tracked): (NaryLayout, bool),
     rest: &[MathItem],
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
-    let spaced = element
-        .items
-        .first()
-        .is_none_or(|first| !first.is_fraction() && !first.is_open_delimiter());
+    let spaced = !matches!(layout, NaryLayout::DisplayBeside)
+        && element
+            .items
+            .first()
+            .is_none_or(|first| !first.is_fraction() && !first.is_open_delimiter());
     if spaced {
         emit_control_thin(control, state, runs);
     }
-    if grows {
+    if tracked {
         runs.push(control.mark(Content::MathNary(NaryMark::Element)));
         state.after_grown_end = GrownEnd::None;
     }
@@ -1802,7 +1809,7 @@ fn emit_nary_element(
         state,
         runs,
     );
-    if grows {
+    if tracked {
         runs.push(control.mark(Content::MathNary(NaryMark::End)));
         state.after_grown_end = GrownEnd::None;
     }
@@ -1818,28 +1825,37 @@ fn emit_nary_element(
 fn emit_nary_head(
     control: &ControlStyle,
     n: &NaryAtom,
+    tracked: bool,
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
     match n.layout {
         NaryLayout::DisplayBare => {
-            if n.grows {
+            if tracked {
                 runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
             }
             runs.push(control.large_operator(&n.operator));
             state.on_text(&n.operator, false);
         }
-        NaryLayout::DisplayOverUnder => emit_limits_over_and_under(control, n, state, runs),
-        NaryLayout::DisplayBeside => emit_limits_beside(control, n, state, runs),
+        NaryLayout::DisplayOverUnder => {
+            emit_limits_over_and_under(control, n, tracked, state, runs)
+        }
+        NaryLayout::DisplayBeside => emit_limits_beside(control, n, tracked, state, runs),
         NaryLayout::Inline { drops } => {
-            if n.grows {
+            if tracked {
                 runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
             }
             let op_char = n.operator.chars().next().unwrap_or('\u{222B}');
             let mut op = control.symbol(&n.operator);
-            if let Some(ch) = n.operator.chars().next() {
-                op.props.math_script = Some(control.script.without_outermost().on_axis(ch));
-            }
+            op.props.math_script = Some(if let Some(ch) = n.operator.chars().next() {
+                control
+                    .script
+                    .without_outermost()
+                    .on_axis(ch)
+                    .nary_operator()
+            } else {
+                control.script.without_outermost().nary_operator()
+            });
             runs.push(op);
             state.on_text(&n.operator, false);
             emit_scripts_block(
@@ -1849,7 +1865,7 @@ fn emit_nary_head(
                     ScriptBlockKind::Operator {
                         operator: op_char,
                         drops,
-                        grows: n.grows,
+                        grows: tracked,
                     },
                     false,
                 ),
@@ -1863,6 +1879,7 @@ fn emit_nary_head(
 fn emit_limits_over_and_under(
     control: &ControlStyle,
     n: &NaryAtom,
+    tracked: bool,
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
@@ -1874,11 +1891,11 @@ fn emit_limits_over_and_under(
     runs.push(control.mark(Content::Stack(start)));
     state.on_closed_mark(false);
     if let Some(sup) = &n.sup {
-        emit_nary_limit(control, &sup.part, (sup.script, true, n.grows), state, runs);
+        emit_nary_limit(control, &sup.part, (sup.script, true, tracked), state, runs);
     }
     runs.push(control.mark(Content::Stack(StackMark::Middle)));
     state.on_closed_mark(false);
-    if n.grows {
+    if tracked {
         runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
     }
     runs.push(control.large_operator(&n.operator));
@@ -1889,7 +1906,7 @@ fn emit_limits_over_and_under(
         emit_nary_limit(
             control,
             &sub.part,
-            (sub.script, false, n.grows),
+            (sub.script, false, tracked),
             state,
             runs,
         );
@@ -1901,6 +1918,7 @@ fn emit_limits_over_and_under(
 fn emit_limits_beside(
     control: &ControlStyle,
     n: &NaryAtom,
+    tracked: bool,
     state: &mut PrevState,
     runs: &mut Vec<Run>,
 ) {
@@ -1908,7 +1926,7 @@ fn emit_limits_beside(
         operator: n.operator.chars().next().unwrap_or('\u{222B}'),
         beside: true,
     };
-    if n.grows {
+    if tracked {
         runs.push(control.mark(Content::MathNary(NaryMark::Operator)));
     }
     runs.push(control.large_operator(&n.operator));
@@ -1918,7 +1936,7 @@ fn emit_limits_beside(
         emit_nary_limit(
             control,
             &sub.part,
-            (sub.script, false, n.grows),
+            (sub.script, false, tracked),
             state,
             runs,
         );
@@ -1926,7 +1944,7 @@ fn emit_limits_beside(
     runs.push(control.mark(Content::Stack(StackMark::Middle)));
     state.on_closed_mark(false);
     if let Some(sup) = &n.sup {
-        emit_nary_limit(control, &sup.part, (sup.script, true, n.grows), state, runs);
+        emit_nary_limit(control, &sup.part, (sup.script, true, tracked), state, runs);
     }
     runs.push(control.mark(Content::Stack(StackMark::End)));
     state.on_closed_mark(true);

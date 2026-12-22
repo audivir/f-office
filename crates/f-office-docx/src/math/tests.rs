@@ -1786,6 +1786,7 @@ fn marks_growing_nary_operators_only_when_grow_is_on() {
             NaryMark::Start {
                 display: false,
                 over_and_under: false,
+                grows: true,
             },
             NaryMark::Operator,
             NaryMark::LimitStart { upper: false },
@@ -1802,6 +1803,7 @@ fn marks_growing_nary_operators_only_when_grow_is_on() {
             NaryMark::Start {
                 display: true,
                 over_and_under: true,
+                grows: true,
             },
             NaryMark::LimitStart { upper: true },
             NaryMark::LimitEnd,
@@ -1876,15 +1878,21 @@ fn stacks_the_limits_of_a_display_sum_over_and_under_it() {
     ];
     let display = MathScript::display();
     // A sum with `undOvr`, and one without `m:limLoc`: the upper limit over the operator, both
-    // over the lower limit, the operator large at the size of its control properties.
+    // over the lower limit, the operator large at the size of its control properties, tracked by
+    // `NaryMark` so italic-correction centering can position slanted operators' limits.
     for location in [r#"<m:limLoc m:val="undOvr"/>"#, ""] {
         let read = display_runs(&nary("&#8721;", location));
-        assert_eq!(stack_marks(&read), stacked);
+        let without_nary: Vec<_> = read
+            .iter()
+            .filter(|r| !matches!(r.content.first(), Some(Content::MathNary(_))))
+            .cloned()
+            .collect();
+        assert_eq!(stack_marks(&without_nary), stacked);
         assert_eq!(
-            text(&read),
+            text(&without_nary),
             "??\u{1D45B}?\u{2211}??\u{1D456}?\u{2009}\u{1D458}"
         );
-        let scripts: Vec<_> = read.iter().map(|r| r.props.math_script).collect();
+        let scripts: Vec<_> = without_nary.iter().map(|r| r.props.math_script).collect();
         let limit = Limit {
             operator: '\u{2211}',
             beside: false,
@@ -1895,14 +1903,15 @@ fn stacks_the_limits_of_a_display_sum_over_and_under_it() {
             [scripts[2], scripts[4], scripts[7]],
             [Some(upper), Some(display.large()), Some(lower)]
         );
-        assert_eq!(read[4].props.size, Some(24));
+        assert_eq!(without_nary[4].props.size, Some(24));
     }
 }
 
 #[test]
 fn puts_the_limits_of_a_display_integral_beside_its_larger_glyph() {
     // An integral without `m:limLoc`, and a sum with `subSup`: the operator large, then its
-    // lower and upper limits stacked beside it.
+    // lower and upper limits stacked beside it, followed directly by the element with no thin
+    // space between the beside limits and the element.
     let display = MathScript::display();
     for (chr, operator, location) in [
         ("&#8747;", '\u{222B}', ""),
@@ -1916,7 +1925,6 @@ fn puts_the_limits_of_a_display_integral_beside_its_larger_glyph() {
             Some(StackMark::Middle),
             None,
             Some(StackMark::End),
-            None,
             None,
         ];
         assert_eq!(stack_marks(&read), beside);
@@ -1933,6 +1941,19 @@ fn puts_the_limits_of_a_display_integral_beside_its_larger_glyph() {
         );
         assert_eq!(read[0].props.size, Some(24));
     }
+}
+
+#[test]
+fn marks_inline_nary_operator_for_no_trailing_italic_correction() {
+    let read = runs(&nary(
+        "&#8747;",
+        r#"<m:subHide m:val="1"/><m:supHide m:val="1"/>"#,
+    ));
+    let op = read
+        .iter()
+        .find(|r| matches!(r.content.first(), Some(Content::Text(t)) if t == "\u{222B}"))
+        .expect("inline bare integral run");
+    assert!(op.props.math_script.is_some_and(MathScript::is_nary));
 }
 
 #[test]

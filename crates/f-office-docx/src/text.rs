@@ -4996,7 +4996,7 @@ impl<'a> Shaper<'a> {
         if (l.font == r.font && l.size != r.size) || right.part || r.math_symbol.is_some() {
             return;
         }
-        let Some(correction) = self.glyph_italic_correction(left) else {
+        let Some(correction) = self.trailing_italic_correction(left) else {
             return;
         };
         if self.fonts.italic_correction(r.font, right.id).is_none() {
@@ -5020,10 +5020,21 @@ impl<'a> Shaper<'a> {
         if l.font != r.font || l.size == r.size {
             return;
         }
-        if let Some(correction) = self.glyph_italic_correction(left) {
+        if let Some(correction) = self.trailing_italic_correction(left) {
             self.kern_glyph(left, correction);
             left.math_italic += correction;
         }
+    }
+
+    /// The trailing italic correction added to `glyph`'s advance before upright runs or box
+    /// boundaries: none for an n-ary operator glyph (`m:nary`), whose `MATH` italic correction
+    /// positions its limits rather than padding its advance.
+    pub(crate) fn trailing_italic_correction(&self, glyph: &Glyph) -> Option<Length> {
+        let face = self.faces().get(glyph.face)?;
+        if face.math.nary {
+            return None;
+        }
+        self.glyph_italic_correction(glyph)
     }
 
     /// The italic correction of `glyph` at its size, from the `MATH` table of its font; none for
@@ -5839,6 +5850,9 @@ impl<'a> Shaper<'a> {
             large: props
                 .math_script
                 .is_some_and(crate::props::MathScript::is_large),
+            nary: props
+                .math_script
+                .is_some_and(crate::props::MathScript::is_nary),
             script_level: props
                 .math_script
                 .filter(|script| script.shifted_at(props.drawn_half_points()))

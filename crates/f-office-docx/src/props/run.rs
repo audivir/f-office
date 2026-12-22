@@ -922,6 +922,9 @@ pub struct MathScript {
     /// Where a display equation breaks at an operator of its top level (`m:brkBin`).
     binary_break: super::BinaryBreak,
     large: bool,
+    /// Whether the run is an n-ary operator glyph (`m:nary`), whose `MATH` italic correction
+    /// places its limits and is never added as trailing advance before following upright runs.
+    nary: bool,
     /// The character that the run draws with the middle of its ink on the math axis, as a
     /// delimiter of `m:d` and an n-ary operator inside a line do, if it is one.
     on_axis: Option<char>,
@@ -979,6 +982,7 @@ impl MathScript {
     pub fn large(self) -> Self {
         Self {
             large: true,
+            nary: true,
             ..self
         }
     }
@@ -987,6 +991,19 @@ impl MathScript {
     #[must_use]
     pub fn is_large(self) -> bool {
         self.large
+    }
+
+    /// The same part, marked as an n-ary operator (`m:nary`) whose italic correction places its
+    /// limits rather than padding its advance before upright runs.
+    #[must_use]
+    pub fn nary_operator(self) -> Self {
+        Self { nary: true, ..self }
+    }
+
+    /// Whether the run is an n-ary operator glyph (`m:nary`).
+    #[must_use]
+    pub fn is_nary(self) -> bool {
+        self.nary
     }
 
     /// The same part, for a run that draws `ch` with the middle of its glyph's ink on the math

@@ -444,12 +444,15 @@ pub enum SlashMark {
 /// shifts its limits accordingly.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NaryMark {
-    /// Start of the growing n-ary operator.
+    /// Start of a tracked n-ary operator (growing, or display `undOvr` for italic-correction
+    /// limit centering).
     Start {
         /// Whether the operator is at display level (minimum `DisplayOperatorMinHeight`).
         display: bool,
         /// Whether its limits are stacked over and under it rather than beside it.
         over_and_under: bool,
+        /// Whether `m:grow` is on so the operator grows to fit its element.
+        grows: bool,
     },
     /// Immediately before the n-ary operator's own glyph.
     Operator,

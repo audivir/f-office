@@ -108,7 +108,7 @@ pub(super) fn last_italic_correction(shaper: &Shaper, span: &[Piece]) -> Length 
         Some(Piece::Glyph(glyph))
             if glyph.trailing_italic != crate::text::TrailingItalic::Applied =>
         {
-            shaper.glyph_italic_correction(glyph).unwrap_or_default()
+            shaper.trailing_italic_correction(glyph).unwrap_or_default()
         }
         _ => Length::ZERO,
     }
@@ -136,7 +136,7 @@ pub(super) fn close_italic_box(shaper: &Shaper, pieces: &mut [Piece]) {
     if let Some(Piece::Glyph(glyph)) = ending_glyph(pieces).and_then(|at| pieces.get_mut(at))
         && glyph.trailing_italic != crate::text::TrailingItalic::Applied
     {
-        let italic = shaper.glyph_italic_correction(glyph).unwrap_or_default();
+        let italic = shaper.trailing_italic_correction(glyph).unwrap_or_default();
         if italic != Length::ZERO {
             shaper.widen_glyph(glyph, italic);
             glyph.math_italic += italic;
