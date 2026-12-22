@@ -580,6 +580,8 @@ jobs:
           if [ ! -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
             brew install openssl@3
           fi
+          export F_OFFICE_OPENSSL=/opt/homebrew/opt/openssl@3/bin/openssl
+          "${F_OFFICE_OPENSSL}" version
           VERSION="${{ needs.validate.outputs.version }}"
           python3 editor/packaging/smoke_update_check.py \
             --binary dist/macos/F-Office.app/Contents/MacOS/f-office-desktop \
