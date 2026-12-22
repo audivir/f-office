@@ -16,6 +16,7 @@ use gpui::{Bounds, Pixels, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
 
 use super::atomic::write_atomic;
+use crate::channel::Channel;
 use crate::contract::{MeasurementUnit, ThemeMode, ZoomLevel};
 use crate::host::log_error;
 
@@ -383,25 +384,41 @@ pub fn format_modified_time(modified: SystemTime, now: SystemTime) -> String {
     }
 }
 
-/// Resolves the platform config directory from environment lookup `env`.
+/// Resolves the platform config directory for `channel` from environment lookup `env`.
 #[must_use]
-pub fn config_dir_with(target_os: &str, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+pub fn config_dir_for_channel(
+    channel: Channel,
+    target_os: &str,
+    env: impl Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let meta = channel.meta();
     match super::DesktopOs::from_os_str(target_os) {
-        super::DesktopOs::MacOs => env("HOME")
-            .filter(|home| !home.is_empty())
-            .map(|home| PathBuf::from(home).join("Library/Application Support/F-Office")),
+        super::DesktopOs::MacOs => env("HOME").filter(|home| !home.is_empty()).map(|home| {
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join(meta.config_dir_macos)
+        }),
         super::DesktopOs::Windows => env("APPDATA")
             .filter(|dir| !dir.is_empty())
-            .map(|dir| PathBuf::from(dir).join("F-Office")),
+            .map(|dir| PathBuf::from(dir).join(meta.config_dir_windows)),
         super::DesktopOs::Unix => {
             if let Some(xdg) = env("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty()) {
-                return Some(PathBuf::from(xdg).join("f-office"));
+                return Some(PathBuf::from(xdg).join(meta.config_dir_unix));
             }
-            env("HOME")
-                .filter(|home| !home.is_empty())
-                .map(|home| PathBuf::from(home).join(".config/f-office"))
+            env("HOME").filter(|home| !home.is_empty()).map(|home| {
+                PathBuf::from(home)
+                    .join(".config")
+                    .join(meta.config_dir_unix)
+            })
         }
     }
+}
+
+/// Resolves the platform config directory for [`Channel::CURRENT`] from environment lookup `env`.
+#[must_use]
+pub fn config_dir_with(target_os: &str, env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    config_dir_for_channel(Channel::CURRENT, target_os, env)
 }
 
 /// Default path to `config.json` on the current platform.
@@ -493,8 +510,10 @@ mod tests {
 
     use super::{
         ConfigTheme, ConfigUnit, ConfigZoom, DesktopConfig, DesktopConfigStore, MAX_RECENT_FILES,
-        SavedWindowBounds, abbreviate_parent_dir, config_dir_with, format_modified_time,
+        SavedWindowBounds, abbreviate_parent_dir, config_dir_for_channel, config_dir_with,
+        format_modified_time,
     };
+    use crate::channel::Channel;
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
 
@@ -542,6 +561,34 @@ mod tests {
                 lookup(&[("APPDATA", r"C:\Users\u\AppData\Roaming")])
             ),
             Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("F-Office"))
+        );
+
+        // Staging channel config directories are completely isolated from Stable on every OS.
+        assert_eq!(
+            config_dir_for_channel(
+                Channel::Staging,
+                "linux",
+                lookup(&[("XDG_CONFIG_HOME", "/home/u/.xdg"), ("HOME", "/home/u")])
+            ),
+            Some(PathBuf::from("/home/u/.xdg/f-office-staging"))
+        );
+        assert_eq!(
+            config_dir_for_channel(Channel::Staging, "linux", lookup(&[("HOME", "/home/u")])),
+            Some(PathBuf::from("/home/u/.config/f-office-staging"))
+        );
+        assert_eq!(
+            config_dir_for_channel(Channel::Staging, "macos", lookup(&[("HOME", "/Users/u")])),
+            Some(PathBuf::from(
+                "/Users/u/Library/Application Support/F-Office Staging"
+            ))
+        );
+        assert_eq!(
+            config_dir_for_channel(
+                Channel::Staging,
+                "windows",
+                lookup(&[("APPDATA", r"C:\Users\u\AppData\Roaming")])
+            ),
+            Some(PathBuf::from(r"C:\Users\u\AppData\Roaming").join("F-Office Staging"))
         );
     }
 

@@ -22,7 +22,9 @@ fi
 
 APP_PATH="$1"
 DMG_PATH="$2"
-VOL_NAME="${3:-F-Office}"
+APP_BASENAME="$(basename "$APP_PATH")"
+DEFAULT_VOL_NAME="${APP_BASENAME%.app}"
+VOL_NAME="${3:-$DEFAULT_VOL_NAME}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BG_1X="$SCRIPT_DIR/dmg_background.png"
 BG_2X="$SCRIPT_DIR/dmg_background@2x.png"
@@ -56,7 +58,7 @@ cleanup() {
 trap cleanup EXIT
 
 mkdir -p "$STAGING/.background" "$MOUNT_DIR"
-cp -R "$APP_PATH" "$STAGING/F-Office.app"
+cp -R "$APP_PATH" "$STAGING/$APP_BASENAME"
 ln -s /Applications "$STAGING/Applications"
 
 if command -v tiffutil >/dev/null 2>&1; then
@@ -67,8 +69,8 @@ else
   BG_REL=".background/background.png"
 fi
 
-APP_ICNS="$APP_PATH/Contents/Resources/F-Office.icns"
-if [[ -f "$APP_ICNS" ]]; then
+APP_ICNS="$(find "$APP_PATH/Contents/Resources" -maxdepth 1 -name '*.icns' -print -quit 2>/dev/null || true)"
+if [[ -n "$APP_ICNS" && -f "$APP_ICNS" ]]; then
   cp "$APP_ICNS" "$STAGING/.VolumeIcon.icns"
 fi
 
@@ -95,7 +97,8 @@ fi
 python3 "$DS_STORE_PY" \
   --mount "$MOUNT_DIR" \
   --volname "$VOL_NAME" \
-  --bg "$BG_REL"
+  --bg "$BG_REL" \
+  --app-name "$APP_BASENAME"
 
 if ! hdiutil detach "$MOUNT_DIR" -quiet; then
   sleep 1

@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>F-Office Staging macOS App Icon</title>
+  <defs>
+    <!-- Apple continuous squircle mask (824x824 centered inside 1024x1024, r = 0.26 * 824 = 214.24 px).
+         Zero baked drop shadow outside this mask: macOS supplies its own Dock/Finder shadow and
+         macOS 26+ renders legacy .icns icons edge-to-edge only when artwork ends cleanly here. -->
+    <path id="tile-shape" d="M427.501 100 H596.499 C690.801 100 737.953 100 788.709 116.049 C844.126 136.219 887.781 179.874 907.951 235.291 C924 286.047 924 333.199 924 427.501 V596.499 C924 690.801 924 737.953 907.951 788.709 C887.781 844.126 844.126 887.781 788.709 907.951 C737.953 924 690.801 924 596.499 924 H427.501 C333.199 924 286.047 924 235.291 907.951 C179.874 887.781 136.219 844.126 116.049 788.709 C100 737.953 100 690.801 100 596.499 V427.501 C100 333.199 100 286.047 116.049 235.291 C136.219 179.874 179.874 136.219 235.291 116.049 C286.047 100 333.199 100 427.501 100 Z"/>
+    <clipPath id="tile-clip"><use xlink:href="#tile-shape"/></clipPath>
+
+    <!-- Subtle inner specular rim along the Apple squircle edge -->
+    <linearGradient id="rim-light" x1="0" y1="100" x2="0" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0.10"/>
+      <stop offset="0.75" stop-color="#140A50" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#140A50" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Top-left puzzle piece in puzzle coordinates (-256..256), whose outer corner follows the
+         exact Apple continuous squircle curve (scaled by 512/824). -->
+    <path id="piece" d="M-52.504 -256 H-2 A1.8 1.8 0 0 1 -0.35 -254.2 V-185.97 A17.5 17.5 0 0 0 22.45 -169.34 A43.5 43.5 0 1 1 22.45 -86.66 A17.5 17.5 0 0 0 -0.35 -70.03 V-0.35 H-70.03 A16.5 16.5 0 0 1 -85.71 -22.14 A44.5 44.5 0 1 0 -170.29 -22.14 A16.5 16.5 0 0 1 -185.97 -0.35 H-254.2 A1.8 1.8 0 0 1 -256 -2 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
+
+    <!-- Matching full squircle plate in puzzle coordinates (-256..256) for interior edge shading -->
+    <path id="plate" d="M-52.504 -256 H52.504 C111.1 -256 140.398 -256 171.936 -246.028 C206.37 -233.495 233.495 -206.37 246.028 -171.936 C256 -140.398 256 -111.1 256 -52.504 V52.504 C256 111.1 256 140.398 246.028 171.936 C233.495 206.37 206.37 233.495 171.936 246.028 C140.398 256 111.1 256 52.504 256 H-52.504 C-111.1 256 -140.398 256 -171.936 246.028 C-206.37 233.495 -233.495 206.37 -246.028 171.936 C-256 140.398 -256 111.1 -256 52.504 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
+    <clipPath id="plate-clip"><use xlink:href="#plate"/></clipPath>
+    <path id="outside" fill-rule="evenodd" d="M-320 -320 H320 V320 H-320 Z M-52.504 -256 H52.504 C111.1 -256 140.398 -256 171.936 -246.028 C206.37 -233.495 233.495 -206.37 246.028 -171.936 C256 -140.398 256 -111.1 256 -52.504 V52.504 C256 111.1 256 140.398 246.028 171.936 C233.495 206.37 206.37 233.495 171.936 246.028 C140.398 256 111.1 256 52.504 256 H-52.504 C-111.1 256 -140.398 256 -171.936 246.028 C-206.37 233.495 -233.495 206.37 -246.028 171.936 C-256 140.398 -256 111.1 -256 52.504 V-52.504 C-256 -111.1 -256 -140.398 -246.028 -171.936 C-233.495 -206.37 -206.37 -233.495 -171.936 -246.028 C-140.398 -256 -111.1 -256 -52.504 -256 Z"/>
+
+    <!-- Original 4 piece gradients from assets/logo/icon.svg -->
+    <linearGradient id="fill-purple" x1="-170.31" y1="-254.74" x2="-1.36" y2="5.42" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFF3A1"/>
+      <stop offset="0.5" stop-color="#FACC15"/>
+      <stop offset="1" stop-color="#CA8A04"/>
+    </linearGradient>
+    <linearGradient id="fill-pink" x1="40.82" y1="-222.24" x2="219.77" y2="53.31" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-90)">
+      <stop offset="0" stop-color="#64748B"/>
+      <stop offset="0.5" stop-color="#334155"/>
+      <stop offset="1" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="fill-cyan" x1="5.69" y1="1.26" x2="174.64" y2="261.42" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-180)">
+      <stop offset="0" stop-color="#FDE047"/>
+      <stop offset="0.5" stop-color="#F59E0B"/>
+      <stop offset="1" stop-color="#B45309"/>
+    </linearGradient>
+    <linearGradient id="fill-orange" x1="-215.18" y1="-46.24" x2="-36.23" y2="229.31" gradientUnits="userSpaceOnUse" gradientTransform="rotate(-270)">
+      <stop offset="0" stop-color="#475569"/>
+      <stop offset="0.5" stop-color="#1E293B"/>
+      <stop offset="1" stop-color="#0B1120"/>
+    </linearGradient>
+
+    <!-- Piece seam shading and highlights matching assets/logo/icon.svg -->
+    <filter id="shade" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="-1" dy="-1" result="up"/>
+      <feComposite in="SourceAlpha" in2="up" operator="out" result="dark-line"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="2" result="soft"/>
+      <feOffset in="soft" dx="-5" dy="-5" result="soft-up"/>
+      <feComposite in="SourceAlpha" in2="soft-up" operator="out" result="dark-band"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="0.7" result="tight"/>
+      <feOffset in="tight" dx="0.8" dy="1.2" result="tight-off"/>
+      <feComposite in="tight-off" in2="SourceAlpha" operator="out" result="cast"/>
+      <feFlood flood-color="#120C3A" flood-opacity="0.16"/>
+      <feComposite in2="cast" operator="in" result="cast-shadow"/>
+      <feFlood flood-color="#140A50" flood-opacity="0.10"/>
+      <feComposite in2="dark-band" operator="in" result="band"/>
+      <feFlood flood-color="#140A50" flood-opacity="0.40"/>
+      <feComposite in2="dark-line" operator="in" result="line"/>
+      <feMerge><feMergeNode in="cast-shadow"/><feMergeNode in="band"/><feMergeNode in="line"/></feMerge>
+    </filter>
+    <filter id="light" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+      <feOffset in="SourceAlpha" dx="1" dy="1" result="down"/>
+      <feComposite in="SourceAlpha" in2="down" operator="out" result="light-line"/>
+      <feGaussianBlur in="SourceAlpha" stdDeviation="1.5" result="soft"/>
+      <feOffset in="soft" dx="4" dy="4" result="soft-down"/>
+      <feComposite in="SourceAlpha" in2="soft-down" operator="out" result="light-band"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.38"/>
+      <feComposite in2="light-band" operator="in" result="band"/>
+      <feFlood flood-color="#FFFFFF" flood-opacity="0.45"/>
+      <feComposite in2="light-line" operator="in" result="line"/>
+      <feMerge><feMergeNode in="band"/><feMergeNode in="line"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Full-bleed 4-piece puzzle scaled 824/512 = 1.609375 to fill the exact 824x824 Apple squircle -->
+  <g clip-path="url(#tile-clip)">
+    <g id="puzzle" transform="translate(512 512) scale(1.609375)">
+      <!-- Fully opaque seam backing covering every interior seam, tab, and edge midpoint while
+           staying strictly clear of the 4 curved outer corners (zero transparent seam lines). -->
+      <g id="seam-backing" fill="#27201A">
+        <rect x="-85" y="-250" width="170" height="500"/>
+        <rect x="-250" y="-85" width="500" height="170"/>
+        <rect x="-12" y="-256" width="24" height="512"/>
+        <rect x="-256" y="-12" width="512" height="24"/>
+      </g>
+      <g id="pieces">
+        <use xlink:href="#piece" fill="url(#fill-purple)"/>
+        <use xlink:href="#piece" fill="url(#fill-pink)" transform="rotate(90)"/>
+        <use xlink:href="#piece" fill="url(#fill-cyan)" transform="rotate(180)"/>
+        <use xlink:href="#piece" fill="url(#fill-orange)" transform="rotate(270)"/>
+      </g>
+      <g id="edge-shade" clip-path="url(#plate-clip)">
+        <g filter="url(#shade)"><use xlink:href="#piece"/></g>
+        <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(90)"/></g>
+        <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(180)"/></g>
+        <g filter="url(#shade)"><use xlink:href="#piece" transform="rotate(270)"/></g>
+      </g>
+      <g id="edge-light" clip-path="url(#plate-clip)">
+        <g filter="url(#light)"><use xlink:href="#piece"/><use xlink:href="#outside"/></g>
+        <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(90)"/><use xlink:href="#outside"/></g>
+        <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(180)"/><use xlink:href="#outside"/></g>
+        <g filter="url(#light)"><use xlink:href="#piece" transform="rotate(270)"/><use xlink:href="#outside"/></g>
+      </g>
+    </g>
+    <!-- Crisp subtle inner specular rim along the Apple squircle perimeter -->
+    <use xlink:href="#tile-shape" fill="none" stroke="url(#rim-light)" stroke-width="5"/>
+  </g>
+</svg>

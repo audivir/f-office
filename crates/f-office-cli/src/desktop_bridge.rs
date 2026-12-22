@@ -32,6 +32,9 @@ use std::time::Duration;
 #[cfg(unix)]
 use serde::Serialize;
 
+#[cfg(unix)]
+use crate::channel::Channel;
+
 /// Optional environment variable overriding the desktop agent socket path (used by tests).
 #[cfg(unix)]
 pub(crate) const AGENT_SOCKET_ENV: &str = "F_OFFICE_AGENT_SOCKET";
@@ -100,9 +103,10 @@ fn current_uid_hint() -> Option<u32> {
         .and_then(|value| value.parse::<u32>().ok())
 }
 
-/// Computes the user-only desktop agent socket path from platform & environment lookup `env`.
+/// Computes the user-only desktop agent socket path for `channel` from platform & env lookup `env`.
 #[cfg(unix)]
-pub(crate) fn socket_path_with(
+pub(crate) fn socket_path_for_channel(
+    channel: Channel,
     is_macos: bool,
     uid_hint: Option<u32>,
     temp_dir: &Path,
@@ -116,16 +120,29 @@ pub(crate) fn socket_path_with(
             return PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
-                .join("F-Office")
+                .join(channel.socket_dir_macos())
                 .join("agent.sock");
         }
     } else if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-        return PathBuf::from(runtime).join("f-office").join("agent.sock");
+        return PathBuf::from(runtime)
+            .join(channel.socket_dir_unix())
+            .join("agent.sock");
     }
     let suffix = uid_hint.map_or_else(|| "user".to_owned(), |uid| uid.to_string());
     temp_dir
-        .join(format!("f-office-uid-{suffix}"))
+        .join(format!("{}{suffix}", channel.socket_dir_temp_prefix()))
         .join("agent.sock")
+}
+
+/// Computes the user-only desktop agent socket path for [`Channel::CURRENT`].
+#[cfg(unix)]
+pub(crate) fn socket_path_with(
+    is_macos: bool,
+    uid_hint: Option<u32>,
+    temp_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> PathBuf {
+    socket_path_for_channel(Channel::CURRENT, is_macos, uid_hint, temp_dir, env)
 }
 
 /// Default desktop agent socket path for the current user and platform.
@@ -560,6 +577,9 @@ mod tests {
 
     #[test]
     fn socket_path_matches_desktop_conventions_on_linux_and_macos() {
+        use super::socket_path_for_channel;
+        use crate::channel::Channel;
+
         let tmp = Path::new("/tmp");
         assert_eq!(
             socket_path_with(false, Some(1000), tmp, |k| {
@@ -582,6 +602,24 @@ mod tests {
                 (k == AGENT_SOCKET_ENV).then(|| "/tmp/override.sock".to_owned())
             }),
             PathBuf::from("/tmp/override.sock")
+        );
+
+        // Staging channel sockets are completely isolated from Stable on Linux, macOS, and fallback.
+        assert_eq!(
+            socket_path_for_channel(Channel::Staging, false, Some(1000), tmp, |k| {
+                (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_owned())
+            }),
+            PathBuf::from("/run/user/1000/f-office-staging/agent.sock")
+        );
+        assert_eq!(
+            socket_path_for_channel(Channel::Staging, true, Some(501), tmp, |k| {
+                (k == "HOME").then(|| "/Users/alice".to_owned())
+            }),
+            PathBuf::from("/Users/alice/Library/Application Support/F-Office Staging/agent.sock")
+        );
+        assert_eq!(
+            socket_path_for_channel(Channel::Staging, false, Some(1000), tmp, |_| None),
+            PathBuf::from("/tmp/f-office-staging-uid-1000/agent.sock")
         );
     }
 

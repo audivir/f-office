@@ -15,17 +15,28 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import os
 import struct
 import subprocess
+import sys
 import tarfile
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
-PACKAGE_NAME = "f-office"
+ASSETS_DIR = Path(__file__).resolve().parent
+_CHANNELS_PATH = ASSETS_DIR.parent / "channels.py"
+_CH_SPEC = importlib.util.spec_from_file_location("f_office_channels", _CHANNELS_PATH)
+assert _CH_SPEC is not None and _CH_SPEC.loader is not None
+_CHANNELS = importlib.util.module_from_spec(_CH_SPEC)
+sys.modules[_CH_SPEC.name] = _CHANNELS
+_CH_SPEC.loader.exec_module(_CHANNELS)
+
+_STABLE = _CHANNELS.load_channel("stable")
+PACKAGE_NAME = _STABLE.linux_package
 MAINTAINER = "F-Office <packages@f-office.org>"
 HOMEPAGE = "https://f-office.org"
 LICENSE = "MIT"
@@ -34,12 +45,11 @@ DESCRIPTION = (
     "F-Office is a local-first desktop Word (.docx) editor with Word-accurate\n"
     " layout, tracked changes, redline comparison, and PDF export."
 )
-DEFAULT_APT_REPO_URL = "https://f-office.org/repo/apt"
-DEFAULT_RPM_REPO_URL = "https://f-office.org/repo/rpm/$basearch"
-DEFAULT_RPM_GPGKEY_URL = "https://f-office.org/repo/f-office.gpg.asc"
+DEFAULT_APT_REPO_URL = _STABLE.linux_apt_repo_url
+DEFAULT_RPM_REPO_URL = _STABLE.linux_rpm_repo_url
+DEFAULT_RPM_GPGKEY_URL = _STABLE.linux_rpm_gpgkey_url
 DEFAULT_EPOCH = 1766246400  # Deterministic fallback SOURCE_DATE_EPOCH (2025-12-20T16:00:00Z)
 
-ASSETS_DIR = Path(__file__).resolve().parent
 ICON_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 
 DEB_ARCH_MAP = {
@@ -154,31 +164,63 @@ def armor_gpg_key(key_bytes: bytes) -> bytes:
     )
 
 
-def render_apt_sources(apt_repo_url: str = DEFAULT_APT_REPO_URL) -> bytes:
-    """Renders the DEB822 /etc/apt/sources.list.d/f-office.sources file."""
+def render_desktop_entry(channel: str = "stable") -> bytes:
+    """Renders the freedesktop `.desktop` launcher entry for `channel` from `channels.toml`."""
+    spec = _CHANNELS.load_channel(channel)
+    return (
+        f"[Desktop Entry]\n"
+        f"Version=1.5\n"
+        f"Type=Application\n"
+        f"Name={spec.app_name}\n"
+        f"GenericName=Word Processor\n"
+        f"Comment=Edit and review Microsoft Word (.docx) documents with Word-accurate layout\n"
+        f"Exec={spec.linux_desktop_bin} %F\n"
+        f"Icon={spec.linux_desktop_id}\n"
+        f"Terminal=false\n"
+        f"Categories=Office;WordProcessor;\n"
+        f"MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/msword;\n"
+        f"StartupNotify=true\n"
+        f"StartupWMClass={spec.linux_desktop_id}\n"
+        f"Keywords=docx;word;document;office;redline;editor;\n"
+    ).encode("utf-8")
+
+
+def render_apt_sources(
+    apt_repo_url: str | None = None,
+    *,
+    channel: str = "stable",
+) -> bytes:
+    """Renders the DEB822 `/etc/apt/sources.list.d/<pkg>.sources` file for `channel`."""
+    spec = _CHANNELS.load_channel(channel)
+    uri = spec.linux_apt_repo_url if apt_repo_url is None else apt_repo_url
     return (
         f"Types: deb\n"
-        f"URIs: {apt_repo_url}\n"
+        f"URIs: {uri}\n"
         f"Suites: stable\n"
         f"Components: main\n"
         f"Architectures: amd64 arm64\n"
-        f"Signed-By: /usr/share/keyrings/f-office.gpg\n"
+        f"Signed-By: {spec.linux_apt_keyring}\n"
     ).encode("utf-8")
 
 
 def render_rpm_repo(
-    rpm_repo_url: str = DEFAULT_RPM_REPO_URL,
-    rpm_gpgkey_url: str = DEFAULT_RPM_GPGKEY_URL,
+    rpm_repo_url: str | None = None,
+    rpm_gpgkey_url: str | None = None,
+    *,
+    channel: str = "stable",
 ) -> bytes:
-    """Renders the /etc/yum.repos.d/f-office.repo file."""
+    """Renders the `/etc/yum.repos.d/<pkg>.repo` file for `channel`."""
+    spec = _CHANNELS.load_channel(channel)
+    baseurl = spec.linux_rpm_repo_url if rpm_repo_url is None else rpm_repo_url
+    gpgkey = spec.linux_rpm_gpgkey_url if rpm_gpgkey_url is None else rpm_gpgkey_url
     return (
-        f"[f-office]\n"
-        f"name=F-Office\n"
-        f"baseurl={rpm_repo_url}\n"
+        f"[{spec.linux_package}]\n"
+        f"name={spec.app_name}\n"
+        f"baseurl={baseurl}\n"
         f"enabled=1\n"
         f"gpgcheck=1\n"
         f"repo_gpgcheck=1\n"
-        f"gpgkey={rpm_gpgkey_url}\n"
+        f"gpgkey={gpgkey}\n"
     ).encode("utf-8")
 
 
@@ -186,37 +228,43 @@ def collect_common_files(
     binary_path: Path,
     assets_dir: Path = ASSETS_DIR,
     *,
+    channel: str = "stable",
     cli_binary_path: Path | None = None,
 ) -> list[PackageFile]:
-    """Collects the desktop binary, optional foffice CLI binary, .desktop entry, and hicolor icons."""
+    """Collects channel-isolated desktop binary, optional CLI binary, .desktop entry, and icons."""
+    spec = _CHANNELS.load_channel(channel)
     binary_data = binary_path.read_bytes()
     if not binary_data:
         raise ValueError(f"binary is empty: {binary_path}")
 
-    desktop_path = assets_dir / "f-office.desktop"
+    desktop_id = spec.linux_desktop_id
     files = [
-        PackageFile("/usr/libexec/f-office-desktop", binary_data, 0o755),
-        PackageFile("/usr/share/applications/f-office.desktop", desktop_path.read_bytes(), 0o644),
+        PackageFile(spec.linux_desktop_bin, binary_data, 0o755),
+        PackageFile(
+            f"/usr/share/applications/{desktop_id}.desktop",
+            render_desktop_entry(spec.id),
+            0o644,
+        ),
     ]
     if cli_binary_path is not None:
         cli_data = cli_binary_path.read_bytes()
         if not cli_data:
             raise ValueError(f"CLI binary is empty: {cli_binary_path}")
-        files.append(PackageFile("/usr/bin/foffice", cli_data, 0o755))
+        files.append(PackageFile(spec.linux_cli_bin, cli_data, 0o755))
 
-    svg_path = assets_dir / "icons" / "hicolor" / "scalable" / "apps" / "f-office.svg"
+    svg_path = assets_dir / "icons" / "hicolor" / "scalable" / "apps" / f"{desktop_id}.svg"
     files.append(
         PackageFile(
-            "/usr/share/icons/hicolor/scalable/apps/f-office.svg",
+            f"/usr/share/icons/hicolor/scalable/apps/{desktop_id}.svg",
             svg_path.read_bytes(),
             0o644,
         )
     )
     for size in ICON_SIZES:
-        icon_path = assets_dir / "icons" / "hicolor" / f"{size}x{size}" / "apps" / "f-office.png"
+        icon_path = assets_dir / "icons" / "hicolor" / f"{size}x{size}" / "apps" / f"{desktop_id}.png"
         files.append(
             PackageFile(
-                f"/usr/share/icons/hicolor/{size}x{size}/apps/f-office.png",
+                f"/usr/share/icons/hicolor/{size}x{size}/apps/{desktop_id}.png",
                 icon_path.read_bytes(),
                 0o644,
             )
@@ -290,13 +338,15 @@ def build_deb(
     public_key_path: Path,
     output_path: Path,
     *,
+    channel: str = "stable",
     cli_binary_path: Path | None = None,
-    apt_repo_url: str = DEFAULT_APT_REPO_URL,
+    apt_repo_url: str | None = None,
     assets_dir: Path = ASSETS_DIR,
     mtime: int | None = None,
 ) -> Path:
-    """Builds a reproducible Debian/Ubuntu .deb package."""
-    deb_version = normalize_version(version)
+    """Builds a reproducible Debian/Ubuntu .deb package for `channel`."""
+    spec = _CHANNELS.load_channel(channel)
+    deb_version = normalize_version(version).replace("-", "~")
     deb_arch = DEB_ARCH_MAP.get(arch)
     if not deb_arch:
         raise ValueError(f"unsupported Debian architecture: {arch!r}")
@@ -306,24 +356,26 @@ def build_deb(
     files = collect_common_files(
         binary_path,
         assets_dir=assets_dir,
+        channel=spec.id,
         cli_binary_path=cli_binary_path,
     )
     files.extend(
         [
             PackageFile(
-                "/etc/apt/sources.list.d/f-office.sources",
-                render_apt_sources(apt_repo_url),
+                spec.linux_apt_sources,
+                render_apt_sources(apt_repo_url, channel=spec.id),
                 0o644,
                 is_config=True,
             ),
-            PackageFile("/usr/share/keyrings/f-office.gpg", keyring_bytes, 0o644),
+            PackageFile(spec.linux_apt_keyring, keyring_bytes, 0o644),
         ]
     )
     files.sort(key=lambda item: item.install_path)
 
     installed_kb = max(1, (sum(len(f.data) for f in files) + 1023) // 1024)
+    summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "staging" else SUMMARY
     control_text = (
-        f"Package: {PACKAGE_NAME}\n"
+        f"Package: {spec.linux_package}\n"
         f"Version: {deb_version}\n"
         f"Architecture: {deb_arch}\n"
         f"Maintainer: {MAINTAINER}\n"
@@ -332,7 +384,7 @@ def build_deb(
         f"Section: editors\n"
         f"Priority: optional\n"
         f"Homepage: {HOMEPAGE}\n"
-        f"Description: {SUMMARY}\n"
+        f"Description: {summary}\n"
         f" {DESCRIPTION}\n"
     ).encode("utf-8")
 
@@ -524,16 +576,19 @@ def build_rpm(
     public_key_path: Path,
     output_path: Path,
     *,
+    channel: str = "stable",
     cli_binary_path: Path | None = None,
     release: str = "1",
-    rpm_repo_url: str = DEFAULT_RPM_REPO_URL,
-    rpm_gpgkey_url: str = DEFAULT_RPM_GPGKEY_URL,
+    rpm_repo_url: str | None = None,
+    rpm_gpgkey_url: str | None = None,
     gpg_key: str | None = None,
     gpg_homedir: Path | None = None,
     assets_dir: Path = ASSETS_DIR,
     mtime: int | None = None,
 ) -> Path:
-    """Builds a reproducible RPM v4 binary package, optionally OpenPGP-signed with gpg."""
+    """Builds a reproducible RPM v4 binary package for `channel`, optionally OpenPGP-signed."""
+    spec = _CHANNELS.load_channel(channel)
+    pkg_name = spec.linux_package
     rpm_version = normalize_version(version).replace("-", "~")
     arch_info = RPM_ARCH_MAP.get(arch)
     if not arch_info:
@@ -545,17 +600,18 @@ def build_rpm(
     files = collect_common_files(
         binary_path,
         assets_dir=assets_dir,
+        channel=spec.id,
         cli_binary_path=cli_binary_path,
     )
     files.extend(
         [
             PackageFile(
-                "/etc/yum.repos.d/f-office.repo",
-                render_rpm_repo(rpm_repo_url, rpm_gpgkey_url),
+                spec.linux_rpm_repo,
+                render_rpm_repo(rpm_repo_url, rpm_gpgkey_url, channel=spec.id),
                 0o644,
                 is_config=True,
             ),
-            PackageFile("/etc/pki/rpm-gpg/RPM-GPG-KEY-f-office", armored_key, 0o644),
+            PackageFile(spec.linux_rpm_gpg_key, armored_key, 0o644),
         ]
     )
     files.sort(key=lambda item: item.install_path)
@@ -608,10 +664,10 @@ def build_rpm(
 
     evr = f"{rpm_version}-{release}"
     provide_names = [
-        PACKAGE_NAME,
-        f"{PACKAGE_NAME}({rpm_isa})",
+        pkg_name,
+        f"{pkg_name}({rpm_isa})",
         "application()",
-        "application(f-office.desktop)",
+        f"application({spec.linux_desktop_id}.desktop)",
         "mimehandler(application/vnd.openxmlformats-officedocument.wordprocessingml.document)",
         "mimehandler(application/msword)",
     ]
@@ -632,12 +688,13 @@ def build_rpm(
     ]
     require_versions = ["", "3.0.4-1", "4.6.0-1", "4.0-1"]
 
+    rpm_summary = f"{SUMMARY} ({spec.app_name})" if spec.id == "staging" else SUMMARY
     main_entries: list[tuple[int, int, object]] = [
         (100, RPM_TYPE_STRING_ARRAY, ["C"]),  # HEADERI18NTABLE
-        (1000, RPM_TYPE_STRING, PACKAGE_NAME),  # NAME
+        (1000, RPM_TYPE_STRING, pkg_name),  # NAME
         (1001, RPM_TYPE_STRING, rpm_version),  # VERSION
         (1002, RPM_TYPE_STRING, release),  # RELEASE
-        (1004, RPM_TYPE_I18NSTRING, [SUMMARY]),  # SUMMARY
+        (1004, RPM_TYPE_I18NSTRING, [rpm_summary]),  # SUMMARY
         (1005, RPM_TYPE_I18NSTRING, [DESCRIPTION.replace("\n ", " ")]),  # DESCRIPTION
         (1006, RPM_TYPE_INT32, stamp),  # BUILDTIME
         (1007, RPM_TYPE_STRING, "f-office-builder"),  # BUILDHOST
@@ -700,7 +757,7 @@ def build_rpm(
     sig_header = bytearray(_encode_rpm_header(sig_entries, region_tag=62))
     _align(sig_header, 8)
 
-    lead_name = f"{PACKAGE_NAME}-{rpm_version}-{release}".encode("utf-8")[:65].ljust(66, b"\x00")
+    lead_name = f"{pkg_name}-{rpm_version}-{release}".encode("utf-8")[:65].ljust(66, b"\x00")
     lead = struct.pack(
         ">4sBBHH66sHH16s",
         b"\xed\xab\xee\xdb",
@@ -907,14 +964,20 @@ def main() -> int:
         default=None,
         help="Optional compiled headless foffice CLI/MCP binary (installed as /usr/bin/foffice)",
     )
+    parser.add_argument(
+        "--channel",
+        choices=_CHANNELS.VALID_CHANNELS,
+        default=os.environ.get("F_OFFICE_CHANNEL", "stable"),
+        help="Release channel metadata (stable or staging; defaults to F_OFFICE_CHANNEL or stable)",
+    )
     parser.add_argument("--version", required=True, help="Package version (e.g. 0.12.3)")
     parser.add_argument("--arch", required=True, help="Target arch (amd64/x86_64 or arm64/aarch64)")
     parser.add_argument("--public-key", required=True, type=Path, help="Public GPG key (.asc or .gpg)")
     parser.add_argument("--out-dir", required=True, type=Path, help="Output directory for packages")
     parser.add_argument("--release", default="1", help="RPM release number (default: 1)")
-    parser.add_argument("--apt-repo-url", default=DEFAULT_APT_REPO_URL)
-    parser.add_argument("--rpm-repo-url", default=DEFAULT_RPM_REPO_URL)
-    parser.add_argument("--rpm-gpgkey-url", default=DEFAULT_RPM_GPGKEY_URL)
+    parser.add_argument("--apt-repo-url", default=None)
+    parser.add_argument("--rpm-repo-url", default=None)
+    parser.add_argument("--rpm-gpgkey-url", default=None)
     parser.add_argument("--gpg-key", default=None, help="GPG key ID/fingerprint for signing the RPM")
     parser.add_argument("--gpg-homedir", type=Path, default=None, help="Optional GNUPGHOME directory")
     parser.add_argument(
@@ -925,16 +988,19 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    spec = _CHANNELS.load_channel(args.channel)
     ver = normalize_version(args.version)
+    pkg_ver = ver.replace("-", "~")
     if args.format in ("both", "deb"):
         deb_arch = DEB_ARCH_MAP[args.arch]
-        deb_out = args.out_dir / f"{PACKAGE_NAME}_{ver}_{deb_arch}.deb"
+        deb_out = args.out_dir / f"{spec.linux_package}_{pkg_ver}_{deb_arch}.deb"
         build_deb(
             args.binary,
             ver,
             args.arch,
             args.public_key,
             deb_out,
+            channel=spec.id,
             cli_binary_path=args.cli_binary,
             apt_repo_url=args.apt_repo_url,
         )
@@ -942,13 +1008,14 @@ def main() -> int:
 
     if args.format in ("both", "rpm"):
         rpm_arch = RPM_ARCH_MAP[args.arch][0]
-        rpm_out = args.out_dir / f"{PACKAGE_NAME}-{ver}-{args.release}.{rpm_arch}.rpm"
+        rpm_out = args.out_dir / f"{spec.linux_package}-{pkg_ver}-{args.release}.{rpm_arch}.rpm"
         build_rpm(
             args.binary,
             ver,
             args.arch,
             args.public_key,
             rpm_out,
+            channel=spec.id,
             cli_binary_path=args.cli_binary,
             release=args.release,
             rpm_repo_url=args.rpm_repo_url,

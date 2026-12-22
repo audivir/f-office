@@ -38,6 +38,7 @@ use super::DesktopOs;
 use super::local_socket;
 #[cfg(unix)]
 use super::local_socket::{LocalSocketServer, read_bounded_line};
+use crate::channel::Channel;
 
 pub use super::local_socket::{check_peer_uid, current_euid};
 #[cfg(unix)]
@@ -134,33 +135,68 @@ pub fn resolve_foffice_command() -> String {
     )
 }
 
+/// Deterministic helper for [`resolve_foffice_command`] scoped to `channel`.
+///
+/// On `staging`, prefers a sibling bundled `foffice` next to `current_exe` (for example inside
+/// `F-Office Staging.app/Contents/MacOS/foffice`) before checking `PATH` for `foffice-staging`
+/// so staging Connect Agent snippets never route into a co-installed Stable `foffice` on `PATH`.
+#[must_use]
+pub fn resolve_foffice_command_for_channel(
+    channel: Channel,
+    path_env: Option<&OsStr>,
+    current_exe: Option<&Path>,
+) -> String {
+    let meta = channel.meta();
+    let path_bin_name = if cfg!(windows) {
+        meta.windows_cli_executable
+    } else if channel.is_staging() {
+        Path::new(meta.linux_cli_bin)
+            .file_name()
+            .and_then(OsStr::to_str)
+            .unwrap_or("foffice-staging")
+    } else {
+        "foffice"
+    };
+    let sibling_bin_name = if cfg!(windows) {
+        meta.windows_cli_executable
+    } else {
+        meta.macos_cli_executable
+    };
+
+    if channel.is_staging()
+        && let Some(sibling) = current_exe
+            .and_then(Path::parent)
+            .map(|dir| dir.join(sibling_bin_name))
+        && is_executable_file(&sibling)
+    {
+        return sibling.to_string_lossy().into_owned();
+    }
+
+    if let Some(paths) = path_env {
+        for dir in std::env::split_paths(paths) {
+            let candidate = dir.join(path_bin_name);
+            if is_executable_file(&candidate) {
+                return path_bin_name.to_owned();
+            }
+        }
+    }
+    if let Some(sibling) = current_exe
+        .and_then(Path::parent)
+        .map(|dir| dir.join(sibling_bin_name))
+        && is_executable_file(&sibling)
+    {
+        return sibling.to_string_lossy().into_owned();
+    }
+    path_bin_name.to_owned()
+}
+
 /// Deterministic helper for [`resolve_foffice_command`].
 #[must_use]
 pub fn resolve_foffice_command_with(
     path_env: Option<&OsStr>,
     current_exe: Option<&Path>,
 ) -> String {
-    let bin_name = if cfg!(windows) {
-        "foffice.exe"
-    } else {
-        "foffice"
-    };
-    if let Some(paths) = path_env {
-        for dir in std::env::split_paths(paths) {
-            let candidate = dir.join(bin_name);
-            if is_executable_file(&candidate) {
-                return "foffice".to_owned();
-            }
-        }
-    }
-    if let Some(sibling) = current_exe
-        .and_then(Path::parent)
-        .map(|dir| dir.join(bin_name))
-        && is_executable_file(&sibling)
-    {
-        return sibling.to_string_lossy().into_owned();
-    }
-    "foffice".to_owned()
+    resolve_foffice_command_for_channel(Channel::CURRENT, path_env, current_exe)
 }
 
 fn is_executable_file(path: &Path) -> bool {

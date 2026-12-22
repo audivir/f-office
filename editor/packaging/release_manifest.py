@@ -18,17 +18,26 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+_CHANNELS_PATH = Path(__file__).resolve().with_name("channels.py")
+_CH_SPEC = importlib.util.spec_from_file_location("f_office_channels", _CHANNELS_PATH)
+assert _CH_SPEC is not None and _CH_SPEC.loader is not None
+_CHANNELS = importlib.util.module_from_spec(_CH_SPEC)
+sys.modules[_CH_SPEC.name] = _CHANNELS
+_CH_SPEC.loader.exec_module(_CHANNELS)
+
 ED25519_SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 SCHEMA_VERSION = 1
+VALID_CHANNELS = _CHANNELS.VALID_CHANNELS
 
 
 def extract_raw_ed25519_pubkey(key_pem_path: Path, *, is_private: bool = False) -> bytes:
@@ -134,12 +143,15 @@ def build_and_publish_manifest(
     artifacts: dict[str, tuple[Path, str]],  # target -> (local_file, download_url)
     private_key_pem: Path,
     out_dir: Path,
+    channel: str = "stable",
     notes_url: str = "",
+    notes: str = "",
     published_at: str | None = None,
 ) -> Path:
     """Stages, signs, verifies every artifact + manifest, and atomically publishes releases.json."""
     if not artifacts:
         raise ValueError("at least one release artifact is required")
+    clean_channel = _CHANNELS.normalize_channel(channel)
     clean_version = version.strip().lstrip("v")
     if not clean_version or not clean_version[0].isdigit():
         raise ValueError(f"invalid release version: {version!r}")
@@ -167,9 +179,11 @@ def build_and_publish_manifest(
 
     manifest_obj = {
         "schema_version": SCHEMA_VERSION,
+        "channel": clean_channel,
         "version": clean_version,
         "published_at": ts,
         "notes_url": notes_url or f"https://f-office.org/releases/{clean_version}",
+        "notes": notes,
         "artifacts": artifact_records,
     }
     manifest_bytes = (json.dumps(manifest_obj, indent=2, sort_keys=True) + "\n").encode("utf-8")
@@ -188,7 +202,13 @@ def build_and_publish_manifest(
         pub_path.write_text(raw_pubkey.hex() + "\n", encoding="utf-8")
 
         # Mandatory pre-publish verification gate (manifest + all local artifacts).
-        verify_release_manifest(manifest_path, sig_path, raw_pubkey, local_artifacts=local_map)
+        verify_release_manifest(
+            manifest_path,
+            sig_path,
+            raw_pubkey,
+            local_artifacts=local_map,
+            expected_channel=clean_channel,
+        )
 
         # Atomic swap of files into out_dir (sig + pub first, manifest last or swapped cleanly).
         for name in ("release-signing.pub", "releases.json.sig", "releases.json"):
@@ -206,8 +226,9 @@ def verify_release_manifest(
     raw_pubkey: bytes,
     *,
     local_artifacts: dict[str, Path] | None = None,
+    expected_channel: str | None = None,
 ) -> dict[str, object]:
-    """Verifies releases.json.sig and (when provided) every referenced local artifact."""
+    """Verifies releases.json.sig, channel metadata, and (when provided) every local artifact."""
     if not manifest_path.is_file() or not sig_path.is_file():
         raise ValueError("manifest or signature file is missing")
 
@@ -221,6 +242,20 @@ def verify_release_manifest(
     manifest = json.loads(manifest_path.read_text("utf-8"))
     if manifest.get("schema_version") != SCHEMA_VERSION:
         raise ValueError(f"unsupported manifest schema_version: {manifest.get('schema_version')}")
+    manifest_channel = manifest.get("channel")
+    if manifest_channel not in VALID_CHANNELS:
+        raise ValueError(
+            f"missing or unsupported manifest channel: {manifest_channel!r} "
+            f"(expected one of {', '.join(VALID_CHANNELS)})"
+        )
+    if expected_channel is not None:
+        clean_expected = _CHANNELS.normalize_channel(expected_channel)
+        if manifest_channel != clean_expected:
+            raise ValueError(
+                f"manifest channel {manifest_channel!r} does not match expected {clean_expected!r}"
+            )
+    if "notes" in manifest and not isinstance(manifest["notes"], str):
+        raise ValueError("manifest notes must be a string")
     artifacts = manifest.get("artifacts")
     if not isinstance(artifacts, dict) or not artifacts:
         raise ValueError("manifest contains no artifacts")
@@ -259,9 +294,22 @@ def main() -> int:
 
     build_cmd = sub.add_parser("build", help="Sign, verify, and atomically publish releases.json")
     build_cmd.add_argument("--version", required=True)
+    build_cmd.add_argument(
+        "--channel",
+        choices=VALID_CHANNELS,
+        default="stable",
+        help="Release channel written into releases.json (default: stable)",
+    )
     build_cmd.add_argument("--private-key", required=True, type=Path)
     build_cmd.add_argument("--out-dir", required=True, type=Path)
     build_cmd.add_argument("--notes-url", default="")
+    build_cmd.add_argument("--notes", default="", help="Inline markdown release notes")
+    build_cmd.add_argument(
+        "--notes-file",
+        type=Path,
+        default=None,
+        help="Path to a markdown file for inline release notes (overrides --notes)",
+    )
     build_cmd.add_argument(
         "--artifact",
         action="append",
@@ -274,21 +322,30 @@ def main() -> int:
     verify_cmd.add_argument("--manifest", required=True, type=Path)
     verify_cmd.add_argument("--sig", required=True, type=Path)
     verify_cmd.add_argument("--pubkey-hex", required=True, type=Path)
+    verify_cmd.add_argument(
+        "--channel",
+        choices=VALID_CHANNELS,
+        default=None,
+        help="Optional expected channel to enforce during verification",
+    )
 
     args = parser.parse_args()
     if args.command == "build":
         artifacts = {t: (p, u) for t, p, u in args.artifact}
+        notes = args.notes_file.read_text("utf-8").strip() if args.notes_file else args.notes
         out = build_and_publish_manifest(
             version=args.version,
+            channel=args.channel,
             artifacts=artifacts,
             private_key_pem=args.private_key,
             out_dir=args.out_dir,
             notes_url=args.notes_url,
+            notes=notes,
         )
         print(f"published verified release manifest: {out}")
     elif args.command == "verify":
         raw_pub = bytes.fromhex(args.pubkey_hex.read_text("utf-8").strip())
-        verify_release_manifest(args.manifest, args.sig, raw_pub)
+        verify_release_manifest(args.manifest, args.sig, raw_pub, expected_channel=args.channel)
         print(f"verified release manifest: {args.manifest}")
     return 0
 

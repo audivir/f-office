@@ -27,6 +27,7 @@
 //!   saves, in a build with the feature `work-counters` only.
 //! - Layer 2 (`#[gpui::test]`) and Layer 3 (headless offscreen Mesa Lavapipe PNG capture).
 
+pub mod channel;
 pub mod chrome;
 pub mod clipboard;
 pub mod contract;

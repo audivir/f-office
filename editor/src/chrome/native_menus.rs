@@ -20,12 +20,13 @@ use super::command_table::{
 };
 use super::menus::recent_menu_label;
 use super::{ChromeConfig, RecentDocument};
+use crate::channel::Channel;
 use crate::clipboard::PasteKind;
 use crate::contract::{EditorCommand, HostAction};
 use crate::i18n::{MessageKey, t};
 
 /// The name of the macOS application menu (displayed bold beside the Apple menu).
-pub const APP_MENU_NAME: &str = "F-Office";
+pub const APP_MENU_NAME: &str = Channel::CURRENT.app_name();
 
 /// Group placed after every built-in group for host-added custom items.
 const CUSTOM_GROUP: u8 = u8::MAX;
@@ -77,8 +78,20 @@ pub fn build_macos_menus_with_recent(
     menus
 }
 
-/// Builds the `F-Office` macOS application menu (`About F-Office`, `Services`, `Quit F-Office`),
-/// matching Word for Mac's application menu order.
+/// Applies the build-time channel app name to macOS app-menu labels (`About …`, `Quit …`)
+/// while preserving localized Stable strings unchanged.
+fn channel_app_label(label: SharedString) -> SharedString {
+    if !Channel::CURRENT.is_staging() {
+        return label;
+    }
+    if label.contains("F-Office") && !label.contains(APP_MENU_NAME) {
+        return label.replace("F-Office", APP_MENU_NAME).into();
+    }
+    label
+}
+
+/// Builds the `F-Office` (or `F-Office Staging`) macOS application menu (`About …`, `Services`,
+/// `Quit …`), matching Word for Mac's application menu order.
 fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App) -> Option<Menu> {
     let mut items = Vec::new();
     let about_cmd = Command::Host(HostAction::About);
@@ -87,7 +100,7 @@ fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App)
         && available(&about_cmd)
     {
         items.push(MenuItem::action(
-            about_row.localized_label(cx),
+            channel_app_label(about_row.localized_label(cx)),
             RunCommand(about_cmd),
         ));
     }
@@ -102,7 +115,10 @@ fn build_app_menu(available: &dyn Fn(&Command) -> bool, host: KeyHost, cx: &App)
         && available(&Command::Quit)
     {
         items.push(MenuItem::separator());
-        items.push(MenuItem::action(quit_row.localized_label(cx), Quit));
+        items.push(MenuItem::action(
+            channel_app_label(quit_row.localized_label(cx)),
+            Quit,
+        ));
     }
 
     (!items.is_empty()).then(|| Menu::new(APP_MENU_NAME).items(items))

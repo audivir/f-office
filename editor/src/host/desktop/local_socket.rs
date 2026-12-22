@@ -27,8 +27,38 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::DesktopOs;
+use crate::channel::Channel;
 
-/// Computes the private user-owned directory holding the desktop app's local Unix sockets.
+/// Computes the private user-owned directory holding `channel`'s local Unix sockets.
+#[must_use]
+pub fn socket_dir_for_channel(
+    channel: Channel,
+    os: DesktopOs,
+    euid: u32,
+    temp_dir: &Path,
+    env: impl Fn(&str) -> Option<String>,
+) -> PathBuf {
+    let meta = channel.meta();
+    match os {
+        DesktopOs::MacOs => {
+            if let Some(home) = env("HOME").filter(|v| !v.is_empty()) {
+                return PathBuf::from(home)
+                    .join("Library")
+                    .join("Application Support")
+                    .join(meta.socket_dir_macos);
+            }
+        }
+        DesktopOs::Unix => {
+            if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+                return PathBuf::from(runtime).join(meta.socket_dir_unix);
+            }
+        }
+        DesktopOs::Windows => {}
+    }
+    temp_dir.join(format!("{}{euid}", meta.socket_dir_temp_prefix))
+}
+
+/// Computes the private user-owned directory holding [`Channel::CURRENT`]'s local Unix sockets.
 #[must_use]
 pub fn socket_dir_for(
     os: DesktopOs,
@@ -36,23 +66,7 @@ pub fn socket_dir_for(
     temp_dir: &Path,
     env: impl Fn(&str) -> Option<String>,
 ) -> PathBuf {
-    match os {
-        DesktopOs::MacOs => {
-            if let Some(home) = env("HOME").filter(|v| !v.is_empty()) {
-                return PathBuf::from(home)
-                    .join("Library")
-                    .join("Application Support")
-                    .join("F-Office");
-            }
-        }
-        DesktopOs::Unix => {
-            if let Some(runtime) = env("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-                return PathBuf::from(runtime).join("f-office");
-            }
-        }
-        DesktopOs::Windows => {}
-    }
-    temp_dir.join(format!("f-office-uid-{euid}"))
+    socket_dir_for_channel(Channel::CURRENT, os, euid, temp_dir, env)
 }
 
 /// Returns the current process effective UID on Unix (`0` on non-Unix).
@@ -430,5 +444,51 @@ pub fn read_bounded_line<R: io::BufRead>(
         out.extend_from_slice(available);
         reader.consume(len);
         total += len;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    use super::{DesktopOs, socket_dir_for_channel};
+    use crate::channel::Channel;
+
+    #[test]
+    fn stable_and_staging_socket_dirs_are_isolated_on_every_platform() {
+        let tmp = Path::new("/tmp");
+
+        assert_eq!(
+            socket_dir_for_channel(Channel::Stable, DesktopOs::Unix, 1000, tmp, |k| {
+                (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_owned())
+            }),
+            PathBuf::from("/run/user/1000/f-office")
+        );
+        assert_eq!(
+            socket_dir_for_channel(Channel::Staging, DesktopOs::Unix, 1000, tmp, |k| {
+                (k == "XDG_RUNTIME_DIR").then(|| "/run/user/1000".to_owned())
+            }),
+            PathBuf::from("/run/user/1000/f-office-staging")
+        );
+        assert_eq!(
+            socket_dir_for_channel(Channel::Stable, DesktopOs::MacOs, 501, tmp, |k| {
+                (k == "HOME").then(|| "/Users/alice".to_owned())
+            }),
+            PathBuf::from("/Users/alice/Library/Application Support/F-Office")
+        );
+        assert_eq!(
+            socket_dir_for_channel(Channel::Staging, DesktopOs::MacOs, 501, tmp, |k| {
+                (k == "HOME").then(|| "/Users/alice".to_owned())
+            }),
+            PathBuf::from("/Users/alice/Library/Application Support/F-Office Staging")
+        );
+        assert_eq!(
+            socket_dir_for_channel(Channel::Stable, DesktopOs::Unix, 1000, tmp, |_| None),
+            PathBuf::from("/tmp/f-office-uid-1000")
+        );
+        assert_eq!(
+            socket_dir_for_channel(Channel::Staging, DesktopOs::Unix, 1000, tmp, |_| None),
+            PathBuf::from("/tmp/f-office-staging-uid-1000")
+        );
     }
 }

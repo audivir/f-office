@@ -223,19 +223,19 @@ def build_apt_repo(
         (staged / "f-office.gpg.asc").write_bytes(asc_key)
 
         by_arch: dict[str, list[str]] = {}
-        pool_dir = staged / "pool" / component / "f" / "f-office"
-        pool_dir.mkdir(parents=True, exist_ok=True)
-
         for deb_path in sorted(deb_paths, key=lambda p: p.name):
             control_text, fields = _extract_deb_control(deb_path)
             arch = fields.get("Architecture")
             if not arch:
                 raise ValueError(f"missing Architecture field in {deb_path}")
+            pkg_name = fields.get("Package", "f-office").strip() or "f-office"
+            pool_dir = staged / "pool" / component / pkg_name[0] / pkg_name
+            pool_dir.mkdir(parents=True, exist_ok=True)
             dest = pool_dir / deb_path.name
             shutil.copy2(deb_path, dest)
             deb_bytes = dest.read_bytes()
             md5_hex, sha1_hex, sha256_hex = _hashes(deb_bytes)
-            rel_filename = f"pool/{component}/f/f-office/{deb_path.name}"
+            rel_filename = f"pool/{component}/{pkg_name[0]}/{pkg_name}/{deb_path.name}"
             stanza = (
                 f"{control_text}\n"
                 f"Filename: {rel_filename}\n"

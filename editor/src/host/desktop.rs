@@ -98,6 +98,7 @@ use self::watcher::{
 };
 use super::message::strip_docx_extension;
 use super::{AppHost, HostedView, font_families, log_error, open_document, open_editor_window};
+use crate::channel::{APP_VERSION, Channel};
 use crate::chrome::browser_keys::KeyHost;
 use crate::chrome::{
     AgentPopoverInfo, ChromeConfig, ConnectedAgentInfo, EditorShell, FolderCrumb, FolderEntry,
@@ -838,7 +839,7 @@ pub fn init_desktop_app(cx: &mut App) {
 /// Builds the standard desktop [`WindowOptions`] with the unified titlebar configuration.
 fn desktop_window_options(title: &str, window_bounds: Option<gpui::WindowBounds>) -> WindowOptions {
     WindowOptions {
-        app_id: Some("f-office".to_owned()),
+        app_id: Some(Channel::CURRENT.linux_desktop_id().to_owned()),
         window_bounds,
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(title.to_owned())),
@@ -1854,7 +1855,7 @@ impl DesktopHost {
         }
         self.update_check_in_flight = true;
         let platform = Arc::clone(&self.platform);
-        let current_version = env!("CARGO_PKG_VERSION").to_owned();
+        let current_version = APP_VERSION.to_owned();
         let platform_target = current_platform_target();
         let check_task = cx
             .background_executor()
@@ -2061,7 +2062,7 @@ fn present_update_outcome(
         }
         UpdateCheckOutcome::Available(available) => {
             let title = t(cx, MessageKey::EditorUpdateAvailableTitle).to_string();
-            let detail = t_fmt(
+            let mut detail = t_fmt(
                 cx,
                 MessageKey::EditorUpdateAvailableDetail,
                 &[
@@ -2070,6 +2071,11 @@ fn present_update_outcome(
                 ],
             )
             .to_string();
+            let notes = available.manifest.notes.trim();
+            if !notes.is_empty() {
+                detail.push_str("\n\n");
+                detail.push_str(notes);
+            }
             let install_btn = t(cx, MessageKey::EditorUpdateInstallAndRestart).to_string();
             let later_btn = t(cx, MessageKey::EditorUpdateLater).to_string();
             let buttons = [install_btn.as_str(), later_btn.as_str()];
@@ -2998,7 +3004,14 @@ impl AppHost for DesktopHost {
                 }
             }
             HostAction::About => {
-                let answer = window.prompt(PromptLevel::Info, "F-Office", Some(ABOUT), &["OK"], cx);
+                let about_detail = format!("Version {APP_VERSION}\n\n{ABOUT}");
+                let answer = window.prompt(
+                    PromptLevel::Info,
+                    Channel::CURRENT.app_name(),
+                    Some(&about_detail),
+                    &["OK"],
+                    cx,
+                );
                 // The prompt shows while its answer is awaited; OK is its only answer.
                 cx.spawn(async move |_, _| {
                     let _ = answer.await;

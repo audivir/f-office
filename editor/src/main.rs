@@ -19,11 +19,11 @@ fn main() -> anyhow::Result<()> {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("f-office {}", env!("CARGO_PKG_VERSION"));
+        println!("f-office {}", f_office_editor::channel::APP_VERSION);
         return Ok(());
     }
     if args.iter().any(|a| a == "--self-check") {
-        println!("ok {}", env!("CARGO_PKG_VERSION"));
+        println!("ok {}", f_office_editor::channel::APP_VERSION);
         return Ok(());
     }
     if let Some(pos) = args.iter().position(|a| a == "--screenshot") {

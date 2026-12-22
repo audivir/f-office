@@ -44,3 +44,53 @@ python3 editor/packaging/linux/build_repos.py rpm \
 ```sh
 bash editor/packaging/linux/verify_containers.sh
 ```
+
+## Staging release channel (co-installable)
+
+`f-office-staging` co-installs cleanly alongside `f-office` with zero colliding file paths, config directories, or sockets (`$XDG_CONFIG_HOME/f-office-staging`, `$XDG_RUNTIME_DIR/f-office-staging`, `/usr/libexec/f-office-staging-desktop`, `/usr/bin/foffice-staging`, `f-office-staging.desktop`, and Canary Gold/Slate `f-office-staging` icons).
+
+### Build staging packages (`amd64` / `arm64`)
+
+```sh
+F_OFFICE_CHANNEL=staging cargo build --manifest-path editor/Cargo.toml --release --bin f-office-editor
+F_OFFICE_CHANNEL=staging cargo build --release -p f-office-cli
+python3 editor/packaging/linux/build_packages.py \
+  --channel staging \
+  --binary editor/target/release/f-office-editor \
+  --cli-binary target/release/foffice \
+  --version 0.13.0-staging.1 \
+  --arch amd64 \
+  --public-key editor/packaging/linux/repo/f-office.gpg.asc \
+  --gpg-key <KEY_FINGERPRINT> \
+  --out-dir dist/linux
+```
+
+### Install staging from APT (Debian/Ubuntu, `amd64` & `arm64`)
+
+```sh
+curl -fsSL https://f-office.org/repo/f-office.gpg.asc | gpg --dearmor | sudo tee /usr/share/keyrings/f-office-staging.gpg >/dev/null
+cat <<'EOF' | sudo tee /etc/apt/sources.list.d/f-office-staging.sources >/dev/null
+Types: deb
+URIs: https://f-office.org/repo/staging/apt
+Suites: stable
+Components: main
+Architectures: amd64 arm64
+Signed-By: /usr/share/keyrings/f-office-staging.gpg
+EOF
+sudo apt-get update && sudo apt-get install -y f-office-staging
+```
+
+### Install staging from DNF (Fedora, `x86_64` & `aarch64`)
+
+```sh
+cat <<'EOF' | sudo tee /etc/yum.repos.d/f-office-staging.repo >/dev/null
+[f-office-staging]
+name=F-Office Staging
+baseurl=https://f-office.org/repo/staging/rpm/$basearch
+enabled=1
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://f-office.org/repo/f-office.gpg.asc
+EOF
+sudo dnf install -y f-office-staging
+```

@@ -1,12 +1,14 @@
-//! Build script for `f-office-editor`: generates compile-time [`MessageKey`] enum,
-//! English fallback table, and key-string lookup directly from `../locales/en.json`.
-//!
-//! Zero non-English strings are compiled into the binary or WASM bundle; translated
-//! catalogs load lazily at runtime.
+//! Build script for `f-office-editor`:
+//! 1. Generates compile-time [`MessageKey`] enum, English fallback table, and key-string lookup
+//!    directly from `../locales/en.json` (zero non-English strings compiled into the binary/WASM).
+//! 2. Validates the build-time release channel (`F_OFFICE_CHANNEL`, defaulting to `stable`) and
+//!    optional `F_OFFICE_BUILD_VERSION` override, reads canonical channel metadata directly from
+//!    `packaging/channels.toml`, and emits `$OUT_DIR/channel_meta.rs`.
 
 #[path = "src/flat_json.rs"]
 mod flat_json;
 
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -14,6 +16,9 @@ use std::path::PathBuf;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+
+    // 1. Locale message keys.
     let en_path = manifest_dir.join("../locales/en.json");
     println!("cargo:rerun-if-changed={}", en_path.display());
 
@@ -23,12 +28,171 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|err| format!("invalid locale catalog {}: {err}", en_path.display()))?;
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
-    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let out_path = out_dir.join("messages.rs");
     let generated = emit_messages_rs(&entries)?;
     fs::write(&out_path, generated)
         .map_err(|err| format!("failed to write {}: {err}", out_path.display()))?;
+
+    // 2. Build-time release channel metadata from `packaging/channels.toml`.
+    println!("cargo:rerun-if-env-changed=F_OFFICE_CHANNEL");
+    println!("cargo:rerun-if-env-changed=F_OFFICE_BUILD_VERSION");
+    let channels_path = manifest_dir.join("packaging/channels.toml");
+    println!("cargo:rerun-if-changed={}", channels_path.display());
+
+    let channel_raw = env::var("F_OFFICE_CHANNEL").unwrap_or_else(|_| "stable".to_owned());
+    let channel = channel_raw.trim();
+
+    let pkg_version = env::var("CARGO_PKG_VERSION")?;
+    let app_version = match env::var("F_OFFICE_BUILD_VERSION") {
+        Ok(raw_ver) if !raw_ver.trim().is_empty() => {
+            let cleaned = raw_ver.trim().trim_start_matches('v').to_owned();
+            validate_build_version(&cleaned)?;
+            cleaned
+        }
+        _ => pkg_version,
+    };
+
+    let channels_toml = fs::read_to_string(&channels_path)
+        .map_err(|err| format!("failed to read {}: {err}", channels_path.display()))?;
+    let sections = parse_channel_sections(&channels_toml)?;
+    if !sections.contains_key(channel) {
+        let valid: Vec<&str> = sections.keys().map(String::as_str).collect();
+        return Err(format!(
+            "invalid F_OFFICE_CHANNEL={channel_raw:?}; expected one of {}",
+            valid.join(", ")
+        )
+        .into());
+    }
+    let channel_rs = emit_channel_meta_rs(channel, &app_version, &sections)?;
+    let channel_out = out_dir.join("channel_meta.rs");
+    fs::write(&channel_out, channel_rs)
+        .map_err(|err| format!("failed to write {}: {err}", channel_out.display()))?;
+
     Ok(())
+}
+
+fn validate_build_version(version: &str) -> Result<(), String> {
+    if !version.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return Err(format!(
+            "invalid F_OFFICE_BUILD_VERSION={version:?}: must start with an ASCII digit"
+        ));
+    }
+    if !version
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+'))
+    {
+        return Err(format!(
+            "invalid F_OFFICE_BUILD_VERSION={version:?}: contains unsupported characters"
+        ));
+    }
+    Ok(())
+}
+
+fn parse_channel_sections(src: &str) -> Result<BTreeMap<String, BTreeMap<String, String>>, String> {
+    let mut sections: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for (idx, raw_line) in src.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+            let name = rest.trim().to_owned();
+            if name.is_empty() {
+                return Err(format!("channels.toml:{}: empty section header", idx + 1));
+            }
+            sections.entry(name.clone()).or_default();
+            current = Some(name);
+            continue;
+        }
+        let Some(section_name) = current.as_deref() else {
+            return Err(format!(
+                "channels.toml:{}: key outside section: {line}",
+                idx + 1
+            ));
+        };
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(format!("channels.toml:{}: expected key = value", idx + 1));
+        };
+        let key = k.trim().to_owned();
+        let val = v.trim();
+        let unquoted = val
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .ok_or_else(|| {
+                format!(
+                    "channels.toml:{}: expected double-quoted string for {key:?}",
+                    idx + 1
+                )
+            })?;
+        if let Some(map) = sections.get_mut(section_name) {
+            map.insert(key, unquoted.to_owned());
+        }
+    }
+    Ok(sections)
+}
+
+fn emit_channel_meta_rs(
+    current_channel: &str,
+    app_version: &str,
+    sections: &BTreeMap<String, BTreeMap<String, String>>,
+) -> Result<String, String> {
+    const FIELDS: &[&str] = &[
+        "id",
+        "app_name",
+        "bundle_id",
+        "macos_app_bundle",
+        "macos_icon_stem",
+        "macos_ls_handler_rank",
+        "macos_executable",
+        "macos_cli_executable",
+        "linux_package",
+        "linux_desktop_bin",
+        "linux_cli_bin",
+        "linux_desktop_id",
+        "linux_apt_sources",
+        "linux_rpm_repo",
+        "windows_executable",
+        "windows_cli_executable",
+        "config_dir_macos",
+        "config_dir_windows",
+        "config_dir_unix",
+        "socket_dir_macos",
+        "socket_dir_unix",
+        "socket_dir_temp_prefix",
+        "update_manifest_url",
+    ];
+
+    let mut out = String::new();
+    out.push_str("// @generated by editor/build.rs from packaging/channels.toml. Do not edit.\n\n");
+    let variant = if current_channel == "staging" {
+        "Channel::Staging"
+    } else {
+        "Channel::Stable"
+    };
+    let _ = writeln!(
+        out,
+        "pub(crate) const CURRENT_CHANNEL: Channel = {variant};"
+    );
+    let _ = writeln!(out, "pub const APP_VERSION: &str = {app_version:?};\n");
+
+    for (const_name, section_name) in [("STABLE_META", "stable"), ("STAGING_META", "staging")] {
+        let map = sections
+            .get(section_name)
+            .ok_or_else(|| format!("packaging/channels.toml missing [{section_name}]"))?;
+        let _ = writeln!(
+            out,
+            "pub(crate) const {const_name}: ChannelMeta = ChannelMeta {{"
+        );
+        for field in FIELDS {
+            let val = map.get(*field).ok_or_else(|| {
+                format!("packaging/channels.toml [{section_name}] missing key {field:?}")
+            })?;
+            let _ = writeln!(out, "    {field}: {val:?},");
+        }
+        out.push_str("};\n\n");
+    }
+    Ok(out)
 }
 
 fn emit_messages_rs(entries: &[(String, String)]) -> Result<String, String> {

@@ -423,6 +423,7 @@ jobs:
       - name: Build native f-office-editor and foffice CLI binaries (aarch64-apple-darwin)
         env:
           FOFFICE_RELEASE_BUILD: "1"
+          F_OFFICE_CHANNEL: stable
         run: |
           cargo build \
             --manifest-path editor/Cargo.toml \
@@ -437,6 +438,7 @@ jobs:
       - name: Assemble unsigned F-Office.app bundle (without updater archive)
         run: |
           python3 editor/packaging/macos/build_macos.py \
+            --channel stable \
             --binary editor/target/aarch64-apple-darwin/release/f-office-editor \
             --cli-binary target/aarch64-apple-darwin/release/foffice \
             --version "${{ needs.validate.outputs.version }}" \
@@ -540,9 +542,21 @@ jobs:
             dist/macos/F-Office-${{ needs.validate.outputs.version }}-macos-aarch64.tar.gz
 
   build-desktop-linux:
-    name: Build, package, sign, and verify Linux desktop
+    name: Build, package, sign, and verify Linux desktop (${{ matrix.arch }})
     needs: validate
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            deb_arch: amd64
+            rpm_arch: x86_64
+            os: ubuntu-24.04
+          - arch: aarch64
+            deb_arch: arm64
+            rpm_arch: aarch64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
     environment: release
     timeout-minutes: 45
     steps:
@@ -592,9 +606,10 @@ jobs:
             . -> target
             editor -> target
 
-      - name: Build native f-office-editor and foffice CLI release binaries (x86_64)
+      - name: Build native f-office-editor and foffice CLI release binaries (${{ matrix.arch }})
         env:
           FOFFICE_RELEASE_BUILD: "1"
+          F_OFFICE_CHANNEL: stable
         run: |
           set -euo pipefail
           (cd editor && cargo build --release --bin f-office-editor)
@@ -714,7 +729,7 @@ jobs:
           echo "fingerprint=${ACTUAL_FPR}" >> "${GITHUB_OUTPUT}"
           echo "Unlocked signing subkey ${ACTUAL_SUBKEY_FPR} for primary key ${ACTUAL_FPR}"
 
-      - name: Build .deb, GPG-signed .rpm, and signed apt/dnf repositories
+      - name: Build .deb and GPG-signed .rpm (${{ matrix.arch }})
         run: |
           set -euo pipefail
           VERSION="${{ needs.validate.outputs.version }}"
@@ -723,24 +738,13 @@ jobs:
           PUB_ASC="editor/packaging/linux/repo/f-office.gpg.asc"
 
           python3 editor/packaging/linux/build_packages.py \
+            --channel stable \
             --binary editor/target/release/f-office-editor \
             --cli-binary target/release/foffice \
             --version "${VERSION}" \
-            --arch x86_64 \
+            --arch "${{ matrix.arch }}" \
             --public-key "${PUB_ASC}" \
             --out-dir dist/linux \
-            --gpg-key "${FPR}" \
-            --gpg-homedir "${GPG_HOME}"
-
-          python3 editor/packaging/linux/build_repos.py apt \
-            --deb "dist/linux/f-office_${VERSION}_amd64.deb" \
-            --out-dir dist/linux/repos/apt \
-            --gpg-key "${FPR}" \
-            --gpg-homedir "${GPG_HOME}"
-
-          python3 editor/packaging/linux/build_repos.py rpm \
-            --rpm "dist/linux/f-office-${VERSION}-1.x86_64.rpm" \
-            --out-dir dist/linux/repos/rpm/x86_64 \
             --gpg-key "${FPR}" \
             --gpg-homedir "${GPG_HOME}"
 
@@ -759,23 +763,22 @@ jobs:
           fi
           rm -rf "${GPG_HOME}" "${RUNNER_TEMP}/linux-gpg-key.asc"
 
-      - name: Upload signed Linux desktop packages and repositories
+      - name: Upload signed Linux desktop packages (${{ matrix.arch }})
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-linux
+          name: desktop-linux-${{ matrix.arch }}
           path: |
-            dist/linux/f-office_${{ needs.validate.outputs.version }}_amd64.deb
-            dist/linux/f-office-${{ needs.validate.outputs.version }}-1.x86_64.rpm
-            dist/linux/repos/
+            dist/linux/f-office_${{ needs.validate.outputs.version }}_${{ matrix.deb_arch }}.deb
+            dist/linux/f-office-${{ needs.validate.outputs.version }}-1.${{ matrix.rpm_arch }}.rpm
 
   publish-desktop-release:
-    name: Sign desktop manifest and publish release assets
+    name: Build merged Linux repos, sign desktop manifest, and publish release assets
     needs: [validate, build-desktop-macos, build-desktop-linux, upload-release-assets]
     runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: write
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -787,11 +790,107 @@ jobs:
           name: desktop-macos
           path: dist/desktop/macos
 
-      - name: Download signed Linux desktop deliverables
+      - name: Download signed Linux x86_64 desktop deliverables
         uses: actions/download-artifact@v4
         with:
-          name: desktop-linux
+          name: desktop-linux-x86_64
           path: dist/desktop/linux
+
+      - name: Download signed Linux aarch64 desktop deliverables
+        uses: actions/download-artifact@v4
+        with:
+          name: desktop-linux-aarch64
+          path: dist/desktop/linux
+
+      - name: Import production Linux GPG signing subkey and build merged amd64/arm64 APT & DNF repos
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          EXPECTED_FPR: ${{ vars.LINUX_GPG_FINGERPRINT }}
+          EXPECTED_SUBKEY_FPR: ${{ vars.LINUX_GPG_SUBKEY_FINGERPRINT }}
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate.outputs.version }}"
+          umask 077
+          GPG_HOME="${RUNNER_TEMP}/f-office-publish-gnupg"
+          KEY_FILE="${RUNNER_TEMP}/linux-gpg-key.asc"
+          rm -rf "${GPG_HOME}" "${KEY_FILE}"
+          mkdir -p "${GPG_HOME}"
+          chmod 700 "${GPG_HOME}"
+
+          cat > "${GPG_HOME}/gpg-agent.conf" <<'EOF'
+          allow-loopback-pinentry
+          allow-preset-passphrase
+          default-cache-ttl 3600
+          max-cache-ttl 3600
+          EOF
+
+          if printf '%s' "${LINUX_GPG_PRIVATE_KEY}" | grep -q "BEGIN PGP PRIVATE KEY BLOCK"; then
+            printf '%s\n' "${LINUX_GPG_PRIVATE_KEY}" > "${KEY_FILE}"
+          else
+            printf '%s' "${LINUX_GPG_PRIVATE_KEY}" | base64 --decode > "${KEY_FILE}"
+          fi
+          chmod 600 "${KEY_FILE}"
+          GNUPGHOME="${GPG_HOME}" gpg --batch --import "${KEY_FILE}"
+          rm -f "${KEY_FILE}"
+
+          COLONS="$(GNUPGHOME="${GPG_HOME}" gpg --batch --with-colons --with-keygrip --list-secret-keys)"
+          read -r ACTUAL_FPR KEYGRIP < <(python3 - "${COLONS}" "${EXPECTED_SUBKEY_FPR}" <<'PY'
+          import sys
+          colons, expected_sub = sys.argv[1], sys.argv[2].strip().upper()
+          primary_fpr = ""
+          sub_entries = []
+          cur_kind = cur_fpr = cur_grip = ""
+          for line in colons.splitlines():
+              parts = line.split(":")
+              rec = parts[0]
+              if rec in ("sec", "ssb"):
+                  if cur_kind == "ssb" and cur_fpr and cur_grip:
+                      sub_entries.append((cur_fpr, cur_grip))
+                  cur_kind, cur_fpr, cur_grip = rec, "", ""
+              elif rec == "fpr":
+                  if cur_kind == "sec" and not primary_fpr:
+                      primary_fpr = parts[9].upper()
+                  elif cur_kind == "ssb" and not cur_fpr:
+                      cur_fpr = parts[9].upper()
+              elif rec == "grp" and cur_kind == "ssb" and not cur_grip:
+                  cur_grip = parts[9].upper()
+          if cur_kind == "ssb" and cur_fpr and cur_grip:
+              sub_entries.append((cur_fpr, cur_grip))
+          chosen = next(((f, g) for f, g in sub_entries if not expected_sub or f == expected_sub), None)
+          if not primary_fpr or chosen is None:
+              sys.exit("Could not locate Linux GPG signing subkey")
+          print(primary_fpr, chosen[1])
+          PY
+          )
+
+          EXPECTED_NORM="$(printf '%s' "${EXPECTED_FPR}" | tr '[:lower:]' '[:upper:]')"
+          if [ "${ACTUAL_FPR}" != "${EXPECTED_NORM}" ]; then
+            echo "GPG primary fingerprint mismatch: expected ${EXPECTED_NORM}, got ${ACTUAL_FPR}" >&2
+            exit 1
+          fi
+
+          GNUPGHOME="${GPG_HOME}" gpgconf --launch gpg-agent
+          printf '%s' "${LINUX_GPG_PASSPHRASE}" | GNUPGHOME="${GPG_HOME}" /usr/lib/gnupg/gpg-preset-passphrase --preset "${KEYGRIP}"
+
+          python3 editor/packaging/linux/build_repos.py apt \
+            --deb "dist/desktop/linux/f-office_${VERSION}_amd64.deb" \
+            --deb "dist/desktop/linux/f-office_${VERSION}_arm64.deb" \
+            --out-dir dist/desktop/linux/repos/apt \
+            --gpg-key "${ACTUAL_FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py rpm \
+            --rpm "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" \
+            --out-dir dist/desktop/linux/repos/rpm/x86_64 \
+            --gpg-key "${ACTUAL_FPR}" \
+            --gpg-homedir "${GPG_HOME}"
+
+          python3 editor/packaging/linux/build_repos.py rpm \
+            --rpm "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" \
+            --out-dir dist/desktop/linux/repos/rpm/aarch64 \
+            --gpg-key "${ACTUAL_FPR}" \
+            --gpg-homedir "${GPG_HOME}"
 
       - name: Verify desktop deliverables and generate SHA256SUMS-desktop.txt
         run: |
@@ -802,14 +901,18 @@ jobs:
           cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE}/"
           cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE}/"
           cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE}/"
+          cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE}/"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE}/"
           (
             cd "${STAGE}"
             LC_ALL=C sha256sum \
               "F-Office-${VERSION}-arm64.dmg" \
               "F-Office-${VERSION}-macos-aarch64.tar.gz" \
               "f-office_${VERSION}_amd64.deb" \
+              "f-office_${VERSION}_arm64.deb" \
               "f-office-${VERSION}-1.x86_64.rpm" \
+              "f-office-${VERSION}-1.aarch64.rpm" \
               > ../SHA256SUMS-desktop.txt
           )
           cat dist/desktop/SHA256SUMS-desktop.txt
@@ -828,6 +931,7 @@ jobs:
           TAG="${{ needs.validate.outputs.tag }}"
           KEY_PATH="${RUNNER_TEMP}/update-signing.pem"
           PUB_PATH="${RUNNER_TEMP}/update-signing.pub.hex"
+          NOTES_PATH="${RUNNER_TEMP}/release-notes.md"
 
           umask 077
           if printf '%s' "${UPDATE_SIGNING_KEY}" | grep -q "BEGIN PRIVATE KEY"; then
@@ -852,26 +956,43 @@ jobs:
             exit 1
           fi
 
+          python3 - "${VERSION}" "${NOTES_PATH}" <<'PY'
+          import re, sys
+          ver, out_path = sys.argv[1], sys.argv[2]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## \[{re.escape(ver)}\] - [0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}\n(.*?)(?=^## \[|\Z)", text, re.M | re.S)
+          notes = m.group(1).strip() if m else ""
+          open(out_path, "w", encoding="utf-8").write(notes)
+          PY
+
           python3 editor/packaging/release_manifest.py build \
+            --channel stable \
             --version "${VERSION}" \
             --private-key "${KEY_PATH}" \
             --out-dir dist/desktop/manifest \
             --notes-url "https://github.com/${{ github.repository }}/releases/tag/${TAG}" \
+            --notes-file "${NOTES_PATH}" \
             --artifact "macos-aarch64=dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz=https://f-office.org/downloads/v${VERSION}/F-Office-${VERSION}-macos-aarch64.tar.gz"
 
           printf '%s\n' "${EXPECTED_PUB}" > "${PUB_PATH}"
           python3 editor/packaging/release_manifest.py verify \
+            --channel stable \
             --manifest dist/desktop/manifest/releases.json \
             --sig dist/desktop/manifest/releases.json.sig \
             --pubkey-hex "${PUB_PATH}"
 
-          rm -f "${KEY_PATH}" "${PUB_PATH}"
+          rm -f "${KEY_PATH}" "${PUB_PATH}" "${NOTES_PATH}"
 
-      - name: Clean up temporary Ed25519 signing key material
+      - name: Clean up temporary GPG and Ed25519 signing key material
         if: always()
         run: |
           set +e
-          rm -f "${RUNNER_TEMP}/update-signing.pem" "${RUNNER_TEMP}/update-signing.pub.hex"
+          GPG_HOME="${RUNNER_TEMP}/f-office-publish-gnupg"
+          if [ -d "${GPG_HOME}" ]; then
+            GNUPGHOME="${GPG_HOME}" gpgconf --kill gpg-agent || true
+          fi
+          rm -rf "${GPG_HOME}" "${RUNNER_TEMP}/linux-gpg-key.asc" \
+            "${RUNNER_TEMP}/update-signing.pem" "${RUNNER_TEMP}/update-signing.pub.hex" "${RUNNER_TEMP}/release-notes.md"
 
       - name: Upload desktop deliverables, manifest, checksums, and GPG key to GitHub Release
         env:
@@ -884,10 +1005,13 @@ jobs:
             "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" \
             "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" \
             "dist/desktop/linux/f-office_${VERSION}_amd64.deb" \
+            "dist/desktop/linux/f-office_${VERSION}_arm64.deb" \
             "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" \
+            "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" \
             "dist/desktop/SHA256SUMS-desktop.txt" \
             "dist/desktop/manifest/releases.json" \
             "dist/desktop/manifest/releases.json.sig" \
+            "dist/desktop/manifest/release-signing.pub" \
             "editor/packaging/linux/repo/f-office.gpg.asc" \
             --repo "${{ github.repository }}" \
             --clobber
@@ -918,20 +1042,26 @@ jobs:
           cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_VER}/"
           cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_VER}/"
           cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_VER}/"
+          cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_VER}/"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_VER}/"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_VER}/"
           cp "dist/desktop/SHA256SUMS-desktop.txt" "${STAGE_VER}/SHA256SUMS.txt"
 
           cp "dist/desktop/macos/F-Office-${VERSION}-arm64.dmg" "${STAGE_LATEST}/F-Office-arm64.dmg"
           cp "dist/desktop/macos/F-Office-${VERSION}-macos-aarch64.tar.gz" "${STAGE_LATEST}/F-Office-macos-aarch64.tar.gz"
           cp "dist/desktop/linux/f-office_${VERSION}_amd64.deb" "${STAGE_LATEST}/f-office_amd64.deb"
+          cp "dist/desktop/linux/f-office_${VERSION}_arm64.deb" "${STAGE_LATEST}/f-office_arm64.deb"
           cp "dist/desktop/linux/f-office-${VERSION}-1.x86_64.rpm" "${STAGE_LATEST}/f-office_x86_64.rpm"
+          cp "dist/desktop/linux/f-office-${VERSION}-1.aarch64.rpm" "${STAGE_LATEST}/f-office_aarch64.rpm"
           (
             cd "${STAGE_LATEST}"
             LC_ALL=C sha256sum \
               F-Office-arm64.dmg \
               F-Office-macos-aarch64.tar.gz \
               f-office_amd64.deb \
+              f-office_arm64.deb \
               f-office_x86_64.rpm \
+              f-office_aarch64.rpm \
               > SHA256SUMS.txt
           )
 
@@ -943,16 +1073,19 @@ jobs:
           aws s3 sync "${STAGE_VER}/" "${BUCKET}/downloads/v${VERSION}/" --endpoint-url "${ENDPOINT}"
           aws s3 sync "${STAGE_LATEST}/" "${BUCKET}/downloads/latest/" --endpoint-url "${ENDPOINT}"
 
-          # Publish GPG key and Linux apt/dnf repositories (packages before metadata indexes).
+          # Publish GPG key and merged amd64/arm64 Linux apt/dnf repositories (packages before metadata).
           aws s3 cp "${STAGE_REPO}/f-office.gpg.asc" "${BUCKET}/repo/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
           aws s3 sync "${STAGE_REPO}/apt/pool/" "${BUCKET}/repo/apt/pool/" --endpoint-url "${ENDPOINT}"
           aws s3 sync "${STAGE_REPO}/apt/dists/" "${BUCKET}/repo/apt/dists/" --endpoint-url "${ENDPOINT}" --delete
           aws s3 cp "${STAGE_REPO}/apt/f-office.gpg" "${BUCKET}/repo/apt/f-office.gpg" --endpoint-url "${ENDPOINT}"
           aws s3 cp "${STAGE_REPO}/apt/f-office.gpg.asc" "${BUCKET}/repo/apt/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
-          aws s3 sync "${STAGE_REPO}/rpm/x86_64/packages/" "${BUCKET}/repo/rpm/x86_64/packages/" --endpoint-url "${ENDPOINT}"
-          aws s3 sync "${STAGE_REPO}/rpm/x86_64/repodata/" "${BUCKET}/repo/rpm/x86_64/repodata/" --endpoint-url "${ENDPOINT}" --delete
-          aws s3 cp "${STAGE_REPO}/rpm/x86_64/f-office.gpg.asc" "${BUCKET}/repo/rpm/x86_64/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          for rpm_arch in x86_64 aarch64; do
+            aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/packages/" "${BUCKET}/repo/rpm/${rpm_arch}/packages/" --endpoint-url "${ENDPOINT}"
+            aws s3 sync "${STAGE_REPO}/rpm/${rpm_arch}/repodata/" "${BUCKET}/repo/rpm/${rpm_arch}/repodata/" --endpoint-url "${ENDPOINT}" --delete
+            aws s3 cp "${STAGE_REPO}/rpm/${rpm_arch}/f-office.gpg.asc" "${BUCKET}/repo/rpm/${rpm_arch}/f-office.gpg.asc" --endpoint-url "${ENDPOINT}"
+          done
 
-          # Publish updater signature then manifest last so clients always see consistent state.
+          # Publish Ed25519 public key, detached signature, then manifest last so clients always see consistent state.
+          aws s3 cp dist/desktop/manifest/release-signing.pub "${BUCKET}/downloads/release-signing.pub" --endpoint-url "${ENDPOINT}"
           aws s3 cp dist/desktop/manifest/releases.json.sig "${BUCKET}/downloads/releases.json.sig" --endpoint-url "${ENDPOINT}"
           aws s3 cp dist/desktop/manifest/releases.json "${BUCKET}/downloads/releases.json" --endpoint-url "${ENDPOINT}"

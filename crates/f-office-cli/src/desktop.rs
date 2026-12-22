@@ -11,30 +11,25 @@ use std::path::{Path, PathBuf};
 use serde_json::json;
 
 use crate::args::DesktopArgs;
+use crate::channel::Channel;
 use crate::detach::{self, DetachError};
 use crate::failure::{ErrorKind, Failure};
 use crate::output::{Format, Out};
 use crate::paths::Folders;
 
-/// File name of the companion desktop GUI executable.
-#[cfg(windows)]
-pub(crate) const DESKTOP_BINARY: &str = "f-office-desktop.exe";
-
-/// File name of the companion desktop GUI executable.
-#[cfg(not(windows))]
-pub(crate) const DESKTOP_BINARY: &str = "f-office-desktop";
+/// File name of the companion desktop GUI executable for [`Channel::CURRENT`].
+pub(crate) const DESKTOP_BINARY: &str = Channel::CURRENT.desktop_binary_name();
 
 /// Official desktop app download page shown when `f-office-desktop` is not installed.
 const DOWNLOAD_URL: &str = "https://f-office.org/download";
 
-/// Standard Linux package install path for the companion GUI executable.
-const LINUX_LIBEXEC_PATH: &str = "/usr/libexec/f-office-desktop";
+/// Standard Linux package install path for the companion GUI executable of [`Channel::CURRENT`].
+#[cfg(test)]
+const LINUX_LIBEXEC_PATH: &str = Channel::CURRENT.linux_libexec_path();
 
-/// Standard macOS system app bundle path for the companion GUI executable.
-const MACOS_SYSTEM_APP_PATH: &str = "/Applications/F-Office.app/Contents/MacOS/f-office-desktop";
-
-/// Relative path under `$HOME` for a per-user macOS app bundle install.
-const MACOS_USER_APP_REL: &str = "Applications/F-Office.app/Contents/MacOS/f-office-desktop";
+/// Standard macOS system app bundle path for the companion GUI executable of [`Channel::CURRENT`].
+#[cfg(test)]
+const MACOS_SYSTEM_APP_PATH: &str = Channel::CURRENT.macos_system_app_path();
 
 /// Global flags of `foffice` that consume the following argument token when not written with `=`.
 fn global_flag_takes_value(flag: &str) -> bool {
@@ -151,13 +146,31 @@ fn push_unique(out: &mut Vec<PathBuf>, candidate: PathBuf) {
     }
 }
 
-/// Builds the ordered list of candidate `f-office-desktop` executable paths:
-/// 1. Sibling `f-office-desktop` next to `current_exe` (and next to `canonical_exe` when symlinked)
-/// 2. `/usr/libexec/f-office-desktop` (on Unix)
-/// 3. `/Applications/F-Office.app/Contents/MacOS/f-office-desktop` and
-///    `$HOME/Applications/F-Office.app/Contents/MacOS/f-office-desktop` (on Unix)
-/// 4. `f-office-desktop` in directories on `PATH`
-pub(crate) fn candidate_paths(
+fn push_sibling_candidates(
+    out: &mut Vec<PathBuf>,
+    channel: Channel,
+    current_exe: Option<&Path>,
+    canonical_exe: Option<&Path>,
+) {
+    let binary_name = channel.desktop_binary_name();
+    let macos_bin = channel.macos_bundle_binary_name();
+    for exe in [current_exe, canonical_exe].into_iter().flatten() {
+        if let Some(dir) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
+            push_unique(out, dir.join(binary_name));
+            if macos_bin != binary_name {
+                push_unique(out, dir.join(macos_bin));
+            }
+        }
+    }
+}
+
+/// Builds the ordered list of candidate desktop executable paths for `channel`:
+/// 1. Sibling desktop executable next to `current_exe` (and next to `canonical_exe`)
+/// 2. Channel Linux libexec path (`/usr/libexec/f-office-desktop` or `f-office-staging-desktop`)
+/// 3. Channel macOS system & user `.app` bundle paths (`F-Office.app` or `F-Office Staging.app`)
+/// 4. Channel desktop binary in directories on `PATH`
+pub(crate) fn candidate_paths_for_channel(
+    channel: Channel,
     current_exe: Option<&Path>,
     canonical_exe: Option<&Path>,
     home: Option<&Path>,
@@ -165,26 +178,44 @@ pub(crate) fn candidate_paths(
     is_unix: bool,
 ) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
-    for exe in [current_exe, canonical_exe].into_iter().flatten() {
-        if let Some(dir) = exe.parent().filter(|p| !p.as_os_str().is_empty()) {
-            push_unique(&mut candidates, dir.join(DESKTOP_BINARY));
-        }
-    }
+    push_sibling_candidates(&mut candidates, channel, current_exe, canonical_exe);
     if is_unix {
-        push_unique(&mut candidates, PathBuf::from(LINUX_LIBEXEC_PATH));
-        push_unique(&mut candidates, PathBuf::from(MACOS_SYSTEM_APP_PATH));
+        push_unique(&mut candidates, PathBuf::from(channel.linux_libexec_path()));
+        push_unique(
+            &mut candidates,
+            PathBuf::from(channel.macos_system_app_path()),
+        );
         if let Some(home_dir) = home.filter(|p| !p.as_os_str().is_empty()) {
-            push_unique(&mut candidates, home_dir.join(MACOS_USER_APP_REL));
+            push_unique(&mut candidates, home_dir.join(channel.macos_user_app_rel()));
         }
     }
+    let binary_name = channel.desktop_binary_name();
     if let Some(paths) = path_var {
         for dir in std::env::split_paths(paths) {
             if !dir.as_os_str().is_empty() {
-                push_unique(&mut candidates, dir.join(DESKTOP_BINARY));
+                push_unique(&mut candidates, dir.join(binary_name));
             }
         }
     }
     candidates
+}
+
+/// Builds the ordered list of candidate `f-office-desktop` executable paths for [`Channel::CURRENT`].
+pub(crate) fn candidate_paths(
+    current_exe: Option<&Path>,
+    canonical_exe: Option<&Path>,
+    home: Option<&Path>,
+    path_var: Option<&OsStr>,
+    is_unix: bool,
+) -> Vec<PathBuf> {
+    candidate_paths_for_channel(
+        Channel::CURRENT,
+        current_exe,
+        canonical_exe,
+        home,
+        path_var,
+        is_unix,
+    )
 }
 
 /// Returns the first candidate path accepted by `is_executable`.
@@ -517,6 +548,31 @@ mod tests {
             Some(exec)
         );
         assert!(!super::is_executable_file(Path::new(OsStr::new(""))));
+    }
+
+    #[test]
+    fn staging_candidate_paths_are_isolated_from_stable() {
+        use crate::channel::Channel;
+
+        let staging = super::candidate_paths_for_channel(
+            Channel::Staging,
+            Some(Path::new("/usr/bin/foffice-staging")),
+            None,
+            Some(Path::new("/Users/alice")),
+            Some(OsStr::new("/usr/local/bin")),
+            true,
+        );
+        assert!(staging.contains(&PathBuf::from("/usr/libexec/f-office-staging-desktop")));
+        assert!(staging.contains(&PathBuf::from(
+            "/Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop"
+        )));
+        assert!(staging.contains(&PathBuf::from(
+            "/Users/alice/Applications/F-Office Staging.app/Contents/MacOS/f-office-desktop"
+        )));
+        assert!(!staging.contains(&PathBuf::from("/usr/libexec/f-office-desktop")));
+        assert!(!staging.contains(&PathBuf::from(
+            "/Applications/F-Office.app/Contents/MacOS/f-office-desktop"
+        )));
     }
 
     #[cfg(unix)]

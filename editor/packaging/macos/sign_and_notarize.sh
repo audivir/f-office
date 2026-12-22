@@ -33,6 +33,8 @@ fi
 APP_PATH="$1"
 DMG_PATH="$2"
 ARCHIVE_PATH="${3:-}"
+APP_BASENAME="$(basename "$APP_PATH")"
+VOL_NAME="${APP_BASENAME%.app}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENTITLEMENTS="$SCRIPT_DIR/entitlements.plist"
 BUILD_MACOS="$SCRIPT_DIR/build_macos.py"
@@ -154,7 +156,7 @@ codesign --force --deep --options runtime --timestamp \
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
 
 echo "=== 2. Creating and signing drag-and-drop installer DMG ==="
-bash "$CREATE_DMG" "$APP_PATH" "$DMG_PATH" "F-Office"
+bash "$CREATE_DMG" "$APP_PATH" "$DMG_PATH" "$VOL_NAME"
 
 codesign --force --timestamp \
   "${CODESIGN_KEYCHAIN_ARGS[@]}" \
@@ -167,13 +169,13 @@ xcrun notarytool submit "$DMG_PATH" \
   "${NOTARY_AUTH_ARGS[@]}" \
   --wait
 
-echo "=== 4. Stapling notarization ticket to DMG and F-Office.app ==="
+echo "=== 4. Stapling notarization ticket to DMG and $APP_BASENAME ==="
 xcrun stapler staple "$DMG_PATH"
 xcrun stapler validate "$DMG_PATH"
 spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
 xcrun stapler staple "$APP_PATH"
 xcrun stapler validate "$APP_PATH"
-verify_app_bundle "$APP_PATH" "stapled F-Office.app" "yes"
+verify_app_bundle "$APP_PATH" "stapled $APP_BASENAME" "yes"
 
 echo "=== 5. Verifying mounted DMG ==="
 hdiutil attach "$DMG_PATH" -readonly -nobrowse -mountpoint "$MOUNT_DIR" -quiet
@@ -194,7 +196,7 @@ if [[ ! -f "$MOUNT_DIR/.VolumeIcon.icns" ]]; then
   echo "error: mounted DMG missing .VolumeIcon.icns" >&2
   exit 1
 fi
-verify_app_bundle "$MOUNT_DIR/F-Office.app" "mounted DMG F-Office.app" "no"
+verify_app_bundle "$MOUNT_DIR/$APP_BASENAME" "mounted DMG $APP_BASENAME" "no"
 hdiutil detach "$MOUNT_DIR" -quiet
 MOUNTED=0
 
@@ -204,7 +206,7 @@ if [[ -n "$ARCHIVE_PATH" ]]; then
 
   echo "=== 7. Round-trip verifying extracted updater archive ==="
   tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
-  verify_app_bundle "$EXTRACT_DIR/F-Office.app" "extracted updater F-Office.app" "yes"
+  verify_app_bundle "$EXTRACT_DIR/$APP_BASENAME" "extracted updater $APP_BASENAME" "yes"
 fi
 
 echo "macOS signing, notarization, stapling, and verification: PASS ($DMG_PATH${ARCHIVE_PATH:+, $ARCHIVE_PATH})"

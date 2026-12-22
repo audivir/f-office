@@ -457,7 +457,7 @@ Examples:
 #[derive(Debug, Parser)]
 #[command(
     name = "foffice",
-    version,
+    version = env!("F_OFFICE_BUILD_VERSION"),
     styles = clap_styles(),
     about = "The Swiss Army knife for DOCX files — a fast, Word-accurate drop-in replacement for \
              converting, reading, editing, checking, and visually diffing Word documents.",

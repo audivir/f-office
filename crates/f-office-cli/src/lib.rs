@@ -21,6 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::Parser as _;
 
 mod args;
+mod channel;
 mod check;
 mod color;
 mod config;

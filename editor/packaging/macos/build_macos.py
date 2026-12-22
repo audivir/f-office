@@ -10,23 +10,34 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import importlib.util
 import io
 import os
 import plistlib
 import shutil
 import struct
+import sys
 import tarfile
 from pathlib import Path
 
 MACOS_DIR = Path(__file__).resolve().parent
 MACOS_ICONS_DIR = MACOS_DIR / "icons"
+MACOS_STAGING_ICONS_DIR = MACOS_DIR / "icons-staging"
 LINUX_ICONS_DIR = MACOS_DIR.parent / "linux" / "icons" / "hicolor"
 
-BUNDLE_NAME = "F-Office"
-BUNDLE_ID = "org.foffice.FOffice"
-EXECUTABLE_NAME = "f-office-desktop"
-CLI_EXECUTABLE_NAME = "foffice"
-ICON_FILE_STEM = "F-Office"
+_CHANNELS_PATH = MACOS_DIR.parent / "channels.py"
+_CH_SPEC = importlib.util.spec_from_file_location("f_office_channels", _CHANNELS_PATH)
+assert _CH_SPEC is not None and _CH_SPEC.loader is not None
+_CHANNELS = importlib.util.module_from_spec(_CH_SPEC)
+sys.modules[_CH_SPEC.name] = _CHANNELS
+_CH_SPEC.loader.exec_module(_CHANNELS)
+
+_STABLE = _CHANNELS.load_channel("stable")
+BUNDLE_NAME = _STABLE.app_name
+BUNDLE_ID = _STABLE.bundle_id
+EXECUTABLE_NAME = _STABLE.macos_executable
+CLI_EXECUTABLE_NAME = _STABLE.macos_cli_executable
+ICON_FILE_STEM = _STABLE.macos_icon_stem
 MIN_MACOS_VERSION = "12.0"
 DEFAULT_EPOCH = 1766246400
 
@@ -57,20 +68,40 @@ def build_info_plist_dict(
     version: str,
     build_version: str | None = None,
     template_path: Path = MACOS_DIR / "Info.plist.in",
+    *,
+    channel: str = "stable",
 ) -> dict[str, object]:
-    """Loads Info.plist.in and populates the bundle version fields cleanly."""
+    """Loads Info.plist.in and populates all channel and version fields cleanly from channels.toml."""
+    spec = _CHANNELS.load_channel(channel)
     short_ver = normalize_version(version)
     bundle_ver = normalize_version(build_version) if build_version else short_ver
     plist = plistlib.loads(template_path.read_bytes())
+    plist["CFBundleDisplayName"] = spec.app_name
+    plist["CFBundleName"] = spec.app_name
+    plist["CFBundleIdentifier"] = spec.bundle_id
+    plist["CFBundleExecutable"] = spec.macos_executable
+    plist["CFBundleIconFile"] = spec.macos_icon_stem
     plist["CFBundleShortVersionString"] = short_ver
     plist["CFBundleVersion"] = bundle_ver
+    for doc_type in plist.get("CFBundleDocumentTypes", []):
+        if isinstance(doc_type, dict):
+            doc_type["CFBundleTypeIconFile"] = spec.macos_icon_stem
+            doc_type["LSHandlerRank"] = spec.macos_ls_handler_rank
+    for uti in plist.get("UTImportedTypeDeclarations", []):
+        if isinstance(uti, dict):
+            uti["UTTypeIconFile"] = spec.macos_icon_stem
     return plist
 
 
-def render_info_plist(version: str, build_version: str | None = None) -> bytes:
-    """Renders Info.plist XML bytes."""
+def render_info_plist(
+    version: str,
+    build_version: str | None = None,
+    *,
+    channel: str = "stable",
+) -> bytes:
+    """Renders Info.plist XML bytes for `channel`."""
     return plistlib.dumps(
-        build_info_plist_dict(version, build_version=build_version),
+        build_info_plist_dict(version, build_version=build_version, channel=channel),
         fmt=plistlib.FMT_XML,
         sort_keys=True,
     )
@@ -114,11 +145,14 @@ def build_app_bundle(
     version: str,
     out_dir: Path,
     *,
+    channel: str = "stable",
     cli_binary_path: Path | None = None,
     build_version: str | None = None,
-    icons_dir: Path = MACOS_ICONS_DIR,
+    icons_dir: Path | None = None,
 ) -> Path:
-    """Assembles F-Office.app inside out_dir and returns the path to F-Office.app."""
+    """Assembles `<AppName>.app` inside out_dir from `channels.toml` and returns its path."""
+    spec = _CHANNELS.load_channel(channel)
+    resolved_icons_dir = icons_dir if icons_dir is not None else (MACOS_DIR / spec.macos_icons_dir)
     binary_bytes = binary_path.read_bytes()
     if not binary_bytes:
         raise ValueError(f"empty binary: {binary_path}")
@@ -129,7 +163,7 @@ def build_app_bundle(
         if not cli_bytes:
             raise ValueError(f"empty CLI binary: {cli_binary_path}")
 
-    app_dir = out_dir / f"{BUNDLE_NAME}.app"
+    app_dir = out_dir / spec.macos_app_bundle
     if app_dir.exists():
         shutil.rmtree(app_dir)
 
@@ -140,21 +174,21 @@ def build_app_bundle(
     resources_dir.mkdir(parents=True, exist_ok=True)
 
     (contents / "Info.plist").write_bytes(
-        render_info_plist(version, build_version=build_version)
+        render_info_plist(version, build_version=build_version, channel=spec.id)
     )
     (contents / "PkgInfo").write_bytes(b"APPL????")
 
-    exec_path = macos_dir / EXECUTABLE_NAME
+    exec_path = macos_dir / spec.macos_executable
     exec_path.write_bytes(binary_bytes)
     os.chmod(exec_path, 0o755)
 
     if cli_bytes is not None:
-        cli_exec_path = macos_dir / CLI_EXECUTABLE_NAME
+        cli_exec_path = macos_dir / spec.macos_cli_executable
         cli_exec_path.write_bytes(cli_bytes)
         os.chmod(cli_exec_path, 0o755)
 
-    icns_path = resources_dir / f"{ICON_FILE_STEM}.icns"
-    icns_path.write_bytes(build_icns(icons_dir=icons_dir))
+    icns_path = resources_dir / f"{spec.macos_icon_stem}.icns"
+    icns_path.write_bytes(build_icns(icons_dir=resolved_icons_dir))
     return app_dir
 
 
@@ -162,9 +196,15 @@ def verify_signed_and_stapled_bundle(app_dir: Path) -> None:
     """Ensures an .app bundle has the expected executable, code signature, and stapled ticket."""
     if not app_dir.is_dir():
         raise ValueError(f"app bundle directory not found: {app_dir}")
+    info_plist_path = app_dir / "Contents" / "Info.plist"
+    exec_name = EXECUTABLE_NAME
+    if info_plist_path.is_file():
+        plist = plistlib.loads(info_plist_path.read_bytes())
+        if isinstance(plist.get("CFBundleExecutable"), str) and plist["CFBundleExecutable"]:
+            exec_name = plist["CFBundleExecutable"]
     required = [
-        app_dir / "Contents" / "Info.plist",
-        app_dir / "Contents" / "MacOS" / EXECUTABLE_NAME,
+        info_plist_path,
+        app_dir / "Contents" / "MacOS" / exec_name,
         app_dir / "Contents" / "_CodeSignature" / "CodeResources",
         app_dir / "Contents" / "CodeResources",
     ]
@@ -221,6 +261,12 @@ def main() -> int:
         default=None,
         help="Optional compiled headless foffice CLI/MCP sibling binary (bundled into Contents/MacOS/foffice)",
     )
+    parser.add_argument(
+        "--channel",
+        choices=_CHANNELS.VALID_CHANNELS,
+        default=os.environ.get("F_OFFICE_CHANNEL", "stable"),
+        help="Release channel metadata to embed (stable or staging; defaults to F_OFFICE_CHANNEL or stable)",
+    )
     parser.add_argument("--version", default=None, help="Bundle short version (e.g. 0.12.3)")
     parser.add_argument("--build-version", default=None, help="Optional CFBundleVersion")
     parser.add_argument("--out-dir", type=Path, default=None, help="Directory to create F-Office.app")
@@ -269,6 +315,7 @@ def main() -> int:
         args.binary,
         args.version,
         args.out_dir,
+        channel=args.channel,
         cli_binary_path=args.cli_binary,
         build_version=args.build_version,
     )

@@ -24,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::atomic::write_atomic;
+use crate::channel::Channel;
 use crate::chrome::CustomItem;
 use crate::chrome::command_table::TopMenu;
 use crate::host::log_error;
@@ -34,8 +35,8 @@ pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 /// Custom menu item id registered by the desktop host under `Help -> Check for updates…`.
 pub const CHECK_FOR_UPDATES_ITEM_ID: &str = "checkForUpdates";
 
-/// Default HTTPS release manifest URL on `f-office.org`.
-pub const DEFAULT_UPDATE_MANIFEST_URL: &str = "https://f-office.org/downloads/releases.json";
+/// Default HTTPS release manifest URL on `f-office.org` for [`Channel::CURRENT`].
+pub const DEFAULT_UPDATE_MANIFEST_URL: &str = Channel::CURRENT.update_manifest_url();
 
 /// Pinned production Ed25519 release signing public key (64 hex chars = 32 bytes).
 pub const DEFAULT_UPDATE_PUBKEY_HEX: &str =
@@ -98,9 +99,10 @@ impl InstallKind {
     }
 }
 
-/// Classifies an installed executable path for updater routing.
+/// Classifies an installed executable path for updater routing on `channel`.
 #[must_use]
-pub fn detect_install_kind(
+pub fn detect_install_kind_for_channel(
+    channel: Channel,
     executable: &Path,
     target_os: &str,
     has_apt_sources: bool,
@@ -126,8 +128,8 @@ pub fn detect_install_kind(
             || executable.starts_with("/usr/libexec"))
     {
         let (manager, upgrade_command) = match (has_apt_sources, has_rpm_repo) {
-            (true, false) => ("apt", "sudo apt update && sudo apt upgrade f-office"),
-            (false, true) => ("dnf", "sudo dnf upgrade f-office"),
+            (true, false) => ("apt", channel.apt_upgrade_command()),
+            (false, true) => ("dnf", channel.dnf_upgrade_command()),
             _ => ("apt / dnf", "apt or dnf"),
         };
         return InstallKind::ManagedByPackageManager {
@@ -140,13 +142,32 @@ pub fn detect_install_kind(
     InstallKind::StandaloneBinary(executable.to_path_buf())
 }
 
+/// Classifies an installed executable path for updater routing on [`Channel::CURRENT`].
+#[must_use]
+pub fn detect_install_kind(
+    executable: &Path,
+    target_os: &str,
+    has_apt_sources: bool,
+    has_rpm_repo: bool,
+) -> InstallKind {
+    detect_install_kind_for_channel(
+        Channel::CURRENT,
+        executable,
+        target_os,
+        has_apt_sources,
+        has_rpm_repo,
+    )
+}
+
 /// Inspects the running process executable to determine how F-Office is installed.
 #[must_use]
 pub fn current_install_kind() -> Option<InstallKind> {
     let exe = std::env::current_exe().ok()?;
-    let has_apt = Path::new("/etc/apt/sources.list.d/f-office.sources").is_file();
-    let has_rpm = Path::new("/etc/yum.repos.d/f-office.repo").is_file();
-    Some(detect_install_kind(
+    let meta = Channel::CURRENT.meta();
+    let has_apt = Path::new(meta.linux_apt_sources).is_file();
+    let has_rpm = Path::new(meta.linux_rpm_repo).is_file();
+    Some(detect_install_kind_for_channel(
+        Channel::CURRENT,
         &exe,
         std::env::consts::OS,
         has_apt,
@@ -256,10 +277,13 @@ impl TrustedPublicKey {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReleaseManifest {
     pub schema_version: u32,
+    pub channel: String,
     pub version: String,
     pub published_at: String,
     #[serde(default)]
     pub notes_url: String,
+    #[serde(default)]
+    pub notes: String,
     pub artifacts: BTreeMap<String, ReleaseArtifact>,
 }
 
@@ -314,6 +338,7 @@ pub enum UpdateError {
     InvalidPublicKey(String),
     InvalidSignature(String),
     MalformedManifest(String),
+    ChannelMismatch { expected: String, actual: String },
     UnsupportedPlatform(String),
     NotNewer { current: String, candidate: String },
     SizeMismatch { expected: u64, actual: u64 },
@@ -330,6 +355,10 @@ impl fmt::Display for UpdateError {
             Self::InvalidPublicKey(msg) => write!(f, "invalid updater public key: {msg}"),
             Self::InvalidSignature(msg) => write!(f, "invalid Ed25519 signature: {msg}"),
             Self::MalformedManifest(msg) => write!(f, "malformed release manifest: {msg}"),
+            Self::ChannelMismatch { expected, actual } => write!(
+                f,
+                "release manifest channel {actual:?} does not match installed channel {expected:?}"
+            ),
             Self::UnsupportedPlatform(target) => {
                 write!(f, "release manifest has no artifact for platform {target}")
             }
@@ -355,13 +384,29 @@ impl fmt::Display for UpdateError {
 
 impl std::error::Error for UpdateError {}
 
-/// Parses a `major.minor.patch` numeric triple (ignoring leading `v` or `-prerelease` suffix for
-/// ordering; prereleases sort below their final release).
-fn parse_semver(version: &str) -> Option<(u64, u64, u64, bool)> {
+/// SemVer 2.0.0 prerelease identifier (variant order enforces SemVer 2.0.0 precedence: numeric
+/// identifiers sort before alphanumeric ones and compare numerically).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum PrereleaseIdent<'a> {
+    Numeric(u64),
+    Alpha(&'a str),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ParsedSemver<'a> {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    prerelease: Vec<PrereleaseIdent<'a>>,
+}
+
+/// Parses a SemVer 2.0.0 version string (`major.minor.patch[-prerelease][+build]`).
+fn parse_semver(version: &str) -> Option<ParsedSemver<'_>> {
     let trimmed = version.trim().trim_start_matches('v');
-    let (core, is_prerelease) = match trimmed.split_once('-') {
-        Some((c, _)) => (c, true),
-        None => (trimmed, false),
+    let without_build = trimmed.split_once('+').map_or(trimmed, |(v, _)| v);
+    let (core, pre_raw) = match without_build.split_once('-') {
+        Some((c, pre)) => (c, Some(pre)),
+        None => (without_build, None),
     };
     let mut parts = core.split('.');
     let major = parts.next()?.parse::<u64>().ok()?;
@@ -370,18 +415,49 @@ fn parse_semver(version: &str) -> Option<(u64, u64, u64, bool)> {
     if parts.next().is_some() {
         return None;
     }
-    Some((major, minor, patch, is_prerelease))
+    let mut prerelease = Vec::new();
+    if let Some(pre) = pre_raw {
+        if pre.is_empty() {
+            return None;
+        }
+        for ident in pre.split('.') {
+            if ident.is_empty() {
+                return None;
+            }
+            if ident.bytes().all(|b| b.is_ascii_digit()) {
+                prerelease.push(PrereleaseIdent::Numeric(ident.parse::<u64>().ok()?));
+            } else {
+                prerelease.push(PrereleaseIdent::Alpha(ident));
+            }
+        }
+    }
+    Some(ParsedSemver {
+        major,
+        minor,
+        patch,
+        prerelease,
+    })
 }
 
-/// Returns `true` when `candidate` is strictly newer than `current`.
+/// Returns `true` when `candidate` is strictly newer than `current` per SemVer 2.0.0.
 #[must_use]
 pub fn is_newer_version(current: &str, candidate: &str) -> bool {
-    let (Some((cmaj, cmin, cpat, cpre)), Some((nmaj, nmin, npat, npre))) =
-        (parse_semver(current), parse_semver(candidate))
-    else {
+    let (Some(cur), Some(cand)) = (parse_semver(current), parse_semver(candidate)) else {
         return false;
     };
-    (nmaj, nmin, npat, !npre) > (cmaj, cmin, cpat, !cpre)
+    (
+        cand.major,
+        cand.minor,
+        cand.patch,
+        cand.prerelease.is_empty(),
+        &cand.prerelease,
+    ) > (
+        cur.major,
+        cur.minor,
+        cur.patch,
+        cur.prerelease.is_empty(),
+        &cur.prerelease,
+    )
 }
 
 /// Returns the canonical manifest target key for the current OS and CPU architecture
@@ -418,22 +494,24 @@ pub fn validate_update_url(url: &str) -> Result<(), UpdateError> {
     )))
 }
 
-/// Resolves the update manifest URL, signature URL, and pinned Ed25519 public key using `env`.
+/// Resolves the update manifest URL, signature URL, and pinned Ed25519 public key for `channel`
+/// using `env`.
 ///
-/// Falls back to [`DEFAULT_UPDATE_MANIFEST_URL`] and [`DEFAULT_UPDATE_PUBKEY_HEX`] when the
+/// Falls back to `channel.update_manifest_url()` and [`DEFAULT_UPDATE_PUBKEY_HEX`] when the
 /// corresponding environment overrides are unset or blank.
 ///
 /// # Errors
 ///
 /// Returns [`UpdateError::InvalidPublicKey`] if the key hex is invalid, or
 /// [`UpdateError::Network`] if the manifest URL is invalid.
-pub fn resolve_update_config_with(
+pub fn resolve_update_config_for_channel(
+    channel: Channel,
     env: impl Fn(&str) -> Option<String>,
 ) -> Result<UpdateConfig, UpdateError> {
     let manifest_url = env(UPDATE_MANIFEST_URL_ENV)
         .map(|val| val.trim().to_owned())
         .filter(|val| !val.is_empty())
-        .unwrap_or_else(|| DEFAULT_UPDATE_MANIFEST_URL.to_owned());
+        .unwrap_or_else(|| channel.update_manifest_url().to_owned());
     validate_update_url(&manifest_url)?;
 
     let pubkey_hex = env(UPDATE_PUBKEY_HEX_ENV)
@@ -447,6 +525,18 @@ pub fn resolve_update_config_with(
         signature_url,
         trusted_key,
     })
+}
+
+/// Resolves the update manifest URL, signature URL, and pinned Ed25519 public key for
+/// [`Channel::CURRENT`] using `env`.
+///
+/// # Errors
+///
+/// See [`resolve_update_config_for_channel`].
+pub fn resolve_update_config_with(
+    env: impl Fn(&str) -> Option<String>,
+) -> Result<UpdateConfig, UpdateError> {
+    resolve_update_config_for_channel(Channel::CURRENT, env)
 }
 
 /// Resolves update configuration from the process environment.
@@ -467,7 +557,7 @@ pub fn resolve_update_config() -> Result<UpdateConfig, UpdateError> {
 pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateError> {
     validate_update_url(url)?;
     let max_size_arg = max_bytes.to_string();
-    let user_agent = concat!("f-office/", env!("CARGO_PKG_VERSION"));
+    let user_agent = format!("f-office/{}", crate::channel::APP_VERSION);
     let output = Command::new("curl")
         .args([
             "--fail",
@@ -481,7 +571,7 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateErr
             "--max-filesize",
             &max_size_arg,
             "--user-agent",
-            user_agent,
+            &user_agent,
             "--",
             url,
         ])
@@ -509,15 +599,18 @@ pub fn fetch_url_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, UpdateErr
 }
 
 /// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` against
-/// `config.trusted_key` and checks whether a newer release is available for `platform_target`.
+/// `config.trusted_key`, enforces `expected_channel`, and checks whether a newer release is
+/// available for `platform_target`.
 ///
 /// # Errors
 ///
-/// Returns [`UpdateError`] on network, signature, manifest schema, or platform errors.
-pub fn check_for_update(
+/// Returns [`UpdateError`] on network, signature, manifest schema, channel mismatch, or platform
+/// errors.
+pub fn check_for_update_for_channel(
     current_version: &str,
     platform_target: &str,
     config: &UpdateConfig,
+    expected_channel: Channel,
 ) -> Result<UpdateCheckOutcome, UpdateError> {
     let manifest_bytes = fetch_url_bytes(&config.manifest_url, MAX_MANIFEST_BYTES)?;
     let sig_bytes = fetch_url_bytes(&config.signature_url, MAX_SIGNATURE_BYTES)?;
@@ -526,10 +619,11 @@ pub fn check_for_update(
         .trim()
         .to_owned();
 
-    let manifest = verify_manifest(
+    let manifest = verify_manifest_for_channel(
         &manifest_bytes,
         &manifest_signature_hex,
         &config.trusted_key,
+        expected_channel,
     )?;
     if !is_newer_version(current_version, &manifest.version) {
         return Ok(UpdateCheckOutcome::UpToDate {
@@ -553,6 +647,20 @@ pub fn check_for_update(
         artifact,
         trusted_key: config.trusted_key.clone(),
     })))
+}
+
+/// Fetches and cryptographically verifies `releases.json` + `releases.json.sig` for
+/// [`Channel::CURRENT`].
+///
+/// # Errors
+///
+/// See [`check_for_update_for_channel`].
+pub fn check_for_update(
+    current_version: &str,
+    platform_target: &str,
+    config: &UpdateConfig,
+) -> Result<UpdateCheckOutcome, UpdateError> {
+    check_for_update_for_channel(current_version, platform_target, config, Channel::CURRENT)
 }
 
 /// Extracts a verified `.tar.gz` macOS `.app` bundle archive into `staging_dir` using `tar`.
@@ -685,16 +793,20 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(digest)
 }
 
-/// Verifies `releases.json` bytes against `signature_hex` and `trusted_key`, then parses it.
+/// Verifies `releases.json` bytes against `signature_hex` and `trusted_key`, parses it, and
+/// enforces that `manifest.channel` matches `expected_channel` so stable and staging builds can
+/// never cross-update.
 ///
 /// # Errors
 ///
-/// Returns [`UpdateError::InvalidSignature`] if signature verification fails or
-/// [`UpdateError::MalformedManifest`] if JSON or schema version is invalid.
-pub fn verify_manifest(
+/// Returns [`UpdateError::InvalidSignature`] if signature verification fails,
+/// [`UpdateError::MalformedManifest`] if JSON, schema version, or version is invalid, or
+/// [`UpdateError::ChannelMismatch`] if the manifest targets another channel.
+pub fn verify_manifest_for_channel(
     manifest_bytes: &[u8],
     signature_hex: &str,
     trusted_key: &TrustedPublicKey,
+    expected_channel: Channel,
 ) -> Result<ReleaseManifest, UpdateError> {
     trusted_key.verify_hex(manifest_bytes, signature_hex)?;
     let manifest: ReleaseManifest = serde_json::from_slice(manifest_bytes)
@@ -705,6 +817,12 @@ pub fn verify_manifest(
             manifest.schema_version
         )));
     }
+    if manifest.channel.trim() != expected_channel.as_str() {
+        return Err(UpdateError::ChannelMismatch {
+            expected: expected_channel.as_str().to_owned(),
+            actual: manifest.channel,
+        });
+    }
     if parse_semver(&manifest.version).is_none() {
         return Err(UpdateError::MalformedManifest(format!(
             "invalid version {:?}",
@@ -712,6 +830,19 @@ pub fn verify_manifest(
         )));
     }
     Ok(manifest)
+}
+
+/// Verifies `releases.json` bytes for [`Channel::CURRENT`].
+///
+/// # Errors
+///
+/// See [`verify_manifest_for_channel`].
+pub fn verify_manifest(
+    manifest_bytes: &[u8],
+    signature_hex: &str,
+    trusted_key: &TrustedPublicKey,
+) -> Result<ReleaseManifest, UpdateError> {
+    verify_manifest_for_channel(manifest_bytes, signature_hex, trusted_key, Channel::CURRENT)
 }
 
 /// Verifies downloaded artifact bytes against `expected` size, SHA-256, and Ed25519 signature.
@@ -1048,6 +1179,7 @@ mod tests {
         probe_executable_for, recover_interrupted_update, resolve_update_config_with,
         run_self_check_probe, sha256_hex, validate_update_url,
     };
+    use crate::channel::Channel;
 
     static TEST_DIRS: AtomicU64 = AtomicU64::new(0);
 
@@ -1077,11 +1209,13 @@ mod tests {
         }
     }
 
-    fn sign_release(
+    fn sign_release_for_channel(
         signing: &SigningKey,
+        channel: Channel,
         version: &str,
         target: &str,
         artifact_bytes: &[u8],
+        notes: &str,
     ) -> (Vec<u8>, String) {
         let art_sig = signing.sign(artifact_bytes);
         let mut artifacts = BTreeMap::new();
@@ -1096,14 +1230,32 @@ mod tests {
         );
         let manifest = ReleaseManifest {
             schema_version: MANIFEST_SCHEMA_VERSION,
+            channel: channel.as_str().to_owned(),
             version: version.to_owned(),
             published_at: "2026-12-20T16:00:00Z".to_owned(),
             notes_url: format!("https://f-office.org/releases/{version}"),
+            notes: notes.to_owned(),
             artifacts,
         };
         let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("serialize manifest");
         let manifest_sig = hex::encode(signing.sign(&manifest_bytes).to_bytes());
         (manifest_bytes, manifest_sig)
+    }
+
+    fn sign_release(
+        signing: &SigningKey,
+        version: &str,
+        target: &str,
+        artifact_bytes: &[u8],
+    ) -> (Vec<u8>, String) {
+        sign_release_for_channel(
+            signing,
+            Channel::CURRENT,
+            version,
+            target,
+            artifact_bytes,
+            "",
+        )
     }
 
     fn run_version(path: &Path) -> String {
@@ -1130,9 +1282,131 @@ mod tests {
         assert!(is_newer_version("0.12.3", "0.12.4"));
         assert!(is_newer_version("0.12.3", "0.13.0"));
         assert!(is_newer_version("0.12.3-rc1", "0.12.3"));
+        assert!(is_newer_version("0.13.0-staging.1", "0.13.0-staging.2"));
+        assert!(is_newer_version("0.13.0-staging.9", "0.13.0-staging.10"));
+        assert!(is_newer_version("0.13.0-staging.99", "0.13.0"));
+        assert!(!is_newer_version("0.13.0-staging.10", "0.13.0-staging.9"));
         assert!(!is_newer_version("0.12.3", "0.12.3"));
         assert!(!is_newer_version("0.12.4", "0.12.3"));
         assert!(!is_newer_version("0.12.3", "0.12.3-rc1"));
+    }
+
+    #[test]
+    fn channel_manifest_enforcement_and_inline_notes_work_strictly() {
+        use super::{
+            detect_install_kind_for_channel, resolve_update_config_for_channel,
+            verify_manifest_for_channel,
+        };
+        use crate::channel::Channel;
+
+        let (signing, trusted) = test_keypair(0x77);
+        let payload = b"dummy-payload";
+
+        let stable_cfg = resolve_update_config_for_channel(Channel::Stable, |_| None)
+            .expect("stable default config");
+        let staging_cfg = resolve_update_config_for_channel(Channel::Staging, |_| None)
+            .expect("staging default config");
+        assert_eq!(
+            stable_cfg.manifest_url,
+            "https://f-office.org/downloads/releases.json"
+        );
+        assert_eq!(
+            staging_cfg.manifest_url,
+            "https://f-office.org/downloads/staging/releases.json"
+        );
+
+        let (stable_bytes, stable_sig) = sign_release_for_channel(
+            &signing,
+            Channel::Stable,
+            "0.13.1",
+            "macos-aarch64",
+            payload,
+            "- Stable release note",
+        );
+        let (staging_bytes, staging_sig) = sign_release_for_channel(
+            &signing,
+            Channel::Staging,
+            "0.13.0-staging.42",
+            "macos-aarch64",
+            payload,
+            "- Fix staging layout",
+        );
+
+        let verified_stable =
+            verify_manifest_for_channel(&stable_bytes, &stable_sig, &trusted, Channel::Stable)
+                .expect("stable manifest matches stable");
+        assert_eq!(verified_stable.channel, "stable");
+        assert_eq!(verified_stable.notes, "- Stable release note");
+
+        let verified_staging =
+            verify_manifest_for_channel(&staging_bytes, &staging_sig, &trusted, Channel::Staging)
+                .expect("staging manifest matches staging");
+        assert_eq!(verified_staging.channel, "staging");
+        assert_eq!(verified_staging.notes, "- Fix staging layout");
+
+        // Cross-channel manifests MUST be refused even with a valid trusted signature.
+        assert_eq!(
+            verify_manifest_for_channel(&stable_bytes, &stable_sig, &trusted, Channel::Staging),
+            Err(UpdateError::ChannelMismatch {
+                expected: "staging".to_owned(),
+                actual: "stable".to_owned(),
+            })
+        );
+        assert_eq!(
+            verify_manifest_for_channel(&staging_bytes, &staging_sig, &trusted, Channel::Stable),
+            Err(UpdateError::ChannelMismatch {
+                expected: "stable".to_owned(),
+                actual: "staging".to_owned(),
+            })
+        );
+
+        // Missing `channel` field is rejected (hard cutover, zero compatibility shim).
+        let legacy_json = br#"{"schema_version":1,"version":"0.13.1","published_at":"2026-12-22T00:00:00Z","artifacts":{}}"#;
+        let legacy_sig = hex::encode(signing.sign(legacy_json).to_bytes());
+        assert!(matches!(
+            verify_manifest_for_channel(legacy_json, &legacy_sig, &trusted, Channel::Stable),
+            Err(UpdateError::MalformedManifest(_))
+        ));
+
+        // Optional `notes` defaults cleanly to empty string when omitted.
+        let no_notes_json = br#"{"schema_version":1,"channel":"staging","version":"0.13.0-staging.2","published_at":"2026-12-22T00:00:00Z","artifacts":{}}"#;
+        let no_notes_sig = hex::encode(signing.sign(no_notes_json).to_bytes());
+        let parsed_no_notes =
+            verify_manifest_for_channel(no_notes_json, &no_notes_sig, &trusted, Channel::Staging)
+                .expect("manifest without optional notes parses");
+        assert_eq!(parsed_no_notes.notes, "");
+
+        // Staging Linux package-manager install reports staging upgrade commands.
+        let apt_staging = detect_install_kind_for_channel(
+            Channel::Staging,
+            Path::new("/usr/libexec/f-office-staging-desktop"),
+            "linux",
+            true,
+            false,
+        );
+        assert_eq!(
+            apt_staging,
+            InstallKind::ManagedByPackageManager {
+                manager: "apt",
+                upgrade_command: "sudo apt update && sudo apt upgrade f-office-staging",
+                binary: PathBuf::from("/usr/libexec/f-office-staging-desktop"),
+            }
+        );
+        let dnf_staging = detect_install_kind_for_channel(
+            Channel::Staging,
+            Path::new("/usr/libexec/f-office-staging-desktop"),
+            "linux",
+            false,
+            true,
+        );
+        assert_eq!(
+            dnf_staging,
+            InstallKind::ManagedByPackageManager {
+                manager: "dnf",
+                upgrade_command: "sudo dnf upgrade f-office-staging",
+                binary: PathBuf::from("/usr/libexec/f-office-staging-desktop"),
+            }
+        );
     }
 
     #[test]
@@ -1578,9 +1852,11 @@ mod tests {
             );
             let manifest = ReleaseManifest {
                 schema_version: MANIFEST_SCHEMA_VERSION,
+                channel: Channel::CURRENT.as_str().to_owned(),
                 version: "0.12.4".to_owned(),
                 published_at: "2026-12-21T00:00:00Z".to_owned(),
                 notes_url: "https://f-office.org/releases/0.12.4".to_owned(),
+                notes: "- Bug fixes".to_owned(),
                 artifacts,
             };
             let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("manifest json");
