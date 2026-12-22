@@ -126,6 +126,15 @@ value = "ByName"
 [quirks.MoveMarks]
 value = "AsChanges"
 
+# Every kind of underline and the double line through the text as a single line.
+[quirks.UnderlineForms]
+value = "AllSingle"
+
+# The box of a double underline, and the thick and heavy lines in it, where the form puts it,
+# F-Office's drawing before the rule.
+[quirks.UnderlineRoom]
+value = "Unbounded"
+
 # Each glyph of a line goes one step after the glyph before: the distance between the two
 # plus 0.01 pt, rounded to the nearest quarter point. The glyph moves a quarter point when its
 # right edge would end more than 0.375 pt past its exact right edge, or 0.375 pt or more
