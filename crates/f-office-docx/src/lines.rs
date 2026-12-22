@@ -322,6 +322,10 @@ pub struct Line {
     /// Per-line display alignment override for an equation standing alone on a `w:br`-delimited
     /// line inside a mixed paragraph.
     pub(crate) display_align: Option<DisplayLineAlign>,
+    /// How far the line starts before its place, into its indent, and is as much wider: half the
+    /// advance of the opening mark that starts it where the frame's [`LineStartMark`] gives up
+    /// the mark's blank half; zero for every other line.
+    pub lead: Length,
 }
 
 /// A hyphen that a line shows at its end where a word breaks, which the text does not hold.
@@ -791,8 +795,44 @@ pub struct Frame {
     /// layout gives [`UnhungMarkLead::AsCharacter`] only to a paragraph that turns hanging off by
     /// its own `w:overflowPunct`.
     pub unhung_mark: UnhungMarkLead,
+    /// What an opening mark that starts a line does with its blank left half.
+    pub line_start_mark: LineStartMark,
     /// What line breaking does when the first word of a line is wider than the line itself.
     pub word_overflow: WordOverflow,
+}
+
+/// What an opening mark that starts a line, the line's first piece, does with its blank left
+/// half.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineStartMark {
+    /// It keeps it: the line starts at its place.
+    #[default]
+    KeepsHalf,
+    /// It gives it up, as in a paragraph that compresses the punctuation at the start of its
+    /// lines: the line starts half the mark's advance before its place and is as much wider
+    /// ([`Line::lead`]). Only a full-width mark does, also one that kerning with a mark at the
+    /// end of the line before closed, since the break parts the pair, and no mark of Korean
+    /// text, whose marks keep their halves.
+    GivesHalf,
+}
+
+impl LineStartMark {
+    /// How far a line whose first piece is `piece` starts before its place.
+    fn lead(self, piece: &Piece) -> Length {
+        match (self, piece) {
+            (Self::GivesHalf, Piece::Glyph(g))
+                if !g.label
+                    && opening_mark(g.ch)
+                    && CharacterClass::FullWidthCell.contains(g.ch)
+                    && g.punctuation_half != crate::text::PunctuationHalf::Absent
+                    && g.east_asian_language
+                        != Some(EastAsianLanguage::Script(EastAsianScript::Korean)) =>
+            {
+                g.punctuation_half.full_em(g.advance).div_toward_zero(2)
+            }
+            _ => Length::ZERO,
+        }
+    }
 }
 
 /// The lead of a mark that hangs in its script ([`Kinsoku::hangs`]) where the paragraph hangs no
@@ -2733,20 +2773,24 @@ impl Breaker<'_> {
         Some(mark.index)
     }
 
+    /// The width of the line: its frame's, and the lead of a mark that starts it ([`Line::lead`]).
     fn width(&self) -> Length {
-        if self.on_first_line() {
+        let width = if self.on_first_line() {
             self.frame.first_width
         } else {
             self.frame.width - self.continuation_indent()
-        }
+        };
+        width + self.line.lead
     }
 
+    /// Where the line starts: at its frame's start, less the lead of a mark that starts it.
     fn start(&self) -> Length {
-        if self.on_first_line() {
+        let start = if self.on_first_line() {
             self.frame.first_start
         } else {
             self.frame.start + self.continuation_indent()
-        }
+        };
+        start - self.line.lead
     }
 
     /// The indent of the line when it goes on with a display equation after a line that the
@@ -4407,7 +4451,16 @@ impl Breaker<'_> {
         self.active_border = next;
     }
 
+    /// Sets the line's lead from `piece` when it is the line's first piece
+    /// ([`LineStartMark::lead`]).
+    fn start_lead(&mut self, piece: &Piece) {
+        if self.line.placed.is_empty() {
+            self.line.lead = self.frame.line_start_mark.lead(piece);
+        }
+    }
+
     fn push(&mut self, piece: &Piece, advance: Length) {
+        self.start_lead(piece);
         self.transition_border(piece);
         self.line.placed.push(Placed {
             piece: *piece,
@@ -6239,6 +6292,7 @@ mod tests {
             hyphenation: None,
             overflow_punct: super::OverflowPunct::Off,
             unhung_mark: super::UnhungMarkLead::AsHanging,
+            line_start_mark: super::LineStartMark::KeepsHalf,
             word_overflow: super::WordOverflow::Split,
         }
     }
@@ -8152,6 +8206,50 @@ mod tests {
         // At 11099 (over 601 > line_em/2) the single digit wraps even though auto_cap is 1350.
         let wrapped = super::break_lines(&pieces, &line_cap_frame(11_099));
         assert_eq!(wrapped.len(), 2);
+    }
+
+    #[test]
+    fn an_opening_mark_that_starts_a_line_gives_up_its_half_only_where_the_frame_says_so() {
+        let u = Length::from_units;
+        let glyph = |ch| {
+            Piece::Glyph(Glyph {
+                advance: u(1_200),
+                ..Glyph::plain(FaceIndex::nth(0), ch)
+            })
+        };
+        let frame = |width, mark| Frame {
+            kinsoku: Some(crate::kinsoku::Kinsoku::FREE),
+            line_start_mark: mark,
+            ..frame(width)
+        };
+        let counts = |lines: &[Line]| {
+            lines
+                .iter()
+                .map(|line| (line.placed.len(), line.lead))
+                .collect::<Vec<_>>()
+        };
+        // The mark starts the paragraph: half its advance lets the line take one more ideograph.
+        let first: Vec<Piece> = std::iter::once(glyph('「'))
+            .chain(std::iter::repeat_n(glyph('永'), 12))
+            .collect();
+        let keeps = super::break_lines(&first, &frame(12_600, super::LineStartMark::KeepsHalf));
+        assert_eq!(counts(&keeps), [(10, u(0)), (3, u(0))]);
+        let gives = super::break_lines(&first, &frame(12_600, super::LineStartMark::GivesHalf));
+        assert_eq!(counts(&gives), [(11, u(600)), (2, u(0))]);
+        // The mark starts a later line, also where kerning with the mark before it closed its
+        // half.
+        let mut closed = glyph('「');
+        if let Piece::Glyph(g) = &mut closed {
+            g.punctuation_half = crate::text::PunctuationHalf::Closed;
+        }
+        let later: Vec<Piece> = std::iter::repeat_n(glyph('永'), 10)
+            .chain(std::iter::once(closed))
+            .chain(std::iter::repeat_n(glyph('永'), 10))
+            .collect();
+        let keeps = super::break_lines(&later, &frame(12_600, super::LineStartMark::KeepsHalf));
+        assert_eq!(counts(&keeps), [(10, u(0)), (10, u(0)), (1, u(0))]);
+        let gives = super::break_lines(&later, &frame(12_600, super::LineStartMark::GivesHalf));
+        assert_eq!(counts(&gives), [(10, u(0)), (11, u(600))]);
     }
 
     #[test]

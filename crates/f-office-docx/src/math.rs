@@ -37,7 +37,7 @@ use atoms::{
     FractionAtom, FractionKind, FunctionAtom, GridAtom, GroupChrAtom, LetterStyle, Letters,
     LimitAtom, MathAlphabet, MathBoxAtom, MathItem, MathPart, MathRunAtom, NaryAtom, NaryLayout,
     PhantomAtom, PreScriptAtom, RadicalAtom, ScriptAtom, ScriptChild, ScriptParts, ScriptedPart,
-    StructureAtom, StructureKind, SubSupParts, math_props, run_with_props,
+    StructureAtom, StructureKind, SubSupParts, math_props, run_with_style,
 };
 use classes::operator_class;
 
@@ -54,7 +54,7 @@ pub(crate) const HAIR_SPACE: char = '\u{200A}';
 
 /// The thin space (`U+2009`, 341 units of Cambria Math, 3/18 em) that Word puts around an n-ary
 /// operator, between a function's name and its argument, around fractions, and after punctuation.
-const THIN_SPACE: char = '\u{2009}';
+pub(crate) const THIN_SPACE: char = '\u{2009}';
 
 /// The half-em en quad (`U+2000`, EN QUAD, 1/2 em) inserted in text style when a comma in a math
 /// run is followed by exactly two ASCII spaces before more content.
@@ -89,6 +89,7 @@ pub(crate) fn parse(reader: &mut PartReader, node: NodeId, script: MathScript) -
     };
     let mut part = parse_part(reader, node, script, None, false);
     place_border_edges(&mut part);
+    apply_equation_style(&mut part);
     ParsedEquation { kind, script, part }
 }
 
@@ -383,12 +384,22 @@ fn entered(
 ) -> MathScript {
     let doc = reader.doc;
     if !STRUCTURES.contains(&name) {
-        return outer;
+        return match eq_size {
+            EquationSize::Inherited(size) if outer.in_no_structure() => {
+                outer.with_equation_size(size)
+            }
+            _ => outer,
+        };
     }
-    let size = if outer.in_no_structure()
-        && let EquationSize::Inherited(size) = eq_size
-    {
-        size
+    let size = if outer.in_no_structure() {
+        if let EquationSize::Inherited(size) = eq_size {
+            size
+        } else if let Some(inherited) = outer.equation_size() {
+            inherited.half_points()
+        } else {
+            let settings = doc.child(child, M, &format!("{name}Pr"));
+            control_size(reader, settings)
+        }
     } else {
         let settings = doc.child(child, M, &format!("{name}Pr"));
         control_size(reader, settings)
@@ -396,19 +407,17 @@ fn entered(
     outer.in_structure(size)
 }
 
-fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> EquationSize {
+fn first_math_child_size(reader: &mut PartReader, children: &[NodeId]) -> EquationSize {
     let doc = reader.doc;
-    if !doc.is(node, M, "oMath") {
-        return EquationSize::None;
-    }
     let Some(first) = children.iter().copied().find(|&child| {
         let name = doc.element(child).map_or("", |e| e.name.local);
         if !doc.is(child, M, name) {
             return false;
         }
         if name == "r" {
-            doc.child_elements(child)
-                .any(|t| doc.is(t, M, "t") && !doc.text_content(t).is_empty())
+            doc.child_elements(child).any(|t| {
+                (doc.is(t, M, "t") && !doc.text_content(t).is_empty()) || doc.is(t, W, "sym")
+            })
         } else {
             STRUCTURES.contains(&name)
         }
@@ -426,6 +435,25 @@ fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> 
     EquationSize::Inherited(size)
 }
 
+fn equation_size(reader: &mut PartReader, node: NodeId, children: &[NodeId]) -> EquationSize {
+    let doc = reader.doc;
+    if doc.is(node, M, "oMath") {
+        return first_math_child_size(reader, children);
+    }
+    if doc.is(node, M, "oMathPara") {
+        for &child in children {
+            if doc.is(child, M, "oMath") {
+                let inner: Vec<NodeId> = doc.child_elements(child).collect();
+                let found = first_math_child_size(reader, &inner);
+                if matches!(found, EquationSize::Inherited(_)) {
+                    return found;
+                }
+            }
+        }
+    }
+    EquationSize::None
+}
+
 // ---------------------------------------------------------------------------
 // Phase 1: Pure OMML -> MathPart parser (no spacing decisions, no lookahead)
 // ---------------------------------------------------------------------------
@@ -441,6 +469,76 @@ fn parse_part(
     let mut part = MathPart::default();
     parse_part_into(reader, node, (outer, enclosing, script_base), &mut part);
     part
+}
+
+/// Propagates a character style (`w:rStyle`) from the equation's first drawing child when that
+/// child carries no direct `w:sz`, so layout resolves the outermost control size and inner control
+/// marks through that character style.
+fn apply_equation_style(part: &mut MathPart) {
+    let Some((first_size, first_style)) = first_item_size_and_style(part) else {
+        return;
+    };
+    if first_size.is_some() {
+        return;
+    }
+    apply_equation_style_in(part, first_style.as_deref());
+}
+
+fn first_item_size_and_style(part: &MathPart) -> Option<(Option<i64>, Option<String>)> {
+    for item in &part.items {
+        match item {
+            MathItem::MathRun(run) => return Some((run.props.size, run.style.clone())),
+            MathItem::NormalRun(run) => return Some((run.props.size, run.style.clone())),
+            MathItem::Structure(s) => return Some((s.control.props.size, s.control.style.clone())),
+            MathItem::Equation(eq, _) | MathItem::FallbackRow(eq, _) => {
+                if let Some(found) = first_item_size_and_style(eq) {
+                    return Some(found);
+                }
+            }
+            MathItem::Break(_) | MathItem::Edge => {}
+        }
+    }
+    None
+}
+
+fn apply_equation_style_in(part: &mut MathPart, style: Option<&str>) {
+    for item in &mut part.items {
+        match item {
+            MathItem::MathRun(run) => set_eq_style(&mut run.props, style),
+            MathItem::NormalRun(run) => set_eq_style(&mut run.props, style),
+            MathItem::Structure(s) => {
+                if s.control.props.size.is_none() {
+                    s.control.style = style.map(str::to_owned);
+                }
+                set_eq_style(&mut s.control.props, style);
+                for inner in s.kind.parts_mut() {
+                    apply_equation_style_in(inner, style);
+                }
+            }
+            MathItem::Equation(eq, _) | MathItem::FallbackRow(eq, _) => {
+                apply_equation_style_in(eq, style);
+            }
+            MathItem::Break(_) | MathItem::Edge => {}
+        }
+    }
+}
+
+fn set_eq_style(props: &mut RunProps, style: Option<&str>) {
+    if let Some(style_id) = style
+        && matches!(
+            props.math_space_size.as_deref(),
+            Some(crate::props::MathSpaceSize::ParagraphDefault)
+        )
+    {
+        props.math_space_size =
+            Some(crate::props::MathSpaceSize::CharacterStyle(style_id.into()).boxed());
+    }
+}
+
+fn rpr_style(doc: &Document, rpr: NodeId) -> Option<String> {
+    doc.child(rpr, W, "rStyle")
+        .and_then(|s| doc.attribute(s, Some(W), "val"))
+        .map(str::to_owned)
 }
 
 /// Puts the edges of the run borders ([`MathItem::Edge`]) into the equation `part` and the parts
@@ -519,7 +617,7 @@ fn parse_part_into(
 ) {
     let doc = reader.doc;
     let children: Vec<NodeId> = doc.child_elements(node).collect();
-    let eq_size = if outer.in_no_structure() {
+    let eq_size = if outer.equation_size().is_none() {
         equation_size(reader, node, &children)
     } else {
         EquationSize::None
@@ -704,22 +802,28 @@ fn parse_run(
         .and_then(|p| doc.child(p, M, "scr"))
         .and_then(|s| reader.enumeration_or(s, (Some(M), "val"), MATH_ALPHABET, "roman"))
         .unwrap_or(MathAlphabet::Roman);
-    let mut props = doc
-        .child(node, W, "rPr")
-        .map_or_default(|rpr| RunProps::read(reader, rpr));
+    let rpr = doc.child(node, W, "rPr");
+    let run_style = rpr.and_then(|r| rpr_style(doc, r));
+    let mut props = rpr.map_or_default(|r| RunProps::read(reader, r));
     if normal {
         props.math = Some(false);
     } else {
         apply_math_run_font(&mut props, style);
     }
+    props.math_space_size = script
+        .equation_size()
+        .map(crate::props::MathSpaceSize::boxed);
     if script.is_scaled() {
         props.math_script = Some(script.without_outermost());
     }
     for (idx, piece) in parts.into_iter().enumerate() {
         match piece {
             MathRunPart::Break(br) => {
-                part.items
-                    .push(MathItem::Break(Box::new(run_with_props(props.clone(), br))));
+                part.items.push(MathItem::Break(Box::new(run_with_style(
+                    run_style.clone(),
+                    props.clone(),
+                    br,
+                ))));
             }
             MathRunPart::Symbol(ch, font) => {
                 let mut sym_props = props.clone();
@@ -730,13 +834,15 @@ fn parse_run(
                     sym_props.font_ascii.clone_from(&font);
                     sym_props.font_hansi = font;
                 }
-                part.items.push(MathItem::NormalRun(Box::new(run_with_props(
+                part.items.push(MathItem::NormalRun(Box::new(run_with_style(
+                    run_style.clone(),
                     sym_props,
                     Content::Text(ch.to_string()),
                 ))));
             }
             MathRunPart::Text(text) if normal => {
-                part.items.push(MathItem::NormalRun(Box::new(run_with_props(
+                part.items.push(MathItem::NormalRun(Box::new(run_with_style(
+                    run_style.clone(),
                     props.clone(),
                     Content::Text(text),
                 ))));
@@ -745,6 +851,7 @@ fn parse_run(
                 part.items.push(MathItem::MathRun(Box::new(MathRunAtom {
                     text,
                     letters: Letters { alphabet, style },
+                    style: run_style.clone(),
                     props: props.clone(),
                     script,
                     unary_leading_sign: unary_leading_sign && idx == 0,
@@ -759,7 +866,13 @@ fn make_control(
     settings: Option<NodeId>,
     script: MathScript,
 ) -> ControlStyle {
+    let doc = reader.doc;
+    let style = settings
+        .and_then(|p| doc.child(p, M, "ctrlPr"))
+        .and_then(|c| doc.child(c, W, "rPr"))
+        .and_then(|rpr| rpr_style(doc, rpr));
     ControlStyle {
+        style,
         props: control_props(reader, settings, script),
         script,
     }

@@ -10418,3 +10418,139 @@ fn delimiter_least_height_balances_share_and_shortfall_regimes() {
     assert_eq!(super::least_height(size, u(4886)), u(4032));
     assert_eq!(super::least_height(size, u(4941)), u(4087));
 }
+
+fn glyph_advance_of(glyphs: &[super::Glyph], ch: char) -> Length {
+    glyphs
+        .iter()
+        .find(|g| g.ch == ch)
+        .map_or_default(|g| g.advance)
+}
+
+struct MathSpaceFonts;
+
+impl crate::Fonts for MathSpaceFonts {
+    fn face(
+        &self,
+        family: &f_office_fonts::FamilyName,
+        bold: bool,
+        italic: bool,
+    ) -> Option<crate::ChosenFace> {
+        let mut chosen = Joining.face(family, bold, italic)?;
+        chosen.metrics.units_per_em = 2048;
+        Some(chosen)
+    }
+
+    fn glyph(&self, _font: f_office_fonts::FontId, ch: char) -> Option<u32> {
+        Some(u32::from(ch))
+    }
+
+    fn advance(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<u16> {
+        Some(if glyph == u32::from(crate::math::THIN_SPACE) {
+            341
+        } else {
+            1024
+        })
+    }
+
+    fn italic_correction(&self, _font: f_office_fonts::FontId, glyph: u32) -> Option<i32> {
+        (glyph == u32::from('f')).then_some(200)
+    }
+}
+
+#[test]
+fn math_spaces_and_italic_correction_follow_equations_outermost_size() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(
+        &MathSpaceFonts,
+        &theme,
+        &table,
+        &super::ShaperSettings::base(),
+    );
+    let text = format!(
+        "f{}{}+{}g{}h{}k",
+        crate::math::OPERATOR_SPACE,
+        crate::math::HAIR_SPACE,
+        crate::math::THIN_SPACE,
+        crate::math::EN_QUAD,
+        crate::math::EM_QUAD,
+    );
+    let off_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
+        size: Some(44),
+        math: Some(true),
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(22).boxed()),
+        ..RunProps::default()
+    };
+    let mut off_glyphs = Vec::new();
+    shaper.measure(&off_props, &text, &mut off_glyphs);
+    let eq_11 = Length::from_half_points(22).unwrap();
+    let run_22 = Length::from_half_points(44).unwrap();
+    for (ch, num, den) in [
+        (crate::math::OPERATOR_SPACE, eq_11.units() * 4, 18),
+        (crate::math::HAIR_SPACE, eq_11.units(), 18),
+        (crate::math::THIN_SPACE, eq_11.units() * 341, 2048),
+        (crate::math::EN_QUAD, eq_11.units(), 2),
+        (crate::math::EM_QUAD, eq_11.units(), 1),
+    ] {
+        assert_eq!(
+            glyph_advance_of(&off_glyphs, ch),
+            Length::from_units(f_office_units::div_round(num, den))
+        );
+    }
+    assert_eq!(off_glyphs[0].math_italic, Length::ZERO);
+
+    let matched_props = RunProps {
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(44).boxed()),
+        ..off_props.clone()
+    };
+    let mut matched_glyphs = Vec::new();
+    shaper.measure(&matched_props, &text, &mut matched_glyphs);
+    assert_eq!(
+        glyph_advance_of(&matched_glyphs, crate::math::OPERATOR_SPACE),
+        Length::from_units(f_office_units::div_round(run_22.units() * 4, 18))
+    );
+    assert!(matched_glyphs[0].math_italic > Length::ZERO);
+}
+
+#[test]
+fn typed_math_spaces_keep_run_size_when_off_equation_size() {
+    let (theme, table) = (
+        crate::styles::Theme::default(),
+        crate::styles::FontTable::default(),
+    );
+    let mut shaper = super::Shaper::new(
+        &MathSpaceFonts,
+        &theme,
+        &table,
+        &super::ShaperSettings::base(),
+    );
+    let off_props = RunProps {
+        font_ascii: Some(crate::props::FontRef::Name("Cambria Math".into())),
+        size: Some(44),
+        math: Some(true),
+        math_space_size: Some(crate::props::MathSpaceSize::HalfPoints(22).boxed()),
+        ..RunProps::default()
+    };
+    let run_22 = Length::from_half_points(44).unwrap();
+    let typed_text = format!(
+        "1{}2{}3{}4{}5{}6",
+        super::typed_math_space_char('\u{00A0}'),
+        super::typed_math_space_char('\u{2009}'),
+        super::typed_math_space_char('\u{200A}'),
+        super::typed_math_space_char('\u{2000}'),
+        super::typed_math_space_char('\u{2001}'),
+    );
+    let mut typed_glyphs = Vec::new();
+    shaper.measure(&off_props, &typed_text, &mut typed_glyphs);
+    assert_eq!(
+        glyph_advance_of(&typed_glyphs, '\u{2009}'),
+        Length::from_units(f_office_units::div_round(run_22.units() * 341, 2048))
+    );
+    assert_eq!(
+        glyph_advance_of(&typed_glyphs, '\u{00A0}'),
+        Length::from_units(f_office_units::div_round(run_22.units() * 1024, 2048))
+    );
+}

@@ -642,9 +642,12 @@ pub(crate) const fn public_text_char(ch: char) -> Option<char> {
         SOFT_HYPHEN => Some('\u{00AD}'),
         OPERATOR_BREAK_SPACE | OPERATOR_LOW_BREAK_SPACE => Some('\u{00A0}'),
         AUTOMATIC_HYPHEN | LINE_END_HYPHEN => None,
-        other => match slash_of_break(other) {
-            Some((slash, _)) => Some(slash),
-            None => Some(other),
+        other => match typed_math_space_of(other) {
+            Some(space) => Some(space),
+            None => match slash_of_break(other) {
+                Some((slash, _)) => Some(slash),
+                None => Some(other),
+            },
         },
     }
 }
@@ -811,6 +814,33 @@ pub(crate) const fn slash_of_break(ch: char) -> Option<(char, SlashBreak)> {
         '\u{E0A3}' => Some(('/', SlashBreak::After)),
         '\u{E0A4}' => Some(('\\', SlashBreak::Before)),
         '\u{E0A5}' => Some(('\\', SlashBreak::After)),
+        _ => None,
+    }
+}
+
+/// Private-use sentinels for typed `U+00A0`, `U+2009`, `U+200A`, `U+2000`, and `U+2001` characters
+/// in math runs, keeping them distinct from automatically inserted math spaces so Word's
+/// equation-outermost-size space rule applies only to automatic spaces while typed spaces keep
+/// their own run size.
+pub(crate) const fn typed_math_space_char(ch: char) -> char {
+    match ch {
+        '\u{00A0}' => '\u{E0A6}',
+        '\u{2009}' => '\u{E0A7}',
+        '\u{200A}' => '\u{E0A8}',
+        '\u{2000}' => '\u{E0A9}',
+        '\u{2001}' => '\u{E0AA}',
+        other => other,
+    }
+}
+
+/// Maps a sentinel from [`typed_math_space_char`] back to its real Unicode space character.
+pub(crate) const fn typed_math_space_of(ch: char) -> Option<char> {
+    match ch {
+        '\u{E0A6}' => Some('\u{00A0}'),
+        '\u{E0A7}' => Some('\u{2009}'),
+        '\u{E0A8}' => Some('\u{200A}'),
+        '\u{E0A9}' => Some('\u{2000}'),
+        '\u{E0AA}' => Some('\u{2001}'),
         _ => None,
     }
 }
@@ -3851,6 +3881,11 @@ impl<'a> Shaper<'a> {
         if italic_math {
             self.size_operator_spaces(measured);
         }
+        for glyph in measured.iter_mut() {
+            if let Some(real) = typed_math_space_of(glyph.ch) {
+                glyph.ch = real;
+            }
+        }
     }
 
     /// Records the run's raw `w:spacing` on every non-part glyph before kerning so punctuation
@@ -4758,13 +4793,33 @@ impl<'a> Shaper<'a> {
         }
     }
 
-    /// Gives the spaces that stand around the operators and clauses of a math run their widths in
-    /// shares of their face's em, rounded to half-EMUs: the space of a binary operator its share,
-    /// the hair space that a relation's space adds the rest of the relation's share, and en/em
-    /// quads their half-em and full-em widths, in place of the advances of the font's characters
-    /// that stand for them.
+    /// Gives the spaces that stand around the operators, punctuation and clauses of a math run
+    /// their widths at the equation's outermost control size (or the face's own size in script
+    /// style or when unset), rounded to half-EMUs: the space of a binary operator its share, the
+    /// hair space that a relation's space adds the rest of the relation's share, thin spaces their
+    /// font advance at that size, and en/em quads their half-em and full-em widths.
     fn size_operator_spaces(&self, glyphs: &mut [Glyph]) {
         for glyph in glyphs.iter_mut() {
+            let Some(face) = self.faces().get(glyph.face) else {
+                continue;
+            };
+            let size = if face.math.space_size == Length::ZERO {
+                face.size
+            } else {
+                face.math.space_size
+            };
+            if glyph.ch == crate::math::THIN_SPACE {
+                if size != face.size
+                    && let Some(units) = self.fonts.advance(face.font, glyph.id)
+                {
+                    let em = i64::from(face.metrics.units_per_em.max(1));
+                    glyph.advance = Length::from_units(f_office_units::div_round(
+                        size.units() * i64::from(units),
+                        em,
+                    ));
+                }
+                continue;
+            }
             let (part, whole) = match glyph.ch {
                 crate::math::OPERATOR_SPACE => crate::params::MATH_OPERATOR_SPACE,
                 crate::math::HAIR_SPACE => crate::params::MATH_RELATION_SPACE_EXTRA,
@@ -4772,10 +4827,8 @@ impl<'a> Shaper<'a> {
                 crate::math::EM_QUAD => (1, 1),
                 _ => continue,
             };
-            if let Some(face) = self.faces().get(glyph.face) {
-                glyph.advance =
-                    Length::from_units(f_office_units::div_round(face.size.units() * part, whole));
-            }
+            glyph.advance =
+                Length::from_units(f_office_units::div_round(size.units() * part, whole));
         }
     }
 
@@ -5029,7 +5082,21 @@ impl<'a> Shaper<'a> {
         let (Some(l), Some(r)) = (self.faces().get(left.face), self.faces().get(right.face)) else {
             return;
         };
-        if (l.font == r.font && l.size != r.size) || right.part || r.math_symbol.is_some() {
+        let math_space = matches!(
+            right.ch,
+            crate::math::OPERATOR_SPACE
+                | crate::math::HAIR_SPACE
+                | crate::math::THIN_SPACE
+                | crate::math::EN_QUAD
+                | crate::math::EM_QUAD
+        );
+        let right_size = if math_space && r.math.is_equation() && r.math.space_size != Length::ZERO
+        {
+            r.math.space_size
+        } else {
+            r.size
+        };
+        if (l.font == r.font && l.size != right_size) || right.part || r.math_symbol.is_some() {
             return;
         }
         let Some(correction) = self.trailing_italic_correction(left) else {
@@ -5074,9 +5141,13 @@ impl<'a> Shaper<'a> {
     }
 
     /// The italic correction of `glyph` at its size, from the `MATH` table of its font; none for
-    /// a glyph that the table does not list.
+    /// a glyph that the table does not list or for a math run whose full size differs from the
+    /// equation's outermost control size.
     pub fn glyph_italic_correction(&self, glyph: &Glyph) -> Option<Length> {
         let face = self.faces().get(glyph.face)?;
+        if face.math.size_match == face::MathSizeMatch::OffEquationSize {
+            return None;
+        }
         let units = self.fonts.italic_correction(face.font, glyph.id)?;
         Some(face.scale(i64::from(units)))
     }
@@ -5893,6 +5964,32 @@ impl<'a> Shaper<'a> {
                 face::MathOperatorKind::Nary
             } else {
                 face::MathOperatorKind::Ordinary
+            },
+            size_match: if props.math == Some(true)
+                && props
+                    .math_space_size
+                    .as_deref()
+                    .and_then(crate::props::MathSpaceSize::half_points)
+                    .is_some_and(|eq_hp| eq_hp > 0 && eq_hp != props.drawn_half_points())
+            {
+                face::MathSizeMatch::OffEquationSize
+            } else {
+                face::MathSizeMatch::Matched
+            },
+            space_size: if props.math == Some(true)
+                && props
+                    .math_script
+                    .is_none_or(|s| s.style() < crate::props::MathStyle::Script)
+            {
+                props
+                    .math_space_size
+                    .as_deref()
+                    .and_then(crate::props::MathSpaceSize::half_points)
+                    .filter(|&half_points| half_points > 0)
+                    .and_then(Length::from_half_points)
+                    .unwrap_or(Length::ZERO)
+            } else {
+                Length::ZERO
             },
             script_level: (props.math != Some(false))
                 .then_some(props.math_script)

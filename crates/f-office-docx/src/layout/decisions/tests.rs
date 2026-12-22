@@ -6,12 +6,12 @@ use super::{
     chart_units, check_box_cross, check_box_square_top, check_box_strokes, check_box_top,
     compound_symbols, end_space_fit, fitted_box_height, floating_wrap_room, grid_single_parts,
     grows_exact_page_row, inline_picture_cut, justifies_east_asian, kept_end_spaces,
-    kept_start_moves, lone_mark_start, lowered_picture_ascent, moves_overlapping_table,
-    opening_without_half, own_size_share, play_emf, play_wmf, property_date, screen_form_share,
-    share_size, shrinks_auto_space_alone, shrinks_marks, shrinks_marks_of_every_line,
-    single_underline, slice_stroke, top_band_rows, translucent_paint, unhung_mark_lead,
-    upright_across, upright_along, upright_form, vinculum_rounding, vml_metafile_shift,
-    wraps_upward,
+    kept_start_moves, line_start_mark, lone_mark_start, lowered_picture_ascent,
+    moves_overlapping_table, opening_without_half, own_size_share, play_emf, play_wmf,
+    property_date, screen_form_share, share_size, shrinks_auto_space_alone, shrinks_marks,
+    shrinks_marks_of_every_line, single_underline, slice_stroke, top_band_rows, translucent_paint,
+    unhung_mark_lead, upright_across, upright_along, upright_form, vinculum_rounding,
+    vml_metafile_shift, wraps_upward,
 };
 use crate::chart::{
     BarStacking, ChartGroup, Columns, Decimal, DisplayUnits, LineJoin, Series, SeriesFill,
@@ -20,7 +20,8 @@ use crate::chart::{
 use crate::dates::DateTime;
 use crate::grid::{Device, LineRounding};
 use crate::lines::{
-    CompoundSymbols, EndSpaceFit, LoneMarkStart, OpeningWithoutHalf, UnhungMarkLead, VinculumOf,
+    CompoundSymbols, EndSpaceFit, LineStartMark, LoneMarkStart, OpeningWithoutHalf, UnhungMarkLead,
+    VinculumOf,
 };
 use crate::mode::{CompatibilityMode, ModeRules};
 use crate::profile::Profile;
@@ -31,9 +32,10 @@ use crate::quirks::{
     ExactPageRowTop, FittedBoxHeight, FloatingTableOverlap, FloatingTableUpward, FloatingTableWrap,
     GridSingleLine, GridStepsTop, InlinePictureClip, LoneMarkHang, LoweredPictureAscent,
     MarkShrinkBefore15, MarkShrinkSwitch, MathBarDots, NarrowedPercentTwips, OpeningHalfAfterTab,
-    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TranslucentPaint,
-    TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UprightAcross, UprightAlong,
-    UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges, WrapEdgeMove,
+    PercentCellRounding, PropertyDateZone, RightToLeftEndSpace, ShareSize, TopLinePunct,
+    TranslucentPaint, TwipsAskRows, UnderlineRoom, UnderlineSize, UnhungMarkReach, UprightAcross,
+    UprightAlong, UprightForms, VmlPictureRoom, WidenedPercentTwips, WmfForm, WmfShapeEdges,
+    WrapEdgeMove,
 };
 use crate::text::EastAsianDefault;
 use f_office_drawingml::shape::{CompoundLine, Geometry, ShapeLook};
@@ -603,6 +605,40 @@ fn an_unhung_mark_leads_as_a_character_only_under_half_before_where_its_paragrap
     assert_eq!(unhung_mark_lead(&half, true), UnhungMarkLead::AsHanging);
     assert_eq!(unhung_mark_lead(&whole, false), UnhungMarkLead::AsHanging);
     assert_eq!(unhung_mark_lead(&whole, true), UnhungMarkLead::AsHanging);
+}
+
+#[test]
+fn a_line_start_mark_gives_up_its_half_only_under_half_before_in_a_left_to_right_top_line_paragraph_under_east_asian_defaults()
+ {
+    let base = Profile::base();
+    let half = base.with_variant(TopLinePunct::HalfBefore).quirks();
+    let ignored = base.with_variant(TopLinePunct::Ignored).quirks();
+    for default in [
+        EastAsianDefault::ThemeSlot,
+        EastAsianDefault::LiteralEastAsian,
+        EastAsianDefault::LiteralNonEastAsianCharset,
+    ] {
+        assert_eq!(
+            line_start_mark(&half, true, false, default),
+            LineStartMark::GivesHalf
+        );
+        assert_eq!(
+            line_start_mark(&half, false, false, default),
+            LineStartMark::KeepsHalf
+        );
+        assert_eq!(
+            line_start_mark(&half, true, true, default),
+            LineStartMark::KeepsHalf
+        );
+        assert_eq!(
+            line_start_mark(&ignored, true, false, default),
+            LineStartMark::KeepsHalf
+        );
+    }
+    assert_eq!(
+        line_start_mark(&half, true, false, EastAsianDefault::None),
+        LineStartMark::KeepsHalf
+    );
 }
 
 #[test]

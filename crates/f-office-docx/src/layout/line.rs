@@ -117,6 +117,13 @@ impl EquationLine {
 }
 
 impl LinePlace {
+    /// Moves the place's start back by `lead`, the lead of an opening mark that starts its line
+    /// ([`Line::lead`]), and makes the place as much wider, so that its end stays.
+    pub(super) fn lead_by(&mut self, lead: Length) {
+        self.start -= lead;
+        self.width += lead;
+    }
+
     /// The first line's own indent on a line that starts at its indent, and zero on another.
     const fn own_at_indent(&self, at_indent: bool) -> Length {
         if at_indent { self.own } else { Length::ZERO }
