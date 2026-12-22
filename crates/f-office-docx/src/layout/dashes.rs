@@ -175,6 +175,77 @@ fn pattern_start(dash: DashStyle, start: Length, width: Length) -> Length {
     }
 }
 
+/// The 200 dpi pixel step (0.36 pt = 1/200 in) that Word for Windows uses when rasterizing
+/// `dashSmallGap` border tiles (`floor(5 * width / 0.36 pt)` samples per `5 * width` repeat).
+const SMALL_GAP_TILE_PIXEL: i64 = Length::UNITS_PER_INCH / 200;
+
+/// Quantized dashes of a `dashSmallGap` piece `b` running in `direction` on Word for Windows'
+/// 200 dpi tile grid: each `5 * width` repeat holds `n = floor(5 * width / 0.36 pt)` pixels, and
+/// pixel `i` is a gap when its near edge `start + i * (5 * width / n)` falls in `[4w, 5w)`
+/// modulo `5w`. Returns `None` for sub-pixel synthetic widths (`n < 2`), falling back to the
+/// continuous page-fixed pattern.
+fn small_gap_dashes(b: Edges<Length>, direction: Direction) -> Option<Vec<Edges<Length>>> {
+    let (start, end, width) = along_and_across(b, direction);
+    let w = width.units();
+    let repeat = w.checked_mul(5)?;
+    let samples = repeat / SMALL_GAP_TILE_PIXEL;
+    if samples < 2 {
+        return None;
+    }
+    let repeat_128 = i128::from(repeat);
+    let n_128 = i128::from(samples);
+    let gap_at = i128::from(w) * 4 * n_128;
+    let period = repeat_128 * n_128;
+    let start_scaled = i128::from(start.units()) * n_128;
+    let sample_offset =
+        |i: i64| i64::try_from((i128::from(i) * repeat_128) / n_128).unwrap_or(repeat);
+    let mut tile_runs: Vec<(i64, i64)> = Vec::new();
+    let mut run_start: Option<i64> = None;
+    for i in 0..samples {
+        let phase = (start_scaled + i128::from(i) * repeat_128).rem_euclid(period);
+        match (phase < gap_at, run_start) {
+            (true, None) => run_start = Some(i),
+            (false, Some(from)) => {
+                tile_runs.push((sample_offset(from), sample_offset(i)));
+                run_start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = run_start {
+        tile_runs.push((sample_offset(from), repeat));
+    }
+    let limit = end.units().saturating_add(repeat);
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    let mut base = start.units();
+    while base < limit {
+        for &(r0, r1) in &tile_runs {
+            let from = base.saturating_add(r0);
+            let to = base.saturating_add(r1);
+            if let Some(last) = spans.last_mut()
+                && last.1 == from
+            {
+                last.1 = to;
+            } else {
+                spans.push((from, to));
+            }
+        }
+        base = base.saturating_add(repeat);
+    }
+    Some(
+        spans
+            .into_iter()
+            .map(|(from, to)| {
+                along(
+                    b,
+                    (Length::from_units(from), Length::from_units(to)),
+                    direction,
+                )
+            })
+            .collect(),
+    )
+}
+
 /// The dashes of the piece `b` of a line of the dash style `dash`, whose width across is
 /// positive: each dash and each gap the number of the line's widths across that the style's
 /// pattern gives, from a dash where the pattern starts ([`pattern_start`]), at the piece's left
@@ -183,6 +254,11 @@ fn pattern_start(dash: DashStyle, start: Length, width: Length) -> Length {
 /// pattern past the piece's end, uncut, so that the PDF writer can cut them where it places the
 /// piece's end; until then the clip of the piece's box cuts them ([`drawn_piece`]).
 fn dashes(b: Edges<Length>, dash: DashStyle, direction: Direction) -> Vec<Edges<Length>> {
+    if fixed_to_page(dash)
+        && let Some(quantized) = small_gap_dashes(b, direction)
+    {
+        return quantized;
+    }
     let (start, end, width) = along_and_across(b, direction);
     let repeat = width * dash.pattern().iter().sum::<i64>();
     let mut out = Vec::new();

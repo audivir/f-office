@@ -192,6 +192,7 @@ fn the_squares_near_a_line_hold_every_square_on_it() {
         count: 1,
         sides: (None, None),
         piece: None,
+        dash: None,
     };
     let squares = [
         square(0, 0, 4),
@@ -608,7 +609,7 @@ fn squares_of(
     down: &super::DrawnLine,
     owned: bool,
 ) -> Vec<([i64; 4], f_office_paint::Rgb, usize)> {
-    super::junctions(&[*across], &[*down], &[], (owned, false))
+    super::junctions(&[*across], &[*down], &[], (owned, false), None)
         .into_iter()
         .map(|j| {
             let e = j.edges;
@@ -774,7 +775,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
         dash: Some(DashStyle::DotDash),
         ..solid(2, [0, 0, 18, 418], LIGHT)
     };
-    let merged = super::junctions(&[bot], &[left_diff], &[], (true, false));
+    let merged = super::junctions(&[bot], &[left_diff], &[], (true, false), None);
     assert_eq!(merged.len(), 1);
     assert_eq!(merged[0].count, 0);
     // Horizontal bottom stays uncut at the merged corner and keeps its outer left start without lead.
@@ -788,7 +789,7 @@ fn dashed_bottom_left_corner_merges_when_style_or_width_differs() {
     let v_pieces = super::cut(left_diff.edges, &order, Direction::Down);
     assert_eq!(v_pieces[0].bottom, bot.edges.top);
     // Matching dash style & width (even with different color) keeps the corner square.
-    let kept = super::junctions(&[bot], &[left_same], &[], (true, false));
+    let kept = super::junctions(&[bot], &[left_same], &[], (true, false), None);
     assert_eq!(kept[0].count, 2);
 }
 
@@ -807,16 +808,136 @@ fn dashed_vertical_continuing_beside_vmerge_gets_row_band_cap() {
         x: Length::from_units(0),
         y: Length::from_units(200),
     }];
-    let squares = super::junctions(&[inside_h], &[left], &above, (true, false));
+    let squares = super::junctions(&[inside_h], &[left], &above, (true, false), None);
     assert_eq!(squares.len(), 1);
     assert_eq!(squares[0].color, LIGHT);
     assert_eq!(squares[0].edges.top.units(), 200);
     assert_eq!(squares[0].edges.bottom.units(), 212);
     // Without a horizontal border band in the row, no cap is emitted.
     assert_eq!(
-        super::junctions(&[], &[left], &above, (true, false)).len(),
+        super::junctions(&[], &[left], &above, (true, false), None).len(),
         0
     );
+}
+
+#[test]
+fn row_top_dashed_vertical_starts_at_snapped_top_band_bottom_and_marks_small_gap_squares() {
+    use crate::props::DashStyle;
+    let profile = crate::profile::Profile::of(crate::Target::default()).unwrap();
+    let device = profile.device();
+    let dot = Length::UNITS_PER_INCH / 600;
+    let border_of = |eighths: i64, dash: Option<DashStyle>| Border {
+        width: Length::from_eighth_points(eighths).unwrap(),
+        dash,
+        ..border()
+    };
+    // 1.5 pt (sz=12): drawn thickness is 12 dots (1.44 pt), snapped width is 13 dots (1.56 pt).
+    let top_12 = super::DrawnLine {
+        edges: f_office_units::Edges {
+            left: Length::from_units(0),
+            top: Length::from_units(100 * dot),
+            right: Length::from_units(1000 * dot),
+            bottom: Length::from_units(112 * dot),
+        },
+        color: DARK,
+        dash: Some(DashStyle::SmallGap),
+        side: Some((1, border_of(12, Some(DashStyle::SmallGap)))),
+        closing: false,
+    };
+    let left_18 = super::DrawnLine {
+        edges: f_office_units::Edges {
+            left: Length::from_units(0),
+            top: Length::from_units(100 * dot),
+            right: Length::from_units(18 * dot),
+            bottom: Length::from_units(300 * dot),
+        },
+        color: LIGHT,
+        dash: Some(DashStyle::Dotted),
+        side: Some((2, border_of(18, Some(DashStyle::Dotted)))),
+        closing: false,
+    };
+    // Corner (horizontal owns): top square stays 12 dots tall with SmallGap dash, plus a 1-dot
+    // vertical stub [112..113] so the vertical dotted body starts at 113 dots.
+    let corner = super::junctions(&[top_12], &[left_18], &[], (true, false), Some(&device));
+    assert_eq!(corner.len(), 2);
+    assert_eq!(corner[0].edges.bottom.units(), 112 * dot);
+    assert_eq!(
+        corner[0].dash,
+        Some((DashStyle::SmallGap, Direction::Across))
+    );
+    assert_eq!(corner[1].edges.top.units(), 112 * dot);
+    assert_eq!(corner[1].edges.bottom.units(), 113 * dot);
+    assert_eq!(corner[1].color, LIGHT);
+    // T-down (vertical runs on from above -> vertical owns): single cap extended to 113 dots.
+    let above = [f_office_paint::Point {
+        x: Length::from_units(0),
+        y: Length::from_units(100 * dot),
+    }];
+    let t_down = super::junctions(&[top_12], &[left_18], &above, (true, false), Some(&device));
+    assert_eq!(t_down.len(), 1);
+    assert_eq!(t_down[0].color, LIGHT);
+    assert_eq!(t_down[0].edges.bottom.units(), 113 * dot);
+    // Negative control: 3.0 pt (sz=24) has drawn == snapped (25 dots) -> no stub emitted.
+    let top_24 = super::DrawnLine {
+        edges: f_office_units::Edges {
+            left: Length::from_units(0),
+            top: Length::from_units(100 * dot),
+            right: Length::from_units(1000 * dot),
+            bottom: Length::from_units(125 * dot),
+        },
+        color: DARK,
+        dash: Some(DashStyle::Dashed),
+        side: Some((1, border_of(24, Some(DashStyle::Dashed)))),
+        closing: false,
+    };
+    let control = super::junctions(&[top_24], &[left_18], &[], (true, false), Some(&device));
+    assert_eq!(control.len(), 1);
+    assert_eq!(control[0].edges.bottom.units(), 125 * dot);
+}
+
+#[test]
+fn equal_border_top_parts_join_is_covered_on_owned_junction_squares() {
+    use super::TopPart;
+    use crate::props::DashStyle;
+    let h = Border {
+        width: Length::from_eighth_points(12).unwrap(),
+        dash: Some(DashStyle::Dashed),
+        ..border()
+    };
+    let v = Border {
+        width: Length::from_eighth_points(12).unwrap(),
+        dash: Some(DashStyle::DotDash),
+        ..border()
+    };
+    let parts = [
+        TopPart {
+            left: Length::from_units(0),
+            right: Length::from_units(100),
+            border: h,
+            sides: (None, Some(v)),
+        },
+        TopPart {
+            left: Length::from_units(100),
+            right: Length::from_units(200),
+            border: h,
+            sides: (Some(v), None),
+        },
+    ];
+    let owned = super::joins(
+        &parts,
+        (Length::from_units(0), Length::from_units(200)),
+        true,
+    );
+    assert!(matches!(owned[0], Some(super::Join::Covered)));
+    // Distinct part borders keep Join::Cut when one matches the vertical width.
+    let mut mixed = parts;
+    mixed[1].border.width = Length::from_eighth_points(24).unwrap();
+    let cut = super::joins(
+        &mixed,
+        (Length::from_units(0), Length::from_units(200)),
+        true,
+    );
+    assert!(matches!(cut[0], Some(super::Join::Cut { .. })));
 }
 
 #[test]

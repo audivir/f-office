@@ -349,14 +349,17 @@ fn lays_the_dashes_of_a_small_gap_line_from_the_page_edge() {
             .iter()
             .all(|&dash| solid.iter().any(|&piece| inside(dash, piece)))
     );
-    // Each dash across, other than the junction squares, lies in a dash of four widths that
-    // starts a whole number of repeats of five widths from the page's left edge.
+    // Each dash across, other than the junction squares, follows the page-fixed 4w/1w pattern
+    // quantized to Word's 200 dpi tile grid (at most one 200 dpi pixel = 0.36 pt = 2 dots at
+    // 300 dpi past the continuous 4 * thick boundary).
     let thick = thickness(&solid);
+    let pixel = f_office_units::Length::UNITS_PER_INCH / 200;
+    let pixel_dots = (pixel + crate::grid::DOT - 1) / crate::grid::DOT;
     let across = dashed
         .iter()
         .filter(|&&(_, _, w, h)| h == thick && w != thick);
     for &(x, _, w, _) in across {
         let phase = x.rem_euclid(5 * thick);
-        assert!(phase + w <= 4 * thick, "{x} {w} {thick}");
+        assert!(phase + w <= 4 * thick + pixel_dots, "{x} {w} {thick}");
     }
 }

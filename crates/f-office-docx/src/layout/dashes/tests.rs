@@ -154,3 +154,29 @@ fn keeps_squares_at_the_ends_of_small_gap_lines_alone() {
     assert!(!super::squares_at_ends(Some(DashStyle::Dashed)));
     assert!(!super::squares_at_ends(None));
 }
+
+#[test]
+fn quantizes_small_gap_dashes_to_200_dpi_tiles_and_junction_squares() {
+    // At 1.44 pt drawn width (sz=12 on 600 dpi: 12 dots = 36,576 units), one 5w repeat is
+    // 7.20 pt (182,880 units) = 20 exact 200 dpi pixels (9,144 units = 0.36 pt each).
+    let dot600 = Length::UNITS_PER_INCH / 600; // 3,048 units = 0.12 pt
+    let w = 12 * dot600; // 1.44 pt
+    let px = Length::UNITS_PER_INCH / 200; // 9,144 units = 0.36 pt
+    // Start at 74.28 pt (619 dots): 74.28 mod 7.20 = 2.28 pt; pixel 10 is at +3.60 pt
+    // (2.28 + 3.60 = 5.88 >= 5.76 pt), so the gap lies at [start + 10*px, start + 14*px].
+    let s0 = 619 * dot600;
+    let spans = spans_between(
+        DashStyle::SmallGap,
+        (s0, s0 + 20 * px),
+        w,
+        Direction::Across,
+    );
+    assert_eq!(spans, [(s0, s0 + 10 * px), (s0 + 14 * px, s0 + 20 * px)]);
+    // A 1.44 pt junction square at 372.48 pt (3104 dots): 372.48 mod 7.20 = 5.28 pt, so pixels
+    // 0..1 are dashes (5.28, 5.64 < 5.76) and pixels 2..3 are gaps (6.00, 6.36 >= 5.76).
+    let j1 = 3104 * dot600;
+    assert_eq!(
+        spans_between(DashStyle::SmallGap, (j1, j1 + w), w, Direction::Across),
+        [(j1, j1 + 2 * px)]
+    );
+}

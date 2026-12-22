@@ -146,15 +146,56 @@ fn small_gap_box(rule: SmallGapBorders) -> Vec<Rect> {
     drawn
 }
 
-/// The parts from `start` to `end` of the dashes of four widths with gaps of one, of a line
-/// `width` dots wide, laid end to end from the page's edge.
+/// The parts from `start` to `end` (in 300 dpi dots) of the dashes of `dashSmallGap`, of a line
+/// `width` dots wide, quantized to Word's 200 dpi tile grid (`3/2` dots per pixel).
 fn page_dashes((start, end): (i64, i64), width: i64) -> Vec<(i64, i64)> {
-    let repeat = 5 * width;
-    (start.div_euclid(repeat)..=end.div_euclid(repeat))
-        .filter_map(|k| {
-            let (a, z) = ((k * repeat).max(start), (k * repeat + 4 * width).min(end));
-            (a < z).then_some((a, z))
-        })
+    let dot = crate::grid::DOT;
+    let pixel = f_office_units::Length::UNITS_PER_INCH / 200;
+    let (s, e, w) = (start * dot, end * dot, width * dot);
+    let repeat = 5 * w;
+    let n = repeat / pixel;
+    let gap_at = i128::from(w) * 4 * i128::from(n);
+    let period = i128::from(repeat) * i128::from(n);
+    let mut runs = Vec::new();
+    let mut run_start: Option<i64> = None;
+    for i in 0..n {
+        let phase =
+            (i128::from(s) * i128::from(n) + i128::from(i) * i128::from(repeat)).rem_euclid(period);
+        let at = i64::try_from((i128::from(i) * i128::from(repeat)) / i128::from(n)).unwrap();
+        match (phase < gap_at, run_start) {
+            (true, None) => run_start = Some(at),
+            (false, Some(from)) => {
+                runs.push((from, at));
+                run_start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = run_start {
+        runs.push((from, repeat));
+    }
+    let mut spans: Vec<(i64, i64)> = Vec::new();
+    let mut base = s;
+    while base < e {
+        for &(r0, r1) in &runs {
+            let (from, to) = (base + r0, (base + r1).min(e));
+            if from >= to {
+                continue;
+            }
+            if let Some(last) = spans.last_mut()
+                && last.1 == from
+            {
+                last.1 = to;
+            } else {
+                spans.push((from, to));
+            }
+        }
+        base += repeat;
+    }
+    let dots = |u: i64| u / dot;
+    spans
+        .into_iter()
+        .map(|(from, to)| (dots(from), dots(from) + dots(to - from)))
         .collect()
 }
 
