@@ -111,6 +111,7 @@ pub(in crate::layout) fn mark(
         MatrixMark::End => {
             if let Some(matrix) = open.pop() {
                 end((shaper, device), pieces, &matrix);
+                pieces.extend(line_strut(shaper, &matrix));
             }
         }
     }
@@ -131,6 +132,15 @@ impl OpenMatrix {
         });
         pieces.push(Piece::Shift(Length::ZERO));
     }
+}
+
+/// The strut that gives the line of `matrix` the room of the equation's font, as its text does
+/// beside a matrix. A matrix in a raised, lowered or smaller part of a line has none.
+fn line_strut(shaper: &Shaper, matrix: &OpenMatrix) -> Option<Piece> {
+    let index = matrix.face?;
+    let face = shaper.faces().get(index)?;
+    let on_line = face.rise == Length::ZERO && !in_smaller_part(matrix.style);
+    on_line.then_some(Piece::Strut(index))
 }
 
 /// Whether a part of `style` is drawn smaller than its equation: a script, or a part of a

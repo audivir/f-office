@@ -6169,6 +6169,50 @@ fn glyph_xs(body: &str) -> Vec<i64> {
 }
 
 #[test]
+fn matrix_alone_on_its_line_takes_the_height_of_a_line_of_its_equation() {
+    use crate::testing::WordParts;
+    let below = |math: &str| {
+        let body = format!(
+            concat!(
+                r#"<w:p><m:oMathPara xmlns:m="{}"><m:oMath>{}</m:oMath></m:oMathPara></w:p>"#,
+                "<w:p><w:r><w:t>x</w:t></w:r></w:p>",
+            ),
+            crate::ns::M,
+            math
+        );
+        let bytes = crate::testing::docx(&body).plain_styles().zip().unwrap();
+        let package =
+            f_office_opc::Package::open(&bytes, &f_office_opc::Limits::default()).unwrap();
+        let list = crate::layout(
+            &package,
+            (&super::testing::FakeScripts, &crate::ArtPictures::new()),
+            &crate::Options::default(),
+        )
+        .unwrap()
+        .value;
+        let glyphs = list.pages()[0]
+            .items()
+            .iter()
+            .filter_map(|item| match item {
+                f_office_paint::Item::Glyphs(run) => run.glyphs.first().map(|g| g.y),
+                _ => None,
+            });
+        glyphs.max().unwrap()
+    };
+    // the ink of this glyph takes less room than a line of its font, and the equation is larger
+    // than its paragraph's mark.
+    let (short, size) = (
+        super::testing::SHALLOW_SHORT,
+        r#"<w:rPr><w:sz w:val="60"/></w:rPr>"#,
+    );
+    let run = format!("<m:r>{size}<m:t>{short}</m:t></m:r>");
+    let matrix = format!(
+        "<m:m><m:mPr><m:ctrlPr>{size}</m:ctrlPr></m:mPr><m:mr><m:e>{run}</m:e></m:mr></m:m>"
+    );
+    assert_eq!(below(&matrix), below(&run));
+}
+
+#[test]
 fn numbered_equation_stands_centered_with_its_number_at_the_right_edge_of_the_column() {
     let m = r#"xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math""#;
     let numbered = |indents: &str, settings: &str| {
@@ -6184,8 +6228,13 @@ fn numbered_equation_stands_centered_with_its_number_at_the_right_edge_of_the_co
         ))
     };
     let tolerance = Length::UNITS_PER_POINT / 4;
-    // the indents of the paragraph do not move a numbered equation.
-    for indents in ["", r#"<w:ind w:left="1000" w:right="600"/>"#] {
+    // neither the indents nor the direction of the paragraph move a numbered equation.
+    for indents in [
+        "",
+        r#"<w:ind w:left="1000" w:right="600"/>"#,
+        "<w:bidi/>",
+        r#"<w:bidi/><w:ind w:left="1000" w:right="600"/>"#,
+    ] {
         let xs = numbered(indents, "<m:maxDist/>");
         let [center, right, equation, number] = xs.as_slice() else {
             panic!("expected 4 glyphs, got {xs:?}");

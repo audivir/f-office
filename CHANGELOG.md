@@ -9,6 +9,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - **Numbered equations**: an equation array with `m:maxDist` fills its column, with the equation in the middle and the number after its `#` at the right edge, and references find bookmarks inside equations.
+- **Matrices alone on a line**: a line with a matrix or an equation array is at least as high as a line of the equation's font, so the text after it no longer moves up.
+- **Equations in right-to-left paragraphs**: display equations keep their left-to-right order, with their number at the right edge.
 
 ## [0.13.2] - 2026-12-22
 

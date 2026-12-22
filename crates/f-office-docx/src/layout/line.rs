@@ -1435,7 +1435,9 @@ impl Layout<'_> {
             highlight_band: Some(self.highlight_band(line, props, &size, place.last, base)),
             text_from: self.text_from(line),
             mark: place.last,
-            right_to_left: props.flags().bidi.then(|| self.right_to_left_shift(left)),
+            // an equation reads from the left also in a right-to-left paragraph.
+            right_to_left: (props.flags().bidi && !props.internal.display_equation())
+                .then(|| self.right_to_left_shift(left)),
             starts_at_indent: alignment.starts_at_indent(),
             centered: alignment == Alignment::Center,
             segment_rest: Length::ZERO,
